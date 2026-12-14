@@ -463,7 +463,7 @@ public static class CompressedMeshExtensions
 			{
 				return MeshHelper.FloatArrayToColorFloat(compressedMesh.FloatColors.Unpack(1, 1));
 			}
-			else if (compressedMesh.Has_Colors())
+			else
 			{
 				compressedMesh.Colors.NumItems *= 4;
 				compressedMesh.Colors.BitSize /= 4;
@@ -477,10 +477,6 @@ public static class CompressedMeshExtensions
 				compressedMesh.Colors.BitSize *= 4;
 				return colors;
 			}
-			else
-			{
-				return [];
-			}
 		}
 
 		public void SetFloatColors(ReadOnlySpan<ColorFloat> colors)
@@ -489,11 +485,11 @@ public static class CompressedMeshExtensions
 			{
 				compressedMesh.FloatColors.Pack(colors);
 			}
-			else if (compressedMesh.Has_Colors() && colors.Length == 0)
+			else if (colors.Length == 0)
 			{
 				compressedMesh.Colors.PackUInts(default);
 			}
-			else if (compressedMesh.Has_Colors())
+			else
 			{
 				// Unity stores one 32 bit RGBA value per vertex, and GetFloatColors relies on that bit size.
 				// Packing with the minimal bit size would corrupt colors whose alpha is below 0.5.

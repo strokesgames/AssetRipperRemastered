@@ -1,5 +1,8 @@
 ﻿using AssetRipper.Import.Structure.Assembly.Serializable;
+using AssetRipper.Assets.IO.Writing;
+using AssetRipper.Import.Structure.Assembly.TypeTrees;
 using AssetRipper.IO.Endian;
+using AssetRipper.IO.Files.SerializedFiles.Parser.TypeTrees;
 using AssetRipper.Primitives;
 using AssetRipper.SerializationLogic;
 using AssetRipper.SourceGenerated.Extensions;
@@ -9,16 +12,65 @@ namespace AssetRipper.Tests;
 internal class SerializableStructureTests
 {
 	[Test]
-	public void SphericalHarmonicsL2CanBeRead()
+	public async Task RegistryFramePrecedesTheMarkedFieldAndPreservesNullRecords()
+	{
+		TypeTree tree = new();
+		tree.Nodes.Add(new("MonoBehaviour", "Base", 0, false));
+		tree.Nodes.Add(new("int", "before", 1, false));
+		tree.Nodes.Add(new("int", "after", 1, false) { TypeFlags = 0x10 });
+		TypeTreeNodeStruct.TryMakeFromTypeTree(tree, out TypeTreeNodeStruct root);
+		SerializableStructure structure = SerializableTreeType.FromRootNode(root).CreateSerializableStructure();
+		byte[] data = Convert.FromHexString("0B000000" + "0300000018000000" + "0000000001000000" + "FEFFFFFFFFFFFFFFFFFFFFFF00000000" + "16000000");
+		UnityVersion version = new(6000, 7);
+		EndianSpanReader reader = new(data, EndianType.LittleEndian);
+		structure.Read(ref reader, version, default, ITypeResolver.Null);
+		await Assert.That(structure["before"].AsInt32).IsEqualTo(11);
+		await Assert.That(structure["after"].AsInt32).IsEqualTo(22);
+		SerializableStructure entry = (SerializableStructure)structure["references"].AsStructure["RefIds"].AsAssetArray.Single();
+		await Assert.That(entry["rid"].AsInt64).IsEqualTo(-2);
+
+		using MemoryStream stream = new();
+		using AssetWriter writer = new(stream, AssetCreator.CreateCollection(version));
+		structure.Write(writer);
+		await Assert.That(stream.ToArray().SequenceEqual(data)).IsTrue();
+	}
+
+	[Test]
+	public async Task LeadingRegistryLayoutPreservesTheOriginalScriptLayout()
+	{
+		SerializableType script = new ScriptWithReferences();
+		SerializableType leading = script.WithLeadingManagedReferenceRegistry();
+
+		await Assert.That(leading.Fields.Select(f => f.Name).SequenceEqual(["references", "first", "second"])).IsTrue();
+		await Assert.That(script.Fields.Select(f => f.Name).SequenceEqual(["first", "second", "references"])).IsTrue();
+		await Assert.That((leading.FullName, leading.MaxDepth, leading.Version, leading.FlowMappedInYaml))
+			.IsEqualTo((script.FullName, script.MaxDepth, script.Version, script.FlowMappedInYaml));
+	}
+
+	private sealed class ScriptWithReferences : SerializableType
+	{
+		public ScriptWithReferences() : base("Example", PrimitiveType.Complex, "Script")
+		{
+			Fields = [new(ManagedReferenceTypes.ManagedReference, 0, "first", false),
+				new(ManagedReferenceTypes.ManagedReference, 0, "second", false), ManagedReferenceTypes.RegistryField];
+			MaxDepth = ManagedReferenceTypes.Registry.MaxDepth + 1;
+		}
+
+		public override int Version => 2;
+		public override bool FlowMappedInYaml => true;
+	}
+
+	[Test]
+	public async Task SphericalHarmonicsL2CanBeRead()
 	{
 		// https://github.com/AssetRipper/AssetRipper/issues/1970
 		SerializableType serializableType = new ParentType();
-		Assert.That(serializableType.Fields, Has.Count.EqualTo(1));
+		await Assert.That(serializableType.Fields).Count().IsEqualTo(1);
 		SerializableStructure structure = serializableType.CreateSerializableStructure();
 		byte[] data = new byte[27 * sizeof(float)];
 		EndianSpanReader reader = new(data, EndianType.LittleEndian);
 		structure.Read(ref reader, new UnityVersion(6000), default, ITypeResolver.Null);
-		Assert.That(reader.Position, Is.EqualTo(data.Length));
+		await Assert.That(reader.Position).IsEqualTo(data.Length);
 	}
 
 	private class ParentType : SerializableType

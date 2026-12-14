@@ -6,6 +6,7 @@ using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.UnityProjects.ScriptRecovery;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Packages;
 using AssetRipper.Primitives;
+using TUnit.Assertions.Enums;
 using ScriptIdentity = AssetRipper.Export.UnityProjects.ScriptRecovery.Packages.PackageRestorationPlanner.ScriptIdentity;
 
 namespace AssetRipper.Tests.ScriptRecovery;
@@ -13,6 +14,13 @@ namespace AssetRipper.Tests.ScriptRecovery;
 internal class PackageResolutionTests
 {
 	private static readonly UnityVersion Unity2021 = UnityVersion.Parse("2021.3.58f1");
+
+	/// <summary>
+	/// Compares script rows element by element; arrays otherwise compare by reference.
+	/// </summary>
+	private static readonly IEqualityComparer<string[]> RowComparer = EqualityComparer<string[]>.Create(
+		(x, y) => x is null ? y is null : y is not null && x.SequenceEqual(y, StringComparer.Ordinal),
+		row => row.Length);
 
 	private const string GuidA = "0123456789abcdef0123456789abcdef";
 	private const string GuidB = "fedcba9876543210fedcba9876543210";
@@ -46,14 +54,14 @@ internal class PackageResolutionTests
 		return scripts.GroupBy(s => s.Assembly).ToDictionary(g => g.Key, g => (IReadOnlyCollection<ScriptIdentity>)g.ToList());
 	}
 
-	private static PackageDecision Single(PackageRestorationPlan plan)
+	private static async Task<PackageDecision> Single(PackageRestorationPlan plan)
 	{
-		Assert.That(plan.Decisions, Has.Count.EqualTo(1));
+		await Assert.That(plan.Decisions).Count().IsEqualTo(1);
 		return plan.Decisions[0];
 	}
 
 	[Test]
-	public void DeclaredVersionIsExact()
+	public async Task DeclaredVersionIsExact()
 	{
 		string[] script = ["Unity.InputSystem", "UnityEngine.InputSystem.UI", "InputSystemUIInputModule", GuidA];
 		PackageScriptIndex index = Index(Set("com.unity.inputsystem", "1.6.3", script), Set("com.unity.inputsystem", "1.7.0", script), Set("com.unity.inputsystem", "1.8.0", script));
@@ -66,20 +74,20 @@ internal class PackageResolutionTests
 			index,
 			new Dictionary<string, IReadOnlyCollection<string>> { ["com.unity.inputsystem"] = ["1.6.3"] });
 
-		PackageDecision decision = Single(plan);
-		using (Assert.EnterMultipleScope())
+		PackageDecision decision = await Single(plan);
+		using (Assert.Multiple())
 		{
-			Assert.That(decision.Restored, Is.True);
-			Assert.That(decision.Version, Is.EqualTo("1.6.3"));
-			Assert.That(decision.VersionEvidence, Is.EqualTo(PackageVersionEvidence.Exact));
-			Assert.That(plan.Dependencies, Is.EquivalentTo(new[] { new KeyValuePair<string, string>("com.unity.inputsystem", "1.6.3") }));
-			Assert.That(plan.TryGetScriptByGuid(UnityGuid.Parse(GuidA), out var restored), Is.True);
-			Assert.That(restored.Class, Is.EqualTo("InputSystemUIInputModule"));
+			await Assert.That(decision.Restored).IsTrue();
+			await Assert.That(decision.Version).IsEqualTo("1.6.3");
+			await Assert.That(decision.VersionEvidence).IsEqualTo(PackageVersionEvidence.Exact);
+			await Assert.That(plan.Dependencies).IsEquivalentTo(new[] { new KeyValuePair<string, string>("com.unity.inputsystem", "1.6.3") });
+			await Assert.That(plan.TryGetScriptByGuid(UnityGuid.Parse(GuidA), out (string Package, string Assembly, string Namespace, string Class) restored)).IsTrue();
+			await Assert.That(restored.Class).IsEqualTo("InputSystemUIInputModule");
 		}
 	}
 
 	[Test]
-	public void EditorBundleOfTheExactUnityVersionIsExact()
+	public async Task EditorBundleOfTheExactUnityVersionIsExact()
 	{
 		PackageScriptSet older = Set("com.unity.ugui", "1.0.0", ["UnityEngine.UI", "UnityEngine.UI", "Image", GuidA]);
 		older.Editors = ["2021.3.45f2"];
@@ -87,38 +95,38 @@ internal class PackageResolutionTests
 		newer.Editors = ["2021.3.58f1"];
 		ScriptIdentity used = new("UnityEngine.UI", "UnityEngine.UI", "Image");
 
-		PackageDecision decision = Single(PackageRestorationPlanner.Create(
+		PackageDecision decision = await Single(PackageRestorationPlanner.Create(
 			new Dictionary<string, string> { ["UnityEngine.UI"] = "com.unity.ugui" }, Scripts(used), Unity2021, Index(older, newer)));
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(decision.Restored, Is.True);
-			Assert.That(decision.VersionEvidence, Is.EqualTo(PackageVersionEvidence.Exact));
-			Assert.That(decision.Reason, Does.Contain("2021.3.58f1"));
+			await Assert.That(decision.Restored).IsTrue();
+			await Assert.That(decision.VersionEvidence).IsEqualTo(PackageVersionEvidence.Exact);
+			await Assert.That(decision.Reason).Contains("2021.3.58f1");
 		}
 	}
 
 	[Test]
-	public void EditorBundleOfAnotherPatchIsInferred()
+	public async Task EditorBundleOfAnotherPatchIsInferred()
 	{
 		PackageScriptSet bundle = Set("com.unity.ugui", "1.0.0", ["UnityEngine.UI", "UnityEngine.UI", "Image", GuidA]);
 		bundle.Editors = ["2021.3.45f2"];
 		ScriptIdentity used = new("UnityEngine.UI", "UnityEngine.UI", "Image");
 
-		PackageDecision decision = Single(PackageRestorationPlanner.Create(
+		PackageDecision decision = await Single(PackageRestorationPlanner.Create(
 			new Dictionary<string, string> { ["UnityEngine.UI"] = "com.unity.ugui" }, Scripts(used), Unity2021, Index(bundle)));
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(decision.Restored, Is.True);
-			Assert.That(decision.Version, Is.EqualTo("1.0.0"));
-			Assert.That(decision.VersionEvidence, Is.EqualTo(PackageVersionEvidence.Inferred));
-			Assert.That(decision.Reason, Does.Contain("2021.3.45f2"));
+			await Assert.That(decision.Restored).IsTrue();
+			await Assert.That(decision.Version).IsEqualTo("1.0.0");
+			await Assert.That(decision.VersionEvidence).IsEqualTo(PackageVersionEvidence.Inferred);
+			await Assert.That(decision.Reason).Contains("2021.3.45f2");
 		}
 	}
 
 	[Test]
-	public void ScriptFingerprintSelectsTheOnlyMatchingVersion()
+	public async Task ScriptFingerprintSelectsTheOnlyMatchingVersion()
 	{
 		string[] brain = ["Cinemachine", "Cinemachine", "CinemachineBrain", GuidA];
 		string[] camera = ["Cinemachine", "Cinemachine", "CinemachineVirtualCamera", GuidB];
@@ -128,39 +136,39 @@ internal class PackageResolutionTests
 		// Builds contain a MonoScript for every script file, including unused ones.
 		Dictionary<string, IReadOnlyCollection<ScriptIdentity>> all = Scripts(used, new("Cinemachine", "Cinemachine", "CinemachineVirtualCamera"), new("Cinemachine", "Cinemachine", "CinemachineSplineRoll"));
 
-		PackageDecision decision = Single(PackageRestorationPlanner.Create(
+		PackageDecision decision = await Single(PackageRestorationPlanner.Create(
 			new Dictionary<string, string> { ["Cinemachine"] = "com.unity.cinemachine" }, Scripts(used), Unity2021, index, null, all));
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
 			// 2.8.9 is the default for 2021.3, but it lacks a script the game has.
-			Assert.That(decision.Version, Is.EqualTo("2.10.3"));
-			Assert.That(decision.VersionEvidence, Is.EqualTo(PackageVersionEvidence.Matched));
-			Assert.That(decision.Candidates.Single(c => c.Version == "2.8.9").Missing, Is.EqualTo(1));
-			Assert.That(decision.Candidates.Single(c => c.Version == "2.10.3").Missing, Is.Zero);
+			await Assert.That(decision.Version).IsEqualTo("2.10.3");
+			await Assert.That(decision.VersionEvidence).IsEqualTo(PackageVersionEvidence.Matched);
+			await Assert.That(decision.Candidates.Single(c => c.Version == "2.8.9").Missing).IsEqualTo(1);
+			await Assert.That(decision.Candidates.Single(c => c.Version == "2.10.3").Missing).IsZero();
 		}
 	}
 
 	[Test]
-	public void DefaultVersionIsUsedWhenSeveralVersionsMatch()
+	public async Task DefaultVersionIsUsedWhenSeveralVersionsMatch()
 	{
 		string[] text = ["Unity.TextMeshPro", "TMPro", "TextMeshProUGUI", "f4688fdb7df04437aeb418b961361dc5"];
 		PackageScriptIndex index = Index(Set("com.unity.textmeshpro", "3.0.6", text), Set("com.unity.textmeshpro", "3.0.7", text), Set("com.unity.textmeshpro", "3.0.9", text));
 		ScriptIdentity used = new("Unity.TextMeshPro", "TMPro", "TextMeshProUGUI");
 
-		PackageDecision decision = Single(PackageRestorationPlanner.Create(
+		PackageDecision decision = await Single(PackageRestorationPlanner.Create(
 			new Dictionary<string, string> { ["Unity.TextMeshPro"] = "com.unity.textmeshpro" }, Scripts(used), Unity2021, index));
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(decision.Version, Is.EqualTo("3.0.6"));
-			Assert.That(decision.VersionEvidence, Is.EqualTo(PackageVersionEvidence.Inferred));
-			Assert.That(decision.MappedScriptCount, Is.EqualTo(1));
+			await Assert.That(decision.Version).IsEqualTo("3.0.6");
+			await Assert.That(decision.VersionEvidence).IsEqualTo(PackageVersionEvidence.Inferred);
+			await Assert.That(decision.MappedScriptCount).IsEqualTo(1);
 		}
 	}
 
 	[Test]
-	public void EditorMinimumExcludesOlderVersionsAndRecommendationIsTheDefault()
+	public async Task EditorMinimumExcludesOlderVersionsAndRecommendationIsTheDefault()
 	{
 		string[] brain = ["Cinemachine", "Cinemachine", "CinemachineBrain", GuidA];
 		PackageScriptIndex index = Index(
@@ -170,20 +178,20 @@ internal class PackageResolutionTests
 		ScriptIdentity used = new("Cinemachine", "Cinemachine", "CinemachineBrain");
 		Dictionary<string, EditorRecommendation> editor = new() { ["com.unity.cinemachine"] = new("2021.3.58f1", true, "2.10.3", "2.10.3") };
 
-		PackageDecision decision = Single(PackageRestorationPlanner.Create(
+		PackageDecision decision = await Single(PackageRestorationPlanner.Create(
 			new Dictionary<string, string> { ["Cinemachine"] = "com.unity.cinemachine" }, Scripts(used), Unity2021, index, null, null, editor));
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(decision.Version, Is.EqualTo("2.10.3"));
-			Assert.That(decision.VersionEvidence, Is.EqualTo(PackageVersionEvidence.Inferred));
-			Assert.That(decision.Reason, Does.Contain("Unity 2021.3.58f1 recommends"));
-			Assert.That(decision.Reason, Does.Contain("accepts version 2.10.3 or newer"));
+			await Assert.That(decision.Version).IsEqualTo("2.10.3");
+			await Assert.That(decision.VersionEvidence).IsEqualTo(PackageVersionEvidence.Inferred);
+			await Assert.That(decision.Reason).Contains("Unity 2021.3.58f1 recommends");
+			await Assert.That(decision.Reason).Contains("accepts version 2.10.3 or newer");
 		}
 	}
 
 	[Test]
-	public void MinimumOfAnotherEditorReleaseIsOnlyAPreference()
+	public async Task MinimumOfAnotherEditorReleaseIsOnlyAPreference()
 	{
 		string[] brain = ["Cinemachine", "Cinemachine", "CinemachineBrain", GuidA];
 		PackageScriptIndex index = Index(Set("com.unity.cinemachine", "2.8.9", brain), Set("com.unity.cinemachine", "2.10.3", brain));
@@ -191,14 +199,14 @@ internal class PackageResolutionTests
 		// The closest editor release is newer than the game's, so its minimum may not have applied to the game.
 		Dictionary<string, EditorRecommendation> editor = new() { ["com.unity.cinemachine"] = new("2021.3.58f1", false, "2.8.9", "2.10.3") };
 
-		PackageDecision decision = Single(PackageRestorationPlanner.Create(
+		PackageDecision decision = await Single(PackageRestorationPlanner.Create(
 			new Dictionary<string, string> { ["Cinemachine"] = "com.unity.cinemachine" }, Scripts(used), UnityVersion.Parse("2021.3.20f1"), index, null, null, editor));
 
-		Assert.That(decision.Version, Is.EqualTo("2.8.9"));
+		await Assert.That(decision.Version).IsEqualTo("2.8.9");
 	}
 
 	[Test]
-	public void RestoredPackageIsNotOlderThanAnotherRestoredPackageRequires()
+	public async Task RestoredPackageIsNotOlderThanAnotherRestoredPackageRequires()
 	{
 		string[] text = ["Unity.TextMeshPro", "TMPro", "TextMeshProUGUI", GuidA];
 		string[] image = ["UnityEngine.UI", "UnityEngine.UI", "Image", GuidB];
@@ -211,17 +219,17 @@ internal class PackageResolutionTests
 			assemblies, Scripts(new("Unity.TextMeshPro", "TMPro", "TextMeshProUGUI"), new("UnityEngine.UI", "UnityEngine.UI", "Image")), Unity2021, index);
 
 		PackageDecision ugui = plan.Decisions.Single(d => d.PackageName == "com.unity.ugui");
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
 			// 1.0.0 is the default for 2021.3, but the restored TextMeshPro needs 1.2.0.
-			Assert.That(ugui.Version, Is.EqualTo("1.2.0"));
-			Assert.That(ugui.Reason, Does.Contain("com.unity.textmeshpro 3.0.6 requires com.unity.ugui 1.2.0 or newer"));
-			Assert.That(plan.Dependencies, Does.Contain(new KeyValuePair<string, string>("com.unity.ugui", "1.2.0")));
+			await Assert.That(ugui.Version).IsEqualTo("1.2.0");
+			await Assert.That(ugui.Reason).Contains("com.unity.textmeshpro 3.0.6 requires com.unity.ugui 1.2.0 or newer");
+			await Assert.That(plan.Dependencies).Contains(new KeyValuePair<string, string>("com.unity.ugui", "1.2.0"));
 		}
 	}
 
 	[Test]
-	public void PackageIsLeftToThePackageManagerWhenNoRequiredVersionIsKnown()
+	public async Task PackageIsLeftToThePackageManagerWhenNoRequiredVersionIsKnown()
 	{
 		string[] text = ["Unity.TextMeshPro", "TMPro", "TextMeshProUGUI", GuidA];
 		PackageScriptSet tmp = Set("com.unity.textmeshpro", "3.0.6", text);
@@ -233,17 +241,17 @@ internal class PackageResolutionTests
 			assemblies, Scripts(new("Unity.TextMeshPro", "TMPro", "TextMeshProUGUI"), new("UnityEngine.UI", "UnityEngine.UI", "Image")), Unity2021, index);
 
 		PackageDecision ugui = plan.Decisions.Single(d => d.PackageName == "com.unity.ugui");
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(ugui.Restored, Is.True);
-			Assert.That(ugui.InManifest, Is.False);
-			Assert.That(plan.Dependencies.Select(p => p.Key), Is.EqualTo(new[] { "com.unity.textmeshpro" }));
-			Assert.That(plan.TryGetScriptByGuid(UnityGuid.Parse(GuidB), out _), Is.True);
+			await Assert.That(ugui.Restored).IsTrue();
+			await Assert.That(ugui.InManifest).IsFalse();
+			await Assert.That(plan.Dependencies.Select(p => p.Key)).IsEquivalentTo(new[] { "com.unity.textmeshpro" }, CollectionOrdering.Matching);
+			await Assert.That(plan.TryGetScriptByGuid(UnityGuid.Parse(GuidB), out _)).IsTrue();
 		}
 	}
 
 	[Test]
-	public void PackageIsNotRestoredWhenItsDependencyKeepsExportedAssemblies()
+	public async Task PackageIsNotRestoredWhenItsDependencyKeepsExportedAssemblies()
 	{
 		// TextMeshPro needs uGUI, but uGUI has a script no known version contains, so its assemblies are exported:
 		// restoring TextMeshPro would make the Package Manager install a second UnityEngine.UI.
@@ -256,18 +264,18 @@ internal class PackageResolutionTests
 		PackageRestorationPlan plan = PackageRestorationPlanner.Create(
 			assemblies, Scripts(new("Unity.TextMeshPro", "TMPro", "TextMeshProUGUI"), new("UnityEngine.UI", "UnityEngine.UI", "ModifiedImage")), Unity2021, index);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(plan.IsRestored("UnityEngine.UI"), Is.False);
-			Assert.That(plan.IsRestored("Unity.TextMeshPro"), Is.False);
-			Assert.That(plan.Decisions.Single(d => d.PackageName == "com.unity.textmeshpro").Reason, Does.Contain("depends on com.unity.ugui"));
-			Assert.That(plan.Dependencies, Is.Empty);
-			Assert.That(plan.RestoredScriptCount, Is.Zero);
+			await Assert.That(plan.IsRestored("UnityEngine.UI")).IsFalse();
+			await Assert.That(plan.IsRestored("Unity.TextMeshPro")).IsFalse();
+			await Assert.That(plan.Decisions.Single(d => d.PackageName == "com.unity.textmeshpro").Reason).Contains("depends on com.unity.ugui");
+			await Assert.That(plan.Dependencies).IsEmpty();
+			await Assert.That(plan.RestoredScriptCount).IsZero();
 		}
 	}
 
 	[Test]
-	public void UnusedDependencyIsRestoredWithThePackageThatNeedsIt()
+	public async Task UnusedDependencyIsRestoredWithThePackageThatNeedsIt()
 	{
 		string[] text = ["Unity.TextMeshPro", "TMPro", "TextMeshProUGUI", GuidA];
 		PackageScriptSet tmp = Set("com.unity.textmeshpro", "3.0.6", text);
@@ -280,17 +288,17 @@ internal class PackageResolutionTests
 			assemblies, Scripts(new ScriptIdentity("Unity.TextMeshPro", "TMPro", "TextMeshProUGUI")), Unity2021, index);
 
 		PackageDecision ugui = plan.Decisions.Single(d => d.PackageName == "com.unity.ugui");
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(plan.IsRestored("Unity.TextMeshPro"), Is.True);
-			Assert.That(ugui.Restored, Is.True);
-			Assert.That(ugui.InManifest, Is.False, "the Package Manager installs it as a dependency");
-			Assert.That(ugui.Reason, Does.Contain("com.unity.textmeshpro depends on this package"));
+			await Assert.That(plan.IsRestored("Unity.TextMeshPro")).IsTrue();
+			await Assert.That(ugui.Restored).IsTrue();
+			await Assert.That(ugui.InManifest).IsFalse().Because("the Package Manager installs it as a dependency");
+			await Assert.That(ugui.Reason).Contains("com.unity.textmeshpro depends on this package");
 		}
 	}
 
 	[Test]
-	public void DependencyTheGameOnlyNamesDoesNotKeepThePackageFromBeingRestored()
+	public async Task DependencyTheGameOnlyNamesDoesNotKeepThePackageFromBeingRestored()
 	{
 		// Cinemachine 2 depends on the Test Framework. Builds leave UnityEngine.TestRunner out but keep MonoScripts that name it,
 		// so nothing of the Test Framework is exported, and the copy the Package Manager installs conflicts with nothing.
@@ -308,19 +316,19 @@ internal class PackageResolutionTests
 		PackageRestorationPlan namesOnly = PackageRestorationPlanner.Create(assemblies, used, Unity2021, index, allScripts: all, absentAssemblies: ["UnityEngine.TestRunner"]);
 
 		PackageDecision testFramework = namesOnly.Decisions.Single(d => d.PackageName == "com.unity.test-framework");
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(withAssembly.IsRestored("Cinemachine"), Is.False, "the game's UnityEngine.TestRunner would be exported next to the package's");
-			Assert.That(namesOnly.IsRestored("Cinemachine"), Is.True);
-			Assert.That(namesOnly.Dependencies.Select(p => p.Key), Is.EqualTo(new[] { "com.unity.cinemachine" }));
-			Assert.That(testFramework.Restored, Is.True);
-			Assert.That(testFramework.InManifest, Is.False, "the Package Manager installs it as a dependency");
-			Assert.That(testFramework.Reason, Does.Contain("The game contains none of its assemblies"));
+			await Assert.That(withAssembly.IsRestored("Cinemachine")).IsFalse().Because("the game's UnityEngine.TestRunner would be exported next to the package's");
+			await Assert.That(namesOnly.IsRestored("Cinemachine")).IsTrue();
+			await Assert.That(namesOnly.Dependencies.Select(p => p.Key)).IsEquivalentTo(new[] { "com.unity.cinemachine" }, CollectionOrdering.Matching);
+			await Assert.That(testFramework.Restored).IsTrue();
+			await Assert.That(testFramework.InManifest).IsFalse().Because("the Package Manager installs it as a dependency");
+			await Assert.That(testFramework.Reason).Contains("The game contains none of its assemblies");
 		}
 	}
 
 	[Test]
-	public void DependencyRestoredForAPackageThatIsNotRestoredIsReleased()
+	public async Task DependencyRestoredForAPackageThatIsNotRestoredIsReleased()
 	{
 		// A needs B and C. B is restored for A, then C turns out not to be restorable, so A is not restored either.
 		// B must then be exported again, because nothing would install it.
@@ -332,17 +340,17 @@ internal class PackageResolutionTests
 		PackageRestorationPlan plan = PackageRestorationPlanner.Create(
 			assemblies, Scripts(new("Example.A", "A", "AScript"), new("Example.C", "C", "Unknown")), Unity2021, index);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(plan.IsRestored("Example.A"), Is.False);
-			Assert.That(plan.IsRestored("Example.B"), Is.False, "nothing would install it");
-			Assert.That(plan.IsRestored("Example.C"), Is.False);
-			Assert.That(plan.Dependencies, Is.Empty);
+			await Assert.That(plan.IsRestored("Example.A")).IsFalse();
+			await Assert.That(plan.IsRestored("Example.B")).IsFalse().Because("nothing would install it");
+			await Assert.That(plan.IsRestored("Example.C")).IsFalse();
+			await Assert.That(plan.Dependencies).IsEmpty();
 		}
 	}
 
 	[Test]
-	public void PackageWhoseUnknownDependencyProbablyDefinesAGameAssemblyIsNotRestored()
+	public async Task PackageWhoseUnknownDependencyProbablyDefinesAGameAssemblyIsNotRestored()
 	{
 		// The index does not describe light-transport, but the game's Unity.Rendering.LightTransport.Runtime is exported as before:
 		// restoring the core package would make the Package Manager install a second copy of it.
@@ -357,16 +365,16 @@ internal class PackageResolutionTests
 		PackageRestorationPlan without = PackageRestorationPlanner.Create(assemblies, used, Unity2021, index,
 			unattributedAssemblies: ["Unity.Multiplayer.Center.Common", "UnityEngine.PhysicsModule"]);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(withAssembly.IsRestored("Unity.RenderPipelines.Core.Runtime"), Is.False);
-			Assert.That(Single(withAssembly).Reason, Does.Contain("Unity.Rendering.LightTransport.Runtime"));
-			Assert.That(without.IsRestored("Unity.RenderPipelines.Core.Runtime"), Is.True, "unrelated assemblies and engine modules do not matter");
+			await Assert.That(withAssembly.IsRestored("Unity.RenderPipelines.Core.Runtime")).IsFalse();
+			await Assert.That((await Single(withAssembly)).Reason).Contains("Unity.Rendering.LightTransport.Runtime");
+			await Assert.That(without.IsRestored("Unity.RenderPipelines.Core.Runtime")).IsTrue().Because("unrelated assemblies and engine modules do not matter");
 		}
 	}
 
 	[Test]
-	public void PackageTheGameOnlyNamesIsNotRestoredOnItsOwn()
+	public async Task PackageTheGameOnlyNamesIsNotRestoredOnItsOwn()
 	{
 		PackageScriptIndex index = Index(Set("com.unity.test-framework", "1.1.33", ["UnityEditor.TestRunner", "UnityEditor.TestTools", "TestRunnerWindow", GuidB]));
 		Dictionary<string, string> assemblies = new() { ["UnityEngine.TestRunner"] = "com.unity.test-framework" };
@@ -374,17 +382,17 @@ internal class PackageResolutionTests
 		// Decompiled mode restores unused packages, but this one would replace nothing.
 		PackageRestorationPlan plan = PackageRestorationPlanner.Create(assemblies, Scripts(), Unity2021, index, restoreUnusedPackages: true, absentAssemblies: ["UnityEngine.TestRunner"]);
 
-		PackageDecision decision = Single(plan);
-		using (Assert.EnterMultipleScope())
+		PackageDecision decision = await Single(plan);
+		using (Assert.Multiple())
 		{
-			Assert.That(decision.Restored, Is.False);
-			Assert.That(decision.Reason, Does.Contain("contains none of the package's assemblies"));
-			Assert.That(plan.Dependencies, Is.Empty);
+			await Assert.That(decision.Restored).IsFalse();
+			await Assert.That(decision.Reason).Contains("contains none of the package's assemblies");
+			await Assert.That(plan.Dependencies).IsEmpty();
 		}
 	}
 
 	[Test]
-	public void UnusedPackageKeepsTheGameAssembliesUnlessRequested()
+	public async Task UnusedPackageKeepsTheGameAssembliesUnlessRequested()
 	{
 		PackageScriptIndex index = Index(Set("com.unity.mathematics", "1.2.6", ["Unity.Mathematics", "Unity.Mathematics", "math", GuidA]));
 		Dictionary<string, string> assemblies = new() { ["Unity.Mathematics"] = "com.unity.mathematics" };
@@ -392,62 +400,64 @@ internal class PackageResolutionTests
 		PackageRestorationPlan exported = PackageRestorationPlanner.Create(assemblies, Scripts(), Unity2021, index);
 		PackageRestorationPlan restored = PackageRestorationPlanner.Create(assemblies, Scripts(), Unity2021, index, restoreUnusedPackages: true);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(exported.IsRestored("Unity.Mathematics"), Is.False);
-			Assert.That(exported.Dependencies, Is.Empty);
-			Assert.That(restored.IsRestored("Unity.Mathematics"), Is.True);
-			Assert.That(restored.Dependencies, Is.EqualTo(new[] { new KeyValuePair<string, string>("com.unity.mathematics", "1.2.6") }));
+			await Assert.That(exported.IsRestored("Unity.Mathematics")).IsFalse();
+			await Assert.That(exported.Dependencies).IsEmpty();
+			await Assert.That(restored.IsRestored("Unity.Mathematics")).IsTrue();
+			await Assert.That(restored.Dependencies).IsEquivalentTo(new[] { new KeyValuePair<string, string>("com.unity.mathematics", "1.2.6") }, CollectionOrdering.Matching);
 		}
 	}
 
 	[Test]
-	public void PackageIsNotRestoredWhenAnAssemblyIsNotPartOfIt()
+	public async Task PackageIsNotRestoredWhenAnAssemblyIsNotPartOfIt()
 	{
 		string[] script = ["Unity.Timeline", "UnityEngine.Timeline", "TimelineAsset", GuidA];
 		PackageScriptIndex index = Index(Set("com.unity.timeline", "1.6.5", script));
 		Dictionary<string, string> assemblies = new() { ["Unity.Timeline"] = "com.unity.timeline", ["Unity.Timeline.Custom"] = "com.unity.timeline" };
 
-		PackageDecision decision = Single(PackageRestorationPlanner.Create(
+		PackageDecision decision = await Single(PackageRestorationPlanner.Create(
 			assemblies, Scripts(new ScriptIdentity("Unity.Timeline", "UnityEngine.Timeline", "TimelineAsset")), Unity2021, index));
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(decision.Restored, Is.False);
-			Assert.That(decision.Reason, Does.Contain("Unity.Timeline.Custom"));
+			await Assert.That(decision.Restored).IsFalse();
+			await Assert.That(decision.Reason).Contains("Unity.Timeline.Custom");
 		}
 	}
 
 	[Test]
-	public void PrecompiledAssembliesOfAPackageCount()
+	public async Task PrecompiledAssembliesOfAPackageCount()
 	{
 		PackageScriptSet set = Set("com.unity.nuget.newtonsoft-json", "3.2.1");
 		set.PrecompiledAssemblies = ["Newtonsoft.Json"];
 		PackageRestorationPlan plan = PackageRestorationPlanner.Create(
 			new Dictionary<string, string> { ["Newtonsoft.Json"] = "com.unity.nuget.newtonsoft-json" }, Scripts(), Unity2021, Index(set), restoreUnusedPackages: true);
-		Assert.That(plan.IsRestored("Newtonsoft.Json"), Is.True);
+		await Assert.That(plan.IsRestored("Newtonsoft.Json")).IsTrue();
 	}
 
-	[TestCase("UnityEngine.UnityConsentModule", ScriptOwnership.UnityBuiltIn)]
-	[TestCase("__Generated", ScriptOwnership.UnityBuiltIn)]
-	[TestCase("Unity.XR.Interaction.Toolkit.Samples.StarterAssets", ScriptOwnership.GameSource)]
-	[TestCase("UnityEngine.XR.LegacyInputHelpers", ScriptOwnership.UnityPackage)]
-	public void SpecialAssembliesAreClassified(string name, ScriptOwnership expected)
+	[Test]
+	[Arguments("UnityEngine.UnityConsentModule", ScriptOwnership.UnityBuiltIn)]
+	[Arguments("__Generated", ScriptOwnership.UnityBuiltIn)]
+	[Arguments("Unity.XR.Interaction.Toolkit.Samples.StarterAssets", ScriptOwnership.GameSource)]
+	[Arguments("UnityEngine.XR.LegacyInputHelpers", ScriptOwnership.UnityPackage)]
+	public async Task SpecialAssembliesAreClassified(string name, ScriptOwnership expected)
 	{
-		Assert.That(ScriptAssemblyClassifier.Classify(name, null, new Dictionary<string, UnityGuid>(), Unity2021), Is.EqualTo(expected));
+		await Assert.That(ScriptAssemblyClassifier.Classify(name, null, new Dictionary<string, UnityGuid>(), Unity2021)).IsEqualTo(expected);
 	}
 
-	[TestCase("[]")]
-	[TestCase("null")]
-	[TestCase("{ \"name\": 5 }")]
-	[TestCase("not json")]
-	public void MalformedPackageJsonIsIgnored(string packageJson)
+	[Test]
+	[Arguments("[]")]
+	[Arguments("null")]
+	[Arguments("{ \"name\": 5 }")]
+	[Arguments("not json")]
+	public async Task MalformedPackageJsonIsIgnored(string packageJson)
 	{
 		string root = Path.Combine(Path.GetTempPath(), "AssetRipperTests", "BrokenPackage_" + Guid.NewGuid().ToString("N"));
 		try
 		{
 			Write(root, "package.json", packageJson);
-			Assert.That(PackageFolderScanner.Scan(root), Is.Null);
+			await Assert.That(PackageFolderScanner.Scan(root)).IsNull();
 		}
 		finally
 		{
@@ -456,7 +466,7 @@ internal class PackageResolutionTests
 	}
 
 	[Test]
-	public void PackageArchiveIsScannedLikeAFolder()
+	public async Task PackageArchiveIsScannedLikeAFolder()
 	{
 		string root = Path.Combine(Path.GetTempPath(), "AssetRipperTests", "PackageArchive_" + Guid.NewGuid().ToString("N"));
 		try
@@ -477,15 +487,15 @@ internal class PackageResolutionTests
 
 			PackageScriptSet? set = PackageFolderScanner.Scan(archive);
 
-			Assert.That(set, Is.Not.Null);
-			using (Assert.EnterMultipleScope())
+			await Assert.That(set).IsNotNull();
+			using (Assert.Multiple())
 			{
-				Assert.That(set!.Version, Is.EqualTo("1.2.3"));
-				Assert.That(set.Scripts, Is.EqualTo(new[] { new[] { "Example.Widgets", "Example.Widgets", "Spinner", GuidA } }));
-				Assert.That(set.Dependencies, Is.EqualTo(new Dictionary<string, string> { ["com.unity.ugui"] = "1.0.0" }));
-				Assert.That(PackageLocations.TryGetArchiveVersion(archive, "com.example.widgets", out string? version), Is.True);
-				Assert.That(version, Is.EqualTo("1.2.3"));
-				Assert.That(PackageLocations.TryGetArchiveVersion(archive, "com.example", out _), Is.False);
+				await Assert.That(set!.Version).IsEqualTo("1.2.3");
+				await Assert.That(set.Scripts).IsEquivalentTo(new[] { new[] { "Example.Widgets", "Example.Widgets", "Spinner", GuidA } }, RowComparer, CollectionOrdering.Matching);
+				await Assert.That(set.Dependencies).IsEquivalentTo(new Dictionary<string, string> { ["com.unity.ugui"] = "1.0.0" });
+				await Assert.That(PackageLocations.TryGetArchiveVersion(archive, "com.example.widgets", out string? version)).IsTrue();
+				await Assert.That(version).IsEqualTo("1.2.3");
+				await Assert.That(PackageLocations.TryGetArchiveVersion(archive, "com.example", out _)).IsFalse();
 			}
 		}
 		finally
@@ -507,7 +517,7 @@ internal class PackageResolutionTests
 	}
 
 	[Test]
-	public void PackageWithAnUnknownScriptIsNotRestored()
+	public async Task PackageWithAnUnknownScriptIsNotRestored()
 	{
 		PackageScriptIndex index = Index(Set("com.unity.timeline", "1.6.5", ["Unity.Timeline", "UnityEngine.Timeline", "TimelineAsset", GuidA]));
 		ScriptIdentity known = new("Unity.Timeline", "UnityEngine.Timeline", "TimelineAsset");
@@ -516,35 +526,35 @@ internal class PackageResolutionTests
 		PackageRestorationPlan plan = PackageRestorationPlanner.Create(
 			new Dictionary<string, string> { ["Unity.Timeline"] = "com.unity.timeline" }, Scripts(known, unknown), Unity2021, index);
 
-		PackageDecision decision = Single(plan);
-		using (Assert.EnterMultipleScope())
+		PackageDecision decision = await Single(plan);
+		using (Assert.Multiple())
 		{
-			Assert.That(decision.Restored, Is.False);
-			Assert.That(decision.UnresolvedScripts, Is.EqualTo(new[] { "UnityEngine.Timeline.ModifiedTrack (Unity.Timeline)" }));
-			Assert.That(plan.IsRestored("Unity.Timeline"), Is.False);
-			Assert.That(plan.RestoredScriptCount, Is.Zero);
-			Assert.That(plan.Dependencies, Is.Empty);
+			await Assert.That(decision.Restored).IsFalse();
+			await Assert.That(decision.UnresolvedScripts).IsEquivalentTo(new[] { "UnityEngine.Timeline.ModifiedTrack (Unity.Timeline)" }, CollectionOrdering.Matching);
+			await Assert.That(plan.IsRestored("Unity.Timeline")).IsFalse();
+			await Assert.That(plan.RestoredScriptCount).IsZero();
+			await Assert.That(plan.Dependencies).IsEmpty();
 		}
 	}
 
 	[Test]
-	public void PackageWithoutKnownVersionsIsNotRestored()
+	public async Task PackageWithoutKnownVersionsIsNotRestored()
 	{
 		ScriptIdentity used = new("Unity.Splines", "UnityEngine.Splines", "SplineContainer");
-		PackageDecision decision = Single(PackageRestorationPlanner.Create(
+		PackageDecision decision = await Single(PackageRestorationPlanner.Create(
 			new Dictionary<string, string> { ["Unity.Splines"] = "com.unity.splines" }, Scripts(used), Unity2021, Index()));
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(decision.Restored, Is.False);
-			Assert.That(decision.Version, Is.Null);
-			Assert.That(decision.VersionEvidence, Is.EqualTo(PackageVersionEvidence.None));
-			Assert.That(decision.UnresolvedScripts, Has.Count.EqualTo(1));
+			await Assert.That(decision.Restored).IsFalse();
+			await Assert.That(decision.Version).IsNull();
+			await Assert.That(decision.VersionEvidence).IsEqualTo(PackageVersionEvidence.None);
+			await Assert.That(decision.UnresolvedScripts).Count().IsEqualTo(1);
 		}
 	}
 
 	[Test]
-	public void VersionsForNewerEditorsAreNotConsidered()
+	public async Task VersionsForNewerEditorsAreNotConsidered()
 	{
 		string[] script = ["Unity.Timeline", "UnityEngine.Timeline", "TimelineAsset", GuidA];
 		PackageScriptSet newer = Set("com.unity.timeline", "1.8.7", script);
@@ -552,60 +562,60 @@ internal class PackageResolutionTests
 		PackageScriptIndex index = Index(Set("com.unity.timeline", "1.6.5", script), newer);
 		ScriptIdentity used = new("Unity.Timeline", "UnityEngine.Timeline", "TimelineAsset");
 
-		PackageDecision decision = Single(PackageRestorationPlanner.Create(
+		PackageDecision decision = await Single(PackageRestorationPlanner.Create(
 			new Dictionary<string, string> { ["Unity.Timeline"] = "com.unity.timeline" }, Scripts(used), Unity2021, index));
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(decision.Version, Is.EqualTo("1.6.5"));
-			Assert.That(decision.Candidates.Select(c => c.Version), Is.EqualTo(new[] { "1.6.5" }));
+			await Assert.That(decision.Version).IsEqualTo("1.6.5");
+			await Assert.That(decision.Candidates.Select(c => c.Version)).IsEquivalentTo(new[] { "1.6.5" }, CollectionOrdering.Matching);
 		}
 	}
 
 	[Test]
-	public void PlansAreDeterministic()
+	public async Task PlansAreDeterministic()
 	{
 		string[] a = ["Unity.TextMeshPro", "TMPro", "TextMeshProUGUI", GuidA];
 		string[] b = ["Unity.TextMeshPro", "TMPro", "TMP_Dropdown", GuidB];
 		ScriptIdentity[] used = [new("Unity.TextMeshPro", "TMPro", "TMP_Dropdown"), new("Unity.TextMeshPro", "TMPro", "TextMeshProUGUI")];
-		string Describe(PackageScriptSet[] sets, ScriptIdentity[] scripts)
+		async Task<string> Describe(PackageScriptSet[] sets, ScriptIdentity[] scripts)
 		{
 			PackageRestorationPlan plan = PackageRestorationPlanner.Create(
 				new Dictionary<string, string> { ["Unity.TextMeshPro"] = "com.unity.textmeshpro" }, Scripts(scripts), Unity2021, Index(sets));
-			PackageDecision d = Single(plan);
+			PackageDecision d = await Single(plan);
 			return $"{d.Version}|{d.VersionEvidence}|{d.Reason}|{string.Join(",", d.Candidates)}";
 		}
 
-		string first = Describe([Set("com.unity.textmeshpro", "3.0.6", a, b), Set("com.unity.textmeshpro", "3.0.9", a, b)], used);
-		string second = Describe([Set("com.unity.textmeshpro", "3.0.9", a, b), Set("com.unity.textmeshpro", "3.0.6", a, b)], used.Reverse().ToArray());
-		Assert.That(second, Is.EqualTo(first));
+		string first = await Describe([Set("com.unity.textmeshpro", "3.0.6", a, b), Set("com.unity.textmeshpro", "3.0.9", a, b)], used);
+		string second = await Describe([Set("com.unity.textmeshpro", "3.0.9", a, b), Set("com.unity.textmeshpro", "3.0.6", a, b)], used.Reverse().ToArray());
+		await Assert.That(second).IsEqualTo(first);
 	}
 
 	[Test]
-	public void ScriptsWithoutNamespaceMatchByAssemblyAndClass()
+	public async Task ScriptsWithoutNamespaceMatchByAssemblyAndClass()
 	{
 		PackageScriptSet set = Set("com.unity.textmeshpro", "3.0.6",
 			["Unity.TextMeshPro", "TMPro", "TMP_Vertex", GuidA],
 			["Unity.TextMeshPro", "TMPro", "Shared", GuidB],
 			["Unity.TextMeshPro", "TMPro.Other", "Shared", GuidC]);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
 			// Unity leaves the namespace empty for files whose class is a struct, interface or enum.
-			Assert.That(set.TryGetGuid("Unity.TextMeshPro", "", "TMP_Vertex", out string? guid, out bool assemblyMatched), Is.True);
-			Assert.That(guid, Is.EqualTo(GuidA));
-			Assert.That(assemblyMatched, Is.True);
+			await Assert.That(set.TryGetGuid("Unity.TextMeshPro", "", "TMP_Vertex", out string? guid, out bool assemblyMatched)).IsTrue();
+			await Assert.That(guid).IsEqualTo(GuidA);
+			await Assert.That(assemblyMatched).IsTrue();
 			// Ambiguous in the assembly
-			Assert.That(set.TryGetGuid("Unity.TextMeshPro", "", "Shared", out _, out _), Is.False);
+			await Assert.That(set.TryGetGuid("Unity.TextMeshPro", "", "Shared", out _, out _)).IsFalse();
 			// A renamed assembly is matched by namespace and class only.
-			Assert.That(set.TryGetGuid("TextMeshPro", "TMPro", "TMP_Vertex", out _, out assemblyMatched), Is.True);
-			Assert.That(assemblyMatched, Is.False);
-			Assert.That(set.TryGetGuid("Unity.TextMeshPro", "TMPro", "Missing", out _, out _), Is.False);
+			await Assert.That(set.TryGetGuid("TextMeshPro", "TMPro", "TMP_Vertex", out _, out assemblyMatched)).IsTrue();
+			await Assert.That(assemblyMatched).IsFalse();
+			await Assert.That(set.TryGetGuid("Unity.TextMeshPro", "TMPro", "Missing", out _, out _)).IsFalse();
 		}
 	}
 
 	[Test]
-	public void IndexKeepsSameVersionContentsAndPutsLocalCopiesFirst()
+	public async Task IndexKeepsSameVersionContentsAndPutsLocalCopiesFirst()
 	{
 		PackageScriptSet embeddedA = Set("com.unity.ugui", "1.0.0", ["UnityEngine.UI", "UnityEngine.UI", "Image", GuidA]);
 		PackageScriptSet embeddedB = Set("com.unity.ugui", "1.0.0", ["UnityEngine.UI", "UnityEngine.UI", "Toggle", GuidB]);
@@ -618,96 +628,100 @@ internal class PackageResolutionTests
 		PackageScriptIndex index = Index(embeddedA, embeddedB, local, older, localAgain);
 		IReadOnlyList<PackageScriptSet> versions = index.GetVersions("com.unity.ugui");
 
-		Assert.That(versions, Is.EqualTo(new[] { older, localAgain, embeddedA, embeddedB }));
+		// The index must return the added sets themselves, so they are compared by reference.
+		IEqualityComparer<PackageScriptSet> sameInstance = ReferenceEqualityComparer.Instance;
+		await Assert.That(versions).IsEquivalentTo(new[] { older, localAgain, embeddedA, embeddedB }, sameInstance, CollectionOrdering.Matching);
 	}
 
-	[TestCase("1.0.0-preview.12", "1.0.0", -1)]
-	[TestCase("2.10.3", "2.8.9", 1)]
-	[TestCase("3.0.6", "3.0.6", 0)]
-	[TestCase("1.2", "1.2.0", 0)]
-	[TestCase("1.0.0-pre.2", "1.0.0-pre.1", 1)]
-	[TestCase("1.0.0-preview.9", "1.0.0-preview.12", -1)]
-	[TestCase("1.0.0-exp.4", "1.0.0-exp.4.1", -1)]
-	public void PackageVersionsCompareNumerically(string a, string b, int expected)
+	[Test]
+	[Arguments("1.0.0-preview.12", "1.0.0", -1)]
+	[Arguments("2.10.3", "2.8.9", 1)]
+	[Arguments("3.0.6", "3.0.6", 0)]
+	[Arguments("1.2", "1.2.0", 0)]
+	[Arguments("1.0.0-pre.2", "1.0.0-pre.1", 1)]
+	[Arguments("1.0.0-preview.9", "1.0.0-preview.12", -1)]
+	[Arguments("1.0.0-exp.4", "1.0.0-exp.4.1", -1)]
+	public async Task PackageVersionsCompareNumerically(string a, string b, int expected)
 	{
-		Assert.That(Math.Sign(PackageScriptIndex.ComparePackageVersions(a, b)), Is.EqualTo(expected));
+		await Assert.That(Math.Sign(PackageScriptIndex.ComparePackageVersions(a, b))).IsEqualTo(expected);
 	}
 
-	[TestCase(@"C:\Program Files\Unity\Hub\Editor\2022.3.62f3\Editor\Data\Resources\PackageManager\BuiltInPackages\com.unity.ugui", "2022.3.62f3")]
-	[TestCase(@"D:\Unity\6000.0.79f1\Editor\Data\Resources\PackageManager\BuiltInPackages\com.unity.ugui", "6000.0.79f1")]
-	[TestCase("/Applications/Unity/Hub/Editor/2021.3.45f1/Unity.app/Contents/Resources/PackageManager/BuiltInPackages/com.unity.ugui", "2021.3.45f1")]
-	[TestCase(@"C:\Users\me\AppData\Local\Unity\cache\packages\packages.unity.com\com.unity.textmeshpro@3.0.6", null)]
-	public void EditorVersionIsReadFromBuiltInPackageFolders(string folder, string? expected)
+	[Test]
+	[Arguments(@"C:\Program Files\Unity\Hub\Editor\2022.3.62f3\Editor\Data\Resources\PackageManager\BuiltInPackages\com.unity.ugui", "2022.3.62f3")]
+	[Arguments(@"D:\Unity\6000.0.79f1\Editor\Data\Resources\PackageManager\BuiltInPackages\com.unity.ugui", "6000.0.79f1")]
+	[Arguments("/Applications/Unity/Hub/Editor/2021.3.45f1/Unity.app/Contents/Resources/PackageManager/BuiltInPackages/com.unity.ugui", "2021.3.45f1")]
+	[Arguments(@"C:\Users\me\AppData\Local\Unity\cache\packages\packages.unity.com\com.unity.textmeshpro@3.0.6", null)]
+	public async Task EditorVersionIsReadFromBuiltInPackageFolders(string folder, string? expected)
 	{
 		bool found = PackageLocations.TryGetEditorVersion(folder, out string? version);
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(found, Is.EqualTo(expected is not null));
-			Assert.That(version, Is.EqualTo(expected));
+			await Assert.That(found).IsEqualTo(expected is not null);
+			await Assert.That(version).IsEqualTo(expected);
 		}
 	}
 
 	[Test]
-	public void BundlingEditorIsFoundForTheSameMinorVersion()
+	public async Task BundlingEditorIsFoundForTheSameMinorVersion()
 	{
 		PackageScriptSet set = Set("com.unity.ugui", "1.0.0");
 		set.Editors = ["2022.3.10f1", "2022.3.62f3", "2021.3.58f1"];
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(set.FindBundlingEditor(UnityVersion.Parse("2022.3.62f3"), out bool exact), Is.EqualTo("2022.3.62f3"));
-			Assert.That(exact, Is.True);
-			Assert.That(set.FindBundlingEditor(UnityVersion.Parse("2022.3.50f1"), out exact), Is.EqualTo("2022.3.62f3"));
-			Assert.That(exact, Is.False);
-			Assert.That(set.FindBundlingEditor(UnityVersion.Parse("2023.1.0f1"), out _), Is.Null);
+			await Assert.That(set.FindBundlingEditor(UnityVersion.Parse("2022.3.62f3"), out bool exact)).IsEqualTo("2022.3.62f3");
+			await Assert.That(exact).IsTrue();
+			await Assert.That(set.FindBundlingEditor(UnityVersion.Parse("2022.3.50f1"), out exact)).IsEqualTo("2022.3.62f3");
+			await Assert.That(exact).IsFalse();
+			await Assert.That(set.FindBundlingEditor(UnityVersion.Parse("2023.1.0f1"), out _)).IsNull();
 		}
 	}
 
 	[Test]
-	public void CatalogMapsAssembliesToPackages()
+	public async Task CatalogMapsAssembliesToPackages()
 	{
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(KnownPackageCatalog.GetPackageName("Unity.TextMeshPro", Unity2021), Is.EqualTo("com.unity.textmeshpro"));
-			Assert.That(KnownPackageCatalog.GetPackageName("Unity.TextMeshPro", UnityVersion.Parse("2023.2.0f1")), Is.EqualTo("com.unity.ugui"));
-			Assert.That(KnownPackageCatalog.GetPackageName("Unity.TextMeshPro", UnityVersion.Parse("6000.0.79f1")), Is.EqualTo("com.unity.ugui"));
-			Assert.That(KnownPackageCatalog.GetPackageName("UnityEngine.UI", UnityVersion.Parse("2019.1.0f1")), Is.Null);
-			Assert.That(KnownPackageCatalog.GetPackageName("UnityEngine.UI", UnityVersion.Parse("2019.2.0f1")), Is.EqualTo("com.unity.ugui"));
-			Assert.That(KnownPackageCatalog.GetPackageName("Unity.InputSystem.ForUI", Unity2021), Is.EqualTo("com.unity.inputsystem"));
-			Assert.That(KnownPackageCatalog.GetPackageName("Unity.Services.Core.Analytics", Unity2021), Is.EqualTo("com.unity.services.core"));
-			Assert.That(KnownPackageCatalog.GetPackageName("UnityEngine.Purchasing.Stores", Unity2021), Is.EqualTo("com.unity.purchasing"));
-			Assert.That(KnownPackageCatalog.GetPackageName("Purchasing.Common", Unity2021), Is.EqualTo("com.unity.purchasing"));
-			Assert.That(KnownPackageCatalog.GetPackageName("Assembly-CSharp", Unity2021), Is.Null);
-			Assert.That(KnownPackageCatalog.GetDefaultVersion("com.unity.textmeshpro", Unity2021, "Unity.TextMeshPro"), Is.EqualTo("3.0.6"));
-			Assert.That(KnownPackageCatalog.GetDefaultVersion("com.unity.cinemachine", UnityVersion.Parse("6000.0.79f1"), "Unity.Cinemachine"), Is.EqualTo("3.1.2"));
-			Assert.That(KnownPackageCatalog.IsEditorBundled("com.unity.ugui", Unity2021), Is.True);
-			Assert.That(KnownPackageCatalog.IsEditorBundled("com.unity.textmeshpro", Unity2021), Is.False);
+			await Assert.That(KnownPackageCatalog.GetPackageName("Unity.TextMeshPro", Unity2021)).IsEqualTo("com.unity.textmeshpro");
+			await Assert.That(KnownPackageCatalog.GetPackageName("Unity.TextMeshPro", UnityVersion.Parse("2023.2.0f1"))).IsEqualTo("com.unity.ugui");
+			await Assert.That(KnownPackageCatalog.GetPackageName("Unity.TextMeshPro", UnityVersion.Parse("6000.0.79f1"))).IsEqualTo("com.unity.ugui");
+			await Assert.That(KnownPackageCatalog.GetPackageName("UnityEngine.UI", UnityVersion.Parse("2019.1.0f1"))).IsNull();
+			await Assert.That(KnownPackageCatalog.GetPackageName("UnityEngine.UI", UnityVersion.Parse("2019.2.0f1"))).IsEqualTo("com.unity.ugui");
+			await Assert.That(KnownPackageCatalog.GetPackageName("Unity.InputSystem.ForUI", Unity2021)).IsEqualTo("com.unity.inputsystem");
+			await Assert.That(KnownPackageCatalog.GetPackageName("Unity.Services.Core.Analytics", Unity2021)).IsEqualTo("com.unity.services.core");
+			await Assert.That(KnownPackageCatalog.GetPackageName("UnityEngine.Purchasing.Stores", Unity2021)).IsEqualTo("com.unity.purchasing");
+			await Assert.That(KnownPackageCatalog.GetPackageName("Purchasing.Common", Unity2021)).IsEqualTo("com.unity.purchasing");
+			await Assert.That(KnownPackageCatalog.GetPackageName("Assembly-CSharp", Unity2021)).IsNull();
+			await Assert.That(KnownPackageCatalog.GetDefaultVersion("com.unity.textmeshpro", Unity2021, "Unity.TextMeshPro")).IsEqualTo("3.0.6");
+			await Assert.That(KnownPackageCatalog.GetDefaultVersion("com.unity.cinemachine", UnityVersion.Parse("6000.0.79f1"), "Unity.Cinemachine")).IsEqualTo("3.1.2");
+			await Assert.That(KnownPackageCatalog.IsEditorBundled("com.unity.ugui", Unity2021)).IsTrue();
+			await Assert.That(KnownPackageCatalog.IsEditorBundled("com.unity.textmeshpro", Unity2021)).IsFalse();
 		}
 	}
 
 	[Test]
-	public void AssembliesAreClassifiedByNameAndMetadata()
+	public async Task AssembliesAreClassifiedByNameAndMetadata()
 	{
 		Dictionary<string, UnityGuid> engine = new() { ["UnityEngine.CoreModule"] = UnityGuid.Parse(GuidA) };
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(ScriptAssemblyClassifier.Classify("UnityEngine.CoreModule", null, engine, Unity2021), Is.EqualTo(ScriptOwnership.UnityBuiltIn));
-			Assert.That(ScriptAssemblyClassifier.Classify("Assembly-CSharp", null, engine, Unity2021), Is.EqualTo(ScriptOwnership.GameSource));
-			Assert.That(ScriptAssemblyClassifier.Classify("Assembly-CSharp-firstpass", null, engine, Unity2021), Is.EqualTo(ScriptOwnership.GameSource));
-			Assert.That(ScriptAssemblyClassifier.Classify("Unity.TextMeshPro", null, engine, Unity2021), Is.EqualTo(ScriptOwnership.UnityPackage));
-			Assert.That(ScriptAssemblyClassifier.Classify("Unity.SomethingNew", null, engine, Unity2021), Is.EqualTo(ScriptOwnership.UnityPackage));
-			Assert.That(ScriptAssemblyClassifier.Classify("DOTween", null, engine, Unity2021), Is.EqualTo(ScriptOwnership.KnownThirdParty));
-			Assert.That(ScriptAssemblyClassifier.Classify("System.Memory", null, engine, Unity2021), Is.EqualTo(ScriptOwnership.Framework));
-			Assert.That(ScriptAssemblyClassifier.Classify("Game.Core", null, engine, Unity2021), Is.EqualTo(ScriptOwnership.GameSource));
-			Assert.That(ScriptAssemblyClassifier.Classify("Game.Core", CreateAssembly("Game.Core", new Version(0, 0, 0, 0)), engine, Unity2021), Is.EqualTo(ScriptOwnership.GameSource));
+			await Assert.That(ScriptAssemblyClassifier.Classify("UnityEngine.CoreModule", null, engine, Unity2021)).IsEqualTo(ScriptOwnership.UnityBuiltIn);
+			await Assert.That(ScriptAssemblyClassifier.Classify("Assembly-CSharp", null, engine, Unity2021)).IsEqualTo(ScriptOwnership.GameSource);
+			await Assert.That(ScriptAssemblyClassifier.Classify("Assembly-CSharp-firstpass", null, engine, Unity2021)).IsEqualTo(ScriptOwnership.GameSource);
+			await Assert.That(ScriptAssemblyClassifier.Classify("Unity.TextMeshPro", null, engine, Unity2021)).IsEqualTo(ScriptOwnership.UnityPackage);
+			await Assert.That(ScriptAssemblyClassifier.Classify("Unity.SomethingNew", null, engine, Unity2021)).IsEqualTo(ScriptOwnership.UnityPackage);
+			await Assert.That(ScriptAssemblyClassifier.Classify("DOTween", null, engine, Unity2021)).IsEqualTo(ScriptOwnership.KnownThirdParty);
+			await Assert.That(ScriptAssemblyClassifier.Classify("System.Memory", null, engine, Unity2021)).IsEqualTo(ScriptOwnership.Framework);
+			await Assert.That(ScriptAssemblyClassifier.Classify("Game.Core", null, engine, Unity2021)).IsEqualTo(ScriptOwnership.GameSource);
+			await Assert.That(ScriptAssemblyClassifier.Classify("Game.Core", CreateAssembly("Game.Core", new Version(0, 0, 0, 0)), engine, Unity2021)).IsEqualTo(ScriptOwnership.GameSource);
 			// A versioned assembly was built outside Unity: a precompiled plugin.
-			Assert.That(ScriptAssemblyClassifier.Classify("Vendor.Widgets", CreateAssembly("Vendor.Widgets", new Version(2, 4, 1, 0)), engine, Unity2021), Is.EqualTo(ScriptOwnership.UnknownExternal));
+			await Assert.That(ScriptAssemblyClassifier.Classify("Vendor.Widgets", CreateAssembly("Vendor.Widgets", new Version(2, 4, 1, 0)), engine, Unity2021)).IsEqualTo(ScriptOwnership.UnknownExternal);
 		}
 	}
 
 	[Test]
-	public void DeclaredVersionsAreReadFromConstantsAndStaticConstructors()
+	public async Task DeclaredVersionsAreReadFromConstantsAndStaticConstructors()
 	{
 		AssemblyDefinition assembly = CreateAssembly("Unity.InputSystem", new Version(0, 0, 0, 0));
 		ModuleDefinition module = assembly.ManifestModule!;
@@ -727,25 +741,25 @@ internal class PackageResolutionTests
 		instructions.Add(CilOpCodes.Stsfld, versionString);
 		instructions.Add(CilOpCodes.Ret);
 
-		Assert.That(PackageVersionProbe.FindDeclaredVersions(assembly), Is.EqualTo(new[] { "1.7.0", "1.7.0-pre.1" }));
+		await Assert.That(PackageVersionProbe.FindDeclaredVersions(assembly)).IsEquivalentTo(new[] { "1.7.0", "1.7.0-pre.1" }, CollectionOrdering.Matching);
 	}
 
 	[Test]
-	public void NamespaceOfTheFileClassIsFound()
+	public async Task NamespaceOfTheFileClassIsFound()
 	{
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(PackageFolderScanner.FindNamespace("namespace A.B;\npublic class C { }\n", "C"), Is.EqualTo("A.B"));
-			Assert.That(PackageFolderScanner.FindNamespace("namespace A\n{\n    namespace B\n    {\n        public sealed class C : X { }\n    }\n}\n", "C"), Is.EqualTo("A.B"));
-			Assert.That(PackageFolderScanner.FindNamespace("namespace A\n{\n    class X { }\n}\npublic class C { }\n", "C"), Is.EqualTo(""));
-			Assert.That(PackageFolderScanner.FindNamespace("// namespace Fake\nnamespace Real\n{\n    class C { }\n}\n", "C"), Is.EqualTo("Real"));
-			Assert.That(PackageFolderScanner.FindNamespace("namespace A\n{\n    class X { string s = \"class C\"; }\n}\nnamespace B\n{\n    struct C { }\n}\n", "C"), Is.EqualTo("B"));
-			Assert.That(PackageFolderScanner.FindNamespace("namespace A\n{\n    class CC { }\n}\n", "C"), Is.EqualTo("A"));
+			await Assert.That(PackageFolderScanner.FindNamespace("namespace A.B;\npublic class C { }\n", "C")).IsEqualTo("A.B");
+			await Assert.That(PackageFolderScanner.FindNamespace("namespace A\n{\n    namespace B\n    {\n        public sealed class C : X { }\n    }\n}\n", "C")).IsEqualTo("A.B");
+			await Assert.That(PackageFolderScanner.FindNamespace("namespace A\n{\n    class X { }\n}\npublic class C { }\n", "C")).IsEqualTo("");
+			await Assert.That(PackageFolderScanner.FindNamespace("// namespace Fake\nnamespace Real\n{\n    class C { }\n}\n", "C")).IsEqualTo("Real");
+			await Assert.That(PackageFolderScanner.FindNamespace("namespace A\n{\n    class X { string s = \"class C\"; }\n}\nnamespace B\n{\n    struct C { }\n}\n", "C")).IsEqualTo("B");
+			await Assert.That(PackageFolderScanner.FindNamespace("namespace A\n{\n    class CC { }\n}\n", "C")).IsEqualTo("A");
 		}
 	}
 
 	[Test]
-	public void PackageFolderScanReadsRuntimeScriptsOnly()
+	public async Task PackageFolderScanReadsRuntimeScriptsOnly()
 	{
 		string root = Path.Combine(Path.GetTempPath(), "AssetRipperTests", "PackageScan_" + Guid.NewGuid().ToString("N"));
 		try
@@ -763,19 +777,19 @@ internal class PackageResolutionTests
 
 			PackageScriptSet? set = PackageFolderScanner.Scan(root);
 
-			Assert.That(set, Is.Not.Null);
-			using (Assert.EnterMultipleScope())
+			await Assert.That(set).IsNotNull();
+			using (Assert.Multiple())
 			{
-				Assert.That(set!.Name, Is.EqualTo("com.example.widgets"));
-				Assert.That(set.Version, Is.EqualTo("1.2.3"));
-				Assert.That(set.Unity, Is.EqualTo("2021.3"));
-				Assert.That(set.Editors, Is.Null);
-				Assert.That(set.Assemblies, Is.EqualTo(new[] { "Example.Widgets" }));
-				Assert.That(set.Scripts, Is.EqualTo(new[]
+				await Assert.That(set!.Name).IsEqualTo("com.example.widgets");
+				await Assert.That(set.Version).IsEqualTo("1.2.3");
+				await Assert.That(set.Unity).IsEqualTo("2021.3");
+				await Assert.That(set.Editors).IsNull();
+				await Assert.That(set.Assemblies).IsEquivalentTo(new[] { "Example.Widgets" }, CollectionOrdering.Matching);
+				await Assert.That(set.Scripts).IsEquivalentTo(new[]
 				{
 					new[] { "Example.Widgets", "Example.Widgets", "Spinner", GuidA },
 					new[] { "Example.Widgets", "Example.Widgets.Data", "Range", GuidB },
-				}));
+				}, RowComparer, CollectionOrdering.Matching);
 			}
 		}
 		finally

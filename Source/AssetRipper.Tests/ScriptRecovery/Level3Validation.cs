@@ -16,18 +16,25 @@ namespace AssetRipper.Tests.ScriptRecovery;
 /// </summary>
 internal class Level3Validation
 {
+	/// <summary>
+	/// The inputs the test needs, reported when it is skipped.
+	/// </summary>
+	private const string Requirements = "Needs IL2CPP and Mono builds of the same project. Set ASSETRIPPER_ISIL_INPUT (folder with libil2cpp.so and global-metadata.dat), ASSETRIPPER_ISIL_VERSION, ASSETRIPPER_MONO_MANAGED and ASSETRIPPER_ISIL_OUTPUT.";
+
 	[Test]
-	[Explicit("Needs IL2CPP and Mono builds of the same project. Set ASSETRIPPER_ISIL_INPUT (folder with libil2cpp.so and global-metadata.dat), ASSETRIPPER_ISIL_VERSION, ASSETRIPPER_MONO_MANAGED and ASSETRIPPER_ISIL_OUTPUT.")]
-	public void RecoveredBodiesMatchTheMonoBuild()
+	[Explicit]
+	// Cpp2IlApi keeps the loaded game in static state, so this does not run alongside IsilExploration.
+	[NotInParallel(nameof(Cpp2IlApi))]
+	public async Task RecoveredBodiesMatchTheMonoBuild()
 	{
 		string? input = Environment.GetEnvironmentVariable("ASSETRIPPER_ISIL_INPUT");
 		string? version = Environment.GetEnvironmentVariable("ASSETRIPPER_ISIL_VERSION");
 		string? managed = Environment.GetEnvironmentVariable("ASSETRIPPER_MONO_MANAGED");
 		string? output = Environment.GetEnvironmentVariable("ASSETRIPPER_ISIL_OUTPUT");
-		Assume.That(input, Is.Not.Null.And.Not.Empty);
-		Assume.That(version, Is.Not.Null.And.Not.Empty);
-		Assume.That(managed, Is.Not.Null.And.Not.Empty);
-		Assume.That(output, Is.Not.Null.And.Not.Empty);
+		Skip.Unless(!string.IsNullOrEmpty(input), Requirements);
+		Skip.Unless(!string.IsNullOrEmpty(version), Requirements);
+		Skip.Unless(!string.IsNullOrEmpty(managed), Requirements);
+		Skip.Unless(!string.IsNullOrEmpty(output), Requirements);
 
 		RuntimeHelpers.RunClassConstructor(typeof(IL2CppManager).TypeHandle);
 		Cpp2IlApi.InitializeLibCpp2Il(Path.Combine(input!, "libil2cpp.so"), Path.Combine(input!, "global-metadata.dat"), UnityVersion.Parse(version!), false);
@@ -106,8 +113,8 @@ internal class Level3Validation
 			details.AppendLine($"TORTURE RECOVERED {method}: {pattern} ({confidence})");
 		}
 		File.WriteAllText(output!, summary + Environment.NewLine + details);
-		TestContext.Out.WriteLine(summary.ToString());
-		Assert.That(byPattern.Values.Sum(v => v.Different), Is.Zero, "Recovered bodies that differ from the original IL");
+		TestContext.Current?.Output.WriteLine(summary.ToString());
+		await Assert.That(byPattern.Values.Sum(v => v.Different)).IsZero().Because("Recovered bodies that differ from the original IL");
 	}
 
 	private static string Signature(MethodDefinition method)

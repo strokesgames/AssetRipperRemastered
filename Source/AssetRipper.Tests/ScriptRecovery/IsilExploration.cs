@@ -12,16 +12,23 @@ namespace AssetRipper.Tests.ScriptRecovery;
 /// </summary>
 internal class IsilExploration
 {
+	/// <summary>
+	/// The inputs the test needs, reported when it is skipped.
+	/// </summary>
+	private const string Requirements = "Needs an IL2CPP binary and metadata. Set ASSETRIPPER_ISIL_INPUT to a folder with libil2cpp.so and global-metadata.dat, ASSETRIPPER_ISIL_VERSION and ASSETRIPPER_ISIL_OUTPUT.";
+
 	[Test]
-	[Explicit("Needs an IL2CPP binary and metadata. Set ASSETRIPPER_ISIL_INPUT to a folder with libil2cpp.so and global-metadata.dat, ASSETRIPPER_ISIL_VERSION and ASSETRIPPER_ISIL_OUTPUT.")]
+	[Explicit]
+	// Cpp2IlApi keeps the loaded game in static state, so this does not run alongside Level3Validation.
+	[NotInParallel(nameof(Cpp2IlApi))]
 	public void DumpIsil()
 	{
 		string? input = Environment.GetEnvironmentVariable("ASSETRIPPER_ISIL_INPUT");
 		string? version = Environment.GetEnvironmentVariable("ASSETRIPPER_ISIL_VERSION");
 		string? output = Environment.GetEnvironmentVariable("ASSETRIPPER_ISIL_OUTPUT");
-		Assume.That(input, Is.Not.Null.And.Not.Empty);
-		Assume.That(version, Is.Not.Null.And.Not.Empty);
-		Assume.That(output, Is.Not.Null.And.Not.Empty);
+		Skip.Unless(!string.IsNullOrEmpty(input), Requirements);
+		Skip.Unless(!string.IsNullOrEmpty(version), Requirements);
+		Skip.Unless(!string.IsNullOrEmpty(output), Requirements);
 
 		RuntimeHelpers.RunClassConstructor(typeof(IL2CppManager).TypeHandle);
 		Cpp2IlApi.InitializeLibCpp2Il(Path.Combine(input!, "libil2cpp.so"), Path.Combine(input!, "global-metadata.dat"), UnityVersion.Parse(version!), false);

@@ -13,6 +13,7 @@ using AssetRipper.SourceGenerated.Classes.ClassID_4;
 using AssetRipper.SourceGenerated.Classes.ClassID_43;
 using AssetRipper.SourceGenerated.Extensions;
 using System.Numerics;
+using TUnit.Assertions.Enums;
 
 namespace AssetRipper.Tests.StaticMeshes;
 
@@ -24,7 +25,7 @@ internal class StaticMeshSeparationTests
 	private static readonly UnityVersion Unity54 = UnityVersion.Parse("5.4.6f3");
 
 	[Test]
-	public void InstancesAreSeparatedIntoLocalSpaceAndShareOneMesh()
+	public async Task InstancesAreSeparatedIntoLocalSpaceAndShareOneMesh()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh();
@@ -35,22 +36,22 @@ internal class StaticMeshSeparationTests
 		Process(scene);
 
 		IMesh? separated = a.MeshFilter.MeshP;
-		Assert.That(separated, Is.Not.Null);
-		using (Assert.EnterMultipleScope())
+		await Assert.That(separated).IsNotNull();
+		using (Assert.Multiple())
 		{
-			Assert.That(separated, Is.Not.SameAs(combined));
-			Assert.That(b.MeshFilter.MeshP, Is.SameAs(separated));
-			Assert.That(separated!.Name.String, Is.EqualTo("Rock"));
-			Assert.That(a.Renderer.StaticBatchInfo_C25!.IsDefault());
-			Assert.That(b.Renderer.StaticBatchInfo_C25!.IsDefault());
-			Assert.That(a.Renderer.StaticBatchRoot_C25P, Is.Null);
-			Assert.That(a.GameObject.StaticEditorFlags, Is.EqualTo(uint.MaxValue));
+			await Assert.That(separated).IsNotSameReferenceAs(combined);
+			await Assert.That(b.MeshFilter.MeshP).IsSameReferenceAs(separated);
+			await Assert.That(separated!.Name.String).IsEqualTo("Rock");
+			await Assert.That(a.Renderer.StaticBatchInfo_C25!.IsDefault()).IsTrue();
+			await Assert.That(b.Renderer.StaticBatchInfo_C25!.IsDefault()).IsTrue();
+			await Assert.That(a.Renderer.StaticBatchRoot_C25P).IsNull();
+			await Assert.That(a.GameObject.StaticEditorFlags).IsEqualTo(uint.MaxValue);
 		}
-		AssertMeshEquals(separated!, original);
+		await AssertMeshEquals(separated!, original);
 	}
 
 	[Test]
-	public void SameNameWithDifferentGeometryProducesOneMeshPerGeometry()
+	public async Task SameNameWithDifferentGeometryProducesOneMeshPerGeometry()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData small = StaticBatchingSimulator.CreateBoxMesh(size: 1);
@@ -62,19 +63,19 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(a.MeshFilter.MeshP, Is.SameAs(c.MeshFilter.MeshP));
-			Assert.That(a.MeshFilter.MeshP, Is.Not.SameAs(b.MeshFilter.MeshP));
-			Assert.That(a.MeshFilter.MeshP!.Name.String, Is.EqualTo("Crate"));
-			Assert.That(b.MeshFilter.MeshP!.Name.String, Is.EqualTo("Crate"));
+			await Assert.That(a.MeshFilter.MeshP).IsSameReferenceAs(c.MeshFilter.MeshP);
+			await Assert.That(a.MeshFilter.MeshP).IsNotSameReferenceAs(b.MeshFilter.MeshP);
+			await Assert.That(a.MeshFilter.MeshP!.Name.String).IsEqualTo("Crate");
+			await Assert.That(b.MeshFilter.MeshP!.Name.String).IsEqualTo("Crate");
 		}
-		AssertMeshEquals(a.MeshFilter.MeshP!, small);
-		AssertMeshEquals(b.MeshFilter.MeshP!, large);
+		await AssertMeshEquals(a.MeshFilter.MeshP!, small);
+		await AssertMeshEquals(b.MeshFilter.MeshP!, large);
 	}
 
 	[Test]
-	public void DifferentNamesAreNotMerged()
+	public async Task DifferentNamesAreNotMerged()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh();
@@ -84,15 +85,15 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(rock.MeshFilter.MeshP!.Name.String, Is.EqualTo("Rock"));
-			Assert.That(boulder.MeshFilter.MeshP!.Name.String, Is.EqualTo("Boulder"));
+			await Assert.That(rock.MeshFilter.MeshP!.Name.String).IsEqualTo("Rock");
+			await Assert.That(boulder.MeshFilter.MeshP!.Name.String).IsEqualTo("Boulder");
 		}
 	}
 
 	[Test]
-	public void ExistingMeshWithTheSameNameIsReused()
+	public async Task ExistingMeshWithTheSameNameIsReused()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh(subMeshCount: 2);
@@ -104,16 +105,16 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(a.MeshFilter.MeshP, Is.SameAs(existing));
-			Assert.That(b.MeshFilter.MeshP, Is.SameAs(existing));
-			Assert.That(CountMeshes(scene), Is.EqualTo(meshCountBefore), "No new mesh should be created");
+			await Assert.That(a.MeshFilter.MeshP).IsSameReferenceAs(existing);
+			await Assert.That(b.MeshFilter.MeshP).IsSameReferenceAs(existing);
+			await Assert.That(CountMeshes(scene)).IsEqualTo(meshCountBefore).Because("No new mesh should be created");
 		}
 	}
 
 	[Test]
-	public void ExistingMeshWithIdenticalGeometryIsReusedEvenWithAnotherName()
+	public async Task ExistingMeshWithIdenticalGeometryIsReusedEvenWithAnotherName()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh();
@@ -124,11 +125,11 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		Assert.That(a.MeshFilter.MeshP, Is.SameAs(existing));
+		await Assert.That(a.MeshFilter.MeshP).IsSameReferenceAs(existing);
 	}
 
 	[Test]
-	public void ExistingMeshWithDifferentGeometryIsNotReused()
+	public async Task ExistingMeshWithDifferentGeometryIsNotReused()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh();
@@ -139,14 +140,15 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		Assert.That(a.MeshFilter.MeshP, Is.Not.SameAs(existing));
-		AssertMeshEquals(a.MeshFilter.MeshP!, original);
+		await Assert.That(a.MeshFilter.MeshP).IsNotSameReferenceAs(existing);
+		await AssertMeshEquals(a.MeshFilter.MeshP!, original);
 	}
 
-	[TestCase("2021.3.58f1", false)]
-	[TestCase("2022.3.62f3", true)]
-	[TestCase("6000.2.6f2", true)]
-	public void MirroredInstancesAreRestored(string version, bool unityNegatesTangents)
+	[Test]
+	[Arguments("2021.3.58f1", false)]
+	[Arguments("2022.3.62f3", true)]
+	[Arguments("6000.2.6f2", true)]
+	public async Task MirroredInstancesAreRestored(string version, bool unityNegatesTangents)
 	{
 		StaticBatchingSimulator scene = new(UnityVersion.Parse(version)) { NegateMirroredTangents = unityNegatesTangents };
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh(subMeshCount: 2);
@@ -157,18 +159,19 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(mirrored.MeshFilter.MeshP, Is.SameAs(plain.MeshFilter.MeshP), "A mirrored instance should resolve to the same mesh as an unmirrored one");
-			Assert.That(doubleMirrored.MeshFilter.MeshP, Is.SameAs(plain.MeshFilter.MeshP));
+			await Assert.That(mirrored.MeshFilter.MeshP).IsSameReferenceAs(plain.MeshFilter.MeshP).Because("A mirrored instance should resolve to the same mesh as an unmirrored one");
+			await Assert.That(doubleMirrored.MeshFilter.MeshP).IsSameReferenceAs(plain.MeshFilter.MeshP);
 		}
-		AssertMeshEquals(mirrored.MeshFilter.MeshP!, original);
+		await AssertMeshEquals(mirrored.MeshFilter.MeshP!, original);
 	}
 
-	[TestCase("2021.3.58f1", false)]
-	[TestCase("2022.1.24f1", true)]
-	[TestCase("2022.3.62f3", true)]
-	public void TangentHandednessFallsBackToTheUnityVersion(string version, bool unityNegatesTangents)
+	[Test]
+	[Arguments("2021.3.58f1", false)]
+	[Arguments("2022.1.24f1", true)]
+	[Arguments("2022.3.62f3", true)]
+	public async Task TangentHandednessFallsBackToTheUnityVersion(string version, bool unityNegatesTangents)
 	{
 		// Without UV0, the handedness cannot be inferred from the geometry, so the Unity version decides.
 		StaticBatchingSimulator scene = new(UnityVersion.Parse(version)) { NegateMirroredTangents = unityNegatesTangents };
@@ -179,13 +182,14 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		AssertMeshEquals(mirrored.MeshFilter.MeshP!, original);
+		await AssertMeshEquals(mirrored.MeshFilter.MeshP!, original);
 	}
 
-	[TestCase("2022.1.24f1", false)]
-	[TestCase("2022.2.21f1", false)]
-	[TestCase("2022.3.62f3", true)]
-	public void TangentHandednessIsInferredFromTheGeometryOnUnity2022(string version, bool unityNegatesTangents)
+	[Test]
+	[Arguments("2022.1.24f1", false)]
+	[Arguments("2022.2.21f1", false)]
+	[Arguments("2022.3.62f3", true)]
+	public async Task TangentHandednessIsInferredFromTheGeometryOnUnity2022(string version, bool unityNegatesTangents)
 	{
 		// Only 2022.3 was measured, so for other 2022 versions the geometry decides. The version fallback would negate.
 		StaticBatchingSimulator scene = new(UnityVersion.Parse(version)) { NegateMirroredTangents = unityNegatesTangents };
@@ -196,14 +200,15 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		AssertMeshEquals(mirrored.MeshFilter.MeshP!, original);
+		await AssertMeshEquals(mirrored.MeshFilter.MeshP!, original);
 	}
 
-	[TestCase("2021.3.45f2", false)]
-	[TestCase("2021.3.58f1", false)]
-	[TestCase("6000.0.79f1", true)]
-	[TestCase("6000.2.6f2", true)]
-	public void MeasuredVersionsRestoreTangentsThatDisagreeWithUV0(string version, bool unityNegatesTangents)
+	[Test]
+	[Arguments("2021.3.45f2", false)]
+	[Arguments("2021.3.58f1", false)]
+	[Arguments("6000.0.79f1", true)]
+	[Arguments("6000.2.6f2", true)]
+	public async Task MeasuredVersionsRestoreTangentsThatDisagreeWithUV0(string version, bool unityNegatesTangents)
 	{
 		// Tangents that do not follow UV0 would mislead an inference from the geometry, so measured versions only use the version.
 		StaticBatchingSimulator scene = new(UnityVersion.Parse(version)) { NegateMirroredTangents = unityNegatesTangents };
@@ -219,12 +224,12 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		Assert.That(mirrored.MeshFilter.MeshP, Is.SameAs(plain.MeshFilter.MeshP));
-		AssertMeshEquals(mirrored.MeshFilter.MeshP!, original);
+		await Assert.That(mirrored.MeshFilter.MeshP).IsSameReferenceAs(plain.MeshFilter.MeshP);
+		await AssertMeshEquals(mirrored.MeshFilter.MeshP!, original);
 	}
 
 	[Test]
-	public void LightmapScaleOffsetIsRemovedFromLightmapUVs()
+	public async Task LightmapScaleOffsetIsRemovedFromLightmapUVs()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh();
@@ -234,17 +239,17 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(a.MeshFilter.MeshP, Is.SameAs(b.MeshFilter.MeshP), "Lightmapped instances of one mesh should share it");
+			await Assert.That(a.MeshFilter.MeshP).IsSameReferenceAs(b.MeshFilter.MeshP).Because("Lightmapped instances of one mesh should share it");
 			// The renderers keep their lightmap scale and offset, so the lightmaps still line up.
-			Assert.That(a.Renderer.LightmapTilingOffset_C25.CastToStruct(), Is.EqualTo(new Vector4(0.25f, 0.25f, 0.5f, 0.125f)));
+			await Assert.That(a.Renderer.LightmapTilingOffset_C25.CastToStruct()).IsEqualTo(new Vector4(0.25f, 0.25f, 0.5f, 0.125f));
 		}
-		AssertMeshEquals(a.MeshFilter.MeshP!, original);
+		await AssertMeshEquals(a.MeshFilter.MeshP!, original);
 	}
 
 	[Test]
-	public void LightmapUVsCopiedFromUV0AreRemoved()
+	public async Task LightmapUVsCopiedFromUV0AreRemoved()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh(includeUV1: false);
@@ -254,12 +259,12 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		Assert.That(a.MeshFilter.MeshP, Is.SameAs(b.MeshFilter.MeshP));
-		AssertMeshEquals(a.MeshFilter.MeshP!, original);
+		await Assert.That(a.MeshFilter.MeshP).IsSameReferenceAs(b.MeshFilter.MeshP);
+		await AssertMeshEquals(a.MeshFilter.MeshP!, original);
 	}
 
 	[Test]
-	public void SkewedHierarchyIsInverted()
+	public async Task SkewedHierarchyIsInverted()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh();
@@ -271,11 +276,11 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		AssertMeshEquals(child.MeshFilter.MeshP!, original);
+		await AssertMeshEquals(child.MeshFilter.MeshP!, original);
 	}
 
 	[Test]
-	public void StaticBatchRootIsRespected()
+	public async Task StaticBatchRootIsRespected()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh();
@@ -286,36 +291,36 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(a.Renderer.StaticBatchRoot_C25P, Is.Null);
+			await Assert.That(a.Renderer.StaticBatchRoot_C25P).IsNull();
 		}
-		AssertMeshEquals(a.MeshFilter.MeshP!, original);
+		await AssertMeshEquals(a.MeshFilter.MeshP!, original);
 	}
 
 	[Test]
-	public void SubsetIndicesAreSeparatedBeforeUnity55()
+	public async Task SubsetIndicesAreSeparatedBeforeUnity55()
 	{
 		StaticBatchingSimulator scene = new(Unity54);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh(subMeshCount: 2);
 		BatchedObject a = scene.AddInstance("Crate", original, new Vector3(2, 0, 0), Quaternion.CreateFromYawPitchRoll(0.3f, 0, 0), Vector3.One);
 		BatchedObject b = scene.AddInstance("Crate (1)", original, new Vector3(-2, 0, 0), Quaternion.Identity, Vector3.One);
 		scene.Batch();
-		Assert.That(b.Renderer.SubsetIndices_C25, Has.Count.EqualTo(2));
+		await Assert.That(b.Renderer.SubsetIndices_C25).Count().IsEqualTo(2);
 
 		Process(scene);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(a.Renderer.SubsetIndices_C25, Is.Empty);
-			Assert.That(b.Renderer.SubsetIndices_C25, Is.Empty);
-			Assert.That(a.MeshFilter.MeshP, Is.SameAs(b.MeshFilter.MeshP));
+			await Assert.That(a.Renderer.SubsetIndices_C25).IsEmpty();
+			await Assert.That(b.Renderer.SubsetIndices_C25).IsEmpty();
+			await Assert.That(a.MeshFilter.MeshP).IsSameReferenceAs(b.MeshFilter.MeshP);
 		}
-		AssertMeshEquals(a.MeshFilter.MeshP!, original);
+		await AssertMeshEquals(a.MeshFilter.MeshP!, original);
 	}
 
 	[Test]
-	public void SubMeshBoundsAreInLocalSpace()
+	public async Task SubMeshBoundsAreInLocalSpace()
 	{
 		StaticBatchingSimulator scene = new(Unity6);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh(subMeshCount: 3);
@@ -325,22 +330,22 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		Assert.That(MeshData.TryMakeFromMesh(a.MeshFilter.MeshP!, out MeshData separated));
-		Assert.That(separated.SubMeshes, Has.Length.EqualTo(3));
+		await Assert.That(MeshData.TryMakeFromMesh(a.MeshFilter.MeshP!, out MeshData separated)).IsTrue();
+		await Assert.That(separated.SubMeshes.Length).IsEqualTo(3);
 		for (int i = 0; i < separated.SubMeshes.Length; i++)
 		{
 			Bounds expected = original.SubMeshes[i].LocalBounds;
 			Bounds actual = separated.SubMeshes[i].LocalBounds;
-			using (Assert.EnterMultipleScope())
+			using (Assert.Multiple())
 			{
-				Assert.That(Vector3.Distance(actual.Center, expected.Center), Is.LessThan(1e-4f));
-				Assert.That(Vector3.Distance(actual.Extent, expected.Extent), Is.LessThan(1e-4f));
+				await Assert.That(Vector3.Distance(actual.Center, expected.Center)).IsLessThan(1e-4f);
+				await Assert.That(Vector3.Distance(actual.Extent, expected.Extent)).IsLessThan(1e-4f);
 			}
 		}
 	}
 
 	[Test]
-	public void OnlyBatchedSubMeshesAreRecovered()
+	public async Task OnlyBatchedSubMeshesAreRecovered()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh(subMeshCount: 2);
@@ -350,23 +355,24 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		Assert.That(MeshData.TryMakeFromMesh(partial.MeshFilter.MeshP!, out MeshData separated));
-		Assert.That(separated.SubMeshes, Has.Length.EqualTo(1));
+		await Assert.That(MeshData.TryMakeFromMesh(partial.MeshFilter.MeshP!, out MeshData separated)).IsTrue();
+		await Assert.That(separated.SubMeshes.Length).IsEqualTo(1);
 		// The first submesh starts at the first vertex, so its indices are unchanged.
 		uint[] indices = GetIndices(separated, 0);
-		Assert.That(indices, Is.EqualTo(GetIndices(original, 0)));
-		using (Assert.EnterMultipleScope())
+		await Assert.That(indices).IsEquivalentTo(GetIndices(original, 0), CollectionOrdering.Matching);
+		using (Assert.Multiple())
 		{
 			foreach (uint index in indices)
 			{
-				Assert.That(Vector3.Distance(separated.Vertices[index], original.Vertices[index]), Is.LessThan(1e-4f), $"Position {index}");
+				await Assert.That(Vector3.Distance(separated.Vertices[index], original.Vertices[index])).IsLessThan(1e-4f).Because($"Position {index}");
 			}
 		}
 	}
 
-	[TestCase(false)]
-	[TestCase(true)]
-	public void ExistingMeshWithUnbatchedSubMeshesIsReused(bool firstSubMeshUsesLaterVertices)
+	[Test]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task ExistingMeshWithUnbatchedSubMeshesIsReused(bool firstSubMeshUsesLaterVertices)
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh(subMeshCount: 2);
@@ -381,15 +387,15 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(a.MeshFilter.MeshP, Is.SameAs(existing));
-			Assert.That(b.MeshFilter.MeshP, Is.SameAs(existing));
+			await Assert.That(a.MeshFilter.MeshP).IsSameReferenceAs(existing);
+			await Assert.That(b.MeshFilter.MeshP).IsSameReferenceAs(existing);
 		}
 	}
 
 	[Test]
-	public void InstancesInDifferentCombinedMeshesShareOneMesh()
+	public async Task InstancesInDifferentCombinedMeshesShareOneMesh()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData small = StaticBatchingSimulator.CreateBoxMesh(size: 1);
@@ -402,19 +408,19 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(first.MeshFilter.MeshP, Is.SameAs(third.MeshFilter.MeshP));
-			Assert.That(first.MeshFilter.MeshP, Is.Not.SameAs(second.MeshFilter.MeshP));
-			Assert.That(firstScene.MainAsset, Is.InstanceOf<DeletedAssetsInformation>());
-			Assert.That(secondScene.MainAsset, Is.InstanceOf<DeletedAssetsInformation>());
+			await Assert.That(first.MeshFilter.MeshP).IsSameReferenceAs(third.MeshFilter.MeshP);
+			await Assert.That(first.MeshFilter.MeshP).IsNotSameReferenceAs(second.MeshFilter.MeshP);
+			await Assert.That(firstScene.MainAsset).IsAssignableTo<DeletedAssetsInformation>();
+			await Assert.That(secondScene.MainAsset).IsAssignableTo<DeletedAssetsInformation>();
 		}
-		AssertMeshEquals(first.MeshFilter.MeshP!, small);
-		AssertMeshEquals(second.MeshFilter.MeshP!, large);
+		await AssertMeshEquals(first.MeshFilter.MeshP!, small);
+		await AssertMeshEquals(second.MeshFilter.MeshP!, large);
 	}
 
 	[Test]
-	public void RealtimeLightmapUVsAreNotKept()
+	public async Task RealtimeLightmapUVsAreNotKept()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh();
@@ -424,12 +430,12 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		Assert.That(a.MeshFilter.MeshP, Is.SameAs(b.MeshFilter.MeshP), "Realtime lightmap UVs differ per renderer, so they must not prevent sharing");
-		AssertMeshEquals(a.MeshFilter.MeshP!, original);
+		await Assert.That(a.MeshFilter.MeshP).IsSameReferenceAs(b.MeshFilter.MeshP).Because("Realtime lightmap UVs differ per renderer, so they must not prevent sharing");
+		await AssertMeshEquals(a.MeshFilter.MeshP!, original);
 	}
 
 	[Test]
-	public void ExistingMeshIsReusedForRealtimeLightmappedInstances()
+	public async Task ExistingMeshIsReusedForRealtimeLightmappedInstances()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh(includeUV2: true);
@@ -440,15 +446,15 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(a.MeshFilter.MeshP, Is.SameAs(existing));
-			Assert.That(b.MeshFilter.MeshP, Is.SameAs(existing));
+			await Assert.That(a.MeshFilter.MeshP).IsSameReferenceAs(existing);
+			await Assert.That(b.MeshFilter.MeshP).IsSameReferenceAs(existing);
 		}
 	}
 
 	[Test]
-	public void WhiteFillerColorsDoNotPreventReusingTheOriginal()
+	public async Task WhiteFillerColorsDoNotPreventReusingTheOriginal()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh();
@@ -460,22 +466,23 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		Assert.That(plain.MeshFilter.MeshP, Is.SameAs(existing));
-		Assert.That(painted.MeshFilter.MeshP, Is.Not.SameAs(existing), "Painted vertex colors are not part of the original mesh");
-		Assert.That(MeshData.TryMakeFromMesh(painted.MeshFilter.MeshP!, out MeshData separated));
-		Assert.That(separated.HasColors);
-		using (Assert.EnterMultipleScope())
+		await Assert.That(plain.MeshFilter.MeshP).IsSameReferenceAs(existing);
+		await Assert.That(painted.MeshFilter.MeshP).IsNotSameReferenceAs(existing).Because("Painted vertex colors are not part of the original mesh");
+		await Assert.That(MeshData.TryMakeFromMesh(painted.MeshFilter.MeshP!, out MeshData separated)).IsTrue();
+		await Assert.That(separated.HasColors).IsTrue();
+		using (Assert.Multiple())
 		{
 			for (int i = 0; i < paint.Length; i++)
 			{
-				Assert.That(Vector4.Distance(separated.Colors![i].Vector, paint[i].Vector), Is.LessThan(0.01f), $"Color {i}");
+				await Assert.That(Vector4.Distance(separated.Colors![i].Vector, paint[i].Vector)).IsLessThan(0.01f).Because($"Color {i}");
 			}
 		}
 	}
 
-	[TestCase(true)]
-	[TestCase(false)]
-	public void LightmapUVsOfAnExistingMeshMustMatchForUV0Lightmapping(bool existingUV1IsCopyOfUV0)
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public async Task LightmapUVsOfAnExistingMeshMustMatchForUV0Lightmapping(bool existingUV1IsCopyOfUV0)
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh(includeUV1: false);
@@ -490,18 +497,18 @@ internal class StaticMeshSeparationTests
 
 		if (existingUV1IsCopyOfUV0)
 		{
-			Assert.That(a.MeshFilter.MeshP, Is.SameAs(existing));
+			await Assert.That(a.MeshFilter.MeshP).IsSameReferenceAs(existing);
 		}
 		else
 		{
 			// The renderer was lightmapped with UV0, so a mesh with another UV1 layout would change its lightmapping.
-			Assert.That(a.MeshFilter.MeshP, Is.Not.SameAs(existing));
-			AssertMeshEquals(a.MeshFilter.MeshP!, original);
+			await Assert.That(a.MeshFilter.MeshP).IsNotSameReferenceAs(existing);
+			await AssertMeshEquals(a.MeshFilter.MeshP!, original);
 		}
 	}
 
 	[Test]
-	public void ExistingMeshWithExtraChannelsIsNotReused()
+	public async Task ExistingMeshWithExtraChannelsIsNotReused()
 	{
 		// Static batching copies vertex colors, so an instance without colors did not use a mesh with colors.
 		StaticBatchingSimulator scene = new(Unity2022);
@@ -513,12 +520,12 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		Assert.That(a.MeshFilter.MeshP, Is.Not.SameAs(painted));
-		AssertMeshEquals(a.MeshFilter.MeshP!, original);
+		await Assert.That(a.MeshFilter.MeshP).IsNotSameReferenceAs(painted);
+		await AssertMeshEquals(a.MeshFilter.MeshP!, original);
 	}
 
 	[Test]
-	public void ExistingMeshWithExactChannelsIsPreferred()
+	public async Task ExistingMeshWithExactChannelsIsPreferred()
 	{
 		// Both meshes match an instance lightmapped with UV0: one without UV1, and one whose UV1 repeats UV0.
 		StaticBatchingSimulator scene = new(Unity2022);
@@ -530,11 +537,11 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		Assert.That(a.MeshFilter.MeshP, Is.SameAs(exact));
+		await Assert.That(a.MeshFilter.MeshP).IsSameReferenceAs(exact);
 	}
 
 	[Test]
-	public void LightmapUVRuleAppliesToEveryInstanceOfABox()
+	public async Task LightmapUVRuleAppliesToEveryInstanceOfABox()
 	{
 		// The unlit instance is the most precise one, so it provides the data of the box, but the lit one must still be protected.
 		StaticBatchingSimulator scene = new(Unity2022);
@@ -546,16 +553,16 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(lit.MeshFilter.MeshP, Is.SameAs(unlit.MeshFilter.MeshP));
-			Assert.That(lit.MeshFilter.MeshP, Is.Not.SameAs(unwrapped));
+			await Assert.That(lit.MeshFilter.MeshP).IsSameReferenceAs(unlit.MeshFilter.MeshP);
+			await Assert.That(lit.MeshFilter.MeshP).IsNotSameReferenceAs(unwrapped);
 		}
-		AssertMeshEquals(lit.MeshFilter.MeshP!, original);
+		await AssertMeshEquals(lit.MeshFilter.MeshP!, original);
 	}
 
 	[Test]
-	public void IncompleteTrianglesAreNotSeparated()
+	public async Task IncompleteTrianglesAreNotSeparated()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh();
@@ -564,17 +571,17 @@ internal class StaticMeshSeparationTests
 		IMesh combined = scene.Batch();
 		combined.SubMeshes[1].IndexCount--;
 
-		Assert.DoesNotThrow(() => Process(scene));
+		await Assert.That(() => Process(scene)).ThrowsNothing();
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(a.MeshFilter.MeshP, Is.Not.SameAs(combined));
-			Assert.That(b.MeshFilter.MeshP, Is.SameAs(combined));
+			await Assert.That(a.MeshFilter.MeshP).IsNotSameReferenceAs(combined);
+			await Assert.That(b.MeshFilter.MeshP).IsSameReferenceAs(combined);
 		}
 	}
 
 	[Test]
-	public void FullySeparatedCombinedMeshIsRemovedFromTheExport()
+	public async Task FullySeparatedCombinedMeshIsRemovedFromTheExport()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh();
@@ -585,16 +592,17 @@ internal class StaticMeshSeparationTests
 		Process(scene);
 
 		DeletedAssetsInformation? deleted = scene.GameData.GameBundle.FetchAssets().OfType<DeletedAssetsInformation>().SingleOrDefault();
-		Assert.That(deleted, Is.Not.Null);
-		using (Assert.EnterMultipleScope())
+		await Assert.That(deleted).IsNotNull();
+		using (Assert.Multiple())
 		{
-			Assert.That(deleted!.DeletedAssets, Is.EquivalentTo(new IUnityObjectBase[] { combined }));
-			Assert.That(combined.MainAsset, Is.SameAs(deleted));
+			// Assets are compared by reference, because the default comparer would compare them member by member.
+			await Assert.That(deleted!.DeletedAssets).IsEquivalentTo(new IUnityObjectBase[] { combined }, ReferenceEqualityComparer.Instance, CollectionOrdering.Any);
+			await Assert.That(combined.MainAsset).IsSameReferenceAs(deleted);
 		}
 	}
 
 	[Test]
-	public void CombinedMeshIsKeptWhileSomethingStillReferencesIt()
+	public async Task CombinedMeshIsKeptWhileSomethingStillReferencesIt()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh();
@@ -606,15 +614,15 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(scene.GameData.GameBundle.FetchAssets().OfType<DeletedAssetsInformation>(), Is.Empty);
-			Assert.That(combined.MainAsset, Is.Null);
+			await Assert.That(scene.GameData.GameBundle.FetchAssets().OfType<DeletedAssetsInformation>()).IsEmpty();
+			await Assert.That(combined.MainAsset).IsNull();
 		}
 	}
 
 	[Test]
-	public void SingleRendererCombinedMeshIsSeparated()
+	public async Task SingleRendererCombinedMeshIsSeparated()
 	{
 		StaticBatchingSimulator scene = new(Unity6);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh(subMeshCount: 2);
@@ -623,12 +631,12 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		Assert.That(only.MeshFilter.MeshP, Is.Not.SameAs(combined));
-		AssertMeshEquals(only.MeshFilter.MeshP!, original);
+		await Assert.That(only.MeshFilter.MeshP).IsNotSameReferenceAs(combined);
+		await AssertMeshEquals(only.MeshFilter.MeshP!, original);
 	}
 
 	[Test]
-	public void InvalidStaticBatchInfoLeavesTheRendererUnchanged()
+	public async Task InvalidStaticBatchInfoLeavesTheRendererUnchanged()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh();
@@ -637,19 +645,19 @@ internal class StaticMeshSeparationTests
 		IMesh combined = scene.Batch();
 		b.Renderer.StaticBatchInfo_C25!.FirstSubMesh = 40;
 
-		Assert.DoesNotThrow(() => Process(scene));
+		await Assert.That(() => Process(scene)).ThrowsNothing();
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(b.MeshFilter.MeshP, Is.SameAs(combined));
-			Assert.That(b.Renderer.StaticBatchInfo_C25!.FirstSubMesh, Is.EqualTo(40));
-			Assert.That(a.MeshFilter.MeshP, Is.Not.SameAs(combined));
-			Assert.That(combined.MainAsset, Is.Null, "The combined mesh is still used by the renderer that could not be separated");
+			await Assert.That(b.MeshFilter.MeshP).IsSameReferenceAs(combined);
+			await Assert.That(b.Renderer.StaticBatchInfo_C25!.FirstSubMesh).IsEqualTo((ushort)40);
+			await Assert.That(a.MeshFilter.MeshP).IsNotSameReferenceAs(combined);
+			await Assert.That(combined.MainAsset).IsNull().Because("The combined mesh is still used by the renderer that could not be separated");
 		}
 	}
 
 	[Test]
-	public void NothingIsCreatedWithoutStaticBatches()
+	public async Task NothingIsCreatedWithoutStaticBatches()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		CreateMesh(scene.Collection, "Rock", StaticBatchingSimulator.CreateBoxMesh());
@@ -657,11 +665,11 @@ internal class StaticMeshSeparationTests
 
 		Process(scene);
 
-		Assert.That(scene.GameData.GameBundle.FetchAssetCollections().Count(), Is.EqualTo(collectionCount));
+		await Assert.That(scene.GameData.GameBundle.FetchAssetCollections().Count()).IsEqualTo(collectionCount);
 	}
 
 	[Test]
-	public void SeparatedMeshesAreExportedAndCombinedMeshesAreNot()
+	public async Task SeparatedMeshesAreExportedAndCombinedMeshesAreNot()
 	{
 		StaticBatchingSimulator scene = new(Unity2022);
 		MeshData original = StaticBatchingSimulator.CreateBoxMesh();
@@ -673,28 +681,29 @@ internal class StaticMeshSeparationTests
 		VirtualFileSystem fileSystem = new();
 		new ExportHandler(new()).Export(scene.GameData, "output", fileSystem);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(fileSystem.File.Exists("/output/ExportedProject/Assets/Mesh/Rock.asset"));
-			Assert.That(fileSystem.File.Exists("/output/ExportedProject/Assets/Mesh/Combined Mesh (root_ scene).asset"), Is.False);
+			await Assert.That(fileSystem.File.Exists("/output/ExportedProject/Assets/Mesh/Rock.asset")).IsTrue();
+			await Assert.That(fileSystem.File.Exists("/output/ExportedProject/Assets/Mesh/Combined Mesh (root_ scene).asset")).IsFalse();
 		}
 	}
 
-	[TestCase(true)]
-	[TestCase(false)]
-	public void ProcessorIsIncludedOnlyWhenEnabled(bool enabled)
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public async Task ProcessorIsIncludedOnlyWhenEnabled(bool enabled)
 	{
 		FullConfiguration settings = new();
 		settings.ProcessingSettings.EnableStaticMeshSeparation = enabled;
 		TestExportHandler handler = new(settings);
 
-		Assert.That(handler.Processors.OfType<StaticMeshSeparationProcessor>().Any(), Is.EqualTo(enabled));
+		await Assert.That(handler.Processors.OfType<StaticMeshSeparationProcessor>().Any()).IsEqualTo(enabled);
 	}
 
 	[Test]
-	public void StaticMeshSeparationIsEnabledByDefault()
+	public async Task StaticMeshSeparationIsEnabledByDefault()
 	{
-		Assert.That(new FullConfiguration().ProcessingSettings.EnableStaticMeshSeparation, Is.True);
+		await Assert.That(new FullConfiguration().ProcessingSettings.EnableStaticMeshSeparation).IsTrue();
 	}
 
 	private static void Process(StaticBatchingSimulator scene)
@@ -715,42 +724,42 @@ internal class StaticMeshSeparationTests
 		return mesh;
 	}
 
-	private static void AssertMeshEquals(IMesh mesh, MeshData expected)
+	private static async Task AssertMeshEquals(IMesh mesh, MeshData expected)
 	{
-		Assert.That(MeshData.TryMakeFromMesh(mesh, out MeshData actual));
-		Assert.That(actual.Vertices, Has.Length.EqualTo(expected.Vertices.Length));
-		using (Assert.EnterMultipleScope())
+		await Assert.That(MeshData.TryMakeFromMesh(mesh, out MeshData actual)).IsTrue();
+		await Assert.That(actual.Vertices.Length).IsEqualTo(expected.Vertices.Length);
+		using (Assert.Multiple())
 		{
-			Assert.That(actual.HasUV1, Is.EqualTo(expected.HasUV1), "UV1 presence");
-			Assert.That(actual.HasUV2, Is.EqualTo(expected.HasUV2), "UV2 presence");
-			Assert.That(actual.HasColors, Is.EqualTo(expected.HasColors), "Color presence");
+			await Assert.That(actual.HasUV1).IsEqualTo(expected.HasUV1).Because("UV1 presence");
+			await Assert.That(actual.HasUV2).IsEqualTo(expected.HasUV2).Because("UV2 presence");
+			await Assert.That(actual.HasColors).IsEqualTo(expected.HasColors).Because("Color presence");
 		}
-		Assert.That(actual.SubMeshes, Has.Length.EqualTo(expected.SubMeshes.Length));
-		using (Assert.EnterMultipleScope())
+		await Assert.That(actual.SubMeshes.Length).IsEqualTo(expected.SubMeshes.Length);
+		using (Assert.Multiple())
 		{
 			for (int s = 0; s < expected.SubMeshes.Length; s++)
 			{
-				Assert.That(GetIndices(actual, s), Is.EqualTo(GetIndices(expected, s)), $"Indices of submesh {s}");
+				await Assert.That(GetIndices(actual, s)).IsEquivalentTo(GetIndices(expected, s), CollectionOrdering.Matching).Because($"Indices of submesh {s}");
 			}
 			for (int i = 0; i < expected.Vertices.Length; i++)
 			{
-				Assert.That(Vector3.Distance(actual.Vertices[i], expected.Vertices[i]), Is.LessThan(1e-4f), $"Position {i}");
-				Assert.That(Vector3.Distance(actual.Normals![i], expected.Normals![i]), Is.LessThan(1e-3f), $"Normal {i}");
+				await Assert.That(Vector3.Distance(actual.Vertices[i], expected.Vertices[i])).IsLessThan(1e-4f).Because($"Position {i}");
+				await Assert.That(Vector3.Distance(actual.Normals![i], expected.Normals![i])).IsLessThan(1e-3f).Because($"Normal {i}");
 				Vector4 actualTangent = actual.Tangents![i];
 				Vector4 expectedTangent = expected.Tangents![i];
-				Assert.That(Vector3.Distance(actualTangent.AsVector3(), expectedTangent.AsVector3()), Is.LessThan(1e-3f), $"Tangent {i}");
-				Assert.That(MathF.Sign(actualTangent.W), Is.EqualTo(MathF.Sign(expectedTangent.W)), $"Tangent handedness {i}");
+				await Assert.That(Vector3.Distance(actualTangent.AsVector3(), expectedTangent.AsVector3())).IsLessThan(1e-3f).Because($"Tangent {i}");
+				await Assert.That(MathF.Sign(actualTangent.W)).IsEqualTo(MathF.Sign(expectedTangent.W)).Because($"Tangent handedness {i}");
 				if (expected.HasUV0)
 				{
-					Assert.That(Vector2.Distance(actual.UV0![i], expected.UV0[i]), Is.LessThan(1e-4f), $"UV0 {i}");
+					await Assert.That(Vector2.Distance(actual.UV0![i], expected.UV0[i])).IsLessThan(1e-4f).Because($"UV0 {i}");
 				}
 				if (expected.HasUV1)
 				{
-					Assert.That(Vector2.Distance(actual.UV1![i], expected.UV1[i]), Is.LessThan(1e-4f), $"UV1 {i}");
+					await Assert.That(Vector2.Distance(actual.UV1![i], expected.UV1[i])).IsLessThan(1e-4f).Because($"UV1 {i}");
 				}
 				if (expected.HasUV2)
 				{
-					Assert.That(Vector2.Distance(actual.UV2![i], expected.UV2[i]), Is.LessThan(1e-4f), $"UV2 {i}");
+					await Assert.That(Vector2.Distance(actual.UV2![i], expected.UV2[i])).IsLessThan(1e-4f).Because($"UV2 {i}");
 				}
 			}
 		}

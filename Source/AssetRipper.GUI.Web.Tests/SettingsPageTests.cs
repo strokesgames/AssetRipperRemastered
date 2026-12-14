@@ -6,23 +6,25 @@ namespace AssetRipper.GUI.Web.Tests;
 public partial class SettingsPageTests
 {
 	[Test]
-	public void StaticMeshSeparationCheckBoxIsEnabled()
+	public async Task StaticMeshSeparationCheckBoxIsEnabled()
 	{
 		string input = GetCheckBoxInput("EnableStaticMeshSeparation");
-		Assert.That(input, Does.Not.Contain("disabled"));
+		await Assert.That(input).DoesNotContain("disabled");
 	}
 
+	// This changes the process-wide GameFileLoader.Settings, so it must not overlap other tests that change them.
 	[Test]
-	public void StaticMeshSeparationCheckBoxReflectsTheSetting()
+	[NotInParallel("GameFileLoader.Settings")]
+	public async Task StaticMeshSeparationCheckBoxReflectsTheSetting()
 	{
 		bool original = GameFileLoader.Settings.ProcessingSettings.EnableStaticMeshSeparation;
 		try
 		{
 			GameFileLoader.Settings.ProcessingSettings.EnableStaticMeshSeparation = true;
-			Assert.That(GetCheckBoxInput("EnableStaticMeshSeparation"), Does.Contain("checked"));
+			await Assert.That(GetCheckBoxInput("EnableStaticMeshSeparation")).Contains("checked");
 
 			GameFileLoader.Settings.ProcessingSettings.EnableStaticMeshSeparation = false;
-			Assert.That(GetCheckBoxInput("EnableStaticMeshSeparation"), Does.Not.Contain("checked"));
+			await Assert.That(GetCheckBoxInput("EnableStaticMeshSeparation")).DoesNotContain("checked");
 		}
 		finally
 		{
@@ -31,10 +33,10 @@ public partial class SettingsPageTests
 	}
 
 	[Test]
-	public void OtherPremiumCheckBoxesAreUnchanged()
+	public async Task OtherPremiumCheckBoxesAreUnchanged()
 	{
 		// Only static mesh separation was made available. Asset deduplication still requires the premium edition.
-		Assert.That(GetCheckBoxInput("EnableAssetDeduplication"), Does.Contain("disabled"));
+		await Assert.That(GetCheckBoxInput("EnableAssetDeduplication")).Contains("disabled");
 	}
 
 	private static string GetCheckBoxInput(string id)
@@ -42,7 +44,7 @@ public partial class SettingsPageTests
 		StringWriter writer = new();
 		SettingsPage.Instance.WriteInnerContent(writer);
 		Match match = InputRegex().Matches(writer.ToString()).FirstOrDefault(m => m.Value.Contains($"id=\"{id}\"", StringComparison.Ordinal))
-			?? throw new AssertionException($"No checkbox with id {id}");
+			?? throw new InvalidOperationException($"No checkbox with id {id}");
 		return match.Value;
 	}
 

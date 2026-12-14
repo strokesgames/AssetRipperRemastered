@@ -7,15 +7,18 @@ namespace AssetRipper.GUI.Web.Tests;
 
 public partial class ScriptRecoverySettingsTests
 {
-	[TestCase(nameof(ExportSettings.JustMakeItCompile))]
-	[TestCase(nameof(ExportSettings.RestorePackageScriptReferences))]
-	public void CheckBoxIsAvailable(string id)
+	[Test]
+	[Arguments(nameof(ExportSettings.JustMakeItCompile))]
+	[Arguments(nameof(ExportSettings.RestorePackageScriptReferences))]
+	public async Task CheckBoxIsAvailable(string id)
 	{
-		Assert.That(GetCheckBoxInput(id), Does.Not.Contain("disabled"));
+		await Assert.That(GetCheckBoxInput(id)).DoesNotContain("disabled");
 	}
 
+	// This changes the process-wide GameFileLoader.Settings, so it must not overlap other tests that change them.
 	[Test]
-	public void CheckBoxesReflectTheSettingsIndependently()
+	[NotInParallel("GameFileLoader.Settings")]
+	public async Task CheckBoxesReflectTheSettingsIndependently()
 	{
 		ExportSettings settings = GameFileLoader.Settings.ExportSettings;
 		(bool jmic, bool rpsr) = (settings.JustMakeItCompile, settings.RestorePackageScriptReferences);
@@ -25,10 +28,10 @@ public partial class ScriptRecoverySettingsTests
 			{
 				settings.JustMakeItCompile = a;
 				settings.RestorePackageScriptReferences = b;
-				using (Assert.EnterMultipleScope())
+				using (Assert.Multiple())
 				{
-					Assert.That(GetCheckBoxInput(nameof(ExportSettings.JustMakeItCompile)).Contains("checked"), Is.EqualTo(a));
-					Assert.That(GetCheckBoxInput(nameof(ExportSettings.RestorePackageScriptReferences)).Contains("checked"), Is.EqualTo(b));
+					await Assert.That(GetCheckBoxInput(nameof(ExportSettings.JustMakeItCompile)).Contains("checked")).IsEqualTo(a);
+					await Assert.That(GetCheckBoxInput(nameof(ExportSettings.RestorePackageScriptReferences)).Contains("checked")).IsEqualTo(b);
 				}
 			}
 		}
@@ -39,18 +42,18 @@ public partial class ScriptRecoverySettingsTests
 	}
 
 	[Test]
-	public void SettingsAreOffByDefault()
+	public async Task SettingsAreOffByDefault()
 	{
 		ExportSettings settings = new();
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(settings.JustMakeItCompile, Is.False);
-			Assert.That(settings.RestorePackageScriptReferences, Is.False);
+			await Assert.That(settings.JustMakeItCompile).IsFalse();
+			await Assert.That(settings.RestorePackageScriptReferences).IsFalse();
 		}
 	}
 
 	[Test]
-	public void PageDescribesTheOptionsWithoutPremiumBranding()
+	public async Task PageDescribesTheOptionsWithoutPremiumBranding()
 	{
 		StringWriter writer = new();
 		SettingsPage.Instance.WriteInnerContent(writer);
@@ -65,15 +68,15 @@ public partial class ScriptRecoverySettingsTests
 			Localization.RestorePackageScriptReferencesDescription,
 			Localization.ScriptContentLevel3Description,
 		];
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
 			foreach (string text in texts)
 			{
-				Assert.That(text, Is.Not.Empty);
-				Assert.That(text, Does.Not.Contain("premium").IgnoreCase);
+				await Assert.That(text).IsNotEmpty();
+				await Assert.That(text).DoesNotContain("premium", StringComparison.OrdinalIgnoreCase);
 			}
-			Assert.That(html, Does.Contain(Localization.JustMakeItCompileDescription));
-			Assert.That(html, Does.Contain(Localization.RestorePackageScriptReferencesDescription));
+			await Assert.That(html).Contains(Localization.JustMakeItCompileDescription);
+			await Assert.That(html).Contains(Localization.RestorePackageScriptReferencesDescription);
 		}
 	}
 
@@ -82,7 +85,7 @@ public partial class ScriptRecoverySettingsTests
 		StringWriter writer = new();
 		SettingsPage.Instance.WriteInnerContent(writer);
 		Match match = InputRegex().Matches(writer.ToString()).FirstOrDefault(m => m.Value.Contains($"id=\"{id}\"", StringComparison.Ordinal))
-			?? throw new AssertionException($"No checkbox with id {id}");
+			?? throw new InvalidOperationException($"No checkbox with id {id}");
 		return match.Value;
 	}
 

@@ -15,11 +15,11 @@ namespace AssetRipper.Tests.ScriptRecovery;
 internal class PackageIndexGenerator
 {
 	[Test]
-	[Explicit("Writes the embedded package index from local Unity packages.")]
+	[Explicit]
 	public void GenerateEmbeddedPackageIndex()
 	{
 		string? output = Environment.GetEnvironmentVariable("ASSETRIPPER_PACKAGE_INDEX_OUTPUT");
-		Assume.That(output, Is.Not.Null.And.Not.Empty);
+		Skip.Unless(!string.IsNullOrEmpty(output), "Writes the embedded package index from local Unity packages. Set ASSETRIPPER_PACKAGE_INDEX_OUTPUT to the path to write.");
 
 		List<PackageScriptSet> sets = [];
 		foreach (string package in KnownPackageCatalog.AllPackageNames)
@@ -76,7 +76,7 @@ internal class PackageIndexGenerator
 				JsonSerializer.Serialize(stream, file, PackageScriptIndexFileContext.Default.PackageScriptIndexFile);
 			}
 		}
-		TestContext.Out.WriteLine($"Wrote {sets.Count} package versions with {sets.Sum(s => s.Scripts.Count)} scripts to {output}");
+		TestContext.Current?.Output.WriteLine($"Wrote {sets.Count} package versions with {sets.Sum(s => s.Scripts.Count)} scripts to {output}");
 	}
 
 	private static bool SameScripts(PackageScriptSet a, PackageScriptSet b)

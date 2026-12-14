@@ -1,4 +1,4 @@
-﻿**/.vs/
+**/.vs/
 **/*.csproj.user
 packages/
 **/packages.config
@@ -12,6 +12,7 @@ bin
 *.blend1
 launchSettings.json
 .DS_Store
+TestResults/
 
 # =====================================================================
 # AssetRipperRemastered
@@ -28,7 +29,6 @@ launchSettings.json
 # ---------------------------------------------------------------------
 [Pp]ublish/
 *.pdb
-TestResults/
 *.trx
 *.coverage
 coverage*.json

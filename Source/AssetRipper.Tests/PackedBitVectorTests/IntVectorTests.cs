@@ -13,33 +13,55 @@ public class IntVectorTests
 	private static readonly ushort[] shorts = MakeShorts(20);
 
 	[Test]
-	public void UnpackedIntsAreTheSameAsTheOriginals()
+	public async Task UnpackedIntsAreTheSameAsTheOriginals()
 	{
 		PackedBitVector_Int32 packedVector = new();
 		packedVector.PackUInts(ints);
 		uint[] unpackedInts = packedVector.UnpackUInts();
 
-		Assert.That(unpackedInts, Is.EqualTo(ints));
+		await Assert.That(unpackedInts.SequenceEqual(ints)).IsTrue();
 	}
 
 	[Test]
-	public void UnpackedShortsAreTheSameAsTheOriginals()
+	public async Task UnpackedShortsAreTheSameAsTheOriginals()
 	{
 		PackedBitVector_Int32 packedVector = new();
 		packedVector.PackUShorts(shorts);
 		ushort[] unpackedShorts = packedVector.UnpackUShorts();
 
-		Assert.That(unpackedShorts, Is.EqualTo(shorts));
+		await Assert.That(unpackedShorts.SequenceEqual(shorts)).IsTrue();
 	}
 
 	[Test]
-	public void OldUnpackMethodIsConsistent()
+	public async Task OldUnpackMethodIsConsistent()
 	{
 		PackedBitVector_Int32 packedVector = new();
 		packedVector.PackUInts(ints);
 		uint[] unpackedInts = packedVector.UnpackInts().Select(x => unchecked((uint)x)).ToArray();
 
-		Assert.That(unpackedInts, Is.EqualTo(ints));
+		await Assert.That(unpackedInts.SequenceEqual(ints)).IsTrue();
+	}
+
+	[Test]
+	public async Task FullWidthUIntsRoundTrip()
+	{
+		uint[] values = [uint.MaxValue, 0, uint.MaxValue, 1u << 31];
+		PackedBitVector_Int32 packedVector = new();
+		packedVector.PackUInts(values);
+
+		await Assert.That(packedVector.BitSize).IsEqualTo((byte)32);
+		await Assert.That(packedVector.UnpackUInts().SequenceEqual(values)).IsTrue();
+	}
+
+	[Test]
+	public async Task FullWidthIntsRoundTrip()
+	{
+		int[] values = [-1, 0, int.MinValue, int.MaxValue];
+		PackedBitVector_Int32 packedVector = new();
+		packedVector.PackInts(values);
+
+		await Assert.That(packedVector.BitSize).IsEqualTo((byte)32);
+		await Assert.That(packedVector.UnpackInts().SequenceEqual(values)).IsTrue();
 	}
 
 	private static uint[] MakeInts(int count)

@@ -25,14 +25,14 @@ The repository is private for now. To get access, report a problem or suggest so
 
 ## Building and testing
 
-You need the [.NET SDK](https://dotnet.microsoft.com/download) **10.0.401 or newer**. Older .NET 10 SDKs cannot compile this repository.
+You need the [.NET 11 SDK](https://dotnet.microsoft.com/download) (**11.0.101 or newer**).
 
 ```
 dotnet build Source/AssetRipper.GUI.Free/AssetRipper.GUI.Free.csproj -c Release
-dotnet test Source/AssetRipper.Tests/AssetRipper.Tests.csproj
+dotnet test
 ```
 
-Run every `*.Tests` project under `Source` before opening a pull request. Some tests are marked `[Explicit]` because they need large external inputs, such as Unity builds or the Unity package cache. They only run when selected on purpose, and the attribute on each one says what it needs.
+Run the whole suite (`dotnet test` from the repository root) before opening a pull request; use `--project` to run a single test project. Tests use [TUnit](https://tunit.dev/), like upstream. Some tests are marked `[Explicit]` because they need large external inputs, such as Unity builds or the Unity package cache. They only run when selected on purpose, and the attribute on each one says what it needs.
 
 ## Text and translations
 

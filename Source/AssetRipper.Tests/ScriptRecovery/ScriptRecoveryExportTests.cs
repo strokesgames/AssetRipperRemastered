@@ -21,13 +21,15 @@ using AssetRipper.SourceGenerated.Extensions;
 
 namespace AssetRipper.Tests.ScriptRecovery;
 
+// The hooks change ScriptRecoveryContext.ScanLocalPackages, a static setting, so these tests run one at a time.
+[NotInParallel(nameof(ScriptRecoveryContext.ScanLocalPackages))]
 internal class ScriptRecoveryExportTests
 {
 	private const string TextMeshProUguiGuid = "f4688fdb7df04437aeb418b961361dc5";
 	private static readonly UnityVersion Unity2021 = UnityVersion.Parse("2021.3.58f1");
 	private bool scanLocalPackages;
 
-	[SetUp]
+	[Before(HookType.Test)]
 	public void SetUp()
 	{
 		// Only the embedded package index, so results do not depend on this machine.
@@ -35,119 +37,119 @@ internal class ScriptRecoveryExportTests
 		ScriptRecoveryContext.ScanLocalPackages = false;
 	}
 
-	[TearDown]
+	[After(HookType.Test)]
 	public void TearDown()
 	{
 		ScriptRecoveryContext.ScanLocalPackages = scanLocalPackages;
 	}
 
 	[Test]
-	public void RestoredPackageScriptsPointToThePackageAndTheManifestListsIt()
+	public async Task RestoredPackageScriptsPointToThePackageAndTheManifestListsIt()
 	{
 		VirtualFileSystem fileSystem = ExportCorpus(jmic: false, rpsr: true);
 
 		string label = ReadMonoBehaviour(fileSystem, "Label");
 		string manifest = fileSystem.File.ReadAllText("/output/ExportedProject/Packages/manifest.json");
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(label, Does.Contain($"m_Script: {{fileID: 11500000, guid: {TextMeshProUguiGuid}, type: 3}}"));
-			Assert.That(manifest, Does.Contain("\"com.unity.textmeshpro\": \"3.0.6\""));
+			await Assert.That(label).Contains($"m_Script: {{fileID: 11500000, guid: {TextMeshProUguiGuid}, type: 3}}");
+			await Assert.That(manifest).Contains("\"com.unity.textmeshpro\": \"3.0.6\"");
 			// The package's own assembly is not exported as a script or plugin.
-			Assert.That(AllFiles(fileSystem).Where(f => f.StartsWith("/output/ExportedProject/", StringComparison.Ordinal) && f.Contains("Unity.TextMeshPro", StringComparison.Ordinal)), Is.Empty);
-			Assert.That(fileSystem.File.Exists("/output/AuxiliaryFiles/ScriptRecovery/ScriptRecoveryReport.json"), Is.True);
+			await Assert.That(AllFiles(fileSystem).Where(f => f.StartsWith("/output/ExportedProject/", StringComparison.Ordinal) && f.Contains("Unity.TextMeshPro", StringComparison.Ordinal))).IsEmpty();
+			await Assert.That(fileSystem.File.Exists("/output/AuxiliaryFiles/ScriptRecovery/ScriptRecoveryReport.json")).IsTrue();
 			// Game scripts are decompiled as usual.
-			Assert.That(ReadScript(fileSystem, "Door.cs"), Does.Contain("counter = 5"));
+			await Assert.That(ReadScript(fileSystem, "Door.cs")).Contains("counter = 5");
 		}
 	}
 
 	[Test]
-	public void WithoutTheNewSettingsTheExportIsUnchanged()
+	public async Task WithoutTheNewSettingsTheExportIsUnchanged()
 	{
 		VirtualFileSystem fileSystem = ExportCorpus(jmic: false, rpsr: false);
 
 		string label = ReadMonoBehaviour(fileSystem, "Label");
 		string manifest = fileSystem.File.ReadAllText("/output/ExportedProject/Packages/manifest.json");
 		string door = ReadScript(fileSystem, "Door.cs");
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(label, Does.Not.Contain(TextMeshProUguiGuid));
-			Assert.That(manifest, Does.Not.Contain("com.unity.textmeshpro"));
-			Assert.That(fileSystem.Directory.Exists("/output/AuxiliaryFiles/ScriptRecovery"), Is.False);
-			Assert.That(door, Does.Contain("counter = 5"));
-			Assert.That(door, Does.Contain("speed * 2"));
+			await Assert.That(label).DoesNotContain(TextMeshProUguiGuid);
+			await Assert.That(manifest).DoesNotContain("com.unity.textmeshpro");
+			await Assert.That(fileSystem.Directory.Exists("/output/AuxiliaryFiles/ScriptRecovery")).IsFalse();
+			await Assert.That(door).Contains("counter = 5");
+			await Assert.That(door).Contains("speed * 2");
 		}
 	}
 
 	[Test]
-	public void JustMakeItCompileKeepsStructureAndRemovesBehavior()
+	public async Task JustMakeItCompileKeepsStructureAndRemovesBehavior()
 	{
 		VirtualFileSystem fileSystem = ExportCorpus(jmic: true, rpsr: false);
 
 		string door = ReadScript(fileSystem, "Door.cs");
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(door, Does.Contain("public int speed;"));
-			Assert.That(door, Does.Contain("void Open()"));
-			Assert.That(door, Does.Contain("int Compute()"));
-			Assert.That(door, Does.Not.Contain("speed * 2"), "method bodies are stubs");
-			Assert.That(door, Does.Not.Contain("counter = 5"), "static constructors are removed");
-			Assert.That(door, Does.Contain("yield break;"), "iterator stubs stay iterators");
+			await Assert.That(door).Contains("public int speed;");
+			await Assert.That(door).Contains("void Open()");
+			await Assert.That(door).Contains("int Compute()");
+			await Assert.That(door).DoesNotContain("speed * 2").Because("method bodies are stubs");
+			await Assert.That(door).DoesNotContain("counter = 5").Because("static constructors are removed");
+			await Assert.That(door).Contains("yield break;").Because("iterator stubs stay iterators");
 			// Fully qualified, so it compiles whatever the file's using declarations are.
-			Assert.That(door, Does.Contain("return global::System.Threading.Tasks.Task.CompletedTask;"));
-			Assert.That(door, Does.Match(@"Probe\(ref int value\)\s*\{\s*return null;"), "a method that cannot be an iterator keeps return null");
+			await Assert.That(door).Contains("return global::System.Threading.Tasks.Task.CompletedTask;");
+			await Assert.That(door).Matches(@"Probe\(ref int value\)\s*\{\s*return null;").Because("a method that cannot be an iterator keeps return null");
 			// Packages are untouched without package restoration: the TMP assembly keeps its old export.
-			Assert.That(ReadMonoBehaviour(fileSystem, "Label"), Does.Not.Contain(TextMeshProUguiGuid));
+			await Assert.That(ReadMonoBehaviour(fileSystem, "Label")).DoesNotContain(TextMeshProUguiGuid);
 		}
 	}
 
 	[Test]
-	public void JustMakeItCompileKeepsPackagesCompiledInDecompiledMode()
+	public async Task JustMakeItCompileKeepsPackagesCompiledInDecompiledMode()
 	{
 		// Decompiled package code often does not compile, and a shell would be a fake copy of the package.
 		VirtualFileSystem fileSystem = ExportCorpus(jmic: true, rpsr: false, ScriptExportMode.Decompiled);
 		VirtualFileSystem before = ExportCorpus(jmic: false, rpsr: false, ScriptExportMode.Decompiled);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(AllFiles(fileSystem).Any(f => f.EndsWith("/Unity.TextMeshPro.dll", StringComparison.Ordinal)), Is.True, "the game's compiled package assembly is exported");
-			Assert.That(AllFiles(fileSystem).Where(f => f.EndsWith("/TextMeshProUGUI.cs", StringComparison.Ordinal)), Is.Empty, "no decompiled or shelled package source");
-			Assert.That(ReadScript(fileSystem, "Door.cs"), Does.Not.Contain("speed * 2"), "game scripts are still shells");
-			Assert.That(AllFiles(before).Any(f => f.EndsWith("/TextMeshProUGUI.cs", StringComparison.Ordinal)), Is.True, "without the setting, the package is decompiled as before");
+			await Assert.That(AllFiles(fileSystem).Any(f => f.EndsWith("/Unity.TextMeshPro.dll", StringComparison.Ordinal))).IsTrue().Because("the game's compiled package assembly is exported");
+			await Assert.That(AllFiles(fileSystem).Where(f => f.EndsWith("/TextMeshProUGUI.cs", StringComparison.Ordinal))).IsEmpty().Because("no decompiled or shelled package source");
+			await Assert.That(ReadScript(fileSystem, "Door.cs")).DoesNotContain("speed * 2").Because("game scripts are still shells");
+			await Assert.That(AllFiles(before).Any(f => f.EndsWith("/TextMeshProUGUI.cs", StringComparison.Ordinal))).IsTrue().Because("without the setting, the package is decompiled as before");
 		}
 	}
 
 	[Test]
-	public void JustMakeItCompileRemovesNetcodePostProcessorMembers()
+	public async Task JustMakeItCompileRemovesNetcodePostProcessorMembers()
 	{
 		// Unity runs Netcode's IL post-processor again when it compiles the project; in source these members would use package internals.
 		VirtualFileSystem fileSystem = ExportCorpus(jmic: true, rpsr: false);
 
 		string player = ReadScript(fileSystem, "Player.cs");
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(player, Does.Contain("void Jump()"));
-			Assert.That(player, Does.Not.Contain("__initializeVariables"));
-			Assert.That(player, Does.Not.Contain("__getTypeName"));
-			Assert.That(player, Does.Not.Contain("__rpc_handler_"));
-			Assert.That(AllFiles(fileSystem).Where(f => f.Contains("NetworkVariableSerializationHelper", StringComparison.Ordinal)), Is.Empty);
+			await Assert.That(player).Contains("void Jump()");
+			await Assert.That(player).DoesNotContain("__initializeVariables");
+			await Assert.That(player).DoesNotContain("__getTypeName");
+			await Assert.That(player).DoesNotContain("__rpc_handler_");
+			await Assert.That(AllFiles(fileSystem).Where(f => f.Contains("NetworkVariableSerializationHelper", StringComparison.Ordinal))).IsEmpty();
 		}
 	}
 
 	[Test]
-	public void BothSettingsTogether()
+	public async Task BothSettingsTogether()
 	{
 		VirtualFileSystem fileSystem = ExportCorpus(jmic: true, rpsr: true);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(ReadMonoBehaviour(fileSystem, "Label"), Does.Contain(TextMeshProUguiGuid));
-			Assert.That(ReadScript(fileSystem, "Door.cs"), Does.Not.Contain("speed * 2"));
-			Assert.That(fileSystem.File.ReadAllText("/output/AuxiliaryFiles/ScriptRecovery/ScriptRecoveryReport.md"), Does.Contain("| Missing | 0 |"));
+			await Assert.That(ReadMonoBehaviour(fileSystem, "Label")).Contains(TextMeshProUguiGuid);
+			await Assert.That(ReadScript(fileSystem, "Door.cs")).DoesNotContain("speed * 2");
+			await Assert.That(fileSystem.File.ReadAllText("/output/AuxiliaryFiles/ScriptRecovery/ScriptRecoveryReport.md")).Contains("| Missing | 0 |");
 		}
 	}
 
 	[Test]
-	public void ParameterRegistersFollowThePlatformCallingConvention()
+	public async Task ParameterRegistersFollowThePlatformCallingConvention()
 	{
 		ModuleDefinition module = new("Registers.dll");
 		CorLibTypeFactory types = module.CorLibTypeFactory;
@@ -160,27 +162,27 @@ internal class ScriptRecoveryExportTests
 		MethodDefinition sevenInts = new("Many", MethodAttributes.Public, MethodSignature.CreateInstance(types.Void, Enumerable.Repeat<TypeSignature>(types.Int32, 7).ToArray()));
 		MethodDefinition mixed = new("Mixed", MethodAttributes.Public | MethodAttributes.Static, MethodSignature.CreateStatic(types.Void, [types.Int32, types.Single, types.Int32]));
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
 			// Windows passes a Vector3 by pointer in one register; System V passes it in XMM registers.
-			Assert.That(NativeMethodRecovery.GetParameterRegister(structFirst, 2, windows: true, out _), Is.EqualTo("r9"));
-			Assert.That(NativeMethodRecovery.GetParameterRegister(structFirst, 2, windows: false, out string? reason), Is.Null);
-			Assert.That(reason, Is.EqualTo("struct parameter before the value"));
+			await Assert.That(NativeMethodRecovery.GetParameterRegister(structFirst, 2, windows: true, out _)).IsEqualTo("r9");
+			await Assert.That(NativeMethodRecovery.GetParameterRegister(structFirst, 2, windows: false, out string? reason)).IsNull();
+			await Assert.That(reason).IsEqualTo("struct parameter before the value");
 			// Parameters on the stack are not supported.
-			Assert.That(NativeMethodRecovery.GetParameterRegister(sevenInts, 4, windows: false, out _), Is.EqualTo("r9"));
-			Assert.That(NativeMethodRecovery.GetParameterRegister(sevenInts, 5, windows: false, out reason), Is.Null);
-			Assert.That(reason, Is.EqualTo("parameter passed on the stack"));
-			Assert.That(NativeMethodRecovery.GetParameterRegister(sevenInts, 3, windows: true, out _), Is.Null);
+			await Assert.That(NativeMethodRecovery.GetParameterRegister(sevenInts, 4, windows: false, out _)).IsEqualTo("r9");
+			await Assert.That(NativeMethodRecovery.GetParameterRegister(sevenInts, 5, windows: false, out reason)).IsNull();
+			await Assert.That(reason).IsEqualTo("parameter passed on the stack");
+			await Assert.That(NativeMethodRecovery.GetParameterRegister(sevenInts, 3, windows: true, out _)).IsNull();
 			// Floating point parameters: by position on Windows, numbered separately on System V.
-			Assert.That(NativeMethodRecovery.GetParameterRegister(mixed, 1, windows: true, out _), Is.EqualTo("xmm1"));
-			Assert.That(NativeMethodRecovery.GetParameterRegister(mixed, 1, windows: false, out _), Is.EqualTo("xmm0"));
-			Assert.That(NativeMethodRecovery.GetParameterRegister(mixed, 2, windows: true, out _), Is.EqualTo("r8"));
-			Assert.That(NativeMethodRecovery.GetParameterRegister(mixed, 2, windows: false, out _), Is.EqualTo("rsi"));
+			await Assert.That(NativeMethodRecovery.GetParameterRegister(mixed, 1, windows: true, out _)).IsEqualTo("xmm1");
+			await Assert.That(NativeMethodRecovery.GetParameterRegister(mixed, 1, windows: false, out _)).IsEqualTo("xmm0");
+			await Assert.That(NativeMethodRecovery.GetParameterRegister(mixed, 2, windows: true, out _)).IsEqualTo("r8");
+			await Assert.That(NativeMethodRecovery.GetParameterRegister(mixed, 2, windows: false, out _)).IsEqualTo("rsi");
 		}
 	}
 
 	[Test]
-	public void MissingScriptScannerReadsEveryYamlFile()
+	public async Task MissingScriptScannerReadsEveryYamlFile()
 	{
 		VirtualFileSystem fileSystem = new();
 		fileSystem.Directory.Create("/project/Assets");
@@ -197,15 +199,15 @@ internal class ScriptRecoveryExportTests
 
 		MissingScriptScanner.ScanResult result = MissingScriptScanner.Scan(fileSystem, "/project", _ => null, new HashSet<string>(), _ => null);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(result.References, Has.Count.EqualTo(1));
-			Assert.That(result.Count(MissingScriptScanner.ReferenceKind.Missing), Is.EqualTo(1));
+			await Assert.That(result.References).Count().IsEqualTo(1);
+			await Assert.That(result.Count(MissingScriptScanner.ReferenceKind.Missing)).IsEqualTo(1);
 		}
 	}
 
 	[Test]
-	public void MissingScriptScannerClassifiesEveryReference()
+	public async Task MissingScriptScannerClassifiesEveryReference()
 	{
 		VirtualFileSystem fileSystem = new();
 		fileSystem.Directory.Create("/project/Assets/Scripts");
@@ -257,20 +259,20 @@ internal class ScriptRecoveryExportTests
 			new HashSet<string> { "33333333333333333333333333333333" },
 			_ => null);
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(result.References, Has.Count.EqualTo(5));
-			Assert.That(result.Count(MissingScriptScanner.ReferenceKind.GameScript), Is.EqualTo(1));
-			Assert.That(result.Count(MissingScriptScanner.ReferenceKind.PackageScript), Is.EqualTo(1));
-			Assert.That(result.Count(MissingScriptScanner.ReferenceKind.BuiltIn), Is.EqualTo(1));
-			Assert.That(result.Count(MissingScriptScanner.ReferenceKind.Missing), Is.EqualTo(2));
-			Assert.That(result.TmpReferences, Is.EqualTo(1));
-			Assert.That(result.References.First(r => r.Kind == MissingScriptScanner.ReferenceKind.GameScript).GameObjectPath, Is.EqualTo("Root/Child"));
+			await Assert.That(result.References).Count().IsEqualTo(5);
+			await Assert.That(result.Count(MissingScriptScanner.ReferenceKind.GameScript)).IsEqualTo(1);
+			await Assert.That(result.Count(MissingScriptScanner.ReferenceKind.PackageScript)).IsEqualTo(1);
+			await Assert.That(result.Count(MissingScriptScanner.ReferenceKind.BuiltIn)).IsEqualTo(1);
+			await Assert.That(result.Count(MissingScriptScanner.ReferenceKind.Missing)).IsEqualTo(2);
+			await Assert.That(result.TmpReferences).IsEqualTo(1);
+			await Assert.That(result.References.First(r => r.Kind == MissingScriptScanner.ReferenceKind.GameScript).GameObjectPath).IsEqualTo("Root/Child");
 		}
 	}
 
 	[Test]
-	public void CompilerGeneratedIteratorAndCacheBodiesAreRebuilt()
+	public async Task CompilerGeneratedIteratorAndCacheBodiesAreRebuilt()
 	{
 		ModuleDefinition module = new("Generated.dll", KnownCorLibs.NetStandard_v2_0_0_0);
 		AssemblyDefinition assembly = new("Generated", new Version(0, 0, 0, 0));
@@ -295,18 +297,18 @@ internal class ScriptRecoveryExportTests
 
 		MethodDefinition other = Stub(owner, "Run", MethodSignature.CreateInstance(module.CorLibTypeFactory.Void));
 
-		using (Assert.EnterMultipleScope())
+		using (Assert.Multiple())
 		{
-			Assert.That(CompilerGeneratedBodies.TryRebuild(reset, out string? resetPattern), Is.True);
-			Assert.That(resetPattern, Is.EqualTo("iterator Reset"));
-			Assert.That(Describe(reset), Is.EqualTo("newobj System.NotSupportedException::.ctor; throw"));
-			Assert.That(CompilerGeneratedBodies.TryRebuild(current, out _), Is.True);
+			await Assert.That(CompilerGeneratedBodies.TryRebuild(reset, out string? resetPattern)).IsTrue();
+			await Assert.That(resetPattern).IsEqualTo("iterator Reset");
+			await Assert.That(Describe(reset)).IsEqualTo("newobj System.NotSupportedException::.ctor; throw");
+			await Assert.That(CompilerGeneratedBodies.TryRebuild(current, out _)).IsTrue();
 			// The current value is an int, returned as object.
-			Assert.That(Describe(current), Is.EqualTo("ldarg.0; ldfld <>2__current; box System.Int32; ret"));
-			Assert.That(CompilerGeneratedBodies.TryRebuild(initializer, out string? cachePattern), Is.True);
-			Assert.That(cachePattern, Is.EqualTo("lambda cache initializer"));
-			Assert.That(Describe(initializer), Is.EqualTo("newobj Game.Owner+<>c::.ctor; stsfld <>9; ret"));
-			Assert.That(CompilerGeneratedBodies.TryRebuild(other, out _), Is.False);
+			await Assert.That(Describe(current)).IsEqualTo("ldarg.0; ldfld <>2__current; box System.Int32; ret");
+			await Assert.That(CompilerGeneratedBodies.TryRebuild(initializer, out string? cachePattern)).IsTrue();
+			await Assert.That(cachePattern).IsEqualTo("lambda cache initializer");
+			await Assert.That(Describe(initializer)).IsEqualTo("newobj Game.Owner+<>c::.ctor; stsfld <>9; ret");
+			await Assert.That(CompilerGeneratedBodies.TryRebuild(other, out _)).IsFalse();
 		}
 	}
 

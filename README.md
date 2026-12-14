@@ -41,16 +41,17 @@ The design notes in [`Remastered/Reports`](Remastered/Reports) describe how each
 
 ## Building
 
-You need the [.NET SDK](https://dotnet.microsoft.com/download) **10.0.401 or newer**. Older .NET 10 SDKs cannot compile this repository.
+You need the [.NET 11 SDK](https://dotnet.microsoft.com/download) (**11.0.101 or newer**).
 
 Build:
 ```
 dotnet build Source/AssetRipper.GUI.Free/AssetRipper.GUI.Free.csproj -c Release
 ```
 
-Run the tests, one test project at a time:
+Run every test project, or one with `--project`:
 ```
-dotnet test Source/AssetRipper.Tests/AssetRipper.Tests.csproj
+dotnet test
+dotnet test --project Source/AssetRipper.Tests/AssetRipper.Tests.csproj
 ```
 
 Publish a self-contained Windows build:
