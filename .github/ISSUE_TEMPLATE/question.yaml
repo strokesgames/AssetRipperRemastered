@@ -1,13 +1,25 @@
 name: Question
-description: Ask a question
+description: Ask a question about using AssetRipperRemastered
 title: "[Question]: "
-labels: [Question]
+labels: [question]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Questions about AssetRipper in general may already be answered in [AssetRipper's documentation](https://assetripper.com/) or its [discussions](https://github.com/AssetRipper/AssetRipper/discussions). Please don't ask the AssetRipper maintainers about this fork.
   - type: textarea
     id: description
     attributes:
       label: Question
       description: |
-        Ask anything about using AssetRipperRemastered. For private questions, email rtxgorillagames@gmail.com instead.
+        Ask anything about using AssetRipperRemastered. For questions you'd rather not ask in public, email rtxgorillagames@gmail.com instead.
     validations:
       required: true
+  - type: input
+    id: remastered_version
+    attributes:
+      label: AssetRipperRemastered version
+      description: (Optional) Shown at the bottom of every page and in the log.
+      placeholder: 2.0.0-remastered.1
+    validations:
+      required: false

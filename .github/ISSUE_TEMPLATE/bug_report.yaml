@@ -1,89 +1,148 @@
 name: Bug Report
-description: File a bug or crash report
+description: Report a bug or crash in AssetRipperRemastered
 title: "[Bug]: "
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        Thank you for submitting a bug report; please fill in with as much detail as possible.
-  - type: dropdown
-    id: assetripper_version
+        Thank you for reporting a bug. Please fill in as much detail as you can.
+
+        Do not attach game files or exported game assets. If the problem needs a particular game, name the game and its version instead.
+        Security problems should not be reported here; see [SECURITY.md](https://github.com/strokesgames/AssetRipperRemastered/blob/main/SECURITY.md).
+  - type: input
+    id: remastered_version
     attributes:
-      label: Are you on the latest version of AssetRipper?
-      description: If not, you must update first.
-      options:
-        - No, I need to download a newer version and try again.
-        - Yes, I'm on the latest release of AssetRipper.
-        - Yes, I'm on the latest pre-release of AssetRipper.
-        - Yes, I'm on the latest nightly build of AssetRipper.
+      label: AssetRipperRemastered version
+      description: Shown at the bottom of every page (for example "AssetRipperRemastered 2.0.0-remastered.1") and in the log ("AssetRipperRemastered Version").
+      placeholder: 2.0.0-remastered.1
     validations:
       required: true
   - type: dropdown
-    id: assetripper_type
+    id: latest_version
     attributes:
-      label: Which release are you using?
-      description: Please select your environment for AssetRipper.
+      label: Are you on the latest release?
+      description: If not, please update first and check whether the problem is still there.
       options:
-        - Unselected
+        - Yes, I'm on the latest release.
+        - No, I'm on an older release.
+        - I built it from source.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Which download are you using?
+      options:
         - Windows x64
-        - Windows Arm64
-        - MacOS x64
-        - MacOS Arm64
+        - Windows ARM64
         - Linux x64
-        - Linux Arm64
+        - Linux ARM64
+        - macOS Intel (x64)
+        - macOS Apple silicon (ARM64)
+        - Built from source
     validations:
       required: true
-  - type: dropdown
-    id: assetripper_edition
+  - type: input
+    id: operating_system
     attributes:
-      label: Which build are you using?
-      description: Please select how you got AssetRipperRemastered.
-      options:
-        - Unselected
-        - A published release
-        - Built from source
+      label: Operating system
+      description: The operating system and its version.
+      placeholder: Windows 11 24H2, Ubuntu 24.04, macOS 15
     validations:
       required: true
   - type: textarea
     id: game_name
     attributes:
       label: Which game did this occur on?
-      description: (Optional but preferred) Please tell us the game's name. If the game is available on Steam, a [SteamDB](https://steamdb.info/) link would be ideal. Similarly for an Android game, a [Google Play](https://play.google.com/store/games) link is ideal.
+      description: (Optional but preferred) The game's name and version. If the game is on Steam, a [SteamDB](https://steamdb.info/) link is ideal; for an Android game, a [Google Play](https://play.google.com/store/games) link.
     validations:
       required: false
-  - type: textarea
-    id: game_version
+  - type: input
+    id: unity_version
     attributes:
-      label: Which Unity version did this occur on?
-      description: Please tell us the game's Unity version. If you don't know, [here](https://ngyikp.com/find-unity-game-build-version/) is a short guide to determine it.
+      label: Which Unity version was the game made with?
+      description: The log of an export lists it ("Game files have these Unity versions"). If you don't know, [here](https://ngyikp.com/find-unity-game-build-version/) is a short guide to find it.
+      placeholder: 2022.3.62f3
     validations:
       required: true
   - type: dropdown
     id: game_backend
     attributes:
-      label: Is the game Mono or Il2Cpp?
-      description: Desktop Il2Cpp games have a GameAssembly.dll in the same directory as the game executable file. Android Il2Cpp games have a libil2cpp.so file in the lib directory (or one of its subdirectories).
+      label: Scripting backend
+      description: Desktop IL2CPP games have a GameAssembly.dll next to the game executable. Android IL2CPP games have a libil2cpp.so file in the lib folder. Unity 7 Windows games use CoreCLR.
       options:
         - Unknown
         - Mono
-        - Il2Cpp
-        - Not Applicable
+        - IL2CPP
+        - CoreCLR (Unity 7)
+        - Not applicable
+    validations:
+      required: true
+  - type: dropdown
+    id: upstream
+    attributes:
+      label: Does it also happen in official AssetRipper?
+      description: If it does, it may also be worth reporting upstream at https://github.com/AssetRipper/AssetRipper.
+      options:
+        - I haven't checked.
+        - Yes, it also happens in official AssetRipper.
+        - No, it only happens in AssetRipperRemastered.
+        - I can't check, because the feature or game only works in AssetRipperRemastered.
+    validations:
+      required: true
+  - type: dropdown
+    id: remastered_feature
+    attributes:
+      label: Which AssetRipperRemastered features or settings are involved?
+      description: Select every feature that was turned on or used. Static Mesh Separation is on by default.
+      multiple: true
+      options:
+        - None or not sure
+        - Static Mesh Separation
+        - Script Content Level 3
+        - Just Make It Compile
+        - Restore Package Script References
+        - Android APK + OBB import
+        - Export Unity Package
+        - Pause, resume or cancel an export
+        - Unity 7 or CoreCLR support
+        - MCP server tools (--mcp-tools)
+        - Update check
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: How did you load and export the game? Mention any settings you changed from the defaults.
+      placeholder: |
+        1. Load the game folder.
+        2. Turn on ...
+        3. Export Unity Project.
     validations:
       required: true
   - type: textarea
     id: what_happened
     attributes:
-      label: Describe the issue.
-      description: What happened? Should something else have happened instead? Please provide steps to reproduce the issue if possible.
-      placeholder: Tell us what you see! 
+      label: What happened, and what did you expect?
+      description: Include the exact error text, for example Unity's compile errors after importing the export. Screenshots of errors are fine as an addition, but please paste the text too.
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
-      label: Relevant log output
+      label: Log file
       description: |
-        Please drag and drop your relevant AssetRipper log here. It is located in the same folder as the `exe` file. A screenshot is not normally sufficient because they are often hard to read and search.
+        Drag and drop the log of the run here. It is the `AssetRipper_<date>_<time>.log` file next to the executable.
+        If you used Script Content Level 3, Just Make It Compile or Restore Package Script References, also attach `AuxiliaryFiles/ScriptRecovery/ScriptRecoveryReport.md` from the export folder.
     validations:
       required: false
+  - type: checkboxes
+    id: no_game_files
+    attributes:
+      label: Game files
+      options:
+        - label: I have not attached game files or exported game assets.
+          required: true

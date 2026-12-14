@@ -2,7 +2,7 @@
 
 AssetRipper's web interface already serves a [Model Context Protocol](https://modelcontextprotocol.io) endpoint at `/mcp` with two upstream tools (`get_version`, `is_premium_edition`). AssetRipper Remastered adds 25 tools to that endpoint, so an MCP client can load a game, inspect its assets, scenes and scripts, change settings, run exports and read their results without the form posts, log files and export folder walks that scripts needed before.
 
-The tools are off by default. Without `--mcp-tools` the `/mcp` endpoint, every HTTP route and the web interface behave exactly as in upstream.
+The tools are off by default. Without `--mcp-tools`, `/mcp` offers only upstream's two tools and `get_remastered_version`, which returns the AssetRipperRemastered version (see [ReleaseBuild.md](ReleaseBuild.md)). The flag changes nothing else in the web interface or the HTTP routes.
 
 ## Running it
 
@@ -217,7 +217,7 @@ Android with OBB: `android_check` with the APK and OBBs, then `game_load` with `
 - Results never include raw logs, file content or base64 data. `asset_save` writes files; `log_summary` groups messages.
 - Default pages are small (25 to 50 rows, 200 scene nodes) and every list says how much it left out.
 - Byte arrays are summarized, long lists and strings are cut with explicit markers, and `fieldPaths` read only the needed part of a large asset.
-- The tool list is about 22 KB for all 27 tools. Descriptions stay under 300 characters and parameter descriptions under 100; a test enforces both.
+- The tool list is about 22 KB for the 25 tools and upstream's two. Descriptions stay under 300 characters and parameter descriptions under 100; a test enforces both.
 - No result is sent twice: the tools return JSON text only, without a structured copy and output schema.
 
 ## Implementation
@@ -232,23 +232,23 @@ The tools are in `Source/AssetRipper.GUI.Web/MCP`, one class per area under `Too
 
 ## Benchmark
 
-A standard-library Python harness kept with the validation tools runs each task both ways on the same executable: the legacy way (writing the settings file, launching the server, form posts, reading logs, export folders and HTML pages) and through the MCP tools. It records every request, file read and launch with its time and returned bytes, runs N repetitions interleaved, and writes JSON and Markdown results.
+A standard-library Python harness kept with the validation tools runs each task both ways on the same executable: the legacy way (writing the settings file, launching the server, form posts, reading logs, export folders and HTML pages) and through the MCP tools. It records every request, file read and launch with its time and returned bytes.
 
-One cold-start run per task on the 6000.0.79f1 Mono corpus build (Debug build), as a check of the harness; every run met its success criteria:
+Release build (`AssetRipperRemastered_win_x64.zip`, 2.0.0-remastered.1) on the 6000.0.79f1 Mono corpus build, three runs per task and approach, medians; 81 of 81 runs succeeded. "Cold" starts the server inside the run, as the legacy workflow always does; "server running" reuses one running server, which is how a coding tool normally works.
 
-| Task | Legacy ms | MCP ms | Legacy calls | MCP calls | Legacy bytes | MCP bytes |
-|---|---|---|---|---|---|---|
-| T1 load and summarize | 2,133 | 2,153 | 5 | 2 | 32,629 | 9,921 |
-| T2 Crate prefab components | 2,378 | 3,641 | 14 | 5 | 90,155 | 15,470 |
-| T3 Main scene hierarchy, depth 2 | 13,178 | 2,865 | 5 | 4 | 136,204 | 16,336 |
-| T4 Door script GUID and users | 10,080 | 2,327 | 7 | 7 | 289,705 | 13,882 |
-| T5 recovery check (JMIC + RPSR) | 11,044 | 10,681 | 5 | 8 | 56,867 | 19,707 |
-| T6 APK with OBB | 5,491 | 5,449 | 4 | 3 | 19,670 | 11,983 |
-| T7 export pause and resume | 15,745 | 15,742 | 11 | 10 | 22,927 | 15,867 |
-| T8 .unitypackage export | 10,425 | 11,161 | 4 | 6 | 3,969,799 | 15,848 |
-| T9 split APK without OBB | 4,383 | 5,283 | 3 | 4 | 21,754 | 12,788 |
+| Task | Legacy (cold) | MCP (cold) | MCP (server running) |
+|---|---|---|---|
+| T1 Load and summarize | 1.13 s, 5 calls, 34.5 KB | 1.15 s, 2 calls, 10.3 KB | 0.58 s, 1 calls, 1.9 KB |
+| T2 Inspect the Crate prefab | 1.17 s, 14 calls, 93.0 KB | 1.16 s, 5 calls, 15.6 KB | 11 ms, 3 calls, 5.7 KB |
+| T3 Main scene hierarchy to depth 2 | 6.03 s, 5 calls, 127.9 KB | 1.13 s, 4 calls, 16.5 KB | 13 ms, 2 calls, 6.6 KB |
+| T4 Door script GUID and users | 5.88 s, 7 calls, 277.8 KB | 1.20 s, 7 calls, 14.1 KB | 26 ms, 5 calls, 4.2 KB |
+| T5 Recovery check with JMIC and RPSR | 5.75 s, 5 calls, 57.5 KB | 5.92 s, 8 calls, 19.1 KB | 5.25 s, 7 calls, 10.8 KB |
+| T6 APK with OBB: validate and load | 5.65 s, 4 calls, 20.3 KB | 5.60 s, 3 calls, 12.3 KB | 5.01 s, 2 calls, 3.9 KB |
+| T7 Export pause and resume | 11.08 s, 11 calls, 24.2 KB | 11.18 s, 10 calls, 15.4 KB | 7.16 s, 8 calls, 5.3 KB |
+| T8 .unitypackage export | 6.07 s, 4 calls, 3.79 MB | 6.19 s, 6 calls, 15.2 KB | 2.10 s, 4 calls, 5.3 KB |
+| T9 Diagnose a split APK loaded without its OBB | 5.43 s, 3 calls, 22.5 KB | 5.52 s, 4 calls, 13.1 KB | 4.92 s, 3 calls, 4.7 KB |
 
-Calls count requests, MCP calls, file reads and settings writes; both approaches also poll once while the server starts. MCP bytes include the JSON-RPC envelope and SSE framing; about 1 KB of each is the `initialize` response with the server instructions. Inspection tasks that needed an export before (T3, T4) no longer do. The full run (five repetitions, Release build, cold and warm modes) is still to be done.
+Calls count requests, MCP calls, file reads and settings writes. Bytes are everything returned to the caller, including the JSON-RPC envelope and SSE framing. The answers are 1.6 to 255 times smaller from a cold start. Inspection tasks (T3, T4) no longer need an export. Tasks dominated by loading or exporting (T5 to T9) take about the same time either way.
 
 ## Limitations
 

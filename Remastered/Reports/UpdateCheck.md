@@ -51,7 +51,7 @@ The notice appears only when the newest release is strictly newer than the runni
 
 ### The running version
 
-The running version is the informational (product) version of the assembly that holds `AssetRipperRuntimeInformation`, for example `2.0.0-remastered.1+<commit>` for a release published with `-p:VersionSuffix=r1`, and `2.0.0+<commit>` for any other build. `AssetRipperRuntimeInformation.Build.Version` cannot be used for this: it is the assembly version, `2.0.0.0`, which never holds the release number, so a release build would always look older than its own release. If the informational version is missing, `Build.Version` is used, which is not a version in the sense above, so nothing is shown.
+The running version is the informational (product) version of the assembly that holds `AssetRipperRuntimeInformation`, for example `2.0.0-remastered.1+<commit>` for a release published with `-p:VersionSuffix=remastered.1`, and `2.0.0+<commit>` for any other build. `AssetRipperRuntimeInformation.Build.Version` cannot be used for this: it is the assembly version, `2.0.0.0`, which never holds the release number, so a release build would always look older than its own release. If the informational version is missing, `Build.Version` is used, which is not a version in the sense above, so nothing is shown.
 
 A build whose own version is not a version in the sense above makes no request and shows nothing; the log says why. A build without a release number, such as a local Debug build, counts as older than the first release of the same AssetRipper version, so it shows the notice once `v2.0.0-remastered.1` exists.
 
@@ -149,7 +149,7 @@ Edits to upstream files are one line each where possible:
 - `sessionStorage` belongs to one browser tab, so a dismissed notice comes back in a new tab. Every start uses a new port, which also resets it.
 - The notice text is in English until translations add `update_available_message`; other languages fall back to English like every other new text.
 - GitHub limits unauthenticated requests to 60 per hour per IP address. Starting the program more often than that gives `Failed` with HTTP 403 for the rest of the hour, which shows nothing.
-- If the release workflow builds with a suffix other than `rN`, for example `remastered.N`, release builds have no comparable version and never show the notice.
+- The release workflow also accepts tags with more after the release number, such as `v2.0.0-remastered.1.hotfix-2`. A build from such a tag has no comparable version, so it never shows the notice, and such a release is never offered as an update.
 
 ## Tests
 
@@ -169,6 +169,6 @@ The Debug GUI was started headless on a random port:
 
 | Run | Result |
 |---|---|
-| Default settings | `/Update/Status` answered `Pending` at once, then `Failed` with `currentVersion` `2.0.0` (the repository is private, so GitHub answers 404). The console and the log had one line: "Could not check for a newer version of AssetRipperRemastered: GitHub answered with HTTP status 404". Pages carried the hidden bar before the menu, `/js/update_notice.js` was served, the settings page showed the checkbox checked, and the OpenAPI document listed the route with the `UpdateStatus` schema. |
+| Default settings | `/Update/Status` answered `Pending` at once, then `Failed` with `currentVersion` `2.0.0` (the repository was still private at the time, so GitHub answered 404). The console and the log had one line: "Could not check for a newer version of AssetRipperRemastered: GitHub answered with HTTP status 404". Pages carried the hidden bar before the menu, `/js/update_notice.js` was served, the settings page showed the checkbox checked, and the OpenAPI document listed the route with the `UpdateStatus` schema. |
 | `--no-update-check` | `/Update/Status` answered `Disabled`; nothing about the check was logged. |
 | Browser, with the status route's answer replaced by an available update | The bar appeared above the menu in the dark theme with the message and a Download link to the release page; the close button hid it, stored the version in `sessionStorage`, and a second run of the script left it hidden. With the real answer (`Failed`) the bar stayed hidden. |

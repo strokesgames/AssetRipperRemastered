@@ -134,7 +134,7 @@ Inputs when started by hand:
 
 To publish a release by hand, as upstream does: push the tag, wait for the run, download the six artifacts from the run page, create a release for the tag with the same title as the tag, and attach the six files. A short header plus GitHub's generated notes is enough for the body.
 
-The repository is private, so Actions minutes count: macOS minutes are billed at ten times and Windows at twice the Linux rate. That is why the workflow does not run on every push to `main`.
+The workflow does not run on every push to `main`: the six builds take a long time (the macOS jobs alone take about 15 minutes each), and archives are only needed for a release. Every push to `main` is still built and tested by `remastered-ci.yml`.
 
 ## Building a release locally
 
@@ -180,7 +180,7 @@ The workflow's version step was run locally against these cases: `v2.0.0-remaste
 
 ## Limitations
 
-- The workflow has not run on GitHub yet. Its YAML was parsed and its version step was run locally with simulated tags; the six-platform build and the draft-release job will first run on the next tag or manual start.
+- The workflow's YAML was parsed and its version step was run locally with simulated tags (see Verification). The six platform builds and the draft-release job can only be checked by running the workflow on GitHub.
 - The local zip is made by `tar.exe` (libarchive) instead of `actions/upload-artifact`, so per-entry metadata (timestamps, extra fields) differs. The format (Deflate, entries marked as made on Unix), the layout and the files are the same.
 - Without symbol files, crashes inside native code cannot be symbolicated. Managed exception stack traces are unaffected.
 - `package-release.ps1` builds only for the operating system it runs on.

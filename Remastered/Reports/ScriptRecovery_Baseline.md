@@ -1,5 +1,7 @@
 # Script Recovery work: baseline (before any change)
 
+> Historical record from 2026-10-11. It describes the repository before Script Content Level 3, Just Make It Compile and Restore Package Script References were written, on AssetRipper 2.0.0 with .NET 10 and NUnit. Commands, test counts and file references are from that date and are not kept up to date.
+
 Recorded 2026-10-11, before implementing Level 3 improvements, "Just Make It Compile" and "Restore Package Script References".
 
 ## Repository
@@ -8,7 +10,7 @@ Recorded 2026-10-11, before implementing Level 3 improvements, "Just Make It Com
 |---|---|
 | Location | This repository (`AssetRipper`) |
 | Upstream commit (HEAD) | `beeb50ee1c223e856c860caa338e5309404956a3` (2026-10-08, "Update NAudio.Core to 3.1.0"), AssetRipper 2.0.0 |
-| Baseline working tree | git tree object `3825b7c28e58ce893dfd539a99374197ed5d349d` (HEAD + the custom changes below, written with a private index; no refs or commits were created) |
+| Baseline working tree | git tree object `3825b7c28e58ce893dfd539a99374197ed5d349d` (HEAD + the custom changes below, written with a separate index file; no refs or commits were created) |
 | Custom modifications present (uncommitted) | Static Mesh Separation: `Source/AssetRipper.Processing/StaticMeshes/` (new), `Source/AssetRipper.Tests/StaticMeshes/` (new), `Source/AssetRipper.GUI.Web.Tests/SettingsPageTests.cs` (new), and modified `ExportHandler.cs`, `SettingsPage.cs`, `CompressedMeshExtensions.cs`, `MeshExtensions.cs`, `CompressedMeshTests.cs` |
 | Premium installation | The Premium reference build, not touched (newest file 2026-07-24) |
 
@@ -16,7 +18,7 @@ Recorded 2026-10-11, before implementing Level 3 improvements, "Just Make It Com
 
 | Step | Command | Result |
 |---|---|---|
-| Clean build | `dotnet build AssetRipper.slnx --no-incremental` (private .NET SDK 10.0.401) | **Succeeded**, 0 errors, 2 warnings (both upstream `#warning TODO` directives: `AnimatorControllerProcessor.cs(127)`, `SpriteMetaDataExtensions.cs(133)`), 28 s |
+| Clean build | `dotnet build AssetRipper.slnx --no-incremental` (.NET SDK 10.0.401, installed separately) | **Succeeded**, 0 errors, 2 warnings (both upstream `#warning TODO` directives: `AnimatorControllerProcessor.cs(127)`, `SpriteMetaDataExtensions.cs(133)`), 28 s |
 | Full test suite | `dotnet test AssetRipper.slnx --no-build` | **607 passed, 0 failed** (AssetRipper.Tests 248, IO.Files 145, Numerics 70, Assets 57, SerializationLogic 54, Yaml 14, AssemblyDumper 10, GUI.Web 9) |
 | Publish | `dotnet publish -c Release -r win-x64` in `Source\AssetRipper.GUI.Free` (PowerShell, VS Installer on PATH) | **Succeeded**; `Source\0Bins\AssetRipper.GUI.Free\Release\win-x64\publish\AssetRipper.GUI.Free.exe`, 130,656,256 bytes, unchanged since the previous publish |
 

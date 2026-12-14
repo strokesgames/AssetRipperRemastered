@@ -1,5 +1,7 @@
 # Static Mesh Separation: final report
 
+> Written in October 2026, when the feature was finished on AssetRipper 2.0.0 and .NET 10. The file list and the build commands below are from that time; current build instructions are in the [README](../../README.md#building-from-source).
+
 This report covers reimplementing AssetRipper Premium's **"Enable Static Mesh Separation"** in the open-source AssetRipper codebase. The measured Unity behavior and the full behavioral spec are in `StaticMeshSeparation_Spec.md` next to this file.
 
 ## 1. Clone location
@@ -109,7 +111,7 @@ dotnet build AssetRipper.slnx
 dotnet test AssetRipper.slnx --no-build
 ```
 
-Publish (PowerShell, from the repo root; this repo needs .NET SDK ≥ 10.0.401, here a private SDK install, and `vswhere` on PATH for native AOT):
+Publish (PowerShell, from the repo root; at the time the repository needed .NET SDK ≥ 10.0.401, installed separately, and `vswhere` on PATH for native AOT; it now needs the .NET 11 SDK):
 
 ```
 $env:DOTNET_ROOT = "<.NET SDK 10.0.401+ install folder>"

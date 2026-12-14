@@ -1,0 +1,43 @@
+# Reports
+
+Design notes, specifications and validation reports for the features AssetRipperRemastered adds to AssetRipper. Each report describes how its feature works, how it was tested and what it cannot do yet. The project overview is in the [README](../../README.md), and every change is listed in the [changelog](../../CHANGELOG.md).
+
+## Loading and exporting
+
+| Report | Contents |
+|---|---|
+| [AndroidApkObbImport.md](AndroidApkObbImport.md) | Loading an APK with its main and patch OBB files: the GUI, the HTTP API, the validation rules and the tests with a real split build. |
+| [UnityPackageExport.md](UnityPackageExport.md) | Exporting a game as one `.unitypackage`: the package format, GUID handling, limitations and the import check in Unity. |
+| [ExportControls.md](ExportControls.md) | Pausing, resuming and cancelling exports, the staging folder that makes cancelling safe, and the HTTP API. |
+| [Unity7CoreClrSupport.md](Unity7CoreClrSupport.md) | Unity 7's new file formats, CoreCLR game detection and loading, the Unity 7 warning, and the re-import into Unity 7 (experimental). |
+
+## Project recovery
+
+| Report | Contents |
+|---|---|
+| [StaticMeshSeparation_Spec.md](StaticMeshSeparation_Spec.md) | What Unity's static batching does to meshes (measured), what AssetRipper Premium's equivalent setting does (observed from its output), and how this implementation reverses batching and where it deliberately differs. |
+| [StaticMeshSeparation_FinalReport.md](StaticMeshSeparation_FinalReport.md) | Static Mesh Separation's implementation, validation results and deliberate differences. |
+| [Level3_Reconstruction_Architecture.md](Level3_Reconstruction_Architecture.md) | How Script Content Level 3 rebuilds and verifies IL2CPP method bodies, and the rules it never breaks. |
+| [Level3_Reconstruction_FinalReport.md](Level3_Reconstruction_FinalReport.md) | Script Content Level 3 results: the ground-truth comparison with Mono builds, the serialization check, Unity imports, real games and performance. |
+| [JustMakeItCompile_Report.md](JustMakeItCompile_Report.md) | Just Make It Compile: how script shells are generated, what they keep, and the results. |
+| [PackageScriptReferenceRestoration_Report.md](PackageScriptReferenceRestoration_Report.md) | Restore Package Script References: package classification, where script GUIDs come from, version detection, the manifest and the supported packages. |
+| [ScriptRecovery_KnownLimitations.md](ScriptRecovery_KnownLimitations.md) | Known limitations of the three script recovery features, and problems found during validation outside them. |
+| [ScriptRecovery_ValidationMatrix.md](ScriptRecovery_ValidationMatrix.md) | Every validation run of the script recovery features: the test corpus, the Unity import matrix and real games. |
+
+## Tools and releases
+
+| Report | Contents |
+|---|---|
+| [McpServer.md](McpServer.md) | The MCP server tools started with `--mcp-tools`: client setup, conventions, every tool and typical workflows. |
+| [UpdateCheck.md](UpdateCheck.md) | The update check at startup: what is sent, version rules, how to turn it off, and failure behavior. |
+| [ReleaseBuild.md](ReleaseBuild.md) | How release archives are built and versioned, how they match AssetRipper's, and how to build one locally. |
+
+## Historical records
+
+These describe the code before a feature was built. They are kept for reference and are not updated.
+
+| Report | Contents |
+|---|---|
+| [ScriptRecovery_Baseline.md](ScriptRecovery_Baseline.md) | The build, test and environment baseline recorded on 2026-10-11, before the script recovery work. |
+| [Level3_CurrentArchitecture.md](Level3_CurrentArchitecture.md) | The October 2026 research into Script Content Levels and IL2CPP method recovery, before Level 3 was implemented. |
+| [ScriptRecovery_ExportArchitecture.md](ScriptRecovery_ExportArchitecture.md) | The 2026-10-11 map of the script export code and the hooks used by Just Make It Compile and Restore Package Script References. |

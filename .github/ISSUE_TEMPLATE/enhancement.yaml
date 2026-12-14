@@ -1,18 +1,27 @@
 name: New feature or enhancement
-description: Suggest or discuss a feature or enhancement for AssetRipper
+description: Suggest or discuss a feature or enhancement for AssetRipperRemastered
 title: "[Enhancement]: "
-labels: []
+labels: [enhancement]
 body:
   - type: markdown
     attributes:
       value: |
-        Thank you for taking the time to discuss AssetRipper; please provide as much detail as possible.
+        Thank you for taking the time to suggest something; please provide as much detail as possible.
+
+        If the idea is about AssetRipper in general rather than this fork, consider also suggesting it [upstream](https://github.com/AssetRipper/AssetRipper).
   - type: textarea
     id: description
     attributes:
       label: Describe the new feature or enhancement
       description: |
-        Please go into as much detail as necessary in describing the new feature or enhancement.
+        What should it do, and what problem does it solve? If it changes an existing AssetRipperRemastered feature or setting, name it.
         If providing examples or suggestions for the required C# code, please use syntax-highlighted code blocks.
     validations:
       required: true
+  - type: input
+    id: unity_versions
+    attributes:
+      label: Unity versions
+      description: (Optional) The Unity versions or kinds of games this matters for.
+    validations:
+      required: false

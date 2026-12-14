@@ -1,42 +1,157 @@
 # AssetRipperRemastered
 
-**A more frequently updated version of [AssetRipper](https://github.com/AssetRipper/AssetRipper),** the tool for analyzing Unity game files and turning them back into a Unity project.
+[![Remastered CI](https://github.com/strokesgames/AssetRipperRemastered/actions/workflows/remastered-ci.yml/badge.svg?branch=main)](https://github.com/strokesgames/AssetRipperRemastered/actions/workflows/remastered-ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/strokesgames/AssetRipperRemastered?include_prereleases&sort=semver)](https://github.com/strokesgames/AssetRipperRemastered/releases)
+[![License: GPL-3.0](https://img.shields.io/github/license/strokesgames/AssetRipperRemastered)](LICENSE.md)
 
-AssetRipperRemastered is an unofficial fork. It is not made, endorsed or supported by the AssetRipper maintainers.
+AssetRipperRemastered is an unofficial fork of [AssetRipper](https://github.com/AssetRipper/AssetRipper), the tool for analyzing Unity game files and exporting them as Unity projects. It is updated more often than AssetRipper's official releases: upstream improvements and fixes are merged in regularly instead of waiting for the next release. It also adds optional tools for getting a complete, working Unity project out of a build, such as recovering IL2CPP method bodies, making exported scripts compile, separating static batched meshes and exporting a `.unitypackage`.
 
-## Why this fork
+AssetRipperRemastered is not made, endorsed or supported by the AssetRipper maintainers.
 
-The goal is simple: **an AssetRipper that keeps up.**
+## Download and run
 
-- **Upstream changes arrive sooner.** AssetRipper's improvements are merged in regularly, instead of waiting for the next official release.
-- **Fixes ship faster.** Bugs found on real games are fixed here directly. Each update comes with tests run on real Unity versions and real games.
-- **Nothing is taken away.** Everything AssetRipper does still works the same. With the extra settings described below left off, exports match AssetRipper's.
+Download the archive for your platform from the [Releases](https://github.com/strokesgames/AssetRipperRemastered/releases) page. The first releases are marked as pre-releases.
 
-## Also included
-
-A few extra export features are included as well. All of them are optional, in the settings page:
-
-| Feature | What it does |
+| Platform | Archive |
 |---|---|
-| **Static Mesh Separation** (on by default) | Unity merges static geometry into "Combined Mesh" objects when it builds a game. This splits them back into the individual meshes and rewires every renderer. |
-| **Script Content Level 3** | Recovers IL2CPP method bodies, but only where the result can be checked against the game's machine code. Everything else stays a safe stub, and a report explains why. |
-| **Just Make It Compile** | Turns game scripts into compile-safe shells: fields, signatures and Unity callbacks are kept, and method bodies become stubs. The project then compiles on first import. |
-| **Restore Package Script References** | Components that use Unity packages, such as TextMeshPro, uGUI, Cinemachine and the Input System, point at the real package scripts. The packages are added to the project's manifest. |
+| Windows x64 | `AssetRipperRemastered_win_x64.zip` |
+| Windows ARM64 | `AssetRipperRemastered_win_arm64.zip` |
+| Linux x64 | `AssetRipperRemastered_linux_x64.tar.xz` |
+| Linux ARM64 | `AssetRipperRemastered_linux_arm64.tar.xz` |
+| macOS Intel | `AssetRipperRemastered_mac_x64.tar.xz` |
+| macOS Apple silicon | `AssetRipperRemastered_mac_arm64.tar.xz` |
 
-The main window also has a few things upstream doesn't:
+Each archive has the same layout as AssetRipper's official release archives: the executable (`AssetRipper.GUI.Free.exe` on Windows, `AssetRipper.GUI.Free` elsewhere), the capstone native library and `compile_time.txt`. It is a self-contained native executable, so nothing has to be installed, not even .NET.
 
-| Feature | What it does |
+1. Extract the archive into a folder you can write to, and keep the three files together.
+2. On macOS, clear the quarantine attribute, as with AssetRipper, for example with `xattr -d com.apple.quarantine AssetRipper.GUI.Free libcapstone.dylib`.
+3. Run `AssetRipper.GUI.Free.exe` on Windows, or `./AssetRipper.GUI.Free` from a terminal on Linux and macOS. It runs in a console window, and the web interface opens in your default browser at `http://127.0.0.1:<port>`.
+
+Command-line options:
+
+| Option | Effect |
 |---|---|
-| **Android APK + OBB import** | Pick an APK, then add its main and patch OBB files if the game has them (they're optional). The files are checked against each other and loaded as one game, with the patch overriding the main OBB. See [AndroidApkObbImport.md](Remastered/Reports/AndroidApkObbImport.md). |
-| **Export Unity Package** | Exports the game as a single `.unitypackage` instead of a project folder. GUIDs, `.meta` files and folders are kept, so references between assets still work when you import it into any Unity project. See [UnityPackageExport.md](Remastered/Reports/UnityPackageExport.md). |
-| **Unity 7 and CoreCLR games (experimental)** | Reads Unity 7's new file formats and detects CoreCLR games as CoreCLR, not Mono. The test project re-imports into Unity 7 with no compile errors and 99.9% of properties intact; shaders, compute shaders and animation clips from Unity 7 builds can't be read yet, and the app warns you when you load a Unity 7 game. See [Unity7CoreClrSupport.md](Remastered/Reports/Unity7CoreClrSupport.md). |
-| **MCP server for coding tools** | Start it with `--headless --port 5731 --mcp-tools` and MCP clients such as Claude Code, Codex or Cursor can load games (APK + OBB too), inspect assets, scenes and scripts, look up GUIDs and PathIDs, change settings and run, pause and cancel exports. Answers are small, structured and paged instead of huge logs. Everything stays local; no API key or online service is involved. See [McpServer.md](Remastered/Reports/McpServer.md). |
-| **Update check** | When you open AssetRipperRemastered it asks GitHub for the newest release, in the background, and shows a bar at the top of the page if you're out of date. If it can't connect, nothing happens. Turn it off in Settings or with `--no-update-check`. See [UpdateCheck.md](Remastered/Reports/UpdateCheck.md). |
-| **Pause, resume and cancel exports** | Exports show a progress bar with Pause, Resume and Cancel buttons. Cancelling cleans up the half-finished export and leaves whatever was already in the folder alone. See [ExportControls.md](Remastered/Reports/ExportControls.md). |
+| `--headless` | Do not open a browser window. |
+| `--port <n>` | Serve the web interface on this port instead of a random free one. |
+| `--log-path <file>` | Write the log to this file instead of next to the executable. |
+| `--no-update-check` | Do not ask GitHub for a newer release at startup. |
+| `--mcp-tools` | Turn on the MCP server tools (see [Using it with coding tools](#using-it-with-coding-tools-mcp)). |
 
-These were tested on Unity 2021.3, 2022.3, 6000.0 and 6000.3, on Mono and IL2CPP builds, and on real games. The results and the known limitations are in [`Remastered/Reports`](Remastered/Reports).
+Files the program writes next to the executable:
 
-### How these features were made
+| File or folder | Contents |
+|---|---|
+| `AssetRipper_<date>_<time>.log` | The log of each run. The five newest are kept. |
+| `AssetRipper.Settings.json` | Your settings, written only when **Save Settings to Disk** is on in Settings. |
+| `Ripped/` | The default export folder. You can pick another one when you export (Export > Export All Files). |
+| `temp/` | Scratch files. It can be deleted while the program is not running. |
+
+The version is shown at the bottom of every page, for example "AssetRipperRemastered 2.0.0-remastered.1" followed by the source commit, and in the log ("AssetRipperRemastered Version: ...").
+
+## What's different from AssetRipper
+
+- **Upstream changes arrive sooner.** AssetRipper's improvements and fixes are merged in regularly. The first release, 2.0.0-remastered.1, is AssetRipper 2.0.0 plus the 83 upstream commits made since that release (up to 2026-12-11), including the hardening of the local web server against cross-site requests and support for newer serialized file formats.
+- **Extra fixes.** Bugs found on real games are fixed here, for example WAV files with empty header sizes and `[SerializeReference]` fields that hold Unity objects. See [CHANGELOG.md](CHANGELOG.md).
+- **Extra features**, listed below. They are optional: settings on the Settings page, and new buttons and sections on the Commands page. Only Static Mesh Separation and the update check are on by default; with Static Mesh Separation and the other new recovery settings off, exports match upstream AssetRipper's.
+- **Small behavior changes.** Exports started from the web interface are written to a staging folder next to the destination and replace it only once they are complete, and only one export runs at a time. At startup the program asks GitHub whether a newer AssetRipperRemastered release exists; this can be turned off.
+
+## Features
+
+| Feature | What it does | Details |
+|---|---|---|
+| **Static Mesh Separation** (on by default) | Unity merges static geometry into "Combined Mesh" objects when it builds a game. This splits them back into the individual meshes and rewires every renderer. | [Report](Remastered/Reports/StaticMeshSeparation_FinalReport.md), [spec](Remastered/Reports/StaticMeshSeparation_Spec.md) |
+| **Script Content Level 3** | Recovers IL2CPP method bodies, but only where the result can be checked: compiler-generated members are rebuilt from metadata, and simple methods are recovered from x86-64 machine code and verified against it. Everything else stays a safe stub, and a report explains why. | [Report](Remastered/Reports/Level3_Reconstruction_FinalReport.md) |
+| **Just Make It Compile** | Turns game scripts into compile-safe shells: fields, signatures and Unity callbacks are kept, and method bodies become stubs, so the exported project compiles on its first import in most cases. | [Report](Remastered/Reports/JustMakeItCompile_Report.md) |
+| **Restore Package Script References** | Components that come from Unity packages, such as TextMeshPro, uGUI, Cinemachine and the Input System, point at the real package scripts, and the packages are added to the project's manifest. | [Report](Remastered/Reports/PackageScriptReferenceRestoration_Report.md) |
+| **Android APK + OBB import** | Loads an APK together with its optional main and patch OBB files as one game. The files are checked against each other first, and the patch overrides the main OBB. | [Report](Remastered/Reports/AndroidApkObbImport.md) |
+| **Export Unity Package** | Exports the game as one `.unitypackage` instead of a project folder. GUIDs, `.meta` files and folders are kept, so references between assets still work after importing it into any Unity project. | [Report](Remastered/Reports/UnityPackageExport.md) |
+| **Pause, resume and cancel exports** | Exports show a progress bar with Pause, Resume and Cancel. Cancelling removes the unfinished export and leaves whatever was already in the destination untouched. | [Report](Remastered/Reports/ExportControls.md) |
+| **Unity 7 and CoreCLR games** (experimental) | Reads Unity 7's new file formats and detects Windows CoreCLR games as CoreCLR, not Mono. Loading a Unity 7 game shows a warning. | [Report](Remastered/Reports/Unity7CoreClrSupport.md) |
+| **MCP server tools** | With `--mcp-tools`, MCP clients can load games, inspect assets, scenes and scripts, look up GUIDs, change settings and run exports. | [Report](Remastered/Reports/McpServer.md) |
+| **Update check** | Shows a bar at the top of the page when a newer release exists. It never delays startup, and if it can't connect, nothing happens. | [Report](Remastered/Reports/UpdateCheck.md) |
+| **Release builds like upstream's** | Six archives with the same layout as AssetRipper's, and a version that names both the AssetRipper version and the Remastered release. | [Report](Remastered/Reports/ReleaseBuild.md) |
+
+The known limitations of the script recovery features are in [ScriptRecovery_KnownLimitations.md](Remastered/Reports/ScriptRecovery_KnownLimitations.md). Every design note and validation report is listed in [Remastered/Reports](Remastered/Reports/README.md).
+
+## Using it with coding tools (MCP)
+
+AssetRipperRemastered can act as a local [Model Context Protocol](https://modelcontextprotocol.io) server. Coding tools that support MCP, such as Claude Code, OpenAI Codex and Cursor, can then load a game (an APK with its OBB files too), inspect its assets, scenes and scripts, look up GUIDs and PathIDs, change settings, and run, pause and cancel exports. Answers are small, paged JSON instead of large logs.
+
+Start the program headless on a fixed port with the tools turned on (any free port works; the client configuration must name the same one):
+
+```
+AssetRipper.GUI.Free --headless --port 5731 --mcp-tools
+```
+
+Claude Code:
+
+```
+claude mcp add --transport http assetripper http://127.0.0.1:5731/mcp
+```
+
+OpenAI Codex (`~/.codex/config.toml`, or `codex mcp add assetripper --url http://127.0.0.1:5731/mcp`):
+
+```toml
+[mcp_servers.assetripper]
+url = "http://127.0.0.1:5731/mcp"
+startup_timeout_sec = 20
+tool_timeout_sec = 130
+```
+
+Cursor and other clients: add a Streamable HTTP server with the URL `http://127.0.0.1:5731/mcp`. The tools, their parameters and typical workflows are described in [McpServer.md](Remastered/Reports/McpServer.md).
+
+Everything runs on your computer and works fully offline: no account, API key or online service is involved. Without `--mcp-tools`, the tools are off. When they are on, they can read and write any file the program can access, without authentication, so turn them on only on a computer where you trust every local program.
+
+## Unity version support
+
+AssetRipperRemastered reads what AssetRipper reads. AssetRipper states that it supports global Unity versions from 3.5.0 to 6000.4.X, with support quality varying between versions. This build also includes upstream's support for the newer serialized file formats and asset bundle version that came after AssetRipper 2.0.0. A game made with a Unity version newer than AssetRipper's type information (6000.7) loads with a warning that some assets may be missing or read incorrectly.
+
+**Unity 7 is experimental.** Unity 7's new file formats are read, and Windows games built on CoreCLR are detected and their scripts loaded. It was tested only with the Unity 7000.0.0a23 alpha: the test project, built as a CoreCLR game, exported and re-imported into Unity 7 with 0 compile errors, all 244 components and 99.86% of properties intact. Shaders, compute shaders, animation clips, some project settings (such as PlayerSettings and GraphicsSettings) and `[SerializeReference]` values are not restored yet. Linux and macOS CoreCLR games are not detected, Unity 7 IL2CPP games and asset bundles are untested, and Restore Package Script References does not know Unity 7's packages yet. Loading a Unity 7 game shows this warning on every page:
+
+> This game was made with Unity 7000.0.0a23. Support for Unity 7 is experimental: the game loads, and most assets, scenes and scripts export, but shaders, compute shaders and animation clips may be missing or wrong, and the exported project may need fixes before it opens cleanly in Unity 7.
+
+## Testing
+
+- 1,523 automated tests (TUnit) run on GitHub Actions on every push to `main` ([remastered-ci.yml](.github/workflows/remastered-ci.yml)).
+- A test project built with Unity 2021.3, 2022.3, 6000.0 and 6000.3, as Mono and IL2CPP games, is exported and re-imported into the same Unity version, then compared with the original project.
+- The same test project built with Unity 7000.0.0a23 as a CoreCLR game is re-imported into Unity 7 (see above), and an exported `.unitypackage` is imported into a new Unity 6000.0 project with 0 import errors.
+- Real games, including Content Warning, Lethal Company, Among Us and the Shift At Midnight demo.
+
+## Building from source
+
+You need the [.NET 11 SDK](https://dotnet.microsoft.com/download) (**11.0.101 or newer**). From the repository root:
+
+```
+dotnet build Source/AssetRipper.GUI.Free/AssetRipper.GUI.Free.csproj -c Release
+dotnet test
+dotnet test --project Source/AssetRipper.Tests/AssetRipper.Tests.csproj
+```
+
+`dotnet test` runs every test project; `--project` runs one. Build output goes to `Source/0Bins`. A `dotnet build` executable needs the .NET 11 runtime.
+
+To make a self-contained Native AOT executable like the released one (this needs the [Native AOT prerequisites](https://learn.microsoft.com/dotnet/core/deploying/native-aot/#prerequisites) for your platform):
+
+```
+cd Source/AssetRipper.GUI.Free
+dotnet publish -c Release -r win-x64
+```
+
+The executable is written to `Source/0Bins/AssetRipper.GUI.Free/Release/win-x64/publish/`. To build a release archive the way the release workflow does, use [`Remastered/Tools/package-release.ps1`](Remastered/Tools/package-release.ps1); see [ReleaseBuild.md](Remastered/Reports/ReleaseBuild.md). Supported editors and IDEs are listed in [BUILDING.md](BUILDING.md).
+
+## Contributing
+
+Bug reports, fixes and features are welcome. Read [CONTRIBUTING.md](.github/CONTRIBUTING.md) first: it explains what belongs here and what belongs upstream, how to report a bug, and the rules that keep upstream merges easy. To report a security problem privately, see [SECURITY.md](SECURITY.md).
+
+## Credits and license
+
+- AssetRipperRemastered is based on [AssetRipper](https://github.com/AssetRipper/AssetRipper) by ds5678 and its [contributors](https://github.com/AssetRipper/AssetRipper/graphs/contributors). If you find it useful, consider [supporting the original project](https://github.com/AssetRipper/AssetRipper#tips).
+- The `[SerializeReference]` fix for Unity object fields is based on [AssetRipper-OdinInspector](https://github.com/qfprom/AssetRipper-OdinInspector) by qfprom.
+- Licensed under the [GNU General Public License v3.0](LICENSE.md), like AssetRipper. The third-party libraries the program uses and their licenses are listed on the **Licenses** page of the program (linked in the page footer).
+- Not affiliated with AssetRipper's maintainers or with the makers of AssetRipper Premium.
+- Not sponsored by or affiliated with Unity Technologies or its affiliates. "Unity" is a registered trademark of Unity Technologies or its affiliates in the U.S. and elsewhere.
+- Use it only on games you made or have the right to analyze.
+
+## How the extra features were made
 
 **No AssetRipper Premium code was decompiled, disassembled or copied to build them.**
 
@@ -48,50 +163,12 @@ These were tested on Unity 2021.3, 2022.3, 6000.0 and 6000.3, on Mono and IL2CPP
   - the logs and exported projects its runs produced.
 - Premium's code was never decompiled or analyzed.
 
-The design notes in [`Remastered/Reports`](Remastered/Reports) describe how each feature works.
-
-## Building
-
-You need the [.NET 11 SDK](https://dotnet.microsoft.com/download) (**11.0.101 or newer**).
-
-Build:
-```
-dotnet build Source/AssetRipper.GUI.Free/AssetRipper.GUI.Free.csproj -c Release
-```
-
-Run every test project, or one with `--project`:
-```
-dotnet test
-dotnet test --project Source/AssetRipper.Tests/AssetRipper.Tests.csproj
-```
-
-Publish a self-contained Windows build:
-```
-cd Source/AssetRipper.GUI.Free
-dotnet publish -c Release -r win-x64
-```
-
-The executable is written to `Source/0Bins/AssetRipper.GUI.Free/Release/win-x64/publish/`.
-
-## Merging upstream changes
-
-This repository keeps AssetRipper's full history, so upstream changes merge normally:
-```
-git remote add upstream https://github.com/AssetRipper/AssetRipper.git
-git fetch upstream
-git merge upstream/master
-```
+The design notes in [Remastered/Reports](Remastered/Reports/README.md) describe how each feature works.
 
 ## Contact
 
-Questions, bug reports and suggestions: **rtxgorillagames@gmail.com**
+- Bugs and feature requests: [open an issue](https://github.com/strokesgames/AssetRipperRemastered/issues/new/choose).
+- Security problems: see [SECURITY.md](SECURITY.md).
+- Anything else: **rtxgorillagames@gmail.com**
 
 Please don't contact the AssetRipper maintainers about this fork.
-
-## Credits and legal
-
-* This project is based on [AssetRipper](https://github.com/AssetRipper/AssetRipper) by ds5678 and its [contributors](https://assetripper.github.io/AssetRipper/articles/Credits.html). If you find it useful, consider [supporting the original project](https://github.com/AssetRipper/AssetRipper#tips).
-* Licensed under the [GNU General Public License v3.0](LICENSE.md), like AssetRipper.
-* Not affiliated with AssetRipper's maintainers or with the makers of AssetRipper Premium.
-* Not sponsored by or affiliated with Unity Technologies or its affiliates. "Unity" is a registered trademark of Unity Technologies or its affiliates in the U.S. and elsewhere.
-* Use it on games you made or have the right to analyze.

@@ -1,1 +1,14 @@
 blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/strokesgames/AssetRipperRemastered/blob/main/SECURITY.md
+    about: Please report vulnerabilities privately by email, as described in SECURITY.md, not in a public issue.
+  - name: Contact by email
+    url: https://github.com/strokesgames/AssetRipperRemastered#contact
+    about: For anything you'd rather not post in public, email rtxgorillagames@gmail.com.
+  - name: Official AssetRipper
+    url: https://github.com/AssetRipper/AssetRipper
+    about: Bugs that also happen in official AssetRipper can be reported upstream too. Please don't report problems with this fork there.
+  - name: AssetRipper documentation
+    url: https://assetripper.com/
+    about: Documentation for AssetRipper, which also applies to AssetRipperRemastered.

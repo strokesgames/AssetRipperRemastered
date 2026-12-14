@@ -1,8 +1,10 @@
 # Script Content Level 3: Current Architecture and IL2CPP Method-Recovery Feasibility
 
+> Historical record from October 2026: the research done before Script Content Level 3 was implemented, on AssetRipper 2.0.0. "Current" in the title and the `file:line` references describe the code at that time. The design that was built is in `Level3_Reconstruction_Architecture.md`, and its results are in `Level3_Reconstruction_FinalReport.md`.
+
 Repository at HEAD `beeb50ee1` (v2.0.0). All `file:line` references are relative to `Source\` and come from the working tree. `AssetRipper.Export.UnityProjects/ExportHandler.cs` contains the uncommitted static-mesh edits (+1 line after line 17, +4 lines after line 88).
 
-**Concurrent edits.** While this research was running, another process changed four cited files in the working tree:
+**Concurrent edits.** While this research was running, the start of the Script Recovery work changed four cited files in the working tree:
 - `Localizations/en_US.json` (new Level 3 text and new keys),
 - `AssetRipper.Export/Configuration/ExportSettings.cs` (new `JustMakeItCompile` and `RestorePackageScriptReferences`),
 - `…/DropDown/ScriptContentLevelDropDownSetting.cs` (Level 3 description no longer Premium-gated),

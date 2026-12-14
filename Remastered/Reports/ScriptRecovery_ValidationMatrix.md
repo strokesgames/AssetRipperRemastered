@@ -301,7 +301,7 @@ The asset files themselves stay game assets, and no TMP class is generated anywh
 
 ## Reproducing the validation
 
-Run one Unity instance at a time. The validation scripts run each step from the command line and write to the validation logs:
+The validation scripts and the test corpus project are kept outside this repository; the commands below record how the runs were made. Run one Unity instance at a time. The scripts run each step from the command line and write to the validation logs:
 
 ```
 python build_corpus.py <version> --steps prepare,sync,content,truth,android,android_x64,windows

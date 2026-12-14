@@ -1,5 +1,7 @@
 # Script export architecture and hook map: "Just Make It Compile" (JMIC) and "Restore Package Script References" (RPSR)
 
+> Historical record from 2026-10-11: the research done before Just Make It Compile and Restore Package Script References were implemented, on AssetRipper 2.0.0. Line numbers, file names and the hook map describe the code at that time. The features as built are described in `JustMakeItCompile_Report.md` and `PackageScriptReferenceRestoration_Report.md`.
+
 Read-only research, 2026-10-11, on the working tree (HEAD `beeb50ee1` plus the uncommitted static-mesh changes). Nothing was built or run. The line numbers refer to the current files.
 Path legend: `EUP/` = `Source/AssetRipper.Export.UnityProjects/`, `EXP/` = `Source/AssetRipper.Export/`, `PROC/` = `Source/AssetRipper.Processing/`, `IMP/` = `Source/AssetRipper.Import/`, `SL/` = `Source/AssetRipper.SerializationLogic/`, `SGX/` = `Source/AssetRipper.SourceGenerated.Extensions/`, `WEB/` = `Source/AssetRipper.GUI.Web/`, `TST/` = `Source/AssetRipper.Tests/`.
 Script Content Levels and the IL2CPP/Cpp2IL import side are documented separately and are not repeated here.
