@@ -123,7 +123,7 @@ public static class SerializedCallbackCollector
 
 	private static void ReadCall(SerializableStructure call, IMonoBehaviour owner, Result result)
 	{
-		string method = call.TryGetField("m_MethodName", out SerializableValue methodValue) && methodValue.CValue is string name ? name : "";
+		string method = call.TryGetField("m_MethodName", out SerializableValue methodValue) && methodValue.CValue is Utf8String name ? name.String : "";
 		if (method.Length == 0 || !call.TryGetField("m_Target", out SerializableValue targetValue))
 		{
 			return;
@@ -141,9 +141,9 @@ public static class SerializedCallbackCollector
 		ListenerMode mode = call.TryGetField("m_Mode", out SerializableValue modeValue) ? (ListenerMode)modeValue.AsInt32 : ListenerMode.EventDefined;
 		string? objectType = null;
 		if (call.TryGetField("m_Arguments", out SerializableValue arguments) && arguments.CValue is SerializableStructure argumentStructure
-			&& argumentStructure.TryGetField("m_ObjectArgumentAssemblyTypeName", out SerializableValue typeName) && typeName.CValue is string typeString)
+			&& argumentStructure.TryGetField("m_ObjectArgumentAssemblyTypeName", out SerializableValue typeName) && typeName.CValue is Utf8String typeString)
 		{
-			objectType = typeString;
+			objectType = typeString.String;
 		}
 		result.UnityEventCalls.Add(new UnityEventCall(script, method, mode, objectType));
 	}
