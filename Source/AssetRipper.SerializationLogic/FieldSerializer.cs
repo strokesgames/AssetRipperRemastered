@@ -203,7 +203,7 @@ public readonly partial struct FieldSerializer
 			(FieldDefinition fieldDefinition, TypeSignature fieldType) = pair;
 			if (WillUnitySerialize(fieldDefinition, fieldType))
 			{
-				if (fieldDefinition.HasSerializeReferenceAttribute())
+				if (fieldDefinition.HasSerializeReferenceAttribute() && !IsUnityEngineObjectReference(fieldType))
 				{
 					//The object itself is stored in the managed reference registry, so the field only holds its identifier.
 					SerializableType managedReferenceType = HasStableReferenceIds
@@ -281,6 +281,29 @@ public readonly partial struct FieldSerializer
 	/// <remarks>
 	/// The registry is always the last field of the most derived type, so a derived type adds its own instead of inheriting one.
 	/// </remarks>
+	/// <summary>
+	/// Whether a field holds UnityEngine.Object references, directly or in an array or list.
+	/// Unity ignores [SerializeReference] on such fields and writes ordinary object references.
+	/// </summary>
+	private bool IsUnityEngineObjectReference(TypeSignature typeSignature)
+	{
+		while (true)
+		{
+			if (typeSignature is SzArrayTypeSignature array)
+			{
+				typeSignature = array.BaseType;
+			}
+			else if (typeSignature is GenericInstanceTypeSignature generic && AsmUtils.IsGenericList(generic, runtimeContext))
+			{
+				typeSignature = generic.TypeArguments[0];
+			}
+			else
+			{
+				return EngineTypePredicates.IsUnityEngineObject(typeSignature, runtimeContext);
+			}
+		}
+	}
+
 	private static void AddInheritedFields(List<Field> fields, SerializableType baseType, MonoType monoType)
 	{
 		if (baseType is MonoType { ContainsSerializeReference: true })
