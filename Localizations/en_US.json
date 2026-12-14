@@ -131,6 +131,8 @@
     "export_in_progress_no_file_count_yet": "Exporting Asset Files\n0.0%\n?/?",
     "export_preparing": "Preparing for Export...\nThis might take a minute.",
     "export_primary_content": "Export Primary Content",
+    "export_unity_package": "Export Unity Package",
+    "export_unity_package_replace_user_confirmation": "A Unity package with this name already exists in the selected directory and will be replaced. Are you sure you want to continue?",
     "export_unity_project": "Export Unity Project",
     "export_unreadable_assets": "Export Unreadable Assets",
     "failed_files": "Failed Files",

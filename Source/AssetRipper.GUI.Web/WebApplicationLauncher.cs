@@ -277,6 +277,7 @@ public static class WebApplicationLauncher
 		app.MapPost("/Export/PrimaryContent", Commands.HandleCommand<Commands.ExportPrimaryContent>)
 			.AcceptsFormDataContainingPath()
 			.Produces(StatusCodes.Status302Found);
+		UnityPackageCommands.MapRoutes(app);
 		app.MapPost("/LoadFile", Commands.HandleCommand<Commands.LoadFile>)
 			.AcceptsFormDataContainingPath()
 			.Produces(StatusCodes.Status302Found);

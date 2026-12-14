@@ -28,6 +28,7 @@ The main window also has a few things upstream doesn't:
 | Feature | What it does |
 |---|---|
 | **Android APK + OBB import** | Pick an APK, then add its main and patch OBB files if the game has them (they're optional). The files are checked against each other and loaded as one game, with the patch overriding the main OBB. See [AndroidApkObbImport.md](Remastered/Reports/AndroidApkObbImport.md). |
+| **Export Unity Package** | Exports the game as a single `.unitypackage` instead of a project folder. GUIDs, `.meta` files and folders are kept, so references between assets still work when you import it into any Unity project. See [UnityPackageExport.md](Remastered/Reports/UnityPackageExport.md). |
 
 These were tested on Unity 2021.3, 2022.3, 6000.0 and 6000.3, on Mono and IL2CPP builds, and on real games. The results and the known limitations are in [`Remastered/Reports`](Remastered/Reports).
 

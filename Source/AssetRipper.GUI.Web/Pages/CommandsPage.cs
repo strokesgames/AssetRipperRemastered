@@ -81,6 +81,8 @@ public sealed class CommandsPage : VuePage
 					new Input(writer).WithCustomAttribute("v-else").WithType("submit").WithClass("btn btn-primary").WithValue(Localization.ExportPrimaryContent).Close();
 				}
 
+				UnityPackageExportForm.Write(writer);
+
 				if (Dialogs.Supported)
 				{
 					new Button(writer).WithCustomAttribute("@click", "handleSelectExportFolder").WithClass("btn btn-success").Close(Localization.SelectFolder);

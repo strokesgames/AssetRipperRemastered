@@ -98,6 +98,14 @@ public static class GameFileLoader
 		}
 	}
 
+	public static async Task ExportUnityPackage(string path)
+	{
+		if (IsLoaded)
+		{
+			await UnityPackageExport.ExportAsync(GameData, ExportHandler, path, Headless);
+		}
+	}
+
 	private static FullConfiguration LoadSettings()
 	{
 		FullConfiguration settings = new();
