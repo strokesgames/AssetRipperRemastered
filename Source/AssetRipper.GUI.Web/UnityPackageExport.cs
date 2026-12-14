@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects;
 using AssetRipper.Export.UnityProjects.UnityPackages;
+using AssetRipper.GUI.Web.ExportJobs;
 using AssetRipper.Import.Logging;
 using AssetRipper.NativeDialogs;
 using AssetRipper.Processing;
@@ -23,9 +24,10 @@ public static class UnityPackageExport
 	/// <param name="directory">The folder that receives the package.</param>
 	/// <param name="headless">True when no dialog can be shown. Replacing then counts as confirmed, as it does for the folder exports.</param>
 	/// <returns>The path of the written package, or null if nothing was exported.</returns>
+	/// <remarks>The export runs as a job of <see cref="ExportJobRunner.Shared"/>, so it can be paused, resumed and cancelled like the folder exports.</remarks>
 	public static Task<string?> ExportAsync(GameData gameData, ExportHandler exportHandler, string directory, bool headless)
 	{
-		return ExportAsync(gameData, exportHandler, directory, () => ConfirmReplacement(headless));
+		return ExportAsync(gameData, exportHandler, directory, () => ConfirmReplacement(headless), ExportJobRunner.Shared);
 	}
 
 	/// <summary>
@@ -35,8 +37,9 @@ public static class UnityPackageExport
 	/// <param name="exportHandler">The handler that runs the normal Unity project export.</param>
 	/// <param name="directory">The folder that receives the package.</param>
 	/// <param name="confirmReplacement">Called only when the package already exists. Returning false cancels the export.</param>
+	/// <param name="runner">Runs the export as a job that can be paused, resumed and cancelled, or null to run it directly.</param>
 	/// <returns>The path of the written package, or null if nothing was exported.</returns>
-	public static async Task<string?> ExportAsync(GameData gameData, ExportHandler exportHandler, string directory, Func<Task<bool>> confirmReplacement)
+	public static async Task<string?> ExportAsync(GameData gameData, ExportHandler exportHandler, string directory, Func<Task<bool>> confirmReplacement, ExportJobRunner? runner = null)
 	{
 		ArgumentNullException.ThrowIfNull(gameData);
 		ArgumentNullException.ThrowIfNull(exportHandler);
@@ -60,8 +63,13 @@ public static class UnityPackageExport
 			return null;
 		}
 
-		UnityPackageExporter.Export(exportHandler, gameData, packagePath);
-		return packagePath;
+		if (runner is null)
+		{
+			UnityPackageExporter.Export(exportHandler, gameData, packagePath);
+			return packagePath;
+		}
+		ExportJobStatus status = await runner.RunUnstagedAsync(packagePath, control => UnityPackageExporter.Export(exportHandler, gameData, packagePath, control));
+		return status.State == ExportJobState.Succeeded ? packagePath : null;
 	}
 
 	private static async Task<bool> ConfirmReplacement(bool headless)

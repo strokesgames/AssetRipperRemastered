@@ -1,4 +1,5 @@
-﻿using AssetRipper.GUI.Web.Pages;
+﻿using AssetRipper.GUI.Web.ExportJobs;
+using AssetRipper.GUI.Web.Pages;
 using System.Text.Json.Serialization;
 
 namespace AssetRipper.GUI.Web;
@@ -11,6 +12,7 @@ namespace AssetRipper.GUI.Web;
 [JsonSerializable(typeof(Commands.PathFormData))]
 [JsonSerializable(typeof(Pages.AndroidImport.AndroidImportReport))]
 [JsonSerializable(typeof(Pages.AndroidImport.AndroidImportApi.AndroidImportFormData))]
+[JsonSerializable(typeof(ExportJobStatus))]
 internal partial class AppJsonSerializerContext : JsonSerializerContext
 {
 }

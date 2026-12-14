@@ -47,6 +47,11 @@ namespace AssetRipper.Export.PrimaryContent;
 
 public sealed class PrimaryContentExporter
 {
+	/// <summary>
+	/// Raised after every export collection with its zero-based index and the number of collections.
+	/// </summary>
+	public event Action<int, int>? EventExportProgressUpdated;
+
 	private readonly ObjectHandlerStack<IContentExtractor> exporters = new();
 	private readonly GameData gameData;
 
@@ -145,6 +150,7 @@ public sealed class PrimaryContentExporter
 					Logger.Warning(LogCategory.ExportProgress, $"Failed to export '{collection.Name}'");
 				}
 			}
+			EventExportProgressUpdated?.Invoke(i, collections.Count);
 		}
 	}
 

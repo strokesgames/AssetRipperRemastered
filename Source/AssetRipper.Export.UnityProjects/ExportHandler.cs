@@ -120,6 +120,19 @@ public class ExportHandler
 
 	public void Export(GameData gameData, string outputPath, FileSystem fileSystem)
 	{
+		Export(gameData, outputPath, fileSystem, null);
+	}
+
+	/// <summary>
+	/// Exports a Unity project that <paramref name="control"/> can pause, resume or cancel.
+	/// </summary>
+	/// <param name="control">
+	/// Checked after preparation, after every export collection and before every post-exporter.
+	/// When null, the export runs exactly like <see cref="Export(GameData, string, FileSystem)"/>.
+	/// </param>
+	/// <exception cref="OperationCanceledException">The export was cancelled through <paramref name="control"/>.</exception>
+	public void Export(GameData gameData, string outputPath, FileSystem fileSystem, ExportControl? control)
+	{
 		Logger.Info(LogCategory.Export, "Starting export");
 		Logger.Info(LogCategory.Export, $"Attempting to export assets to {outputPath}...");
 		Logger.Info(LogCategory.Export, $"Game files have these Unity versions: {GetListOfVersions(gameData.GameBundle)}");
@@ -129,6 +142,7 @@ public class ExportHandler
 		Settings.SetProjectSettings(gameData.ProjectVersion);
 
 		ProjectExporter projectExporter = new(Settings, gameData.AssemblyManager);
+		ProjectExportControl.Attach(projectExporter, control);
 		ScriptExporter? recoveryScriptExporter = null;
 		if (ScriptRecoveryReportPostExporter.IsNeeded(Settings))
 		{
@@ -154,6 +168,7 @@ public class ExportHandler
 
 		foreach (IPostExporter postExporter in GetPostExporters())
 		{
+			ProjectExportControl.BeforePostExporter(control, postExporter);
 			postExporter.DoPostExport(gameData, Settings, fileSystem);
 		}
 		Logger.Info(LogCategory.Export, "Finished post-export");

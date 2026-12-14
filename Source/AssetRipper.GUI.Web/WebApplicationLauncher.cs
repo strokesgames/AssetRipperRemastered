@@ -1,4 +1,5 @@
 using AssetRipper.GUI.Web.Documentation;
+using AssetRipper.GUI.Web.ExportJobs;
 using AssetRipper.GUI.Web.MCP;
 using AssetRipper.GUI.Web.Pages;
 using AssetRipper.GUI.Web.Pages.Assets;
@@ -286,6 +287,7 @@ public static class WebApplicationLauncher
 			.Produces(StatusCodes.Status302Found);
 		app.MapPost("/Reset", Commands.HandleCommand<Commands.Reset>);
 		Pages.AndroidImport.AndroidImportApi.MapRoutes(app);
+		ExportJobEndpoints.Map(app);
 
 		//Dialogs
 		app.MapGet("/Dialogs/SaveFile", Dialogs.SaveFile.HandleGetRequest).Produces<string>();

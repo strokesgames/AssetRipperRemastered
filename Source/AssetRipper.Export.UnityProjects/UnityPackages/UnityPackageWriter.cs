@@ -57,6 +57,17 @@ public static class UnityPackageWriter
 	/// <exception cref="DirectoryNotFoundException">The project has no Assets folder.</exception>
 	public static UnityPackageWriteResult Write(FileSystem fileSystem, string projectRootPath, Stream destination)
 	{
+		return Write(fileSystem, projectRootPath, destination, null);
+	}
+
+	/// <inheritdoc cref="Write(FileSystem, string, Stream)"/>
+	/// <param name="fileSystem">The file system that holds the exported project.</param>
+	/// <param name="projectRootPath">The project folder, which contains the Assets folder.</param>
+	/// <param name="destination">The stream that receives the archive. It is left open.</param>
+	/// <param name="control">Receives progress and pauses or cancels between entries, or null.</param>
+	/// <exception cref="OperationCanceledException">The export was cancelled through <paramref name="control"/>.</exception>
+	public static UnityPackageWriteResult Write(FileSystem fileSystem, string projectRootPath, Stream destination, ExportControl? control)
+	{
 		ArgumentNullException.ThrowIfNull(fileSystem);
 		ArgumentException.ThrowIfNullOrEmpty(projectRootPath);
 		ArgumentNullException.ThrowIfNull(destination);
@@ -73,10 +84,11 @@ public static class UnityPackageWriter
 		{
 			using (TarWriter tar = new(gzip, TarEntryFormat.Ustar, true))
 			{
-				foreach (PendingEntry entry in pending)
+				for (int i = 0; i < pending.Count; i++)
 				{
-					WriteEntry(fileSystem, tar, entry);
-					result.Entries.Add(entry.Entry);
+					WriteEntry(fileSystem, tar, pending[i]);
+					result.Entries.Add(pending[i].Entry);
+					control?.StepFinished(i, pending.Count);
 				}
 			}
 			if (pending.Count == 0)

@@ -1,7 +1,7 @@
 using AssetRipper.Assets.Bundles;
 using AssetRipper.Export.Configuration;
-using AssetRipper.Export.PrimaryContent;
 using AssetRipper.Export.UnityProjects;
+using AssetRipper.GUI.Web.ExportJobs;
 using AssetRipper.Import.Logging;
 using AssetRipper.Import.Structure.Assembly.Managers;
 using AssetRipper.IO.Files;
@@ -67,11 +67,10 @@ public static class GameFileLoader
 					Logger.Info(LogCategory.Export, "User declined to delete existing export directory. Aborting export.");
 					return;
 				}
-				Directory.Delete(path, true);
 			}
 
-			Directory.CreateDirectory(path);
-			ExportHandler.Export(GameData, path, LocalFileSystem.Instance);
+			GameData gameData = GameData;
+			await ExportJobRunner.Shared.RunAsync(path, (control, stagingPath) => ExportHandler.Export(gameData, stagingPath, LocalFileSystem.Instance, control));
 		}
 	}
 
@@ -86,15 +85,10 @@ public static class GameFileLoader
 					Logger.Info(LogCategory.Export, "User declined to delete existing export directory. Aborting export.");
 					return;
 				}
-				Directory.Delete(path, true);
 			}
 
-			Directory.CreateDirectory(path);
-			Logger.Info(LogCategory.Export, "Starting primary content export");
-			Logger.Info(LogCategory.Export, $"Attempting to export assets to {path}...");
-			Settings.ExportRootPath = path;
-			PrimaryContentExporter.CreateDefault(GameData, Settings).Export(GameBundle, Settings, LocalFileSystem.Instance);
-			Logger.Info(LogCategory.Export, "Finished exporting primary content.");
+			GameData gameData = GameData;
+			await ExportJobRunner.Shared.RunAsync(path, (control, stagingPath) => PrimaryContentExportJob.Export(gameData, Settings, stagingPath, LocalFileSystem.Instance, control));
 		}
 	}
 

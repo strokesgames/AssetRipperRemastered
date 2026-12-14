@@ -1,3 +1,4 @@
+using AssetRipper.Export;
 using AssetRipper.Export.Configuration;
 using AssetRipper.Export.UnityProjects;
 using AssetRipper.Export.UnityProjects.UnityPackages;
@@ -170,6 +171,95 @@ internal class UnityPackageExporterTests
 			{
 				await Assert.That(File.ReadAllBytes(packagePath).SequenceEqual(oldPackage)).IsTrue();
 				await Assert.That(Directory.GetFileSystemEntries(root)).IsEquivalentTo([packagePath]);
+			}
+		}
+		finally
+		{
+			Directory.Delete(root, true);
+		}
+	}
+
+	[Test]
+	public async Task CancelledExportKeepsTheExistingPackageAndRemovesItsTemporaryFiles()
+	{
+		string root = CreateTemporaryDirectory(nameof(CancelledExportKeepsTheExistingPackageAndRemovesItsTemporaryFiles));
+		try
+		{
+			string packagePath = Path.Combine(root, "Game.unitypackage");
+			byte[] oldPackage = Encoding.UTF8.GetBytes("old package");
+			File.WriteAllBytes(packagePath, oldPackage);
+			using ExportControl control = new();
+			control.Cancel();
+
+			await Assert.That(() => UnityPackageExporter.Export(new ExportHandler(new()), new TestGame().CreateGameData(), packagePath, control))
+				.Throws<OperationCanceledException>();
+
+			using (Assert.Multiple())
+			{
+				await Assert.That(File.ReadAllBytes(packagePath).SequenceEqual(oldPackage)).IsTrue();
+				await Assert.That(Directory.GetFileSystemEntries(root)).IsEquivalentTo([packagePath])
+					.Because("the staging folder and the temporary package are removed");
+			}
+		}
+		finally
+		{
+			Directory.Delete(root, true);
+		}
+	}
+
+	[Test]
+	public async Task CancelWhilePackingKeepsTheExistingPackage()
+	{
+		string root = CreateTemporaryDirectory(nameof(CancelWhilePackingKeepsTheExistingPackage));
+		try
+		{
+			string packagePath = Path.Combine(root, "Game.unitypackage");
+			byte[] oldPackage = Encoding.UTF8.GetBytes("old package");
+			File.WriteAllBytes(packagePath, oldPackage);
+			using ExportControl control = new();
+			bool cancelledWhilePacking = false;
+			control.ProgressReported += (_, _) =>
+			{
+				if (control.GetSnapshot().Phase == "Packing the Unity package" && control.Cancel())
+				{
+					cancelledWhilePacking = true;
+				}
+			};
+
+			await Assert.That(() => UnityPackageExporter.Export(new ExportHandler(new()), new TestGame().CreateGameData(), packagePath, control))
+				.Throws<OperationCanceledException>();
+
+			using (Assert.Multiple())
+			{
+				await Assert.That(cancelledWhilePacking).IsTrue().Because("the cancel must arrive after the first packed entry");
+				await Assert.That(File.ReadAllBytes(packagePath).SequenceEqual(oldPackage)).IsTrue();
+				await Assert.That(Directory.GetFileSystemEntries(root)).IsEquivalentTo([packagePath]);
+			}
+		}
+		finally
+		{
+			Directory.Delete(root, true);
+		}
+	}
+
+	[Test]
+	public async Task ControlledExportWritesThePackageAndReportsPackingProgress()
+	{
+		string root = CreateTemporaryDirectory(nameof(ControlledExportWritesThePackageAndReportsPackingProgress));
+		try
+		{
+			string packagePath = Path.Combine(root, "Game.unitypackage");
+			using ExportControl control = new();
+
+			UnityPackageWriteResult result = UnityPackageExporter.Export(new ExportHandler(new()), new TestGame().CreateGameData(), packagePath, control);
+
+			ExportControlSnapshot snapshot = control.GetSnapshot();
+			using (Assert.Multiple())
+			{
+				await Assert.That(UnityPackageArchive.Read(File.ReadAllBytes(packagePath)).FindByPathname(TestGame.VariantPathname)).IsNotNull();
+				await Assert.That(snapshot.Phase).IsEqualTo("Packing the Unity package");
+				await Assert.That(snapshot.Total).IsEqualTo(result.Entries.Count);
+				await Assert.That(snapshot.Current).IsEqualTo(result.Entries.Count);
 			}
 		}
 		finally

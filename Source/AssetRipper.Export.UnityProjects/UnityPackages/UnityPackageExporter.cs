@@ -80,6 +80,20 @@ public static class UnityPackageExporter
 	/// <returns>The packaged entries and the skipped paths.</returns>
 	public static UnityPackageWriteResult Export(ExportHandler exportHandler, GameData gameData, string packagePath)
 	{
+		return Export(exportHandler, gameData, packagePath, null);
+	}
+
+	/// <inheritdoc cref="Export(ExportHandler, GameData, string)"/>
+	/// <param name="exportHandler">The handler that runs the normal Unity project export.</param>
+	/// <param name="gameData">The loaded game.</param>
+	/// <param name="packagePath">The path of the .unitypackage to write.</param>
+	/// <param name="control">
+	/// Pauses or cancels the export at safe points, or null. A cancelled export deletes its staging folder and temporary
+	/// file and leaves an existing package at <paramref name="packagePath"/> unchanged.
+	/// </param>
+	/// <exception cref="OperationCanceledException">The export was cancelled through <paramref name="control"/>.</exception>
+	public static UnityPackageWriteResult Export(ExportHandler exportHandler, GameData gameData, string packagePath, ExportControl? control)
+	{
 		ArgumentNullException.ThrowIfNull(exportHandler);
 		ArgumentNullException.ThrowIfNull(gameData);
 		ArgumentException.ThrowIfNullOrEmpty(packagePath);
@@ -103,16 +117,20 @@ public static class UnityPackageExporter
 		bool createdTemporaryFile = false;
 		try
 		{
-			exportHandler.Export(gameData, stagingPath, LocalFileSystem.Instance);
+			exportHandler.Export(gameData, stagingPath, LocalFileSystem.Instance, control);
 
 			string projectRootPath = Path.Join(stagingPath, ProjectFolderName);
+			control?.SetPhase("Packing the Unity package");
+			control?.Checkpoint();
 			Logger.Info(LogCategory.Export, "Packing the Assets folder into the Unity package...");
 			UnityPackageWriteResult result;
 			using (FileStream stream = new(temporaryPath, FileMode.CreateNew, FileAccess.Write))
 			{
 				createdTemporaryFile = true;
-				result = UnityPackageWriter.Write(LocalFileSystem.Instance, projectRootPath, stream);
+				result = UnityPackageWriter.Write(LocalFileSystem.Instance, projectRootPath, stream, control);
 			}
+			// A cancel requested while packing is honored before the existing package is replaced.
+			control?.Checkpoint();
 			// A rename within one folder swaps the finished package in at once, so an existing package is never left half written.
 			File.Move(temporaryPath, fullPackagePath, true);
 

@@ -1,4 +1,5 @@
-﻿using AssetRipper.GUI.Web.Paths;
+﻿using AssetRipper.GUI.Web.ExportJobs;
+using AssetRipper.GUI.Web.Paths;
 
 namespace AssetRipper.GUI.Web.Pages;
 
@@ -93,6 +94,7 @@ public sealed class CommandsPage : VuePage
 					new P(writer).Close(Localization.WarningThisDirectoryIsNotEmptyAllContentWillBeDeleted);
 				}
 			}
+			ExportProgressPanel.Write(writer);
 		}
 	}
 
