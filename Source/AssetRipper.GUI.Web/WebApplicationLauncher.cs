@@ -67,6 +67,7 @@ public static class WebApplicationLauncher
 			}
 		}
 
+		RemasteredMcpTools.Enabled = arguments.McpTools;
 		Launch(arguments.Port, arguments.Headless, arguments.Log, arguments.LogPath);
 	}
 
@@ -121,7 +122,8 @@ public static class WebApplicationLauncher
 		builder.Services.AddEndpointsApiExplorer();
 		builder.Services.AddMcpServer()
 			.WithHttpTransport(options => options.Stateless = true)
-			.WithTools<BuildTools>(AppJsonSerializerContext.Default.Options);
+			.WithTools<BuildTools>(AppJsonSerializerContext.Default.Options)
+			.AddRemasteredMcpTools();
 
 		builder.Logging.ConfigureLoggingLevel();
 
