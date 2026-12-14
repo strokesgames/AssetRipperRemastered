@@ -9,6 +9,8 @@ namespace AssetRipper.GUI.Web;
 [JsonSerializable(typeof(int))]
 [JsonSerializable(typeof(byte[]))]
 [JsonSerializable(typeof(Commands.PathFormData))]
+[JsonSerializable(typeof(Pages.AndroidImport.AndroidImportReport))]
+[JsonSerializable(typeof(Pages.AndroidImport.AndroidImportApi.AndroidImportFormData))]
 internal partial class AppJsonSerializerContext : JsonSerializerContext
 {
 }

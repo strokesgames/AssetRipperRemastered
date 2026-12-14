@@ -29,6 +29,7 @@ public sealed class CommandsPage : VuePage
 					new Button(writer).WithCustomAttribute("@click", "handleSelectLoadFolder").WithClass("btn btn-success").Close(Localization.SelectFolder);
 				}
 			}
+			AndroidImport.AndroidImportSection.Write(writer);
 		}
 		else
 		{
@@ -96,6 +97,7 @@ public sealed class CommandsPage : VuePage
 	protected override void WriteScriptReferences(TextWriter writer)
 	{
 		base.WriteScriptReferences(writer);
+		AndroidImport.AndroidImportSection.WriteScriptReference(writer);
 		new Script(writer).WithSrc("/js/commands_page.js").Close();
 	}
 

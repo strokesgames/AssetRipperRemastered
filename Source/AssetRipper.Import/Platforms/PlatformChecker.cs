@@ -116,7 +116,8 @@ public static class PlatformChecker
 	private static bool CheckAndroid(List<string> paths, FileSystem fileSystem, [NotNullWhen(true)] out AndroidGameStructure? gameStructure)
 	{
 		string? androidStructure = null;
-		string? obbStructure = null;
+		// In the order given: a later obb (the patch, see AndroidObbLoadOrder) overrides an earlier one (the main).
+		List<string> obbStructures = [];
 		foreach (string path in paths)
 		{
 			if (AndroidGameStructure.IsAndroidStructure(path, fileSystem))
@@ -132,23 +133,16 @@ public static class PlatformChecker
 			}
 			else if (AndroidGameStructure.IsAndroidObbStructure(path, fileSystem))
 			{
-				if (obbStructure == null)
-				{
-					obbStructure = path;
-				}
-				else
-				{
-					throw new Exception("2 Android obb game stuctures has been found");
-				}
+				obbStructures.Add(path);
 			}
 		}
 
 		if (androidStructure != null)
 		{
-			gameStructure = new AndroidGameStructure(androidStructure, obbStructure, fileSystem);
+			gameStructure = new AndroidGameStructure(androidStructure, obbStructures, fileSystem);
 			paths.Remove(androidStructure);
 			Logger.Info(LogCategory.Import, $"Android game structure has been found at '{androidStructure}'");
-			if (obbStructure != null)
+			foreach (string obbStructure in obbStructures)
 			{
 				paths.Remove(obbStructure);
 				Logger.Info(LogCategory.Import, $"Android obb game structure has been found at '{obbStructure}'");

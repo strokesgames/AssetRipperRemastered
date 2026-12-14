@@ -23,6 +23,12 @@ A few extra export features are included as well. All of them are optional, in t
 | **Just Make It Compile** | Turns game scripts into compile-safe shells: fields, signatures and Unity callbacks are kept, and method bodies become stubs. The project then compiles on first import. |
 | **Restore Package Script References** | Components that use Unity packages, such as TextMeshPro, uGUI, Cinemachine and the Input System, point at the real package scripts. The packages are added to the project's manifest. |
 
+The main window also has a few things upstream doesn't:
+
+| Feature | What it does |
+|---|---|
+| **Android APK + OBB import** | Pick an APK, then add its main and patch OBB files if the game has them (they're optional). The files are checked against each other and loaded as one game, with the patch overriding the main OBB. See [AndroidApkObbImport.md](Remastered/Reports/AndroidApkObbImport.md). |
+
 These were tested on Unity 2021.3, 2022.3, 6000.0 and 6000.3, on Mono and IL2CPP builds, and on real games. The results and the known limitations are in [`Remastered/Reports`](Remastered/Reports).
 
 ### How these features were made

@@ -284,6 +284,7 @@ public static class WebApplicationLauncher
 			.AcceptsFormDataContainingPath()
 			.Produces(StatusCodes.Status302Found);
 		app.MapPost("/Reset", Commands.HandleCommand<Commands.Reset>);
+		Pages.AndroidImport.AndroidImportApi.MapRoutes(app);
 
 		//Dialogs
 		app.MapGet("/Dialogs/SaveFile", Dialogs.SaveFile.HandleGetRequest).Produces<string>();

@@ -10,7 +10,14 @@ internal sealed class AndroidGameStructure : PlatformGameStructure
 	{
 	}
 
-	public AndroidGameStructure(string rootPath, string? obbPath, FileSystem fileSystem) : base(rootPath, fileSystem)
+	public AndroidGameStructure(string rootPath, string? obbPath, FileSystem fileSystem) : this(rootPath, obbPath is null ? [] : [obbPath], fileSystem)
+	{
+	}
+
+	/// <param name="rootPath">The unpacked APK.</param>
+	/// <param name="obbPaths">The unpacked OBB files, lowest precedence first: a later OBB overrides an earlier one, as a patch OBB overrides its main OBB.</param>
+	/// <param name="fileSystem">The file system that holds the files.</param>
+	public AndroidGameStructure(string rootPath, IReadOnlyList<string> obbPaths, FileSystem fileSystem) : base(rootPath, fileSystem)
 	{
 		string apkDataPath = FileSystem.Path.Join(rootPath, AssetName, BinName, DataFolderName);
 		if (!FileSystem.Directory.Exists(apkDataPath))
@@ -42,8 +49,10 @@ internal sealed class AndroidGameStructure : PlatformGameStructure
 			Backend = ScriptingBackend.Unknown;
 		}
 
-		if (obbPath != null)
+		// Data paths are searched in order, so the OBB with the highest precedence is added first.
+		for (int i = obbPaths.Count - 1; i >= 0; i--)
 		{
+			string obbPath = obbPaths[i];
 			m_obbRoot = obbPath;
 			if (!FileSystem.Directory.Exists(obbPath))
 			{
@@ -57,12 +66,14 @@ internal sealed class AndroidGameStructure : PlatformGameStructure
 			}
 			dataPaths.Add(obbDataPath);
 		}
+		obbDataPaths = dataPaths.Skip(1).ToArray();
 		DataPaths = dataPaths.ToArray();
 	}
 
 	public override void CollectFiles(bool skipStreamingAssets)
 	{
 		base.CollectFiles(skipStreamingAssets);
+		Android.AndroidObbOverlay.RemoveShadowedFiles(Files, obbDataPaths);
 		CollectApkAssetBundles();
 	}
 
@@ -179,4 +190,8 @@ internal sealed class AndroidGameStructure : PlatformGameStructure
 	private const string AndroidUnityAssemblyName = "libunity.so";
 
 	private readonly string? m_obbRoot;
+	/// <summary>
+	/// The OBB data folders, highest precedence first.
+	/// </summary>
+	private readonly string[] obbDataPaths;
 }

@@ -1,6 +1,7 @@
 ﻿const { createApp } = Vue
 
 const app = createApp({
+	mixins: typeof androidImportMixin === 'undefined' ? [] : [androidImportMixin],
 	data() {
 		return {
 			load_path: '',
