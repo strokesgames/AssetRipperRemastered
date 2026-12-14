@@ -15,7 +15,10 @@ namespace AssetRipper.SourceGenerated.Extensions;
 
 public static partial class MeshExtensions
 {
-	[GeneratedRegex("^Combined Mesh \\(root scene\\)( [0-9]+)?$", RegexOptions.Compiled)]
+	/// <summary>
+	/// Matches the names Unity gives to static batches, such as "Combined Mesh (root: scene) 2".
+	/// </summary>
+	[GeneratedRegex("^Combined Mesh \\(root:? .*\\)( [0-9]+)?$", RegexOptions.Compiled)]
 	private static partial Regex CombinedMeshRegex();
 
 	extension(IMesh mesh)
@@ -161,8 +164,8 @@ public static partial class MeshExtensions
 
 			mesh.KeepIndices = true;//Not sure about this. Seems to be for animated meshes
 			mesh.KeepVertices = true;//Not sure about this. Seems to be for animated meshes
-			mesh.MeshMetrics_0_ = CalculateMeshMetric(meshData.Vertices, meshData.UV0, meshData.ProcessedIndexBuffer, meshData.SubMeshes, 0);
-			mesh.MeshMetrics_1_ = CalculateMeshMetric(meshData.Vertices, meshData.UV1, meshData.ProcessedIndexBuffer, meshData.SubMeshes, 1);
+			mesh.MeshMetrics_0_ = CalculateMeshMetric(meshData.Vertices, meshData.UV0, meshData.ProcessedIndexBuffer, meshData.SubMeshes);
+			mesh.MeshMetrics_1_ = CalculateMeshMetric(meshData.Vertices, meshData.UV1, meshData.ProcessedIndexBuffer, meshData.SubMeshes);
 			mesh.MeshUsageFlags = (int)SourceGenerated.NativeEnums.Global.MeshUsageFlags.MeshUsageFlagNone;
 			mesh.CookingOptions = (int)SourceGenerated.NativeEnums.Global.MeshColliderCookingOptions.DefaultCookingFlags;
 			//I copied 30 from a vanilla compressed mesh (with MeshCompression.Low), and it aligned with this enum.
@@ -173,6 +176,17 @@ public static partial class MeshExtensions
 			foreach (SubMeshData subMesh in meshData.SubMeshes)
 			{
 				subMesh.CopyTo(subMeshList.AddNew(), mesh.GetIndexFormat());
+			}
+
+			if (mesh.Has_MeshLodInfo())
+			{
+				// Unity 6.2 and later require at least one level of detail, or the mesh's indices cannot be accessed.
+				// This is what Unity writes for a mesh without levels of detail: one level, with an empty range for each submesh.
+				mesh.MeshLodInfo.NumLevels = 1;
+				for (int i = 0; i < meshData.SubMeshes.Length; i++)
+				{
+					mesh.MeshLodInfo.SubMeshes.AddNew().Levels.AddNew();
+				}
 			}
 
 			mesh.LocalAABB.CalculateFromVertexArray(meshData.Vertices);
@@ -404,14 +418,14 @@ public static partial class MeshExtensions
 		}
 	}
 
-	private static float CalculateMeshMetric(ReadOnlySpan<Vector3> vertexBuffer, ReadOnlySpan<Vector2> uvBuffer, uint[] indexBuffer, SubMeshData[] subMeshList, int uvSetIndex, float uvAreaThreshold = 1e-9f)
+	private static float CalculateMeshMetric(ReadOnlySpan<Vector3> vertexBuffer, ReadOnlySpan<Vector2> uvBuffer, uint[] indexBuffer, SubMeshData[] subMeshList, float uvAreaThreshold = 1e-9f)
 	{
 		//https://docs.unity3d.com/ScriptReference/Mesh.GetUVDistributionMetric.html
 		//https://docs.unity3d.com/ScriptReference/Mesh.RecalculateUVDistributionMetric.html
 		//https://docs.unity3d.com/ScriptReference/Mesh.RecalculateUVDistributionMetrics.html
 
 		const float DefaultMetric = 1.0f;
-		if (vertexBuffer.Length == 0 || uvBuffer.Length == 0 || uvSetIndex >= subMeshList.Length)
+		if (vertexBuffer.Length == 0 || uvBuffer.Length != vertexBuffer.Length)
 		{
 			return DefaultMetric;
 		}
@@ -419,20 +433,42 @@ public static partial class MeshExtensions
 		int n = 0;
 		float vertexAreaSum = 0.0f;
 		float uvAreaSum = 0.0f;
-		foreach ((uint ia, uint ib, uint ic) in new TriangleEnumerable(subMeshList[uvSetIndex], indexBuffer))
+		// The metric covers the triangles of every submesh. Line and point submeshes have no area.
+		foreach (SubMeshData subMesh in subMeshList)
 		{
-			(Vector2 uva, Vector2 uvb, Vector2 uvc) = (uvBuffer[(int)ia], uvBuffer[(int)ib], uvBuffer[(int)ic]);
-			float uvArea = TriangleArea(uva, uvb, uvc);
-			if (uvArea < uvAreaThreshold)
+			if (subMesh.Topology is not (MeshTopology.Triangles or MeshTopology.TriangleStrip or MeshTopology.Quads)
+				|| subMesh.FirstIndex < 0 || subMesh.IndexCount < 0 || (long)subMesh.FirstIndex + subMesh.IndexCount > indexBuffer.Length)
 			{
 				continue;
 			}
 
-			(Vector3 va, Vector3 vb, Vector3 vc) = (vertexBuffer[(int)ia], vertexBuffer[(int)ib], vertexBuffer[(int)ic]);
-			float vertexArea = TriangleArea(va, vb, vc);
-			vertexAreaSum += vertexArea;
-			uvAreaSum += uvArea;
-			n++;
+			// An incomplete primitive at the end has no area.
+			int indexCount = subMesh.Topology switch
+			{
+				MeshTopology.Triangles => subMesh.IndexCount - subMesh.IndexCount % 3,
+				MeshTopology.Quads => subMesh.IndexCount - subMesh.IndexCount % 4,
+				_ => subMesh.IndexCount,
+			};
+			foreach ((uint ia, uint ib, uint ic) in new TriangleEnumerable(subMesh.Topology, new ArraySegment<uint>(indexBuffer, subMesh.FirstIndex, indexCount)))
+			{
+				if (ia >= vertexBuffer.Length || ib >= vertexBuffer.Length || ic >= vertexBuffer.Length)
+				{
+					continue;
+				}
+
+				(Vector2 uva, Vector2 uvb, Vector2 uvc) = (uvBuffer[(int)ia], uvBuffer[(int)ib], uvBuffer[(int)ic]);
+				float uvArea = TriangleArea(uva, uvb, uvc);
+				if (uvArea < uvAreaThreshold)
+				{
+					continue;
+				}
+
+				(Vector3 va, Vector3 vb, Vector3 vc) = (vertexBuffer[(int)ia], vertexBuffer[(int)ib], vertexBuffer[(int)ic]);
+				float vertexArea = TriangleArea(va, vb, vc);
+				vertexAreaSum += vertexArea;
+				uvAreaSum += uvArea;
+				n++;
+			}
 		}
 
 		if (n is 0 || uvAreaSum == 0.0f)

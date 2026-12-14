@@ -14,4 +14,9 @@ public enum AssemblyExportType
 	/// The assembly is a framework assembly and should be skipped.
 	/// </summary>
 	Skip,
+	/// <summary>
+	/// The assembly belongs to a Unity package that is restored through the package manifest.
+	/// It is not exported, and its scripts point to the package's own MonoScripts.
+	/// </summary>
+	Package,
 }

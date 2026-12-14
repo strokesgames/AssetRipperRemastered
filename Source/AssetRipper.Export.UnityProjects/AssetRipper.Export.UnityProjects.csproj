@@ -23,6 +23,7 @@
 	<ItemGroup>
 		<None Remove="Shaders\Templates\*" />
 		<EmbeddedResource Include="Shaders\Templates\*" />
+		<EmbeddedResource Include="ScriptRecovery\Packages\PackageScriptIndex.json.gz" LogicalName="AssetRipper.Export.UnityProjects.ScriptRecovery.Packages.PackageScriptIndex.json.gz" />
 	</ItemGroup>
 
 	<ItemGroup>

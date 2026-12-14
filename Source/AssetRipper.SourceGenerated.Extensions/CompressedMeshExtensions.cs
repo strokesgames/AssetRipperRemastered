@@ -134,10 +134,20 @@ public static class CompressedMeshExtensions
 
 		public void SetUV(ReadOnlySpan<Vector2> uv0, ReadOnlySpan<Vector2> uv1, ReadOnlySpan<Vector2> uv2, ReadOnlySpan<Vector2> uv3, ReadOnlySpan<Vector2> uv4, ReadOnlySpan<Vector2> uv5, ReadOnlySpan<Vector2> uv6, ReadOnlySpan<Vector2> uv7)
 		{
-			if (!compressedMesh.Has_UVInfo() || AllEmpty(uv2, uv3, uv4, uv5, uv6, uv7))
+			// The legacy layout (no UV info) stores UV0 followed by UV1, so it cannot represent UV1 without UV0.
+			bool needsUVInfo = !AllEmpty(uv2, uv3, uv4, uv5, uv6, uv7) || (uv0.Length == 0 && uv1.Length > 0);
+			if (!compressedMesh.Has_UVInfo() || !needsUVInfo)
 			{
 				compressedMesh.UVInfo = 0;
-				if (uv0.Length == 0)
+				if (uv0.Length == 0 && uv1.Length > 0)
+				{
+					// Before Unity 5 there is no UV info, and UV1 can only be stored after UV0. A zeroed UV0 preserves UV1.
+					using RentedArray<Vector2> concatenated = new(2 * uv1.Length);
+					concatenated.AsSpan()[..uv1.Length].Clear();// Pooled arrays are not zeroed
+					uv1.CopyTo(concatenated.Slice(uv1.Length));
+					compressedMesh.UV.Pack<Vector2>(concatenated);
+				}
+				else if (uv0.Length == 0)
 				{
 					compressedMesh.UV.Pack(default);
 				}
@@ -479,15 +489,26 @@ public static class CompressedMeshExtensions
 			{
 				compressedMesh.FloatColors.Pack(colors);
 			}
+			else if (compressedMesh.Has_Colors() && colors.Length == 0)
+			{
+				compressedMesh.Colors.PackUInts(default);
+			}
 			else if (compressedMesh.Has_Colors())
 			{
-				Color32[] buffer = ArrayPool<Color32>.Shared.Rent(colors.Length);
+				// Unity stores one 32 bit RGBA value per vertex, and GetFloatColors relies on that bit size.
+				// Packing with the minimal bit size would corrupt colors whose alpha is below 0.5.
+				byte[] data = new byte[colors.Length * 4];
 				for (int i = 0; i < colors.Length; i++)
 				{
-					buffer[i] = (Color32)colors[i];
+					Color32 color = (Color32)colors[i];
+					data[4 * i] = color.R;
+					data[4 * i + 1] = color.G;
+					data[4 * i + 2] = color.B;
+					data[4 * i + 3] = color.A;
 				}
-				compressedMesh.Colors.PackUInts(MemoryMarshal.Cast<Color32, uint>(new ReadOnlySpan<Color32>(buffer, 0, colors.Length)));
-				ArrayPool<Color32>.Shared.Return(buffer);
+				compressedMesh.Colors.NumItems = (uint)colors.Length;
+				compressedMesh.Colors.BitSize = 32;
+				compressedMesh.Colors.Data = data;
 			}
 		}
 

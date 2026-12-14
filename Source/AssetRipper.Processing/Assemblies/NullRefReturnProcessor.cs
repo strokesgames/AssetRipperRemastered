@@ -1,4 +1,4 @@
-﻿using AsmResolver.DotNet;
+using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
@@ -21,16 +21,15 @@ public sealed class NullRefReturnProcessor(ScriptContentLevel scriptContentLevel
 		{
 			return; // Mono doesn't have method stubs, so this isn't necessary.
 		}
-		else if (scriptContentLevel > ScriptContentLevel.Level2)
-		{
-			return; // Il2Cpp doesn't have method stubs on Level 3 and above.
-		}
+		// Il2Cpp methods that return by reference are stubs on every level, so they need this.
+		// At Level 3, a recovery format may have recovered some of them, so only the stubs are replaced there.
+		bool onlyStubs = scriptContentLevel == ScriptContentLevel.Level3;
 
 		manager.ClearStreamCache();
 
 		foreach (MethodDefinition method in manager.GetAllMethods())
 		{
-			if (method.Signature?.ReturnType is ByReferenceTypeSignature)
+			if (method.Signature?.ReturnType is ByReferenceTypeSignature && (!onlyStubs || IsNullReferenceStub(method)))
 			{
 				method.CilMethodBody = new CilMethodBody();
 				CilInstructionCollection instructions = method.CilMethodBody.Instructions;
@@ -38,5 +37,23 @@ public sealed class NullRefReturnProcessor(ScriptContentLevel scriptContentLevel
 				instructions.Add(CilOpCodes.Throw);
 			}
 		}
+	}
+
+	/// <summary>
+	/// The stub returns a null reference: <c>ldc.i4.0; conv.u; ret</c>, after any out parameter initialization.
+	/// </summary>
+	private static bool IsNullReferenceStub(MethodDefinition method)
+	{
+		if (method.CilMethodBody is not { } body)
+		{
+			return true;
+		}
+		IList<CilInstruction> instructions = body.Instructions;
+		int count = instructions.Count;
+		return count >= 3
+			&& instructions[count - 3] is { } zero && zero.IsLdcI4() && zero.GetLdcI4Constant() == 0
+			&& instructions[count - 2].OpCode.Code == CilCode.Conv_U
+			&& instructions[count - 1].OpCode.Code == CilCode.Ret
+			&& !instructions.Any(i => i.OpCode.FlowControl == CilFlowControl.Call);
 	}
 }

@@ -36,6 +36,11 @@ public sealed class EmptyScriptExportCollection : ScriptExportCollectionBase
 			{
 				continue;
 			}
+			if (AssetExporter.GetExportType(info.Assembly) is AssemblyExportType.Package)
+			{
+				// The real script comes from the restored package.
+				continue;
+			}
 
 			GetExportSubPath(info, out string subFolderPath, out string fileName);
 			string folderPath = fileSystem.Path.Join(assetsDirectoryPath, subFolderPath);

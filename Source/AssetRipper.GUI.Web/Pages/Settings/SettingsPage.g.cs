@@ -69,6 +69,8 @@ partial class SettingsPage
 		{ nameof(ProcessingSettings.RemoveNullableAttributes), (value) => { Configuration.ProcessingSettings.RemoveNullableAttributes = value; } },
 		{ nameof(ProcessingSettings.PublicizeAssemblies), (value) => { Configuration.ProcessingSettings.PublicizeAssemblies = value; } },
 		{ nameof(ExportSettings.ScriptTypesFullyQualified), (value) => { Configuration.ExportSettings.ScriptTypesFullyQualified = value; } },
+		{ nameof(ExportSettings.JustMakeItCompile), (value) => { Configuration.ExportSettings.JustMakeItCompile = value; } },
+		{ nameof(ExportSettings.RestorePackageScriptReferences), (value) => { Configuration.ExportSettings.RestorePackageScriptReferences = value; } },
 		{ nameof(ExportSettings.ExportUnreadableAssets), (value) => { Configuration.ExportSettings.ExportUnreadableAssets = value; } },
 		{ nameof(ExportSettings.PreferOriginalTextureExtension), (value) => { Configuration.ExportSettings.PreferOriginalTextureExtension = value; } },
 		{ nameof(ExportSettings.SaveSettingsToDisk), (value) => { Configuration.ExportSettings.SaveSettingsToDisk = value; } },
@@ -147,6 +149,16 @@ partial class SettingsPage
 	private static void WriteCheckBoxForScriptTypesFullyQualified(TextWriter writer, string label, bool disabled = false)
 	{
 		WriteCheckBox(writer, label, Configuration.ExportSettings.ScriptTypesFullyQualified, nameof(ExportSettings.ScriptTypesFullyQualified), disabled);
+	}
+
+	private static void WriteCheckBoxForJustMakeItCompile(TextWriter writer, string label, bool disabled = false)
+	{
+		WriteCheckBox(writer, label, Configuration.ExportSettings.JustMakeItCompile, nameof(ExportSettings.JustMakeItCompile), disabled);
+	}
+
+	private static void WriteCheckBoxForRestorePackageScriptReferences(TextWriter writer, string label, bool disabled = false)
+	{
+		WriteCheckBox(writer, label, Configuration.ExportSettings.RestorePackageScriptReferences, nameof(ExportSettings.RestorePackageScriptReferences), disabled);
 	}
 
 	private static void WriteDropDownForShaderExportMode(TextWriter writer)

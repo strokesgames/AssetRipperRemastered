@@ -1,4 +1,4 @@
-﻿using AssetRipper.Assets.Bundles;
+using AssetRipper.Assets.Bundles;
 using AssetRipper.Export.Configuration;
 using AssetRipper.Export.UnityProjects.PathIdMapping;
 using AssetRipper.Export.UnityProjects.Project;
@@ -14,12 +14,25 @@ using AssetRipper.Processing.Editor;
 using AssetRipper.Processing.Prefabs;
 using AssetRipper.Processing.Scenes;
 using AssetRipper.Processing.ScriptableObject;
+using AssetRipper.Processing.StaticMeshes;
+using AssetRipper.Export.UnityProjects.ScriptRecovery;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.JustMakeItCompile;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
+using AssetRipper.Import.Structure.Assembly.Managers;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Reports;
+using AssetRipper.SourceGenerated.Classes.ClassID_115;
 using AssetRipper.Processing.Textures;
 
 namespace AssetRipper.Export.UnityProjects;
 
 public class ExportHandler
 {
+	static ExportHandler()
+	{
+		// Level 3 method recovery for IL2CPP games. A host that installs its own recovery format keeps it.
+		IL2CppManager.RecoveryOutputFormat ??= new Level3OutputFormat();
+	}
+
 	protected FullConfiguration Settings { get; }
 
 	public ExportHandler(FullConfiguration settings)
@@ -65,6 +78,15 @@ public class ExportHandler
 		{
 			yield return new MethodStubbingProcessor();
 		}
+		if (Settings.ImportSettings.ScriptContentLevel == ScriptContentLevel.Level3)
+		{
+			yield return new Level3Processor(Settings);
+		}
+		if (Settings.ExportSettings.JustMakeItCompile)
+		{
+			// After any method recovery, so shells keep everything that was recovered about the types.
+			yield return new JustMakeItCompileProcessor(Settings);
+		}
 		yield return new NullRefReturnProcessor(Settings.ImportSettings.ScriptContentLevel);
 		yield return new UnmanagedConstraintRecoveryProcessor();
 		if (Settings.ProcessingSettings.RemoveNullableAttributes)
@@ -85,7 +107,10 @@ public class ExportHandler
 		yield return new AnimatorControllerProcessor();
 		yield return new AudioMixerProcessor();
 		yield return new EditorFormatProcessor(Settings.ProcessingSettings.BundledAssetsExportMode);
-		//Static mesh separation goes here
+		if (Settings.ProcessingSettings.EnableStaticMeshSeparation)
+		{
+			yield return new StaticMeshSeparationProcessor();
+		}
 		yield return new LightingDataProcessor();//Needs to be after static mesh separation
 		yield return new PrefabProcessor();
 		yield return new SpriteProcessor();
@@ -103,9 +128,26 @@ public class ExportHandler
 		Settings.SetProjectSettings(gameData.ProjectVersion);
 
 		ProjectExporter projectExporter = new(Settings, gameData.AssemblyManager);
+		ScriptExporter? recoveryScriptExporter = null;
+		if (ScriptRecoveryReportPostExporter.IsNeeded(Settings))
+		{
+			// Package restoration redirects MonoScript pointers, and shells change how scripts are decompiled.
+			ScriptRecoveryContext recovery = ScriptRecoveryContext.Get(gameData, Settings);
+			HashSet<string>? shelled = recovery.ShellReport?.Assemblies.Where(a => a.Shelled).Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
+			HashSet<string>? compiled = recovery.ShellReport?.Assemblies.Where(a => a.KeptCompiled).Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
+			recoveryScriptExporter = new ScriptExporter(gameData.AssemblyManager, Settings, recovery.EnsurePackagePlan(Settings), shelled, compiled);
+			projectExporter.OverrideExporter<IMonoScript>(recoveryScriptExporter);
+		}
 		BeforeExport(projectExporter);
 		projectExporter.DoFinalOverrides(Settings);
 		projectExporter.Export(gameData.GameBundle, Settings, fileSystem);
+		if (recoveryScriptExporter is not null)
+		{
+			// The context lives as long as the loaded game, which can be exported more than once.
+			List<string> errors = ScriptRecoveryContext.Get(gameData, Settings).DecompilerErrors;
+			errors.Clear();
+			errors.AddRange(recoveryScriptExporter.Decompiler.Errors);
+		}
 
 		Logger.Info(LogCategory.Export, "Finished exporting assets");
 
@@ -137,6 +179,7 @@ public class ExportHandler
 		yield return new StreamingAssetsPostExporter();
 		yield return new DllPostExporter();
 		yield return new PathIdMapExporter();
+		yield return new ScriptRecoveryReportPostExporter();
 	}
 
 	public GameData LoadAndProcess(IReadOnlyList<string> paths, FileSystem fileSystem)

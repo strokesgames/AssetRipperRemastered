@@ -1,5 +1,6 @@
-﻿using AsmResolver.DotNet;
+using AsmResolver.DotNet;
 using AssetRipper.Export.Scripts;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.JustMakeItCompile;
 using AssetRipper.Import.Configuration;
 using AssetRipper.Import.Logging;
 using AssetRipper.Import.Structure.Assembly;
@@ -17,6 +18,16 @@ internal class ScriptDecompiler
 	public ScriptContentLevel ScriptContentLevel { get; set; } = ScriptContentLevel.Level2;
 	public ScriptingBackend ScriptingBackend { get; set; } = ScriptingBackend.Unknown;
 	public bool FullyQualifiedTypeNames { get; set; } = false;
+
+	/// <summary>
+	/// Assemblies whose methods were replaced by "Just Make It Compile". Their stub bodies are made safe to call.
+	/// </summary>
+	public IReadOnlySet<string> ShelledAssemblies { get; set; } = new HashSet<string>();
+
+	/// <summary>
+	/// Errors the decompiler recorded, by assembly. Methods it could not decompile contain an error comment instead of code.
+	/// </summary>
+	public List<string> Errors { get; } = [];
 
 	public ScriptDecompiler(IAssemblyManager assemblyManager) : this(new ILSpyAssemblyResolver(assemblyManager), assemblyManager.ScriptingBackend) { }
 	private ScriptDecompiler(ILSpyAssemblyResolver assemblyResolver, ScriptingBackend scriptingBackend)
@@ -42,9 +53,19 @@ internal class ScriptDecompiler
 			settings.UsingDeclarations = false;
 		}
 
-		CustomWholeProjectDecompiler decompiler = new(settings, assemblyResolver, fileSystem);
+		bool shelled = assembly.Name is not null && ShelledAssemblies.Contains(assembly.Name.ToString());
+		CustomWholeProjectDecompiler decompiler = new(settings, assemblyResolver, fileSystem, shelled);
+		if (fileSystem is VirtualFileSystem)
+		{
+			// The decompiler writes files in parallel, and the in-memory file system is not thread-safe.
+			decompiler.MaxDegreeOfParallelism = 1;
+		}
 
 		DecompileWholeProject(decompiler, assembly, outputFolder);
+		foreach (var error in decompiler.Errors)
+		{
+			Errors.Add($"{assembly.Name}: {error}");
+		}
 	}
 
 	private void DecompileWholeProject(WholeProjectDecompiler decompiler, AssemblyDefinition assembly, string outputFolder)
@@ -59,8 +80,18 @@ internal class ScriptDecompiler
 		}
 	}
 
-	private sealed class CustomWholeProjectDecompiler(DecompilerSettings settings, ILSpyAssemblyResolver assemblyResolver, FileSystem fileSystem) : ILSpyWholeProjectDecompiler(settings, assemblyResolver, NullProjectFileWriter.Instance, fileSystem)
+	private sealed class CustomWholeProjectDecompiler(DecompilerSettings settings, ILSpyAssemblyResolver assemblyResolver, FileSystem fileSystem, bool shelled) : ILSpyWholeProjectDecompiler(settings, assemblyResolver, NullProjectFileWriter.Instance, fileSystem)
 	{
+		protected override CSharpDecompiler CreateDecompiler(ICSharpCode.Decompiler.TypeSystem.DecompilerTypeSystem ts)
+		{
+			CSharpDecompiler decompiler = base.CreateDecompiler(ts);
+			if (shelled)
+			{
+				decompiler.AstTransforms.Add(new ShellBodyTransform());
+			}
+			return decompiler;
+		}
+
 		protected override TextWriter CreateFile(string path)
 		{
 			if (FileSystem.Path.GetFileName(path) is "UnitySourceGeneratedAssemblyMonoScriptTypes_v1.cs")

@@ -231,6 +231,61 @@ internal class CompressedMeshTests
 	}
 
 	[Test]
+	public void NewUVWithOnlyUV1()
+	{
+		CompressedMesh_5 compressedMesh = new();
+		compressedMesh.SetVertices(vectors);//Need to set the correct vertex count by filling the vertex buffer.
+
+		// For example, lightmap UVs on a mesh without texture coordinates
+		compressedMesh.SetUV(null, uv1, null, null, null, null, null, null);
+		compressedMesh.GetUV(out Vector2[]? unpackedUV0, out Vector2[]? unpackedUV1, out Vector2[]? unpackedUV2, out _, out _, out _, out _, out _);
+
+		using (Assert.EnterMultipleScope())
+		{
+			Assert.That(unpackedUV0, Is.Null, () => "UV0");
+			Assert.That(unpackedUV1, Is.Not.Null, () => "UV1");
+			Assert.That(unpackedUV2, Is.Null, () => "UV2");
+		}
+		AreAlmostEqual(uv1, unpackedUV1, 0.000001f);
+	}
+
+	[Test]
+	public void OldUVWithOnlyUV1()
+	{
+		CompressedMesh_3_5 compressedMesh = new();//No UV info before Unity 5, so UV1 can only follow UV0.
+		compressedMesh.SetVertices(vectors);//Need to set the correct vertex count by filling the vertex buffer.
+
+		compressedMesh.SetUV(null, uv1, null, null, null, null, null, null);
+		compressedMesh.GetUV(out Vector2[]? unpackedUV0, out Vector2[]? unpackedUV1, out _, out _, out _, out _, out _, out _);
+
+		Assert.That(unpackedUV0, Is.Not.Null);
+		using (Assert.EnterMultipleScope())
+		{
+			Assert.That(unpackedUV0, Is.All.EqualTo(Vector2.Zero));
+			Assert.That(unpackedUV1, Is.Not.Null);
+		}
+		AreAlmostEqual(uv1, unpackedUV1, 0.000001f);
+	}
+
+	[Test]
+	public void OldColorsWithLowAlphaAreNotCorrupted()
+	{
+		CompressedMesh_3_5 compressedMesh = new();//Colors are stored as Color32 before Unity 5.
+		Assert.That(compressedMesh.Has_Colors());
+		ColorFloat[] colors =
+		[
+			new ColorFloat(1, 0.5f, 0, 0.2f),
+			new ColorFloat(0, 0.25f, 1, 0),
+			new ColorFloat(0.75f, 1, 0.1f, 0.45f),
+		];
+
+		compressedMesh.SetFloatColors(colors);
+		ColorFloat[] unpackedValues = compressedMesh.GetFloatColors();
+
+		AreAlmostEqual(MemoryMarshal.Cast<ColorFloat, Vector4>(colors), MemoryMarshal.Cast<ColorFloat, Vector4>(unpackedValues), 1f / 255);
+	}
+
+	[Test]
 	public void NewUVWith4Channels()
 	{
 		CompressedMesh_5 compressedMesh = new();//UV only supports more channels after Unity 5.

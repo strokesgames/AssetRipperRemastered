@@ -44,7 +44,7 @@ public sealed partial class SettingsPage : DefaultPage
 								}
 								using (new Div(writer).WithClass("col").End())
 								{
-									WriteCheckBoxForEnableStaticMeshSeparation(writer, Localization.EnableStaticMeshSeparation, !GameFileLoader.Premium);
+									WriteCheckBoxForEnableStaticMeshSeparation(writer, Localization.EnableStaticMeshSeparation);
 								}
 							}
 
@@ -162,7 +162,26 @@ public sealed partial class SettingsPage : DefaultPage
 								}
 							}
 
-							using (new Div(writer).WithClass("row").End())
+							using (new Div(writer).WithClass("row mt-2").End())
+							{
+								using (new Div(writer).WithClass("col-12").End())
+								{
+									new H5(writer).Close(Localization.ScriptRecoveryOptions);
+									WriteDescription(writer, Localization.ScriptRecoveryOptionsDescription);
+								}
+								using (new Div(writer).WithClass("col").End())
+								{
+									WriteCheckBoxForJustMakeItCompile(writer, Localization.JustMakeItCompile);
+									WriteDescription(writer, Localization.JustMakeItCompileDescription);
+								}
+								using (new Div(writer).WithClass("col").End())
+								{
+									WriteCheckBoxForRestorePackageScriptReferences(writer, Localization.RestorePackageScriptReferences);
+									WriteDescription(writer, Localization.RestorePackageScriptReferencesDescription);
+								}
+							}
+
+							using (new Div(writer).WithClass("row mt-2").End())
 							{
 								using (new Div(writer).WithClass("col").End())
 								{
@@ -225,6 +244,11 @@ public sealed partial class SettingsPage : DefaultPage
 			.WithName(nameof(Configuration.ImportSettings.TargetVersion))
 			.WithValue(Configuration.ImportSettings.TargetVersion.ToString())
 			.Close();
+	}
+
+	private static void WriteDescription(TextWriter writer, string description)
+	{
+		new Div(writer).WithClass("form-text").Close(description);
 	}
 
 	private static void WriteCheckBox(TextWriter writer, string label, bool @checked, string id, bool disabled = false)

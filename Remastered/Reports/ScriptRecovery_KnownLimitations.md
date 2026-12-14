@@ -1,0 +1,64 @@
+# Script Recovery: Known Limitations
+
+This covers the limitations of the three script recovery features as delivered: Script Content Level 3, Just Make It Compile and Restore Package Script References. It also lists problems found during validation that are outside these features. Those are documented here, not fixed.
+
+## Script Content Level 3
+
+| Limitation | Why | Effect |
+|---|---|---|
+| Native method recovery only on 64-bit x86 builds (Windows, Linux, macOS Intel, Android x86_64) | Cpp2IL 1.0.9 only lifts x86-64 code reliably. Its ARM64 (as registered by AssetRipper), ARMv7 and WASM instruction sets produce no analysis, and 32-bit x86 has no calling-convention model. | On ARM, WebGL and 32-bit games, Level 3 rebuilds compiler-generated members exactly and stubs every other method. The report states the reason. |
+| Only straight-line method shapes are recovered | Branches, loops, `switch`, exception handling, general calls, struct copies and static fields cannot be verified from Cpp2IL's analysis. Its own IL generator emits wrong bodies for these, as the test corpus shows. | Most gameplay methods are stubs. Recovered bodies are the simple ones: properties, field stores and increments, constants, constructors with field initializers, empty callbacks and base calls. |
+| No Medium or Low confidence output | The rule "never invent semantics" | Methods that could only be guessed are stubs, with the reason in the report |
+| Parameters are used only when they arrive in a register that the calling convention determines simply | Cpp2IL's register assignment is wrong for struct parameters on non-Windows platforms and for stack parameters, so each register is checked | Methods that use a parameter after a struct parameter (Android, Linux, macOS), a parameter passed on the stack, or that return a struct are stubs |
+| Methods with a call cannot read fields | The analysis can move a field read across the call | Such methods are stubs |
+| Generic code and struct instance methods are not analyzed | Generic sharing and unboxed `this` change field offsets, so field resolution cannot be trusted | Stubs |
+| Static constructors keep stubs at Level 3 | Static field stores go through the class's static field block, which the analysis does not resolve. The lambda-cache initializer is the exception (exact pattern). | Static initial values are the type defaults |
+| No compiler-based compile validation inside AssetRipper | No C# compiler is part of AssetRipper; adding one was out of scope | Decompiler errors are reported, and compile validation is done by importing the export in Unity (validation matrix) |
+| No name recovery beyond metadata | IL2CPP metadata keeps the original names unless the game is obfuscated, and inferring names would be a guess | Obfuscated names stay obfuscated |
+| Behavioral validation uses ground-truth IL from a Mono build of the same project | Real games have no ground truth | Corpus methods are verified identical; real games are verified for stability and serialization only |
+| With Just Make It Compile, recovered bodies are shelled too | Specified: "Recovered method implementations will not be exported while this option is enabled" | Level 3 then contributes types, signatures and the report |
+| Level 3 does not change Mono games | Mono builds contain the original IL | Same output as Level 2, plus the report and serialization check |
+
+## Just Make It Compile
+
+| Limitation | Effect |
+|---|---|
+| Game logic is removed by design | Every game method is a safe default: no-op, default value, `yield break` or a completed task |
+| Static constructors are removed | Static fields start at their type defaults. Removing them prevents arbitrary code from running when the editor loads the assembly. |
+| Precompiled third-party libraries are kept as DLLs in Hybrid mode, and only shelled in Decompiled mode | DLLs already compile. Shelling them in Hybrid mode would only remove their behavior. |
+| In Decompiled mode, Unity packages that are not restored are exported as the game's compiled DLL, not as source | Decompiled package code often does not compile, and a shell would be a fake copy of the package. For IL2CPP games, the DLL's method bodies are stubs, as in Hybrid mode. |
+| UnityEvent targets missing from the game's types get stub methods only for the static modes (Void, Int, Float, String, Bool, Object) | A dynamic-argument event whose target method does not exist is reported, not stubbed |
+| Editor scripts do not exist in builds | Nothing can be placed in `Editor` folders. Editor-only code that the game needs must be rewritten by hand. |
+| Unity's final validation | Validated by first import on four Unity versions with the test corpus and real games. Other Unity features, such as native plugins or burst-compiled jobs, may need manual work. |
+| Only Netcode for GameObjects' IL post-processor output is removed from shells | Other weavers' generated members are kept. Mirror's compiled in Shift At Midnight. |
+| A game type named like an engine type that the game's build lacks but the editor has is ambiguous | Among Us: `Rewired.Internal.GUIText` against the editor's obsolete `UnityEngine.GUIText`, 1 error. It happens without the settings too. Fully qualifying all names in shells avoids it, but the decompiler's fully qualified mode drops the namespace of `StructLayout` and `FieldOffset` (1,195 errors in the same game), so it is not used. |
+
+## Restore Package Script References
+
+| Limitation | Effect |
+|---|---|
+| A package can only be restored if a version with all of the game's used scripts is known: in the embedded index (58 packages, 384 versions, 44,831 scripts, plus the package manifests of 8 editor releases), the local Package Manager cache, or an installed editor | Unknown packages, and packages whose used scripts are in none of the known versions, are exported as before and listed with the unresolved scripts |
+| Packages that are neither in the catalog nor in the index are not recognized, for example Unity 6's `com.unity.multiplayer.center` | Their assemblies are exported as before. In Decompiled mode with Just Make It Compile, that is the game's compiled DLL. |
+| Builds keep MonoScripts of assemblies that Unity leaves out of the player, such as `UnityEngine.TestRunner` | Nothing is exported for them. Their package is installed only as a dependency of a restored package, for example the Test Framework for Cinemachine 2.x. |
+| Scripts in precompiled DLLs inside packages (for example parts of `com.unity.analytics`) are not indexed | Such packages are only restored when the game uses none of those scripts |
+| Version detection is often inferred | Exact evidence exists only when the assembly declares its version, or the game's editor bundles the package. "Matched" means the script fingerprint singles out one version. Otherwise the editor's recommended version is used. Script GUIDs are stable across versions of the same package, so references still resolve, but a game using newer package APIs could need the newer version. |
+| Restored packages compile from source next to the game's precompiled DLLs, which Unity references from every assembly | A type in a DLL's global namespace can hide a type the package uses. Shift At Midnight: a global `Box` hides UI Toolkit's `Box` in VFX Graph's editor code, 3 errors. |
+| Third-party Asset Store packages are classified (known third-party) but not restored | There is no registry to restore them from. Their assemblies are exported as before. |
+| The Package Manager must be able to resolve the restored packages on first open | Online, or with the packages in the local cache |
+| Version floors come only from the restored packages' own dependencies | A dependency on a package the game does not use is left to the Package Manager |
+
+## Problems found outside these features (documented, not fixed)
+
+| Problem | Where seen | Effect |
+|---|---|---|
+| Scene root object order is not preserved | All exports for Unity 2021.3 (64 of 86 roots in place). Unity 2022+ does not serialize root order. | Hierarchy order differs, content is the same |
+| A dynamic TMP font asset's atlas texture reference does not resolve in IL2CPP exports | Corpus `LiberationSans SDF` copy referenced by `TMPBadge` | The asset reference shows as missing, and TMP disables that one world-space text when the scene loads |
+| Folder loading ignores APK files | Headless and GUI "Load Folder" with a folder containing only an APK | Nothing is loaded. Opening the APK as a file works. |
+| Editor-only renderer settings (`m_StitchLightmapSeams`, `m_PreserveUVs`) and transform hints are not in builds | Every export | Defaults are used. Expected for builds. |
+| Decompiled mode emits package source that does not compile | Corpus, Unity 2022.3, Decompiled mode without the new settings: the Input System's `InputActionRebindingExtensions.cs` (CS8174, twice) | The project does not compile. With Restore Package Script References the package is restored. With Just Make It Compile it is exported as a DLL. |
+| Decompiled mode decompiles IL2CPP's `__Generated` assembly and Unity 6 engine modules missing from AssetRipper's reference table, such as `UnityEngine.UnityConsentModule` | IL2CPP and Unity 6 Decompiled exports | CS0106 (`abstract` struct) and CS8773 (parameterless struct constructor) errors. When one of the new settings is on, these are treated as the engine assemblies they are and are not exported. |
+| Decompiled game code with Netcode for GameObjects or Mirror overrides does not compile | Lethal Company (49 × CS0507) and Shift At Midnight (16 × CS0507), without the new settings | The decompiler writes `protected internal` overrides of members in another assembly. Just Make It Compile avoids it: Netcode members are removed, and Mirror's compile as shells. |
+| The Debug build stops on a `Debug.Assert` in sprite processing | Shift At Midnight Demo | `SpriteProcessor` assigns a sprite's main asset twice. The Release build ignores the assertion and exports normally. |
+| Cpp2IL cannot initialize for Unity 6000.3.12's IL2CPP data | Animal Company | No scripts are loaded ("Unknown" backend), and a PlayerSettings object reads 4 bytes short. Package restoration still works from the MonoScripts. |
+| Some MonoBehaviours cannot be read with their script's layout | Content Warning (`ArtifactWithCurse`, 2 objects) | Those objects are exported without their serialized fields. |
+| Asset GUIDs and `timeCreated` stamps differ between two exports of the same game | `AssetExportCollection` uses `UnityGuid.NewGuid()` | Exports are not byte-identical. Scripts, the manifest and the recovery report are. |
