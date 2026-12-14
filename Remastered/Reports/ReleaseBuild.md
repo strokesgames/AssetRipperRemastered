@@ -32,13 +32,13 @@ Nothing else goes in: no `.pdb`, `.dbg` or `.dSYM` symbols, no `appsettings*.jso
 | Build command | `dotnet publish -c Release -r <rid>` in `Source/AssetRipper.GUI.Free` | The same, plus `-p:VersionSuffix=<suffix> -p:DebugType=none -p:SatelliteResourceLanguages=en` |
 | Project settings | `AssetRipper.GUI.Free.csproj` and `Source/Directory.Build.props` (Native AOT, size-optimized, invariant globalization, trimmed) | Unchanged |
 | Files packed | The executable, `*.dll`, `*.so`, `*.dylib` and `compile_time.txt` from the publish folder | The same list |
-| Windows archive | `actions/upload-artifact` zip at its default level 6 | `actions/upload-artifact` zip at level 9 |
+| Windows archive | `actions/upload-artifact` zip at its default level 6 | 7-Zip Deflate zip at `-mx=9`, uploaded unchanged like the tar.xz files |
 | Linux and macOS archive | `tar cvJf AssetRipper_<name>.tar.xz ...` (xz preset 6) | `tar cvJf AssetRipperRemastered_<name>.tar.xz ...`, the same command |
 | Release | Created by hand on GitHub from the workflow artifacts | The same. An optional draft-release job exists but is off by default (see below). |
 
-Because the archives keep the layout, people use a release the same way: extract it to a writable folder and run the executable. A console window opens, the web interface is served on `http://127.0.0.1:<random port>` and the default browser opens it (unless `--headless` is given; the other options are `--port`, `--log`, `--log-path` and `--local-web-file`). The program writes `AssetRipper_<date>_<time>.log` (keeping the last five), `AssetRipper.Settings.json` when settings are saved and scratch files in `temp/` next to itself, and exports to `Ripped/` by default. The log reports the build type as "Published". On macOS the quarantine attribute has to be cleared first, as with AssetRipper.
+Because the archives keep the layout, people use a release the same way: extract it to a writable folder and run the executable. A console window opens, the web interface is served on `http://127.0.0.1:<random port>` and the default browser opens it (unless `--headless` is given; the other options are `--port`, `--log`, `--log-path`, `--local-web-file`, `--mcp-tools` and `--no-update-check`). The program writes `AssetRipper_<date>_<time>.log` (keeping the last five), `AssetRipper.Settings.json` when settings are saved and scratch files in `temp/` next to itself, and exports to `Ripped/` by default. The log reports the build type as "Published". On macOS the quarantine attribute has to be cleared first, as with AssetRipper.
 
-All fork features are part of the executable and need no extra files: Static Mesh Separation, Script Content Level 3, Just Make It Compile, Restore Package Script References (its package index is embedded), Android APK + OBB import, Unity package export and export pause, resume and cancel.
+All fork features are part of the executable and need no extra files: Static Mesh Separation, Script Content Level 3, Just Make It Compile, Restore Package Script References (its package index is embedded), Android APK + OBB import, Unity package export, export pause, resume and cancel, Unity 7 and CoreCLR support, the MCP server tools and the update check.
 
 ## Version
 
@@ -80,7 +80,7 @@ The executable itself is only about 2% larger than upstream's built from the sam
 | Pack only upstream's file list (executable, native library, `compile_time.txt`) | The local publish folder was 755 MiB: a 643 MB native PDB, 19 managed PDBs (1.4 MB), `appsettings*.json`, the staticwebassets manifest, and logs and a settings file from earlier runs | The archive never contained them upstream either. The executable loads none of them. |
 | `-p:DebugType=none` | No PDB, `.dbg` or `.dSYM` is written, the build is faster, and the executable no longer embeds the absolute path of its PDB | A local build embedded the PDB path, which includes the builder's user name and folders. Exception stack traces in logs still name every method: Native AOT takes them from its own stack trace data, which this does not touch. Only native crash dumps can no longer be symbolicated. |
 | `-p:SatelliteResourceLanguages=en` | Leaves out the Roslyn compiler message translations for 13 cultures that were compiled into the executable | The program runs with invariant globalization, so those translations are never loaded. AssetRipper's own interface languages are separate and all still work. |
-| Windows zip at level 9 instead of 6 | About 2.5 MB per Windows archive | Still a standard Deflate zip. |
+| Windows zip packed by 7-Zip at `-mx=9` instead of `upload-artifact` | 3.7 MB for win-x64 (50,396,159 B to 46,735,288 B) | Still a standard Deflate zip with the same three files. |
 | The embedded package script index is stored as Zstandard instead of gzip | 862,978 B to 199,334 B (0.66 MB) in the executable and in every archive | Zstandard is already in the executable for bundle decompression, so no library is added. The JSON inside is byte-for-byte the same; tests load it and round-trip it. |
 
 Kept on purpose, although they would make the executable smaller:
@@ -96,7 +96,7 @@ Kept on purpose, although they would make the executable smaller:
 
 ## Size results
 
-Measured on win-x64 with the .NET SDK 11.0.101, the SDK upstream's CI uses. "Upstream, same commit" is upstream's CI build of the commit last merged into the fork (ff89de6ba).
+Measured on win-x64 with the .NET SDK 11.0.101, the SDK upstream's CI uses. "Upstream, same commit" is upstream's CI build of the upstream commit last merged when this was measured (ff89de6ba). The table was measured before the MCP tools, Unity 7 support and the update check were added; the released executable is compared at the end of this section.
 
 | Build | Executable | Archive |
 |---|---|---|
@@ -106,11 +106,12 @@ Measured on win-x64 with the .NET SDK 11.0.101, the SDK upstream's CI uses. "Ups
 | AssetRipper 2.0.0 release (built with .NET 10, older code) | 130,120,704 B | 44,439,367 B |
 | The fork's previous local publish (2.0.0+383846634) | 141,464,576 B | none; the publish folder held 29 files, 791,808,518 B |
 
-- The executable is 1,806,848 B (1.3%) larger than upstream's from the same commit and SDK. That is the fork's own code and data: Script Recovery, Android import, Unity package export, export controls, Static Mesh Separation and the package index.
+- The executable measured here is 1,806,848 B (1.3%) larger than upstream's from the same commit and SDK. That is the fork's own code and data: Script Recovery, Android import, Unity package export, export controls, Static Mesh Separation and the package index.
 - Compared with the fork's previous publish it is 1,107,456 B smaller: the Zstandard index saves 663,644 B and dropping the Roslyn translations about 0.45 MB, partly offset by the export controls added since.
-- Packed the same way, the archive is 979,470 B (2.1%) larger than upstream's. Thanks to level 9 it is still 1,275,396 B smaller than upstream's own CI zip at level 6. Python's zlib, which behaves like the `upload-artifact` packer, gives 47,598,083 B of Deflate data for the fork at level 9, so the workflow's Windows zip should also come out at about 47.6 MB.
+- Packed the same way, the archive is 979,470 B (2.1%) larger than upstream's. `upload-artifact` did not reach that even with `compression-level: 9`: its first win-x64 zip from the workflow was 50,396,159 B, with 49,532,537 B of Deflate data for a 141,573,632 B executable where zlib at level 9 gives 47,488,725 B. The workflow therefore packs the Windows zip with 7-Zip (Deflate, `-mx=9`) and uploads it unchanged. The first run with 7-Zip gave a 46,735,288 B win-x64 zip for a 141,575,168 B executable, smaller than zlib's level 9 and 2,167,078 B smaller than upstream's own level 6 artifact of a smaller executable.
 - The publish folder that goes into the archive now holds the executable, `capstone.dll`, `compile_time.txt` and three small JSON files that are left out (`appsettings.json`, `appsettings.Development.json`, the staticwebassets manifest). No symbol files are written.
-- The Linux and macOS archives cannot be built on Windows and were not measured. Upstream's CI tar.xz for the same commit is 33.7 MB for linux-x64; the fork's should be roughly 0.6 MB larger.
+- The Linux and macOS archives cannot be built on Windows. The workflow's runs gave 34.9 MB for linux-x64 (upstream's CI tar.xz for ff89de6ba is 33.7 MB).
+- The released 2.0.0-remastered.1 executable (win-x64, 141,575,168 B, which also has the MCP tools, Unity 7 support and the update check) is 3,026,432 B (2.2%) larger than upstream's code at 65a540749 (the commit before f315c655a, the last one merged) built locally with upstream's own release settings (138,548,736 B). That build keeps the Roslyn message translations that the fork's release leaves out (about 0.45 MB), so the fork's own code and data are about 3.5 MB.
 
 ## Building a release on GitHub
 
@@ -122,7 +123,7 @@ The **Remastered Release** workflow (`.github/workflows/remastered-release.yml`)
 It has three jobs:
 
 1. **version** reads `VersionPrefix` from `Source/Directory.Build.props` and works out the suffix as described under [Version](#version). It fails on a tag that does not match the AssetRipper version and on a suffix that is not `remastered` optionally followed by dot-separated letters, digits and hyphens.
-2. **publish** builds the six platforms on the same runners as upstream and uploads each archive as a workflow artifact: `AssetRipperRemastered_win_x64` and `AssetRipperRemastered_win_arm64` (zip artifacts, which download as `.zip`), and the four `.tar.xz` files as they are. The macOS jobs are the slowest, at about 15 minutes each in upstream's runs.
+2. **publish** builds the six platforms on the same runners as upstream and packs each archive itself (zip with 7-Zip on Windows, `tar.xz` elsewhere) and uploads it unchanged as a workflow artifact named after the file, for example `AssetRipperRemastered_win_x64.zip`. The macOS jobs are the slowest, at about 15 minutes each in upstream's runs.
 3. **draft-release** is off by default. It runs only when the workflow is started by hand **on a tag** (choose the tag under "Use workflow from") with **draft_release** ticked. It downloads the six archives, checks that each one holds exactly its three files, and creates a **draft** GitHub release named after the tag, with a short header and GitHub's generated notes. It never publishes: the draft has to be reviewed and published by hand on GitHub. A tag push never runs it.
 
 Inputs when started by hand:
@@ -180,7 +181,7 @@ The workflow's version step was run locally against these cases: `v2.0.0-remaste
 
 ## Limitations
 
-- The workflow's YAML was parsed and its version step was run locally with simulated tags (see Verification). The six platform builds and the draft-release job can only be checked by running the workflow on GitHub.
-- The local zip is made by `tar.exe` (libarchive) instead of `actions/upload-artifact`, so per-entry metadata (timestamps, extra fields) differs. The format (Deflate, entries marked as made on Unix), the layout and the files are the same.
+- The six platform builds were run on GitHub from `main` before the first release and all passed, with exactly the three expected files in every archive. The draft-release job has not run yet; the first release was created from the workflow's archives by hand.
+- The local zip is made by `tar.exe` (libarchive) and the workflow's by 7-Zip, while AssetRipper's come from `actions/upload-artifact`, so per-entry metadata (timestamps, the host system field, extra fields) differs between them. The format (Deflate; 7-Zip stores the 29-byte `compile_time.txt` uncompressed), the layout and the files are the same.
 - Without symbol files, crashes inside native code cannot be symbolicated. Managed exception stack traces are unaffected.
 - `package-release.ps1` builds only for the operating system it runs on.

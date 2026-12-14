@@ -10,7 +10,7 @@ namespace AssetRipper.GUI.Web.MCP;
 /// </summary>
 /// <remarks>
 /// The tools are added only when the application was started with <c>--mcp-tools</c>, so by default the <c>/mcp</c>
-/// endpoint offers exactly upstream's tools.
+/// endpoint offers only upstream's tools and <c>get_remastered_version</c>.
 /// </remarks>
 internal static class RemasteredMcpTools
 {

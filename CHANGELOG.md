@@ -4,7 +4,7 @@ Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own 
 
 ## 2.0.0-remastered.1 - 2026-12-14
 
-The first release: AssetRipper 2.0.0 plus the upstream commits up to 2026-12-11, with project recovery settings, Android APK + OBB import, Unity package export, export pause, resume and cancel, experimental Unity 7 support, MCP server tools and an update check. Release notes: [2.0.0-remastered.1.md](Remastered/ReleaseNotes/2.0.0-remastered.1.md).
+The first release: AssetRipper 2.0.0 plus the upstream commits up to 2026-12-13, with project recovery settings, Android APK + OBB import, Unity package export, export pause, resume and cancel, experimental Unity 7 support, MCP server tools and an update check. Release notes: [2.0.0-remastered.1.md](Remastered/ReleaseNotes/2.0.0-remastered.1.md).
 
 ### Added
 
@@ -21,7 +21,7 @@ The first release: AssetRipper 2.0.0 plus the upstream commits up to 2026-12-11,
 
 ### Changed
 
-- **Release builds like upstream's.** Releases ship as the same six archives as official AssetRipper (Windows, Linux and macOS, x64 and ARM64), each with the executable, its native library and `compile_time.txt` and nothing else: no debug symbols, settings files or logs. They are built by a fork-only workflow (`remastered-release.yml`) that never publishes on its own. The script recovery package index is now Zstandard-compressed, cutting it from 843 KB to 195 KB. See [ReleaseBuild.md](Remastered/Reports/ReleaseBuild.md).
+- **Release builds like upstream's.** Releases ship as the same six archives as official AssetRipper (Windows, Linux and macOS, x64 and ARM64), each with the executable, its native library and `compile_time.txt` and nothing else: no debug symbols, settings files or logs. They are built by a fork-only workflow (`remastered-release.yml`) that never publishes on its own. The script recovery package index is now Zstandard-compressed, cutting it from 863 KB to 199 KB. See [ReleaseBuild.md](Remastered/Reports/ReleaseBuild.md).
 - **Version shown everywhere.** Builds report `<AssetRipper version>-remastered.<n>` (for example `2.0.0-remastered.1`) in the page footer, the log, the Windows file properties and the `get_remastered_version` MCP tool, which is always available. The upstream version stays visible, and `get_version` is unchanged.
 - Exports started from the web interface write into a `<name>.partial-<random>` folder next to the destination and only replace the destination once they are complete (the confirmation is still asked first). Before, the destination was deleted at the start. Only one export can run at a time.
 
@@ -29,7 +29,7 @@ The first release: AssetRipper 2.0.0 plus the upstream commits up to 2026-12-11,
 
 - Loading an APK with both a main and a patch OBB no longer fails with "2 Android obb game stuctures has been found". Files in the patch OBB now override the same files in the main OBB. Loading an APK on its own or with one OBB is unchanged.
 - PCM, GCADPCM and IMA ADPCM audio clips no longer export as WAV files whose RIFF and data chunk sizes are 0, which Unity can't read.
-- Fields that put `[SerializeReference]` on a `UnityEngine.Object` type, directly or in an array or list (as Odin Inspector projects do), are read as ordinary object references, as Unity writes them, instead of failing with a layout mismatch. A managed reference registry in Unity's unsupported format 0 reads as empty instead of failing, and the log names the exception when a MonoBehaviour can't be read. Based on [AssetRipper-OdinInspector](https://github.com/qfprom/AssetRipper-OdinInspector) by qfprom.
+- Fields that put `[SerializeReference]` on a `UnityEngine.Object` type, directly or in an array or list (as Odin Inspector projects do), are read as ordinary object references, as Unity writes them, instead of failing with a layout mismatch. AssetRipper has since fixed this the same way (AssetRipper/AssetRipper#2457), and the fork now uses upstream's fix. A managed reference registry in Unity's unsupported format 0 reads as empty instead of failing, and the log names the exception when a MonoBehaviour can't be read. The fork's first version of this fix was based on [AssetRipper-OdinInspector](https://github.com/qfprom/AssetRipper-OdinInspector) by qfprom.
 - Mesh metrics no longer read past the mesh data when a submesh's index range, a vertex index or the UV array doesn't fit the mesh, and an incomplete last triangle is ignored.
 - Compressed mesh colors for Unity versions before 5 are packed with 32 bits per color, so colors with alpha below 0.5 are no longer corrupted. Compressed meshes keep UV1 when they have no UV0: Unity 5 and later store it with UV info, earlier versions after a zero-filled UV0.
 - Meshes written for Unity 6.2 and later get one level of detail, as Unity writes for a mesh without levels of detail; without it, Unity can't access their indices.

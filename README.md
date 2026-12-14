@@ -50,9 +50,9 @@ The version is shown at the bottom of every page, for example "AssetRipperRemast
 
 ## What's different from AssetRipper
 
-- **Upstream changes arrive sooner.** AssetRipper's improvements and fixes are merged in regularly. The first release, 2.0.0-remastered.1, is AssetRipper 2.0.0 plus the 83 upstream commits made since that release (up to 2026-12-11), including the hardening of the local web server against cross-site requests and support for newer serialized file formats.
+- **Upstream changes arrive sooner.** AssetRipper's improvements and fixes are merged in regularly. The first release, 2.0.0-remastered.1, is AssetRipper 2.0.0 plus the 83 upstream commits made since that release (up to 2026-12-13), including the hardening of the local web server against cross-site requests and support for newer serialized file formats.
 - **Extra fixes.** Bugs found on real games are fixed here, for example WAV files with empty header sizes and `[SerializeReference]` fields that hold Unity objects. See [CHANGELOG.md](CHANGELOG.md).
-- **Extra features**, listed below. They are optional: settings on the Settings page, and new buttons and sections on the Commands page. Only Static Mesh Separation and the update check are on by default; with Static Mesh Separation and the other new recovery settings off, exports match upstream AssetRipper's.
+- **Extra features**, listed below. They are optional: settings on the Settings page, and new buttons and sections on the Commands page. Only Static Mesh Separation and the update check are on by default; with Static Mesh Separation and the other new recovery settings off, exports match upstream AssetRipper's, apart from the bug fixes listed in the [changelog](CHANGELOG.md).
 - **Small behavior changes.** Exports started from the web interface are written to a staging folder next to the destination and replace it only once they are complete, and only one export runs at a time. At startup the program asks GitHub whether a newer AssetRipperRemastered release exists; this can be turned off.
 
 ## Features
@@ -80,8 +80,10 @@ AssetRipperRemastered can act as a local [Model Context Protocol](https://modelc
 Start the program headless on a fixed port with the tools turned on (any free port works; the client configuration must name the same one):
 
 ```
-AssetRipper.GUI.Free --headless --port 5731 --mcp-tools
+./AssetRipper.GUI.Free --headless --port 5731 --mcp-tools
 ```
+
+On Windows, run `.\AssetRipper.GUI.Free.exe` with the same options.
 
 Claude Code:
 
@@ -112,7 +114,7 @@ AssetRipperRemastered reads what AssetRipper reads. AssetRipper states that it s
 
 ## Testing
 
-- 1,523 automated tests (TUnit) run on GitHub Actions on every push to `main` ([remastered-ci.yml](.github/workflows/remastered-ci.yml)).
+- 1,549 automated tests (TUnit) run on GitHub Actions on every push to `main` ([remastered-ci.yml](.github/workflows/remastered-ci.yml)).
 - A test project built with Unity 2021.3, 2022.3, 6000.0 and 6000.3, as Mono and IL2CPP games, is exported and re-imported into the same Unity version, then compared with the original project.
 - The same test project built with Unity 7000.0.0a23 as a CoreCLR game is re-imported into Unity 7 (see above), and an exported `.unitypackage` is imported into a new Unity 6000.0 project with 0 import errors.
 - Real games, including Content Warning, Lethal Company, Among Us and the Shift At Midnight demo.
@@ -145,7 +147,7 @@ Bug reports, fixes and features are welcome. Read [CONTRIBUTING.md](.github/CONT
 ## Credits and license
 
 - AssetRipperRemastered is based on [AssetRipper](https://github.com/AssetRipper/AssetRipper) by ds5678 and its [contributors](https://github.com/AssetRipper/AssetRipper/graphs/contributors). If you find it useful, consider [supporting the original project](https://github.com/AssetRipper/AssetRipper#tips).
-- The `[SerializeReference]` fix for Unity object fields is based on [AssetRipper-OdinInspector](https://github.com/qfprom/AssetRipper-OdinInspector) by qfprom.
+- The first `[SerializeReference]` fix for Unity object fields was based on [AssetRipper-OdinInspector](https://github.com/qfprom/AssetRipper-OdinInspector) by qfprom. AssetRipper now has its own fix for it (AssetRipper/AssetRipper#2457), which this fork uses.
 - Licensed under the [GNU General Public License v3.0](LICENSE.md), like AssetRipper. The third-party libraries the program uses and their licenses are listed on the **Licenses** page of the program (linked in the page footer).
 - Not affiliated with AssetRipper's maintainers or with the makers of AssetRipper Premium.
 - Not sponsored by or affiliated with Unity Technologies or its affiliates. "Unity" is a registered trademark of Unity Technologies or its affiliates in the U.S. and elsewhere.

@@ -1,6 +1,6 @@
 # MCP Server
 
-AssetRipper's web interface already serves a [Model Context Protocol](https://modelcontextprotocol.io) endpoint at `/mcp` with two upstream tools (`get_version`, `is_premium_edition`). AssetRipper Remastered adds 25 tools to that endpoint, so an MCP client can load a game, inspect its assets, scenes and scripts, change settings, run exports and read their results without the form posts, log files and export folder walks that scripts needed before.
+AssetRipper's web interface already serves a [Model Context Protocol](https://modelcontextprotocol.io) endpoint at `/mcp` with two upstream tools (`get_version`, `is_premium_edition`). AssetRipperRemastered adds 25 tools to that endpoint, so an MCP client can load a game, inspect its assets, scenes and scripts, change settings, run exports and read their results without the form posts, log files and export folder walks that scripts needed before.
 
 The tools are off by default. Without `--mcp-tools`, `/mcp` offers only upstream's two tools and `get_remastered_version`, which returns the AssetRipperRemastered version (see [ReleaseBuild.md](ReleaseBuild.md)). The flag changes nothing else in the web interface or the HTTP routes.
 
@@ -9,8 +9,10 @@ The tools are off by default. Without `--mcp-tools`, `/mcp` offers only upstream
 Start AssetRipper headless on a fixed port with the tools enabled:
 
 ```
-AssetRipper.GUI.Free --headless --port 5731 --mcp-tools
+./AssetRipper.GUI.Free --headless --port 5731 --mcp-tools
 ```
+
+On Windows, run `.\AssetRipper.GUI.Free.exe` with the same options.
 
 - `--headless` opens no browser and never shows a dialog. The tools never open dialogs either way.
 - `--port` must be fixed, because the client configuration names it. Any free port works; 5731 is only an example.
@@ -217,7 +219,7 @@ Android with OBB: `android_check` with the APK and OBBs, then `game_load` with `
 - Results never include raw logs, file content or base64 data. `asset_save` writes files; `log_summary` groups messages.
 - Default pages are small (25 to 50 rows, 200 scene nodes) and every list says how much it left out.
 - Byte arrays are summarized, long lists and strings are cut with explicit markers, and `fieldPaths` read only the needed part of a large asset.
-- The tool list is about 22 KB for the 25 tools and upstream's two. Descriptions stay under 300 characters and parameter descriptions under 100; a test enforces both.
+- The tool list is about 22 KB for the 25 tools, upstream's two and `get_remastered_version`. Descriptions stay under 300 characters and parameter descriptions under 100; a test enforces both.
 - No result is sent twice: the tools return JSON text only, without a structured copy and output schema.
 
 ## Implementation
@@ -234,21 +236,21 @@ The tools are in `Source/AssetRipper.GUI.Web/MCP`, one class per area under `Too
 
 A standard-library Python harness kept with the validation tools runs each task both ways on the same executable: the legacy way (writing the settings file, launching the server, form posts, reading logs, export folders and HTML pages) and through the MCP tools. It records every request, file read and launch with its time and returned bytes.
 
-Release build (`AssetRipperRemastered_win_x64.zip`, 2.0.0-remastered.1) on the 6000.0.79f1 Mono corpus build, three runs per task and approach, medians; 81 of 81 runs succeeded. "Cold" starts the server inside the run, as the legacy workflow always does; "server running" reuses one running server, which is how a coding tool normally works.
+A local Windows x64 release build of 2.0.0-remastered.1's code (packed like the release archive, made before the last two upstream commits were merged) on the 6000.0.79f1 Mono corpus build, three runs per task and approach, medians; 81 of 81 runs succeeded. "Cold" starts the server inside the run, as the legacy workflow always does; "server running" reuses one running server, which is how a coding tool normally works.
 
 | Task | Legacy (cold) | MCP (cold) | MCP (server running) |
 |---|---|---|---|
-| T1 Load and summarize | 1.13 s, 5 calls, 34.5 KB | 1.15 s, 2 calls, 10.3 KB | 0.58 s, 1 calls, 1.9 KB |
-| T2 Inspect the Crate prefab | 1.17 s, 14 calls, 93.0 KB | 1.16 s, 5 calls, 15.6 KB | 11 ms, 3 calls, 5.7 KB |
-| T3 Main scene hierarchy to depth 2 | 6.03 s, 5 calls, 127.9 KB | 1.13 s, 4 calls, 16.5 KB | 13 ms, 2 calls, 6.6 KB |
-| T4 Door script GUID and users | 5.88 s, 7 calls, 277.8 KB | 1.20 s, 7 calls, 14.1 KB | 26 ms, 5 calls, 4.2 KB |
-| T5 Recovery check with JMIC and RPSR | 5.75 s, 5 calls, 57.5 KB | 5.92 s, 8 calls, 19.1 KB | 5.25 s, 7 calls, 10.8 KB |
-| T6 APK with OBB: validate and load | 5.65 s, 4 calls, 20.3 KB | 5.60 s, 3 calls, 12.3 KB | 5.01 s, 2 calls, 3.9 KB |
-| T7 Export pause and resume | 11.08 s, 11 calls, 24.2 KB | 11.18 s, 10 calls, 15.4 KB | 7.16 s, 8 calls, 5.3 KB |
-| T8 .unitypackage export | 6.07 s, 4 calls, 3.79 MB | 6.19 s, 6 calls, 15.2 KB | 2.10 s, 4 calls, 5.3 KB |
-| T9 Diagnose a split APK loaded without its OBB | 5.43 s, 3 calls, 22.5 KB | 5.52 s, 4 calls, 13.1 KB | 4.92 s, 3 calls, 4.7 KB |
+| T1 Load and summarize | 1.13 s, 5 calls, 35.3 KB | 1.15 s, 2 calls, 10.6 KB | 0.58 s, 1 call, 1.9 KB |
+| T2 Inspect the Crate prefab | 1.17 s, 14 calls, 95.2 KB | 1.16 s, 5 calls, 16.0 KB | 11 ms, 3 calls, 5.9 KB |
+| T3 Main scene hierarchy to depth 2 | 6.03 s, 5 calls, 131.0 KB | 1.13 s, 4 calls, 16.9 KB | 13 ms, 2 calls, 6.7 KB |
+| T4 Door script GUID and users | 5.88 s, 7 calls, 284.5 KB | 1.20 s, 7 calls, 14.4 KB | 26 ms, 5 calls, 4.3 KB |
+| T5 Recovery check with JMIC and RPSR | 5.75 s, 5 calls, 58.9 KB | 5.92 s, 8 calls, 19.6 KB | 5.25 s, 7 calls, 11.0 KB |
+| T6 APK with OBB: validate and load | 5.65 s, 4 calls, 20.8 KB | 5.60 s, 3 calls, 12.6 KB | 5.01 s, 2 calls, 4.0 KB |
+| T7 Export pause and resume | 11.08 s, 11 calls, 24.8 KB | 11.18 s, 10 calls, 15.7 KB | 7.16 s, 8 calls, 5.5 KB |
+| T8 .unitypackage export | 6.07 s, 4 calls, 3.97 MB | 6.19 s, 6 calls, 15.6 KB | 2.10 s, 4 calls, 5.5 KB |
+| T9 Diagnose a split APK loaded without its OBB | 5.43 s, 3 calls, 23.0 KB | 5.52 s, 4 calls, 13.4 KB | 4.92 s, 3 calls, 4.8 KB |
 
-Calls count requests, MCP calls, file reads and settings writes. Bytes are everything returned to the caller, including the JSON-RPC envelope and SSE framing. The answers are 1.6 to 255 times smaller from a cold start. Inspection tasks (T3, T4) no longer need an export. Tasks dominated by loading or exporting (T5 to T9) take about the same time either way.
+Calls count requests, MCP calls, file reads and settings writes. Sizes are in decimal units (1 KB = 1,000 bytes) and cover everything returned to the caller, including the JSON-RPC envelope and SSE framing. The answers are 1.6 to 255 times smaller from a cold start. Inspection tasks (T3, T4) no longer need an export. Tasks dominated by loading or exporting (T5 to T9) take about the same time either way.
 
 ## Limitations
 
