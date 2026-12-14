@@ -203,7 +203,7 @@ public readonly partial struct FieldSerializer
 			(FieldDefinition fieldDefinition, TypeSignature fieldType) = pair;
 			if (WillUnitySerialize(fieldDefinition, fieldType))
 			{
-				if (fieldDefinition.HasSerializeReferenceAttribute() && !IsUnityEngineObjectReference(fieldType))
+				if (fieldDefinition.HasSerializeReferenceAttribute() && !IsUnityObjectReference(fieldType))
 				{
 					//The object itself is stored in the managed reference registry, so the field only holds its identifier.
 					SerializableType managedReferenceType = HasStableReferenceIds
@@ -275,35 +275,31 @@ public readonly partial struct FieldSerializer
 		return true;
 	}
 
+	private bool IsUnityObjectReference(TypeSignature fieldType)
+	{
+		if (fieldType is CustomModifierTypeSignature customModifierType)
+		{
+			fieldType = customModifierType.BaseType;
+		}
+
+		if (fieldType is SzArrayTypeSignature || AsmUtils.IsGenericList(fieldType, runtimeContext))
+		{
+			fieldType = AsmUtils.ElementTypeOfCollection(fieldType, runtimeContext);
+			if (fieldType is CustomModifierTypeSignature customModifierElementType)
+			{
+				fieldType = customModifierElementType.BaseType;
+			}
+		}
+
+		return EngineTypePredicates.IsUnityEngineObject(fieldType, runtimeContext);
+	}
+
 	/// <summary>
 	/// Add the fields of a base type, excluding its managed reference registry.
 	/// </summary>
 	/// <remarks>
 	/// The registry is always the last field of the most derived type, so a derived type adds its own instead of inheriting one.
 	/// </remarks>
-	/// <summary>
-	/// Whether a field holds UnityEngine.Object references, directly or in an array or list.
-	/// Unity ignores [SerializeReference] on such fields and writes ordinary object references.
-	/// </summary>
-	private bool IsUnityEngineObjectReference(TypeSignature typeSignature)
-	{
-		while (true)
-		{
-			if (typeSignature is SzArrayTypeSignature array)
-			{
-				typeSignature = array.BaseType;
-			}
-			else if (typeSignature is GenericInstanceTypeSignature generic && AsmUtils.IsGenericList(generic, runtimeContext))
-			{
-				typeSignature = generic.TypeArguments[0];
-			}
-			else
-			{
-				return EngineTypePredicates.IsUnityEngineObject(typeSignature, runtimeContext);
-			}
-		}
-	}
-
 	private static void AddInheritedFields(List<Field> fields, SerializableType baseType, MonoType monoType)
 	{
 		if (baseType is MonoType { ContainsSerializeReference: true })
@@ -362,6 +358,9 @@ public readonly partial struct FieldSerializer
 	{
 		switch (typeSignature)
 		{
+			case CustomModifierTypeSignature customModifierType:
+				return TryCreateSerializableField(typeStack, name, customModifierType.BaseType, arrayDepth, typeCache, out result, out failureReason);
+
 			case TypeDefOrRefSignature typeDefOrRefSignature:
 				TypeDefinition typeDefinition = typeDefOrRefSignature.Type.Resolve(runtimeContext);
 				SerializableType fieldType;

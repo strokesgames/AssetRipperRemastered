@@ -1,5 +1,6 @@
 ﻿using AssetRipper.Assets.Traversal;
 using AssetRipper.Primitives;
+using System.Collections.Concurrent;
 using System.Reflection;
 
 namespace AssetRipper.Tests.Traversal;
@@ -8,7 +9,8 @@ partial class CustomInjectedObjectBase
 {
 	private static class PrimitiveHelper
 	{
-		private static readonly Dictionary<Type, MethodInfo> walkCache = new();
+		// Tests run in parallel, so the cache is filled from several threads.
+		private static readonly ConcurrentDictionary<Type, MethodInfo> walkCache = new();
 
 		public static void VisitPrimitive(AssetWalker walker, Type type, object? value)
 		{
@@ -16,7 +18,7 @@ partial class CustomInjectedObjectBase
 			{
 				method = typeof(AssetWalker).GetMethod(nameof(AssetWalker.VisitPrimitive), BindingFlags.Public | BindingFlags.Instance)
 					!.MakeGenericMethod(type);
-				walkCache.Add(type, method);
+				walkCache.TryAdd(type, method);
 			}
 			method.Invoke(walker, [value]);
 		}
