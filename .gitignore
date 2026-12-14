@@ -1,4 +1,4 @@
-**/.vs/
+﻿**/.vs/
 **/*.csproj.user
 packages/
 **/packages.config
@@ -14,7 +14,7 @@ launchSettings.json
 .DS_Store
 
 # =====================================================================
-# AssetRipper Remastered
+# AssetRipperRemastered
 # The rules above are upstream AssetRipper's and are kept unchanged so
 # merges from upstream stay clean. Everything below is added.
 # =====================================================================
