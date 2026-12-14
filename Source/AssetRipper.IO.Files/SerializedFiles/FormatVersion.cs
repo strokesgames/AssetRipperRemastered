@@ -96,6 +96,29 @@ public enum FormatVersion
 	/// Type trees can reference a shared subtree table following the reference types.
 	/// </summary>
 	SharedSubtreeSupport = 26,
+	/// <summary>
+	/// Unity 7 alphas between 7000.0.0a13, which still writes <see cref="SharedSubtreeSupport"/>, and 7000.0.0a21.
+	/// </summary>
+	/// <remarks>
+	/// No file of this generation has been examined. The metadata after the shared subtree table is read
+	/// as described in <see cref="Parser.DataComponentMetadata"/>, which keeps it as raw bytes unless it matches a known layout.
+	/// </remarks>
+	Unity7EarlyAlpha = 27,
+	/// <summary>
+	/// The metadata has two data component tables after the shared subtree table. First seen in 7000.0.0a21.
+	/// </summary>
+	/// <remarks>
+	/// Every examined file has two zero 32-bit counts there. See <see cref="Parser.DataComponentMetadata"/>.
+	/// </remarks>
+	DataComponentTables = 28,
+	/// <summary>
+	/// First seen in 7000.0.0a23.
+	/// </summary>
+	/// <remarks>
+	/// Files without data components are laid out exactly like <see cref="DataComponentTables"/>,
+	/// so the change presumably concerns the entries of non-empty data component tables.
+	/// </remarks>
+	DataComponentTablesRevision = 29,
 }
 internal static class FormatVersionExtensions
 {

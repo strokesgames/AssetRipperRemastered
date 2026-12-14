@@ -37,7 +37,8 @@ public sealed class MixedGameStructure : PlatformGameStructure
 		Version = null;
 		Il2CppGameAssemblyPath = null;
 		Il2CppMetaDataPath = null;
-		Backend = Assemblies.Count > 0 ? ScriptingBackend.Mono : ScriptingBackend.Unknown;
+		Backend = Assemblies.Count == 0 ? ScriptingBackend.Unknown
+			: CoreClrPlayerLayout.HasCoreLibrary(Assemblies) ? ScriptingBackend.CoreClr : ScriptingBackend.Mono;
 	}
 
 	private static IEnumerable<string> SelectUniquePaths(IEnumerable<string> paths)

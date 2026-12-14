@@ -289,9 +289,9 @@ public abstract partial class PlatformGameStructure
 
 	protected void CollectMainAssemblies()
 	{
-		if (Backend != ScriptingBackend.Mono)
+		if (!Backend.HasOriginalIL())
 		{
-			return;//Only needed for Mono
+			return;//Only needed for Mono and CoreCLR
 		}
 		else if (!string.IsNullOrWhiteSpace(ManagedPath) && FileSystem.Directory.Exists(ManagedPath))
 		{

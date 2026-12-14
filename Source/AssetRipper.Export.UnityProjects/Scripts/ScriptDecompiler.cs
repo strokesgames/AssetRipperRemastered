@@ -92,6 +92,12 @@ internal class ScriptDecompiler
 			return decompiler;
 		}
 
+		protected override bool IncludeTypeWhenDecompilingProject(ICSharpCode.Decompiler.Metadata.MetadataFile module, System.Reflection.Metadata.TypeDefinitionHandle type)
+		{
+			// Unity 7 adds these registration types to every assembly it compiles, so decompiled copies would be defined twice.
+			return !UnityRegeneratedTypes.IsRegeneratedByUnity(module.Metadata, type) && base.IncludeTypeWhenDecompilingProject(module, type);
+		}
+
 		protected override TextWriter CreateFile(string path)
 		{
 			if (FileSystem.Path.GetFileName(path) is "UnitySourceGeneratedAssemblyMonoScriptTypes_v1.cs")

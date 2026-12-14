@@ -25,7 +25,10 @@ public interface IAssemblyManager : IDisposable, ITypeResolver
 	bool IsSet { get; }
 	ScriptingBackend ScriptingBackend { get; }
 
-	public sealed AssemblyDefinition? Mscorlib => GetAssemblies().FirstOrDefault(a => a.Name == "mscorlib");
+	/// <summary>
+	/// The core library: mscorlib, or System.Private.CoreLib when mscorlib only forwards types to it. See <see cref="CoreLibrary.Find"/>.
+	/// </summary>
+	public sealed AssemblyDefinition? Mscorlib => CoreLibrary.Find(GetAssemblies());
 	public sealed bool HasMscorlib2 => Mscorlib?.Version.Major == 2;
 }
 public static class AssemblyManagerExtensions

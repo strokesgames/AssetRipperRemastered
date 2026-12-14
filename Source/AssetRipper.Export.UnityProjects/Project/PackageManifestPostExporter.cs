@@ -25,6 +25,6 @@ public class PackageManifestPostExporter : IPostExporter
 
 	protected virtual PackageManifest CreateManifest(UnityVersion version)
 	{
-		return PackageManifest.CreateDefault(version);
+		return Unity7PackageModules.Apply(PackageManifest.CreateDefault(version), version);
 	}
 }

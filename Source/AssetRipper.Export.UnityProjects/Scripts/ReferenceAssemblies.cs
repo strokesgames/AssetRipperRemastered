@@ -41,6 +41,7 @@ public static class ReferenceAssemblies
 
 		// Todo: investigate why 5.4.0a0 does not have UnityEngine
 		referenceAssemblies.TryAdd("UnityEngine", UnityEngineGUID);
+		CoreClrReferenceAssemblies.Add(referenceAssemblies, assemblyManager, UnityEngineGUID);
 
 		return referenceAssemblies;
 

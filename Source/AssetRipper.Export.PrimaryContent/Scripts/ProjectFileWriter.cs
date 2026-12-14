@@ -1,4 +1,5 @@
-﻿using ICSharpCode.Decompiler.CSharp.ProjectDecompiler;
+﻿using AssetRipper.Import.Structure.Assembly.Managers;
+using ICSharpCode.Decompiler.CSharp.ProjectDecompiler;
 using ICSharpCode.Decompiler.Metadata;
 using System.Xml;
 
@@ -65,7 +66,7 @@ internal sealed class ProjectFileWriter : ProjectFileWriterSdkStyle
 		yield return ("AddAdditionalExplicitAssemblyReferences", FalseString);
 
 		// https://github.com/dotnet/runtime/blob/72dac24a0e6fa1047002858a762f36c88e53850b/src/coreclr/System.Private.CoreLib/System.Private.CoreLib.csproj#L42
-		if (module.Name == "mscorlib")
+		if (CoreLibrary.IsCoreLibraryName(module.Name))
 		{
 			yield return ("RuntimeMetadataVersion", "v4.0.30319");
 		}

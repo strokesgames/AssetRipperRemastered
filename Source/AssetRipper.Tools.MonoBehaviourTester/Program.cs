@@ -49,6 +49,7 @@ internal static class Program
 		{
 			ScriptingBackend.Mono => new MonoManager(OnRequestAssembly),
 			ScriptingBackend.IL2Cpp => new IL2CppManager(OnRequestAssembly, ScriptContentLevel.Level2),
+			ScriptingBackend.CoreClr => new CoreClrManager(OnRequestAssembly),
 			_ => new BaseManager(OnRequestAssembly),
 		};
 

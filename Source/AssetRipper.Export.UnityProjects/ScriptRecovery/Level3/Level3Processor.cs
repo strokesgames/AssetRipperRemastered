@@ -40,9 +40,10 @@ public sealed class Level3Processor(FullConfiguration settings) : IAssetProcesso
 			InstructionSet = "-",
 			NativeAnalysisAvailable = false,
 		};
-		if (gameData.AssemblyManager.ScriptingBackend == ScriptingBackend.Mono)
+		ScriptingBackend backend = gameData.AssemblyManager.ScriptingBackend;
+		if (backend.HasOriginalIL())
 		{
-			report.NativeAnalysisNote = "Mono games contain their original IL, so every method body is exact.";
+			report.NativeAnalysisNote = $"{backend} games contain their original IL, so every method body is exact.";
 			foreach (AssemblyDefinition assembly in assemblies.Where(a => Level3OutputFormat.IsGameAssembly(a.Name)))
 			{
 				foreach (TypeDefinition type in assembly.Modules.SelectMany(m => m.GetAllTypes()))

@@ -70,7 +70,7 @@ public sealed class ScriptExportCollection : ExportCollectionBase
 
 			settings.UseNestedDirectoriesForNamespaces = true;
 
-			if (assemblyName is "mscorlib")
+			if (CoreLibrary.IsCoreLibraryName(assemblyName))
 			{
 				// Disable tuple types (the "(int, string)" syntax) for mscorlib to avoid compilation issues.
 				// System.Private.CoreLib doesn't seem to use tuple types, and trying to use them in mscorlib causes errors.

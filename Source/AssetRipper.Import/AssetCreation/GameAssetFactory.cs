@@ -50,6 +50,7 @@ public sealed class GameAssetFactory : AssetFactoryBase
 
 	public override IUnityObjectBase? ReadAsset(AssetInfo assetInfo, ReadOnlyArraySegment<byte> assetData, SerializedType? assetType, SerializedFile file)
 	{
+		DataComponentDiagnostics.ReportIfUnparsed(file);
 		if (assetInfo.Collection.Version.LessThan(3, 5))
 		{
 			//Assets with a stripped version can't be read.
@@ -158,6 +159,10 @@ public sealed class GameAssetFactory : AssetFactoryBase
 				{
 					//Some Chinese Unity versions have extra fields appended to the global type trees.
 					ReadExtraTextureFields(texture, ref reader);
+					error = null;
+				}
+				else if (Unity7AppendedFields.IsKnownAppendedField(asset, assetData[reader.Position..]))
+				{
 					error = null;
 				}
 				else

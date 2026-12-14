@@ -26,6 +26,7 @@ public abstract class DefaultPage : HtmlPage
 
 				using (new Div(writer).WithClass("container").End())
 				{
+					UnityVersionNotice.Write(writer);
 					using (new Main(writer).WithRole("main").WithId("app").WithClass("pb-3").End())
 					{
 						WriteInnerContent(writer);

@@ -96,6 +96,7 @@ public sealed class GameStructure : IDisposable
 		{
 			ScriptingBackend.Mono => new MonoManager(OnRequestAssembly),
 			ScriptingBackend.IL2Cpp => new IL2CppManager(OnRequestAssembly, configuration.ImportSettings.ScriptContentLevel),
+			ScriptingBackend.CoreClr => new CoreClrManager(OnRequestAssembly),
 			_ => new BaseManager(OnRequestAssembly),
 		};
 

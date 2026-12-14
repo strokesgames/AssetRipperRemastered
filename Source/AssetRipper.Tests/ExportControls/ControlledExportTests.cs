@@ -236,7 +236,8 @@ internal class ControlledExportTests
 	}
 
 	/// <summary>
-	/// Reads a file for comparison. Asset collections get a new random GUID in every export, so meta file GUID lines are left out.
+	/// Reads a file for comparison. Asset collections get a new random GUID in every export, and the meta files record the
+	/// export time in seconds, so meta file GUID and timeCreated lines are left out.
 	/// </summary>
 	private static string ReadComparable(VirtualFileSystem fileSystem, string file)
 	{
@@ -245,7 +246,7 @@ internal class ControlledExportTests
 		{
 			return text;
 		}
-		return string.Join('\n', fileSystem.File.ReadAllText(file).Split('\n').Where(line => !line.StartsWith("guid:", StringComparison.Ordinal)));
+		return string.Join('\n', fileSystem.File.ReadAllText(file).Split('\n').Where(line => !line.StartsWith("guid:", StringComparison.Ordinal) && !line.StartsWith("timeCreated:", StringComparison.Ordinal)));
 	}
 
 	private static string[] GetFiles(VirtualFileSystem fileSystem)

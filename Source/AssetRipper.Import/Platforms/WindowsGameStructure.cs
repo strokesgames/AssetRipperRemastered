@@ -38,6 +38,12 @@ internal sealed class WindowsGameStructure : PlatformGameStructure
 		else if (HasMonoAssemblies(ManagedPath))
 		{
 			Backend = ScriptingBackend.Mono;
+			CoreClrPlayerLayout.WarnIfAlsoPresent(RootPath, FileSystem);
+		}
+		else if (CoreClrPlayerLayout.TryGetManagedPath(RootPath, FileSystem, out string? coreClrManagedPath))
+		{
+			ManagedPath = coreClrManagedPath;
+			Backend = ScriptingBackend.CoreClr;
 		}
 		else
 		{

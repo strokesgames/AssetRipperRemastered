@@ -47,10 +47,11 @@ public sealed class SerializedFileMetadata
 
 	public void Read(SmartStream stream, SerializedFileHeader header)
 	{
+		long metadataEnd = stream.Position + header.MetadataSize;
 		bool swapEndianess = ReadSwapEndianess(stream, header);
 		EndianType endianess = swapEndianess ? EndianType.BigEndian : EndianType.LittleEndian;
 		using SerializedReader reader = new SerializedReader(stream, endianess, header.Version);
-		Read(reader, header.DataOffset);
+		Read(reader, header.DataOffset, metadataEnd);
 	}
 
 	private bool ReadSwapEndianess(SmartStream stream, SerializedFileHeader header)
@@ -73,7 +74,7 @@ public sealed class SerializedFileMetadata
 		}
 	}
 
-	private void Read(SerializedReader reader, long dataOffset)
+	private void Read(SerializedReader reader, long dataOffset, long metadataEnd)
 	{
 		if (HasSignature(reader.Generation))
 		{
@@ -129,7 +130,12 @@ public sealed class SerializedFileMetadata
 			}
 			LinkSharedSubtrees(Types, RefTypes, SharedSubtrees);
 		}
-		if (HasUserInformation(reader.Generation))
+		if (reader.Generation >= FormatVersion.Unity7EarlyAlpha)
+		{
+			DataComponents = DataComponentMetadata.Read(reader, metadataEnd, out Utf8String userInformation);
+			UserInformation = userInformation;
+		}
+		else if (HasUserInformation(reader.Generation))
 		{
 			UserInformation = reader.ReadStringZeroTerm();
 		}
@@ -192,7 +198,11 @@ public sealed class SerializedFileMetadata
 				subtree.WriteBlob(writer);
 			}
 		}
-		if (HasUserInformation(writer.Generation))
+		if (writer.Generation >= FormatVersion.Unity7EarlyAlpha)
+		{
+			DataComponents.Write(writer, UserInformation);
+		}
+		else if (HasUserInformation(writer.Generation))
 		{
 			writer.WriteStringZeroTerm(UserInformation);
 		}
@@ -214,6 +224,10 @@ public sealed class SerializedFileMetadata
 	public Utf8String UserInformation { get; set; } = Utf8String.Empty;
 	public SerializedTypeReference[] RefTypes { get; set; } = [];
 	public TypeTree[] SharedSubtrees { get; set; } = [];
+	/// <summary>
+	/// The data component tables of generation 27 and later.
+	/// </summary>
+	public DataComponentMetadata DataComponents { get; set; } = DataComponentMetadata.Empty;
 
 	internal static void LinkSharedSubtrees(SerializedType[] types, SerializedTypeReference[] refTypes, TypeTree[] subtrees)
 	{

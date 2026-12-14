@@ -89,7 +89,7 @@ public sealed partial class TypeTree
 
 	private void CheckBlobVersion(FormatVersion generation)
 	{
-		bool supported = generation == FormatVersion.ExtractedTypeTreeSupport ? BlobVersion == 23 : BlobVersion is 32 or SharedSubtreeBlobVersion;
+		bool supported = generation == FormatVersion.ExtractedTypeTreeSupport ? BlobVersion == 23 : BlobVersion is 32 or SharedSubtreeBlobVersion or InheritedFlagsOnReferenceBlobVersion;
 		if (!supported)
 		{
 			throw new NotSupportedException($"Unsupported type tree blob version {BlobVersion} for file format {(int)generation}.");
@@ -100,15 +100,16 @@ public sealed partial class TypeTree
 	public List<TypeTreeNode> GetExpandedNodes()
 	{
 		TypeTree tree = externalTree ?? this;
-		return tree.SubtreeHashes.Length == 0 ? tree.Nodes : tree.Expand(0, 0, 0, []).ToList();
+		return tree.SubtreeHashes.Length == 0 ? tree.Nodes : tree.Expand(0, 0, 0, TransferMetaFlags.NoTransferFlags, []).ToList();
 	}
 
-	private IEnumerable<TypeTreeNode> Expand(int start, int levelOffset, int indexOffset, HashSet<Hash128> parents)
+	private IEnumerable<TypeTreeNode> Expand(int start, int levelOffset, int indexOffset, TransferMetaFlags inheritedFlags, HashSet<Hash128> parents)
 	{
 		for (int i = start; i < Nodes.Count; i++)
 		{
 			TypeTreeNode node = Nodes[i];
-			yield return start == 0 ? node : node.WithOffsets(levelOffset, indexOffset);
+			TypeTreeNode expanded = start == 0 ? node : ExpandSubtreeNode(node, levelOffset, indexOffset, inheritedFlags);
+			yield return expanded;
 			if ((node.TypeFlags & 0x20) != 0)
 			{
 				if (node.RefTypeHash >= (ulong)SubtreeHashes.Length || SharedSubtrees is null
@@ -125,7 +126,7 @@ public sealed partial class TypeTree
 				{
 					throw new InvalidDataException($"Cyclic shared subtree at field '{node.Name}'.");
 				}
-				foreach (TypeTreeNode child in subtree.Expand(1, levelOffset + node.Level, indexOffset + node.Index, parents))
+				foreach (TypeTreeNode child in subtree.Expand(1, levelOffset + node.Level, indexOffset + node.Index, GetFlagsInheritedBySubtree(expanded, subtree), parents))
 				{
 					yield return child;
 				}

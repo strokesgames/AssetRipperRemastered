@@ -68,6 +68,10 @@ public sealed class SerializedFile : FileBase
 	public ReadOnlySpan<TypeTree> SharedSubtrees => m_sharedSubtrees;
 	public bool HasTypeTree { get; private set; }
 	public Utf8String UserInformation { get; private set; } = Utf8String.Empty;
+	/// <summary>
+	/// The data component tables of generation 27 and later. They are kept so that the file is written back unchanged.
+	/// </summary>
+	public DataComponentMetadata DataComponents { get; private set; } = DataComponentMetadata.Empty;
 
 	/// <summary>Loads available hash-named blobs from a .typetreedata archive, without inlining them on write.</summary>
 	public void ResolveExternalTypeTrees(IReadOnlyDictionary<string, ResourceFile> blobs)
@@ -151,6 +155,7 @@ public sealed class SerializedFile : FileBase
 		m_sharedSubtrees = metadata.SharedSubtrees;
 		HasTypeTree = metadata.EnableTypeTree;
 		UserInformation = metadata.UserInformation;
+		DataComponents = metadata.DataComponents;
 	}
 
 	public override void Write(Stream stream)
@@ -176,6 +181,7 @@ public sealed class SerializedFile : FileBase
 			SharedSubtrees = m_sharedSubtrees ?? [],
 			EnableTypeTree = HasTypeTree,
 			UserInformation = UserInformation,
+			DataComponents = DataComponents,
 		};
 		long metadataPosition;
 		long metadataSize;
