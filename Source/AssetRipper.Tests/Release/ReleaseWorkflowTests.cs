@@ -17,6 +17,8 @@ internal partial class ReleaseWorkflowTests
 
 	private static readonly string[] PublishProperties = ["-p:VersionSuffix=", "-p:DebugType=none", "-p:SatelliteResourceLanguages=en"];
 
+	private static readonly string[] UpstreamZipPatterns = ["*.dll", "*.so", "*.dylib", "compile_time.txt"];
+
 	[Test]
 	public async Task ReleaseMatrixMatchesUpstreamPublishMatrix()
 	{
@@ -35,8 +37,10 @@ internal partial class ReleaseWorkflowTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(GetZipPaths(release)).IsEquivalentTo(GetZipPaths(upstream));
+			// Upstream's zip artifact takes the executable plus these patterns; the 7-Zip command packs the same set as the tar command.
+			await Assert.That(GetZipPaths(upstream)).IsEquivalentTo(UpstreamZipPatterns).Because("a change to upstream's zip file list has to be copied into the 7-Zip command");
 			await Assert.That(GetTarCommand(release)).IsEqualTo(GetTarCommand(upstream).Replace("\"AssetRipper_", "\"AssetRipperRemastered_", StringComparison.Ordinal));
+			await Assert.That(GetZipCommand(release)).IsEqualTo(GetTarCommand(release).Replace("tar cvJf", "7z a -tzip -mm=Deflate -mx=9", StringComparison.Ordinal).Replace(".tar.xz\"", ".zip\"", StringComparison.Ordinal));
 		}
 	}
 
@@ -47,7 +51,7 @@ internal partial class ReleaseWorkflowTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(release).Contains("name: AssetRipperRemastered_${{ matrix.config.name }}");
+			await Assert.That(release).Contains("AssetRipperRemastered_${{ matrix.config.name }}.zip");
 			await Assert.That(release).Contains("AssetRipperRemastered_${{ matrix.config.name }}.tar.xz");
 			await Assert.That(release).DoesNotContain("AssetRipper_${{");
 			await Assert.That(ReadRepositoryFile(PackagingScriptPath)).Contains("\"AssetRipperRemastered_$($platform.Name)\"");
@@ -68,7 +72,7 @@ internal partial class ReleaseWorkflowTests
 				await Assert.That(script).Contains(property);
 			}
 			await Assert.That(publishLine).Contains("-c Release -r ${{ matrix.config.runtime }}");
-			await Assert.That(ReadRepositoryFile(ReleaseWorkflowPath)).Contains("compression-level: 9");
+			await Assert.That(GetZipCommand(ReadRepositoryFile(ReleaseWorkflowPath))).Contains("-mm=Deflate -mx=9");
 			await Assert.That(script).Contains("zip:compression-level=9");
 		}
 	}
@@ -107,6 +111,11 @@ internal partial class ReleaseWorkflowTests
 	private static string GetTarCommand(string workflow)
 	{
 		return workflow.Split('\n').Single(line => line.Contains("tar cvJf", StringComparison.Ordinal)).Trim();
+	}
+
+	private static string GetZipCommand(string workflow)
+	{
+		return workflow.Split('\n').Single(line => line.Contains("7z a -tzip", StringComparison.Ordinal)).Trim();
 	}
 
 	private static string ReadRepositoryFile(string relativePath)

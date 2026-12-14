@@ -118,19 +118,21 @@ jobs:
         shell: bash
         run: date -u > ./Source/0Bins/AssetRipper.GUI.Free/Release/${{ matrix.config.runtime }}/publish/compile_time.txt
 
-      - name: Archive & Upload (zip)
+      # upload-artifact's own zip packer only reached about 49.5 MB for the Windows executable even at level 9,
+      # while 7-Zip's Deflate at -mx=9 gets below zlib's best. The zip is then uploaded as it is, like the tar.xz files.
+      - name: Create Archive (zip)
+        if: ${{ matrix.config.archive == 'zip' }}
+        shell: bash
+        working-directory: ./Source/0Bins/AssetRipper.GUI.Free/Release/${{ matrix.config.runtime }}/publish
+        run: 7z a -tzip -mm=Deflate -mx=9 "AssetRipperRemastered_${{ matrix.config.name }}.zip" "${{ matrix.config.executable }}" compile_time.txt $(ls *.{dll,so,dylib} 2>/dev/null)
+
+      - name: Upload Archive (zip)
         if: ${{ matrix.config.archive == 'zip' }}
         uses: actions/upload-artifact@v7
         with:
-          name: AssetRipperRemastered_${{ matrix.config.name }}
-          path: |
-            ./Source/0Bins/AssetRipper.GUI.Free/Release/${{ matrix.config.runtime }}/publish/${{ matrix.config.executable }}
-            ./Source/0Bins/AssetRipper.GUI.Free/Release/${{ matrix.config.runtime }}/publish/*.dll
-            ./Source/0Bins/AssetRipper.GUI.Free/Release/${{ matrix.config.runtime }}/publish/*.so
-            ./Source/0Bins/AssetRipper.GUI.Free/Release/${{ matrix.config.runtime }}/publish/*.dylib
-            ./Source/0Bins/AssetRipper.GUI.Free/Release/${{ matrix.config.runtime }}/publish/compile_time.txt
+          path: ./Source/0Bins/AssetRipper.GUI.Free/Release/${{ matrix.config.runtime }}/publish/AssetRipperRemastered_${{ matrix.config.name }}.zip
+          archive: false
           if-no-files-found: error
-          compression-level: 9
 
       - name: Create Archive (tar)
         if: ${{ matrix.config.archive == 'tar' }}
@@ -173,7 +175,7 @@ jobs:
             AssetRipperRemastered_win_x64.zip AssetRipperRemastered_win_arm64.zip \
             AssetRipperRemastered_linux_x64.tar.xz AssetRipperRemastered_linux_arm64.tar.xz \
             AssetRipperRemastered_mac_x64.tar.xz AssetRipperRemastered_mac_arm64.tar.xz; do
-            dir="downloads/${asset%.zip}"
+            dir="downloads/$asset"
             mapfile -t files < <(find "$dir" -type f)
             if [ "${#files[@]}" -ne 1 ]; then
               echo "::error::Expected one file in $dir, found ${#files[@]}"
