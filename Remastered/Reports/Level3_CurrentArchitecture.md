@@ -69,7 +69,7 @@ Cpp2IL facts come from inspecting the **referenced NuGet binaries**, without bui
 
 There is no `Directory.Packages.props`. Central package management was tried in `d26e81f74` and reverted in `01787539d`.
 
-- `AssetRipper.Cpp2IL.Core` 1.0.9, referenced by `AssetRipper.Import.csproj:12`. Lib TFMs net8/9/10 (net10 used); NuGet cache `%USERPROFILE%\.nuget\packages\assetripper.cpp2il.core\1.0.9`; file version `1.0.9+291ce6cb…`; byte-identical to `0Bins\AssetRipper.GUI.Free\Debug\Cpp2IL.Core.dll`. Its dependencies:
+- `AssetRipper.Cpp2IL.Core` 1.0.9, referenced by `AssetRipper.Import.csproj:12`. Lib TFMs net8/9/10 (net10 used); NuGet package cache entry `assetripper.cpp2il.core/1.0.9`; file version `1.0.9+291ce6cb…`; byte-identical to `0Bins\AssetRipper.GUI.Free\Debug\Cpp2IL.Core.dll`. Its dependencies:
   - `AssetRipper.LibCpp2IL` 1.0.9, which brings `AssetRipper.Primitives` 3.2.0 and the `WasmDisassembler` namespace.
   - `AsmResolver.DotNet` 6.0.1.
   - `AssetRipper.CIL` ≥1.3.1 (resolves to 1.3.2).

@@ -14,7 +14,7 @@
 
 ## Test corpus
 
-`<data>\UnityProjects\RecoveryCorpus` is built with each Unity version into a Windows Mono player, an Android IL2CPP ARM64 player and an Android IL2CPP x86-64 player. It contains:
+The test corpus project, `RecoveryCorpus`, is built with each Unity version into a Windows Mono player, an Android IL2CPP ARM64 player and an Android IL2CPP x86-64 player. It contains:
 - **Game code:**
   - `Assembly-CSharp`: doors, a game controller, `async` methods, coroutines, inheritance, explicit interface implementations, AnimationEvent receivers, TMP bindings and the `Level3Torture` script;
   - the asmdef assembly `Corpus.Core` (classes and a struct);
@@ -301,14 +301,14 @@ The asset files themselves stay game assets, and no TMP class is generated anywh
 
 ## Reproducing the validation
 
-Run one Unity instance at a time. The scripts in `_tools\validation` run each step in a separate process and log to `<data>\Logs`:
+Run one Unity instance at a time. The validation scripts run each step from the command line and write to the validation logs:
 
 ```
-python "<data>\Tools\build_corpus.py" <version> --steps prepare,sync,content,truth,android,android_x64,windows
-powershell -File "_tools\validation\final_validation.ps1"            # GUI build, Level 3 ground truth, matrix, real games
-powershell -File "_tools\validation\recheck_after_jmic_fixes.ps1"    # tests, publish, Just Make It Compile matrix, 3 real games
-python "<data>\Tools\run_matrix.py" --force-export --force-import
-python "<data>\Tools\realworld.py" --import --force [--only NAME] [--exe PATH]
+python build_corpus.py <version> --steps prepare,sync,content,truth,android,android_x64,windows
+powershell -File final_validation.ps1            # GUI build, Level 3 ground truth, matrix, real games
+powershell -File recheck_after_jmic_fixes.ps1    # tests, publish, Just Make It Compile matrix, 3 real games
+python run_matrix.py --force-export --force-import
+python realworld.py --import --force [--only NAME] [--exe PATH]
 ```
 
-Results: `<data>\Reports\matrix.md` and `.json` (run 1 is kept as `matrix_run1.*`), and `<data>\Reports\realworld.json`.
+Results: `matrix.md` and `.json` (run 1 is kept as `matrix_run1.*`), and `realworld.json`, in the validation reports.

@@ -4,7 +4,7 @@ This report covers reimplementing AssetRipper Premium's **"Enable Static Mesh Se
 
 ## 1. Clone location
 
-`<workspace>\AssetRipper`
+The repository root (the `AssetRipper` checkout).
 
 - Upstream HEAD `beeb50ee1` (AssetRipper 2.0.0, `AssetRipper.slnx`). All changes are uncommitted working-tree changes.
 - The Premium reference build was never modified. Its newest file is dated 2026-07-24. Premium was only ever run from a separate copy.
@@ -109,18 +109,18 @@ dotnet build AssetRipper.slnx
 dotnet test AssetRipper.slnx --no-build
 ```
 
-Publish (PowerShell; this repo needs .NET SDK ≥ 10.0.401, here the private SDK in `_tools\dotnet`, and `vswhere` on PATH for native AOT):
+Publish (PowerShell, from the repo root; this repo needs .NET SDK ≥ 10.0.401, here a private SDK install, and `vswhere` on PATH for native AOT):
 
 ```
-$env:DOTNET_ROOT = "<workspace>\_tools\dotnet"
+$env:DOTNET_ROOT = "<.NET SDK 10.0.401+ install folder>"
 $env:PATH = "$env:DOTNET_ROOT;${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"
-cd "<workspace>\AssetRipper\Source\AssetRipper.GUI.Free"
+cd Source\AssetRipper.GUI.Free
 dotnet publish -c Release -r win-x64
 ```
 
-Final executable:
+Final executable (relative to the repo root):
 
-`<workspace>\AssetRipper\Source\0Bins\AssetRipper.GUI.Free\Release\win-x64\publish\AssetRipper.GUI.Free.exe`
+`Source/0Bins/AssetRipper.GUI.Free/Release/win-x64/publish/AssetRipper.GUI.Free.exe`
 
 It needs the `capstone.dll` next to it. The `.pdb` files in that folder are optional debug symbols. Static mesh separation is on by default, as in Premium, and can be turned off with **Settings → Enable Static Mesh Separation**.
 

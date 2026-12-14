@@ -39,7 +39,7 @@ Level 3 does not change Mono games, because they already contain the original IL
    Parameters are matched by name, because the analysis does not keep their order. The register each value came from must also be where the platform's calling convention puts that parameter. If the new body fails `ComputeMaxStack`, the stub is restored.
 3. **Everything else is a stub** with the reason recorded. Medium and Low confidence are never emitted: methods that could only be guessed stay stubs.
 
-With Just Make It Compile on, recovered bodies are replaced with stubs again, because the specification requires it. Compiler-generated accessors are kept exactly.
+By design, recovered bodies are replaced with stubs again when Just Make It Compile is on. Compiler-generated accessors are kept exactly.
 
 ## Ground-truth validation
 

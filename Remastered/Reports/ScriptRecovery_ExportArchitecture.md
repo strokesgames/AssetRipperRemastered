@@ -90,7 +90,7 @@ Script Content Levels and the IL2CPP/Cpp2IL import side are documented separatel
 - **Driver:** `DecompileProject(peFile, folder, TextWriter.Null)` (:54). Exceptions are only logged (:56-59).
 - **Decompiler class:** `CustomWholeProjectDecompiler` (:62-74) derives from `EXP/Scripts/ILSpyWholeProjectDecompiler.cs` :7-35. It uses `NullProjectFileWriter` and `NullAssemblyReferenceClassifier`, so **no .csproj is written**.
 - **Per-file hook:** `CreateFile` already drops `UnitySourceGeneratedAssemblyMonoScriptTypes_v1.cs` (:64-71).
-- **Output layout** (ILSpy behaviour, checked on a real decompile at `<validation>\GLB\2021.3.58f1\off\primary\Scripts\UnityEngine.CoreModule`):
+- **Output layout** (ILSpy behaviour, checked on a real Primary Content decompile of the 2021.3.58f1 `UnityEngine.CoreModule` from the static-mesh validation exports):
   - One file per top-level type, with the generic arity stripped so that arity overloads share a file (for example `UnityEngine/Events/InvokableCall.cs`).
   - Nested namespace folders.
   - `Properties/AssemblyInfo.cs` holding the assembly attributes (InternalsVisibleTo and so on). The same code path is used for `Assets/Scripts`.
@@ -110,7 +110,7 @@ Script Content Levels and the IL2CPP/Cpp2IL import side are documented separatel
     - From 2019.2.0b1 only UnityEditor.VR remains, and the list is empty from 2020.1.0a20 onward.
   - **Never listed:** Unity.TextMeshPro, Unity.Timeline, Cinemachine/Unity.Cinemachine, Unity.InputSystem, URP/HDRP (`RenderPipelines`) and Unity.Burst/Collections/Mathematics (0 hits in the JSON). These are therefore treated as game code (Decompile or Save).
   - **Almost never listed:** `System.Runtime.CompilerServices.Unsafe` appears only in four pre-release entries (2021.2.0a19, 2021.2.0b13, 2022.1.0a7, 2022.1.0a10). Everywhere else it is game code too, including the forwarder that `PROC/Assemblies/ForwardingAssemblyGenerator.cs` :24-39 creates when the assembly is missing.
-  - **Evidence from a real export:** the Content Warning DLL-mode export (`<validation>\ContentWarning\ours_v5`) has `Assets/Plugins/Unity.TextMeshPro.dll` with `.meta` guid `67dfb1fdfb2b407222eda8e23ac8b724` (MD5 of the name). Its prefabs contain `m_Script: {fileID: 1453722849, guid: 67dfb1fd…, type: 3}`.
+  - **Evidence from a real export:** the Content Warning DLL-mode export from the static-mesh validation runs has `Assets/Plugins/Unity.TextMeshPro.dll` with `.meta` guid `67dfb1fdfb2b407222eda8e23ac8b724` (MD5 of the name). Its prefabs contain `m_Script: {fileID: 1453722849, guid: 67dfb1fd…, type: 3}`.
   - **Data gaps:** the entries 2017.4.18f1, 2017.4.22f1, 2017.4.34f1, 2018.2.4f1, 2018.2.16f1, 2018.3.3f1, 2018.3.6f1, 2018.4.30f1, 2019.1.13f1 and 2019.2.4f1 have an **empty `Unity` list**, and some also have empty UnityExtensions. For games on exactly those patch versions, `UnityEngine.*Module` (and UnityEngine.UI) would be classified as game code.
 
 ## 2. MonoScript identity
@@ -191,7 +191,7 @@ Script Content Levels and the IL2CPP/Cpp2IL import side are documented separatel
   - **Shells must keep** every such field with the same name, type, order and attributes, the field types' `[Serializable]`, and the base-type chain. Methods do not affect layout.
 - **Write path:** `SerializableStructure.WalkEditor` (`.../Serializable/SerializableStructure.cs` :70-97) calls `walker.EnterField(this, etalon.Name)`, so the YAML keys are the serialized names. Values come from `SerializableValue.WalkEditor` (:810-952).
 - **UnityEvents:** nothing in the repo references them yet (a grep for `m_PersistentCalls|m_MethodName` returns nothing).
-  - The serialized names, checked in the decompiled 2021.3.58f1 CoreModule (`…\UnityEngine.CoreModule\UnityEngine\Events\PersistentCall.cs` :10-32, `UnityEventBase.cs` :15-17, `PersistentCallGroup.cs` :10-12), nest like this:
+  - The serialized names, checked in the decompiled 2021.3.58f1 CoreModule (`UnityEngine/Events/PersistentCall.cs` :10-32, `UnityEventBase.cs` :15-17, `PersistentCallGroup.cs` :10-12), nest like this:
 
     ```
     UnityEventBase
@@ -270,7 +270,7 @@ Script Content Levels and the IL2CPP/Cpp2IL import side are documented separatel
   - It is serialized with the source-generated `SerializedSettingsContext` (:6-10, indented, enums as numbers). New public bool properties serialize automatically, and missing keys keep their initializer defaults.
   - Load: `WEB/GameFileLoader.cs` :101-106 → `LoadFromDefaultPath` (`FullConfiguration.cs` :45-53).
   - Save: on settings POST, saved when `SaveSettingsToDisk` is set and deleted otherwise (`SettingsPage.cs` :319-326). The `/Localization` POST calls `MaybeSaveToDefaultPath` (`WEB/WebApplicationLauncher.cs` :242-253).
-  - The headless driver `_tools/ar_run.py` writes this JSON itself (:21-51); add the new keys there too.
+  - The headless validation driver `ar_run.py` writes this JSON itself (:21-51); add the new keys there too.
 - **GUI form handling:**
   - Routes: `/Settings/Edit` and `/Settings/Update` (`WebApplicationLauncher.cs` :179-184).
   - `HandlePostRequest` (`SettingsPage.cs` :307-330) sets **every** generated bool to `form.ContainsKey(name)`, so an absent key means false (:310-313). It then calls `SetProperty` for the other keys (:314-317).

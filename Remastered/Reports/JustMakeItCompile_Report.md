@@ -40,7 +40,7 @@ Ownership is decided once, before anything is shelled (`ScriptAssemblyClassifier
 | Engine and framework (reference table, `UnityEngine.*Module`, IL2CPP's `__Generated`, `System.*`) | No | Unity provides them |
 | Known third-party or unknown precompiled library | Hybrid and DLL modes: no, the DLL is exported as is. Decompiled mode: yes, as a compatibility shell. | A precompiled DLL already compiles. Decompiled library source often does not. |
 
-Level 3's recovered bodies in assemblies that are not shelled, such as precompiled libraries exported as DLLs, are also replaced with stubs. The specification says recovered implementations are not exported while this option is on. Compiler-generated accessors are kept, as they are in shells.
+Level 3's recovered bodies in assemblies that are not shelled, such as precompiled libraries exported as DLLs, are also replaced with stubs. By design, recovered implementations are not exported while this option is on. Compiler-generated accessors are kept, as they are in shells.
 
 ## Callbacks and events
 
@@ -68,7 +68,7 @@ After shelling, it checks that every target method exists on the target type or 
 Load → Level 3 report (if Level 3) → Just Make It Compile → NullRefReturnProcessor → … → export (ILSpy with ShellBodyTransform) → report
 ```
 
-Package classification happens when the script recovery context is created, which is before shelling, as the specification requires.
+Package classification happens when the script recovery context is created, which is before shelling.
 
 ## Report
 
