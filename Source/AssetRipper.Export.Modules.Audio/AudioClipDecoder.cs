@@ -4,8 +4,6 @@ using AssetRipper.SourceGenerated.NativeEnums.Fmod;
 using Fmod5Sharp;
 using Fmod5Sharp.FmodTypes;
 using Fmod5Sharp.Util;
-using NAudio.Wave;
-using System.Buffers.Binary;
 
 namespace AssetRipper.Export.Modules.Audio;
 
@@ -42,7 +40,7 @@ public static class AudioClipDecoder
 				if (FsbLoader.TryLoadFsbFromByteArray(rawData, out FmodSoundBank? fsbData))
 				{
 					audioType = fsbData!.Header.AudioType;
-					if (audioType.IsSupported() && TryRebuild(fsbData.Samples.Single(), audioType, out decodedData, out fileExtension))
+					if (audioType.IsSupported() && FmodSampleRebuilder.TryRebuild(fsbData.Samples.Single(), audioType, out decodedData, out fileExtension))
 					{
 						message = null;
 						return true;
@@ -110,90 +108,6 @@ public static class AudioClipDecoder
 		CopyHex(rawData, hexCharacters);
 		message = $"Failed to convert audio starting with '{asciiCharacters}' ({hexCharacters})";
 		return false;
-	}
-
-	/// <summary>
-	/// Fmod5Sharp reads the bytes of PCM, GCADPCM and IMAADPCM samples before NAudio's WaveFileWriter writes the WAV header sizes,
-	/// so those files come out with RIFF and data chunk sizes of 0, which Unity cannot read. PCM samples are written here instead,
-	/// and the sizes of the other WAV files are filled in.
-	/// </summary>
-	private static bool TryRebuild(FmodSample sample, FmodAudioType audioType, [NotNullWhen(true)] out byte[]? data, [NotNullWhen(true)] out string? extension)
-	{
-		if (audioType is FmodAudioType.PCM8 or FmodAudioType.PCM16 or FmodAudioType.PCM32)
-		{
-			data = RebuildPcm(sample, audioType);
-			extension = "wav";
-			return true;
-		}
-		if (!sample.RebuildAsStandardFileFormat(out data, out extension) || data is null || extension is null)
-		{
-			data = null;
-			extension = null;
-			return false;
-		}
-		if (extension == "wav")
-		{
-			FillWavSizes(data);
-		}
-		return true;
-	}
-
-	private static byte[] RebuildPcm(FmodSample sample, FmodAudioType audioType)
-	{
-		int width = audioType switch
-		{
-			FmodAudioType.PCM8 => 1,
-			FmodAudioType.PCM16 => 2,
-			_ => 4,
-		};
-		int channels = sample.Metadata.IsStereo ? 2 : 1;
-		WaveFormat format = WaveFormat.CreateCustomFormat(
-			WaveFormatEncoding.Pcm,
-			sample.Metadata.Frequency,
-			channels,
-			sample.Metadata.Frequency * channels * width,
-			channels * width,
-			width * 8);
-		using MemoryStream stream = new();
-		using WaveFileWriter writer = new(stream, format);
-		writer.Write(sample.SampleBytes, 0, channels * width * (int)sample.Metadata.SampleCount);
-		writer.Flush();
-		return stream.ToArray();
-	}
-
-	/// <summary>
-	/// Fills in RIFF and data chunk sizes that were left at 0, from the length of the file.
-	/// </summary>
-	private static void FillWavSizes(byte[] data)
-	{
-		if (data.Length < 12 || !CheckMagic(data, "RIFF"u8) || !CheckMagic(data, "WAVE"u8, 8))
-		{
-			return;
-		}
-		if (BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4)) == 0)
-		{
-			BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(4), (uint)(data.Length - 8));
-		}
-		int offset = 12;
-		while (offset + 8 <= data.Length)
-		{
-			uint size = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset + 4));
-			if (CheckMagic(data, "data"u8, offset))
-			{
-				if (size == 0)
-				{
-					BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(offset + 4), (uint)(data.Length - offset - 8));
-				}
-				return;
-			}
-			// Chunks are padded to an even size.
-			long next = offset + 8L + size + (size & 1);
-			if (next > data.Length)
-			{
-				return;
-			}
-			offset = (int)next;
-		}
 	}
 
 	private static bool CheckMagic(byte[] data, ReadOnlySpan<byte> magic, int startIndex = 0)
