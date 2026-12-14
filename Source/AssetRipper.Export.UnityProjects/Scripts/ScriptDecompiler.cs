@@ -1,4 +1,4 @@
-using AsmResolver.DotNet;
+﻿using AsmResolver.DotNet;
 using AssetRipper.Export.Scripts;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.JustMakeItCompile;
 using AssetRipper.Import.Configuration;
