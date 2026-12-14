@@ -1,32 +1,50 @@
-# Contributing to AssetRipper
+# Contributing to AssetRipperRemastered
 
-## First Time Contributors
+Thanks for helping. AssetRipperRemastered is a fork of [AssetRipper](https://github.com/AssetRipper/AssetRipper) whose main goal is to stay up to date: upstream improvements are merged in regularly, and fixes ship sooner. Contributions should keep that easy.
 
-You can find a list of "good first issues" [here](https://github.com/AssetRipper/AssetRipper/contribute). These issues are selected for their relative approachability to first-time contributors.
+The repository is private for now. To get access, report a problem or suggest something, email **rtxgorillagames@gmail.com**.
 
+## Before you start
 
-## Pull Requests
-I welcome contributions to AssetRipper and have accepted many patches, but if you want your code to be included, please familiarize yourself with the following guidelines:
-* Your submission must be your own work, and provided under the terms of the [contributor license agreement](https://github.com/AssetRipper/ContributorLicenseAgreement).
-* You will need to make sure your code conforms to the layout and naming conventions used elsewhere in AssetRipper.
-* Try to write "clean code" - avoid long functions and long classes. Try to add a new feature by creating a new class rather than putting loads of extra code inside an existing one.
-* Unless your patch is a small bugfix, I will code review it and give you feedback. You will need to be willing to make the recommended changes before it can be integrated into the main code.
-* Patches should be provided using the Pull Request feature of GitHub.
+- **Fork-specific work belongs here.** That covers new export features, fixes found on real games, and support for newer Unity versions.
+- **General AssetRipper bugs can go upstream too.** If a fix is not specific to this fork, consider also sending it to [AssetRipper](https://github.com/AssetRipper/AssetRipper/blob/master/.github/CONTRIBUTING.md), under their contributor license agreement. It reaches everyone, and our next merge picks it up.
+- **Do not contact the AssetRipper maintainers** about problems in this fork.
 
+## Pull requests
 
-## Localizations
+- **Your work, under our license.** Your submission must be your own work. By contributing, you agree to license it under the [GNU General Public License v3.0](../LICENSE.md), the project's license.
+- **Follow the existing style.** Match the layout and naming conventions used elsewhere; the repository's `.editorconfig` defines the formatting. Prefer small, focused classes, and add a feature as a new class rather than growing an existing one.
+- **Keep upstream merges easy:**
+  - put new code in new files where you can;
+  - keep edits to upstream files small;
+  - never reformat upstream code you did not change;
+  - leave the upstream rules at the top of `.gitignore` as they are.
+- **Do not change default behavior.** With all of the fork's settings turned off, exports must stay identical to upstream AssetRipper's. New behavior goes behind a setting.
+- **Test it.** Every fix and feature needs a test, and the full test suite must pass. For export changes, say which Unity versions and scripting backends (Mono, IL2CPP) you tried.
+- **One topic per pull request,** with a description of what changed and why. Unless a change is a small bug fix, it gets a code review, and you'll be asked to address the feedback before it is merged.
 
-AssetRipper has a built-in localization system, so that people can use it in their native language/dialect if localized text has been contributed. 
+## Building and testing
 
-A web platform has been integrated to make contributing as easy as possible. You can get started [here](http://weblate.samboy.dev/engage/assetripper/).
+You need the [.NET SDK](https://dotnet.microsoft.com/download) **10.0.401 or newer**. Older .NET 10 SDKs cannot compile this repository.
 
-You'll need to sign up to start translating to a new localization, or you can suggest translations for an existing localization without an account (but someone with an account will have to manually verify your suggestions). This will send an email to the address you entered. Be sure to check your spam folder, as Gmail sometimes redirects the email there.
+```
+dotnet build Source/AssetRipper.GUI.Free/AssetRipper.GUI.Free.csproj -c Release
+dotnet test Source/AssetRipper.Tests/AssetRipper.Tests.csproj
+```
 
+Run every `*.Tests` project under `Source` before opening a pull request. Some tests are marked `[Explicit]` because they need large external inputs, such as Unity builds or the Unity package cache. They only run when selected on purpose, and the attribute on each one says what it needs.
 
-## Issues
+## Text and translations
 
-Posting well-written issues is an excellent way to report bugs and share ideas about how AssetRipper can be improved.
+Add new interface text to `Localizations/en_US.json`. Translations of upstream text come from [AssetRipper's translation project](https://weblate.samboy.dev/engage/assetripper/) whenever upstream is merged. Text that exists only in this fork is English for now.
 
-Before posting an issue, make sure it hasn't already been addressed in the [previously posted issues](https://github.com/AssetRipper/AssetRipper/issues?q=is%3Aissue).
+## Reporting problems
 
-If posting a bug report, please be sure to include your log file. It is in the same folder as the `exe` file and will be called `AssetRipper_time_stamp.log`.
+Search the existing issues first, then include:
+
+- **the log file:** `AssetRipper_<timestamp>.log`, in the same folder as the executable;
+- **the recovery report**, if you used Script Content Level 3, Just Make It Compile or Restore Package Script References. It is `AuxiliaryFiles/ScriptRecovery/ScriptRecoveryReport.md` in the export folder;
+- the game's Unity version and scripting backend, and the AssetRipper settings you used;
+- what you expected, what happened, and the exact error text, for example Unity's compile errors after import.
+
+Never attach game files or exported game assets to an issue or email. Share them only if you have the right to, and only on request. Use AssetRipperRemastered only on games you made or have the right to analyze.

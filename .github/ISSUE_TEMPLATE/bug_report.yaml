@@ -37,12 +37,12 @@ body:
   - type: dropdown
     id: assetripper_edition
     attributes:
-      label: Which edition are you using?
-      description: Please select your edition of AssetRipper.
+      label: Which build are you using?
+      description: Please select how you got AssetRipperRemastered.
       options:
         - Unselected
-        - Free
-        - Premium
+        - A published release
+        - Built from source
     validations:
       required: true
   - type: textarea
