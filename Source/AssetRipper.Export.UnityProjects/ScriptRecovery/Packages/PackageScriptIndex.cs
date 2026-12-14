@@ -1,5 +1,4 @@
 using AssetRipper.Import.Logging;
-using System.IO.Compression;
 using System.Text.Json;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Packages;
@@ -17,7 +16,6 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Packages;
 /// </remarks>
 public sealed class PackageScriptIndex
 {
-	private const string EmbeddedResourceName = "AssetRipper.Export.UnityProjects.ScriptRecovery.Packages.PackageScriptIndex.json.gz";
 	private static readonly Lock CacheLock = new();
 	private static Dictionary<string, PackageScriptCacheEntry>? diskCache;
 	private static PackageScriptIndexFile? embedded;
@@ -224,12 +222,7 @@ public sealed class PackageScriptIndex
 		PackageScriptIndexFile result = new();
 		try
 		{
-			using Stream? stream = typeof(PackageScriptIndex).Assembly.GetManifestResourceStream(EmbeddedResourceName);
-			if (stream is not null)
-			{
-				using GZipStream decompressed = new(stream, CompressionMode.Decompress);
-				result = JsonSerializer.Deserialize(decompressed, PackageScriptJsonContext.Default.PackageScriptIndexFile) ?? result;
-			}
+			result = PackageScriptIndexCompression.ReadEmbedded() ?? result;
 		}
 		catch (Exception ex) when (ex is not OutOfMemoryException)
 		{

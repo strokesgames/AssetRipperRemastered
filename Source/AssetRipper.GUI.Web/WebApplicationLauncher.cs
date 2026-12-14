@@ -87,6 +87,7 @@ public static class WebApplicationLauncher
 			Logger.Add(new FileLogger(logPath));
 		}
 		Logger.LogSystemInformation("AssetRipper");
+		Logger.Info(LogCategory.System, $"{RemasteredVersion.ProductName} Version: {RemasteredVersion.Current.InformationalVersion}");
 		Logger.Add(new ConsoleLogger());
 
 		Localization.LoadLanguage(GameFileLoader.Settings.LanguageCode);
@@ -123,6 +124,7 @@ public static class WebApplicationLauncher
 		builder.Services.AddMcpServer()
 			.WithHttpTransport(options => options.Stateless = true)
 			.WithTools<BuildTools>(AppJsonSerializerContext.Default.Options)
+			.WithTools<RemasteredBuildTools>(AppJsonSerializerContext.Default.Options)
 			.AddRemasteredMcpTools();
 
 		builder.Logging.ConfigureLoggingLevel();

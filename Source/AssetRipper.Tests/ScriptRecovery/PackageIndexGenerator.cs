@@ -1,5 +1,4 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Packages;
-using System.IO.Compression;
 using System.Text.Json;
 
 namespace AssetRipper.Tests.ScriptRecovery;
@@ -9,8 +8,8 @@ namespace AssetRipper.Tests.ScriptRecovery;
 /// </summary>
 /// <remarks>
 /// Run explicitly with the environment variable ASSETRIPPER_PACKAGE_INDEX_OUTPUT set to the path of
-/// Source/AssetRipper.Export.UnityProjects/ScriptRecovery/Packages/PackageScriptIndex.json.gz.
-/// A path ending in .gz is compressed.
+/// Source/AssetRipper.Export.UnityProjects/ScriptRecovery/Packages/PackageScriptIndex.json.zst.
+/// A path ending in .zst is compressed with <see cref="PackageScriptIndexCompression"/>; any other path gets plain JSON.
 /// </remarks>
 internal class PackageIndexGenerator
 {
@@ -66,9 +65,9 @@ internal class PackageIndexGenerator
 		PackageScriptIndexFile file = new() { Packages = sets, EditorManifests = editorManifests };
 		using (FileStream stream = File.Create(output!))
 		{
-			if (output!.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+			if (output!.EndsWith(".zst", StringComparison.OrdinalIgnoreCase))
 			{
-				using GZipStream compressed = new(stream, CompressionLevel.SmallestSize);
+				using Stream compressed = PackageScriptIndexCompression.CreateCompressionStream(stream);
 				JsonSerializer.Serialize(compressed, file, PackageScriptIndexFileContext.Default.PackageScriptIndexFile);
 			}
 			else

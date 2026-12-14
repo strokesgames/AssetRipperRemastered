@@ -15,6 +15,8 @@ Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own 
 
 ### Changed
 
+- **Release builds like upstream's.** Releases ship as the same six archives as official AssetRipper (Windows, Linux and macOS, x64 and ARM64), each with the executable and its native library and nothing else: no debug symbols, settings files or logs. They are built by a fork-only workflow (`remastered-release.yml`) that never publishes on its own. The script recovery package index is now Zstandard-compressed, cutting it from 843 KB to 195 KB. See [ReleaseBuild.md](Remastered/Reports/ReleaseBuild.md).
+- **Version shown everywhere.** Builds report `<AssetRipper version>-remastered.<n>` (for example `2.0.0-remastered.1`) in the page footer, the log, the Windows file properties and the `get_remastered_version` MCP tool. The upstream version stays visible, and `get_version` is unchanged.
 - Exports started from the web interface write into a `<name>.partial-<random>` folder next to the destination and only replace the destination once they are complete (the confirmation is still asked first). Before, the destination was deleted at the start. Only one export can run at a time.
 
 ### Fixed

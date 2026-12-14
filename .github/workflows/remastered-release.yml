@@ -1,0 +1,203 @@
+name: Remastered Release
+
+# Builds the AssetRipperRemastered release archives for every platform that AssetRipper
+# releases, the same way upstream's publish.yml does, and uploads them as workflow artifacts.
+# The archive names use an AssetRipperRemastered_ prefix instead of AssetRipper_.
+#
+# Runs on version tags (v2.0.0-remastered.1) and by hand. It never publishes a release.
+# The optional draft-release job runs only when it is started by hand on a tag with
+# "draft_release" ticked; it then creates a draft release that has to be published by hand.
+# See Remastered/Reports/ReleaseBuild.md.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version_suffix:
+        description: 'Version suffix, for example remastered.2. Empty means remastered.ci.<run number>. Ignored when run on a tag, which sets it.'
+        required: false
+        default: ''
+        type: string
+      draft_release:
+        description: 'Also create a DRAFT GitHub release with the archives. Only works when run on a tag. Off by default.'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: remastered-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      suffix: ${{ steps.version.outputs.suffix }}
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compute Version
+        id: version
+        shell: bash
+        env:
+          INPUT_SUFFIX: ${{ inputs.version_suffix }}
+        run: |
+          set -euo pipefail
+          prefix=$(sed -n 's:.*<VersionPrefix>\(.*\)</VersionPrefix>.*:\1:p' Source/Directory.Build.props | head -n 1)
+          if [ -z "$prefix" ]; then
+            echo "::error::No VersionPrefix in Source/Directory.Build.props"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag="${GITHUB_REF_NAME#v}"
+            case "$tag" in
+              "$prefix") suffix="remastered" ;;
+              "$prefix"-*) suffix="${tag#"$prefix"-}" ;;
+              *)
+                echo "::error::Tag $GITHUB_REF_NAME does not match the AssetRipper version $prefix. Use v$prefix-remastered.<n>."
+                exit 1
+                ;;
+            esac
+          else
+            suffix="${INPUT_SUFFIX:-remastered.ci.$GITHUB_RUN_NUMBER}"
+          fi
+          if ! [[ "$suffix" =~ ^remastered(\.[0-9A-Za-z-]+)*$ ]]; then
+            echo "::error::Version suffix '$suffix' must be 'remastered' optionally followed by dot-separated letters, digits and hyphens."
+            exit 1
+          fi
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+          echo "version=$prefix-$suffix" >> "$GITHUB_OUTPUT"
+          echo "Version: $prefix-$suffix"
+
+  publish:
+    needs: version
+    runs-on: ${{ matrix.config.os }}
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - { name: win_x64, os: windows-latest, runtime: win-x64, executable: AssetRipper.GUI.Free.exe, archive: zip }
+          - { name: win_arm64, os: windows-latest, runtime: win-arm64, executable: AssetRipper.GUI.Free.exe, archive: zip }
+          - { name: linux_x64, os: ubuntu-22.04, runtime: linux-x64, executable: AssetRipper.GUI.Free, archive: tar }
+          - { name: linux_arm64, os: ubuntu-22.04-arm, runtime: linux-arm64, executable: AssetRipper.GUI.Free, archive: tar }
+          - { name: mac_x64, os: macos-15, runtime: osx-x64, executable: AssetRipper.GUI.Free, archive: tar }
+          - { name: mac_arm64, os: macos-15, runtime: osx-arm64, executable: AssetRipper.GUI.Free, archive: tar }
+
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+
+      # Same command as upstream, plus three properties that change no feature:
+      # VersionSuffix marks the build as a Remastered release (the assembly version stays upstream's),
+      # DebugType=none writes no symbol files and embeds no symbol path in the executable,
+      # SatelliteResourceLanguages=en leaves out compiler message translations that invariant globalization never loads.
+      - name: Publish
+        shell: bash
+        env:
+          VERSION_SUFFIX: ${{ needs.version.outputs.suffix }}
+        run: dotnet publish -c Release -r ${{ matrix.config.runtime }} "-p:VersionSuffix=$VERSION_SUFFIX" -p:DebugType=none -p:SatelliteResourceLanguages=en
+        working-directory: ./Source/AssetRipper.GUI.Free/
+
+      - name: List Files
+        shell: bash
+        run: ls -R ./Source/0Bins/AssetRipper.GUI.Free/Release/
+
+      - name: Write Compile Time
+        shell: bash
+        run: date -u > ./Source/0Bins/AssetRipper.GUI.Free/Release/${{ matrix.config.runtime }}/publish/compile_time.txt
+
+      - name: Archive & Upload (zip)
+        if: ${{ matrix.config.archive == 'zip' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: AssetRipperRemastered_${{ matrix.config.name }}
+          path: |
+            ./Source/0Bins/AssetRipper.GUI.Free/Release/${{ matrix.config.runtime }}/publish/${{ matrix.config.executable }}
+            ./Source/0Bins/AssetRipper.GUI.Free/Release/${{ matrix.config.runtime }}/publish/*.dll
+            ./Source/0Bins/AssetRipper.GUI.Free/Release/${{ matrix.config.runtime }}/publish/*.so
+            ./Source/0Bins/AssetRipper.GUI.Free/Release/${{ matrix.config.runtime }}/publish/*.dylib
+            ./Source/0Bins/AssetRipper.GUI.Free/Release/${{ matrix.config.runtime }}/publish/compile_time.txt
+          if-no-files-found: error
+          compression-level: 9
+
+      - name: Create Archive (tar)
+        if: ${{ matrix.config.archive == 'tar' }}
+        shell: bash
+        working-directory: ./Source/0Bins/AssetRipper.GUI.Free/Release/${{ matrix.config.runtime }}/publish
+        run: tar cvJf "AssetRipperRemastered_${{ matrix.config.name }}.tar.xz" "${{ matrix.config.executable }}" compile_time.txt $(ls *.{dll,so,dylib} 2>/dev/null)
+
+      - name: Upload Archive (tar)
+        if: ${{ matrix.config.archive == 'tar' }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: ./Source/0Bins/AssetRipper.GUI.Free/Release/${{ matrix.config.runtime }}/publish/AssetRipperRemastered_${{ matrix.config.name }}.tar.xz
+          archive: false # we dont need to archive it twice
+
+  # Off unless started by hand on a tag with draft_release ticked. Creates a draft only;
+  # publishing it stays a manual step on GitHub.
+  draft-release:
+    needs: [version, publish]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.draft_release && github.ref_type == 'tag' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+
+    steps:
+      - name: Download Archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: AssetRipperRemastered_*
+          path: downloads
+          skip-decompress: true
+
+      - name: Check Archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir release
+          for asset in \
+            AssetRipperRemastered_win_x64.zip AssetRipperRemastered_win_arm64.zip \
+            AssetRipperRemastered_linux_x64.tar.xz AssetRipperRemastered_linux_arm64.tar.xz \
+            AssetRipperRemastered_mac_x64.tar.xz AssetRipperRemastered_mac_arm64.tar.xz; do
+            dir="downloads/${asset%.zip}"
+            mapfile -t files < <(find "$dir" -type f)
+            if [ "${#files[@]}" -ne 1 ]; then
+              echo "::error::Expected one file in $dir, found ${#files[@]}"
+              exit 1
+            fi
+            mv "${files[0]}" "release/$asset"
+            case "$asset" in
+              *_win_*) entries=$(unzip -Z1 "release/$asset" | sort | tr '\n' ' '); expected="AssetRipper.GUI.Free.exe capstone.dll compile_time.txt " ;;
+              *_linux_*) entries=$(tar tJf "release/$asset" | sort | tr '\n' ' '); expected="AssetRipper.GUI.Free compile_time.txt libcapstone.so " ;;
+              *) entries=$(tar tJf "release/$asset" | sort | tr '\n' ' '); expected="AssetRipper.GUI.Free compile_time.txt libcapstone.dylib " ;;
+            esac
+            if [ "$entries" != "$expected" ]; then
+              echo "::error::$asset contains '$entries', expected '$expected'"
+              exit 1
+            fi
+          done
+          ls -l release
+
+      - name: Create Draft Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          notes="AssetRipperRemastered $VERSION, based on AssetRipper ${VERSION%%-*}. Extract the archive for your platform to a writable folder and run AssetRipper.GUI.Free."
+          gh release create "$TAG" release/* --draft --verify-tag --title "$TAG" --notes "$notes" --generate-notes --repo "$GITHUB_REPOSITORY"

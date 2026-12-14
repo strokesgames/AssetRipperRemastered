@@ -242,6 +242,7 @@ public abstract class DefaultPage : HtmlPage
 				new A(writer).WithHref("/Privacy").Close(Localization.Privacy);
 				writer.Write(" - ");
 				new A(writer).WithHref("/Licenses").Close(Localization.Licenses);
+				RemasteredFooter.Write(writer);
 			}
 		}
 	}

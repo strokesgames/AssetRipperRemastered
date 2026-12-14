@@ -44,7 +44,7 @@ GUIDs are never invented, and the catalog table is never used as a source of GUI
    - precompiled DLL names are also recorded.
    
    Folders ending in `~` and hidden folders are skipped.
-2. **An embedded index** (`PackageScriptIndex.json.gz`, 0.8 MB), generated from real package files by the explicit test `PackageIndexGenerator`. It is used when the local files do not have a version. It also stores the package manifests of the editors it was generated from: the recommended and minimum version of each package per editor release.
+2. **An embedded index** (`PackageScriptIndex.json.zst`, 0.2 MB of Zstandard-compressed JSON; it was a 0.8 MB gzip file before the release build work, see [ReleaseBuild.md](ReleaseBuild.md)), generated from real package files by the explicit test `PackageIndexGenerator`. It is used when the local files do not have a version. It also stores the package manifests of the editors it was generated from: the recommended and minimum version of each package per editor release.
 
 Scanned folders are cached on disk (`%LOCALAPPDATA%\AssetRipper\Cache\PackageScriptIndexCache.json`). An entry is invalidated when its `package.json` or archive changes. Local versions that the embedded index also has are only read when they are chosen, so a first export does not scan every cached version. A broken folder, archive or cache file is skipped with a warning, and package restoration as a whole falls back to "export as before" if it fails.
 
