@@ -208,6 +208,8 @@ public sealed partial class SettingsPage : DefaultPage
 								}
 								using (new Div(writer).WithClass("col").End())
 								{
+									WriteCheckBoxForCheckForUpdates(writer, Localization.CheckForUpdates);
+									WriteDescription(writer, Localization.CheckForUpdatesDescription);
 								}
 							}
 						}

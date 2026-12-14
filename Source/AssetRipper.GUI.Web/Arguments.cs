@@ -26,4 +26,8 @@ internal sealed partial class Arguments
 	[CommandLineArgument(DefaultValue = false)]
 	[Description("If true, a browser window will not be launched automatically.")]
 	public bool Headless { get; set; }
+
+	[CommandLineArgument(DefaultValue = false)]
+	[Description("If true, the application will not ask GitHub for a newer AssetRipperRemastered release at startup.")]
+	public bool NoUpdateCheck { get; set; }
 }

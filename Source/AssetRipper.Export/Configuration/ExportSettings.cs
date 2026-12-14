@@ -72,6 +72,17 @@ public sealed record class ExportSettings
 
 	public string? LanguageCode { get; set; }
 
+	/// <summary>
+	/// If true, the program asks GitHub for the newest AssetRipperRemastered release when it starts and the web interface
+	/// shows a notice when the running build is older.
+	/// </summary>
+	/// <remarks>
+	/// Unlike the other settings that AssetRipperRemastered adds, this one defaults to true: an update notice that has to be
+	/// switched on first would reach almost nobody. It only controls a background request and never changes what is loaded or exported.
+	/// The <c>--no-update-check</c> command line switch turns the check off for one run regardless of this setting.
+	/// </remarks>
+	public bool CheckForUpdates { get; set; } = true;
+
 	public void Log()
 	{
 		Logger.Info(LogCategory.General, $"{nameof(AudioExportFormat)}: {AudioExportFormat}");
@@ -86,5 +97,6 @@ public sealed record class ExportSettings
 		Logger.Info(LogCategory.General, $"{nameof(TextExportMode)}: {TextExportMode}");
 		Logger.Info(LogCategory.General, $"{nameof(ExportUnreadableAssets)}: {ExportUnreadableAssets}");
 		Logger.Info(LogCategory.General, $"{nameof(PreferOriginalTextureExtension)}: {PreferOriginalTextureExtension}");
+		Logger.Info(LogCategory.General, $"{nameof(CheckForUpdates)}: {CheckForUpdates}");
 	}
 }

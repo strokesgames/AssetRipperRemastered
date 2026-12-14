@@ -68,6 +68,7 @@ public static class WebApplicationLauncher
 		}
 
 		RemasteredMcpTools.Enabled = arguments.McpTools;
+		UpdateCheck.UpdateCheckService.DisabledByCommandLine = arguments.NoUpdateCheck;
 		Launch(arguments.Port, arguments.Headless, arguments.Log, arguments.LogPath);
 	}
 
@@ -292,6 +293,7 @@ public static class WebApplicationLauncher
 		app.MapPost("/Reset", Commands.HandleCommand<Commands.Reset>);
 		Pages.AndroidImport.AndroidImportApi.MapRoutes(app);
 		ExportJobEndpoints.Map(app);
+		UpdateCheck.UpdateCheckEndpoints.Map(app);
 
 		//Dialogs
 		app.MapGet("/Dialogs/SaveFile", Dialogs.SaveFile.HandleGetRequest).Produces<string>();

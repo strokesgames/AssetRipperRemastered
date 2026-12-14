@@ -24,6 +24,7 @@
 		<EmbeddedResource Include="StaticContent/js/commands_page.js" />
 		<EmbeddedResource Include="StaticContent/js/mesh_preview.js" />
 		<EmbeddedResource Include="StaticContent/js/android_import.js" />
+		<EmbeddedResource Include="StaticContent/js/update_notice.js" />
 	</ItemGroup>
 
 	<ItemGroup>

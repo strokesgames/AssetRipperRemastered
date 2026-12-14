@@ -47,6 +47,7 @@ internal static class McpSettings
 		Bool("ExportUnreadableAssets", McpSettingGroup.Export, false, "Exports assets that could not be read as raw data.", c => c.ExportSettings.ExportUnreadableAssets, (c, v) => c.ExportSettings.ExportUnreadableAssets = v),
 		Bool("PreferOriginalTextureExtension", McpSettingGroup.Export, false, "Keeps the original texture file extension when possible.", c => c.ExportSettings.PreferOriginalTextureExtension, (c, v) => c.ExportSettings.PreferOriginalTextureExtension = v),
 		Bool("SaveSettingsToDisk", McpSettingGroup.Export, false, "Saves the settings next to the executable.", c => c.ExportSettings.SaveSettingsToDisk, (c, v) => c.ExportSettings.SaveSettingsToDisk = v),
+		Bool("CheckForUpdates", McpSettingGroup.Export, true, "Checks GitHub for a newer release at startup; never blocks or fails the app.", c => c.ExportSettings.CheckForUpdates, (c, v) => c.ExportSettings.CheckForUpdates = v),
 	];
 
 	/// <summary>

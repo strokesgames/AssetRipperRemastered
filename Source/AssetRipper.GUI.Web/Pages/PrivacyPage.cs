@@ -13,5 +13,6 @@ public sealed class PrivacyPage : DefaultPage
 		{
 			writer.Write("This app does not access the internet, except for checking for updates and verifying the license.");
 		}
+		new P(writer).Close(Localization.PrivacyUpdateCheck);
 	}
 }

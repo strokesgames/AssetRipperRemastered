@@ -22,6 +22,7 @@ public abstract class DefaultPage : HtmlPage
 			}
 			using (new Body(writer).WithCustomAttribute("data-bs-theme", "dark").End())
 			{
+				UpdateCheck.UpdateNotice.Write(writer);
 				WriteHeader(writer);
 
 				using (new Div(writer).WithClass("container").End())
