@@ -115,7 +115,7 @@ Game fields were preserved at 1.0, package fields at 0.9998 to 1.0. UnityEvents 
 | Game | Result |
 |---|---|
 | Among Us (Unity 2022.3.44, IL2CPP x86-64) | 57,128 methods in game assemblies: **8,671 Exact and 5,140 High (24 %)**, 43,317 stubs. The export imports with 1 compile error, the same with and without the new settings: an ambiguous `GUIText` name, unrelated to Level 3. |
-| Animal Company (Unity 6000.3.12, IL2CPP) | Cpp2IL cannot read this Unity version's IL2CPP data, so AssetRipper has no scripts and Level 3 has nothing to recover (upstream limitation). |
+| Animal Company (Unity 6000.3.12, IL2CPP) | The game's IL2CPP metadata is encrypted (it ships EasyAntiCheat), so Cpp2IL cannot read it, AssetRipper has no scripts, and Level 3 has nothing to recover. Unencrypted 6000.3 IL2CPP builds read fine. |
 
 Real games have no ground truth, so their recovered bodies are verified only by the machine code check.
 
