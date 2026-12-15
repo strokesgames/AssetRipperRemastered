@@ -48,14 +48,14 @@ internal sealed class TesterOptions
 	public int Parallelism { get; set; } = Environment.ProcessorCount;
 
 	/// <summary>
-	/// Parses the arguments.
-	/// </summary>
-	/// <returns>The options, or null when the arguments are invalid.</returns>
-	/// <summary>
 	/// Whether compute shaders are tested instead of shaders.
 	/// </summary>
 	public bool Compute { get; set; }
 
+	/// <summary>
+	/// Parses the arguments.
+	/// </summary>
+	/// <returns>The options, or null when the arguments are invalid.</returns>
 	public static TesterOptions? Parse(string[] args)
 	{
 		TesterOptions options = new();

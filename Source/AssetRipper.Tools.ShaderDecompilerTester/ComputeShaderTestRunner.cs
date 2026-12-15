@@ -62,20 +62,34 @@ internal static class ComputeShaderTestRunner
 		parallelOptions.MaxDegreeOfParallelism = options.Parallelism;
 		Parallel.For(0, shaders.Count, parallelOptions, i =>
 		{
-			IComputeShader shader = shaders[i];
-			Stopwatch stopwatch = Stopwatch.StartNew();
-			ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader, decompilerOptions);
-			stopwatch.Stop();
-			File.WriteAllText(Path.Combine(shaderFolder, fileNames[i]), result.Text, new UTF8Encoding(false));
-			ShaderTestResult testResult = new(result, shader.Collection.Name, shader.PathID, $"shaders/{fileNames[i]}", stopwatch.Elapsed.TotalSeconds);
-			ShaderTestRunner.CheckSamplerNames(testResult);
-			if (compile && result.Status != DecompilationStatus.Failed)
-			{
-				CompileKernels(testResult, options.CompileFlags);
-			}
+			ShaderTestResult testResult = Test(shaders[i], $"shaders/{fileNames[i]}", decompilerOptions, compile, options.CompileFlags);
+			File.WriteAllText(Path.Combine(shaderFolder, fileNames[i]), testResult.Result.Text, new UTF8Encoding(false));
 			results[i] = testResult;
 		});
 		return [.. results];
+	}
+
+	/// <summary>
+	/// Decompiles one compute shader and, when <paramref name="compile"/> is set, compiles each kernel variant and compares it
+	/// with the original program.
+	/// </summary>
+	/// <param name="shader">The compute shader.</param>
+	/// <param name="file">The path of the written source relative to the output folder, for the report.</param>
+	/// <param name="decompilerOptions">The decompiler options; the comparison needs <see cref="ShaderDecompilerOptions.KeepOriginalPrograms"/>.</param>
+	/// <param name="compile">Whether to compile the kernel variants.</param>
+	/// <param name="flags">The D3DCOMPILE flags.</param>
+	public static ShaderTestResult Test(IComputeShader shader, string file, ShaderDecompilerOptions decompilerOptions, bool compile, uint flags)
+	{
+		Stopwatch stopwatch = Stopwatch.StartNew();
+		ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader, decompilerOptions);
+		stopwatch.Stop();
+		ShaderTestResult testResult = new(result, shader.Collection.Name, shader.PathID, file, stopwatch.Elapsed.TotalSeconds);
+		ShaderTestRunner.CheckSamplerNames(testResult);
+		if (compile && result.Status != DecompilationStatus.Failed)
+		{
+			CompileKernels(testResult, flags);
+		}
+		return testResult;
 	}
 
 	private static void CompileKernels(ShaderTestResult testResult, uint flags)
