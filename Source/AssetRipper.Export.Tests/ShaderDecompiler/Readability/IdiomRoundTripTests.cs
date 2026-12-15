@@ -282,6 +282,23 @@ internal class IdiomRoundTripTests
 	}
 
 	[Test]
+	public async Task StepIsWrittenAsASelectionOfTheConstant()
+	{
+		ReadableFormsRoundTrip.Result result = ReadableFormsRoundTrip.Run("""
+			struct v2f { float4 pos : SV_POSITION; float4 uv : TEXCOORD0; };
+			v2f vert(float4 p : POSITION, float4 uv : TEXCOORD0) { v2f o; o.pos = p; o.uv = uv; return o; }
+			float4 frag(v2f i) : SV_Target { return i.uv * step(0.5, i.uv.x); }
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("? 1.0 : 0.0");
+			await Assert.That(result.Hlsl).DoesNotContain("asuint(1.0)");
+			await AssertSameProgram(result);
+		}
+	}
+
+	[Test]
 	public async Task NestedSumsKeepTheirOrderOfEvaluation()
 	{
 		// c + (a + b) adds in another order than c + a + b, so the inner sum keeps its parentheses.

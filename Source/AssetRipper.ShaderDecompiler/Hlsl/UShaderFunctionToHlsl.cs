@@ -158,6 +158,10 @@ internal sealed partial class UShaderFunctionToHlsl
 				Assign(inst, WrapSaturate(inst, $"{Parenthesize(Read(s[0], arithmetic, true))} * {Parenthesize(Read(s[1], arithmetic, true))}{Addend(s[2], arithmetic)}"), arithmetic);
 				break;
 			case UsilInstructionType.And:
+				if (TryWriteMaskSelect(inst))
+				{
+					break;
+				}
 				Assign(inst, $"{Parenthesize(Read(s[0], UsilValueKind.UInt, true))} & {Parenthesize(Read(s[1], UsilValueKind.UInt, true))}", UsilValueKind.UInt);
 				break;
 			case UsilInstructionType.Or:

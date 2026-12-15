@@ -309,6 +309,62 @@ internal sealed partial class UShaderFunctionToHlsl
 	}
 
 	/// <summary>
+	/// Writes the AND of an inlined comparison with a constant as a selection: <c>a &lt; b ? 1.0 : 0.0</c> instead of
+	/// <c>asfloat(((a &lt; b) ? 0xFFFFFFFFu : 0u) &amp; asuint(1.0))</c>.
+	/// </summary>
+	/// <remarks>
+	/// A comparison gives all ones or zero, so its AND with a constant is the constant or zero, bit for bit. This is how
+	/// the compiler writes <c>step</c> and conditional constants.
+	/// </remarks>
+	/// <returns>Whether the instruction was written.</returns>
+	private bool TryWriteMaskSelect(UsilInstruction inst)
+	{
+		for (int side = 0; side < 2; side++)
+		{
+			UsilOperand mask = inst.SrcOperands[side];
+			UsilOperand value = inst.SrcOperands[1 - side];
+			if (!value.IsImmediate || value.Negative || value.AbsoluteValue || value.GetValueCount() == 0)
+			{
+				continue;
+			}
+			int bits = ImmediateBits(value, 0);
+			bool uniform = true;
+			for (int lane = 1; lane < value.GetValueCount(); lane++)
+			{
+				uniform &= ImmediateBits(value, lane) == bits;
+			}
+			if (!uniform || !IsInlineTest(mask))
+			{
+				continue;
+			}
+			string test = ReadInlineTest(mask, true)!;
+			uint unsigned = unchecked((uint)bits);
+			bool isFloat = unsigned != 0 && unsigned != 0xFFFFFFFF && !DirectX.DirectXProgramToUsil.LooksLikeInteger(unsigned);
+			string text = isFloat
+				? $"{test} ? {UsilOperand.FormatFloat(BitConverter.Int32BitsToSingle(bits))} : 0.0"
+				: $"{test} ? {FormatUIntLiteral(unsigned)} : 0u";
+			Assign(inst, text, isFloat ? UsilValueKind.Float : UsilValueKind.UInt);
+			return true;
+		}
+		return false;
+	}
+
+	/// <summary>
+	/// Whether the operand is an inlined comparison that <see cref="ReadInlineTest"/> can write as a test.
+	/// </summary>
+	private static bool IsInlineTest(UsilOperand operand)
+	{
+		if (operand.InlineExpression is not { } inline)
+		{
+			return false;
+		}
+		int writes = inline.Writes;
+		bool result = ReadInlineTest(operand, true) is not null;
+		inline.Writes = writes;
+		return result;
+	}
+
+	/// <summary>
 	/// Whether the sign at <paramref name="index"/> belongs to the exponent of a float literal, such as the minus of
 	/// <c>6.1035156E-05</c>, so the literal stays one term.
 	/// </summary>

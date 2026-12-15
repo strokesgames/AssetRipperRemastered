@@ -20,7 +20,8 @@ internal class HlslRoundTripTests
 	[Test]
 	public async Task ComparisonMasksKeepTheirBits()
 	{
-		// FXC turns "cond ? 2.0 : 0.0" into an AND of the comparison mask with the bits of 2.0.
+		// FXC turns "cond ? 2.0 : 0.0" into an AND of the comparison mask with the bits of 2.0, which is written back as the
+		// selection of the constant.
 		ShaderRoundTrip.Result result = ShaderRoundTrip.Run(PassThroughVertex + """
 			cbuffer UnityPerMaterial { float _Cutoff; };
 			float4 frag(v2f i) : SV_Target { return i.uv.x > _Cutoff ? 2.0 : 0.0; }
@@ -28,7 +29,7 @@ internal class HlslRoundTripTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("asuint(2.0)");
+			await Assert.That(result.Hlsl).Contains("? 2.0 : 0.0");
 			await AssertSameProgram(result.Fragment, result.Hlsl);
 		}
 	}
