@@ -15,6 +15,8 @@
 	<ItemGroup>
 		<ProjectReference Include="..\AssetRipper.Export.PrimaryContent\AssetRipper.Export.PrimaryContent.csproj" />
 		<ProjectReference Include="..\AssetRipper.Export.UnityProjects\AssetRipper.Export.UnityProjects.csproj" />
+		<ProjectReference Include="..\AssetRipper.ShaderDecompiler\AssetRipper.ShaderDecompiler.csproj" />
+		<ProjectReference Include="..\AssetRipper.Tools.ShaderDecompilerTester\AssetRipper.Tools.ShaderDecompilerTester.csproj" />
 		<ProjectReference Include="..\UnityEngine\UnityEngine.csproj" />
 	</ItemGroup>
 

@@ -10,7 +10,7 @@ AssetRipperRemastered is not made, endorsed or supported by the AssetRipper main
 
 ## Download and run
 
-Download the archive for your platform from the [Releases](https://github.com/strokesgames/AssetRipperRemastered/releases) page. The first releases are marked as pre-releases.
+Download the archive for your platform from the [Releases](https://github.com/strokesgames/AssetRipperRemastered/releases) page. 2.0.0-remastered.1 was a pre-release; 2.0.0-remastered.2 is the first regular release.
 
 | Platform | Archive |
 |---|---|
@@ -50,15 +50,16 @@ The version is shown at the bottom of every page, for example "AssetRipperRemast
 
 ## What's different from AssetRipper
 
-- **Upstream changes arrive sooner.** AssetRipper's improvements and fixes are merged in regularly. The first release, 2.0.0-remastered.1, is AssetRipper 2.0.0 plus the 83 upstream commits made since that release (up to 2026-12-13), including the hardening of the local web server against cross-site requests and support for newer serialized file formats.
+- **Upstream changes arrive sooner.** AssetRipper's improvements and fixes are merged in regularly. The current release, 2.0.0-remastered.2, like the first, is AssetRipper 2.0.0 plus the 83 upstream commits made since that release (up to 2026-12-13), including the hardening of the local web server against cross-site requests and support for newer serialized file formats.
 - **Extra fixes.** Bugs found on real games are fixed here, for example WAV files with empty header sizes and `[SerializeReference]` fields that hold Unity objects. See [CHANGELOG.md](CHANGELOG.md).
-- **Extra features**, listed below. They are optional: settings on the Settings page, and new buttons and sections on the Commands page. Only Static Mesh Separation and the update check are on by default; with Static Mesh Separation and the other new recovery settings off, exports match upstream AssetRipper's, apart from the bug fixes listed in the [changelog](CHANGELOG.md).
+- **Extra features**, listed below. They are optional: settings on the Additional Features tab of the Settings page, and new buttons and sections on the Commands page. Only Static Mesh Separation and the update check are on by default; with Static Mesh Separation and the other new recovery settings off, and a Shader Export Format other than Decompilation (Beta), exports match upstream AssetRipper's, apart from the bug fixes listed in the [changelog](CHANGELOG.md).
 - **Small behavior changes.** Exports started from the web interface are written to a staging folder next to the destination and replace it only once they are complete, and only one export runs at a time. At startup the program asks GitHub whether a newer AssetRipperRemastered release exists; this can be turned off.
 
 ## Features
 
 | Feature | What it does | Details |
 |---|---|---|
+| **Shader Decompilation** (beta) | The Decompilation (Beta) shader export format: exports shaders as ShaderLab with HLSL rebuilt from their compiled programs instead of dummy shaders, from Direct3D 11 (DXBC and DXIL), Vulkan, OpenGL ES/Core and Metal programs. Any shader that can't be decompiled gets the usual dummy shader, and a report lists every shader with its status. Shader Graph Reconstruction (beta, experimental) also rebuilds editable URP Lit and Unlit graphs; they are reconstructions, not the original graphs. | [Report](Remastered/Reports/ShaderDecompilation.md) |
 | **Static Mesh Separation** (on by default) | Unity merges static geometry into "Combined Mesh" objects when it builds a game. This splits them back into the individual meshes and rewires every renderer. | [Report](Remastered/Reports/StaticMeshSeparation_FinalReport.md), [spec](Remastered/Reports/StaticMeshSeparation_Spec.md) |
 | **Script Content Level 3** | Recovers IL2CPP method bodies, but only where the result can be checked: compiler-generated members are rebuilt from metadata, and simple methods are recovered from x86-64 machine code and verified against it. Everything else stays a safe stub, and a report explains why. | [Report](Remastered/Reports/Level3_Reconstruction_FinalReport.md) |
 | **Just Make It Compile** | Turns game scripts into compile-safe shells: fields, signatures and Unity callbacks are kept, and method bodies become stubs, so the exported project compiles on its first import in most cases. | [Report](Remastered/Reports/JustMakeItCompile_Report.md) |
@@ -147,6 +148,7 @@ Bug reports, fixes and features are welcome. Read [CONTRIBUTING.md](.github/CONT
 ## Credits and license
 
 - AssetRipperRemastered is based on [AssetRipper](https://github.com/AssetRipper/AssetRipper) by ds5678 and its [contributors](https://github.com/AssetRipper/AssetRipper/graphs/contributors). If you find it useful, consider [supporting the original project](https://github.com/AssetRipper/AssetRipper#tips).
+- The shader decompiler builds on [USCSandbox](https://github.com/nesrak1/USCSandbox) by nesrak1 and its fork [UnityShaderDecompiler](https://github.com/qfprom/UnityShaderDecompiler) by qfprom with work by Juelz Irons, on uTinyRipper's shader handling, on 3Dmigoto's DXBC disassembler and on SMOL-V by Aras Pranckevičius. Their licenses are in [Source/Licenses](Source/Licenses).
 - The first `[SerializeReference]` fix for Unity object fields was based on [AssetRipper-OdinInspector](https://github.com/qfprom/AssetRipper-OdinInspector) by qfprom. AssetRipper now has its own fix for it (AssetRipper/AssetRipper#2457), which this fork uses.
 - Licensed under the [GNU General Public License v3.0](LICENSE.md), like AssetRipper. The third-party libraries the program uses and their licenses are listed on the **Licenses** page of the program (linked in the page footer).
 - Not affiliated with AssetRipper's maintainers or with the makers of AssetRipper Premium.

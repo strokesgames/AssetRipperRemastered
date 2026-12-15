@@ -2,6 +2,20 @@
 
 Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own changes come in through regular merges and are not repeated here.
 
+## 2.0.0-remastered.2 - 2026-12-15
+
+The first regular release: Shader Decompilation and Shader Graph Reconstruction (both beta) and the Settings page tabs, on the same upstream code as 2.0.0-remastered.1. Release notes: [2.0.0-remastered.2.md](Remastered/ReleaseNotes/2.0.0-remastered.2.md).
+
+### Added
+
+- **Shader Decompilation (beta)**: the Decompilation (Beta) option of the Shader Export Format, which upstream's free edition exports as dummy shaders (the default stays Dummy Shader; a saved settings file that already chose Decompilation now decompiles). Shaders are exported as ShaderLab with HLSL rebuilt from their compiled programs instead of dummy shaders: render state, properties, tags, keyword pragmas and one `HLSLPROGRAM` per pass with a branch per recovered variant. Direct3D 11 (DXBC and DXIL), Vulkan, OpenGL ES, OpenGL Core and Metal programs are decompiled, always to HLSL that works in a Windows editor; a shader that cannot be decompiled (Direct3D 9, or a decompiler error) gets the dummy shader, as with the Dummy Shader format. The Yaml Asset shader format is never replaced. Every export with this format writes `AuxiliaryFiles/ShaderRecovery/ShaderRecoveryReport.json` and `.md` with each shader's platform, passes, variants, status, output and reasons. On Content Warning and on a test corpus built for Windows, Android and macOS, no shader falls back to the dummy shader, and every pass compiles with Unity 6000.0's shader compiler for Direct3D 11, Vulkan, OpenGL ES 3 and Metal. See [ShaderDecompilation.md](Remastered/Reports/ShaderDecompilation.md).
+- **Shader Graph Reconstruction (beta, experimental)** (export setting, off by default, needs the Decompilation (Beta) shader format). For Universal Render Pipeline Lit and Unlit Shader Graphs with Direct3D 11 programs, writes an editable graph rebuilt from the compiled shader next to the decompiled shader, as `<shader file> (Reconstructed).shadergraph`: blackboard properties and keywords, graph settings, and output blocks as nodes where the code maps to nodes, with Custom Function nodes for the rest. It is not the original graph; the graph and the report say so, and blocks that cannot be recovered (such as a constant occlusion) are reported. Materials keep using the decompiled shader.
+- **`shader_report` MCP tool.** Summarizes the shader recovery report of an export and lists its shaders by status, output or name; `export_report` has a `shaders` section. `ShaderExportMode` `Decompile` and `EnableShaderGraphReconstruction` are available through `settings_update` and `export_start`.
+
+### Changed
+
+- **Settings page tabs.** The Settings page has a General tab with AssetRipper's settings and an Additional Features tab with the settings AssetRipperRemastered adds: Shader Graph Reconstruction (with a pointer to the shader export format), Just Make It Compile, Restore Package Script References, a note on Script Content Level 3, Static Mesh Separation and the update check, each with a description. Both tabs are one form, so Save keeps the settings of both.
+
 ## 2.0.0-remastered.1 - 2026-12-14
 
 The first release: AssetRipper 2.0.0 plus the upstream commits up to 2026-12-13, with project recovery settings, Android APK + OBB import, Unity package export, export pause, resume and cancel, experimental Unity 7 support, MCP server tools and an update check. Release notes: [2.0.0-remastered.1.md](Remastered/ReleaseNotes/2.0.0-remastered.1.md).

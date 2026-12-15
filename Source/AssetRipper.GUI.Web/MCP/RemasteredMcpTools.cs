@@ -21,7 +21,7 @@ internal static class RemasteredMcpTools
 		"AssetRipper Remastered: load, inspect and export Unity games. "
 		+ "Workflow: server_info; game_load (android_check first for APK+OBB); game_summary; asset_search, scene_hierarchy, "
 		+ "gameobject_components, asset_get, asset_refs, script_list; settings_update; export_start, then job_wait until it ends; "
-		+ "export_report, recovery_report, log_summary. "
+		+ "export_report, recovery_report, shader_report, log_summary. "
 		+ "Loads and exports are jobs: calls return within waitSeconds (max 110) and job_wait polls. "
 		+ "IDs: assets a:<bundle>:<collection>:<pathId>, collections c:.., scenes s:..; they change when another game loads. "
 		+ "Results are compact JSON capped by maxBytes (default 8192, max 32768); follow nextCursor or offsets. "
@@ -64,6 +64,7 @@ internal static class RemasteredMcpTools
 			.WithTools<ExportTools>(options)
 			.WithTools<JobTools>(options)
 			.WithTools<RecoveryTools>(options)
+			.WithTools<ShaderTools>(options)
 			.WithTools<LogTools>(options)
 			.WithTools<SettingsTools>(options);
 	}
@@ -83,6 +84,7 @@ internal static class RemasteredMcpTools
 		typeof(ExportTools),
 		typeof(JobTools),
 		typeof(RecoveryTools),
+		typeof(ShaderTools),
 		typeof(LogTools),
 		typeof(SettingsTools),
 	];

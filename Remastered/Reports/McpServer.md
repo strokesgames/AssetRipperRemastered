@@ -1,6 +1,6 @@
 # MCP Server
 
-AssetRipper's web interface already serves a [Model Context Protocol](https://modelcontextprotocol.io) endpoint at `/mcp` with two upstream tools (`get_version`, `is_premium_edition`). AssetRipperRemastered adds 25 tools to that endpoint, so an MCP client can load a game, inspect its assets, scenes and scripts, change settings, run exports and read their results without the form posts, log files and export folder walks that scripts needed before.
+AssetRipper's web interface already serves a [Model Context Protocol](https://modelcontextprotocol.io) endpoint at `/mcp` with two upstream tools (`get_version`, `is_premium_edition`). AssetRipperRemastered adds 26 tools to that endpoint, so an MCP client can load a game, inspect its assets, scenes and scripts, change settings, run exports and read their results without the form posts, log files and export folder walks that scripts needed before.
 
 The tools are off by default. Without `--mcp-tools`, `/mcp` offers only upstream's two tools and `get_remastered_version`, which returns the AssetRipperRemastered version (see [ReleaseBuild.md](ReleaseBuild.md)). The flag changes nothing else in the web interface or the HTTP routes.
 
@@ -146,7 +146,7 @@ Script GUIDs and fileIDs are deterministic: they are computed by the same script
 
 Unlike `POST /Settings/Update`, an update changes only the settings it names. Enum values are accepted by name (any case) or number, Unity versions as strings. Import and processing settings, Script Content Level and Just Make It Compile take effect at the next load (`requiresReload`); the others apply to the next export. By default the settings file is written or deleted exactly as the settings page does it, following `SaveSettingsToDisk`; `persist: false` leaves the file alone.
 
-The Remastered settings are `ScriptContentLevel` (its `Level3` value), `JustMakeItCompile`, `RestorePackageScriptReferences` and `EnableStaticMeshSeparation`. `EnableAssetDeduplication` is listed but has no effect.
+The Remastered settings are `ScriptContentLevel` (its `Level3` value), `ShaderExportMode` (its `Decompile` value runs the Remastered shader decompiler, beta, where upstream's free edition exports dummy shaders), `JustMakeItCompile`, `RestorePackageScriptReferences`, `EnableStaticMeshSeparation` and `EnableShaderGraphReconstruction`. `EnableAssetDeduplication` is listed but has no effect.
 
 ```json
 {"name":"settings_update","arguments":{"values":{"JustMakeItCompile":true,"RestorePackageScriptReferences":true,"ScriptExportMode":"Hybrid"}}}
@@ -160,7 +160,7 @@ The Remastered settings are `ScriptContentLevel` (its `Level3` value), `JustMake
 | `job_status` | `jobId` | State, phase, current and total steps, percent, elapsed time, estimate, destination, outcome message, and the job's warning and error counts |
 | `job_wait` | `jobId`, `timeoutSeconds` (45), `untilState`, `untilCurrent` | The job status and why the wait ended |
 | `export_control` | `action` (pause, resume, cancel) | The export status and whether the request changed anything |
-| `export_report` | `jobId` or `path`; `sections` (files, failures, recovery, log, package); `maxItems` (10) | Files by folder and extension, collections that failed to export, script reference counts and restored packages from the recovery report, package entries and assets by folder for `.unitypackage` exports, grouped warnings of the job, and whether the path ID map was written |
+| `export_report` | `jobId` or `path`; `sections` (files, failures, recovery, shaders, log, package); `maxItems` (10) | Files by folder and extension, collections that failed to export, script reference counts and restored packages from the recovery report, the shader recovery totals, platforms and three most common reasons, package entries and assets by folder for `.unitypackage` exports, grouped warnings of the job, and whether the path ID map was written |
 
 `export_start` refuses a non-empty folder, an existing package and the Desktop, Documents and Downloads folders unless told otherwise (`overwrite` replaces the folder or package once the new export is complete; system folders need `createSubfolder`). Settings passed with the export are validated first; if one is rejected, nothing is changed or exported. Folder exports use the export runner's staging folder, so a cancelled export leaves the destination exactly as it was; see [ExportControls.md](ExportControls.md).
 
@@ -177,6 +177,7 @@ The Remastered settings are `ScriptContentLevel` (its `Level3` value), `JustMake
 | Tool | Parameters | Returns |
 |---|---|---|
 | `recovery_report` | `source` (lastExport, path, plan), `path`, `include` (findings, references, missing, packages, jmic, level3, decompilerErrors), `maxItems` (20), `offset` | The settings, Unity version and backend; reference counts; missing script references (asset, GameObject path, GUID, fileID, script, reason); packages with version, evidence and mapped scripts; Just Make It Compile and Level 3 statistics; decompiler errors; and findings |
+| `shader_report` | `source` (lastExport, path), `path`, `status` (Ok, Partial, Failed, Skipped), `output` (Decompiled, DummyFallback, Source), `name`, `passes`, `offset`, `maxItems` (20) | The shader settings, Unity version, totals, platforms and five most common reasons of the shader recovery report, and a page of matching shaders with path, platform, status, output, passes, variants written/found, reasons and Shader Graph outcome; with `passes`, each pass's status, variants and first reason |
 | `log_summary` | `scope` (all, lastLoad, lastExport, `job:<id>`, `since:<seq>`), `minLevel` (warning), `category`, `contains`, `mode` (summary, messages), `top` (20), `samples` (1), `offset`, `limit` (50) | Line counts by level and category, the number of export progress lines, and messages grouped into templates with counts and samples; or a page of messages with sequence numbers. `nextSeq` is the scope to pass as `since:` next time |
 
 `recovery_report` reads `AuxiliaryFiles/ScriptRecovery/ScriptRecoveryReport.json` (and the missing reference table of the Markdown report), which an export writes when Level 3, Just Make It Compile or Restore Package Script References is on. The Markdown table lists at most 500 missing references, so `missing.total` comes from the JSON counts and `missing.listed` gives the number of rows that can be paged. `source: plan` needs no export: it reports ownership and the package plan the export would use, with findings from the loaded game and the log.
@@ -196,6 +197,8 @@ Findings are suggestions with evidence; they never change settings. Each has a s
 | `FailedFiles` | read the stack traces with `failed_files` |
 | `MonoBehavioursWithoutStructure`, `TextureConversion` | informational |
 
+`shader_report` reads `AuxiliaryFiles/ShaderRecovery/ShaderRecoveryReport.json`, which an export writes when `ShaderExportMode` is `Decompile` (beta); without it, the tool answers `NotFound` with that hint. See [ShaderDecompilation.md](ShaderDecompilation.md).
+
 The log summary comes from a collector registered with AssetRipper's logger when `--mcp-tools` is given. It does a small, bounded amount of work per log line: counters, one template lookup, and a ring buffer of the last 5,000 warnings and errors and 2,000 information lines, each cut to 1,000 characters. Export progress information lines, usually most of a large export's log, are only counted. Templates replace quoted text (`'…'`, `"…"`, `` `…` ``) with `*` and every word containing a digit with `#`, so the 53 `Dependency '…' wasn't found` warnings of a split APK loaded without its OBB become one template. The log file itself is unchanged.
 
 ## Typical workflows
@@ -212,6 +215,11 @@ Check script recovery:
 2. `export_start`, then `job_wait` until `reason` is `finished`.
 3. `recovery_report` and `log_summary scope=lastExport`; apply suggested fixes with `settings_update` and export again.
 
+Check shader decompilation (beta):
+
+1. `export_start` with `settings: {"ShaderExportMode": "Decompile"}`, then `job_wait`.
+2. `shader_report` for the totals; `shader_report status=Failed,Partial passes=true` for what is missing and why.
+
 Android with OBB: `android_check` with the APK and OBBs, then `game_load` with `apk` and `obbs`.
 
 ## Token efficiency
@@ -219,7 +227,7 @@ Android with OBB: `android_check` with the APK and OBBs, then `game_load` with `
 - Results never include raw logs, file content or base64 data. `asset_save` writes files; `log_summary` groups messages.
 - Default pages are small (25 to 50 rows, 200 scene nodes) and every list says how much it left out.
 - Byte arrays are summarized, long lists and strings are cut with explicit markers, and `fieldPaths` read only the needed part of a large asset.
-- The tool list is about 22 KB for the 25 tools, upstream's two and `get_remastered_version`. Descriptions stay under 300 characters and parameter descriptions under 100; a test enforces both.
+- The tool list is about 23 KB for the 26 tools, upstream's two and `get_remastered_version`. Descriptions stay under 300 characters and parameter descriptions under 100; a test enforces both.
 - No result is sent twice: the tools return JSON text only, without a structured copy and output schema.
 
 ## Implementation

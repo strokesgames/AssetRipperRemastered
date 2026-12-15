@@ -1,0 +1,62 @@
+namespace AssetRipper.ShaderDecompiler.Usil;
+
+/// <summary>
+/// One shader function in USIL form: its locals, instructions, signature and resource declarations.
+/// </summary>
+internal sealed class UShaderProgram
+{
+	/// <summary>
+	/// The kind of function.
+	/// </summary>
+	public UShaderFunctionType ShaderFunctionType { get; set; } = UShaderFunctionType.Unknown;
+
+	/// <summary>
+	/// The local variables.
+	/// </summary>
+	public List<UsilLocal> Locals { get; } = [];
+
+	/// <summary>
+	/// The instructions.
+	/// </summary>
+	public List<UsilInstruction> Instructions { get; } = [];
+
+	/// <summary>
+	/// The inputs.
+	/// </summary>
+	public List<UsilInputOutput> Inputs { get; } = [];
+
+	/// <summary>
+	/// The outputs.
+	/// </summary>
+	public List<UsilInputOutput> Outputs { get; } = [];
+
+	/// <summary>
+	/// The read-only resources (textures and buffers) by register.
+	/// </summary>
+	public Dictionary<int, UsilResource> Resources { get; } = [];
+
+	/// <summary>
+	/// The unordered access views by register.
+	/// </summary>
+	public Dictionary<int, UsilResource> Uavs { get; } = [];
+
+	/// <summary>
+	/// The samplers by register; the value is true for comparison samplers.
+	/// </summary>
+	public Dictionary<int, bool> Samplers { get; } = [];
+
+	/// <summary>
+	/// The declared size of each constant buffer register, in 16-byte vectors.
+	/// </summary>
+	public Dictionary<int, int> ConstantBufferSizes { get; } = [];
+
+	/// <summary>
+	/// The HLSL interpolation modifier of each pixel shader input register, such as nointerpolation; registers without a modifier are absent.
+	/// </summary>
+	public Dictionary<int, string> InputInterpolation { get; } = [];
+
+	/// <summary>
+	/// The source instructions the converter could not translate, as disassembly text.
+	/// </summary>
+	public List<string> UnsupportedInstructions { get; } = [];
+}

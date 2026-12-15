@@ -32,7 +32,7 @@ namespace AssetRipper.GUI.Web.MCP.Tools;
 [McpServerToolType]
 internal sealed class ExportTools
 {
-	private static readonly string[] ReportSections = ["files", "failures", "recovery", "log", "package"];
+	private static readonly string[] ReportSections = ["files", "failures", "recovery", "shaders", "log", "package"];
 
 	[McpServerTool(Name = "export_start", ReadOnly = false, Idempotent = false, Destructive = true, OpenWorld = false)]
 	[Description("Start a Unity project, primary content or .unitypackage export as a job and return at once. Existing content is only replaced with overwrite=true. Poll with job_wait.")]
@@ -177,11 +177,11 @@ internal sealed class ExportTools
 	}
 
 	[McpServerTool(Name = "export_report", ReadOnly = true, OpenWorld = false)]
-	[Description("Summarize an export: files by folder and extension, failed collections, script reference counts, package entries and grouped log warnings. Defaults to the last MCP export.")]
+	[Description("Summarize an export: files by folder and extension, failed collections, script reference counts, shader decompilation totals, package entries and grouped log warnings. Defaults to the last MCP export.")]
 	public static CallToolResult ExportReport(
 		[Description("Export job id (e..); default: the last export started through MCP.")] string? jobId = null,
 		[Description("An export folder or .unitypackage, instead of a job.")] string? path = null,
-		[Description("Comma-separated: files, failures, recovery, log, package.")] string sections = "files,failures,recovery,log,package",
+		[Description("Comma-separated: files, failures, recovery, shaders, log, package.")] string sections = "files,failures,recovery,shaders,log,package",
 		[Description("Rows per list, 1-100.")] int maxItems = 10,
 		int maxBytes = McpResponse.DefaultMaxBytes)
 	{
@@ -242,6 +242,10 @@ internal sealed class ExportTools
 			if (wanted.Contains("recovery") && packagePath is null)
 			{
 				WriteRecoverySummary(json, destination);
+			}
+			if (wanted.Contains("shaders") && packagePath is null)
+			{
+				WriteShaderSummary(json, destination);
 			}
 			if (wanted.Contains("package") && packagePath is not null && File.Exists(packagePath))
 			{
@@ -367,6 +371,21 @@ internal sealed class ExportTools
 				json.WriteNumber("decompilerErrors", errors.GetInt32());
 			}
 			report.Dispose();
+		}
+		json.WriteEndObject();
+	}
+
+	private static void WriteShaderSummary(Utf8JsonWriter json, string destination)
+	{
+		json.WriteStartObject("shaders");
+		using (JsonDocument? report = ShaderReportFile.TryRead(destination))
+		{
+			json.WriteBoolean("present", report is not null);
+			if (report is not null)
+			{
+				ShaderReportFile.WriteSummary(json, report.RootElement, 3);
+				json.WriteString("details", "shader_report lists every shader.");
+			}
 		}
 		json.WriteEndObject();
 	}

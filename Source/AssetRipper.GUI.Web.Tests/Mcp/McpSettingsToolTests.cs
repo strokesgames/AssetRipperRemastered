@@ -85,6 +85,31 @@ internal class McpSettingsToolTests
 	}
 
 	[Test]
+	public async Task ShaderSettingsAreOfferedAndApplyAtExport()
+	{
+		McpTestGame game = McpTestGame.Create();
+		using McpGameScope scope = new(game.GameData);
+		JsonElement settings = McpResult.Json(SettingsTools.SettingsGet()).GetProperty("settings");
+		JsonElement format = settings.EnumerateArray().Single(s => s.GetProperty("name").GetString() == "ShaderExportMode");
+		JsonElement graphs = settings.EnumerateArray().Single(s => s.GetProperty("name").GetString() == "EnableShaderGraphReconstruction");
+		JsonElement update = McpResult.Json(SettingsTools.SettingsUpdate(McpResult.Values(("ShaderExportMode", "\"Decompile\""), ("EnableShaderGraphReconstruction", "true")), persist: false));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(format.GetProperty("description").GetString()).Contains("Decompile is the Remastered beta decompiler");
+			await Assert.That(format.GetProperty("appliesAt").GetString()).IsEqualTo("export");
+			await Assert.That(format.GetProperty("remastered").GetBoolean()).IsTrue().Because("its Decompile value is the Remastered decompiler");
+			await Assert.That(graphs.GetProperty("remastered").GetBoolean()).IsTrue();
+			await Assert.That(graphs.GetProperty("appliesAt").GetString()).IsEqualTo("export");
+			await Assert.That(graphs.GetProperty("default").GetBoolean()).IsFalse();
+			await Assert.That(graphs.GetProperty("description").GetString()).Contains("beta");
+			await Assert.That(GameFileLoader.Settings.ExportSettings.ShaderExportMode).IsEqualTo(ShaderExportMode.Decompile);
+			await Assert.That(GameFileLoader.Settings.ExportSettings.EnableShaderGraphReconstruction).IsTrue();
+			await Assert.That(update.GetProperty("requiresReload").GetBoolean()).IsFalse().Because("shaders are decompiled when the export runs");
+		}
+	}
+
+	[Test]
 	public async Task InvalidValuesAreRejectedByName()
 	{
 		CallToolResult result = SettingsTools.SettingsUpdate(McpResult.Values(("ScriptExportMode", "\"Nope\""), ("Unknown", "1"), ("JustMakeItCompile", "\"maybe\""), ("TargetVersion", "\"not a version\"")), persist: false);

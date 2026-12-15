@@ -24,6 +24,8 @@ internal sealed class ServerTools
 		"AndroidApkObb",
 		"UnityPackageExport",
 		"ExportControls",
+		"ShaderDecompilation",
+		"ShaderGraphReconstruction",
 	];
 
 	[McpServerTool(Name = "server_info", ReadOnly = true, OpenWorld = false)]

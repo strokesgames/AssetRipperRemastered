@@ -52,6 +52,12 @@ public sealed record class ExportSettings
 	public ShaderExportMode ShaderExportMode { get; set; } = ShaderExportMode.Dummy;
 
 	/// <summary>
+	/// If true, shaders made with Shader Graph are also reconstructed as Shader Graph assets where a reconstructor is available. Beta.
+	/// Needs <see cref="ShaderExportMode.Decompile"/>.
+	/// </summary>
+	public bool EnableShaderGraphReconstruction { get; set; } = false;
+
+	/// <summary>
 	/// Should sprites be exported as a texture? Recommended: Native
 	/// </summary>
 	public SpriteExportMode SpriteExportMode { get; set; } = SpriteExportMode.Yaml;
@@ -93,6 +99,7 @@ public sealed record class ExportSettings
 		Logger.Info(LogCategory.General, $"{nameof(JustMakeItCompile)}: {JustMakeItCompile}");
 		Logger.Info(LogCategory.General, $"{nameof(RestorePackageScriptReferences)}: {RestorePackageScriptReferences}");
 		Logger.Info(LogCategory.General, $"{nameof(ShaderExportMode)}: {ShaderExportMode}");
+		Logger.Info(LogCategory.General, $"{nameof(EnableShaderGraphReconstruction)}: {EnableShaderGraphReconstruction}");
 		Logger.Info(LogCategory.General, $"{nameof(SpriteExportMode)}: {SpriteExportMode}");
 		Logger.Info(LogCategory.General, $"{nameof(TextExportMode)}: {TextExportMode}");
 		Logger.Info(LogCategory.General, $"{nameof(ExportUnreadableAssets)}: {ExportUnreadableAssets}");
