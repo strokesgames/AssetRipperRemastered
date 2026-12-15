@@ -147,6 +147,7 @@ internal sealed partial class DxilToUsil
 		{
 			return;
 		}
+		OrderInputsBySource();
 		AssignUnpackedInputRegisters();
 		foreach (DxilSignatureElement element in info.Inputs)
 		{
@@ -170,6 +171,31 @@ internal sealed partial class DxilToUsil
 				Shader.InputInterpolation[element.StartRow + row] = modifier;
 			}
 		}
+	}
+
+	/// <summary>
+	/// Puts the pixel inputs the rasterizer generates in the order of their DXIL element ids, which is the order of the
+	/// original parameters, after the interpolated inputs.
+	/// </summary>
+	/// <remarks>
+	/// The signature part lists the values DXC does not pack after the packed ones, but the HLSL writer declares the
+	/// rasterizer values as parameters in input order, and FXC packs SV_SampleIndex, SV_IsFrontFace and SV_PrimitiveID by
+	/// parameter order. The interpolated inputs keep their order, which the vertex outputs share.
+	/// </remarks>
+	private void OrderInputsBySource()
+	{
+		List<UsilInputOutput> generated = Shader.Inputs
+			.Where(i => i.SemanticName.ToUpperInvariant() is "SV_ISFRONTFACE" or "SV_SAMPLEINDEX" or "SV_PRIMITIVEID" or "SV_COVERAGE" or "SV_INNERCOVERAGE")
+			.OrderBy(i => info.Inputs.FirstOrDefault(e => string.Equals(e.SemanticName, i.SemanticName, StringComparison.OrdinalIgnoreCase))?.Id ?? int.MaxValue)
+			.ToList();
+		if (generated.Count < 2)
+		{
+			return;
+		}
+		List<UsilInputOutput> interpolated = Shader.Inputs.Where(i => !generated.Contains(i)).ToList();
+		Shader.Inputs.Clear();
+		Shader.Inputs.AddRange(interpolated);
+		Shader.Inputs.AddRange(generated);
 	}
 
 	private DxbcSignature? ParseSignature(string name)

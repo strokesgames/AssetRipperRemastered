@@ -108,6 +108,19 @@ internal class DxilIntrinsicRoundTripTests
 		}
 		""";
 
+	private const string RasterizerInputSource = """
+		struct Varyings
+		{
+			float4 position : SV_Position;
+			float2 uv : TEXCOORD0;
+			nointerpolation uint id : TEXCOORD1;
+		};
+		float4 frag(Varyings input, uint sampleIndex : SV_SampleIndex, bool frontFace : SV_IsFrontFace, uint primitiveId : SV_PrimitiveID) : SV_Target
+		{
+			return float4(input.uv, (float)(sampleIndex + primitiveId + input.id), frontFace ? 1.0 : 0.5);
+		}
+		""";
+
 	[Test]
 	public async Task WaveAndQuadOperationsCompileWithDxcToTheSameOperations()
 	{
@@ -196,6 +209,18 @@ internal class DxilIntrinsicRoundTripTests
 			await Assert.That(match.OpcodeDifferences.Keys.Where(k => k.StartsWith("ld_", StringComparison.Ordinal) || k.Contains("atomic", StringComparison.Ordinal)))
 				.IsEmpty().Because(hlsl);
 		}
+	}
+
+	[Test]
+	public async Task RasterizerInputsKeepTheOrderOfTheOriginalParameters()
+	{
+		// DXC does not pack SV_SampleIndex, but FXC packs it with the other rasterizer values in parameter order.
+		Skip.Unless(D3DShaderCompiler.IsAvailable, ShaderRoundTrip.Requirement);
+		byte[] original = DxilRoundTrip.CompileDxil(RasterizerInputSource, "frag", "ps_6_0");
+		string hlsl = DxilRoundTrip.WriteFragment(DxilRoundTrip.Decompile(original));
+		ProgramMatch match = CompareWithFxc(RasterizerInputSource, hlsl);
+
+		await Assert.That(match.InputSignatureMatches).IsTrue().Because($"{string.Join("; ", match.Mismatches)}\n{hlsl}");
 	}
 
 	/// <summary>
