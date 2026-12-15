@@ -1,4 +1,5 @@
 using AssetRipper.ShaderDecompiler.Results;
+using AssetRipper.ShaderDecompiler.Validation;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -117,6 +118,10 @@ internal static class ReportWriter
 						{
 							writer.WriteString("messages", Truncate(compile.Messages, 2000));
 						}
+						if (compile.Match is { } match)
+						{
+							WriteMatch(writer, match);
+						}
 						writer.WriteEndObject();
 					}
 					writer.WriteEndArray();
@@ -127,6 +132,23 @@ internal static class ReportWriter
 			writer.WriteEndObject();
 		}
 		writer.WriteEndArray();
+		writer.WriteEndObject();
+	}
+
+	private static void WriteMatch(Utf8JsonWriter writer, ProgramMatch match)
+	{
+		writer.WriteStartObject("match");
+		writer.WriteBoolean("inputSignature", match.InputSignatureMatches);
+		writer.WriteBoolean("outputSignature", match.OutputSignatureMatches);
+		writer.WriteNumber("originalInstructions", match.OriginalInstructionCount);
+		writer.WriteNumber("recompiledInstructions", match.RecompiledInstructionCount);
+		writer.WriteNumber("opcodeSimilarity", Math.Round(match.OpcodeSimilarity, 4));
+		writer.WriteNumber("constantBufferVariables", match.ConstantBufferVariables);
+		writer.WriteNumber("constantBufferVariablesMatched", match.ConstantBufferVariablesMatched);
+		writer.WriteBoolean("constantBufferSizes", match.ConstantBufferSizesMatch);
+		writer.WriteNumber("bindings", match.Bindings);
+		writer.WriteNumber("bindingsMatched", match.BindingsMatched);
+		WriteStrings(writer, "mismatches", match.Mismatches);
 		writer.WriteEndObject();
 	}
 
@@ -175,6 +197,7 @@ internal static class ReportWriter
 		public int VariantsCompiled { get; private set; }
 		public int VariantsBothOk { get; private set; }
 		public Dictionary<string, int> CompileErrors { get; } = new(StringComparer.Ordinal);
+		public MatchTotals Match { get; } = new();
 		public Dictionary<string, int> CompileErrorLines { get; } = new(StringComparer.Ordinal);
 
 		public static Summary Create(IReadOnlyList<ShaderTestResult> results)
@@ -232,6 +255,10 @@ internal static class ReportWriter
 									summary.FragmentOk += compile.Success ? 1 : 0;
 								}
 								allOk &= compile.Success;
+								if (compile.Match is { } match)
+								{
+									summary.Match.Add(compile.Stage, match);
+								}
 								foreach (string code in compile.ErrorCodes)
 								{
 									Increment(summary.CompileErrors, code);
@@ -271,7 +298,7 @@ internal static class ReportWriter
 			return line.Length > 160 ? line[..160] : line;
 		}
 
-		private static void Increment(Dictionary<string, int> counts, string key)
+		public static void Increment(Dictionary<string, int> counts, string key)
 		{
 			counts[key] = counts.GetValueOrDefault(key) + 1;
 		}
@@ -301,10 +328,11 @@ internal static class ReportWriter
 			WriteCounts(writer, "errorCodes", CompileErrors);
 			WriteCounts(writer, "firstErrors", CompileErrorLines);
 			writer.WriteEndObject();
+			Match.WriteJson(writer);
 			writer.WriteEndObject();
 		}
 
-		private static void WriteCounts(Utf8JsonWriter writer, string name, Dictionary<string, int> counts)
+		public static void WriteCounts(Utf8JsonWriter writer, string name, Dictionary<string, int> counts)
 		{
 			writer.WriteStartObject(name);
 			foreach ((string key, int value) in counts.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal))
@@ -322,6 +350,7 @@ internal static class ReportWriter
 			builder.AppendLine(CultureInfo.InvariantCulture, $"Sub-programs: {SubPrograms}; variants found {VariantsFound}, written {VariantsEmitted} ({FormatCounts(VariantStatus)})");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"Stages: {FormatCounts(StageStatus)}");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"D3DCompile: vertex {VertexOk}/{VertexCompiled} ({Percent(VertexOk, VertexCompiled)}), fragment {FragmentOk}/{FragmentCompiled} ({Percent(FragmentOk, FragmentCompiled)}), both {VariantsBothOk}/{VariantsCompiled} ({Percent(VariantsBothOk, VariantsCompiled)})");
+			Match.AppendText(builder);
 			AppendTop(builder, "Stage failures", StageFailures, 15);
 			AppendTop(builder, "Unsupported DXBC instructions", Unsupported, 30);
 			AppendTop(builder, "Unhandled USIL instructions", Unhandled, 30);
@@ -330,14 +359,14 @@ internal static class ReportWriter
 			return builder.ToString();
 		}
 
-		private static string Percent(int part, int total) => total == 0 ? "n/a" : (100.0 * part / total).ToString("0.0", CultureInfo.InvariantCulture) + "%";
+		public static string Percent(int part, int total) => total == 0 ? "n/a" : (100.0 * part / total).ToString("0.0", CultureInfo.InvariantCulture) + "%";
 
 		private static string FormatCounts(Dictionary<string, int> counts)
 		{
 			return string.Join(", ", counts.OrderByDescending(p => p.Value).Select(p => $"{p.Key} {p.Value}"));
 		}
 
-		private static void AppendTop(StringBuilder builder, string title, Dictionary<string, int> counts, int limit)
+		public static void AppendTop(StringBuilder builder, string title, Dictionary<string, int> counts, int limit)
 		{
 			if (counts.Count == 0)
 			{
@@ -349,6 +378,105 @@ internal static class ReportWriter
 			{
 				builder.AppendLine(CultureInfo.InvariantCulture, $"  {value,6}  {key}");
 			}
+		}
+	}
+
+	/// <summary>
+	/// Totals of the comparisons between recompiled and original programs.
+	/// </summary>
+	private sealed class MatchTotals
+	{
+		private readonly Dictionary<string, int> compared = new(StringComparer.Ordinal);
+		private readonly Dictionary<string, int> interfaceOk = new(StringComparer.Ordinal);
+		private int inputSignatureOk;
+		private int outputSignatureOk;
+		private int variables;
+		private int variablesOk;
+		private int sizesOk;
+		private int bindings;
+		private int bindingsOk;
+		private int sameInstructionCount;
+		private int within10Percent;
+		private long originalInstructions;
+		private long recompiledInstructions;
+		private double similarity;
+		private readonly Dictionary<string, int> mismatchKinds = new(StringComparer.Ordinal);
+
+		private int Total => compared.Values.Sum();
+
+		public void Add(string stage, ProgramMatch match)
+		{
+			Summary.Increment(compared, stage);
+			if (match.InterfaceMatches)
+			{
+				Summary.Increment(interfaceOk, stage);
+			}
+			inputSignatureOk += match.InputSignatureMatches ? 1 : 0;
+			outputSignatureOk += match.OutputSignatureMatches ? 1 : 0;
+			variables += match.ConstantBufferVariables;
+			variablesOk += match.ConstantBufferVariablesMatched;
+			sizesOk += match.ConstantBufferSizesMatch ? 1 : 0;
+			bindings += match.Bindings;
+			bindingsOk += match.BindingsMatched;
+			sameInstructionCount += match.OriginalInstructionCount == match.RecompiledInstructionCount ? 1 : 0;
+			within10Percent += Math.Abs(match.RecompiledInstructionCount - match.OriginalInstructionCount) * 10 <= match.OriginalInstructionCount ? 1 : 0;
+			originalInstructions += match.OriginalInstructionCount;
+			recompiledInstructions += match.RecompiledInstructionCount;
+			similarity += match.OpcodeSimilarity;
+			foreach (string mismatch in match.Mismatches)
+			{
+				Summary.Increment(mismatchKinds, Kind(mismatch));
+			}
+		}
+
+		private static string Kind(string mismatch)
+		{
+			int colon = mismatch.IndexOf(':', StringComparison.Ordinal);
+			string head = colon < 0 ? mismatch : mismatch[..colon];
+			if (head.StartsWith("binding ", StringComparison.Ordinal))
+			{
+				return "binding " + System.Text.RegularExpressions.Regex.Replace(mismatch[(colon + 1)..], @"\d+", "N").Trim();
+			}
+			if (head.Contains('.', StringComparison.Ordinal))
+			{
+				return "offset in " + head[..head.IndexOf('.', StringComparison.Ordinal)];
+			}
+			return head;
+		}
+
+		public void WriteJson(Utf8JsonWriter writer)
+		{
+			writer.WriteStartObject("match");
+			Summary.WriteCounts(writer, "compared", compared);
+			Summary.WriteCounts(writer, "interfaceMatches", interfaceOk);
+			writer.WriteNumber("inputSignatureMatches", inputSignatureOk);
+			writer.WriteNumber("outputSignatureMatches", outputSignatureOk);
+			writer.WriteNumber("constantBufferVariables", variables);
+			writer.WriteNumber("constantBufferVariablesMatched", variablesOk);
+			writer.WriteNumber("constantBufferSizesMatch", sizesOk);
+			writer.WriteNumber("bindings", bindings);
+			writer.WriteNumber("bindingsMatched", bindingsOk);
+			writer.WriteNumber("sameInstructionCount", sameInstructionCount);
+			writer.WriteNumber("instructionCountWithin10Percent", within10Percent);
+			writer.WriteNumber("originalInstructions", originalInstructions);
+			writer.WriteNumber("recompiledInstructions", recompiledInstructions);
+			writer.WriteNumber("meanOpcodeSimilarity", Total == 0 ? 0 : Math.Round(similarity / Total, 4));
+			Summary.WriteCounts(writer, "mismatchKinds", mismatchKinds);
+			writer.WriteEndObject();
+		}
+
+		public void AppendText(StringBuilder builder)
+		{
+			int total = Total;
+			if (total == 0)
+			{
+				return;
+			}
+			builder.AppendLine(CultureInfo.InvariantCulture, $"Match with the original ({total} compiled stages): interface {interfaceOk.Values.Sum()}/{total} ({Summary.Percent(interfaceOk.Values.Sum(), total)}; vertex {interfaceOk.GetValueOrDefault("vertex")}/{compared.GetValueOrDefault("vertex")}, fragment {interfaceOk.GetValueOrDefault("fragment")}/{compared.GetValueOrDefault("fragment")})");
+			builder.AppendLine(CultureInfo.InvariantCulture, $"  signatures: input {Summary.Percent(inputSignatureOk, total)}, output {Summary.Percent(outputSignatureOk, total)}");
+			builder.AppendLine(CultureInfo.InvariantCulture, $"  cbuffer offsets {variablesOk}/{variables} ({Summary.Percent(variablesOk, variables)}), cbuffer sizes {Summary.Percent(sizesOk, total)}, bindings {bindingsOk}/{bindings} ({Summary.Percent(bindingsOk, bindings)})");
+			builder.AppendLine(CultureInfo.InvariantCulture, $"  instructions: same count {Summary.Percent(sameInstructionCount, total)}, within 10% {Summary.Percent(within10Percent, total)}, total {recompiledInstructions}/{originalInstructions} ({(originalInstructions == 0 ? 0 : (double)recompiledInstructions / originalInstructions):0.000}x), mean opcode similarity {similarity / total:0.000}");
+			Summary.AppendTop(builder, "Interface mismatches", mismatchKinds, 25);
 		}
 	}
 }

@@ -269,6 +269,13 @@ internal sealed class PassProgramWriter(ISerializedShader shader, ISerializedPas
 			ISerializedProgram program = stage == ShaderType.Vertex ? pass.ProgVertex : pass.ProgFragment;
 			parameters = CommonParameterMerger.Merge(parameters, program.Has_CommonParameters() ? program.CommonParameters : null, nameTable);
 			Dx11ConvertedProgram converted = Dx11ProgramConverter.Convert(data, parameters, version);
+			stageReport.Profile = GetProfile(converted.Container.Program);
+			stageReport.EntryPoint = stage == ShaderType.Vertex ? "vert" : "frag";
+			if (options.KeepOriginalPrograms)
+			{
+				stageReport.OriginalProgram = UnityDirectXProgram.GetContainer(data.ProgramData, version, GPUPlatform.D3D11).ToArray();
+				stageReport.Parameters = parameters;
+			}
 			if (converted.Program.UnsupportedInstructions.Count > 0)
 			{
 				stageReport.UnsupportedInstructions.AddRange(converted.Program.UnsupportedInstructions);
@@ -284,6 +291,23 @@ internal sealed class PassProgramWriter(ISerializedShader shader, ISerializedPas
 			Logger.Verbose(LogCategory.Export, $"Shader stage {stage} (blob {subProgram.BlobIndex}) failed: {ex}");
 			return null;
 		}
+	}
+
+	/// <summary>
+	/// The compile profile of a program, such as vs_4_0 or ps_5_0.
+	/// </summary>
+	public static string GetProfile(ShdrProgram program)
+	{
+		string prefix = program.ProgramType switch
+		{
+			DxbcProgramType.Vertex => "vs",
+			DxbcProgramType.Pixel => "ps",
+			DxbcProgramType.Geometry => "gs",
+			DxbcProgramType.Hull => "hs",
+			DxbcProgramType.Domain => "ds",
+			_ => "cs",
+		};
+		return $"{prefix}_{program.MajorVersion}_{program.MinorVersion}";
 	}
 
 	private static string WriteStructs(UShaderProgram program, int indent)

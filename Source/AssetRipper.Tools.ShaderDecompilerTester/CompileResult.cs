@@ -1,3 +1,5 @@
+using AssetRipper.ShaderDecompiler.Validation;
+
 namespace AssetRipper.Tools.ShaderDecompilerTester;
 
 /// <summary>
@@ -7,7 +9,8 @@ namespace AssetRipper.Tools.ShaderDecompilerTester;
 /// <param name="Profile">The target profile.</param>
 /// <param name="Success">Whether it compiled.</param>
 /// <param name="Messages">The compiler output.</param>
-internal sealed record class CompileResult(string Stage, string Profile, bool Success, string Messages)
+/// <param name="Match">How closely the compiled program matches the original, or null when it was not compared.</param>
+internal sealed record class CompileResult(string Stage, string Profile, bool Success, string Messages, ProgramMatch? Match)
 {
 	/// <summary>
 	/// The distinct error codes (such as X3004) in the messages.

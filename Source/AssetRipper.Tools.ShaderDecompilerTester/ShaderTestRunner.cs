@@ -35,6 +35,7 @@ internal static class ShaderTestRunner
 		ShaderDecompilerOptions decompilerOptions = new();
 		decompilerOptions.Platform = options.Platform;
 		decompilerOptions.MaxVariantsPerPass = options.MaxVariants;
+		decompilerOptions.KeepOriginalPrograms = options.Compile;
 
 		bool compile = options.Compile && D3DShaderCompiler.IsAvailable;
 		if (options.Compile && !compile)
@@ -99,17 +100,27 @@ internal static class ShaderTestRunner
 				{
 					continue;
 				}
-				List<CompileResult> compiles = [];
-				D3DCompileResult vertex = D3DShaderCompiler.Compile(pass.HlslProgram, pass.VertexEntryPoint, $"vs_{version}", variant.Defines);
-				compiles.Add(new CompileResult("vertex", $"vs_{version}", vertex.Success, vertex.Messages));
-				D3DCompileResult fragment = D3DShaderCompiler.Compile(pass.HlslProgram, pass.FragmentEntryPoint, $"ps_{version}", variant.Defines);
-				compiles.Add(new CompileResult("fragment", $"ps_{version}", fragment.Success, fragment.Messages));
+				List<CompileResult> compiles =
+				[
+					CompileStage(pass, variant, "Vertex", pass.VertexEntryPoint, $"vs_{version}"),
+					CompileStage(pass, variant, "Fragment", pass.FragmentEntryPoint, $"ps_{version}"),
+				];
 				lock (testResult.Compiles)
 				{
 					testResult.Compiles[variant] = compiles;
 				}
 			}
 		}
+	}
+
+	private static CompileResult CompileStage(PassReport pass, VariantReport variant, string stageName, string entryPoint, string fallbackProfile)
+	{
+		StageReport? stage = variant.Stages.FirstOrDefault(s => string.Equals(s.Stage, stageName, StringComparison.Ordinal));
+		string profile = stage is not null && stage.Profile.Length > 0 ? stage.Profile : fallbackProfile;
+		string entry = stage is not null && stage.EntryPoint.Length > 0 ? stage.EntryPoint : entryPoint;
+		D3DCompileResult result = D3DShaderCompiler.Compile(pass.HlslProgram, entry, profile, variant.Defines);
+		ProgramMatch? match = result.Success && stage is not null ? ProgramComparer.Compare(stage, result.Bytecode) : null;
+		return new CompileResult(stageName.ToLowerInvariant(), profile, result.Success, result.Messages, match);
 	}
 
 	private static string GetName(IShader shader)
