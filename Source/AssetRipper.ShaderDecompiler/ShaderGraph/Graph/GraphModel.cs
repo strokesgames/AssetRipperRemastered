@@ -30,6 +30,8 @@ internal enum GraphSlotType
 	Cubemap,
 	CubemapInput,
 	SamplerState,
+	/// <summary>A screen position input, which uses the Screen Position node's Default mode when unconnected.</summary>
+	ScreenPosition,
 }
 
 /// <summary>

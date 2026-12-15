@@ -788,6 +788,11 @@ internal sealed class NodeConverter
 			SgSource.TangentObject => GraphValue.Output(GetInputNode(name, () => GraphNodes.Direction(true, 0)), 0, 3),
 			SgSource.VertexColor => GraphValue.Output(GetInputNode(name, GraphNodes.VertexColor), 0, 4),
 			SgSource.ViewDirectionWorld => GraphValue.Output(GetInputNode(name, GraphNodes.ViewDirection), 0, 3),
+			SgSource.ScreenPosition => GraphValue.Output(GetInputNode(name, () => GraphNodes.ScreenPosition(0)), 0, 4),
+			SgSource.ScreenPositionRaw => GraphValue.Output(GetInputNode(name, () => GraphNodes.ScreenPosition(1)), 0, 4),
+			SgSource.ScreenPixel => GraphValue.Output(GetInputNode(name, () => GraphNodes.ScreenPosition(4)), 0, 4),
+			SgSource.SceneDepth => GraphValue.Output(GetInputNode(name, GraphNodes.SceneDepth), 1, 1),
+			SgSource.SceneColor => GraphValue.Output(GetInputNode(name, GraphNodes.SceneColor), 1, 3),
 			_ => GraphValue.Output(GetInputNode(name, GraphNodes.IsFrontFace), 0, 1),
 		};
 	}

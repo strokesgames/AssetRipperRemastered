@@ -102,6 +102,32 @@ internal readonly record struct SgSource(SgSourceKind Kind, string Name, int Com
 	/// </summary>
 	public const string FrontFace = "FrontFace";
 
+	/// <summary>
+	/// The Screen Position node in Default mode: the normalized screen position (0 to 1 across the screen) in x and y.
+	/// </summary>
+	public const string ScreenPosition = "ScreenPosition";
+
+	/// <summary>
+	/// The Screen Position node in Raw mode: <c>ComputeScreenPos</c> of the clip space position, whose z and w are the clip
+	/// space z and w.
+	/// </summary>
+	public const string ScreenPositionRaw = "ScreenPositionRaw";
+
+	/// <summary>
+	/// The Screen Position node in Pixel mode: the pixel position with y counted from the bottom of the screen.
+	/// </summary>
+	public const string ScreenPixel = "ScreenPixel";
+
+	/// <summary>
+	/// The Scene Depth node in Raw mode at the default screen position: the camera depth texture under the fragment.
+	/// </summary>
+	public const string SceneDepth = "SceneDepth";
+
+	/// <summary>
+	/// The Scene Color node at the default screen position: the camera opaque texture under the fragment.
+	/// </summary>
+	public const string SceneColor = "SceneColor";
+
 	/// <inheritdoc/>
 	public override string ToString()
 	{

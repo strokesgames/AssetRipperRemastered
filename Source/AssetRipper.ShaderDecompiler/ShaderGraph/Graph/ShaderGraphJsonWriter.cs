@@ -507,10 +507,15 @@ internal sealed class ShaderGraphJsonWriter
 				break;
 			case GraphSlotType.Vector4:
 			case GraphSlotType.ColorRGBA:
+			case GraphSlotType.ScreenPosition:
 				WriteVector(writer, "m_Value", slot.Value, 4);
 				WriteVector(writer, "m_DefaultValue", [0, 0, 0, 0], 4);
 				writer.WriteStartArray("m_Labels");
 				writer.WriteEndArray();
+				if (slot.Type == GraphSlotType.ScreenPosition)
+				{
+					writer.WriteNumber("m_ScreenSpaceType", slot.Space);
+				}
 				break;
 			case GraphSlotType.DynamicVector:
 				WriteVector(writer, "m_Value", slot.Value, 4);
@@ -581,6 +586,7 @@ internal sealed class ShaderGraphJsonWriter
 			GraphSlotType.Texture3DInput => "Texture3DInputMaterialSlot",
 			GraphSlotType.Cubemap => "CubemapMaterialSlot",
 			GraphSlotType.CubemapInput => "CubemapInputMaterialSlot",
+			GraphSlotType.ScreenPosition => "ScreenPositionMaterialSlot",
 			_ => "SamplerStateMaterialSlot",
 		};
 	}
