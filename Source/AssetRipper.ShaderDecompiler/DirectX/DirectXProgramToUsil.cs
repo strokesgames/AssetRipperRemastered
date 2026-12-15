@@ -28,6 +28,11 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 	private List<UsilInstruction> Instructions => Shader.Instructions;
 
 	/// <summary>
+	/// The type the immediate constant buffer is declared with, see <see cref="AddImmediateConstantBuffer"/>.
+	/// </summary>
+	private UsilValueKind immediateConstantBufferKind = UsilValueKind.UInt;
+
+	/// <summary>
 	/// How the immediates of an operand are typed.
 	/// </summary>
 	private enum ImmediateKind
@@ -898,15 +903,18 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 
 	private void AddImmediateConstantBuffer(uint[] data)
 	{
-		// The data is kept as raw bits; reads reinterpret them as the instruction needs.
-		UsilLocal local = new("uint4", "icb", UsilLocalType.Vector4, true);
+		// The data is kept as raw bits; reads reinterpret them as the instruction needs. Data that holds only floats is
+		// declared as floats: the compiler turns dynamic reads of an integer array that are reinterpreted as floats into
+		// comparisons and arithmetic (ult, udiv, movc) instead of keeping the table.
+		immediateConstantBufferKind = data.Any(LooksLikeInteger) ? UsilValueKind.UInt : UsilValueKind.Float;
+		UsilLocal local = new(immediateConstantBufferKind == UsilValueKind.Float ? "float4" : "uint4", "icb", UsilLocalType.Vector4, true);
 		for (int i = 0; i + 3 < data.Length; i += 4)
 		{
 			UsilOperand vector = new();
 			vector.OperandType = UsilOperandType.ImmediateInt;
 			vector.ImmInt = [unchecked((int)data[i]), unchecked((int)data[i + 1]), unchecked((int)data[i + 2]), unchecked((int)data[i + 3])];
 			vector.Mask = UsilConstants.XyzwMask;
-			vector.ValueKind = UsilValueKind.UInt;
+			vector.ValueKind = immediateConstantBufferKind;
 			local.DefaultValues.Add(vector);
 		}
 		local.ArrayLength = local.DefaultValues.Count;
@@ -952,7 +960,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				break;
 			case Operand.ImmediateConstantBuffer:
 				result.OperandType = UsilOperandType.ImmediateConstantBuffer;
-				result.ValueKind = UsilValueKind.UInt;
+				result.ValueKind = immediateConstantBufferKind;
 				result.ArrayIndex = source.GetIndex(0);
 				if (source.GetRelative(0) is { } immediateRelative)
 				{
