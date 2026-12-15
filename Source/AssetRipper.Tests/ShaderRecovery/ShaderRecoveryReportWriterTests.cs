@@ -80,7 +80,38 @@ internal class ShaderRecoveryReportWriterTests
 	public async Task SummaryLineCountsTheOutputs()
 	{
 		await Assert.That(ShaderRecoveryReportWriter.CreateSummaryLine(CreateReport()))
-			.IsEqualTo("Shader recovery (beta): 3 shaders, 2 decompiled (1 partial), 1 dummy fallbacks, 0 from source text");
+			.IsEqualTo("Shader recovery (beta): 3 shaders, 2 decompiled (1 partial), 0 with nothing to decompile, 1 dummy fallbacks, 0 from source text");
+	}
+
+	[Test]
+	public async Task ShaderWithNothingToDecompileIsNotCountedAsDecompiled()
+	{
+		ShaderRecoveryReport report = CreateReport();
+		ShaderDecompilationResult empty = DecompiledShaderExporterTests.Result(DecompilationStatus.Ok, "text");
+		empty.Passes.Clear();
+		ShaderRecoveryEntry stripped = new("Custom/Stripped", $"{ProjectRoot}\\Assets\\Shader\\Stripped.shader");
+		stripped.Fill(empty);
+		stripped.Status = DecompilationStatus.Skipped;
+		stripped.Output = ShaderExportOutput.Decompiled;
+		report.Add(stripped);
+
+		using JsonDocument json = WriteJson(report);
+		JsonElement totals = json.RootElement.GetProperty("totals");
+		JsonElement d3d11 = json.RootElement.GetProperty("platforms").EnumerateArray().Single(p => p.GetProperty("platform").GetString() == "D3D11");
+		string markdown = ShaderRecoveryReportWriter.CreateMarkdown(report, ProjectRoot);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(totals.GetProperty("decompiled").GetInt32()).IsEqualTo(2);
+			await Assert.That(totals.GetProperty("nothingToDecompile").GetInt32()).IsEqualTo(1);
+			await Assert.That(d3d11.GetProperty("decompiled").GetInt32()).IsEqualTo(2);
+			await Assert.That(d3d11.GetProperty("nothingToDecompile").GetInt32()).IsEqualTo(1);
+			await Assert.That(markdown).Contains("| Decompiled | 2 (complete 1, partial 1) |");
+			await Assert.That(markdown).Contains("| Nothing to decompile (no passes, written without sub-shaders) | 1 |");
+			await Assert.That(markdown).Contains("| D3D11 | 3 | 2 | 1 | 0 |");
+			await Assert.That(ShaderRecoveryReportWriter.CreateSummaryLine(report))
+				.IsEqualTo("Shader recovery (beta): 4 shaders, 2 decompiled (1 partial), 1 with nothing to decompile, 1 dummy fallbacks, 0 from source text");
+		}
 	}
 
 	[Test]
