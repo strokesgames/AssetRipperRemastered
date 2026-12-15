@@ -667,6 +667,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 	private void SwapConditional(ShdrInstruction inst)
 	{
 		// swapc dest0, dest1, cond, src0, src1: dest0 = cond ? src1 : src0, dest1 = cond ? src0 : src1.
+		List<UsilInstruction> parts = new(2);
 		for (int destIndex = 0; destIndex < 2; destIndex++)
 		{
 			ShdrOperand dest = inst.Operands[destIndex];
@@ -682,8 +683,9 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 			usilInst.SrcOperands.Add(Fill(inst.Operands[2], MapMask(dest.Swizzle, inst.Operands[2].Swizzle), ImmediateKind.Int));
 			usilInst.SrcOperands.Add(Fill(first, MapMask(dest.Swizzle, first.Swizzle), ImmediateKind.Typeless));
 			usilInst.SrcOperands.Add(Fill(second, MapMask(dest.Swizzle, second.Swizzle), ImmediateKind.Typeless));
-			Instructions.Add(usilInst);
+			parts.Add(usilInst);
 		}
+		AddParts(parts);
 	}
 
 	private void WideMultiply(ShdrInstruction inst)
@@ -712,6 +714,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 	private void UnsignedDivide(ShdrInstruction inst)
 	{
 		// udiv destQuotient, destRemainder, src0, src1.
+		List<UsilInstruction> parts = new(2);
 		for (int destIndex = 0; destIndex < 2; destIndex++)
 		{
 			ShdrOperand dest = inst.Operands[destIndex];
@@ -726,8 +729,9 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 			usilInst.SrcOperands.Add(Fill(inst.Operands[3], MapMask(dest.Swizzle, inst.Operands[3].Swizzle), ImmediateKind.Int));
 			usilInst.IsIntVariant = true;
 			usilInst.IsIntUnsigned = true;
-			Instructions.Add(usilInst);
+			parts.Add(usilInst);
 		}
+		AddParts(parts);
 	}
 
 	private void IntegerNegate(ShdrInstruction inst)
@@ -746,6 +750,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 	private void SinCos(ShdrInstruction inst)
 	{
 		ShdrOperand source = inst.Operands[2];
+		List<UsilInstruction> parts = new(2);
 		for (int destIndex = 0; destIndex < 2; destIndex++)
 		{
 			ShdrOperand dest = inst.Operands[destIndex];
@@ -758,7 +763,87 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 			usilInst.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Float);
 			usilInst.SrcOperands.Add(Fill(source, MapMask(dest.Swizzle, source.Swizzle), ImmediateKind.Float));
 			usilInst.Saturate = inst.Saturate;
-			Instructions.Add(usilInst);
+			parts.Add(usilInst);
+		}
+		AddParts(parts);
+	}
+
+	/// <summary>
+	/// Adds the parts of an instruction with two destinations (sincos, swapc, udiv) so that the second part does not read a
+	/// register component the first part already overwrote.
+	/// </summary>
+	/// <remarks>
+	/// DXBC reads every source before it writes either destination, and the compiler often reuses a source register as a
+	/// destination (<c>sincos r0.x, r1.x, r0.x</c>). The parts are swapped when that avoids the overlap; when both parts read
+	/// what the other writes, as in a swap, the sources of the second part are copied to a new register first.
+	/// </remarks>
+	private void AddParts(List<UsilInstruction> parts)
+	{
+		if (parts.Count == 2 && Overwrites(parts[0], parts[1]))
+		{
+			if (!Overwrites(parts[1], parts[0]))
+			{
+				parts.Reverse();
+			}
+			else
+			{
+				CopyOverwrittenSources(parts[1], parts[0].DestOperand!);
+			}
+		}
+		Instructions.AddRange(parts);
+	}
+
+	/// <summary>
+	/// Whether <paramref name="first"/> writes a temporary register component that <paramref name="second"/> reads.
+	/// </summary>
+	private static bool Overwrites(UsilInstruction first, UsilInstruction second)
+	{
+		UsilOperand? dest = first.DestOperand;
+		if (dest is null || dest.OperandType != UsilOperandType.TempRegister)
+		{
+			return false;
+		}
+		return second.SrcOperands.Any(source => Reads(source, dest));
+	}
+
+	private static bool Reads(UsilOperand source, UsilOperand dest)
+	{
+		if (source.ArrayRelative is not null && Reads(source.ArrayRelative, dest))
+		{
+			return true;
+		}
+		return source.OperandType == UsilOperandType.TempRegister && source.RegisterIndex == dest.RegisterIndex && source.Mask.Any(dest.Mask.Contains);
+	}
+
+	/// <summary>
+	/// Copies the components of the sources of <paramref name="part"/> that <paramref name="dest"/> overwrites to a new
+	/// temporary register, and makes the part read the copy.
+	/// </summary>
+	private void CopyOverwrittenSources(UsilInstruction part, UsilOperand dest)
+	{
+		foreach (UsilOperand source in part.SrcOperands)
+		{
+			if (source.OperandType != UsilOperandType.TempRegister || !Reads(source, dest))
+			{
+				continue;
+			}
+			int scratch = Shader.Locals.Count(l => !l.IsArray && l.Name.StartsWith(UsilOperand.GetTypeShortForm(UsilOperandType.TempRegister), StringComparison.Ordinal));
+			Shader.Locals.Add(new UsilLocal("float4", UsilOperand.GetTypeShortForm(UsilOperandType.TempRegister) + scratch, UsilLocalType.Vector4));
+			int[] lanes = [.. source.Mask.Distinct().Order()];
+			UsilInstruction copy = new();
+			copy.InstructionType = UsilInstructionType.Move;
+			copy.DestOperand = new UsilOperand(source);
+			copy.DestOperand.RegisterIndex = scratch;
+			copy.DestOperand.Mask = lanes;
+			copy.DestOperand.Negative = false;
+			copy.DestOperand.AbsoluteValue = false;
+			UsilOperand original = new(source);
+			original.Mask = lanes;
+			original.Negative = false;
+			original.AbsoluteValue = false;
+			copy.SrcOperands.Add(original);
+			Instructions.Add(copy);
+			source.RegisterIndex = scratch;
 		}
 	}
 
