@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace AssetRipper.ShaderDecompiler.Gles;
 
 /// <summary>
@@ -7,12 +9,20 @@ namespace AssetRipper.ShaderDecompiler.Gles;
 /// <param name="Type">The HLSL type.</param>
 /// <param name="Semantic">The semantic.</param>
 /// <param name="Modifier">Interpolation modifiers, or empty.</param>
-internal sealed record class GlesStructMember(string Name, string Type, string Semantic, string Modifier)
+/// <param name="ArrayLength">The length of an array member, whose elements take consecutive semantic indices, or 0.</param>
+internal sealed record class GlesStructMember(string Name, string Type, string Semantic, string Modifier, int ArrayLength = 0)
 {
 	/// <summary>
 	/// The member declaration without indentation, such as <c>nointerpolation uint texcoord3 : TEXCOORD3;</c>.
 	/// </summary>
-	public string Declaration => Modifier.Length > 0 ? $"{Modifier} {Type} {Name} : {Semantic};" : $"{Type} {Name} : {Semantic};";
+	public string Declaration
+	{
+		get
+		{
+			string suffix = ArrayLength > 0 ? string.Create(CultureInfo.InvariantCulture, $"[{ArrayLength}]") : string.Empty;
+			return Modifier.Length > 0 ? $"{Modifier} {Type} {Name}{suffix} : {Semantic};" : $"{Type} {Name}{suffix} : {Semantic};";
+		}
+	}
 
 	/// <summary>
 	/// The declaration as a function parameter, such as <c>bool facing : SV_IsFrontFace</c>.

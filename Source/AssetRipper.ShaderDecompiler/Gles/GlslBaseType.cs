@@ -33,4 +33,8 @@ internal enum GlslBaseType
 	/// A user-defined struct.
 	/// </summary>
 	Struct,
+	/// <summary>
+	/// An image (a texture read and written without a sampler), such as image2D.
+	/// </summary>
+	Image,
 }

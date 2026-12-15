@@ -58,10 +58,18 @@ internal sealed class GlslStatementWriter(GlesTranslationContext context, GlslEx
 				lines.Add($"{tabs}}}");
 				break;
 			case GlslDeclarationStatement declaration:
-				lines.Add($"{tabs}{TranslateDeclaration(declaration.Declaration, false)};");
+				{
+					string text = TranslateDeclaration(declaration.Declaration, false);
+					FlushPending(lines, tabs);
+					lines.Add($"{tabs}{text};");
+				}
 				break;
 			case GlslExpressionStatement expression:
-				lines.Add($"{tabs}{expressions.Translate(expression.Expression).Text};");
+				{
+					string text = expressions.TranslateDiscarded(expression.Expression).Text;
+					FlushPending(lines, tabs);
+					lines.Add($"{tabs}{text};");
+				}
 				break;
 			case GlslIfStatement conditional:
 				WriteIf(conditional, lines, indent, string.Empty);
@@ -76,24 +84,39 @@ internal sealed class GlslStatementWriter(GlesTranslationContext context, GlslEx
 						GlslExpressionStatement expression => expressions.Translate(expression.Expression).Text,
 						_ => throw new GlslTranslationException("Unsupported for loop initializer."),
 					};
+					// The initializer runs once before the loop, so what it needs first can go before the loop.
+					FlushPending(lines, tabs);
 					string condition = loop.Condition is null ? string.Empty : expressions.Translate(loop.Condition).Text;
 					string step = loop.Step is null ? string.Empty : expressions.Translate(loop.Step).Text;
+					RejectPending("in a loop condition or step");
 					lines.Add($"{tabs}for ({initializer}; {condition}; {step})");
 					WriteBody(loop.Body, lines, indent);
 					context.PopScope();
 				}
 				break;
 			case GlslWhileStatement loop:
-				lines.Add($"{tabs}while ({expressions.Translate(loop.Condition).Text})");
-				WriteBody(loop.Body, lines, indent);
+				{
+					string condition = expressions.Translate(loop.Condition).Text;
+					RejectPending("in a loop condition");
+					lines.Add($"{tabs}while ({condition})");
+					WriteBody(loop.Body, lines, indent);
+				}
 				break;
 			case GlslDoWhileStatement loop:
-				lines.Add($"{tabs}do");
-				WriteBody(loop.Body, lines, indent);
-				lines.Add($"{tabs}while ({expressions.Translate(loop.Condition).Text});");
+				{
+					lines.Add($"{tabs}do");
+					WriteBody(loop.Body, lines, indent);
+					string condition = expressions.Translate(loop.Condition).Text;
+					RejectPending("in a loop condition");
+					lines.Add($"{tabs}while ({condition});");
+				}
 				break;
 			case GlslSwitchStatement switchStatement:
-				lines.Add($"{tabs}switch ({expressions.Translate(switchStatement.Selector).Text})");
+				{
+					string selector = expressions.Translate(switchStatement.Selector).Text;
+					FlushPending(lines, tabs);
+					lines.Add($"{tabs}switch ({selector})");
+				}
 				lines.Add($"{tabs}{{");
 				context.PushScope();
 				foreach (GlslStatement inner in switchStatement.Body)
@@ -115,7 +138,11 @@ internal sealed class GlslStatementWriter(GlesTranslationContext context, GlslEx
 			case GlslCaseLabelStatement:
 				throw new GlslTranslationException("A case label outside a switch.");
 			case GlslJumpStatement jump:
-				lines.Add($"{tabs}{TranslateJump(jump)}");
+				{
+					string text = TranslateJump(jump);
+					FlushPending(lines, tabs);
+					lines.Add($"{tabs}{text}");
+				}
 				break;
 			case GlslEmptyStatement:
 				break;
@@ -127,7 +154,14 @@ internal sealed class GlslStatementWriter(GlesTranslationContext context, GlslEx
 	private void WriteIf(GlslIfStatement conditional, List<string> lines, int indent, string prefix)
 	{
 		string tabs = new('\t', indent);
-		lines.Add($"{tabs}{prefix}if ({expressions.Translate(conditional.Condition).Text})");
+		string condition = expressions.Translate(conditional.Condition).Text;
+		if (prefix.Length > 0)
+		{
+			// Statements cannot go between the else and the if of an else-if chain.
+			RejectPending("in an else-if condition");
+		}
+		FlushPending(lines, tabs);
+		lines.Add($"{tabs}{prefix}if ({condition})");
 		WriteBody(conditional.Then, lines, indent);
 		if (conditional.Else is GlslIfStatement elseIf)
 		{
@@ -158,6 +192,30 @@ internal sealed class GlslStatementWriter(GlesTranslationContext context, GlslEx
 		}
 		context.PopScope();
 		lines.Add($"{tabs}}}");
+	}
+
+	/// <summary>
+	/// Writes the statements the last translated expression needs before it, see <see cref="GlesTranslationContext.PendingStatements"/>.
+	/// </summary>
+	private void FlushPending(List<string> lines, string tabs)
+	{
+		foreach (string statement in context.PendingStatements)
+		{
+			lines.Add($"{tabs}{statement}");
+		}
+		context.PendingStatements.Clear();
+	}
+
+	/// <summary>
+	/// Fails where statements cannot be moved before the code that needs them.
+	/// </summary>
+	private void RejectPending(string place)
+	{
+		if (context.PendingStatements.Count > 0)
+		{
+			context.PendingStatements.Clear();
+			throw new GlslTranslationException($"An atomic operation {place} is not supported.");
+		}
 	}
 
 	private string TranslateJump(GlslJumpStatement jump)

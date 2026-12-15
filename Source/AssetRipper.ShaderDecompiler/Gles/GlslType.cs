@@ -16,7 +16,8 @@ namespace AssetRipper.ShaderDecompiler.Gles;
 /// <param name="ArrayLength">The array length, 0 when the type is not an array and -1 for an unsized array.</param>
 /// <param name="Name">The struct name, or the GLSL sampler type name.</param>
 /// <param name="Sampler">The sampler description, for sampler types.</param>
-internal sealed record class GlslType(GlslBaseType Base, int Rows, int Columns, int ArrayLength, string? Name, GlslSamplerInfo? Sampler)
+/// <param name="Image">The image description, for image types.</param>
+internal sealed record class GlslType(GlslBaseType Base, int Rows, int Columns, int ArrayLength, string? Name, GlslSamplerInfo? Sampler, GlslImageInfo? Image = null)
 {
 	/// <summary>
 	/// void.
@@ -179,6 +180,11 @@ internal sealed record class GlslType(GlslBaseType Base, int Rows, int Columns, 
 			type = new GlslType(GlslBaseType.Sampler, 1, 1, 0, name, sampler);
 			return true;
 		}
+		if (GlslImageInfo.TryGet(name, out GlslImageInfo? image))
+		{
+			type = new GlslType(GlslBaseType.Image, 1, 1, 0, name, null, image);
+			return true;
+		}
 		return false;
 	}
 
@@ -208,6 +214,10 @@ internal sealed record class GlslType(GlslBaseType Base, int Rows, int Columns, 
 		{
 			return Sampler?.HlslType ?? "Texture2D";
 		}
+		if (Base == GlslBaseType.Image)
+		{
+			return Image?.HlslType ?? "RWTexture2D<float4>";
+		}
 		string component = Base switch
 		{
 			GlslBaseType.Void => "void",
@@ -234,7 +244,7 @@ internal sealed record class GlslType(GlslBaseType Base, int Rows, int Columns, 
 	{
 		string text = Base switch
 		{
-			GlslBaseType.Struct or GlslBaseType.Sampler => Name ?? Base.ToString(),
+			GlslBaseType.Struct or GlslBaseType.Sampler or GlslBaseType.Image => Name ?? Base.ToString(),
 			GlslBaseType.Void => "void",
 			_ when Columns > 1 => string.Create(CultureInfo.InvariantCulture, $"mat{Columns}x{Rows}"),
 			_ when Rows == 1 => Base.ToString().ToLowerInvariant(),
