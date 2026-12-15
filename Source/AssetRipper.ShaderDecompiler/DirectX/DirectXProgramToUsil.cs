@@ -33,6 +33,11 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 	private UsilValueKind immediateConstantBufferKind = UsilValueKind.UInt;
 
 	/// <summary>
+	/// The bits of -0.0, which are also the sign mask of integer code.
+	/// </summary>
+	private const uint NegativeZeroBits = 0x80000000;
+
+	/// <summary>
 	/// How the immediates of an operand are typed.
 	/// </summary>
 	private enum ImmediateKind
@@ -1043,8 +1048,10 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 	{
 		// The data is kept as raw bits; reads reinterpret them as the instruction needs. Data that holds only floats is
 		// declared as floats: the compiler turns dynamic reads of an integer array that are reinterpreted as floats into
-		// comparisons and arithmetic (ult, udiv, movc) instead of keeping the table.
-		immediateConstantBufferKind = data.Any(LooksLikeInteger) ? UsilValueKind.UInt : UsilValueKind.Float;
+		// comparisons and arithmetic (ult, udiv, movc) instead of keeping the table. A negative zero keeps the table as
+		// integers: the compiler stores -0.0 in a float initializer as +0.0, which would drop the sign bit of masks such as
+		// 0x80000000, and it never writes -0.0 itself into a table that was declared as floats.
+		immediateConstantBufferKind = data.Any(bits => bits == NegativeZeroBits || LooksLikeInteger(bits)) ? UsilValueKind.UInt : UsilValueKind.Float;
 		UsilLocal local = new(immediateConstantBufferKind == UsilValueKind.Float ? "float4" : "uint4", "icb", UsilLocalType.Vector4, true);
 		for (int i = 0; i + 3 < data.Length; i += 4)
 		{
