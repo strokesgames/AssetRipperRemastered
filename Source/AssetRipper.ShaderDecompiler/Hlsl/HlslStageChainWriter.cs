@@ -200,7 +200,8 @@ internal sealed partial class HlslStageChainWriter
 		if (hull is not null && domain is not null)
 		{
 			(vertexOutput, hullInput) = Link(previousName, previousOutputs, GetVertexInputs(hull), "hull", false);
-			(hullOutput, domainInput) = Link("h2d", hull.Outputs, GetVertexInputs(domain), "domain", false);
+			// Control points that keep the input layout share its struct, so that a pass-through returns the input control point.
+			(hullOutput, domainInput) = Link("h2d", hull.Outputs, GetVertexInputs(domain), "domain", false, hullInput);
 			(hullPatchConstants, domainPatchConstants) = Link("patchconstants", hull.StageInfo?.PatchConstants, domain.StageInfo?.PatchConstants, "domain", false);
 			previousOutputs = domain.Outputs;
 			previousName = geometry is not null ? "d2g" : "d2f";
@@ -272,7 +273,8 @@ internal sealed partial class HlslStageChainWriter
 	/// <param name="inputs">The consumer's inputs, or null when there is no consumer program.</param>
 	/// <param name="consumer">The suffix of the consumer's own struct.</param>
 	/// <param name="toFragment">Whether the consumer is the fragment program, whose interpolation modifiers the structs take.</param>
-	private (HlslStageStruct Producer, HlslStageStruct Consumer) Link(string name, IReadOnlyList<UsilInputOutput>? outputs, IReadOnlyList<UsilInputOutput>? inputs, string consumer, bool toFragment)
+	/// <param name="existing">A struct the producer uses when its outputs have the same members, or null.</param>
+	private (HlslStageStruct Producer, HlslStageStruct Consumer) Link(string name, IReadOnlyList<UsilInputOutput>? outputs, IReadOnlyList<UsilInputOutput>? inputs, string consumer, bool toFragment, HlslStageStruct? existing = null)
 	{
 		List<HlslStageMember>? produced = outputs is null ? null : HlslStageStructs.CreateMembers(outputs, toFragment ? GetFragmentModifier : _ => string.Empty);
 		List<HlslStageMember>? consumed = inputs is null ? null : HlslStageStructs.CreateMembers(inputs, toFragment ? GetFragmentModifier : _ => string.Empty);
@@ -282,7 +284,7 @@ internal sealed partial class HlslStageChainWriter
 			AddStruct(only);
 			return (only, only);
 		}
-		HlslStageStruct producer = new(name, produced);
+		HlslStageStruct producer = existing is not null && HlslStageStructs.SameMembers(produced, existing.Members, toFragment) ? existing : new(name, produced);
 		AddStruct(producer);
 		if (consumed is null || HlslStageStructs.SameMembers(produced, consumed, toFragment))
 		{

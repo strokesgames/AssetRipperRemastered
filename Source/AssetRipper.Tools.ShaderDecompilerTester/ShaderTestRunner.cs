@@ -77,7 +77,7 @@ internal static class ShaderTestRunner
 			CheckSamplerNames(testResult);
 			if (compile)
 			{
-				CompilePasses(testResult, options.CompileFlags);
+				CompilePasses(testResult, options.CompileFlags, options.DumpPrograms ? Path.Combine(options.Output, "programs") : null);
 			}
 			results[i] = testResult;
 
@@ -106,10 +106,12 @@ internal static class ShaderTestRunner
 		}
 	}
 
-	private static void CompilePasses(ShaderTestResult testResult, uint flags)
+	private static void CompilePasses(ShaderTestResult testResult, uint flags, string? dumpFolder)
 	{
+		int passNumber = 0;
 		foreach (PassReport pass in testResult.Result.Passes)
 		{
+			passNumber++;
 			if (pass.HlslProgram.Length == 0)
 			{
 				continue;
@@ -135,6 +137,10 @@ internal static class ShaderTestRunner
 				{
 					testResult.Compiles[variant] = compiles;
 				}
+				if (dumpFolder is not null)
+				{
+					DumpPrograms(dumpFolder, testResult, passNumber, pass.Variants.IndexOf(variant), variant, compiles, flags);
+				}
 			}
 		}
 	}
@@ -147,6 +153,29 @@ internal static class ShaderTestRunner
 		D3DCompileResult result = D3DShaderCompiler.Compile(pass.HlslProgram, entry, profile, variant.Defines, flags);
 		ProgramMatch? match = result.Success && stage is not null ? ProgramComparer.Compare(stage, result.Bytecode) : null;
 		return new CompileResult(stageName.ToLowerInvariant(), profile, result.Success, result.Messages, match);
+	}
+
+	/// <summary>
+	/// Writes the original and recompiled container of each compiled stage, for disassembly with fxc /dumpbin.
+	/// </summary>
+	private static void DumpPrograms(string folder, ShaderTestResult testResult, int passNumber, int variantIndex, VariantReport variant, List<CompileResult> compiles, uint flags)
+	{
+		Directory.CreateDirectory(folder);
+		string stem = $"{Path.GetFileNameWithoutExtension(testResult.File)}_p{passNumber}_v{variantIndex}";
+		PassReport pass = testResult.Result.Passes[passNumber - 1];
+		foreach (CompileResult compile in compiles)
+		{
+			StageReport? stage = variant.Stages.FirstOrDefault(s => string.Equals(s.Stage, compile.Stage, StringComparison.OrdinalIgnoreCase));
+			if (stage?.GetOriginalProgram() is { } original)
+			{
+				File.WriteAllBytes(Path.Combine(folder, $"{stem}_{compile.Stage}.original.dxbc"), original);
+			}
+			if (compile.Success && stage is not null)
+			{
+				D3DCompileResult result = D3DShaderCompiler.Compile(pass.HlslProgram, stage.EntryPoint, compile.Profile, variant.Defines, flags);
+				File.WriteAllBytes(Path.Combine(folder, $"{stem}_{compile.Stage}.recompiled.dxbc"), result.Bytecode);
+			}
+		}
 	}
 
 	private static string GetName(IShader shader)

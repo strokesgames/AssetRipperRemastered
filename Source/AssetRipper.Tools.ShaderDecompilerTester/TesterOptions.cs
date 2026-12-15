@@ -43,6 +43,11 @@ internal sealed class TesterOptions
 	public uint CompileFlags { get; set; } = AssetRipper.ShaderDecompiler.Validation.D3DShaderCompiler.EnableBackwardsCompatibility;
 
 	/// <summary>
+	/// Whether to write the original and recompiled program of every compiled stage to the programs folder.
+	/// </summary>
+	public bool DumpPrograms { get; set; }
+
+	/// <summary>
 	/// The number of shaders processed in parallel.
 	/// </summary>
 	public int Parallelism { get; set; } = Environment.ProcessorCount;
@@ -84,6 +89,9 @@ internal sealed class TesterOptions
 					break;
 				case "--no-compile":
 					options.Compile = false;
+					break;
+				case "--dump-programs":
+					options.DumpPrograms = true;
 					break;
 				default:
 					if (arg.StartsWith("--", StringComparison.Ordinal))
