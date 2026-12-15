@@ -80,14 +80,16 @@ internal sealed class GlslTextureCalls
 	/// <param name="sampler">The sampler variable.</param>
 	/// <param name="arguments">The translated arguments after the sampler.</param>
 	/// <param name="sources">The GLSL arguments after the sampler, used to recognize constant values.</param>
-	public HlslExpression Translate(string name, GlslSymbol sampler, IReadOnlyList<HlslExpression> arguments, IReadOnlyList<GlslExpression> sources)
+	/// <param name="element">For a sampler array, the HLSL index of the element, which Direct3D 11 needs as a literal.</param>
+	public HlslExpression Translate(string name, GlslSymbol sampler, IReadOnlyList<HlslExpression> arguments, IReadOnlyList<GlslExpression> sources, string? element = null)
 	{
 		GlslSamplerInfo info = sampler.Type.Sampler ?? throw new GlslTranslationException($"{name} needs a sampler, not {sampler.Type}.");
-		if (sampler.Type.IsArray)
+		if (sampler.Type.IsArray != element is not null)
 		{
-			throw new GlslTranslationException("Sampler arrays are not supported.");
+			throw new GlslTranslationException(sampler.Type.IsArray ? $"The sampler array {sampler.Name} is used without an index." : $"{sampler.Name} is not an array.");
 		}
-		string texture = sampler.Hlsl;
+		// An array element is sampled with the sampler state of the whole array, which Unity names after the array.
+		string texture = element is null ? sampler.Hlsl : $"{sampler.Hlsl}[{element}]";
 		if (info.IsMultisampled || info.IsCube && info.CoordinateSize > 3)
 		{
 			// Multisampled textures without a sample count and cube map arrays need Shader Model 4.1.
@@ -342,7 +344,7 @@ internal sealed class GlslTextureCalls
 	/// </summary>
 	private HlslExpression Unpack(string texture, string sample, GlslType type)
 	{
-		if (!context.NormalMapTextures.Contains(texture))
+		if (!context.NormalMapTextures.Contains(ArrayName(texture)))
 		{
 			return HlslExpression.Primary(sample, type);
 		}
@@ -355,13 +357,22 @@ internal sealed class GlslTextureCalls
 
 	private string UseSampler(string texture)
 	{
-		context.SampledTextures.Add(texture);
-		return GetSamplerName(texture);
+		context.SampledTextures.Add(ArrayName(texture));
+		return GetSamplerName(ArrayName(texture));
 	}
 
 	private string UseComparison(string texture)
 	{
-		context.ComparedTextures.Add(texture);
+		context.ComparedTextures.Add(ArrayName(texture));
 		return ComparisonSamplerName;
+	}
+
+	/// <summary>
+	/// The texture name of a texture or of an element of a texture array, such as <c>_Tex</c> for <c>_Tex[2]</c>.
+	/// </summary>
+	private static string ArrayName(string texture)
+	{
+		int bracket = texture.IndexOf('[', StringComparison.Ordinal);
+		return bracket < 0 ? texture : texture[..bracket];
 	}
 }

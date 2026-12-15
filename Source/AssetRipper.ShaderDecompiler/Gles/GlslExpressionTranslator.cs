@@ -447,13 +447,7 @@ internal sealed class GlslExpressionTranslator
 		}
 		if (GlslTextureCalls.IsTextureFunction(call.Callee))
 		{
-			if (call.Arguments.Count == 0 || call.Arguments[0] is not GlslIdentifierExpression samplerName)
-			{
-				throw new GlslTranslationException($"{call.Callee} needs a sampler variable as its first argument.");
-			}
-			GlslSymbol sampler = context.Find(samplerName.Name) ?? throw new GlslTranslationException($"Unknown sampler '{samplerName.Name}'.");
-			List<HlslExpression> textureArguments = call.Arguments.Skip(1).Select(Translate).ToList();
-			return textureCalls.Translate(call.Callee, sampler, textureArguments, call.Arguments.Skip(1).ToList());
+			return TranslateTextureCall(call);
 		}
 		if (GlslImageCalls.IsImageFunction(call.Callee))
 		{
@@ -474,6 +468,48 @@ internal sealed class GlslExpressionTranslator
 			return GlslAtomicCalls.Translate(call.Callee, arguments[0], arguments.Skip(1).ToList(), context, resultUsed);
 		}
 		return GlslBuiltinCalls.Translate(call.Callee, arguments, context);
+	}
+
+	/// <summary>
+	/// Translates a texture function. Its sampler is a variable or an element of a sampler array: Direct3D 11 indexes texture arrays only
+	/// with literals, so an element at a computed index is selected from the samples of all elements.
+	/// </summary>
+	private HlslExpression TranslateTextureCall(GlslCallExpression call)
+	{
+		(GlslIdentifierExpression? samplerName, GlslExpression? element) = call.Arguments.Count == 0 ? (null, null) : call.Arguments[0] switch
+		{
+			GlslIdentifierExpression identifier => (identifier, null),
+			GlslIndexExpression { Target: GlslIdentifierExpression identifier } indexed => (identifier, indexed.Index),
+			_ => ((GlslIdentifierExpression?)null, (GlslExpression?)null),
+		};
+		if (samplerName is null)
+		{
+			throw new GlslTranslationException($"{call.Callee} needs a sampler variable as its first argument.");
+		}
+		GlslSymbol sampler = context.Find(samplerName.Name) ?? throw new GlslTranslationException($"Unknown sampler '{samplerName.Name}'.");
+		List<HlslExpression> textureArguments = call.Arguments.Skip(1).Select(Translate).ToList();
+		List<GlslExpression> sources = call.Arguments.Skip(1).ToList();
+		if (element is null)
+		{
+			return textureCalls.Translate(call.Callee, sampler, textureArguments, sources);
+		}
+		if (TryEvaluateConstant(element, out long constant))
+		{
+			if (constant < 0 || constant >= sampler.Type.ArrayLength)
+			{
+				throw new GlslTranslationException($"The index {constant} is outside the sampler array {samplerName.Name}.");
+			}
+			return textureCalls.Translate(call.Callee, sampler, textureArguments, sources, constant.ToString(CultureInfo.InvariantCulture));
+		}
+		HlslExpression index = Translate(element);
+		HlslExpression result = textureCalls.Translate(call.Callee, sampler, textureArguments, sources, (sampler.Type.ArrayLength - 1).ToString(CultureInfo.InvariantCulture));
+		for (int i = sampler.Type.ArrayLength - 2; i >= 0; i--)
+		{
+			HlslExpression sample = textureCalls.Translate(call.Callee, sampler, textureArguments, sources, i.ToString(CultureInfo.InvariantCulture));
+			string text = string.Create(CultureInfo.InvariantCulture, $"{index.At(HlslPrecedence.Relational)} == {i} ? {sample.At(HlslPrecedence.Conditional + 1)} : {result.At(HlslPrecedence.Conditional)}");
+			result = new HlslExpression(text, HlslPrecedence.Conditional, sample.Type);
+		}
+		return result;
 	}
 
 	private static GlslFunctionInfo SelectOverload(List<GlslFunctionInfo> overloads, List<HlslExpression> arguments)

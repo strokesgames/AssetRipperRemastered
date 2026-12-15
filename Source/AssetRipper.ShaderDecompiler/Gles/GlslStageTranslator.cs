@@ -389,22 +389,24 @@ internal sealed class GlslStageTranslator
 			GlslType type = context.ResolveType(declaration.Type.Name);
 			if (declarator.IsArray || declaration.Type.IsArray)
 			{
-				throw new GlslTranslationException($"Sampler arrays are not supported ({declarator.Name}).");
+				// A sampler array is an array of textures with one sampler state; each element is sampled at a literal index.
+				type = ResolveDeclaratorType(type, declaration.Type, declarator);
 			}
 			GlslSamplerInfo info = type.Sampler!;
 			string texture = GlslTextureCalls.GetTextureName(declarator.Name);
 			context.Globals[declarator.Name] = new GlslSymbol(declarator.Name, type, texture, HlslPrecedence.Primary, null, false, GlslTextureCalls.GetSamplerName(texture));
+			string arraySuffix = type.IsArray ? string.Create(CultureInfo.InvariantCulture, $"[{type.ArrayLength}]") : string.Empty;
 			string hlslType = info.ResultBase == GlslBaseType.Float && !info.IsMultisampled && !info.IsBuffer ? info.HlslTexture : info.HlslType;
 			if (textureTypes.TryGetValue(texture, out string? existing))
 			{
-				if (!string.Equals(existing, hlslType, StringComparison.Ordinal))
+				if (!string.Equals(existing, hlslType + arraySuffix, StringComparison.Ordinal))
 				{
-					throw new GlslTranslationException($"The texture {texture} is sampled as {existing} and {hlslType}.");
+					throw new GlslTranslationException($"The texture {texture} is sampled as {existing} and {hlslType}{arraySuffix}.");
 				}
 				return;
 			}
-			textureTypes.Add(texture, hlslType);
-			declarations.Add(new HlslDeclaration(HlslDeclarationKind.Texture, texture, $"{hlslType} {texture};", [texture]));
+			textureTypes.Add(texture, hlslType + arraySuffix);
+			declarations.Add(new HlslDeclaration(HlslDeclarationKind.Texture, texture, $"{hlslType} {texture}{arraySuffix};", [texture]));
 			return;
 		}
 		if (declaration.Type.Name.Contains("image", StringComparison.Ordinal))
