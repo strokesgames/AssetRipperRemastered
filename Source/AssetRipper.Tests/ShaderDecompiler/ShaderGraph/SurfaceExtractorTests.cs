@@ -84,6 +84,29 @@ internal class SurfaceExtractorTests
 	}
 
 	[Test]
+	public async Task WithoutAUniversal2DPassTheBaseColorIsTheAlbedoOfTheDiffuseTerm()
+	{
+		SgExpressionFactory factory = new();
+		SgTexture texture = new("_BaseMap", "sampler_BaseMap", SgSampleKind.Sample, 2, 2);
+		SgExpression[] uv = [factory.Source(new SgSource(SgSourceKind.Semantic, SgSource.Uv0, 0)), factory.Source(new SgSource(SgSourceKind.Semantic, SgSource.Uv0, 1))];
+		SgExpression ambient = factory.Source(new SgSource(SgSourceKind.Global, "unity_SHAr", 0));
+		SgExpression light = factory.Source(new SgSource(SgSourceKind.Global, "_MainLightColor", 0));
+		SgExpression[] albedo = [.. Enumerable.Range(0, 3).Select(c => factory.Multiply(factory.Sample(texture, c, uv), factory.Source(new SgSource(SgSourceKind.Property, "_BaseColor", c))))];
+		// The products are flattened, so the albedo factors sit next to the lighting factors and the diffuse share.
+		SgExpression[] color = [.. albedo.Select(a => factory.Add(factory.Multiply(ambient, a, factory.Constant(0.96f)), factory.Multiply(light, a, factory.Constant(0.96f)))), factory.Constant(1)];
+		GraphPassSet passes = new();
+		passes.Forward = Pass("Universal Forward", GraphTestPrograms.Synthetic(color));
+
+		Dictionary<SurfaceBlockKind, SurfaceBlock> blocks = new SurfaceExtractor(factory, Textures, new GraphTargetSettings()).Extract(GraphTargetKind.UniversalLit, passes);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(blocks[SurfaceBlockKind.BaseColor].Lanes![1]).IsSameReferenceAs(albedo[1]);
+			await Assert.That(blocks[SurfaceBlockKind.Metallic].Lanes![0].Value).IsEqualTo(0f).Within(1e-4f);
+		}
+	}
+
+	[Test]
 	public async Task TermsWithoutLightingInTheForwardOutputAreEmission()
 	{
 		SgExpressionFactory factory = new();
