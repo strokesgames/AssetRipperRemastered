@@ -3,9 +3,11 @@ using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader.SerializedShader;
+using AssetRipper.SourceGenerated.Subclasses.SerializedCustomEditorForRenderPipeline;
 using AssetRipper.SourceGenerated.Subclasses.SerializedPass;
 using AssetRipper.SourceGenerated.Subclasses.SerializedProperty;
 using AssetRipper.SourceGenerated.Subclasses.SerializedShader;
+using AssetRipper.SourceGenerated.Subclasses.SerializedShaderDependency;
 using AssetRipper.SourceGenerated.Subclasses.SerializedSubShader;
 
 namespace AssetRipper.ShaderDecompiler.ShaderLab;
@@ -40,6 +42,17 @@ internal sealed class ShaderLabWriter(ISerializedShader shader, ShaderPlatformBl
 		if (shader.CustomEditorName.Data.Length > 0)
 		{
 			writer.AppendLine($"CustomEditor \"{shader.CustomEditorName}\"");
+		}
+		if (shader.Has_CustomEditorForRenderPipelines())
+		{
+			foreach (ISerializedCustomEditorForRenderPipeline editor in shader.CustomEditorForRenderPipelines)
+			{
+				writer.AppendLine($"CustomEditorForRenderPipeline \"{editor.CustomEditorName}\" \"{editor.RenderPipelineType}\"");
+			}
+		}
+		foreach (ISerializedShaderDependency dependency in shader.Dependencies)
+		{
+			writer.AppendLine($"Dependency \"{dependency.From}\" = \"{dependency.To}\"");
 		}
 		writer.CloseBlock();
 		return writer.ToString();
