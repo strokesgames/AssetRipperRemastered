@@ -220,6 +220,33 @@ internal sealed partial class SpirvToUsil
 	}
 
 	/// <summary>
+	/// Stores a scalar or vector of 32-bit words to a writable storage buffer, the counterpart of <see cref="TryLoadStorage"/>:
+	/// <c>buffer[element].data[dword] = value</c> for a structured buffer, <c>Store</c> at the byte address for a byte address
+	/// buffer.
+	/// </summary>
+	/// <returns>Whether the store was converted.</returns>
+	private bool TryStoreStorage(Variable variable, AccessPath path, SpirvValue value)
+	{
+		if (!variable.Writable || value.Operand is null || TryGetStorageAddress(variable, path, out StorageAddress address) is not { } resource)
+		{
+			return false;
+		}
+		// The buffer's mask holds the written dwords, counted from the byte offset.
+		UsilOperand buffer = RegisterOperand(UsilOperandType.UavRegister, variable.Register, Lanes(address.Count));
+		UsilOperand stored = Resize(value.Operand, address.Count);
+		if (resource.Type == UsilResourceType.StructuredBuffer)
+		{
+			Emit(UsilInstructionType.StoreStructured, null, buffer, address.Element!, address.ByteOffset, stored);
+		}
+		else
+		{
+			Emit(UsilInstructionType.StoreRaw, null, buffer, address.ByteOffset, stored);
+		}
+		NeedsShaderModel5 = true;
+		return true;
+	}
+
+	/// <summary>
 	/// Whether a structured buffer element is HLSLcc's struct of one array of 32-bit words.
 	/// </summary>
 	private bool IsWordStruct(SpirvType element)

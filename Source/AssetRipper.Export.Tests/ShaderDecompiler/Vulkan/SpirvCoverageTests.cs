@@ -307,16 +307,20 @@ internal class SpirvCoverageTests
 	}
 
 	[Test]
-	public async Task EarlyFragmentTestsModeIsReported()
+	public async Task EarlyFragmentTestsModeBecomesEarlyDepthStencil()
 	{
 		VulkanTestPrograms.Result result = Decompile(Fragment((_, value, _, _) => value, mode: 9));
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.FragmentReport.Reasons).Contains(r => r.Contains("[earlydepthstencil]", StringComparison.Ordinal));
-			await Assert.That(result.FragmentReport.Status).IsEqualTo(AssetRipper.ShaderDecompiler.Results.DecompilationStatus.Partial);
+			await Assert.That(result.Hlsl).Contains("[earlydepthstencil]");
+			await Assert.That(result.FragmentReport.Profile).IsEqualTo("ps_5_0").Because("the attribute needs Shader Model 5");
+			await Assert.That(result.FragmentReport.Reasons).IsEmpty();
+			await Assert.That(result.FragmentReport.Status).IsEqualTo(AssetRipper.ShaderDecompiler.Results.DecompilationStatus.Ok);
 		}
-		VulkanTestPrograms.Compile(result);
+		(_, DxbcContainer fragment) = VulkanTestPrograms.Compile(result);
+		await Assert.That(ShaderRoundTrip.Convert(fragment, ShaderRoundTrip.CreateParameters(fragment)).ForceEarlyDepthStencil).IsTrue()
+			.Because("the recompiled program forces the early depth and stencil tests");
 	}
 
 	[Test]
@@ -546,7 +550,7 @@ internal class SpirvCoverageTests
 	}
 
 	[Test]
-	public async Task StoreToAWritableStorageBufferIsReportedAsUntranslated()
+	public async Task StoreToAWritableDxcWordBufferBecomesAStructuredStore()
 	{
 		ShaderParameters parameters = new();
 		parameters.Uavs.Add(new UavParameter("_Words", VulkanTestPrograms.FragmentBinding(0, 1), 1));
@@ -562,10 +566,108 @@ internal class SpirvCoverageTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Fragment.Program.UnsupportedInstructions).Contains(i => i.StartsWith("OpStore", StringComparison.Ordinal));
-			await Assert.That(result.Hlsl).Contains("// ERROR: unsupported SPIR-V instruction");
+			await Assert.That(result.Hlsl).Contains("RWStructuredBuffer<_Words_Element> _Words");
+			await Assert.That(result.Hlsl).Contains("_Words[3u].data[0] = 9u;");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
 		}
-		VulkanTestPrograms.Compile(result);
+		(_, DxbcContainer fragment) = VulkanTestPrograms.Compile(result);
+		await Assert.That(fragment.Program.Instructions.Select(i => i.Opcode)).Contains(Opcode.store_structured);
+	}
+
+	[Test]
+	public async Task StoreToAWritableDxcByteAddressBufferBecomesARawStore()
+	{
+		ShaderParameters parameters = new();
+		parameters.Uavs.Add(new UavParameter("_Words", VulkanTestPrograms.FragmentBinding(0, 1), 1));
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _) =>
+		{
+			b.Generator = DxcGenerator;
+			uint array = RuntimeArray(b, b.UInt, 4);
+			uint buffer = StorageBuffer(b, array, 0, 1);
+			uint address = b.Op(SpirvOp.ConvertFToU, b.UInt, b.Op(SpirvOp.CompositeExtract, b.Float, value, 0));
+			uint word = b.Chain(SpirvStorageClass.Uniform, b.UInt, buffer, b.IntConstant(0), b.Op(SpirvOp.ShiftRightLogical, b.UInt, address, b.UIntConstant(2)));
+			b.Store(word, b.UIntConstant(9));
+			return value;
+		}), parameters);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("RWByteAddressBuffer _Words");
+			await Assert.That(result.Hlsl).Contains("_Words.Store(");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		(_, DxbcContainer fragment) = VulkanTestPrograms.Compile(result);
+		await Assert.That(fragment.Program.Instructions.Select(i => i.Opcode)).Contains(Opcode.store_raw);
+	}
+
+	[Test]
+	public async Task StoreOfAVectorToADxcStructuredBufferWritesEveryWordOfTheElement()
+	{
+		ShaderParameters parameters = new();
+		parameters.Uavs.Add(new UavParameter("_Points", VulkanTestPrograms.FragmentBinding(0, 1), 1));
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _) =>
+		{
+			// RWStructuredBuffer<float4>: DXC keeps the vector element, 16 bytes apart.
+			b.Generator = DxcGenerator;
+			uint float4 = b.Vector(b.Float, 4);
+			uint array = RuntimeArray(b, float4, 16);
+			uint buffer = StorageBuffer(b, array, 0, 1);
+			uint index = b.Op(SpirvOp.ConvertFToU, b.UInt, b.Op(SpirvOp.CompositeExtract, b.Float, value, 0));
+			b.Store(b.Chain(SpirvStorageClass.Uniform, float4, buffer, b.IntConstant(0), index), value);
+			return value;
+		}), parameters);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("RWStructuredBuffer<_Points_Element> _Points");
+			await Assert.That(result.Hlsl).Contains("uint data[4];");
+			await Assert.That(result.Hlsl).Contains(".data[0] = asuint(");
+			await Assert.That(result.Hlsl).Contains(".data[3] = asuint(").Because("each float of the vector is stored as its bits");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		(_, DxbcContainer fragment) = VulkanTestPrograms.Compile(result);
+		await Assert.That(fragment.Program.Instructions.Select(i => i.Opcode)).Contains(Opcode.store_structured);
+	}
+
+	[Test]
+	public async Task StoreToAnHlslccStructuredBufferUnderAConditionKeepsTheBranch()
+	{
+		ShaderParameters parameters = new();
+		parameters.Uavs.Add(new UavParameter("_Words", VulkanTestPrograms.FragmentBinding(0, 1), 1));
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _) =>
+		{
+			// struct { uint value[2]; } _Words_buf[]: HLSLcc's structured buffer of two words, written only for some pixels.
+			uint words = b.Array(b.UInt, 2, 4);
+			uint element = b.Struct(words);
+			b.MemberDecorate(element, 0, SpirvDecoration.Offset, 0);
+			uint array = RuntimeArray(b, element, 8);
+			uint buffer = StorageBuffer(b, array, 0, 1);
+			uint zero = b.IntConstant(0);
+			uint x = b.Op(SpirvOp.CompositeExtract, b.Float, value, 0);
+			uint condition = b.Op(SpirvOp.FOrdLessThan, b.Bool, x, b.FloatConstant(0.5f));
+			uint write = b.NewId();
+			uint merge = b.NewId();
+			b.Do(SpirvOp.SelectionMerge, merge, 0);
+			b.Do(SpirvOp.BranchConditional, condition, write, merge);
+			b.Label(write);
+			uint index = b.Op(SpirvOp.ConvertFToU, b.UInt, x);
+			uint second = b.Chain(SpirvStorageClass.Uniform, b.UInt, buffer, zero, index, zero, b.IntConstant(1));
+			b.Store(second, b.Op(SpirvOp.Bitcast, b.UInt, b.Op(SpirvOp.CompositeExtract, b.Float, value, 1)));
+			b.Do(SpirvOp.Branch, merge);
+			b.Label(merge);
+			return value;
+		}), parameters);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("RWStructuredBuffer<_Words_Element> _Words");
+			await Assert.That(result.Hlsl).Contains("uint data[2];");
+			await Assert.That(result.Hlsl).Contains(".data[1] = ");
+			await Assert.That(result.Hlsl).Contains("[branch] if (").Because("a condition around a memory write must stay a branch");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		(_, DxbcContainer fragment) = VulkanTestPrograms.Compile(result);
+		await Assert.That(fragment.Program.Instructions.Select(i => i.Opcode)).Contains(Opcode.store_structured);
 	}
 
 	[Test]

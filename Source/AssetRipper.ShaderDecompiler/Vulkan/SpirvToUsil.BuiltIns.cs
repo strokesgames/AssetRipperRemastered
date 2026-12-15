@@ -95,17 +95,21 @@ internal sealed partial class SpirvToUsil
 	}
 
 	/// <summary>
-	/// Reports the execution modes the decompiled program does not keep: the early fragment tests, which Direct3D writes as
-	/// <c>[earlydepthstencil]</c> on the entry function. Without them, a program that writes to buffers or images also writes
-	/// for pixels that fail the depth test.
+	/// Keeps the early fragment tests mode as <see cref="UShaderProgram.ForceEarlyDepthStencil"/>, which the HLSL writer
+	/// writes as <c>[earlydepthstencil]</c> on the entry function.
 	/// </summary>
-	private void ReportExecutionModes()
+	/// <remarks>
+	/// Without it, a program that writes to buffers or images would also write for pixels that fail the depth test. The
+	/// attribute needs Shader Model 5, like the DXBC flag it compiles to.
+	/// </remarks>
+	private void ApplyExecutionModes()
 	{
 		foreach (SpirvInstruction mode in module.ExecutionModes)
 		{
 			if (mode.OperandCount >= 2 && mode[0] == entryPoint.Function && mode[1] == EarlyFragmentTestsMode)
 			{
-				Notes.Add("The early fragment tests mode is not written as [earlydepthstencil]; the depth and stencil tests run after the program.");
+				Program.ForceEarlyDepthStencil = true;
+				NeedsShaderModel5 = true;
 			}
 		}
 	}

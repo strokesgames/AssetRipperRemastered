@@ -132,7 +132,7 @@ internal sealed partial class SpirvToUsil
 			FindAliasLoads(candidate);
 		}
 		InitializePhis();
-		ReportExecutionModes();
+		ApplyExecutionModes();
 		EmitFragCoordConversion();
 		EmitFunctionBody(function);
 		RenumberTemporaries();

@@ -633,6 +633,14 @@ internal sealed partial class SpirvToUsil
 			}
 			return;
 		}
+		if (variables[path.Root] is { Kind: VariableKind.StorageBuffer } buffer)
+		{
+			if (!TryStoreStorage(buffer, path, value) && instruction is not null)
+			{
+				Unsupported(instruction, "the storage buffer access cannot be represented");
+			}
+			return;
+		}
 		UsilOperand? location = GetLocation(path, out Variable variable);
 		if (location is null || value.Operand is null || variable.Kind is VariableKind.Input or VariableKind.UniformBlock)
 		{
