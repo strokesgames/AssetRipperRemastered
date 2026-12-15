@@ -132,6 +132,61 @@ internal class SpirvReadingTests
 	}
 
 	[Test]
+	public async Task TypeDeclarationsKeepTheirOperands()
+	{
+		SpirvBuilder b = new();
+		uint boolean = b.Bool;
+		uint float4 = b.Vector(b.Float, 4);
+		uint matrix = b.Matrix(float4, 3);
+		uint image = b.Image(b.Float, SpirvDim.Cube, depth: true, arrayed: true);
+		uint array = b.Array(float4, 5, 16);
+		uint block = b.Struct(b.Int, array);
+		uint pointer = b.Pointer(SpirvStorageClass.Uniform, block);
+		(uint function, _) = b.BeginFunction(b.Void, b.UInt);
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+
+		SpirvModule module = SpirvModule.Parse(b.Build());
+		SpirvType signed = module.GetType(b.Int);
+		SpirvType unsigned = module.GetType(b.UInt);
+		SpirvType vector = module.GetType(float4);
+		SpirvType matrixType = module.GetType(matrix);
+		SpirvType imageType = module.GetType(image);
+		SpirvType arrayType = module.GetType(array);
+		SpirvType blockType = module.GetType(block);
+		SpirvType pointerType = module.GetType(pointer);
+		SpirvType functionType = module.GetType(module.Functions[function].Declaration[3]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(signed.Kind).IsEqualTo(SpirvTypeKind.Int);
+			await Assert.That(signed.Width).IsEqualTo(32);
+			await Assert.That(signed.Signed).IsTrue();
+			await Assert.That(unsigned.Signed).IsFalse();
+			await Assert.That(module.GetType(boolean).Width).IsEqualTo(32);
+			await Assert.That(vector.ElementType).IsEqualTo(b.Float);
+			await Assert.That(vector.Count).IsEqualTo(4);
+			await Assert.That(matrixType.Kind).IsEqualTo(SpirvTypeKind.Matrix);
+			await Assert.That(matrixType.ElementType).IsEqualTo(float4);
+			await Assert.That(matrixType.Count).IsEqualTo(3);
+			await Assert.That(imageType.ElementType).IsEqualTo(b.Float);
+			await Assert.That(imageType.Dim).IsEqualTo(SpirvDim.Cube);
+			await Assert.That(imageType.Depth).IsEqualTo(1u);
+			await Assert.That(imageType.Arrayed).IsTrue();
+			await Assert.That(imageType.Multisampled).IsFalse();
+			await Assert.That(imageType.Sampled).IsEqualTo(1u);
+			await Assert.That(arrayType.ElementType).IsEqualTo(float4);
+			await Assert.That(arrayType.Count).IsEqualTo(5);
+			await Assert.That(blockType.Members).IsEquivalentTo(new uint[] { b.Int, array }, CollectionOrdering.Matching);
+			await Assert.That(pointerType.StorageClass).IsEqualTo(SpirvStorageClass.Uniform);
+			await Assert.That(pointerType.ElementType).IsEqualTo(block);
+			await Assert.That(functionType.Kind).IsEqualTo(SpirvTypeKind.Function);
+			await Assert.That(functionType.ElementType).IsEqualTo(b.Void);
+			await Assert.That(functionType.Members).IsEquivalentTo(new uint[] { b.UInt }, CollectionOrdering.Matching);
+		}
+	}
+
+	[Test]
 	public async Task InvalidInstructionLengthThrows()
 	{
 		uint[] words = EncodingSample();

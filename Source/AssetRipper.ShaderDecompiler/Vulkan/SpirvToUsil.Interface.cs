@@ -134,20 +134,20 @@ internal sealed partial class SpirvToUsil
 			{
 				int register = inputRegisterCount++;
 				Program.Inputs.Add(new UsilInputOutput(TypeName(info.Kind, info.Count), info.Semantic.ToLowerInvariant(), info.Semantic, register, (1 << info.Count) - 1, false, info.Kind, info.Semantic, 0, info.SystemValue));
-				return new Variable { Kind = VariableKind.Input, Register = register, Type = type, ValueKind = info.Kind, BuiltIn = builtIn };
+				return Variable.Input(register, type, info.Kind, builtIn);
 			}
 			if (builtIn == SpirvBuiltIn.ViewIndex)
 			{
-				return new Variable { Kind = VariableKind.Constant, Type = type, ValueKind = UsilValueKind.UInt, ConstantValue = GetMultiviewViewId(), BuiltIn = builtIn };
+				return Variable.Constant(type, UsilValueKind.UInt, GetMultiviewViewId(), builtIn);
 			}
 			if (builtIn is SpirvBuiltIn.BaseVertex or SpirvBuiltIn.BaseInstance or SpirvBuiltIn.DrawIndex)
 			{
 				// Direct3D 11 has no draw parameters: the vertex and instance ids it passes already leave out the base instance.
 				Notes.Add($"The {builtIn} built-in has no Direct3D 11 equivalent and reads as 0.");
-				return new Variable { Kind = VariableKind.Constant, Type = type, ValueKind = UsilValueKind.UInt, ConstantValue = Immediate([0], UsilValueKind.UInt), BuiltIn = builtIn };
+				return Variable.Constant(type, UsilValueKind.UInt, Immediate([0], UsilValueKind.UInt), builtIn);
 			}
 			Notes.Add($"The {builtIn} input built-in is not supported.");
-			return new Variable { Kind = VariableKind.Unsupported, Type = type, BuiltIn = builtIn };
+			return Variable.Unsupported(type, builtIn);
 		}
 
 		int count = GetComponentCount(type);
@@ -155,7 +155,7 @@ internal sealed partial class SpirvToUsil
 		if (count == 0 || location is null)
 		{
 			Notes.Add($"Input %{id} ({type.Kind}) is not supported.");
-			return new Variable { Kind = VariableKind.Unsupported, Type = type };
+			return Variable.Unsupported(type);
 		}
 		uint component = module.GetDecorationValue(id, SpirvDecoration.Component) ?? 0;
 		(string name, int index) = vertexStage
@@ -173,7 +173,7 @@ internal sealed partial class SpirvToUsil
 				Program.InputInterpolation[inputRegister] = modifier;
 			}
 		}
-		return new Variable { Kind = VariableKind.Input, Register = inputRegister, Type = type, ValueKind = kind };
+		return Variable.Input(inputRegister, type, kind);
 	}
 
 	/// <summary>
@@ -191,7 +191,7 @@ internal sealed partial class SpirvToUsil
 		int register = bindings.AddConstantBuffer(buffer);
 		Program.ConstantBufferSizes[register] = 1;
 		UsilOperand operand = RegisterOperand(UsilOperandType.ConstantBuffer, register, [0]);
-		return new SpirvValue { Operand = operand, Kind = UsilValueKind.UInt };
+		return new SpirvValue(operand, UsilValueKind.UInt);
 	}
 
 	private string GetInterpolation(uint id)
@@ -229,7 +229,7 @@ internal sealed partial class SpirvToUsil
 					members[i] = DeclareBuiltInOutput((SpirvBuiltIn)memberBuiltIn, memberType, true);
 				}
 			}
-			return new Variable { Kind = VariableKind.PerVertex, Type = type, Members = members };
+			return Variable.PerVertex(type, members);
 		}
 		if (module.GetDecorationValue(id, SpirvDecoration.BuiltIn) is { } builtIn)
 		{
@@ -241,7 +241,7 @@ internal sealed partial class SpirvToUsil
 		if (count == 0 || location is null)
 		{
 			Notes.Add($"Output %{id} ({type.Kind}) is not supported.");
-			return new Variable { Kind = VariableKind.Unsupported, Type = type };
+			return Variable.Unsupported(type);
 		}
 		UsilValueKind kind = GetKind(type);
 		string name;
@@ -263,7 +263,7 @@ internal sealed partial class SpirvToUsil
 		}
 		string semantic = index > 0 ? $"{name}{index.ToString(CultureInfo.InvariantCulture)}" : name;
 		Program.Outputs.Add(new UsilInputOutput(TypeName(kind, count), semantic.ToLowerInvariant(), semantic, register, (1 << count) - 1, true, kind, name, index, systemValue));
-		return new Variable { Kind = VariableKind.Output, Register = register, Type = type, ValueKind = kind };
+		return Variable.Output(register, type, kind);
 	}
 
 	private Variable DeclareBuiltInOutput(SpirvBuiltIn builtIn, SpirvType type, bool blockMember)
@@ -274,25 +274,25 @@ internal sealed partial class SpirvToUsil
 				{
 					int register = outputRegisterCount++;
 					Program.Outputs.Add(new UsilInputOutput("float4", "position", "SV_POSITION", register, 0xF, true, UsilValueKind.Float, "SV_POSITION", 0, 1));
-					return new Variable { Kind = VariableKind.Output, Register = register, Type = type, ValueKind = UsilValueKind.Float, BuiltIn = builtIn };
+					return Variable.Output(register, type, UsilValueKind.Float, builtIn);
 				}
 			case SpirvBuiltIn.FragDepth:
 				Program.Outputs.Add(new UsilInputOutput("float", "oDepth", "SV_Depth", -1, 1, true, UsilValueKind.Float, "SV_Depth", 0, 65));
-				return new Variable { Kind = VariableKind.Output, Register = -1, Type = type, ValueKind = UsilValueKind.Float, SpecialOperand = UsilOperandType.OutputDepth, BuiltIn = builtIn };
+				return Variable.SpecialOutput(UsilOperandType.OutputDepth, type, builtIn);
 			case SpirvBuiltIn.Layer:
 			case SpirvBuiltIn.ViewportIndex:
 				{
 					int register = outputRegisterCount++;
 					string semantic = builtIn == SpirvBuiltIn.Layer ? "SV_RenderTargetArrayIndex" : "SV_ViewportArrayIndex";
 					Program.Outputs.Add(new UsilInputOutput("uint", semantic.ToLowerInvariant(), semantic, register, 1, true, UsilValueKind.UInt, semantic, 0, builtIn == SpirvBuiltIn.Layer ? 4 : 5));
-					return new Variable { Kind = VariableKind.Output, Register = register, Type = type, ValueKind = UsilValueKind.UInt, BuiltIn = builtIn };
+					return Variable.Output(register, type, UsilValueKind.UInt, builtIn);
 				}
 			default:
 				{
 					// Point size has no use in Direct3D 11, and clip distances are not converted: both are written to scratch storage.
 					if (blockMember && !UsesMember(builtIn))
 					{
-						return new Variable { Kind = VariableKind.Unsupported, Type = type, BuiltIn = builtIn };
+						return Variable.Unsupported(type, builtIn);
 					}
 					if (builtIn is SpirvBuiltIn.ClipDistance or SpirvBuiltIn.CullDistance)
 					{
@@ -301,9 +301,9 @@ internal sealed partial class SpirvToUsil
 					if (type.Kind == SpirvTypeKind.Array)
 					{
 						Variable array = DeclareIndexable(type);
-						return new Variable { Kind = array.Kind, Register = array.Register, Type = array.Type, ValueKind = array.ValueKind, BuiltIn = builtIn };
+						return array.WithBuiltIn(builtIn);
 					}
-					return new Variable { Kind = VariableKind.Temporary, Register = -1, Type = type, ValueKind = GetKind(type), BuiltIn = builtIn };
+					return Variable.Temporary(type, GetKind(type), builtIn);
 				}
 		}
 	}
@@ -409,7 +409,7 @@ internal sealed partial class SpirvToUsil
 		local.ArrayLength = local.DefaultValues.Count;
 		Program.Locals.Add(local);
 		hasImmediateArray = true;
-		return new Variable { Kind = VariableKind.ImmediateArray, Type = type, ValueKind = GetKind(element) };
+		return Variable.ImmediateArray(type, GetKind(element));
 	}
 
 	private Variable DeclareIndexable(SpirvType type)
@@ -417,13 +417,13 @@ internal sealed partial class SpirvToUsil
 		SpirvType element = module.GetType(type.ElementType);
 		if (GetComponentCount(element) == 0 || type.Count <= 0)
 		{
-			return new Variable { Kind = VariableKind.Unsupported, Type = type };
+			return Variable.Unsupported(type);
 		}
 		int register = indexableCount++;
 		UsilLocal local = new("float4", UsilOperand.GetTypeShortForm(UsilOperandType.IndexableTempRegister) + register.ToString(CultureInfo.InvariantCulture), UsilLocalType.Vector4, true);
 		local.ArrayLength = type.Count;
 		Program.Locals.Add(local);
-		return new Variable { Kind = VariableKind.Indexable, Register = register, Type = type, ValueKind = GetKind(element) };
+		return Variable.Indexable(register, type, GetKind(element));
 	}
 
 	/// <summary>
@@ -461,7 +461,7 @@ internal sealed partial class SpirvToUsil
 					// Not in the entry point's interface, so this stage does not use it.
 					break;
 				default:
-					variables[id] = new Variable { Kind = VariableKind.Unsupported, Type = type };
+					variables[id] = Variable.Unsupported(type);
 					break;
 			}
 		}
@@ -478,7 +478,7 @@ internal sealed partial class SpirvToUsil
 			Variable variable;
 			if (GetComponentCount(type) > 0)
 			{
-				variable = new Variable { Kind = VariableKind.Temporary, Register = -1, Type = type, ValueKind = GetKind(type) };
+				variable = Variable.Temporary(type, GetKind(type));
 			}
 			else if (type.Kind == SpirvTypeKind.Array && !hasImmediateArray && constantArrays.TryGetValue(id, out uint constant) && DeclareImmediateArray(type, constant) is { } immediate)
 			{
@@ -490,7 +490,7 @@ internal sealed partial class SpirvToUsil
 			}
 			else
 			{
-				variable = new Variable { Kind = VariableKind.Unsupported, Type = type };
+				variable = Variable.Unsupported(type);
 			}
 			variables[id] = variable;
 		}
@@ -514,7 +514,7 @@ internal sealed partial class SpirvToUsil
 		if (!readOnly || array is not { Kind: SpirvTypeKind.RuntimeArray })
 		{
 			Notes.Add($"Storage buffer %{id} is writable or has a layout that is not supported.");
-			return new Variable { Kind = VariableKind.Unsupported, Type = type };
+			return Variable.Unsupported(type);
 		}
 		SpirvType element = module.GetType(array.ElementType);
 		int stride = (int)(module.GetDecorationValue(array.Id, SpirvDecoration.ArrayStride) ?? 4);
@@ -531,13 +531,13 @@ internal sealed partial class SpirvToUsil
 		else
 		{
 			Notes.Add($"Storage buffer %{id} has a layout that is not supported.");
-			return new Variable { Kind = VariableKind.Unsupported, Type = type };
+			return Variable.Unsupported(type);
 		}
 		uint set = module.GetDecorationValue(id, SpirvDecoration.DescriptorSet) ?? 0;
 		uint binding = module.GetDecorationValue(id, SpirvDecoration.Binding) ?? 0;
 		int register = bindings.GetTextureRegister(set, binding);
 		Program.Resources[register] = new UsilResource(register, resourceType, "uint", UsilValueKind.UInt, 0, resourceType == UsilResourceType.StructuredBuffer ? stride : 0, false);
-		return new Variable { Kind = VariableKind.StorageBuffer, Register = register, Type = type, Binding = (set, binding) };
+		return Variable.StorageBuffer(register, type, (set, binding));
 	}
 
 	private Variable DeclareUniformBlock(uint id, SpirvType type, SpirvStorageClass storage)
@@ -545,7 +545,7 @@ internal sealed partial class SpirvToUsil
 		if (type.Kind != SpirvTypeKind.Struct)
 		{
 			Notes.Add($"Uniform %{id} is not a block, which is not supported.");
-			return new Variable { Kind = VariableKind.Unsupported, Type = type };
+			return Variable.Unsupported(type);
 		}
 		uint set = module.GetDecorationValue(id, SpirvDecoration.DescriptorSet) ?? 0;
 		uint binding = module.GetDecorationValue(id, SpirvDecoration.Binding) ?? 0;
@@ -561,7 +561,7 @@ internal sealed partial class SpirvToUsil
 		}
 		int size = GetStructSize(type);
 		Program.ConstantBufferSizes[register] = Math.Max(Program.ConstantBufferSizes.GetValueOrDefault(register), (size + 15) / 16);
-		return new Variable { Kind = VariableKind.UniformBlock, Register = register, Type = type, Binding = (set, binding) };
+		return Variable.UniformBlock(register, type, (set, binding));
 	}
 
 	/// <summary>
@@ -615,7 +615,7 @@ internal sealed partial class SpirvToUsil
 				{
 					int register = type.Sampled == 2 && type.Dim != SpirvDim.SubpassData ? bindings.GetUavRegister(set, binding) : bindings.GetTextureRegister(set, binding);
 					AddResource(register, type);
-					return new Variable { Kind = VariableKind.Resource, Type = type, Binding = (set, binding), Resource = new SpirvValue { Texture = register, ImageType = type } };
+					return Variable.ForResource(type, (set, binding), SpirvValue.ForResource(register, -1, type));
 				}
 			case SpirvTypeKind.SampledImage:
 				{
@@ -623,17 +623,17 @@ internal sealed partial class SpirvToUsil
 					int register = bindings.GetCombinedSamplerRegister(set, binding);
 					AddResource(register, image);
 					Program.Samplers.TryAdd(register, false);
-					return new Variable { Kind = VariableKind.Resource, Type = type, Binding = (set, binding), Resource = new SpirvValue { Texture = register, Sampler = register, ImageType = image } };
+					return Variable.ForResource(type, (set, binding), SpirvValue.ForResource(register, register, image));
 				}
 			case SpirvTypeKind.Sampler:
 				{
 					int register = bindings.GetSamplerRegister(set, binding);
 					Program.Samplers.TryAdd(register, false);
-					return new Variable { Kind = VariableKind.Resource, Type = type, Binding = (set, binding), Resource = new SpirvValue { Sampler = register } };
+					return Variable.ForResource(type, (set, binding), SpirvValue.ForResource(-1, register, null));
 				}
 			default:
 				Notes.Add($"Uniform constant %{id} ({type.Kind}) is not supported.");
-				return new Variable { Kind = VariableKind.Unsupported, Type = type };
+				return Variable.Unsupported(type);
 		}
 	}
 

@@ -143,41 +143,79 @@ internal sealed partial class SpirvToUsil
 	/// </summary>
 	private sealed class SpirvValue
 	{
+		private SpirvValue(UsilOperand? operand, UsilValueKind kind, SpirvValue[]? elements, bool rowMatrix, int texture, int sampler, SpirvType? imageType)
+		{
+			Operand = operand;
+			Kind = kind;
+			Elements = elements;
+			RowMatrix = rowMatrix;
+			Texture = texture;
+			Sampler = sampler;
+			ImageType = imageType;
+		}
+
+		/// <summary>
+		/// Creates a scalar or vector read by <paramref name="operand"/>.
+		/// </summary>
+		public SpirvValue(UsilOperand operand, UsilValueKind kind)
+			: this(operand, kind, null, false, -1, -1, null)
+		{
+		}
+
+		/// <summary>
+		/// Creates an array, struct or matrix from its parts.
+		/// </summary>
+		public SpirvValue(SpirvValue[] elements, bool rowMatrix = false)
+			: this(null, default, elements, rowMatrix, -1, -1, null)
+		{
+		}
+
+		/// <summary>
+		/// Creates the handles of an image, sampler or sampled image.
+		/// </summary>
+		/// <param name="texture">The t# register, or -1 for a sampler.</param>
+		/// <param name="sampler">The s# register, or -1 for an image.</param>
+		/// <param name="imageType">The image type, or null for a sampler.</param>
+		public static SpirvValue ForResource(int texture, int sampler, SpirvType? imageType)
+		{
+			return new SpirvValue(null, default, null, false, texture, sampler, imageType);
+		}
+
 		/// <summary>
 		/// The operand that reads a scalar or vector, with one mask entry or immediate per component.
 		/// </summary>
-		public UsilOperand? Operand { get; init; }
+		public UsilOperand? Operand { get; }
 
 		/// <summary>
 		/// The component type of a scalar or vector.
 		/// </summary>
-		public UsilValueKind Kind { get; init; }
+		public UsilValueKind Kind { get; }
 
 		/// <summary>
 		/// The t# register of an image or sampled image, or -1.
 		/// </summary>
-		public int Texture { get; init; } = -1;
+		public int Texture { get; }
 
 		/// <summary>
 		/// The s# register of a sampler or sampled image, or -1.
 		/// </summary>
-		public int Sampler { get; init; } = -1;
+		public int Sampler { get; }
 
 		/// <summary>
 		/// The image type of an image or sampled image.
 		/// </summary>
-		public SpirvType? ImageType { get; init; }
+		public SpirvType? ImageType { get; }
 
 		/// <summary>
 		/// The elements of an array or struct, or the columns of a matrix (its rows when <see cref="RowMatrix"/> is set).
 		/// </summary>
-		public SpirvValue[]? Elements { get; init; }
+		public SpirvValue[]? Elements { get; }
 
 		/// <summary>
 		/// Whether <see cref="Elements"/> holds the rows of a matrix instead of its columns, as a row-major matrix in a
 		/// uniform block is stored.
 		/// </summary>
-		public bool RowMatrix { get; init; }
+		public bool RowMatrix { get; }
 
 		/// <summary>
 		/// The number of components of a scalar or vector.
@@ -217,9 +255,24 @@ internal sealed partial class SpirvToUsil
 	/// <summary>
 	/// The converted storage of a variable.
 	/// </summary>
+	/// <remarks>
+	/// Each kind has its own factory method, which sets the properties that kind uses; the others keep their defaults.
+	/// </remarks>
 	private sealed class Variable
 	{
-		public required VariableKind Kind { get; init; }
+		private Variable(VariableKind kind, SpirvType type, int register, UsilValueKind valueKind, SpirvBuiltIn? builtIn)
+		{
+			Kind = kind;
+			Type = type;
+			Register = register;
+			ValueKind = valueKind;
+			BuiltIn = builtIn;
+		}
+
+		/// <summary>
+		/// The kind of storage.
+		/// </summary>
+		public VariableKind Kind { get; }
 
 		/// <summary>
 		/// The register: temporary, indexable, input, output or constant buffer. A temporary gets its register when it is
@@ -230,42 +283,159 @@ internal sealed partial class SpirvToUsil
 		/// <summary>
 		/// The type the variable holds (the pointee type).
 		/// </summary>
-		public required SpirvType Type { get; init; }
+		public SpirvType Type { get; }
 
 		/// <summary>
 		/// The component type of the scalars or vectors it holds.
 		/// </summary>
-		public UsilValueKind ValueKind { get; init; }
+		public UsilValueKind ValueKind { get; }
 
 		/// <summary>
 		/// The special operand type of an output without a register, such as the depth output.
 		/// </summary>
-		public UsilOperandType SpecialOperand { get; init; } = UsilOperandType.None;
+		public UsilOperandType SpecialOperand { get; private set; } = UsilOperandType.None;
 
 		/// <summary>
 		/// The descriptor set and binding of a uniform block or resource.
 		/// </summary>
-		public (uint Set, uint Binding) Binding { get; init; }
+		public (uint Set, uint Binding) Binding { get; private set; }
 
 		/// <summary>
 		/// The members of the gl_PerVertex block, by member index.
 		/// </summary>
-		public Dictionary<int, Variable>? Members { get; init; }
+		public Dictionary<int, Variable>? Members { get; private set; }
 
 		/// <summary>
 		/// The constant value of a <see cref="VariableKind.Constant"/> built-in.
 		/// </summary>
-		public SpirvValue? ConstantValue { get; init; }
+		public SpirvValue? ConstantValue { get; private set; }
 
 		/// <summary>
 		/// The built-in the variable is, or null.
 		/// </summary>
-		public SpirvBuiltIn? BuiltIn { get; init; }
+		public SpirvBuiltIn? BuiltIn { get; }
 
 		/// <summary>
 		/// The resource of a <see cref="VariableKind.Resource"/> variable.
 		/// </summary>
-		public SpirvValue? Resource { get; init; }
+		public SpirvValue? Resource { get; private set; }
+
+		/// <summary>
+		/// A variable the converter cannot represent.
+		/// </summary>
+		public static Variable Unsupported(SpirvType type, SpirvBuiltIn? builtIn = null)
+		{
+			return new Variable(VariableKind.Unsupported, type, 0, default, builtIn);
+		}
+
+		/// <summary>
+		/// A scalar or vector in a temporary register, which gets its register when it is first used.
+		/// </summary>
+		public static Variable Temporary(SpirvType type, UsilValueKind valueKind, SpirvBuiltIn? builtIn = null)
+		{
+			return new Variable(VariableKind.Temporary, type, -1, valueKind, builtIn);
+		}
+
+		/// <summary>
+		/// An array in the indexable temporary <paramref name="register"/>.
+		/// </summary>
+		public static Variable Indexable(int register, SpirvType type, UsilValueKind valueKind)
+		{
+			return new Variable(VariableKind.Indexable, type, register, valueKind, null);
+		}
+
+		/// <summary>
+		/// A constant array written as the immediate constant buffer.
+		/// </summary>
+		public static Variable ImmediateArray(SpirvType type, UsilValueKind valueKind)
+		{
+			return new Variable(VariableKind.ImmediateArray, type, 0, valueKind, null);
+		}
+
+		/// <summary>
+		/// The input register <paramref name="register"/>.
+		/// </summary>
+		public static Variable Input(int register, SpirvType type, UsilValueKind valueKind, SpirvBuiltIn? builtIn = null)
+		{
+			return new Variable(VariableKind.Input, type, register, valueKind, builtIn);
+		}
+
+		/// <summary>
+		/// The output register <paramref name="register"/>.
+		/// </summary>
+		public static Variable Output(int register, SpirvType type, UsilValueKind valueKind, SpirvBuiltIn? builtIn = null)
+		{
+			return new Variable(VariableKind.Output, type, register, valueKind, builtIn);
+		}
+
+		/// <summary>
+		/// A float output without a register, written to the special operand <paramref name="operandType"/>.
+		/// </summary>
+		public static Variable SpecialOutput(UsilOperandType operandType, SpirvType type, SpirvBuiltIn builtIn)
+		{
+			Variable variable = new(VariableKind.Output, type, -1, UsilValueKind.Float, builtIn);
+			variable.SpecialOperand = operandType;
+			return variable;
+		}
+
+		/// <summary>
+		/// A built-in that reads as <paramref name="value"/> and is written nowhere.
+		/// </summary>
+		public static Variable Constant(SpirvType type, UsilValueKind valueKind, SpirvValue value, SpirvBuiltIn builtIn)
+		{
+			Variable variable = new(VariableKind.Constant, type, 0, valueKind, builtIn);
+			variable.ConstantValue = value;
+			return variable;
+		}
+
+		/// <summary>
+		/// The gl_PerVertex output block with its <paramref name="members"/>.
+		/// </summary>
+		public static Variable PerVertex(SpirvType type, Dictionary<int, Variable> members)
+		{
+			Variable variable = new(VariableKind.PerVertex, type, 0, default, null);
+			variable.Members = members;
+			return variable;
+		}
+
+		/// <summary>
+		/// A uniform or push constant block read as the constant buffer <paramref name="register"/>.
+		/// </summary>
+		public static Variable UniformBlock(int register, SpirvType type, (uint Set, uint Binding) binding)
+		{
+			Variable variable = new(VariableKind.UniformBlock, type, register, default, null);
+			variable.Binding = binding;
+			return variable;
+		}
+
+		/// <summary>
+		/// A read-only storage buffer read as the buffer in t# register <paramref name="register"/>.
+		/// </summary>
+		public static Variable StorageBuffer(int register, SpirvType type, (uint Set, uint Binding) binding)
+		{
+			Variable variable = new(VariableKind.StorageBuffer, type, register, default, null);
+			variable.Binding = binding;
+			return variable;
+		}
+
+		/// <summary>
+		/// An image, sampler or sampled image with the handles <paramref name="resource"/>.
+		/// </summary>
+		public static Variable ForResource(SpirvType type, (uint Set, uint Binding) binding, SpirvValue resource)
+		{
+			Variable variable = new(VariableKind.Resource, type, 0, default, null);
+			variable.Binding = binding;
+			variable.Resource = resource;
+			return variable;
+		}
+
+		/// <summary>
+		/// The same storage, as the built-in <paramref name="builtIn"/>.
+		/// </summary>
+		public Variable WithBuiltIn(SpirvBuiltIn builtIn)
+		{
+			return new Variable(Kind, Type, Register, ValueKind, builtIn);
+		}
 	}
 
 	/// <summary>
@@ -373,7 +543,7 @@ internal sealed partial class SpirvToUsil
 			&& variable.Kind is VariableKind.Temporary or VariableKind.Output && location.OperandType is UsilOperandType.TempRegister or UsilOperandType.OutputRegister)
 		{
 			// The value is only stored to a variable: compute it there directly.
-			values[id] = new SpirvValue { Operand = Copy(location), Kind = GetKind(type) };
+			values[id] = new SpirvValue(Copy(location), GetKind(type));
 			coalesced.Add(id);
 			return location;
 		}
@@ -387,7 +557,7 @@ internal sealed partial class SpirvToUsil
 	{
 		int register = GetRegister(id);
 		UsilOperand dest = RegisterOperand(UsilOperandType.TempRegister, register, Lanes(count));
-		values[id] = new SpirvValue { Operand = Copy(dest), Kind = kind };
+		values[id] = new SpirvValue(Copy(dest), kind);
 		return dest;
 	}
 
@@ -514,7 +684,7 @@ internal sealed partial class SpirvToUsil
 						}
 						return Immediate([.. bits], GetKind(type));
 					}
-					return new SpirvValue { Elements = parts };
+					return new SpirvValue(parts);
 				}
 			default:
 				return null;
@@ -539,7 +709,7 @@ internal sealed partial class SpirvToUsil
 		{
 			elements[i] = CreateZero(module.GetType(type.Kind == SpirvTypeKind.Struct ? type.Members[i] : type.ElementType));
 		}
-		return new SpirvValue { Elements = elements };
+		return new SpirvValue(elements);
 	}
 
 	/// <summary>
@@ -560,7 +730,7 @@ internal sealed partial class SpirvToUsil
 			operand.ValueKind = kind;
 		}
 		operand.Mask = Lanes(bits.Length);
-		return new SpirvValue { Operand = operand, Kind = kind };
+		return new SpirvValue(operand, kind);
 	}
 
 	private static uint[] GetImmediateBits(UsilOperand operand)

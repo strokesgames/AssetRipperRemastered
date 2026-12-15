@@ -362,42 +362,34 @@ internal sealed class SpirvModule
 			case SpirvOp.TypeVoid:
 				return new SpirvType(instruction[0], SpirvTypeKind.Void);
 			case SpirvOp.TypeBool:
-				return new SpirvType(instruction[0], SpirvTypeKind.Bool) { Width = 32 };
+				return SpirvType.Scalar(instruction[0], SpirvTypeKind.Bool, 32, false);
 			case SpirvOp.TypeInt:
-				return new SpirvType(instruction[0], SpirvTypeKind.Int) { Width = (int)instruction[1], Signed = instruction[2] != 0 };
+				return SpirvType.Scalar(instruction[0], SpirvTypeKind.Int, (int)instruction[1], instruction[2] != 0);
 			case SpirvOp.TypeFloat:
-				return new SpirvType(instruction[0], SpirvTypeKind.Float) { Width = (int)instruction[1] };
+				return SpirvType.Scalar(instruction[0], SpirvTypeKind.Float, (int)instruction[1], false);
 			case SpirvOp.TypeVector:
-				return new SpirvType(instruction[0], SpirvTypeKind.Vector) { ElementType = instruction[1], Count = (int)instruction[2] };
+				return SpirvType.Composite(instruction[0], SpirvTypeKind.Vector, instruction[1], (int)instruction[2]);
 			case SpirvOp.TypeMatrix:
-				return new SpirvType(instruction[0], SpirvTypeKind.Matrix) { ElementType = instruction[1], Count = (int)instruction[2] };
+				return SpirvType.Composite(instruction[0], SpirvTypeKind.Matrix, instruction[1], (int)instruction[2]);
 			case SpirvOp.TypeImage:
-				return new SpirvType(instruction[0], SpirvTypeKind.Image)
-				{
-					ElementType = instruction[1],
-					Dim = (SpirvDim)instruction[2],
-					Depth = instruction[3],
-					Arrayed = instruction[4] != 0,
-					Multisampled = instruction[5] != 0,
-					Sampled = instruction[6],
-				};
+				return SpirvType.Image(instruction[0], instruction[1], (SpirvDim)instruction[2], instruction[3], instruction[4] != 0, instruction[5] != 0, instruction[6]);
 			case SpirvOp.TypeSampler:
 				return new SpirvType(instruction[0], SpirvTypeKind.Sampler);
 			case SpirvOp.TypeSampledImage:
-				return new SpirvType(instruction[0], SpirvTypeKind.SampledImage) { ElementType = instruction[1] };
+				return SpirvType.Composite(instruction[0], SpirvTypeKind.SampledImage, instruction[1], 0);
 			case SpirvOp.TypeArray:
 				{
 					int length = TryGetConstantValue(instruction[2], out uint value) ? (int)Math.Min(value, int.MaxValue) : 0;
-					return new SpirvType(instruction[0], SpirvTypeKind.Array) { ElementType = instruction[1], Count = length };
+					return SpirvType.Composite(instruction[0], SpirvTypeKind.Array, instruction[1], length);
 				}
 			case SpirvOp.TypeRuntimeArray:
-				return new SpirvType(instruction[0], SpirvTypeKind.RuntimeArray) { ElementType = instruction[1] };
+				return SpirvType.Composite(instruction[0], SpirvTypeKind.RuntimeArray, instruction[1], 0);
 			case SpirvOp.TypeStruct:
-				return new SpirvType(instruction[0], SpirvTypeKind.Struct) { Members = instruction.GetOperands(1).ToArray() };
+				return SpirvType.Struct(instruction[0], instruction.GetOperands(1).ToArray());
 			case SpirvOp.TypePointer:
-				return new SpirvType(instruction[0], SpirvTypeKind.Pointer) { StorageClass = (SpirvStorageClass)instruction[1], ElementType = instruction[2] };
+				return SpirvType.Pointer(instruction[0], (SpirvStorageClass)instruction[1], instruction[2]);
 			case SpirvOp.TypeFunction:
-				return new SpirvType(instruction[0], SpirvTypeKind.Function) { ElementType = instruction[1], Members = instruction.GetOperands(2).ToArray() };
+				return SpirvType.Function(instruction[0], instruction[1], instruction.GetOperands(2).ToArray());
 			default:
 				return null;
 		}
