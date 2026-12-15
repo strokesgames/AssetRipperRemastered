@@ -115,9 +115,9 @@ internal class DxilIntrinsicRoundTripTests
 			float2 uv : TEXCOORD0;
 			nointerpolation uint id : TEXCOORD1;
 		};
-		float4 frag(Varyings input, uint sampleIndex : SV_SampleIndex, bool frontFace : SV_IsFrontFace, uint primitiveId : SV_PrimitiveID) : SV_Target
+		float4 frag(Varyings input, uint sampleIndex : SV_SampleIndex, bool frontFace : SV_IsFrontFace, uint primitiveId : SV_PrimitiveID, uint coverage : SV_Coverage) : SV_Target
 		{
-			return float4(input.uv, (float)(sampleIndex + primitiveId + input.id), frontFace ? 1.0 : 0.5);
+			return float4(input.uv, (float)(sampleIndex + primitiveId + input.id + countbits(coverage)), frontFace ? 1.0 : 0.5);
 		}
 		""";
 

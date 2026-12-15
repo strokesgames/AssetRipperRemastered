@@ -44,6 +44,7 @@ internal sealed partial class DxilToUsil
 			{
 				"SV_SAMPLEINDEX" => DxilSemanticKind.SampleIndex,
 				"SV_PRIMITIVEID" => DxilSemanticKind.PrimitiveID,
+				"SV_ISFRONTFACE" => DxilSemanticKind.IsFrontFace,
 				"SV_INNERCOVERAGE" => DxilSemanticKind.InnerCoverage,
 				_ => null,
 			};
