@@ -1,11 +1,18 @@
+using AssetRipper.IO.Files;
 using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.DirectX;
+using AssetRipper.ShaderDecompiler.Hlsl;
 using AssetRipper.ShaderDecompiler.Programs;
 using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.ShaderDecompiler.Validation;
 using AssetRipper.ShaderDecompiler.Vulkan;
+using AssetRipper.SourceGenerated;
+using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader.GpuProgramType;
+using AssetRipper.SourceGenerated.Extensions.Enums.Shader.SerializedShader;
+using AssetRipper.SourceGenerated.Subclasses.SerializedProperty;
+using AssetRipper.SourceGenerated.Subclasses.SerializedShader;
 
 namespace AssetRipper.Tests.ShaderDecompiler.Vulkan;
 
@@ -56,6 +63,38 @@ internal class VulkanProgramConverterTests
 		{
 			await Assert.That(result.Hlsl).DoesNotContain("-out0.y");
 			await Assert.That(result.VertexReport.Reasons).IsEmpty().Because("the flip was found, so nothing is reported");
+		}
+	}
+
+	[Test]
+	public async Task VertexStageWithoutTheYFlipIsPartial()
+	{
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), null), PositionAndTexcoord);
+		StageReport report = new("Vertex", "SPIRV", 0);
+
+		VulkanProgramConverter.Convert(data, new ShaderParameters(), VulkanTestPrograms.Unity6, ShaderType.Vertex, report);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(report.Status).IsEqualTo(DecompilationStatus.Partial).Because("the position may be upside down");
+			await Assert.That(report.Reasons).Contains(r => r.Contains("upside down", StringComparison.Ordinal));
+		}
+	}
+
+	[Test]
+	public async Task VertexStageBeforeAGeometryStageNeedsNoYFlip()
+	{
+		// The geometry stage hands the position to the rasterizer, so it flips Y, and it is not decompiled.
+		byte[] vertex = VulkanTestPrograms.PassThroughVertex();
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(vertex, null, geometry: vertex), PositionAndTexcoord);
+		StageReport report = new("Vertex", "SPIRV", 0);
+
+		VulkanProgramConverter.Convert(data, new ShaderParameters(), VulkanTestPrograms.Unity6, ShaderType.Vertex, report);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(report.Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(report.Reasons).IsEmpty();
 		}
 	}
 
@@ -182,6 +221,164 @@ internal class VulkanProgramConverterTests
 			await Assert.That(result.Hlsl).Contains("ERROR: unsupported SPIR-V instruction");
 		}
 		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task CombinedSamplerAfterASharedSamplerSamplesItsOwnTexture()
+	{
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), SharedSamplerFragment()), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, VulkanBindingTests.SharedSamplerParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("_MainTex.Sample(sampler_MainTex, ");
+			await Assert.That(result.Hlsl).Contains("_DetailTex.Sample(sampler_MainTex, ");
+			await Assert.That(result.Hlsl).Contains("_Mask.Sample(sampler_Mask, ");
+			await Assert.That(result.Fragment.Program.Resources.Keys).IsEquivalentTo(new int[] { 0, 1, 2 });
+			await Assert.That(result.Fragment.Program.Samplers.Keys).IsEquivalentTo(new int[] { 0, 1 });
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task ContinueBlockThatBranchesToItselfFailsTheStage()
+	{
+		// Each branch to the continue target writes the continue block again; without a depth limit this one would recurse
+		// until the stack overflows, which no handler can catch.
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), SelfContinuingLoopFragment()), PositionAndTexcoord);
+		StageReport report = new("Fragment", "SPIRV", 0);
+
+		await Assert.That(() => VulkanProgramConverter.Convert(data, new ShaderParameters(), VulkanTestPrograms.Unity6, ShaderType.Fragment, report))
+			.Throws<SpirvException>().WithMessageContaining("nested too deeply");
+	}
+
+	[Test]
+	public async Task DeeplyNestedConstantFailsTheStage()
+	{
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), DeeplyNestedConstantFragment()), PositionAndTexcoord);
+		StageReport report = new("Fragment", "SPIRV", 0);
+
+		await Assert.That(() => VulkanProgramConverter.Convert(data, new ShaderParameters(), VulkanTestPrograms.Unity6, ShaderType.Fragment, report))
+			.Throws<SpirvException>().WithMessageContaining("too deeply");
+	}
+
+	[Test]
+	[Arguments(31, "Opaque")]
+	[Arguments(5341, null)]
+	public async Task VertexStageIsConvertedWhenTheFragmentModuleHasATypeTheReaderDoesNotModel(int opcode, string? name)
+	{
+		// Both modules are read for each stage, so a type only the fragment module declares must not fail the vertex stage.
+		(byte[] vertex, _) = VulkanTestPrograms.UnlitTextured();
+		byte[] fragment = UnmodeledTypeFragment((SpirvOp)opcode, name is null ? [] : SpirvBuilder.Text(name));
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(vertex, fragment), PositionAndTexcoord);
+		StageReport report = new("Vertex", "SPIRV", 0);
+
+		VulkanProgramConverter.Convert(data, VulkanTestPrograms.UnlitParameters(), VulkanTestPrograms.Unity6, ShaderType.Vertex, report);
+
+		await Assert.That(report.Status).IsEqualTo(DecompilationStatus.Ok);
+	}
+
+	[Test]
+	public async Task NormalMapSamplesAreConvertedToTheRgbFormMobileProgramsRead()
+	{
+		// Android programs read normal maps as RGB (UNITY_NO_DXT5nm); a Windows editor stores them as DXT5nm or BC5.
+		(byte[] vertex, byte[] fragment) = VulkanTestPrograms.UnlitTextured();
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(vertex, fragment), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result converted = VulkanTestPrograms.Decompile(data, VulkanTestPrograms.UnlitParameters(), ["_MainTex"]);
+		VulkanTestPrograms.Result plain = VulkanTestPrograms.Decompile(data, VulkanTestPrograms.UnlitParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(converted.Hlsl).Contains($"{NormalMapUnpacking.FunctionName}(_MainTex.Sample(sampler_MainTex, ");
+			await Assert.That(converted.Hlsl.Split("float4 decompiled_normalMapAsRgb(float4 packed)").Length).IsEqualTo(2).Because("the helper is declared once");
+			await Assert.That(converted.FragmentReport.Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(plain.Hlsl).DoesNotContain(NormalMapUnpacking.FunctionName);
+		}
+		VulkanTestPrograms.Compile(converted);
+	}
+
+	[Test]
+	public async Task NormalMapHelperGivesTheSameNormalForEveryEncoding()
+	{
+		// The same normal (x 0.75, y 0.5) as DXT5nm (x in alpha, red 1), BC5 (x in red, alpha 1) and RGB (z in blue, alpha 1).
+		string source = $$"""
+			{{NormalMapUnpacking.Function}}
+			float4 dxt5nm() : SV_Target { return {{NormalMapUnpacking.FunctionName}}(float4(1.0, 0.5, 1.0, 0.75)); }
+			float4 bc5() : SV_Target { return {{NormalMapUnpacking.FunctionName}}(float4(0.75, 0.5, 0.0, 1.0)); }
+			float4 rgb() : SV_Target { return {{NormalMapUnpacking.FunctionName}}(float4(0.75, 0.5, 0.9330127, 1.0)); }
+			""";
+		float z = (MathF.Sqrt(0.75f) * 0.5f) + 0.5f;
+
+		float[] dxt5nm = ShaderRoundTrip.GetConstantOutput(ShaderRoundTrip.Compile(source, "dxt5nm", "ps_4_0"));
+		float[] bc5 = ShaderRoundTrip.GetConstantOutput(ShaderRoundTrip.Compile(source, "bc5", "ps_4_0"));
+		float[] rgb = ShaderRoundTrip.GetConstantOutput(ShaderRoundTrip.Compile(source, "rgb", "ps_4_0"));
+
+		float[][] outputs = [dxt5nm, bc5, rgb];
+		using (Assert.Multiple())
+		{
+			foreach (float[] output in outputs)
+			{
+				await Assert.That(output[0]).IsEqualTo(0.75f);
+				await Assert.That(output[1]).IsEqualTo(0.5f);
+				await Assert.That(output[2]).IsEqualTo(z).Within(1e-5f);
+				await Assert.That(output[3]).IsEqualTo(0.75f).Because("x is also returned in alpha");
+			}
+		}
+	}
+
+	[Test]
+	[Arguments("float4(1.0, 0.25, 1.0, 0.75)")]
+	[Arguments("float4(0.75, 0.25, 0.0, 1.0)")]
+	[Arguments("float4(0.75, 0.25, 0.8535534, 1.0)")]
+	public async Task NormalMapHelperSuitsProgramsThatReadXFromAlpha(string texel)
+	{
+		// The normal (0.5, -0.5) as DXT5nm, BC5 and RGB. Android programs compiled for the DXT5nm-style normal map encoding
+		// (UNITY_ASTC_NORMALMAP_ENCODING) read x from alpha and y from green, as UnpackNormalDXT5nm does; programs compiled
+		// with UNITY_NO_DXT5nm read x, y and z from RGB.
+		string source = $$"""
+			{{NormalMapUnpacking.Function}}
+			float4 alphaGreen() : SV_Target
+			{
+				float4 packed = {{NormalMapUnpacking.FunctionName}}({{texel}});
+				float2 xy = packed.wy * 2.0 - 1.0;
+				return float4(xy, sqrt(1.0 - saturate(dot(xy, xy))), 0.0);
+			}
+			float4 rgb() : SV_Target { return float4({{NormalMapUnpacking.FunctionName}}({{texel}}).xyz * 2.0 - 1.0, 0.0); }
+			""";
+		float z = MathF.Sqrt(0.5f);
+
+		float[] alphaGreen = ShaderRoundTrip.GetConstantOutput(ShaderRoundTrip.Compile(source, "alphaGreen", "ps_4_0"));
+		float[] rgb = ShaderRoundTrip.GetConstantOutput(ShaderRoundTrip.Compile(source, "rgb", "ps_4_0"));
+
+		float[][] outputs = [alphaGreen, rgb];
+		using (Assert.Multiple())
+		{
+			foreach (float[] output in outputs)
+			{
+				await Assert.That(output[0]).IsEqualTo(0.5f).Within(1e-5f);
+				await Assert.That(output[1]).IsEqualTo(-0.5f).Within(1e-5f);
+				await Assert.That(output[2]).IsEqualTo(z).Within(1e-5f);
+			}
+		}
+	}
+
+	[Test]
+	[Arguments(BuildTarget.Android, true)]
+	[Arguments(BuildTarget.Lumin, true)]
+	[Arguments(BuildTarget.StandaloneWin64Player, false)]
+	[Arguments(BuildTarget.StandaloneLinux64, false)]
+	public async Task OnlyMobileTargetsConvertTheTexturesMarkedAsNormalMaps(BuildTarget buildTarget, bool converted)
+	{
+		ISerializedShader shader = AssetCreator.CreateCollection(VulkanTestPrograms.Unity6).CreateShader().ParsedForm!;
+		AddProperty(shader, "_MainTex", SerializedPropertyType.Texture, 0);
+		AddProperty(shader, "_BumpMap", SerializedPropertyType.Texture, SerializedPropertyFlag.Normal);
+		AddProperty(shader, "_BumpScale", SerializedPropertyType.Float, 0);
+
+		List<string> textures = VulkanProgramConverter.GetNormalMapTextures(shader, buildTarget);
+
+		await Assert.That(textures).IsEquivalentTo(converted ? ["_BumpMap"] : Array.Empty<string>());
 	}
 
 	[Test]
@@ -702,6 +899,122 @@ internal class VulkanProgramConverterTests
 		b.Do(SpirvOp.Return);
 		b.EndFunction();
 		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// Adds a property with <paramref name="name"/>, <paramref name="type"/> and <paramref name="flags"/> to the shader.
+	/// </summary>
+	private static void AddProperty(ISerializedShader shader, string name, SerializedPropertyType type, SerializedPropertyFlag flags)
+	{
+		ISerializedProperty property = shader.PropInfo.Props.AddNew();
+		property.Name = name;
+		property.Type = (int)type;
+		property.Flags = (uint)flags;
+	}
+
+	/// <summary>
+	/// A fragment stage that reads a null constant of an array type nested far deeper than the stack can follow.
+	/// </summary>
+	private static byte[] DeeplyNestedConstantFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		uint nested = b.Float;
+		for (int i = 0; i < 100_000; i++)
+		{
+			nested = b.Array(nested, 1);
+		}
+		uint zero = b.NewId();
+		// OpConstantNull %nested %zero
+		b.RawType(SpirvOp.ConstantNull, nested, zero);
+		uint one = b.FloatConstant(1);
+		(uint main, _) = b.BeginFunction(b.Void);
+		b.Op(SpirvOp.CompositeExtract, b.Float, zero, 0);
+		b.Store(target, b.Composite(float4, one, one, one, one));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, target);
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A fragment stage that copies its input and declares a variable of a type the module reader does not model.
+	/// </summary>
+	private static byte[] UnmodeledTypeFragment(SpirvOp op, uint[] operands)
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint input = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		uint unmodeled = b.NewId();
+		b.RawType(op, unmodeled, operands);
+		b.Variable(SpirvStorageClass.UniformConstant, unmodeled);
+		(uint main, _) = b.BeginFunction(b.Void);
+		b.Store(target, b.Load(float4, input));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A fragment stage with a loop whose continue block branches to itself instead of the loop header.
+	/// </summary>
+	private static byte[] SelfContinuingLoopFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint input = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		uint header = b.NewId();
+		uint body = b.NewId();
+		uint next = b.NewId();
+		uint exit = b.NewId();
+		(uint main, _) = b.BeginFunction(b.Void);
+		b.Do(SpirvOp.Branch, header);
+		b.Label(header);
+		b.Do(SpirvOp.LoopMerge, exit, next, 0);
+		b.Do(SpirvOp.Branch, body);
+		b.Label(body);
+		b.Do(SpirvOp.Branch, next);
+		b.Label(next);
+		b.Do(SpirvOp.Branch, next);
+		b.Label(exit);
+		b.Store(target, b.Load(float4, input));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A fragment stage that samples two textures through one separate sampler and a third through a combined image sampler,
+	/// with the bindings of <see cref="VulkanBindingTests.SharedSamplerParameters"/>.
+	/// </summary>
+	private static byte[] SharedSamplerFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint image = b.Image(b.Float, SpirvDim.Dim2D);
+		uint sampledImage = b.SampledImage(image);
+		uint sampler = b.Resource(b.Sampler(), 0, 0);
+		uint mainTex = b.Resource(image, 0, 1);
+		uint detailTex = b.Resource(image, 0, 2);
+		uint mask = b.Resource(sampledImage, 0, 3);
+		uint uv = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		(uint main, _) = b.BeginFunction(b.Void);
+		uint coordinates = b.Op(SpirvOp.VectorShuffle, b.Vector(b.Float, 2), b.Load(float4, uv), b.Load(float4, uv), 0, 1);
+		uint samplerValue = b.Load(b.Sampler(), sampler);
+		uint main0 = b.Op(SpirvOp.ImageSampleImplicitLod, float4, b.Op(SpirvOp.SampledImage, sampledImage, b.Load(image, mainTex), samplerValue), coordinates);
+		uint detail = b.Op(SpirvOp.ImageSampleImplicitLod, float4, b.Op(SpirvOp.SampledImage, sampledImage, b.Load(image, detailTex), samplerValue), coordinates);
+		uint masked = b.Op(SpirvOp.ImageSampleImplicitLod, float4, b.Load(sampledImage, mask), coordinates);
+		b.Store(target, b.Op(SpirvOp.FMul, float4, b.Op(SpirvOp.FMul, float4, main0, detail), masked));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, uv, target);
 		return b.BuildBytes();
 	}
 

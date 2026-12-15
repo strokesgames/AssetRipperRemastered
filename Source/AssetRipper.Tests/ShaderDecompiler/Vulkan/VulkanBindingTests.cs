@@ -81,6 +81,40 @@ internal class VulkanBindingTests
 	}
 
 	[Test]
+	public async Task CombinedSamplerAfterASharedSamplerKeepsItsTextureRegister()
+	{
+		// A separate sampler at binding 0 serves the textures at bindings 1 and 2; binding 3 is a combined image sampler.
+		ShaderParameters parameters = SharedSamplerParameters();
+
+		VulkanBindings bindings = VulkanBindings.Create(parameters);
+		TextureParameter mask = bindings.Parameters.Textures.Single(t => t.Name == "_Mask");
+		TextureParameter detail = bindings.Parameters.Textures.Single(t => t.Name == "_DetailTex");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(detail.Index).IsEqualTo(1);
+			await Assert.That(detail.SamplerIndex).IsEqualTo(0);
+			await Assert.That(mask.Index).IsEqualTo(2);
+			await Assert.That(mask.SamplerIndex).IsEqualTo(1);
+			await Assert.That(bindings.GetTextureRegister(0, 3)).IsEqualTo(2);
+			await Assert.That(bindings.GetCombinedSamplerRegister(0, 3)).IsEqualTo(1).Because("the samplers are numbered apart from the textures");
+		}
+	}
+
+	/// <summary>
+	/// Unity's parameters for a separate sampler at binding 0 that the textures at bindings 1 and 2 share, and a combined image
+	/// sampler at binding 3.
+	/// </summary>
+	public static ShaderParameters SharedSamplerParameters()
+	{
+		ShaderParameters parameters = new();
+		parameters.Textures.Add(new TextureParameter("_MainTex", VulkanTestPrograms.FragmentBinding(0, 1), VulkanTestPrograms.FragmentBinding(0, 0), false, 2));
+		parameters.Textures.Add(new TextureParameter("_DetailTex", VulkanTestPrograms.FragmentBinding(0, 2), VulkanTestPrograms.FragmentBinding(0, 0), false, 2));
+		parameters.Textures.Add(new TextureParameter("_Mask", VulkanTestPrograms.FragmentBinding(0, 3), -1, false, 2));
+		return parameters;
+	}
+
+	[Test]
 	public async Task BindChannelAttributesMapToTheLocationBefore()
 	{
 		SpirvModule vertex = SpirvModule.Parse(VulkanTestPrograms.PassThroughVertex());

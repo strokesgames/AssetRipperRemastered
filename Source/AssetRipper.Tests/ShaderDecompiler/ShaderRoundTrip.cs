@@ -70,6 +70,42 @@ internal static class ShaderRoundTrip
 	}
 
 	/// <summary>
+	/// Writes the declarations and the fragment function of a variant without a vertex program.
+	/// </summary>
+	public static string WriteFragment(UShaderProgram fragment, ShaderParameters parameters)
+	{
+		HlslDeclarationBuilder declarations = new([[new HlslDeclarationBuilder.Stage(fragment, parameters)]]);
+		declarations.Build(0);
+		StringBuilder builder = new();
+		builder.Append(declarations.GlobalDeclarations);
+		builder.Append(declarations.VariantDeclarations[0]);
+		new HlslVariantWriter(null, fragment).Write(builder, 0);
+		return builder.ToString();
+	}
+
+	/// <summary>
+	/// The values a program that the compiler folded to constants writes to output register 0, by component, or NaN for a
+	/// component no move from an immediate writes.
+	/// </summary>
+	public static float[] GetConstantOutput(DxbcContainer container)
+	{
+		float[] values = [float.NaN, float.NaN, float.NaN, float.NaN];
+		foreach (ShdrInstruction instruction in container.Program.Instructions)
+		{
+			if (instruction.Opcode != Opcode.mov || instruction.Operands[0].Type != Operand.Output || instruction.Operands[1].Type != Operand.Immediate32)
+			{
+				continue;
+			}
+			uint[] bits = instruction.Operands[1].ImmediateBits;
+			foreach (int component in instruction.Operands[0].Swizzle)
+			{
+				values[component] = BitConverter.UInt32BitsToSingle(bits[bits.Length == 1 ? 0 : component]);
+			}
+		}
+		return values;
+	}
+
+	/// <summary>
 	/// Compiles one entry point and parses the container.
 	/// </summary>
 	public static DxbcContainer Compile(string source, string entryPoint, string profile)

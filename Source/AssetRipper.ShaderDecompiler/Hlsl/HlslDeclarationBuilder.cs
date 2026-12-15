@@ -161,8 +161,13 @@ internal sealed class HlslDeclarationBuilder
 	/// Keeps a declaration that only some variants have out of the shared ones when a variant without it declares one of its
 	/// names in another declaration, such as a stereo matrix that some variants read from a cbuffer and others as a global.
 	/// </summary>
+	/// <remarks>
+	/// The names each variant declares are collected once, when a shared declaration first needs them, so the work grows
+	/// with the number of declarations and not with their product: a pass can have thousands of variants.
+	/// </remarks>
 	private static void RemoveNameConflicts(Dictionary<string, Item> shared, List<VariantItems> variantItems)
 	{
+		HashSet<string>?[] variantNames = new HashSet<string>?[variantItems.Count];
 		foreach (Item item in shared.Values.ToList())
 		{
 			HashSet<string> names = GetDeclaredNames(item);
@@ -170,15 +175,34 @@ internal sealed class HlslDeclarationBuilder
 			{
 				continue;
 			}
-			foreach (VariantItems variant in variantItems)
+			for (int i = 0; i < variantItems.Count; i++)
 			{
-				if (!variant.Items.ContainsKey(item.Key) && variant.Items.Values.Any(other => GetDeclaredNames(other).Overlaps(names)))
+				VariantItems variant = variantItems[i];
+				if (variant.Items.ContainsKey(item.Key))
+				{
+					continue;
+				}
+				HashSet<string> declared = variantNames[i] ??= GetDeclaredNames(variant);
+				if (declared.Overlaps(names))
 				{
 					shared.Remove(item.Key);
 					break;
 				}
 			}
 		}
+	}
+
+	/// <summary>
+	/// The variable names all declarations of a variant introduce at global scope.
+	/// </summary>
+	private static HashSet<string> GetDeclaredNames(VariantItems variant)
+	{
+		HashSet<string> names = new(StringComparer.Ordinal);
+		foreach (Item item in variant.Items.Values)
+		{
+			names.UnionWith(GetDeclaredNames(item));
+		}
+		return names;
 	}
 
 	/// <summary>

@@ -6,6 +6,7 @@ using AssetRipper.ShaderDecompiler.ShaderLab;
 using AssetRipper.ShaderDecompiler.Usil;
 using AssetRipper.ShaderDecompiler.Validation;
 using System.Text;
+using TUnit.Assertions.Enums;
 using Value = AssetRipper.Tests.ShaderDecompiler.Dxil.DxilModuleBuilder.Value;
 
 namespace AssetRipper.Tests.ShaderDecompiler.Dxil;
@@ -320,6 +321,39 @@ internal class DxilProgramConverterTests
 	}
 
 	[Test]
+	[Arguments(33, 65536, 16)]
+	[Arguments(33, 1, 0)]
+	[Arguments(33, 0, -1)]
+	[Arguments(34, -65536, 15)]
+	[Arguments(34, 65536, 16)]
+	public async Task FirstBitHighCountsFromTheMostSignificantBitLikeTheDxilOperation(int opcode, int bits, int expected)
+	{
+		// DXC lowers firstbithigh(x) to "r = FirstbitHi(x); r == -1 ? -1 : 31 - r". With a constant operand the compiler folds
+		// the decompiled code, which shows the value it computes.
+		DxilTestShader shader = PixelShader();
+		DxilModuleBuilder m = shader.Module;
+		Value raw = m.Call(m.Operation("unaryBits.i32", m.Int32, m.Int32), opcode, m.Int(bits))!;
+		Value missing = m.Compare(32, raw, m.Int(-1));
+		Value fromBottom = m.Select(missing, m.Int(-1), m.Binary(1, m.Int(31), raw));
+		Value result = m.Cast(6, fromBottom, m.Float);
+		for (int i = 0; i < 4; i++)
+		{
+			StoreOutput(shader, i, result);
+		}
+		m.Return();
+
+		UShaderProgram program = Convert(shader);
+		string hlsl = WriteFragment(program);
+		float[] output = ShaderRoundTrip.GetConstantOutput(ShaderRoundTrip.Compile(hlsl, HlslVariantWriter.FragmentFunctionName, "ps_5_0"));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(output).IsEquivalentTo(new float[] { expected, expected, expected, expected }, CollectionOrdering.Matching).Because(hlsl);
+		}
+	}
+
+	[Test]
 	public async Task AnUnsupportedOperationIsReportedAndTheOutputStillCompiles()
 	{
 		DxilTestShader shader = PixelShader();
@@ -341,6 +375,33 @@ internal class DxilProgramConverterTests
 			await Assert.That(hlsl).Contains("ERROR: unsupported DXIL instruction");
 			await AssertCompiles(hlsl);
 		}
+	}
+
+	[Test]
+	public async Task AHandleThatAnnotatesItselfIsReportedAsUnsupported()
+	{
+		// Only malformed data wraps a handle in itself; the resource kind lookup must not follow the wrapper forever.
+		DxilTestShader shader = PixelShader();
+		shader.AddTexture(0);
+		shader.AddSampler(0);
+		DxilModuleBuilder m = shader.Module;
+		int properties = m.AddNamedStruct("dx.types.ResourceProperties", m.Int32, m.Int32);
+		Value annotate = m.Operation("annotateHandle", m.Handle, m.Handle, properties);
+		Value self = m.Forward(m.Handle);
+		Value texture = m.Call(annotate, 216, self, m.Aggregate(properties, m.Int(2), m.Int(0)))!;
+		DxilModuleBuilder.Bind(self, texture);
+		Value sampler = CreateHandle(shader, 3, 0, 0);
+		Value sample = m.Call(m.Operation("sample.f32", m.ResourceResult, m.Handle, m.Handle, m.Float, m.Float, m.Float, m.Float, m.Int32, m.Int32, m.Int32, m.Float),
+			60, texture, sampler, LoadInput(shader, 0, 0), LoadInput(shader, 0, 1), m.Undef(m.Float), m.Undef(m.Float), m.Int(0), m.Int(0), m.Undef(m.Int32), m.Undef(m.Float))!;
+		for (int i = 0; i < 4; i++)
+		{
+			StoreOutput(shader, i, m.Extract(sample, i, m.Float));
+		}
+		m.Return();
+
+		UShaderProgram program = Convert(shader);
+
+		await Assert.That(program.UnsupportedInstructions).Contains(u => u.Contains("annotateHandle", StringComparison.Ordinal));
 	}
 
 	[Test]

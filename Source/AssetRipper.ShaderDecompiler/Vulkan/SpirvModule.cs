@@ -268,7 +268,10 @@ internal sealed class SpirvModule
 				{
 					throw new SpirvException($"{instruction.Op} at word {position} has no result id.");
 				}
-				Definitions[instruction[resultIndex]] = instruction;
+				if (!Definitions.TryAdd(instruction[resultIndex], instruction))
+				{
+					throw new SpirvException($"%{instruction[resultIndex]} is defined twice.");
+				}
 			}
 			position += wordCount;
 		}
@@ -278,6 +281,7 @@ internal sealed class SpirvModule
 	{
 		SpirvFunction? function = null;
 		SpirvBlock? block = null;
+		HashSet<uint> forwardPointers = [];
 		foreach (SpirvInstruction instruction in Instructions)
 		{
 			switch (instruction.Op)
@@ -331,9 +335,17 @@ internal sealed class SpirvModule
 				case SpirvOp.Variable when function is null:
 					GlobalVariables.Add(instruction);
 					break;
+				case SpirvOp.TypeForwardPointer:
+					forwardPointers.Add(instruction[0]);
+					break;
 				default:
+					if (instruction.Op is SpirvOp.ConstantComposite or SpirvOp.SpecConstantComposite)
+					{
+						CheckConstituents(instruction);
+					}
 					if (TryReadType(instruction) is { } type)
 					{
+						CheckOperandTypes(instruction, type, forwardPointers);
 						types[type.Id] = type;
 					}
 					else if (block is not null)
@@ -341,6 +353,67 @@ internal sealed class SpirvModule
 						block.Instructions.Add(instruction);
 					}
 					break;
+			}
+		}
+	}
+
+	/// <summary>
+	/// Checks that no type a type declaration refers to is defined at or after it, as SPIR-V requires; only a pointer may be
+	/// announced earlier with OpTypeForwardPointer, and an id announced that way must be declared as a pointer.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The converter follows the parts of vectors, arrays and structs without a depth limit, so a type that contains itself
+	/// would make it loop forever or overflow the stack. With every other part defined earlier, a cycle always passes through a
+	/// pointer: the walk down to the scalar type of a vector or matrix ends there, and the recursive walks stop before the
+	/// stack runs out.
+	/// </para>
+	/// <para>
+	/// A part that is defined earlier but is not a type this reader models, such as OpTypeOpaque or a type of a later
+	/// extension, is accepted here and only fails the stage that uses it, through <see cref="GetType(uint)"/>.
+	/// </para>
+	/// </remarks>
+	/// <exception cref="SpirvException">A part is defined at or after the declaration, or a forward-declared id is not
+	/// declared as a pointer.</exception>
+	private void CheckOperandTypes(SpirvInstruction instruction, SpirvType type, HashSet<uint> forwardPointers)
+	{
+		if (type.Kind != SpirvTypeKind.Pointer && forwardPointers.Contains(type.Id))
+		{
+			throw new SpirvException($"%{type.Id} is announced with OpTypeForwardPointer but declared as a {type.Kind}, not a pointer.");
+		}
+		IEnumerable<uint> parts = type.Kind switch
+		{
+			SpirvTypeKind.Struct => type.Members,
+			SpirvTypeKind.Function => [type.ElementType, .. type.Members],
+			SpirvTypeKind.Vector or SpirvTypeKind.Matrix or SpirvTypeKind.Image or SpirvTypeKind.SampledImage or SpirvTypeKind.Array
+				or SpirvTypeKind.RuntimeArray or SpirvTypeKind.Pointer => [type.ElementType],
+			_ => [],
+		};
+		foreach (uint part in parts)
+		{
+			if (forwardPointers.Contains(part))
+			{
+				continue;
+			}
+			if (Definitions.TryGetValue(part, out SpirvInstruction? definition) && definition.Offset >= instruction.Offset)
+			{
+				throw new SpirvException($"Type %{type.Id} refers to %{part}, which is not a type declared before it.");
+			}
+		}
+	}
+
+	/// <summary>
+	/// Checks that the constituents of a composite constant are defined before it, as SPIR-V requires, so that no constant
+	/// contains itself.
+	/// </summary>
+	/// <exception cref="SpirvException">A constituent is not defined earlier.</exception>
+	private void CheckConstituents(SpirvInstruction instruction)
+	{
+		foreach (uint part in instruction.GetOperands(2))
+		{
+			if (!Definitions.TryGetValue(part, out SpirvInstruction? definition) || definition.Offset >= instruction.Offset)
+			{
+				throw new SpirvException($"Constant %{instruction[1]} uses %{part}, which is not defined before it.");
 			}
 		}
 	}
@@ -362,42 +435,34 @@ internal sealed class SpirvModule
 			case SpirvOp.TypeVoid:
 				return new SpirvType(instruction[0], SpirvTypeKind.Void);
 			case SpirvOp.TypeBool:
-				return new SpirvType(instruction[0], SpirvTypeKind.Bool) { Width = 32 };
+				return SpirvType.Scalar(instruction[0], SpirvTypeKind.Bool, 32, false);
 			case SpirvOp.TypeInt:
-				return new SpirvType(instruction[0], SpirvTypeKind.Int) { Width = (int)instruction[1], Signed = instruction[2] != 0 };
+				return SpirvType.Scalar(instruction[0], SpirvTypeKind.Int, (int)instruction[1], instruction[2] != 0);
 			case SpirvOp.TypeFloat:
-				return new SpirvType(instruction[0], SpirvTypeKind.Float) { Width = (int)instruction[1] };
+				return SpirvType.Scalar(instruction[0], SpirvTypeKind.Float, (int)instruction[1], false);
 			case SpirvOp.TypeVector:
-				return new SpirvType(instruction[0], SpirvTypeKind.Vector) { ElementType = instruction[1], Count = (int)instruction[2] };
+				return SpirvType.Composite(instruction[0], SpirvTypeKind.Vector, instruction[1], (int)instruction[2]);
 			case SpirvOp.TypeMatrix:
-				return new SpirvType(instruction[0], SpirvTypeKind.Matrix) { ElementType = instruction[1], Count = (int)instruction[2] };
+				return SpirvType.Composite(instruction[0], SpirvTypeKind.Matrix, instruction[1], (int)instruction[2]);
 			case SpirvOp.TypeImage:
-				return new SpirvType(instruction[0], SpirvTypeKind.Image)
-				{
-					ElementType = instruction[1],
-					Dim = (SpirvDim)instruction[2],
-					Depth = instruction[3],
-					Arrayed = instruction[4] != 0,
-					Multisampled = instruction[5] != 0,
-					Sampled = instruction[6],
-				};
+				return SpirvType.Image(instruction[0], instruction[1], (SpirvDim)instruction[2], instruction[3], instruction[4] != 0, instruction[5] != 0, instruction[6]);
 			case SpirvOp.TypeSampler:
 				return new SpirvType(instruction[0], SpirvTypeKind.Sampler);
 			case SpirvOp.TypeSampledImage:
-				return new SpirvType(instruction[0], SpirvTypeKind.SampledImage) { ElementType = instruction[1] };
+				return SpirvType.Composite(instruction[0], SpirvTypeKind.SampledImage, instruction[1], 0);
 			case SpirvOp.TypeArray:
 				{
 					int length = TryGetConstantValue(instruction[2], out uint value) ? (int)Math.Min(value, int.MaxValue) : 0;
-					return new SpirvType(instruction[0], SpirvTypeKind.Array) { ElementType = instruction[1], Count = length };
+					return SpirvType.Composite(instruction[0], SpirvTypeKind.Array, instruction[1], length);
 				}
 			case SpirvOp.TypeRuntimeArray:
-				return new SpirvType(instruction[0], SpirvTypeKind.RuntimeArray) { ElementType = instruction[1] };
+				return SpirvType.Composite(instruction[0], SpirvTypeKind.RuntimeArray, instruction[1], 0);
 			case SpirvOp.TypeStruct:
-				return new SpirvType(instruction[0], SpirvTypeKind.Struct) { Members = instruction.GetOperands(1).ToArray() };
+				return SpirvType.Struct(instruction[0], instruction.GetOperands(1).ToArray());
 			case SpirvOp.TypePointer:
-				return new SpirvType(instruction[0], SpirvTypeKind.Pointer) { StorageClass = (SpirvStorageClass)instruction[1], ElementType = instruction[2] };
+				return SpirvType.Pointer(instruction[0], (SpirvStorageClass)instruction[1], instruction[2]);
 			case SpirvOp.TypeFunction:
-				return new SpirvType(instruction[0], SpirvTypeKind.Function) { ElementType = instruction[1], Members = instruction.GetOperands(2).ToArray() };
+				return SpirvType.Function(instruction[0], instruction[1], instruction.GetOperands(2).ToArray());
 			default:
 				return null;
 		}

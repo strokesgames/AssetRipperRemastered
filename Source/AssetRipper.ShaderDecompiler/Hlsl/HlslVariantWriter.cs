@@ -92,6 +92,10 @@ internal sealed class HlslVariantWriter
 			WriteStruct(builder, indent, FragmentInputName, fragmentInput);
 		}
 		WriteStruct(builder, indent, FragmentOutputName, fragmentOutput);
+		if (NormalMapUnpacking.IsUsedBy(vertex) || NormalMapUnpacking.IsUsedBy(fragment))
+		{
+			NormalMapUnpacking.Write(builder, indent);
+		}
 		builder.Append(WriteVertexFunction(indent));
 		builder.Append(WriteFragmentFunction(indent));
 	}

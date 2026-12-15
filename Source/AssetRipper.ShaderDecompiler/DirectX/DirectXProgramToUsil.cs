@@ -227,10 +227,11 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				Simple(inst, UsilInstructionType.FirstBitLow, ImmediateKind.Int, isInt: true, isUnsigned: true);
 				break;
 			case Opcode.firstbit_hi:
-				Simple(inst, UsilInstructionType.FirstBitHigh, ImmediateKind.Int, isInt: true, isUnsigned: true);
+				// DXBC counts from the most significant bit, HLSL's firstbithigh from the least significant one.
+				Simple(inst, UsilInstructionType.FirstBitHighFromMsb, ImmediateKind.Int, isInt: true, isUnsigned: true);
 				break;
 			case Opcode.firstbit_shi:
-				Simple(inst, UsilInstructionType.FirstBitHighSigned, ImmediateKind.Int, isInt: true);
+				Simple(inst, UsilInstructionType.FirstBitHighSignedFromMsb, ImmediateKind.Int, isInt: true);
 				break;
 			case Opcode.f16tof32:
 				Simple(inst, UsilInstructionType.HalfToFloat, ImmediateKind.Int);

@@ -274,6 +274,19 @@ internal sealed class UShaderFunctionToHlsl
 			case UsilInstructionType.FirstBitHighSigned:
 				Assign(inst, $"firstbithigh({Read(s[0], UsilValueKind.Int)})", UsilValueKind.Int);
 				break;
+			case UsilInstructionType.FirstBitHighFromMsb:
+				{
+					// firstbithigh counts from the least significant bit; -1 (no bit) stays -1.
+					string bit = $"firstbithigh({Read(s[0], UsilValueKind.UInt)})";
+					Assign(inst, $"{bit} == 0xFFFFFFFFu ? 0xFFFFFFFFu : 31u - {bit}", UsilValueKind.UInt);
+				}
+				break;
+			case UsilInstructionType.FirstBitHighSignedFromMsb:
+				{
+					string bit = $"firstbithigh({Read(s[0], UsilValueKind.Int)})";
+					Assign(inst, $"{bit} == -1 ? -1 : 31 - {bit}", UsilValueKind.Int);
+				}
+				break;
 			case UsilInstructionType.HalfToFloat:
 				Assign(inst, $"f16tof32({Read(s[0], UsilValueKind.UInt)})", UsilValueKind.Float);
 				break;
@@ -452,7 +465,12 @@ internal sealed class UShaderFunctionToHlsl
 			arguments.Add(Read(s[3 + i], UsilValueKind.Float));
 		}
 		AddOffset(inst, arguments, FindResource(s[1])?.OffsetCount ?? 2);
-		Assign(inst, $"{ResourceName(s[1])}.{method}({string.Join(", ", arguments)}){ResultSwizzle(s[1])}", ResourceKind(s[1]));
+		string sample = $"{ResourceName(s[1])}.{method}({string.Join(", ", arguments)})";
+		if (inst.ConvertsNormalMapToRgb)
+		{
+			sample = $"{NormalMapUnpacking.FunctionName}({sample})";
+		}
+		Assign(inst, $"{sample}{ResultSwizzle(s[1])}", ResourceKind(s[1]));
 	}
 
 	private void WriteGather(UsilInstruction inst, bool comparison)

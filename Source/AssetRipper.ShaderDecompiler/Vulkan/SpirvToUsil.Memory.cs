@@ -140,9 +140,17 @@ internal sealed partial class SpirvToUsil
 	/// </summary>
 	private sealed class UniformPlace
 	{
+		/// <summary>
+		/// Creates the place of a whole block of type <paramref name="type"/>.
+		/// </summary>
+		public UniformPlace(SpirvType type)
+		{
+			Type = type;
+		}
+
 		public int Offset { get; set; }
 		public List<(uint Index, int RowStride)> Dynamic { get; } = [];
-		public required SpirvType Type { get; set; }
+		public SpirvType Type { get; set; }
 		public uint Parent { get; set; }
 		public int Member { get; set; }
 
@@ -157,7 +165,7 @@ internal sealed partial class SpirvToUsil
 	/// </summary>
 	private UniformPlace? WalkUniform(Variable variable, AccessPath path)
 	{
-		UniformPlace place = new() { Type = variable.Type };
+		UniformPlace place = new(variable.Type);
 		foreach (PathIndex index in path.Indices)
 		{
 			SpirvType type = place.Type;
@@ -314,9 +322,9 @@ internal sealed partial class SpirvToUsil
 				EmitMove(copy, operand);
 				operand = Copy(copy);
 			}
-			elements[i] = new SpirvValue { Operand = operand, Kind = GetKind(matrix) };
+			elements[i] = new SpirvValue(operand, GetKind(matrix));
 		}
-		return new SpirvValue { Elements = elements, RowMatrix = rowMajor };
+		return new SpirvValue(elements, rowMajor);
 	}
 
 	/// <summary>
@@ -446,7 +454,7 @@ internal sealed partial class SpirvToUsil
 		};
 		if (alias)
 		{
-			values[id] = new SpirvValue { Operand = location, Kind = GetKind(resultType) };
+			values[id] = new SpirvValue(location, GetKind(resultType));
 		}
 		else
 		{
@@ -500,6 +508,7 @@ internal sealed partial class SpirvToUsil
 	/// </summary>
 	private SpirvValue? LoadComposite(AccessPath path, SpirvType type)
 	{
+		EnsureStack();
 		int length = type.Kind switch
 		{
 			SpirvTypeKind.Array or SpirvTypeKind.Matrix => type.Count,
@@ -532,7 +541,7 @@ internal sealed partial class SpirvToUsil
 					EmitMove(copy, location);
 					location = Copy(copy);
 				}
-				elements[i] = new SpirvValue { Operand = location, Kind = GetKind(elementType) };
+				elements[i] = new SpirvValue(location, GetKind(elementType));
 			}
 			else if (LoadComposite(elementPath, elementType) is { } inner)
 			{
@@ -543,7 +552,7 @@ internal sealed partial class SpirvToUsil
 				return null;
 			}
 		}
-		return new SpirvValue { Elements = elements };
+		return new SpirvValue(elements);
 	}
 
 	private void ConvertStore(SpirvInstruction instruction, SpirvBlock block, int index)
@@ -616,6 +625,7 @@ internal sealed partial class SpirvToUsil
 	/// </summary>
 	private void StoreValue(AccessPath path, SpirvValue value, SpirvInstruction? instruction)
 	{
+		EnsureStack();
 		if (value.Elements is not null)
 		{
 			SpirvValue[] elements = value.RowMatrix ? Transpose(value).Elements! : value.Elements;

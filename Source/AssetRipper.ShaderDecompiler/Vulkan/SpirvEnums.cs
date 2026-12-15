@@ -35,6 +35,7 @@ internal enum SpirvOp : ushort
 	TypeStruct = 30,
 	TypePointer = 32,
 	TypeFunction = 33,
+	TypeForwardPointer = 39,
 	ConstantTrue = 41,
 	ConstantFalse = 42,
 	Constant = 43,

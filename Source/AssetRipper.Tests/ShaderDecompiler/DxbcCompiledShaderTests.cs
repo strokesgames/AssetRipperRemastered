@@ -3,6 +3,7 @@ using AssetRipper.ShaderDecompiler.DirectX;
 using AssetRipper.ShaderDecompiler.Hlsl;
 using AssetRipper.ShaderDecompiler.Usil;
 using AssetRipper.ShaderDecompiler.Validation;
+using TUnit.Assertions.Enums;
 
 namespace AssetRipper.Tests.ShaderDecompiler;
 
@@ -234,6 +235,40 @@ internal class DxbcCompiledShaderTests
 	}
 
 	[Test]
+	public async Task FirstBitHighCountsFromTheMostSignificantBitLikeTheDxbcInstruction()
+	{
+		// firstbit_hi counts from the most significant bit and FXC follows it with a fix-up to the HLSL result. With the inputs
+		// replaced by constants the compiler folds the decompiled code, which shows the values it computes.
+		UShaderProgram program = Convert(FirstBitHighSource, "ps_5_0");
+		// The compiler packs both inputs into one register: the unsigned bits in xy, the signed ones in zw.
+		ReplaceInput(program, 0, [65536, 1, -65536, 1]);
+		string hlsl = ShaderRoundTrip.WriteFragment(program, new ShaderParameters());
+		float[] output = ShaderRoundTrip.GetConstantOutput(ShaderRoundTrip.Compile(hlsl, HlslVariantWriter.FragmentFunctionName, "ps_5_0"));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.Instructions.Count(i => i.InstructionType == UsilInstructionType.FirstBitHighFromMsb)).IsEqualTo(1);
+			await Assert.That(program.Instructions.Count(i => i.InstructionType == UsilInstructionType.FirstBitHighSignedFromMsb)).IsEqualTo(1);
+			await Assert.That(output).IsEquivalentTo(new float[] { 16, 0, 15, 0 }, CollectionOrdering.Matching).Because(hlsl);
+		}
+	}
+
+	[Test]
+	public async Task FirstBitHighOfVectorsCompiles()
+	{
+		string hlsl = ShaderRoundTrip.WriteFragment(Convert(FirstBitHighSource, "ps_5_0"), new ShaderParameters());
+
+		D3DCompileResult result = D3DShaderCompiler.Compile(hlsl, HlslVariantWriter.FragmentFunctionName, "ps_5_0", []);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("== 0xFFFFFFFFu ? 0xFFFFFFFFu : 31u - firstbithigh(");
+			await Assert.That(hlsl).Contains("== -1 ? -1 : 31 - firstbithigh(");
+			await Assert.That(result.Success).IsTrue().Because($"{result.Messages}\n{hlsl}");
+		}
+	}
+
+	[Test]
 	public async Task UnsupportedInstructionsAreReportedAndMarkedAsErrors()
 	{
 		string hlsl = ConvertToHlsl("""
@@ -246,6 +281,37 @@ internal class DxbcCompiledShaderTests
 			""", "ps_5_0");
 
 		await Assert.That(hlsl).Contains("// ERROR: unsupported DXBC instruction, not decompiled: atomic_iadd");
+	}
+
+	private const string FirstBitHighSource = """
+		float4 main(nointerpolation uint2 bits : TEXCOORD0, nointerpolation int2 signedBits : TEXCOORD1) : SV_Target
+		{
+			return float4(firstbithigh(bits), firstbithigh(signedBits));
+		}
+		""";
+
+	/// <summary>
+	/// Replaces every read of input register <paramref name="register"/> by integer constants, one per component.
+	/// </summary>
+	private static void ReplaceInput(UShaderProgram program, int register, int[] values)
+	{
+		foreach (UsilInstruction instruction in program.Instructions)
+		{
+			for (int i = 0; i < instruction.SrcOperands.Count; i++)
+			{
+				UsilOperand source = instruction.SrcOperands[i];
+				if (source.OperandType != UsilOperandType.InputRegister || source.RegisterIndex != register)
+				{
+					continue;
+				}
+				UsilOperand constant = new();
+				constant.OperandType = UsilOperandType.ImmediateInt;
+				constant.ImmInt = source.Mask.Select(c => values[c]).ToArray();
+				constant.Mask = Enumerable.Range(0, source.Mask.Length).ToArray();
+				constant.ValueKind = UsilValueKind.UInt;
+				instruction.SrcOperands[i] = constant;
+			}
+		}
 	}
 
 	private static DxbcContainer Compile(string source, string profile)

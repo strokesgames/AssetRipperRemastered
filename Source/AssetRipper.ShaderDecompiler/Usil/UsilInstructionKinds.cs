@@ -25,8 +25,10 @@ internal static class UsilInstructionKinds
 			UsilInstructionType.Remainder or UsilInstructionType.And or UsilInstructionType.Or or UsilInstructionType.Xor or UsilInstructionType.Not
 				or UsilInstructionType.FloatToUInt or UsilInstructionType.BitFieldExtractUnsigned or UsilInstructionType.BitFieldInsert
 				or UsilInstructionType.BitReverse or UsilInstructionType.CountBits or UsilInstructionType.FirstBitLow or UsilInstructionType.FirstBitHigh
+				or UsilInstructionType.FirstBitHighFromMsb
 				or UsilInstructionType.FloatToHalf or UsilInstructionType.LoadResourceRaw or UsilInstructionType.LoadResourceStructured => UsilValueKind.UInt,
-			UsilInstructionType.FloatToInt or UsilInstructionType.BitFieldExtractSigned or UsilInstructionType.FirstBitHighSigned => UsilValueKind.Int,
+			UsilInstructionType.FloatToInt or UsilInstructionType.BitFieldExtractSigned or UsilInstructionType.FirstBitHighSigned
+				or UsilInstructionType.FirstBitHighSignedFromMsb => UsilValueKind.Int,
 			UsilInstructionType.Equal or UsilInstructionType.NotEqual or UsilInstructionType.LessThan or UsilInstructionType.LessThanOrEqual
 				or UsilInstructionType.GreaterThan or UsilInstructionType.GreaterThanOrEqual => UsilValueKind.UInt,
 			UsilInstructionType.Sample or UsilInstructionType.SampleLODBias or UsilInstructionType.SampleLOD or UsilInstructionType.SampleComparison
@@ -83,6 +85,7 @@ internal static class UsilInstructionKinds
 			case UsilInstructionType.CountBits:
 			case UsilInstructionType.FirstBitLow:
 			case UsilInstructionType.FirstBitHigh:
+			case UsilInstructionType.FirstBitHighFromMsb:
 			case UsilInstructionType.HalfToFloat:
 			case UsilInstructionType.IfTrue:
 			case UsilInstructionType.IfFalse:
@@ -90,6 +93,7 @@ internal static class UsilInstructionKinds
 			case UsilInstructionType.IntToFloat:
 			case UsilInstructionType.BitFieldExtractSigned:
 			case UsilInstructionType.FirstBitHighSigned:
+			case UsilInstructionType.FirstBitHighSignedFromMsb:
 			case UsilInstructionType.Switch:
 			case UsilInstructionType.Case:
 				return UsilValueKind.Int;

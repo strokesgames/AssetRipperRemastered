@@ -51,6 +51,12 @@ internal sealed class PassProgramWriter(ISerializedShader shader, ISerializedPas
 	private readonly Dictionary<(ShaderType Stage, uint BlobIndex, uint? ParameterIndex), ConvertedStage> conversions = [];
 
 	/// <summary>
+	/// The normal maps whose samples are converted to the RGB form the programs read, see
+	/// <see cref="Vulkan.VulkanProgramConverter.GetNormalMapTextures"/>; empty for other platforms.
+	/// </summary>
+	private readonly List<string> normalMaps = platform == GPUPlatform.Vulkan ? Vulkan.VulkanProgramConverter.GetNormalMapTextures(shader, buildTarget) : [];
+
+	/// <summary>
 	/// The result of converting one sub-program, shared by every variant that uses it.
 	/// </summary>
 	/// <param name="Converted">The converted program, or null when the conversion failed.</param>
@@ -379,7 +385,7 @@ internal sealed class PassProgramWriter(ISerializedShader shader, ISerializedPas
 				: data.EmbeddedParameters ?? new ShaderParameters();
 			ISerializedProgram program = stage == ShaderType.Vertex || platform == GPUPlatform.Vulkan ? pass.ProgVertex : pass.ProgFragment;
 			parameters = CommonParameterMerger.Merge(parameters, program.Has_CommonParameters() ? program.CommonParameters : null, nameTable);
-			converted = platform == GPUPlatform.Vulkan ? Vulkan.VulkanProgramConverter.Convert(data, parameters, version, stage, stageReport) : Dx11ProgramConverter.Convert(data, parameters, version);
+			converted = platform == GPUPlatform.Vulkan ? Vulkan.VulkanProgramConverter.Convert(data, parameters, version, stage, stageReport, normalMaps) : Dx11ProgramConverter.Convert(data, parameters, version);
 			stageReport.Profile = converted.Container is null ? stageReport.Profile : GetProfile(converted.Container.Program);
 			stageReport.EntryPoint = stage == ShaderType.Vertex ? HlslVariantWriter.VertexFunctionName : HlslVariantWriter.FragmentFunctionName;
 			if (options.KeepOriginalPrograms && converted.Container is not null)

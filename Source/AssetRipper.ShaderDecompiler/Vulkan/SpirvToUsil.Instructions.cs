@@ -52,7 +52,7 @@ internal sealed partial class SpirvToUsil
 					AccessPath source = ResolvePointer(instruction[1]);
 					SpirvType type = GetPointeeType(source);
 					SpirvValue? value = GetComponentCount(type) > 0
-						? GetLocation(source, out _) is { } location ? new SpirvValue { Operand = location, Kind = GetKind(type) } : null
+						? GetLocation(source, out _) is { } location ? new SpirvValue(location, GetKind(type)) : null
 						: LoadComposite(source, type);
 					if (value is null)
 					{
@@ -91,13 +91,13 @@ internal sealed partial class SpirvToUsil
 				{
 					SpirvValue image = GetValue(instruction[2]);
 					SpirvValue sampler = GetValue(instruction[3]);
-					values[instruction[1]] = new SpirvValue { Texture = image.Texture, Sampler = sampler.Sampler, ImageType = image.ImageType };
+					values[instruction[1]] = SpirvValue.ForResource(image.Texture, sampler.Sampler, image.ImageType);
 				}
 				break;
 			case SpirvOp.Image:
 				{
 					SpirvValue sampledImage = GetValue(instruction[2]);
-					values[instruction[1]] = new SpirvValue { Texture = sampledImage.Texture, ImageType = sampledImage.ImageType };
+					values[instruction[1]] = SpirvValue.ForResource(sampledImage.Texture, -1, sampledImage.ImageType);
 				}
 				break;
 			case SpirvOp.ImageSampleImplicitLod:
@@ -442,7 +442,7 @@ internal sealed partial class SpirvToUsil
 			values[instruction[1]] = CreateZero(type);
 			return;
 		}
-		values[instruction[1]] = new SpirvValue { Operand = Copy(source.Operand), Kind = GetKind(type) };
+		values[instruction[1]] = new SpirvValue(Copy(source.Operand), GetKind(type));
 	}
 
 	private void ConvertShuffle(SpirvInstruction instruction)
@@ -465,7 +465,7 @@ internal sealed partial class SpirvToUsil
 			// Components past the first vector index the second one, which is the same vector when both operands are.
 			UsilOperand source = single == instruction[2] ? first : second;
 			int[] lanes = components.Select(c => c >= firstCount ? c - firstCount : c).ToArray();
-			values[id] = new SpirvValue { Operand = Select(source, lanes), Kind = GetKind(type) };
+			values[id] = new SpirvValue(Select(source, lanes), GetKind(type));
 			return;
 		}
 
@@ -521,14 +521,14 @@ internal sealed partial class SpirvToUsil
 			}
 			else if (value.Operand is { } operand && i == instruction.OperandCount - 1 && index < operand.GetValueCount())
 			{
-				value = new SpirvValue { Operand = Select(operand, [index]), Kind = value.Kind };
+				value = new SpirvValue(Select(operand, [index]), value.Kind);
 			}
 			else
 			{
 				throw new SpirvException("An extract index goes past the end of a value.");
 			}
 		}
-		values[id] = value.Operand is null ? value : new SpirvValue { Operand = value.Operand, Kind = GetKind(GetResultType(instruction)), Elements = value.Elements };
+		values[id] = value.Operand is null ? value : new SpirvValue(value.Operand, GetKind(GetResultType(instruction)));
 	}
 
 	private void ConvertConstruct(SpirvInstruction instruction)
@@ -542,12 +542,12 @@ internal sealed partial class SpirvToUsil
 		}
 		if (type.Kind != SpirvTypeKind.Vector)
 		{
-			values[id] = new SpirvValue { Elements = [.. parts] };
+			values[id] = new SpirvValue([.. parts]);
 			return;
 		}
 		if (TryCombineParts(parts, aliasConstructs.Contains(id)) is { } combined)
 		{
-			values[id] = new SpirvValue { Operand = combined, Kind = GetKind(type) };
+			values[id] = new SpirvValue(combined, GetKind(type));
 			return;
 		}
 		if (parts.All(p => p.Operand is not null && p.Operand.IsImmediate))
@@ -634,11 +634,12 @@ internal sealed partial class SpirvToUsil
 
 	private SpirvValue Insert(SpirvInstruction instruction, SpirvValue composite, SpirvValue inserted, int[] indices, int position)
 	{
+		EnsureStack();
 		if (composite.Elements is { } elements)
 		{
 			SpirvValue[] copy = [.. elements];
 			copy[indices[position]] = position + 1 == indices.Length ? inserted : Insert(instruction, elements[indices[position]], inserted, indices, position + 1);
-			return new SpirvValue { Elements = copy };
+			return new SpirvValue(copy);
 		}
 		if (composite.Operand is null || inserted.Operand is null || position + 1 != indices.Length)
 		{
@@ -650,7 +651,7 @@ internal sealed partial class SpirvToUsil
 			: NewTemporary(count);
 		EmitMove(dest, Copy(composite.Operand));
 		EmitMove(RegisterOperand(UsilOperandType.TempRegister, dest.RegisterIndex, [indices[position]]), Resize(inserted.Operand, 1));
-		return new SpirvValue { Operand = Copy(dest), Kind = composite.Kind };
+		return new SpirvValue(Copy(dest), composite.Kind);
 	}
 
 	private void ConvertExtractDynamic(SpirvInstruction instruction)
@@ -658,7 +659,7 @@ internal sealed partial class SpirvToUsil
 		if (module.TryGetConstantValue(instruction[3], out uint component))
 		{
 			UsilOperand source = Read(instruction[2]);
-			values[instruction[1]] = new SpirvValue { Operand = Select(source, [(int)Math.Min(component, (uint)source.GetValueCount() - 1)]), Kind = GetKind(GetResultType(instruction)) };
+			values[instruction[1]] = new SpirvValue(Select(source, [(int)Math.Min(component, (uint)source.GetValueCount() - 1)]), GetKind(GetResultType(instruction)));
 			return;
 		}
 
@@ -800,9 +801,9 @@ internal sealed partial class SpirvToUsil
 						int count = vectors[i].Count;
 						UsilOperand vector = NewTemporary(count);
 						Emit(UsilInstructionType.Multiply, vector, Copy(vectors[i].Operand!), Read(instruction[3], count));
-						result[i] = new SpirvValue { Operand = Copy(vector), Kind = UsilValueKind.Float };
+						result[i] = new SpirvValue(Copy(vector), UsilValueKind.Float);
 					}
-					values[id] = new SpirvValue { Elements = result, RowMatrix = matrix.RowMatrix };
+					values[id] = new SpirvValue(result, matrix.RowMatrix);
 				}
 				break;
 			case SpirvOp.VectorTimesMatrix:
@@ -837,15 +838,15 @@ internal sealed partial class SpirvToUsil
 					{
 						UsilOperand column = NewTemporary(rows);
 						EmitMatrixTimesVector(column, left, Copy(right[j].Operand!));
-						result[j] = new SpirvValue { Operand = Copy(column), Kind = UsilValueKind.Float };
+						result[j] = new SpirvValue(Copy(column), UsilValueKind.Float);
 					}
-					values[id] = new SpirvValue { Elements = result };
+					values[id] = new SpirvValue(result);
 				}
 				break;
 			case SpirvOp.Transpose:
 				{
 					SpirvValue matrix = GetMatrix(instruction[2]);
-					values[id] = new SpirvValue { Elements = matrix.Elements, RowMatrix = !matrix.RowMatrix };
+					values[id] = new SpirvValue(matrix.Elements!, !matrix.RowMatrix);
 				}
 				break;
 		}
@@ -882,9 +883,9 @@ internal sealed partial class SpirvToUsil
 			{
 				EmitMove(RegisterOperand(UsilOperandType.TempRegister, vector.RegisterIndex, [j]), Select(vectors[j].Operand!, [i]));
 			}
-			result[i] = new SpirvValue { Operand = Copy(vector), Kind = vectors[0].Kind };
+			result[i] = new SpirvValue(Copy(vector), vectors[0].Kind);
 		}
-		return new SpirvValue { Elements = result, RowMatrix = !matrix.RowMatrix };
+		return new SpirvValue(result, !matrix.RowMatrix);
 	}
 
 	/// <summary>
