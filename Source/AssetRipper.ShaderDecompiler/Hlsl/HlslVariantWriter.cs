@@ -366,7 +366,7 @@ internal sealed class HlslVariantWriter
 				: $"o.{member.Name} = {ReadOutput(member.Source, member)};");
 		}
 
-		HlslFunctionInterface functionInterface = new(declaration, returnType, prologue, epilogue, attributes);
+		HlslFunctionInterface functionInterface = new(declaration, returnType, prologue, epilogue, InputAttributes: attributes);
 		UShaderFunctionToHlsl writer = new(fragment, functionInterface, indent);
 		string text = writer.WriteFunction();
 		FragmentUnhandled.AddRange(writer.UnhandledInstructions);

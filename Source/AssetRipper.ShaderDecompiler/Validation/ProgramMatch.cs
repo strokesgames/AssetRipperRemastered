@@ -15,6 +15,8 @@ namespace AssetRipper.ShaderDecompiler.Validation;
 /// <param name="BindingsMatched">How many of them are bound to the same register in the recompiled program.</param>
 /// <param name="Mismatches">Short descriptions of the differences, at most a few per category.</param>
 /// <param name="OpcodeDifferences">For each opcode whose count differs, the recompiled count minus the original count.</param>
+/// <param name="PatchConstantSignatureMatches">Whether the patch constant signatures of hull and domain programs list the same elements in the same registers; true for other stages.</param>
+/// <param name="StageDeclarationsMatch">Whether geometry, hull and domain programs declare the same primitives, counts and tessellator settings, see <see cref="StageDeclarationComparer"/>; true for other stages.</param>
 public sealed record class ProgramMatch(
 	bool InputSignatureMatches,
 	bool OutputSignatureMatches,
@@ -27,11 +29,13 @@ public sealed record class ProgramMatch(
 	int Bindings,
 	int BindingsMatched,
 	IReadOnlyList<string> Mismatches,
-	IReadOnlyDictionary<string, int> OpcodeDifferences)
+	IReadOnlyDictionary<string, int> OpcodeDifferences,
+	bool PatchConstantSignatureMatches = true,
+	bool StageDeclarationsMatch = true)
 {
 	/// <summary>
-	/// Whether the signatures, constant buffer layouts and bindings all match.
+	/// Whether the signatures, stage declarations, constant buffer layouts and bindings all match.
 	/// </summary>
-	public bool InterfaceMatches => InputSignatureMatches && OutputSignatureMatches && ConstantBufferSizesMatch
+	public bool InterfaceMatches => InputSignatureMatches && OutputSignatureMatches && PatchConstantSignatureMatches && StageDeclarationsMatch && ConstantBufferSizesMatch
 		&& ConstantBufferVariablesMatched == ConstantBufferVariables && BindingsMatched == Bindings;
 }

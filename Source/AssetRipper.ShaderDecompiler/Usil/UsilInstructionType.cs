@@ -229,6 +229,19 @@ internal enum UsilInstructionType
 
 	MultiplyMatrixByVector,
 
+	/// <summary>
+	/// Emits the current outputs as a vertex of a geometry shader stream (DXBC emit and emit_stream); the optional source is the stream index.
+	/// </summary>
+	EmitVertex,
+	/// <summary>
+	/// Ends the current strip of a geometry shader stream (DXBC cut and cut_stream); the optional source is the stream index.
+	/// </summary>
+	CutPrimitive,
+	/// <summary>
+	/// Emits a vertex and then ends the strip (DXBC emit_then_cut and emit_then_cut_stream); the optional source is the stream index.
+	/// </summary>
+	EmitVertexThenCut,
+
 	UnityObjectToClipPos,
 	UnityObjectToWorldNormal,
 	WorldSpaceViewDir,

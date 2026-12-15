@@ -59,4 +59,26 @@ internal enum UsilOperandType
 	/// A thread group shared memory register (g#), see <see cref="UsilThreadGroupMemory"/>.
 	/// </summary>
 	ThreadGroupMemory,
+
+	/// <summary>
+	/// A register of one input vertex or control point (DXBC <c>v[n][r]</c> in geometry and hull shaders, <c>vicp[n][r]</c>
+	/// in hull and domain shaders): <see cref="UsilOperand.RegisterIndex"/> is the register and the array index the vertex.
+	/// </summary>
+	InputControlPointRegister,
+
+	/// <summary>
+	/// A register of one output control point read by a hull shader's patch constant phases (DXBC <c>vocp[n][r]</c>).
+	/// </summary>
+	OutputControlPointRegister,
+
+	/// <summary>
+	/// A patch constant register: the outputs of a hull shader's fork and join phases, and DXBC <c>vpc[r]</c> in join phases
+	/// and domain shaders. The array index is the register.
+	/// </summary>
+	PatchConstantRegister,
+
+	/// <summary>
+	/// The instance number of a hull shader join phase (DXBC <c>vJoinInstanceID</c>).
+	/// </summary>
+	InputJoinInstanceID,
 }

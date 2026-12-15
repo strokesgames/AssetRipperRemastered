@@ -80,4 +80,9 @@ internal sealed class UShaderProgram
 	/// Whether the pixel program runs the depth and stencil tests before it executes (<c>[earlydepthstencil]</c>).
 	/// </summary>
 	public bool ForceEarlyDepthStencil { get; set; }
+
+	/// <summary>
+	/// The declarations of a geometry, hull or domain program, or null for other stages.
+	/// </summary>
+	public UsilStageInfo? StageInfo { get; set; }
 }

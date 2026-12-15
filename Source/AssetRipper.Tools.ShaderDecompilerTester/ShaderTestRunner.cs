@@ -81,7 +81,7 @@ internal static class ShaderTestRunner
 			CheckSamplerNames(testResult);
 			if (compile)
 			{
-				CompilePasses(testResult, options.CompileFlags);
+				CompilePasses(testResult, options.CompileFlags, options.DumpPrograms ? Path.Combine(options.Output, "programs") : null);
 			}
 			results[i] = testResult;
 
@@ -110,10 +110,19 @@ internal static class ShaderTestRunner
 		}
 	}
 
-	private static void CompilePasses(ShaderTestResult testResult, uint flags)
+	/// <summary>
+	/// Compiles every stage of every written variant, compares it with the original program and records the results in
+	/// <see cref="ShaderTestResult.Compiles"/>.
+	/// </summary>
+	/// <param name="testResult">The decompiled shader.</param>
+	/// <param name="flags">The D3DCOMPILE flags.</param>
+	/// <param name="dumpFolder">The folder for the original and recompiled containers, or null to write none.</param>
+	internal static void CompilePasses(ShaderTestResult testResult, uint flags, string? dumpFolder)
 	{
+		int passNumber = 0;
 		foreach (PassReport pass in testResult.Result.Passes)
 		{
+			passNumber++;
 			if (pass.HlslProgram.Length == 0)
 			{
 				continue;
@@ -130,9 +139,18 @@ internal static class ShaderTestRunner
 					CompileStage(pass, variant, "Vertex", pass.VertexEntryPoint, $"vs_{version}", flags),
 					CompileStage(pass, variant, "Fragment", pass.FragmentEntryPoint, $"ps_{version}", flags),
 				];
+				// Geometry, hull and domain programs are compiled when the pass writes them, which their entry points show.
+				foreach (StageReport stage in variant.Stages.Where(s => s.Stage is "Geometry" or "Hull" or "Domain" && s.EntryPoint.Length > 0 && s.Status != DecompilationStatus.Failed))
+				{
+					compiles.Add(CompileStage(pass, variant, stage.Stage, stage.EntryPoint, stage.Profile, flags));
+				}
 				lock (CompilesLock)
 				{
 					testResult.Compiles[variant] = compiles;
+				}
+				if (dumpFolder is not null)
+				{
+					DumpPrograms(dumpFolder, testResult, passNumber, pass.Variants.IndexOf(variant), variant, compiles, flags);
 				}
 			}
 		}
@@ -146,6 +164,29 @@ internal static class ShaderTestRunner
 		D3DCompileResult result = D3DShaderCompiler.Compile(pass.HlslProgram, entry, profile, variant.Defines, flags);
 		ProgramMatch? match = result.Success && stage is not null ? ProgramComparer.Compare(stage, result.Bytecode) : null;
 		return new CompileResult(stageName.ToLowerInvariant(), profile, result.Success, result.Messages, match);
+	}
+
+	/// <summary>
+	/// Writes the original and recompiled container of each compiled stage, for disassembly with fxc /dumpbin.
+	/// </summary>
+	private static void DumpPrograms(string folder, ShaderTestResult testResult, int passNumber, int variantIndex, VariantReport variant, List<CompileResult> compiles, uint flags)
+	{
+		Directory.CreateDirectory(folder);
+		string stem = $"{Path.GetFileNameWithoutExtension(testResult.File)}_p{passNumber}_v{variantIndex}";
+		PassReport pass = testResult.Result.Passes[passNumber - 1];
+		foreach (CompileResult compile in compiles)
+		{
+			StageReport? stage = variant.Stages.FirstOrDefault(s => string.Equals(s.Stage, compile.Stage, StringComparison.OrdinalIgnoreCase));
+			if (stage?.GetOriginalProgram() is { } original)
+			{
+				File.WriteAllBytes(Path.Combine(folder, $"{stem}_{compile.Stage}.original.dxbc"), original);
+			}
+			if (compile.Success && stage is not null)
+			{
+				D3DCompileResult result = D3DShaderCompiler.Compile(pass.HlslProgram, stage.EntryPoint, compile.Profile, variant.Defines, flags);
+				File.WriteAllBytes(Path.Combine(folder, $"{stem}_{compile.Stage}.recompiled.dxbc"), result.Bytecode);
+			}
+		}
 	}
 
 	private static string GetName(IShader shader)

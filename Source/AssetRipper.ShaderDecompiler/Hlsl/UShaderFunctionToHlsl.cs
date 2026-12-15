@@ -62,7 +62,7 @@ internal sealed partial class UShaderFunctionToHlsl
 		AppendLine(functionInterface.Declaration);
 		AppendLine("{");
 		indentLevel++;
-		if (!IsVoid)
+		if (!IsVoid && functionInterface.ReturnType.Length > 0)
 		{
 			AppendLine($"{functionInterface.ReturnType} o;");
 		}
@@ -434,7 +434,12 @@ internal sealed partial class UShaderFunctionToHlsl
 				{
 					AppendLine(line);
 				}
-				AppendLine($"{CommentString(inst)}{(IsVoid ? "return;" : "return o;")}");
+				AppendLine($"{CommentString(inst)}{(IsVoid ? "return;" : functionInterface.ReturnStatement)}");
+				break;
+			case UsilInstructionType.EmitVertex:
+			case UsilInstructionType.CutPrimitive:
+			case UsilInstructionType.EmitVertexThenCut:
+				WriteStreamInstruction(inst);
 				break;
 			case UsilInstructionType.Comment:
 				AppendLine($"//{inst.DestOperand?.Comment}");
