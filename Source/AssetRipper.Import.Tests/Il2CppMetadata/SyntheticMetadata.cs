@@ -82,7 +82,7 @@ internal static class SyntheticMetadata
 	}
 
 	/// <summary>
-	/// Creates the folder of a Windows Mono game with no assets.
+	/// Creates the folder of a Windows Mono game with no assets, whose only assembly loads.
 	/// </summary>
 	public static VirtualFileSystem CreateWindowsMonoGame()
 	{
@@ -90,7 +90,54 @@ internal static class SyntheticMetadata
 		fileSystem.Directory.Create("/game/Game_Data/Managed");
 		fileSystem.File.WriteAllBytes("/game/Game.exe", [0]);
 		fileSystem.File.WriteAllBytes("/game/UnityPlayer.dll", [0]);
-		fileSystem.File.WriteAllBytes("/game/Game_Data/Managed/Assembly-CSharp.dll", [0]);
+		fileSystem.File.WriteAllBytes("/game/Game_Data/Managed/Assembly-CSharp.dll", CreateAssembly());
 		return fileSystem;
+	}
+
+	/// <summary>
+	/// Creates the folder of a Windows Mono game with no assets whose scripts fail to load, next to a stray IL2CPP binary.
+	/// </summary>
+	/// <remarks>
+	/// Assembly-CSharp.dll is a managed assembly whose metadata signature was overwritten, so reading it throws and the game
+	/// loads with no scripts. GameAssembly.dll without <c>global-metadata.dat</c> reads as missing metadata, so the Mono
+	/// scripting backend is the only reason not to blame the metadata.
+	/// </remarks>
+	public static VirtualFileSystem CreateBrokenWindowsMonoGameWithIl2CppBinary()
+	{
+		VirtualFileSystem fileSystem = CreateWindowsMonoGame();
+		fileSystem.File.WriteAllBytes("/game/Game_Data/Managed/Assembly-CSharp.dll", CreateUnreadableAssembly());
+		fileSystem.File.WriteAllBytes("/game/GameAssembly.dll", [0]);
+		return fileSystem;
+	}
+
+	/// <summary>
+	/// Creates a managed assembly that loads.
+	/// </summary>
+	/// <remarks>
+	/// The bytes are a copy, because the reference assembly's array is shared with the Mono manager, which loads it as mscorlib.
+	/// </remarks>
+	private static byte[] CreateAssembly()
+	{
+		return [.. Basic.Reference.Assemblies.Net110.ReferenceInfos.SystemRuntime.ImageBytes];
+	}
+
+	/// <summary>
+	/// Creates a file that is recognized as a managed assembly, but whose metadata cannot be read.
+	/// </summary>
+	private static byte[] CreateUnreadableAssembly()
+	{
+		byte[] bytes = CreateAssembly();
+		ReadOnlySpan<byte> metadataSignature = "BSJB"u8;
+		int replaced = 0;
+		for (int index = bytes.AsSpan().IndexOf(metadataSignature); index >= 0; index = bytes.AsSpan().IndexOf(metadataSignature))
+		{
+			"XXXX"u8.CopyTo(bytes.AsSpan(index));
+			replaced++;
+		}
+		if (replaced == 0)
+		{
+			throw new InvalidOperationException("The reference assembly has no metadata signature to overwrite.");
+		}
+		return bytes;
 	}
 }

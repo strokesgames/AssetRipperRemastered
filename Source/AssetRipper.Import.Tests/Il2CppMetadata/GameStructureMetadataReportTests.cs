@@ -1,7 +1,9 @@
 using AssetRipper.Import.Configuration;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Platforms;
 using AssetRipper.Import.Structure;
 using AssetRipper.Import.Structure.Assembly.Managers;
+using AssetRipper.Import.Structure.Platforms;
 using AssetRipper.IO.Files;
 
 namespace AssetRipper.Import.Tests.Il2CppMetadata;
@@ -61,11 +63,33 @@ internal class GameStructureMetadataReportTests
 	}
 
 	[Test]
-	public async Task MonoGameIsNotInspected()
+	public async Task MonoGameWhoseScriptsLoadGetsNoWarning()
 	{
-		List<(LogType Type, string Message)> log = Load(SyntheticMetadata.CreateWindowsMonoGame(), new CoreConfiguration(), out _);
+		List<(LogType Type, string Message)> log = Load(SyntheticMetadata.CreateWindowsMonoGame(), new CoreConfiguration(), out bool scriptsLoaded);
 
-		await Assert.That(log.Any(entry => entry.Message.StartsWith(MetadataWarningStart, StringComparison.Ordinal))).IsFalse();
+		using (Assert.Multiple())
+		{
+			await Assert.That(scriptsLoaded).IsTrue();
+			await Assert.That(log.Any(entry => entry.Message.StartsWith(MetadataWarningStart, StringComparison.Ordinal))).IsFalse();
+		}
+	}
+
+	[Test]
+	public async Task MonoGameWhoseScriptsFailToLoadIsNotBlamedOnIl2CppMetadata()
+	{
+		VirtualFileSystem fileSystem = SyntheticMetadata.CreateBrokenWindowsMonoGameWithIl2CppBinary();
+		PlatformChecker.CheckPlatform([SyntheticMetadata.GameRoot], fileSystem, out PlatformGameStructure? platform, out _);
+		List<(LogType Type, string Message)> log = Load(fileSystem, new CoreConfiguration(), out bool scriptsLoaded);
+
+		using (Assert.Multiple())
+		{
+			// The inspector alone would report the stray binary's metadata as missing, so only the backend keeps the warning out.
+			await Assert.That(Il2CppMetadataInspector.Diagnose(platform)?.Status).IsEqualTo(Il2CppMetadataStatus.Missing);
+			await Assert.That(log.Any(entry => entry.Message == "Files use the 'Mono' scripting backend.")).IsTrue();
+			await Assert.That(log.Any(entry => entry.Message.StartsWith("Could not initialize assembly manager", StringComparison.Ordinal))).IsTrue();
+			await Assert.That(scriptsLoaded).IsFalse();
+			await Assert.That(log.Any(entry => entry.Message.StartsWith(MetadataWarningStart, StringComparison.Ordinal))).IsFalse();
+		}
 	}
 
 	[Test]
