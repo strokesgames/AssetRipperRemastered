@@ -187,6 +187,70 @@ internal class SpirvReadingTests
 	}
 
 	[Test]
+	public async Task VectorTypeOfItselfIsRejected()
+	{
+		// A vector whose component type is itself would make the converter's walk down to the scalar type loop forever.
+		SpirvBuilder b = new();
+		uint vector = b.NewId();
+		b.RawType(SpirvOp.TypeVector, vector, vector, 4);
+
+		await Assert.That(() => SpirvModule.Parse(b.Build())).Throws<SpirvException>().WithMessageContaining("not a type declared before it");
+	}
+
+	[Test]
+	public async Task StructThatContainsItselfIsRejected()
+	{
+		SpirvBuilder b = new();
+		uint block = b.NewId();
+		b.RawType(SpirvOp.TypeStruct, block, b.Float, block);
+
+		await Assert.That(() => SpirvModule.Parse(b.Build())).Throws<SpirvException>().WithMessageContaining("not a type declared before it");
+	}
+
+	[Test]
+	public async Task CompositeConstantThatContainsItselfIsRejected()
+	{
+		SpirvBuilder b = new();
+		uint float2 = b.Vector(b.Float, 2);
+		uint constant = b.NewId();
+		// OpConstantComposite %float2 %constant %constant %constant
+		b.RawType(SpirvOp.ConstantComposite, float2, constant, constant, constant);
+
+		await Assert.That(() => SpirvModule.Parse(b.Build())).Throws<SpirvException>().WithMessageContaining("not defined before it");
+	}
+
+	[Test]
+	public async Task IdDefinedTwiceIsRejected()
+	{
+		// A second definition would replace a type that earlier types already refer to.
+		SpirvBuilder b = new();
+		uint scalar = b.Float;
+		b.Vector(scalar, 4);
+		b.RawType(SpirvOp.TypeVector, scalar, scalar, 2);
+
+		await Assert.That(() => SpirvModule.Parse(b.Build())).Throws<SpirvException>().WithMessageContaining("defined twice");
+	}
+
+	[Test]
+	public async Task ForwardDeclaredPointerMayBeUsedBeforeItsDeclaration()
+	{
+		SpirvBuilder b = new();
+		uint pointer = b.NewId();
+		const uint PhysicalStorageBuffer = 5349;
+		b.RawType(SpirvOp.TypeForwardPointer, pointer, PhysicalStorageBuffer);
+		uint node = b.Struct(b.Float, pointer);
+		b.RawType(SpirvOp.TypePointer, pointer, PhysicalStorageBuffer, node);
+
+		SpirvModule module = SpirvModule.Parse(b.Build());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(module.GetType(node).Members).IsEquivalentTo(new uint[] { b.Float, pointer }, CollectionOrdering.Matching);
+			await Assert.That(module.GetType(pointer).ElementType).IsEqualTo(node);
+		}
+	}
+
+	[Test]
 	public async Task InvalidInstructionLengthThrows()
 	{
 		uint[] words = EncodingSample();

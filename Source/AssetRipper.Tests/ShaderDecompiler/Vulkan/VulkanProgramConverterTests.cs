@@ -218,6 +218,28 @@ internal class VulkanProgramConverterTests
 	}
 
 	[Test]
+	public async Task ContinueBlockThatBranchesToItselfFailsTheStage()
+	{
+		// Each branch to the continue target writes the continue block again; without a depth limit this one would recurse
+		// until the stack overflows, which no handler can catch.
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), SelfContinuingLoopFragment()), PositionAndTexcoord);
+		StageReport report = new("Fragment", "SPIRV", 0);
+
+		await Assert.That(() => VulkanProgramConverter.Convert(data, new ShaderParameters(), VulkanTestPrograms.Unity6, ShaderType.Fragment, report))
+			.Throws<SpirvException>().WithMessageContaining("nested too deeply");
+	}
+
+	[Test]
+	public async Task DeeplyNestedConstantFailsTheStage()
+	{
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), DeeplyNestedConstantFragment()), PositionAndTexcoord);
+		StageReport report = new("Fragment", "SPIRV", 0);
+
+		await Assert.That(() => VulkanProgramConverter.Convert(data, new ShaderParameters(), VulkanTestPrograms.Unity6, ShaderType.Fragment, report))
+			.Throws<SpirvException>().WithMessageContaining("too deeply");
+	}
+
+	[Test]
 	public async Task SubpassInputIsLoadedAtThePixelPosition()
 	{
 		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), SubpassFragment()), PositionAndTexcoord);
@@ -741,6 +763,62 @@ internal class VulkanProgramConverterTests
 	/// <summary>
 	/// A fragment program that reads a subpass input, Unity's framebuffer fetch on Vulkan.
 	/// </summary>
+	/// <summary>
+	/// A fragment stage that reads a null constant of an array type nested far deeper than the stack can follow.
+	/// </summary>
+	private static byte[] DeeplyNestedConstantFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		uint nested = b.Float;
+		for (int i = 0; i < 100_000; i++)
+		{
+			nested = b.Array(nested, 1);
+		}
+		uint zero = b.NewId();
+		// OpConstantNull %nested %zero
+		b.RawType(SpirvOp.ConstantNull, nested, zero);
+		uint one = b.FloatConstant(1);
+		(uint main, _) = b.BeginFunction(b.Void);
+		b.Op(SpirvOp.CompositeExtract, b.Float, zero, 0);
+		b.Store(target, b.Composite(float4, one, one, one, one));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, target);
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A fragment stage with a loop whose continue block branches to itself instead of the loop header.
+	/// </summary>
+	private static byte[] SelfContinuingLoopFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint input = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		uint header = b.NewId();
+		uint body = b.NewId();
+		uint next = b.NewId();
+		uint exit = b.NewId();
+		(uint main, _) = b.BeginFunction(b.Void);
+		b.Do(SpirvOp.Branch, header);
+		b.Label(header);
+		b.Do(SpirvOp.LoopMerge, exit, next, 0);
+		b.Do(SpirvOp.Branch, body);
+		b.Label(body);
+		b.Do(SpirvOp.Branch, next);
+		b.Label(next);
+		b.Do(SpirvOp.Branch, next);
+		b.Label(exit);
+		b.Store(target, b.Load(float4, input));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
+		return b.BuildBytes();
+	}
+
 	/// <summary>
 	/// A fragment stage that samples two textures through one separate sampler and a third through a combined image sampler,
 	/// with the bindings of <see cref="VulkanBindingTests.SharedSamplerParameters"/>.

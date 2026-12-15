@@ -1,5 +1,6 @@
 using AssetRipper.ShaderDecompiler.Usil;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace AssetRipper.ShaderDecompiler.Vulkan;
 
@@ -490,6 +491,21 @@ internal sealed partial class SpirvToUsil
 	private int AllocateTemporary() => temporaryCount++;
 
 	/// <summary>
+	/// Stops a recursion over nested types or values before it overflows the stack, which no handler could catch.
+	/// </summary>
+	/// <remarks>
+	/// The module reader rejects types and constants that contain themselves, but a module can still nest them deeply enough.
+	/// </remarks>
+	/// <exception cref="SpirvException">The stack is almost full.</exception>
+	private static void EnsureStack()
+	{
+		if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+		{
+			throw new SpirvException("The program nests types or values too deeply.");
+		}
+	}
+
+	/// <summary>
 	/// The temporary register of a result id. The same id always gets the same register, so instructions emitted twice
 	/// (such as a loop's continue block written at every continue) still write one place.
 	/// </summary>
@@ -669,6 +685,7 @@ internal sealed partial class SpirvToUsil
 			case SpirvOp.ConstantComposite:
 			case SpirvOp.SpecConstantComposite:
 				{
+					EnsureStack();
 					SpirvType type = GetResultType(definition);
 					SpirvValue[] parts = new SpirvValue[definition.OperandCount - 2];
 					for (int i = 0; i < parts.Length; i++)
@@ -693,6 +710,7 @@ internal sealed partial class SpirvToUsil
 
 	private SpirvValue CreateZero(SpirvType type)
 	{
+		EnsureStack();
 		int count = GetComponentCount(type);
 		if (count > 0)
 		{

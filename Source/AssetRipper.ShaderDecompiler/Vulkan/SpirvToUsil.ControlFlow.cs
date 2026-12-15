@@ -6,8 +6,14 @@ internal sealed partial class SpirvToUsil
 {
 	private const int MaxInlineDepth = 16;
 
+	/// <summary>
+	/// The deepest nesting of regions, as in the DXIL structurizer; real programs stay far below it.
+	/// </summary>
+	private const int MaxRegionDepth = 256;
+
 	private readonly List<Construct> constructs = [];
 	private int inlineDepth;
+	private int regionDepth;
 
 	/// <summary>
 	/// The kind of an enclosing construct.
@@ -81,7 +87,26 @@ internal sealed partial class SpirvToUsil
 	/// </summary>
 	/// <param name="start">The first block.</param>
 	/// <param name="stop">The block that ends the region, such as the merge block of the enclosing selection, or 0.</param>
+	/// <exception cref="SpirvException">The regions are nested too deeply, for example because a continue block branches to
+	/// itself.</exception>
 	private void EmitRegion(uint start, uint stop)
+	{
+		if (regionDepth >= MaxRegionDepth)
+		{
+			throw new SpirvException("The control flow is nested too deeply.");
+		}
+		regionDepth++;
+		try
+		{
+			EmitRegionBlocks(start, stop);
+		}
+		finally
+		{
+			regionDepth--;
+		}
+	}
+
+	private void EmitRegionBlocks(uint start, uint stop)
 	{
 		uint current = start;
 		bool first = true;

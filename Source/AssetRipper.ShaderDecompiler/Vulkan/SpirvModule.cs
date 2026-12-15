@@ -268,7 +268,10 @@ internal sealed class SpirvModule
 				{
 					throw new SpirvException($"{instruction.Op} at word {position} has no result id.");
 				}
-				Definitions[instruction[resultIndex]] = instruction;
+				if (!Definitions.TryAdd(instruction[resultIndex], instruction))
+				{
+					throw new SpirvException($"%{instruction[resultIndex]} is defined twice.");
+				}
 			}
 			position += wordCount;
 		}
@@ -278,6 +281,7 @@ internal sealed class SpirvModule
 	{
 		SpirvFunction? function = null;
 		SpirvBlock? block = null;
+		HashSet<uint> forwardPointers = [];
 		foreach (SpirvInstruction instruction in Instructions)
 		{
 			switch (instruction.Op)
@@ -331,9 +335,17 @@ internal sealed class SpirvModule
 				case SpirvOp.Variable when function is null:
 					GlobalVariables.Add(instruction);
 					break;
+				case SpirvOp.TypeForwardPointer:
+					forwardPointers.Add(instruction[0]);
+					break;
 				default:
+					if (instruction.Op is SpirvOp.ConstantComposite or SpirvOp.SpecConstantComposite)
+					{
+						CheckConstituents(instruction);
+					}
 					if (TryReadType(instruction) is { } type)
 					{
+						CheckOperandTypes(type, forwardPointers);
 						types[type.Id] = type;
 					}
 					else if (block is not null)
@@ -341,6 +353,50 @@ internal sealed class SpirvModule
 						block.Instructions.Add(instruction);
 					}
 					break;
+			}
+		}
+	}
+
+	/// <summary>
+	/// Checks that the types a type declaration refers to are declared before it, as SPIR-V requires; only a pointer may be
+	/// announced earlier with OpTypeForwardPointer.
+	/// </summary>
+	/// <remarks>
+	/// The converter follows the parts of vectors, arrays and structs without a depth limit, so a type that contains itself
+	/// would make it loop forever or overflow the stack.
+	/// </remarks>
+	/// <exception cref="SpirvException">A part is not a type declared earlier.</exception>
+	private void CheckOperandTypes(SpirvType type, HashSet<uint> forwardPointers)
+	{
+		IEnumerable<uint> parts = type.Kind switch
+		{
+			SpirvTypeKind.Struct => type.Members,
+			SpirvTypeKind.Function => [type.ElementType, .. type.Members],
+			SpirvTypeKind.Vector or SpirvTypeKind.Matrix or SpirvTypeKind.Image or SpirvTypeKind.SampledImage or SpirvTypeKind.Array
+				or SpirvTypeKind.RuntimeArray or SpirvTypeKind.Pointer => [type.ElementType],
+			_ => [],
+		};
+		foreach (uint part in parts)
+		{
+			if (!types.ContainsKey(part) && !forwardPointers.Contains(part))
+			{
+				throw new SpirvException($"Type %{type.Id} refers to %{part}, which is not a type declared before it.");
+			}
+		}
+	}
+
+	/// <summary>
+	/// Checks that the constituents of a composite constant are defined before it, as SPIR-V requires, so that no constant
+	/// contains itself.
+	/// </summary>
+	/// <exception cref="SpirvException">A constituent is not defined earlier.</exception>
+	private void CheckConstituents(SpirvInstruction instruction)
+	{
+		foreach (uint part in instruction.GetOperands(2))
+		{
+			if (!Definitions.TryGetValue(part, out SpirvInstruction? definition) || definition.Offset >= instruction.Offset)
+			{
+				throw new SpirvException($"Constant %{instruction[1]} uses %{part}, which is not defined before it.");
 			}
 		}
 	}

@@ -634,6 +634,7 @@ internal sealed partial class SpirvToUsil
 
 	private SpirvValue Insert(SpirvInstruction instruction, SpirvValue composite, SpirvValue inserted, int[] indices, int position)
 	{
+		EnsureStack();
 		if (composite.Elements is { } elements)
 		{
 			SpirvValue[] copy = [.. elements];

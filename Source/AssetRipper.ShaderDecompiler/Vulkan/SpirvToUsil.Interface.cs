@@ -580,6 +580,7 @@ internal sealed partial class SpirvToUsil
 
 	private int GetTypeSize(SpirvType type, uint parent, int member)
 	{
+		EnsureStack();
 		switch (type.Kind)
 		{
 			case SpirvTypeKind.Bool:

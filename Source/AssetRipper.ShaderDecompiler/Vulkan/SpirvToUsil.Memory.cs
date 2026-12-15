@@ -508,6 +508,7 @@ internal sealed partial class SpirvToUsil
 	/// </summary>
 	private SpirvValue? LoadComposite(AccessPath path, SpirvType type)
 	{
+		EnsureStack();
 		int length = type.Kind switch
 		{
 			SpirvTypeKind.Array or SpirvTypeKind.Matrix => type.Count,
@@ -624,6 +625,7 @@ internal sealed partial class SpirvToUsil
 	/// </summary>
 	private void StoreValue(AccessPath path, SpirvValue value, SpirvInstruction? instruction)
 	{
+		EnsureStack();
 		if (value.Elements is not null)
 		{
 			SpirvValue[] elements = value.RowMatrix ? Transpose(value).Elements! : value.Elements;
