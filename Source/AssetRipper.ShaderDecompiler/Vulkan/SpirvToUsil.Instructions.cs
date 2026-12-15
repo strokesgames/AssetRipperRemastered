@@ -22,7 +22,12 @@ internal sealed partial class SpirvToUsil
 			case SpirvOp.Phi:
 			case SpirvOp.SelectionMerge:
 			case SpirvOp.LoopMerge:
+				break;
 			case SpirvOp.MemoryBarrier:
+				if (!TryConvertMemoryBarrier(instruction))
+				{
+					Unsupported(instruction, "the memory semantics are not a constant");
+				}
 				break;
 			case SpirvOp.Variable:
 				DeclareLocalVariable(instruction, module.GetType(GetResultType(instruction).ElementType));
@@ -38,6 +43,7 @@ internal sealed partial class SpirvToUsil
 				ConvertAccessChain(instruction);
 				break;
 			case SpirvOp.CopyObject:
+			case SpirvOp.CopyLogical:
 				if (paths.ContainsKey(instruction[2]) || variables.ContainsKey(instruction[2]))
 				{
 					paths[instruction[1]] = ResolvePointer(instruction[2]);
@@ -176,7 +182,10 @@ internal sealed partial class SpirvToUsil
 				Binary(instruction, UsilInstructionType.Multiply);
 				break;
 			case SpirvOp.FDiv:
-				Binary(instruction, UsilInstructionType.Divide);
+				if (!TryConvertFragCoordReciprocal(instruction))
+				{
+					Binary(instruction, UsilInstructionType.Divide);
+				}
 				break;
 			case SpirvOp.IAdd:
 				IntegerBinary(instruction, UsilInstructionType.Add, IsUnsignedResult(instruction));
@@ -376,6 +385,33 @@ internal sealed partial class SpirvToUsil
 				break;
 			case SpirvOp.FunctionCall:
 				InlineCall(instruction);
+				break;
+			case SpirvOp.VectorInsertDynamic:
+				ConvertInsertDynamic(instruction);
+				break;
+			case SpirvOp.ImageTexelPointer:
+				// Only atomic operations use texel pointers; they read the image and coordinates themselves.
+				break;
+			case >= SpirvOp.AtomicLoad and <= SpirvOp.AtomicXor:
+				if (!TryConvertAtomic(instruction))
+				{
+					Unsupported(instruction, "the atomic operation's target or type is not supported");
+					if (instruction.Op != SpirvOp.AtomicStore)
+					{
+						values[instruction[1]] = CreateZero(GetResultType(instruction));
+					}
+				}
+				break;
+			case SpirvOp.DemoteToHelperInvocation:
+				// Direct3D's discard lets the pixel go on as a helper for the derivatives of its neighbors, as demotion does.
+				Emit(UsilInstructionType.Discard, null);
+				break;
+			case >= SpirvOp.GroupNonUniformElect and <= SpirvOp.GroupNonUniformQuadSwap:
+				if (!TryConvertGroupNonUniform(instruction))
+				{
+					Unsupported(instruction, "HLSL has no wave function for this operation, scope or group operation");
+					values[instruction[1]] = CreateZero(GetResultType(instruction));
+				}
 				break;
 			default:
 				Unsupported(instruction);
@@ -683,6 +719,11 @@ internal sealed partial class SpirvToUsil
 		SpirvValue whenTrue = GetValue(instruction[3]);
 		if (whenTrue.Operand is null)
 		{
+			if (TrySelectComposite(instruction) is { } selected)
+			{
+				values[instruction[1]] = selected;
+				return;
+			}
 			Unsupported(instruction, "selecting between composites is not supported");
 			values[instruction[1]] = CreateZero(GetResultType(instruction));
 			return;
