@@ -75,9 +75,7 @@ internal sealed class HlslComputeKernelWriter
 			: "1, 1, 1";
 		builder.Append(tabs).Append("[numthreads(").Append(numThreads).Append(")]\n");
 		HlslFunctionInterface functionInterface = new($"void {kernelName}({string.Join(", ", parameters)})", "void", [], []);
-		UShaderFunctionToHlsl writer = new(program, functionInterface, indent);
-		builder.Append(writer.WriteFunction());
-		Unhandled.AddRange(writer.UnhandledInstructions);
+		builder.Append(Naming.HlslProgramNaming.WriteFunction(program, functionInterface, indent, Unhandled));
 	}
 
 	/// <summary>

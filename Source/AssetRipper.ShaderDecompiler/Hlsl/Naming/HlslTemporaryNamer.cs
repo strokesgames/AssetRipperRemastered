@@ -47,7 +47,45 @@ internal sealed class HlslTemporaryNamer
 				namer.names[variable] = name;
 			}
 		}
+		namer.DropIntermediateNames();
 		return namer.names;
+	}
+
+	/// <summary>
+	/// Takes the name away from parts of a value that only feed the value itself, such as the partial products of a matrix
+	/// multiplication that SSA programs keep in separate variables, so that only the finished value has the name.
+	/// </summary>
+	private void DropIntermediateNames()
+	{
+		Dictionary<HlslTemporaryVariable, HashSet<string>> consumers = [];
+		foreach (UsilInstruction instruction in instructions)
+		{
+			HlslTemporaryVariable? destination = instruction.DestOperand is { OperandType: UsilOperandType.TempRegister } dest
+				? webs.Operands.GetValueOrDefault(dest)
+				: null;
+			// Anything but a named temporary destination is a use of the value itself; the empty name stands for it.
+			string consumer = destination is not null ? names.GetValueOrDefault(destination, string.Empty) : string.Empty;
+			foreach (UsilOperand source in instruction.SrcOperands)
+			{
+				if (source.OperandType == UsilOperandType.TempRegister && webs.Operands.TryGetValue(source, out HlslTemporaryVariable? variable)
+					&& !ReferenceEquals(variable, destination))
+				{
+					if (!consumers.TryGetValue(variable, out HashSet<string>? set))
+					{
+						set = new HashSet<string>(StringComparer.Ordinal);
+						consumers.Add(variable, set);
+					}
+					set.Add(consumer);
+				}
+			}
+		}
+		foreach ((HlslTemporaryVariable variable, string name) in names.ToList())
+		{
+			if (consumers.TryGetValue(variable, out HashSet<string>? set) && set.Count == 1 && set.Contains(name))
+			{
+				names.Remove(variable);
+			}
+		}
 	}
 
 	private void CountSamples()

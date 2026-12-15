@@ -41,8 +41,8 @@ internal class VulkanProgramConverterTests
 			await Assert.That(result.Hlsl).Contains("_MainTex_ST.xy");
 			await Assert.That(result.Hlsl).Contains("_MainTex.Sample(sampler_MainTex, ");
 			await Assert.That(result.Hlsl).Contains("* _Color");
-			await Assert.That(result.Hlsl).Contains("float4 vertex : POSITION;");
-			await Assert.That(result.Hlsl).Contains("float2 texcoord : TEXCOORD;");
+			await Assert.That(result.Hlsl).Contains("float4 positionOS : POSITION;");
+			await Assert.That(result.Hlsl).Contains("float2 uv0 : TEXCOORD;");
 			await Assert.That(result.Vertex.Program.UnsupportedInstructions).IsEmpty();
 			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
 			await Assert.That(result.VertexReport.Status).IsEqualTo(DecompilationStatus.Ok);
@@ -61,7 +61,7 @@ internal class VulkanProgramConverterTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).DoesNotContain("-out0.y");
+			await Assert.That(result.Hlsl).DoesNotContain("-o.positionCS.y");
 			await Assert.That(result.VertexReport.Reasons).IsEmpty().Because("the flip was found, so nothing is reported");
 		}
 	}
@@ -202,7 +202,7 @@ internal class VulkanProgramConverterTests
 		{
 			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
 			await Assert.That(result.Hlsl).Contains("cbuffer UnityPerDraw");
-			await Assert.That(result.Hlsl).Contains("unity_ObjectToWorld._m00_m10_m20_m30 * in0.xxxx");
+			await Assert.That(result.Hlsl).Contains("unity_ObjectToWorld._m00_m10_m20_m30 * i.uv.xxxx");
 		}
 		VulkanTestPrograms.Compile(result);
 	}

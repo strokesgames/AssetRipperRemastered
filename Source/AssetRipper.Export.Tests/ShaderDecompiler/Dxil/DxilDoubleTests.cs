@@ -29,7 +29,7 @@ internal class DxilDoubleTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(program.UnsupportedInstructions).IsEmpty();
-			await Assert.That(hlsl).Contains("(double)(in0.x)");
+			await Assert.That(hlsl).Contains("(double)(i.texcoord0.x)");
 			await Assert.That(hlsl).Contains("2.0L");
 			await Assert.That(hlsl).Contains("(float)(asdouble(");
 			await DxilRoundTrip.AssertCompilesWithFxc(hlsl);

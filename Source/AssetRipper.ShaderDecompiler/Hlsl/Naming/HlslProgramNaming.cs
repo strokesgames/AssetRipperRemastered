@@ -79,6 +79,31 @@ internal sealed partial class HlslProgramNaming
 	}
 
 	/// <summary>
+	/// Writes a function whose inputs and outputs keep their register variables, with readable temporary names.
+	/// </summary>
+	/// <param name="program">The program.</param>
+	/// <param name="functionInterface">The function's declaration, prologue and epilogue.</param>
+	/// <param name="indent">The indentation.</param>
+	/// <param name="unhandled">Receives the instructions the writer had no HLSL for.</param>
+	public static string WriteFunction(UShaderProgram program, HlslFunctionInterface functionInterface, int indent, List<string> unhandled)
+	{
+		HlslProgramNaming naming = Apply(program, Empty, Empty);
+		try
+		{
+			UShaderFunctionToHlsl writer = new(program, functionInterface with { Naming = naming.Naming }, indent);
+			string text = writer.WriteFunction();
+			unhandled.AddRange(writer.UnhandledInstructions);
+			return text;
+		}
+		finally
+		{
+			naming.Restore();
+		}
+	}
+
+	private static readonly IReadOnlyDictionary<(int Register, int Component), HlslMemberLane> Empty = new Dictionary<(int Register, int Component), HlslMemberLane>();
+
+	/// <summary>
 	/// Gives every operand back its register name.
 	/// </summary>
 	public void Restore()
@@ -119,20 +144,22 @@ internal sealed partial class HlslProgramNaming
 	/// <summary>
 	/// Splits the temporary registers into variables.
 	/// </summary>
-	/// <param name="embedded">The constant buffer operands whose names contain temporary registers, with a stand-in
-	/// operand for each, which the result includes.</param>
+	/// <param name="embedded">The operands whose names contain the text of temporary registers, with the operand of each
+	/// such register, which the result includes.</param>
 	private HlslTemporaryWebs? AnalyzeWebs(out List<(UsilOperand Owner, List<(Match Token, UsilOperand Operand)> Tokens)> embedded)
 	{
 		// Constant buffer names already contain the text of their relative index (see UsilCBufferMetadder). Stand-in
 		// operands make those reads visible to the analysis, and the text is rewritten with the new names afterwards.
-		embedded = AttachEmbeddedIndices();
+		List<(UsilOperand Owner, List<(Match Token, UsilOperand Operand)> Tokens)> owned = [];
+		List<(UsilOperand Owner, List<(Match Token, UsilOperand Operand)> Tokens)> attached = AttachEmbeddedIndices(owned);
+		embedded = [.. attached, .. owned];
 		try
 		{
 			return HlslTemporaryWebs.Analyze(program.Instructions);
 		}
 		finally
 		{
-			foreach ((UsilOperand owner, _) in embedded)
+			foreach ((UsilOperand owner, _) in attached)
 			{
 				owner.ArrayRelative = null;
 			}
@@ -509,19 +536,29 @@ internal sealed partial class HlslProgramNaming
 	/// <summary>
 	/// Attaches a stand-in operand for each temporary register named in the text of a constant buffer name.
 	/// </summary>
-	private List<(UsilOperand Owner, List<(Match Token, UsilOperand Operand)> Tokens)> AttachEmbeddedIndices()
+	/// <param name="owned">Receives the operands whose names contain the text of the index operand they still have.</param>
+	private List<(UsilOperand Owner, List<(Match Token, UsilOperand Operand)> Tokens)> AttachEmbeddedIndices(List<(UsilOperand Owner, List<(Match Token, UsilOperand Operand)> Tokens)> owned)
 	{
 		List<(UsilOperand, List<(Match, UsilOperand)>)> result = [];
 		foreach (UsilInstruction instruction in program.Instructions)
 		{
 			foreach (UsilOperand operand in EnumerateOperands(instruction))
 			{
-				if (!operand.MetadataNameAssigned || operand.ArrayRelative is not null || operand.MetadataName is not { } name
-					|| !name.Contains("tmp", StringComparison.Ordinal))
+				if (!operand.MetadataNameAssigned || operand.MetadataName is not { } name || !name.Contains("tmp", StringComparison.Ordinal))
 				{
 					continue;
 				}
 				List<(Match, UsilOperand)> tokens = [];
+				if (operand.ArrayRelative is not null)
+				{
+					// The name was written from an index the operand still has (see HlslStageChainWriter); that operand is
+					// analyzed like any other, and its token is rewritten with its new name.
+					if (operand.ArrayRelative.OperandType == UsilOperandType.TempRegister && EmbeddedTemporary().Matches(name) is { Count: 1 } own)
+					{
+						owned.Add((operand, [(own[0], operand.ArrayRelative)]));
+					}
+					continue;
+				}
 				foreach (Match match in EmbeddedTemporary().Matches(name))
 				{
 					UsilOperand standIn = new();

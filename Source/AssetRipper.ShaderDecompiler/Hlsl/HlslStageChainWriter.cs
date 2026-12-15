@@ -549,10 +549,7 @@ internal sealed partial class HlslStageChainWriter
 
 	private static string WriteFunction(UShaderProgram program, HlslFunctionInterface functionInterface, int indent, List<string> unhandled)
 	{
-		UShaderFunctionToHlsl writer = new(program, functionInterface, indent);
-		string text = writer.WriteFunction();
-		unhandled.AddRange(writer.UnhandledInstructions);
-		return text;
+		return Naming.HlslProgramNaming.WriteFunction(program, functionInterface, indent, unhandled);
 	}
 
 	private static string WriteStub(int indent, string declaration, string returnType)

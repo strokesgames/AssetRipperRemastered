@@ -120,11 +120,10 @@ internal static class HlslInterfaceNames
 			{
 				name = null;
 			}
-			if (name is null && outputTags.Count == 1 && inputNames.Values.Contains(outputTags.First(), StringComparer.Ordinal))
+			if (name is null && CopiedInput(vertex, output, inputNames) is { } input)
 			{
 				// A copy of a vertex input keeps the input's name.
-				name = outputTags.First();
-				name = name == "uv0" ? "uv" : name;
+				name = input == "uv0" ? "uv" : input;
 			}
 			if (name is not null)
 			{
@@ -132,6 +131,46 @@ internal static class HlslInterfaceNames
 			}
 		}
 		return result;
+	}
+
+	/// <summary>
+	/// The name of the vertex input an output copies from its first component on, or null when something else is
+	/// written to the output.
+	/// </summary>
+	private static string? CopiedInput(UShaderProgram vertex, UsilInputOutput output, IReadOnlyDictionary<(int Register, int Component), string> inputNames)
+	{
+		string? name = null;
+		foreach (UsilInstruction instruction in vertex.Instructions)
+		{
+			if (instruction.DestOperand is not { OperandType: UsilOperandType.OutputRegister } dest || dest.RegisterIndex != output.Register
+				|| !dest.Mask.Any(c => c >= output.FirstComponent && c < output.FirstComponent + output.ComponentCount))
+			{
+				continue;
+			}
+			if (instruction.InstructionType != UsilInstructionType.Move || instruction.Saturate || instruction.SrcOperands.Count != 1
+				|| instruction.SrcOperands[0] is not { OperandType: UsilOperandType.InputRegister, Negative: false, AbsoluteValue: false } source
+				|| source.Mask.Length != dest.Mask.Length)
+			{
+				return null;
+			}
+			for (int lane = 0; lane < dest.Mask.Length; lane++)
+			{
+				// Component k of the output must be component k of the input.
+				int outputComponent = dest.Mask[lane] - output.FirstComponent;
+				string? laneName = inputNames.GetValueOrDefault((source.RegisterIndex, source.Mask[lane]));
+				int inputComponent = 0;
+				while (source.Mask[lane] - inputComponent - 1 >= 0 && inputNames.GetValueOrDefault((source.RegisterIndex, source.Mask[lane] - inputComponent - 1)) == laneName)
+				{
+					inputComponent++;
+				}
+				if (laneName is null || inputComponent != outputComponent || (name is not null && name != laneName))
+				{
+					return null;
+				}
+				name = laneName;
+			}
+		}
+		return name;
 	}
 
 	/// <summary>
