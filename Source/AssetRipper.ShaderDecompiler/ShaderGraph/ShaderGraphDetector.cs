@@ -19,8 +19,8 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph;
 /// </para>
 /// <para>
 /// Other shader editors, such as Amplify Shader Editor, copy the fallback and Shader Graph's URP material editors but name their
-/// passes differently. A Universal shader whose only mark is such a material editor is not taken for a Shader Graph
-/// (<see cref="GraphTargetKind.None"/>): it is neither rebuilt nor listed as a failed graph.
+/// passes differently. A Universal Render Pipeline shader whose only mark is such a material editor is not taken for a Shader Graph
+/// (<see cref="GraphTargetKind.None"/>), whatever its material type: it is neither rebuilt nor listed as a failed graph.
 /// </para>
 /// <para>
 /// This is the only detector: the export's <see cref="Reconstruction.ShaderGraphOrigin"/> and the reconstruction both use it,
@@ -121,7 +121,7 @@ internal static class ShaderGraphDetector
 		}
 
 		GraphTargetKind kind = GetTarget(ref targetId, pipeline, materialType);
-		if (!confirmed && kind is GraphTargetKind.UniversalLit or GraphTargetKind.UniversalUnlit)
+		if (!confirmed && (kind is GraphTargetKind.UniversalLit or GraphTargetKind.UniversalUnlit || string.Equals(pipeline, "UniversalPipeline", StringComparison.Ordinal)))
 		{
 			// The Universal tags would make it a graph the reconstruction rebuilds, but nothing else confirms that Shader Graph wrote
 			// it, and other shader editors use Shader Graph's material editors, so it is not taken for a graph at all.

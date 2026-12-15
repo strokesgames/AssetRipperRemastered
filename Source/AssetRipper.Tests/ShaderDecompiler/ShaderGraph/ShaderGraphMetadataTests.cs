@@ -103,6 +103,24 @@ internal class ShaderGraphMetadataTests
 	}
 
 	[Test]
+	public async Task MaterialEditorAloneDoesNotMakeAGraphWhateverTheUniversalMaterialType()
+	{
+		ISerializedShader otherEditor = CreateShader("Custom/Particles", ("RenderPipeline", "UniversalPipeline"));
+		otherEditor.CustomEditorName = "UnityEditor.ShaderGraphUnlitGUI";
+		otherEditor.SubShaders[0].Passes.AddNew().State.Name = "Forward";
+
+		GraphTargetKind kind = ShaderGraphDetector.Detect(otherEditor, out string targetId, out string evidence, out string reason);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(kind).IsEqualTo(GraphTargetKind.None).Because("a URP shader without a material type tag is not listed as an unsupported graph either");
+			await Assert.That(targetId).IsEmpty();
+			await Assert.That(evidence).IsEmpty();
+			await Assert.That(reason).IsEmpty();
+		}
+	}
+
+	[Test]
 	public async Task BlackboardKeepsNamesTypesAndKeywordsAndDropsTargetProperties()
 	{
 		ISerializedShader shader = CreateShader("Shader Graphs/Props", ("ShaderGraphShader", "true"));

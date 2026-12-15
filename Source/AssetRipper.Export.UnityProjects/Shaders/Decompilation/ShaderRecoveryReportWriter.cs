@@ -182,7 +182,7 @@ public static class ShaderRecoveryReportWriter
 		md.Append("# Shader recovery report (beta)\n\n");
 		md.Append("Shader Decompilation is a beta feature. Decompiled shaders are rebuilt from the compiled programs: they compile, but can still render differently from the original. Shaders that could not be decompiled were exported as dummy shaders, as without this option.\n\n");
 		md.Append(CultureInfo.InvariantCulture, $"- Unity version: {report.UnityVersion}\n");
-		md.Append(CultureInfo.InvariantCulture, $"- Shader export format replaced: {report.ShaderExportMode}\n");
+		md.Append(CultureInfo.InvariantCulture, $"- Shader export format: {report.ShaderExportMode}\n");
 		md.Append(CultureInfo.InvariantCulture, $"- Shader Graph Reconstruction: {(report.ShaderGraphReconstruction ? $"on (reconstructor: {report.ShaderGraphReconstructor ?? "none in this build"})" : "off")}\n\n");
 
 		md.Append("| Measure | Count |\n|---|---|\n");

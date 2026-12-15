@@ -98,6 +98,7 @@ internal class McpSettingsToolTests
 		{
 			await Assert.That(format.GetProperty("description").GetString()).Contains("Decompile is the Remastered beta decompiler");
 			await Assert.That(format.GetProperty("appliesAt").GetString()).IsEqualTo("export");
+			await Assert.That(format.GetProperty("remastered").GetBoolean()).IsTrue().Because("its Decompile value is the Remastered decompiler");
 			await Assert.That(graphs.GetProperty("remastered").GetBoolean()).IsTrue();
 			await Assert.That(graphs.GetProperty("appliesAt").GetString()).IsEqualTo("export");
 			await Assert.That(graphs.GetProperty("default").GetBoolean()).IsFalse();

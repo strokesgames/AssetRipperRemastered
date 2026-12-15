@@ -14,7 +14,7 @@ public sealed class ShaderRecoveryReport
 	/// Creates an empty report.
 	/// </summary>
 	/// <param name="unityVersion">The Unity version of the exported project.</param>
-	/// <param name="shaderExportMode">The shader export format the decompiled shaders replace.</param>
+	/// <param name="shaderExportMode">The shader export format of the export, <see cref="ShaderExportMode.Decompile"/> when it decompiles.</param>
 	/// <param name="shaderGraphReconstruction">Whether Shader Graph reconstruction is on.</param>
 	/// <param name="shaderGraphReconstructor">The name of the installed Shader Graph reconstructor, or null.</param>
 	public ShaderRecoveryReport(UnityVersion unityVersion, ShaderExportMode shaderExportMode, bool shaderGraphReconstruction, string? shaderGraphReconstructor)
@@ -31,7 +31,7 @@ public sealed class ShaderRecoveryReport
 	public UnityVersion UnityVersion { get; }
 
 	/// <summary>
-	/// The shader export format the decompiled shaders replace.
+	/// The shader export format of the export, <see cref="ShaderExportMode.Decompile"/> when it decompiles.
 	/// </summary>
 	public ShaderExportMode ShaderExportMode { get; }
 

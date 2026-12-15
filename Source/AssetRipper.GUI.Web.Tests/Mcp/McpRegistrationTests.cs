@@ -115,7 +115,7 @@ internal partial class McpRegistrationTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(info.GetProperty("remasteredFeatures").GetArrayLength()).IsEqualTo(7);
+			await Assert.That(info.GetProperty("remasteredFeatures").GetArrayLength()).IsEqualTo(9);
 			await Assert.That(info.TryGetProperty("version", out _)).IsTrue();
 		}
 	}
