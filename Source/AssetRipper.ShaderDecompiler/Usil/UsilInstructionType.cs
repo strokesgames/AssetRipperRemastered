@@ -173,5 +173,17 @@ internal enum UsilInstructionType
 	UnityObjectToWorldNormal,
 	WorldSpaceViewDir,
 
+	/// <summary>
+	/// A call of the HLSL function in <see cref="UsilInstruction.Intrinsic"/>: sources as its arguments, the destination
+	/// receives its result.
+	/// </summary>
+	Intrinsic,
+	/// <summary>
+	/// An atomic operation on an unordered access view, the Interlocked function in <see cref="UsilInstruction.Intrinsic"/>:
+	/// view, address (coordinates, element index and byte offset, or byte address), then the values; the destination, if
+	/// any, receives the original value.
+	/// </summary>
+	UavAtomic,
+
 	Comment,
 }

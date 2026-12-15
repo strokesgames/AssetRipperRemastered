@@ -59,4 +59,10 @@ internal sealed class UShaderProgram
 	/// The source instructions the converter could not translate, as disassembly text.
 	/// </summary>
 	public List<string> UnsupportedInstructions { get; } = [];
+
+	/// <summary>
+	/// The Unity <c>#pragma require</c> features the program needs beyond Shader Model 5, such as WaveBasic. A pass with
+	/// any of them is compiled with DXC, see <see cref="ShaderLab.ShaderModel6Pragmas"/>.
+	/// </summary>
+	public SortedSet<string> RequiredFeatures { get; } = new(StringComparer.Ordinal);
 }

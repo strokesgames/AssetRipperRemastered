@@ -40,8 +40,35 @@ internal static class UsilInstructionKinds
 				? UsilValueKind.UInt
 				: UsilValueKind.Float,
 			UsilInstructionType.SampleCountInfo => inst.IsIntUnsigned ? UsilValueKind.UInt : UsilValueKind.Float,
+			UsilInstructionType.Intrinsic or UsilInstructionType.UavAtomic => Storage(inst.Intrinsic?.ResultKind ?? UsilValueKind.Float),
 			_ => UsilValueKind.Float,
 		};
+	}
+
+	/// <summary>
+	/// The storage of a value of <paramref name="kind"/>: booleans are kept as uint masks.
+	/// </summary>
+	private static UsilValueKind Storage(UsilValueKind kind)
+	{
+		return kind == UsilValueKind.Bool ? UsilValueKind.UInt : kind;
+	}
+
+	/// <summary>
+	/// The type an intrinsic's source <paramref name="index"/> is read as.
+	/// </summary>
+	private static UsilValueKind IntrinsicSourceKind(UsilInstruction inst, int index)
+	{
+		if (inst.InstructionType == UsilInstructionType.UavAtomic)
+		{
+			// The view, then the address, then the values.
+			if (index < 2)
+			{
+				return index == 0 ? UsilValueKind.Float : UsilValueKind.UInt;
+			}
+			index -= 2;
+		}
+		IReadOnlyList<UsilValueKind> kinds = inst.Intrinsic?.ArgumentKinds ?? [];
+		return index < kinds.Count ? Storage(kinds[index]) : UsilValueKind.Float;
 	}
 
 	/// <summary>
@@ -114,6 +141,9 @@ internal static class UsilInstructionKinds
 				};
 			case UsilInstructionType.ResourceDimensionInfo:
 				return index == 1 ? UsilValueKind.UInt : UsilValueKind.Float;
+			case UsilInstructionType.Intrinsic:
+			case UsilInstructionType.UavAtomic:
+				return IntrinsicSourceKind(inst, index);
 			default:
 				return UsilValueKind.Float;
 		}

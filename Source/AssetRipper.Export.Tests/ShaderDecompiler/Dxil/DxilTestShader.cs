@@ -12,6 +12,7 @@ internal sealed class DxilTestShader
 	private readonly List<int?> inputs = [];
 	private readonly List<int?> outputs = [];
 	private readonly List<int?> shaderResources = [];
+	private readonly List<int?> views = [];
 	private readonly List<int?> constantBuffers = [];
 	private readonly List<int?> samplers = [];
 	private readonly List<(string Name, int Index, int SystemValue, int ComponentType, int Register, byte Mask)> inputElements = [];
@@ -88,6 +89,21 @@ internal sealed class DxilTestShader
 	}
 
 	/// <summary>
+	/// Adds an unordered access view of the given DXIL resource kind (2 = Texture2D, 10 = typed buffer, 11 = raw buffer,
+	/// 12 = structured buffer) at register u<paramref name="register"/>, with a component type (4 = I32, 5 = U32) or a
+	/// structured stride.
+	/// </summary>
+	public void AddView(int register, int kind, int componentType = 5, int stride = 4)
+	{
+		DxilModuleBuilder m = Module;
+		int extra = kind == 12
+			? m.MetadataNode(m.MetadataInt(1), m.MetadataInt(stride))
+			: m.MetadataNode(m.MetadataInt(0), m.MetadataInt(componentType));
+		views.Add(m.MetadataNode(m.MetadataInt(views.Count), null, m.MetadataString(string.Empty), m.MetadataInt(0), m.MetadataInt(register), m.MetadataInt(1),
+			m.MetadataInt(kind), m.MetadataInt(0), m.MetadataInt(0), m.MetadataInt(0), extra));
+	}
+
+	/// <summary>
 	/// Adds a constant buffer of <paramref name="size"/> bytes at register b<paramref name="register"/>.
 	/// </summary>
 	public void AddConstantBuffer(int register, int size)
@@ -112,7 +128,7 @@ internal sealed class DxilTestShader
 	{
 		DxilModuleBuilder m = Module;
 		int? signatures = m.MetadataNode(List(inputs), List(outputs), null);
-		int resources = m.MetadataNode(List(shaderResources), null, List(constantBuffers), List(samplers));
+		int resources = m.MetadataNode(List(shaderResources), List(views), List(constantBuffers), List(samplers));
 		int entry = m.MetadataNode(m.MetadataValue(Entry), m.MetadataString("main"), signatures, resources, null);
 		m.NamedMetadata("dx.entryPoints", entry);
 		m.NamedMetadata("dx.shaderModel", m.MetadataNode(m.MetadataString(Kind == 0 ? "ps" : "vs"), m.MetadataInt(6), m.MetadataInt(0)));

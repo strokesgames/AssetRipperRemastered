@@ -395,7 +395,7 @@ internal class DxilProgramConverterTests
 	{
 		DxilTestShader shader = PixelShader();
 		DxilModuleBuilder m = shader.Module;
-		Value lanes = m.Call(m.Operation("waveGetLaneCount", m.Int32), 112)!;
+		Value lanes = m.Call(m.Operation("viewID.i32", m.Int32), 138)!;
 		Value value = m.Cast(5, lanes, m.Float);
 		for (int i = 0; i < 4; i++)
 		{
@@ -408,7 +408,7 @@ internal class DxilProgramConverterTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.UnsupportedInstructions.Single()).Contains("WaveGetLaneCount");
+			await Assert.That(program.UnsupportedInstructions.Single()).Contains("ViewID");
 			await Assert.That(hlsl).Contains("ERROR: unsupported DXIL instruction");
 			await AssertCompiles(hlsl);
 		}

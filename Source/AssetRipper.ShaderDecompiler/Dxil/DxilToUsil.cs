@@ -127,6 +127,7 @@ internal sealed partial class DxilToUsil
 			AddControl(UsilInstructionType.Return);
 		}
 		MergeMoves(Shader.Instructions);
+		MergeAttributeEvaluations(Shader.Instructions);
 
 		string tempPrefix = UsilOperand.GetTypeShortForm(UsilOperandType.TempRegister);
 		for (int i = 0; i < registerCount; i++)
@@ -146,6 +147,7 @@ internal sealed partial class DxilToUsil
 		{
 			return;
 		}
+		AssignUnpackedInputRegisters();
 		foreach (DxilSignatureElement element in info.Inputs)
 		{
 			string modifier = element.Interpolation switch

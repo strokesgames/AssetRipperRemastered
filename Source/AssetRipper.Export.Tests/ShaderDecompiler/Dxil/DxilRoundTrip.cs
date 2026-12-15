@@ -3,6 +3,7 @@ using AssetRipper.ShaderDecompiler.Dxil;
 using AssetRipper.ShaderDecompiler.Dxil.Llvm;
 using AssetRipper.ShaderDecompiler.Hlsl;
 using AssetRipper.ShaderDecompiler.Usil;
+using AssetRipper.ShaderDecompiler.Validation;
 using System.Text;
 
 namespace AssetRipper.Export.Tests.ShaderDecompiler.Dxil;
@@ -65,6 +66,16 @@ internal static class DxilRoundTrip
 		builder.Append(declarations.VariantDeclarations[0]);
 		new HlslVariantWriter(vertex, fragment).Write(builder, 0);
 		return builder.ToString();
+	}
+
+	/// <summary>
+	/// Asserts that the fragment function of <paramref name="hlsl"/> compiles with FXC for ps_5_0; skips without FXC.
+	/// </summary>
+	public static async Task AssertCompilesWithFxc(string hlsl)
+	{
+		Skip.Unless(D3DShaderCompiler.IsAvailable, ShaderRoundTrip.Requirement);
+		D3DCompileResult result = D3DShaderCompiler.Compile(hlsl, HlslVariantWriter.FragmentFunctionName, "ps_5_0", []);
+		await Assert.That(result.Success).IsTrue().Because($"{result.Messages}\n{hlsl}");
 	}
 
 	/// <summary>

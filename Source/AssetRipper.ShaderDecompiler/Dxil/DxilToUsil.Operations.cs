@@ -255,7 +255,10 @@ internal sealed partial class DxilToUsil
 				slots[instruction] = new DxilOperandSlot(Special(UsilOperandType.InputCoverageMask));
 				break;
 			case DxilOpCode.PrimitiveID:
-				slots[instruction] = new DxilOperandSlot(Special(UsilOperandType.InputPrimitiveID));
+				if (!TryReadUnpackedInput(instruction, DxilSemanticKind.PrimitiveID))
+				{
+					slots[instruction] = new DxilOperandSlot(Special(UsilOperandType.InputPrimitiveID));
+				}
 				break;
 			case DxilOpCode.BitcastI16toF16:
 			case DxilOpCode.BitcastF16toI16:
@@ -270,7 +273,10 @@ internal sealed partial class DxilToUsil
 				Unary(instruction, arguments, UsilInstructionType.HalfToFloat);
 				break;
 			default:
-				Unsupported(instruction, opcode.ToString());
+				if (!TryConvertShaderModel6Operation(instruction, opcode, arguments))
+				{
+					Unsupported(instruction, opcode.ToString());
+				}
 				break;
 		}
 	}
@@ -311,6 +317,10 @@ internal sealed partial class DxilToUsil
 		}
 		if (element.StartRow < 0)
 		{
+			if (TryReadUnpackedInput(instruction, element.SemanticKind))
+			{
+				return;
+			}
 			switch (element.SemanticKind)
 			{
 				case DxilSemanticKind.PrimitiveID:
@@ -767,6 +777,11 @@ internal sealed partial class DxilToUsil
 	private void TextureLoad(LlvmInstruction instruction, ReadOnlySpan<LlvmValue> arguments)
 	{
 		// textureLoad(texture, mip level or sample index, c0, c1, c2, o0, o1, o2)
+		if (GetHandle(arguments[1], DxilResourceClass.UnorderedAccess) is { } view && !UsesStatus(instruction))
+		{
+			LoadTypedView(instruction, view, arguments.Slice(3, 3));
+			return;
+		}
 		DxilHandleSlot? texture = GetHandle(arguments[1], DxilResourceClass.ShaderResource);
 		if (texture is null || UsesStatus(instruction))
 		{
@@ -811,6 +826,11 @@ internal sealed partial class DxilToUsil
 	private void BufferLoad(LlvmInstruction instruction, ReadOnlySpan<LlvmValue> arguments)
 	{
 		// bufferLoad(buffer, index, offset); rawBufferLoad(buffer, index, offset, mask, alignment)
+		if (GetHandle(arguments[1], DxilResourceClass.UnorderedAccess) is { Resource.Kind: DxilResourceKind.TypedBuffer } view && !UsesStatus(instruction))
+		{
+			LoadTypedView(instruction, view, arguments.Slice(2, 1));
+			return;
+		}
 		DxilHandleSlot? buffer = GetHandle(arguments[1], DxilResourceClass.ShaderResource);
 		DxilResourceKind kind = buffer?.Resource?.Kind ?? DxilResourceKind.Invalid;
 		if (buffer is null || UsesStatus(instruction) || kind is not (DxilResourceKind.TypedBuffer or DxilResourceKind.RawBuffer or DxilResourceKind.StructuredBuffer))
@@ -841,6 +861,29 @@ internal sealed partial class DxilToUsil
 				load.SrcOperands.Add(ResourceOperand(UsilOperandType.ResourceRegister, buffer.Register, [.. mask]));
 				break;
 		}
+		output.Add(load);
+		slots[instruction] = new DxilVectorSlot(register);
+	}
+
+	/// <summary>
+	/// A load from a typed unordered access view, such as a read of an RWTexture2D, at the given coordinates.
+	/// </summary>
+	private void LoadTypedView(LlvmInstruction instruction, DxilHandleSlot view, ReadOnlySpan<LlvmValue> coordinates)
+	{
+		DxilResourceKind kind = view.Resource?.Kind ?? DxilResourceKind.Texture2D;
+		int count = kind switch
+		{
+			DxilResourceKind.Texture1D or DxilResourceKind.TypedBuffer => 1,
+			DxilResourceKind.Texture1DArray or DxilResourceKind.Texture2D => 2,
+			_ => 3,
+		};
+		int[] mask = GetUsedComponents(instruction, 4);
+		int register = AllocateRegister();
+		UsilInstruction load = new();
+		load.InstructionType = UsilInstructionType.LoadUavTyped;
+		load.DestOperand = Temp(register, mask);
+		load.SrcOperands.Add(Compose(coordinates[..Math.Min(count, coordinates.Length)]));
+		load.SrcOperands.Add(ResourceOperand(UsilOperandType.UavRegister, view.Register, [.. mask]));
 		output.Add(load);
 		slots[instruction] = new DxilVectorSlot(register);
 	}
