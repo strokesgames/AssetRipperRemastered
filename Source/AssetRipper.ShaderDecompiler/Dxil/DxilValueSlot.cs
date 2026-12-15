@@ -36,6 +36,18 @@ internal sealed class DxilVectorSlot(int register) : DxilValueSlot
 }
 
 /// <summary>
+/// A vector value kept as one operand per element, built by insertelement and shufflevector.
+/// </summary>
+/// <param name="lanes">The elements; every use gets a copy.</param>
+internal sealed class DxilLanesSlot(UsilOperand[] lanes) : DxilValueSlot
+{
+	/// <summary>
+	/// The elements; every use gets a copy.
+	/// </summary>
+	public IReadOnlyList<UsilOperand> Lanes { get; } = lanes;
+}
+
+/// <summary>
 /// A 16-byte row of a constant buffer, from cbufferLoadLegacy; its members are read in place.
 /// </summary>
 /// <param name="row">The constant buffer operand without a component selection.</param>

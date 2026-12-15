@@ -445,6 +445,15 @@ internal sealed partial class DxilToUsil
 			case LlvmOpcode.ExtractValue:
 				ConvertExtractValue(instruction);
 				break;
+			case LlvmOpcode.ExtractElement:
+				ConvertExtractElement(instruction);
+				break;
+			case LlvmOpcode.InsertElement:
+				ConvertInsertElement(instruction);
+				break;
+			case LlvmOpcode.ShuffleVector:
+				ConvertShuffleVector(instruction);
+				break;
 			case LlvmOpcode.Call:
 				ConvertCall(instruction);
 				break;
