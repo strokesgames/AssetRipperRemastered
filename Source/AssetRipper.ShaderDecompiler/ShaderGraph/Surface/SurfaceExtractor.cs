@@ -469,6 +469,17 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 				continue;
 			}
 			SgExpression[] constants = [.. node.Children.Where(c => c.Op == SgOp.Constant)];
+			if (constants.Length == 0 && node.Children.FirstOrDefault(IsVariableDiffuseShare) is { } variableShare)
+			{
+				// A metallic that is not constant: the share is 0.96 - 0.96 * metallic, a factor of its own.
+				SgExpression[] albedo = [.. node.Children.Where(c => !ReferenceEquals(c, variableShare) && IsSurface(c))];
+				if (albedo.Length > 0 && IsSurface(variableShare))
+				{
+					best = factory.Multiply(albedo);
+					bestDistance = 0;
+				}
+				continue;
+			}
 			if (constants.Length != 1 || constants[0].Value <= 0 || constants[0].Value > OneMinusDielectricSpecular + 1e-4f)
 			{
 				continue;
@@ -488,6 +499,16 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 			}
 		}
 		return best;
+	}
+
+	/// <summary>
+	/// Whether <paramref name="factor"/> is the diffuse share of a metallic that is not constant: <c>0.96 - 0.96 * metallic</c>.
+	/// </summary>
+	private static bool IsVariableDiffuseShare(SgExpression factor)
+	{
+		return factor.Op == SgOp.Add && factor.Children.Length == 2
+			&& factor.Children.Any(c => MathF.Abs(c.Value - OneMinusDielectricSpecular) < 1e-4f && c.Op == SgOp.Constant)
+			&& factor.Children.Any(c => c.Op == SgOp.Multiply && c.Children.Any(f => f.Op == SgOp.Constant && MathF.Abs(f.Value + OneMinusDielectricSpecular) < 1e-4f));
 	}
 
 	private void ExtractNormal(GraphPassSet passes, SurfaceBlock block)
