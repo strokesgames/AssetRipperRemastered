@@ -18,15 +18,15 @@ internal sealed partial class HlslStageChainWriter
 		int inputCount = Math.Max(info.InputControlPointCount, 1);
 		int outputCount = info.OutputControlPointCount > 0 ? info.OutputControlPointCount : inputCount;
 		int constantCount = Math.Max(info.PatchConstantRegisterCount, 1);
-		string inputPatch = $"InputPatch<{input.Name}, {inputCount.ToString(CultureInfo.InvariantCulture)}> {InputPatch}";
-		string outputPatch = $"OutputPatch<{output.Name}, {outputCount.ToString(CultureInfo.InvariantCulture)}> {OutputPatch}";
+		string inputPatch = $"InputPatch<{input.Name}, {inputCount.ToString(CultureInfo.InvariantCulture)}> {InputPatchName}";
+		string outputPatch = $"OutputPatch<{output.Name}, {outputCount.ToString(CultureInfo.InvariantCulture)}> {OutputPatchName}";
 		string constantArray = $"{PatchConstantArray}[{constantCount.ToString(CultureInfo.InvariantCulture)}]";
 		List<UShaderProgram> phases = info.Phases.Select(p => p.Program).ToList();
 		string primitiveId = HlslNamingUtils.GetSpecialInputOutputName(UsilOperandType.InputPrimitiveID);
 
 		StringBuilder text = new();
-		text.Append(WriteAccessors(indent, HullFunctionName, [program, .. phases], UsilOperandType.InputControlPointRegister, GetVertexInputs(program), input, InputPatch));
-		text.Append(WriteAccessors(indent, HullFunctionName, phases, UsilOperandType.OutputControlPointRegister, program.Outputs, output, OutputPatch));
+		text.Append(WriteAccessors(indent, HullFunctionName, [program, .. phases], UsilOperandType.InputControlPointRegister, GetVertexInputs(program), input, InputPatchName));
+		text.Append(WriteAccessors(indent, HullFunctionName, phases, UsilOperandType.OutputControlPointRegister, program.Outputs, output, OutputPatchName));
 
 		// Each phase is a function; the patch constant function calls them in program order.
 		bool usesOutputPatch = phases.Any(p => UsesOperand(p, UsilOperandType.OutputControlPointRegister));
@@ -46,12 +46,12 @@ internal sealed partial class HlslStageChainWriter
 			if (UsesOperand(phase.Program, UsilOperandType.InputControlPointRegister))
 			{
 				parameters.Add(inputPatch);
-				arguments.Add(InputPatch);
+				arguments.Add(InputPatchName);
 			}
 			if (UsesOperand(phase.Program, UsilOperandType.OutputControlPointRegister))
 			{
 				parameters.Add(outputPatch);
-				arguments.Add(OutputPatch);
+				arguments.Add(OutputPatchName);
 			}
 			if (UsesOperand(phase.Program, UsilOperandType.InputPrimitiveID))
 			{
@@ -147,7 +147,7 @@ internal sealed partial class HlslStageChainWriter
 			text.Append(tabs).Append("{\n");
 			if (ReferenceEquals(input, output))
 			{
-				text.Append(tabs).Append("\treturn ").Append(InputPatch).Append('[').Append(controlPointId).Append("];\n");
+				text.Append(tabs).Append("\treturn ").Append(InputPatchName).Append('[').Append(controlPointId).Append("];\n");
 			}
 			else
 			{
@@ -156,7 +156,7 @@ internal sealed partial class HlslStageChainWriter
 				{
 					HlslStageMember? source = member.Source is null ? null : HlslStageStructs.FindMember(input.Members, member.Source);
 					string value = source is not null && string.Equals(source.Type, member.Type, StringComparison.Ordinal)
-						? $"{InputPatch}[{controlPointId}].{source.Name}"
+						? $"{InputPatchName}[{controlPointId}].{source.Name}"
 						: "0";
 					text.Append(tabs).Append('\t').Append(ResultName).Append('.').Append(member.Name).Append(" = ").Append(value).Append(";\n");
 				}
@@ -174,11 +174,11 @@ internal sealed partial class HlslStageChainWriter
 		HlslStageStruct output = domainOutput!;
 		HlslStageStruct? constants = domainPatchConstants;
 		int count = Math.Max(info.InputControlPointCount, 1);
-		string outputPatch = $"OutputPatch<{input.Name}, {count.ToString(CultureInfo.InvariantCulture)}> {OutputPatch}";
+		string outputPatch = $"OutputPatch<{input.Name}, {count.ToString(CultureInfo.InvariantCulture)}> {OutputPatchName}";
 		string domainName = info.Domain.Length > 0 ? info.Domain : "tri";
 
 		StringBuilder text = new();
-		text.Append(WriteAccessors(indent, DomainFunctionName, [program], UsilOperandType.InputControlPointRegister, GetVertexInputs(program), input, OutputPatch));
+		text.Append(WriteAccessors(indent, DomainFunctionName, [program], UsilOperandType.InputControlPointRegister, GetVertexInputs(program), input, OutputPatchName));
 
 		List<string> parameters = [];
 		List<string> prologue = [];

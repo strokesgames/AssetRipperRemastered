@@ -50,8 +50,8 @@ internal sealed partial class HlslStageChainWriter
 	private const string VertexInput = "v";
 	private const string FragmentInput = "i";
 	private const string GeometryInput = "i";
-	private const string InputPatch = "ip";
-	private const string OutputPatch = "op";
+	private const string InputPatchName = "ip";
+	private const string OutputPatchName = "op";
 	private const string PatchConstantInput = "patch";
 	private const string PatchConstantArray = "pc";
 	private const string ResultName = "o";
