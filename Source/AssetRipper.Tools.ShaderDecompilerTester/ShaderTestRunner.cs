@@ -69,6 +69,7 @@ internal static class ShaderTestRunner
 			File.WriteAllText(Path.Combine(shaderFolder, fileNames[i]), result.Text, new UTF8Encoding(false));
 
 			ShaderTestResult testResult = new(result, shader.Collection.Name, shader.PathID, $"shaders/{fileNames[i]}", stopwatch.Elapsed.TotalSeconds);
+			CheckSamplerNames(testResult);
 			if (compile)
 			{
 				CompilePasses(testResult, options.CompileFlags);
@@ -83,6 +84,21 @@ internal static class ShaderTestRunner
 		});
 
 		return [.. results];
+	}
+
+	/// <summary>
+	/// Records the sampler names Unity would reject in each pass. D3DCompile accepts any sampler name, so the compile check
+	/// alone does not find them.
+	/// </summary>
+	private static void CheckSamplerNames(ShaderTestResult testResult)
+	{
+		foreach (PassReport pass in testResult.Result.Passes)
+		{
+			if (pass.HlslProgram.Length > 0)
+			{
+				testResult.RejectedSamplers[pass] = UnitySamplerNameValidator.FindRejectedSamplers(pass.HlslProgram);
+			}
+		}
 	}
 
 	private static void CompilePasses(ShaderTestResult testResult, uint flags)

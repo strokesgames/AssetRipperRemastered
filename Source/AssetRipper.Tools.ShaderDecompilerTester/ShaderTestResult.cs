@@ -16,4 +16,9 @@ internal sealed record class ShaderTestResult(ShaderDecompilationResult Result, 
 	/// The compile results per variant.
 	/// </summary>
 	public Dictionary<VariantReport, List<CompileResult>> Compiles { get; } = [];
+
+	/// <summary>
+	/// The sampler names Unity would reject, per pass with a program block, see <see cref="AssetRipper.ShaderDecompiler.Validation.UnitySamplerNameValidator"/>.
+	/// </summary>
+	public Dictionary<PassReport, List<string>> RejectedSamplers { get; } = [];
 }

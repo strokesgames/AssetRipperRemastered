@@ -238,9 +238,10 @@ internal sealed class HlslDeclarationBuilder
 				string name = ShaderResourceNames.GetResourceName(parameters, resource.Register);
 				AddResource(items, registers, resource, name, 2, string.Empty);
 			}
+			Dictionary<int, string> samplerNames = ShaderResourceNames.GetSamplerNames(program, parameters);
 			foreach ((int register, bool comparison) in program.Samplers)
 			{
-				string name = ShaderResourceNames.GetSamplerName(parameters, register);
+				string name = samplerNames[register];
 				AddItem(items, new Item($"sampler:{name}", 3, register, [$"{(comparison ? "SamplerComparisonState" : "SamplerState")} {name};"], []), registers);
 			}
 			foreach (UsilResource uav in program.Uavs.Values)

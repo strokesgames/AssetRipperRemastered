@@ -31,13 +31,18 @@ internal static class ShaderRoundTrip
 	/// <summary>
 	/// Runs the round trip for a source with the entry points <c>vert</c> and <c>frag</c>.
 	/// </summary>
-	public static Result Run(string source, string profileSuffix = "5_0")
+	/// <param name="source">The HLSL source.</param>
+	/// <param name="profileSuffix">The shader model of the profiles, such as 5_0.</param>
+	/// <param name="adjustParameters">Changes the rebuilt metadata of both programs, to model what Unity does not record.</param>
+	public static Result Run(string source, string profileSuffix = "5_0", Action<ShaderParameters>? adjustParameters = null)
 	{
 		Skip.Unless(D3DShaderCompiler.IsAvailable, Requirement);
 		DxbcContainer vertex = Compile(source, "vert", $"vs_{profileSuffix}");
 		DxbcContainer fragment = Compile(source, "frag", $"ps_{profileSuffix}");
 		ShaderParameters vertexParameters = CreateParameters(vertex);
 		ShaderParameters fragmentParameters = CreateParameters(fragment);
+		adjustParameters?.Invoke(vertexParameters);
+		adjustParameters?.Invoke(fragmentParameters);
 		UShaderProgram vertexProgram = Convert(vertex, vertexParameters);
 		UShaderProgram fragmentProgram = Convert(fragment, fragmentParameters);
 

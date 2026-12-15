@@ -8,28 +8,30 @@ namespace AssetRipper.ShaderDecompiler.Usil.Metadders;
 /// </summary>
 /// <remarks>
 /// The texture is named from its own register, never from the sampler, because one sampler can serve several textures.
-/// Resource operands also take the component type of the declared resource, so that loads from integer textures keep their bits.
+/// Samplers are named once per program, see <see cref="ShaderResourceNames.GetSamplerNames"/>, so that their uses match
+/// the declarations. Resource operands also take the component type of the declared resource, so that loads from integer textures keep their bits.
 /// </remarks>
 internal sealed class UsilResourceMetadder : IUsilOptimizer
 {
 	/// <inheritdoc/>
 	public bool Run(UShaderProgram shader, ShaderParameters shaderParameters)
 	{
+		Dictionary<int, string> samplerNames = ShaderResourceNames.GetSamplerNames(shader, shaderParameters);
 		foreach (UsilInstruction instruction in shader.Instructions)
 		{
 			if (instruction.DestOperand is not null)
 			{
-				Name(instruction.DestOperand, shader, shaderParameters);
+				Name(instruction.DestOperand, shader, shaderParameters, samplerNames);
 			}
 			foreach (UsilOperand operand in instruction.SrcOperands)
 			{
-				Name(operand, shader, shaderParameters);
+				Name(operand, shader, shaderParameters, samplerNames);
 			}
 		}
 		return true;
 	}
 
-	private static void Name(UsilOperand operand, UShaderProgram shader, ShaderParameters shaderParameters)
+	private static void Name(UsilOperand operand, UShaderProgram shader, ShaderParameters shaderParameters, Dictionary<int, string> samplerNames)
 	{
 		switch (operand.OperandType)
 		{
@@ -42,7 +44,7 @@ internal sealed class UsilResourceMetadder : IUsilOptimizer
 				}
 				break;
 			case UsilOperandType.SamplerRegister:
-				operand.MetadataName = ShaderResourceNames.GetSamplerName(shaderParameters, operand.RegisterIndex);
+				operand.MetadataName = samplerNames[operand.RegisterIndex];
 				operand.MetadataNameAssigned = true;
 				break;
 			case UsilOperandType.UavRegister:

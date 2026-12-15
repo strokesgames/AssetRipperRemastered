@@ -1,3 +1,4 @@
+using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.Validation;
 
 namespace AssetRipper.Tests.ShaderDecompiler;
@@ -352,6 +353,33 @@ internal class HlslRoundTripTests
 		{
 			await AssertSameProgram(result.Vertex, result.Hlsl);
 			await AssertSameProgram(result.Fragment, result.Hlsl);
+		}
+	}
+
+	[Test]
+	public async Task SamplerOfAGlobalTextureIsNamedAfterTheTexture()
+	{
+		// Unity records no sampler index for global textures such as _CameraDepthTexture, and rejects placeholder sampler names.
+		ShaderRoundTrip.Result result = ShaderRoundTrip.Run(PassThroughVertex + """
+			Texture2D _CameraDepthTexture; SamplerState sampler_CameraDepthTexture;
+			float4 frag(v2f i) : SV_Target { return _CameraDepthTexture.Sample(sampler_CameraDepthTexture, i.uv.xy).xxxx; }
+			""", adjustParameters: ForgetSamplerIndices);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("SamplerState sampler_CameraDepthTexture;");
+			await Assert.That(result.Hlsl).Contains("_CameraDepthTexture.Sample(sampler_CameraDepthTexture, ");
+			await Assert.That(UnitySamplerNameValidator.FindRejectedSamplers(result.Hlsl)).IsEmpty();
+			await AssertSameProgram(result.Fragment, result.Hlsl);
+		}
+	}
+
+	private static void ForgetSamplerIndices(ShaderParameters parameters)
+	{
+		for (int i = 0; i < parameters.Textures.Count; i++)
+		{
+			TextureParameter texture = parameters.Textures[i];
+			parameters.Textures[i] = new TextureParameter(texture.Name, texture.Index, -1, texture.IsMultisampled, texture.Dimension);
 		}
 	}
 

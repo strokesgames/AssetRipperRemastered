@@ -81,6 +81,7 @@ internal static class ReportWriter
 			writer.WriteNumber("variantsFound", pass.VariantsFound);
 			writer.WriteNumber("variantsEmitted", pass.VariantsEmitted);
 			WriteStrings(writer, "unsupportedStages", pass.UnsupportedStages);
+			WriteStrings(writer, "rejectedSamplers", test.RejectedSamplers.GetValueOrDefault(pass) ?? []);
 
 			writer.WriteStartArray("variants");
 			foreach (VariantReport variant in pass.Variants)
@@ -205,6 +206,10 @@ internal static class ReportWriter
 		public Dictionary<string, int> CompileErrors { get; } = new(StringComparer.Ordinal);
 		public MatchTotals Match { get; } = new();
 		public Dictionary<string, int> CompileErrorLines { get; } = new(StringComparer.Ordinal);
+		public int SamplerPassesChecked { get; private set; }
+		public int SamplerPassesRejected { get; private set; }
+		public int SamplerShadersRejected { get; private set; }
+		public Dictionary<string, int> RejectedSamplers { get; } = new(StringComparer.Ordinal);
 
 		public static Summary Create(IReadOnlyList<ShaderTestResult> results)
 		{
@@ -213,6 +218,13 @@ internal static class ReportWriter
 			foreach (ShaderTestResult test in results)
 			{
 				Increment(summary.ShaderStatus, test.Result.Status.ToString());
+				summary.SamplerPassesChecked += test.RejectedSamplers.Count;
+				summary.SamplerPassesRejected += test.RejectedSamplers.Values.Count(r => r.Count > 0);
+				summary.SamplerShadersRejected += test.RejectedSamplers.Values.Any(r => r.Count > 0) ? 1 : 0;
+				foreach (string name in test.RejectedSamplers.Values.SelectMany(r => r))
+				{
+					Increment(summary.RejectedSamplers, name);
+				}
 				foreach (PassReport pass in test.Result.Passes)
 				{
 					Increment(summary.PassStatus, pass.Status.ToString());
@@ -334,6 +346,12 @@ internal static class ReportWriter
 			WriteCounts(writer, "errorCodes", CompileErrors);
 			WriteCounts(writer, "firstErrors", CompileErrorLines);
 			writer.WriteEndObject();
+			writer.WriteStartObject("unitySamplerNames");
+			writer.WriteNumber("passesChecked", SamplerPassesChecked);
+			writer.WriteNumber("passesRejected", SamplerPassesRejected);
+			writer.WriteNumber("shadersRejected", SamplerShadersRejected);
+			WriteCounts(writer, "rejectedNames", RejectedSamplers);
+			writer.WriteEndObject();
 			Match.WriteJson(writer);
 			writer.WriteEndObject();
 		}
@@ -356,7 +374,9 @@ internal static class ReportWriter
 			builder.AppendLine(CultureInfo.InvariantCulture, $"Sub-programs: {SubPrograms}; variants found {VariantsFound}, written {VariantsEmitted} ({FormatCounts(VariantStatus)})");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"Stages: {FormatCounts(StageStatus)}");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"D3DCompile: vertex {VertexOk}/{VertexCompiled} ({Percent(VertexOk, VertexCompiled)}), fragment {FragmentOk}/{FragmentCompiled} ({Percent(FragmentOk, FragmentCompiled)}), both {VariantsBothOk}/{VariantsCompiled} ({Percent(VariantsBothOk, VariantsCompiled)})");
+			builder.AppendLine(CultureInfo.InvariantCulture, $"Unity sampler names: rejected in {SamplerPassesRejected}/{SamplerPassesChecked} passes ({SamplerShadersRejected} shaders)");
 			Match.AppendText(builder);
+			AppendTop(builder, "Samplers Unity would reject (passes)", RejectedSamplers, 15);
 			AppendTop(builder, "Stage failures", StageFailures, 15);
 			AppendTop(builder, "Unsupported DXBC instructions", Unsupported, 30);
 			AppendTop(builder, "Unhandled USIL instructions", Unhandled, 30);
