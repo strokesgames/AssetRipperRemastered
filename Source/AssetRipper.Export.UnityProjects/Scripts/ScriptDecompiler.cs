@@ -29,6 +29,14 @@ internal class ScriptDecompiler
 	/// </summary>
 	public List<string> Errors { get; } = [];
 
+	/// <summary>
+	/// Whether an assembly, by name, is exported as decompiled source.
+	/// </summary>
+	/// <remarks>
+	/// The accessibility an override needs depends on how the compiler sees the member it overrides. See <see cref="OverrideAccessibilityTransform"/>.
+	/// </remarks>
+	public Func<string, bool> IsDecompiledAssembly { get; set; } = _ => false;
+
 	public ScriptDecompiler(IAssemblyManager assemblyManager) : this(new ILSpyAssemblyResolver(assemblyManager), assemblyManager.ScriptingBackend) { }
 	private ScriptDecompiler(ILSpyAssemblyResolver assemblyResolver, ScriptingBackend scriptingBackend)
 	{
@@ -54,7 +62,7 @@ internal class ScriptDecompiler
 		}
 
 		bool shelled = assembly.Name is not null && ShelledAssemblies.Contains(assembly.Name.ToString());
-		CustomWholeProjectDecompiler decompiler = new(settings, assemblyResolver, fileSystem, shelled);
+		CustomWholeProjectDecompiler decompiler = new(settings, assemblyResolver, fileSystem, shelled, IsDecompiledAssembly);
 		if (fileSystem is VirtualFileSystem)
 		{
 			// The decompiler writes files in parallel, and the in-memory file system is not thread-safe.
@@ -80,11 +88,12 @@ internal class ScriptDecompiler
 		}
 	}
 
-	private sealed class CustomWholeProjectDecompiler(DecompilerSettings settings, ILSpyAssemblyResolver assemblyResolver, FileSystem fileSystem, bool shelled) : ILSpyWholeProjectDecompiler(settings, assemblyResolver, NullProjectFileWriter.Instance, fileSystem)
+	private sealed class CustomWholeProjectDecompiler(DecompilerSettings settings, ILSpyAssemblyResolver assemblyResolver, FileSystem fileSystem, bool shelled, Func<string, bool> isDecompiledAssembly) : ILSpyWholeProjectDecompiler(settings, assemblyResolver, NullProjectFileWriter.Instance, fileSystem)
 	{
 		protected override CSharpDecompiler CreateDecompiler(ICSharpCode.Decompiler.TypeSystem.DecompilerTypeSystem ts)
 		{
 			CSharpDecompiler decompiler = base.CreateDecompiler(ts);
+			decompiler.AstTransforms.Add(new OverrideAccessibilityTransform(isDecompiledAssembly));
 			if (shelled)
 			{
 				decompiler.AstTransforms.Add(new ShellBodyTransform());
