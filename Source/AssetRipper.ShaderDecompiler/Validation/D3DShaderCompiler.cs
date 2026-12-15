@@ -23,12 +23,12 @@ public static unsafe partial class D3DShaderCompiler
 	/// </summary>
 	public const string SourceName = "decompiled.hlsl";
 
-	private static readonly Lazy<bool> available = new(CheckAvailable);
+	private static readonly Lazy<bool> Availability = new(CheckAvailable);
 
 	/// <summary>
 	/// Whether the compiler can be used on this machine.
 	/// </summary>
-	public static bool IsAvailable => available.Value;
+	public static bool IsAvailable => Availability.Value;
 
 	/// <summary>
 	/// Compiles <paramref name="source"/>.

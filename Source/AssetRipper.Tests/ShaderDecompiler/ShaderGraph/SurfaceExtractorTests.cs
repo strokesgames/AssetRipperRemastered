@@ -17,7 +17,7 @@ namespace AssetRipper.Tests.ShaderDecompiler.ShaderGraph;
 /// </summary>
 internal class SurfaceExtractorTests
 {
-	private static readonly HashSet<string> Textures = ["_BaseMap", "_NormalMap"];
+	private static readonly HashSet<string> Textures = new(["_BaseMap", "_NormalMap"], StringComparer.Ordinal);
 
 	private static GraphPassProgram Pass(string name, ProgramEvaluation? fragment, ProgramEvaluation? vertex = null)
 	{
@@ -155,7 +155,7 @@ internal class SurfaceExtractorTests
 	public async Task NormalMapInTheTangentFrameBecomesANormalModeSampleNode()
 	{
 		SgExpressionFactory factory = new();
-		Dictionary<string, string> semantics = [];
+		Dictionary<string, string> semantics = new(StringComparer.Ordinal);
 		semantics.Add("TEXCOORD0", SgSource.TangentWorld);
 		semantics.Add("TEXCOORD1", SgSource.NormalWorld);
 		semantics.Add("TEXCOORD2", SgSource.Uv0);

@@ -160,6 +160,6 @@ internal class MslParserTests
 			_ => $"constant {string.Concat(Enumerable.Repeat("array<", Count))}float{string.Concat(Enumerable.Repeat(", 1>", Count))} a;",
 		};
 
-		await Assert.That(() => MslParser.Parse(MetalTranslation.Header + source)).Throws<MslSyntaxException>().WithMessageContaining("deeper than 128 levels");
+		await Assert.That(() => MslParser.Parse(MetalTranslation.Header + source)).Throws<MslSyntaxException>().WithMessageContaining("deeper than 128 levels", StringComparison.Ordinal);
 	}
 }

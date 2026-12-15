@@ -106,7 +106,7 @@ internal class GlslPreprocessorTests
 		}
 		source.Append("M40\n");
 
-		await Assert.That(() => GlslPreprocessor.Process(source.ToString(), [])).Throws<GlslTranslationException>().WithMessageContaining("Macro expansion produces far more text");
+		await Assert.That(() => GlslPreprocessor.Process(source.ToString(), [])).Throws<GlslTranslationException>().WithMessageContaining("Macro expansion produces far more text", StringComparison.Ordinal);
 	}
 
 	[Test]
@@ -119,7 +119,7 @@ internal class GlslPreprocessorTests
 		}
 		source.Append("M1000\n");
 
-		await Assert.That(() => GlslPreprocessor.Process(source.ToString(), [])).Throws<GlslTranslationException>().WithMessageContaining("more than 128 levels deep");
+		await Assert.That(() => GlslPreprocessor.Process(source.ToString(), [])).Throws<GlslTranslationException>().WithMessageContaining("more than 128 levels deep", StringComparison.Ordinal);
 	}
 
 	[Test]
@@ -146,6 +146,6 @@ internal class GlslPreprocessorTests
 		const int Count = 100_000;
 		string expression = string.Concat(Enumerable.Repeat(prefix, Count)) + "1" + string.Concat(Enumerable.Repeat(suffix, Count));
 
-		await Assert.That(() => GlslPreprocessor.Process($"#if {expression}\nint a;\n#endif\n", [])).Throws<GlslTranslationException>().WithMessageContaining("more than 128 levels deep");
+		await Assert.That(() => GlslPreprocessor.Process($"#if {expression}\nint a;\n#endif\n", [])).Throws<GlslTranslationException>().WithMessageContaining("more than 128 levels deep", StringComparison.Ordinal);
 	}
 }

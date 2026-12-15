@@ -135,7 +135,7 @@ internal class DxbcParserTests
 		builder.Bytes(Encoding.ASCII.GetBytes("DXBC")).Bytes(new byte[16]).Int(1).Int(44).Int(1).Int(36);
 		builder.Bytes(Encoding.ASCII.GetBytes("DXIL")).Int(0);
 
-		await Assert.That(() => DxbcContainer.Parse(builder.ToArray())).Throws<DxbcException>().WithMessageContaining("DXIL");
+		await Assert.That(() => DxbcContainer.Parse(builder.ToArray())).Throws<DxbcException>().WithMessageContaining("DXIL", StringComparison.Ordinal);
 	}
 
 	[Test]

@@ -51,7 +51,7 @@ internal class BitcodeParserTests
 	[Test]
 	public async Task DataWithoutTheMagicIsRejected()
 	{
-		await Assert.That(() => BitcodeParser.Parse([0x42, 0x43, 0x00, 0x00, 0, 0, 0, 0])).Throws<DxilException>().WithMessageContaining("magic");
+		await Assert.That(() => BitcodeParser.Parse([0x42, 0x43, 0x00, 0x00, 0, 0, 0, 0])).Throws<DxilException>().WithMessageContaining("magic", StringComparison.Ordinal);
 	}
 
 	[Test]
@@ -164,6 +164,6 @@ internal class BitcodeParserTests
 		writer.Emit(5, 3);
 		writer.ExitBlock();
 
-		await Assert.That(() => BitcodeParser.Parse(writer.ToArray())).Throws<DxilException>().WithMessageContaining("undefined abbreviation");
+		await Assert.That(() => BitcodeParser.Parse(writer.ToArray())).Throws<DxilException>().WithMessageContaining("undefined abbreviation", StringComparison.Ordinal);
 	}
 }

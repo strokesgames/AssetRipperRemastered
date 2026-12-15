@@ -1,5 +1,4 @@
 using AssetRipper.ShaderDecompiler.Blobs;
-
 using static AssetRipper.ShaderDecompiler.Usil.UsilOptimizerUtil;
 
 namespace AssetRipper.ShaderDecompiler.Usil.Optimizers;

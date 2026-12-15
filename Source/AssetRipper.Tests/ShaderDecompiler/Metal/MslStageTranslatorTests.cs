@@ -540,7 +540,7 @@ internal class MslStageTranslatorTests
 			}
 			""";
 
-		await Assert.That(() => MetalTranslation.Translate(source, ShaderType.Fragment)).Throws<MetalProgramException>().WithMessageContaining("more than 256 levels deep");
+		await Assert.That(() => MetalTranslation.Translate(source, ShaderType.Fragment)).Throws<MetalProgramException>().WithMessageContaining("more than 256 levels deep", StringComparison.Ordinal);
 	}
 
 	[Test]

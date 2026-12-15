@@ -15,7 +15,7 @@ internal sealed class UsilAndOptimizer : IUsilOptimizer
 	{
 		bool changes = false;
 
-		HashSet<string> comparisonResultRegisters = [];
+		HashSet<string> comparisonResultRegisters = new(StringComparer.Ordinal);
 
 		List<UsilInstruction> instructions = shader.Instructions;
 		foreach (UsilInstruction instruction in instructions)
@@ -41,16 +41,8 @@ internal sealed class UsilAndOptimizer : IUsilOptimizer
 					instruction.SrcOperands =
 					[
 						leftOperand,
-						new()
-						{
-							OperandType = UsilOperandType.ImmediateFloat,
-							ImmFloat = [1f]
-						},
-						new()
-						{
-							OperandType = UsilOperandType.ImmediateFloat,
-							ImmFloat = [0f]
-						}
+						CreateFloatImmediate(1f),
+						CreateFloatImmediate(0f),
 					];
 
 					if (destOperand is not null)
@@ -72,11 +64,7 @@ internal sealed class UsilAndOptimizer : IUsilOptimizer
 						[
 							cmpOperand,
 							resOperand,
-							new()
-							{
-								OperandType = UsilOperandType.ImmediateFloat,
-								ImmFloat = [0f]
-							}
+							CreateFloatImmediate(0f),
 						];
 					}
 
@@ -92,6 +80,17 @@ internal sealed class UsilAndOptimizer : IUsilOptimizer
 			}
 		}
 		return changes;
+	}
+
+	/// <summary>
+	/// Creates a float immediate operand with no mask.
+	/// </summary>
+	private static UsilOperand CreateFloatImmediate(float value)
+	{
+		UsilOperand operand = new();
+		operand.OperandType = UsilOperandType.ImmediateFloat;
+		operand.ImmFloat = [value];
+		return operand;
 	}
 
 	private static void SetRegisterIsComparison(UsilOperand operand, bool isComparison, HashSet<string> comparisonResultRegisters)

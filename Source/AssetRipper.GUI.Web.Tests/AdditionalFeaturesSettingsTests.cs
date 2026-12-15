@@ -121,7 +121,7 @@ internal partial class AdditionalFeaturesSettingsTests
 			{
 				settings.EnableShaderGraphReconstruction = on;
 				string html = RenderSettings();
-				await Assert.That(GetInput(html, nameof(ExportSettings.EnableShaderGraphReconstruction)).Contains("checked")).IsEqualTo(on);
+				await Assert.That(GetInput(html, nameof(ExportSettings.EnableShaderGraphReconstruction)).Contains("checked", StringComparison.Ordinal)).IsEqualTo(on);
 			}
 		}
 		finally

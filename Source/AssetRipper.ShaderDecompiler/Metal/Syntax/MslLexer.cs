@@ -78,7 +78,7 @@ internal static class MslLexer
 			throw new MslSyntaxException("An #if block is not closed.");
 		}
 
-		List<MslToken> expanded = macros.Count == 0 ? tokens : Expand(tokens, macros, 0, []);
+		List<MslToken> expanded = macros.Count == 0 ? tokens : Expand(tokens, macros, 0, new HashSet<string>(StringComparer.Ordinal));
 		expanded.Add(new MslToken(MslTokenKind.End, string.Empty, lines.Length));
 		return expanded;
 	}

@@ -119,7 +119,7 @@ internal class DxilStructurizerTests
 		cfg.Jump(1, 2);
 		cfg.Jump(2, 1);
 
-		await Assert.That(() => cfg.Structure()).Throws<DxilException>().WithMessageContaining("irreducible");
+		await Assert.That(() => cfg.Structure()).Throws<DxilException>().WithMessageContaining("irreducible", StringComparison.Ordinal);
 	}
 
 	[Test]

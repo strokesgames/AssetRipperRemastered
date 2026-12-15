@@ -51,6 +51,9 @@ internal sealed class UsilReachingDefinitions
 		return instructionIndex * 4 + (component & 3);
 	}
 
+	/// <summary>
+	/// An enclosing loop or switch, with the states that leave it through break and continue.
+	/// </summary>
 	private sealed class Frame(bool isLoop, Dictionary<int, HashSet<int>>? entry)
 	{
 		public bool IsLoop { get; } = isLoop;

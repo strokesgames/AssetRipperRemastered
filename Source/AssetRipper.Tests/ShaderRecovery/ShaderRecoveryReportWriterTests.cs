@@ -8,6 +8,9 @@ using System.Text.Json;
 
 namespace AssetRipper.Tests.ShaderRecovery;
 
+/// <summary>
+/// The JSON report, Markdown summary and log line written by <see cref="ShaderRecoveryReportWriter"/>.
+/// </summary>
 internal class ShaderRecoveryReportWriterTests
 {
 	private const string ProjectRoot = "Export\\ExportedProject";

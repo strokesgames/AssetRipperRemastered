@@ -42,7 +42,7 @@ internal class GlslParserTests
 			_ => string.Concat(Enumerable.Repeat("a ? b : ", Count)) + "c",
 		};
 
-		await Assert.That(() => GlslParser.ParseExpression(expression)).Throws<GlslTranslationException>().WithMessageContaining(TooDeep);
+		await Assert.That(() => GlslParser.ParseExpression(expression)).Throws<GlslTranslationException>().WithMessageContaining(TooDeep, StringComparison.Ordinal);
 	}
 
 	[Test]
@@ -54,7 +54,7 @@ internal class GlslParserTests
 		// A chain is parsed in a loop, but the tree it builds is as deep as it is long, and the translation recurses over it.
 		string expression = string.Join(separator, Enumerable.Repeat("a", 100_000));
 
-		await Assert.That(() => GlslParser.ParseExpression(expression)).Throws<GlslTranslationException>().WithMessageContaining(TooDeep);
+		await Assert.That(() => GlslParser.ParseExpression(expression)).Throws<GlslTranslationException>().WithMessageContaining(TooDeep, StringComparison.Ordinal);
 	}
 
 	[Test]
@@ -62,7 +62,7 @@ internal class GlslParserTests
 	{
 		string expression = "a" + string.Concat(Enumerable.Repeat(".x", 100_000));
 
-		await Assert.That(() => GlslParser.ParseExpression(expression)).Throws<GlslTranslationException>().WithMessageContaining(TooDeep);
+		await Assert.That(() => GlslParser.ParseExpression(expression)).Throws<GlslTranslationException>().WithMessageContaining(TooDeep, StringComparison.Ordinal);
 	}
 
 	[Test]
@@ -71,6 +71,6 @@ internal class GlslParserTests
 		const int Count = 100_000;
 		string source = "void main()\n{\n" + string.Concat(Enumerable.Repeat("if (a) ", Count)) + "a = 1.0;\n}\n";
 
-		await Assert.That(() => GlslParser.Parse(source)).Throws<GlslTranslationException>().WithMessageContaining(TooDeep);
+		await Assert.That(() => GlslParser.Parse(source)).Throws<GlslTranslationException>().WithMessageContaining(TooDeep, StringComparison.Ordinal);
 	}
 }
