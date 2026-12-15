@@ -154,6 +154,7 @@ internal sealed class RecoveryTools
 			evidence.NativeAnalysisAvailable = context.Level3Report?.NativeAnalysisAvailable;
 			evidence.DecompilerErrors = context.DecompilerErrors.Count;
 			evidence.DecompilerErrorExamples.AddRange(context.DecompilerErrors.Take(3));
+			evidence.ScriptLoadProblem = context.ScriptLoadProblem;
 			evidence.LoadedApk = McpJobs.LastLoad()?.Paths.Any(p => p.EndsWith(".apk", StringComparison.OrdinalIgnoreCase)) == true;
 		}
 

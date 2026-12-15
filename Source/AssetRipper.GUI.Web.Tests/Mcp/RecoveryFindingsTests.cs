@@ -88,6 +88,57 @@ internal class RecoveryFindingsTests
 	}
 
 	[Test]
+	public async Task UnreadableAssembliesNameTheMetadataProblemWhenItIsKnown()
+	{
+		const string Problem = "IL2CPP metadata is encrypted or obfuscated: global-metadata.dat starts with DB 00 00 00 instead of IL2CPP's signature AF 1B B1 FA.";
+		RecoveryEvidence evidence = new(new FullConfiguration());
+		evidence.Backend = "Unknown";
+		evidence.AssemblyManagerFailures = 1;
+		evidence.ScriptLoadProblem = Problem;
+		RecoveryFindings.Finding finding = RecoveryFindings.Evaluate(evidence).Single(f => f.Code == "AssembliesUnreadable");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(finding.Message).Contains(Problem);
+			await Assert.That(finding.Message).DoesNotContain("usually");
+			await Assert.That(finding.Count).IsEqualTo(1);
+			await Assert.That(finding.Action).Contains("IL2CPP metadata");
+		}
+	}
+
+	[Test]
+	public async Task MissingMetadataIsAFindingWithoutAnAssemblyManagerError()
+	{
+		// Without global-metadata.dat the game is never treated as IL2CPP, so no assembly manager fails.
+		RecoveryEvidence evidence = new(new FullConfiguration());
+		evidence.Backend = "Unknown";
+		evidence.ScriptLoadProblem = "IL2CPP metadata is missing: GameAssembly.dll is present, but 'global-metadata.dat' does not exist.";
+		RecoveryFindings.Finding finding = RecoveryFindings.Evaluate(evidence).Single(f => f.Code == "AssembliesUnreadable");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(finding.Severity).IsEqualTo("error");
+			await Assert.That(finding.Message).Contains("IL2CPP metadata is missing");
+			await Assert.That(finding.Count).IsEqualTo(1);
+		}
+	}
+
+	[Test]
+	public async Task UnreadableAssembliesWithoutAKnownCauseKeepTheGeneralMessage()
+	{
+		RecoveryEvidence evidence = new(new FullConfiguration());
+		evidence.Backend = "Unknown";
+		evidence.AssemblyManagerFailures = 2;
+		RecoveryFindings.Finding finding = RecoveryFindings.Evaluate(evidence).Single(f => f.Code == "AssembliesUnreadable");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(finding.Message).Contains("usually means encrypted or modified IL2CPP metadata");
+			await Assert.That(finding.Count).IsEqualTo(2);
+		}
+	}
+
+	[Test]
 	public async Task NothingToReportGivesNoFindings()
 	{
 		await Assert.That(RecoveryFindings.Evaluate(new RecoveryEvidence(new FullConfiguration())).Count).IsEqualTo(0);
