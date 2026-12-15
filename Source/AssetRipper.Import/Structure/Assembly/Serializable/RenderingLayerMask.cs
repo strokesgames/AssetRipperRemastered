@@ -21,7 +21,7 @@ public sealed class RenderingLayerMask : UnityAssetBase
 	/// The version Unity writes for this struct.
 	/// </summary>
 	/// <remarks>
-	/// Unity writes <c>serializedVersion</c> whenever it differs from 1, but the YAML walker only writes values above 1,
+	/// Unity writes <c>serializedVersion: 0</c> for this struct, but the YAML walker only writes versions above 1,
 	/// so <see cref="WalkEditor(AssetWalker)"/> emits it as an explicit field.
 	/// </remarks>
 	public const int UnitySerializedVersion = 0;
