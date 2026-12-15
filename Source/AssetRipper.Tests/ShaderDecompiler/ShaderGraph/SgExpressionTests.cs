@@ -81,6 +81,23 @@ internal class SgExpressionTests
 	}
 
 	[Test]
+	public async Task NormalizeOfALengthTooDeepForTheStackThrowsACatchableException()
+	{
+		SgExpressionFactory factory = new();
+		SgExpression length = Property(factory, "_B", 0);
+		for (int i = 0; i < 200_000; i++)
+		{
+			length = factory.MinMax(i % 2 == 0, length, factory.Constant(i));
+		}
+		SgExpression scale = factory.Unary(SgOp.ReciprocalSquareRoot, length);
+		SgExpression[] lanes = [.. Enumerable.Range(0, 3).Select(c => factory.Multiply(Property(factory, "_A", c), scale))];
+
+		// Matching the normalize evaluates the length numerically. The reconstruction turns this exception into a failed graph;
+		// a stack overflow would end the whole export.
+		await Assert.That(() => SgExpressionQueries.TryMatchNormalize(lanes, factory, out _)).Throws<InsufficientExecutionStackException>();
+	}
+
+	[Test]
 	public async Task TransformLanesSplitIntoTheTransformedVector()
 	{
 		SgExpressionFactory factory = new();

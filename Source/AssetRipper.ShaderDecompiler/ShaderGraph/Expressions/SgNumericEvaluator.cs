@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 
 /// <summary>
@@ -57,6 +59,8 @@ internal sealed class SgNumericEvaluator
 		{
 			return cached;
 		}
+		// Deep expressions throw a catchable exception here instead of overflowing the stack, which would end the export.
+		RuntimeHelpers.EnsureSufficientExecutionStack();
 		double result = Compute(expression);
 		values[expression] = result;
 		return result;
