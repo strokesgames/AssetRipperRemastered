@@ -200,6 +200,24 @@ internal class VulkanProgramConverterTests
 	}
 
 	[Test]
+	public async Task CombinedSamplerAfterASharedSamplerSamplesItsOwnTexture()
+	{
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), SharedSamplerFragment()), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, VulkanBindingTests.SharedSamplerParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("_MainTex.Sample(sampler_MainTex, ");
+			await Assert.That(result.Hlsl).Contains("_DetailTex.Sample(sampler_MainTex, ");
+			await Assert.That(result.Hlsl).Contains("_Mask.Sample(sampler_Mask, ");
+			await Assert.That(result.Fragment.Program.Resources.Keys).IsEquivalentTo(new int[] { 0, 1, 2 });
+			await Assert.That(result.Fragment.Program.Samplers.Keys).IsEquivalentTo(new int[] { 0, 1 });
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
 	public async Task SubpassInputIsLoadedAtThePixelPosition()
 	{
 		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), SubpassFragment()), PositionAndTexcoord);
@@ -723,6 +741,35 @@ internal class VulkanProgramConverterTests
 	/// <summary>
 	/// A fragment program that reads a subpass input, Unity's framebuffer fetch on Vulkan.
 	/// </summary>
+	/// <summary>
+	/// A fragment stage that samples two textures through one separate sampler and a third through a combined image sampler,
+	/// with the bindings of <see cref="VulkanBindingTests.SharedSamplerParameters"/>.
+	/// </summary>
+	private static byte[] SharedSamplerFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint image = b.Image(b.Float, SpirvDim.Dim2D);
+		uint sampledImage = b.SampledImage(image);
+		uint sampler = b.Resource(b.Sampler(), 0, 0);
+		uint mainTex = b.Resource(image, 0, 1);
+		uint detailTex = b.Resource(image, 0, 2);
+		uint mask = b.Resource(sampledImage, 0, 3);
+		uint uv = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		(uint main, _) = b.BeginFunction(b.Void);
+		uint coordinates = b.Op(SpirvOp.VectorShuffle, b.Vector(b.Float, 2), b.Load(float4, uv), b.Load(float4, uv), 0, 1);
+		uint samplerValue = b.Load(b.Sampler(), sampler);
+		uint main0 = b.Op(SpirvOp.ImageSampleImplicitLod, float4, b.Op(SpirvOp.SampledImage, sampledImage, b.Load(image, mainTex), samplerValue), coordinates);
+		uint detail = b.Op(SpirvOp.ImageSampleImplicitLod, float4, b.Op(SpirvOp.SampledImage, sampledImage, b.Load(image, detailTex), samplerValue), coordinates);
+		uint masked = b.Op(SpirvOp.ImageSampleImplicitLod, float4, b.Load(sampledImage, mask), coordinates);
+		b.Store(target, b.Op(SpirvOp.FMul, float4, b.Op(SpirvOp.FMul, float4, main0, detail), masked));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, uv, target);
+		return b.BuildBytes();
+	}
+
 	private static byte[] SubpassFragment()
 	{
 		SpirvBuilder b = new();

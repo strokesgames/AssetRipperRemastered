@@ -619,11 +619,14 @@ internal sealed partial class SpirvToUsil
 				}
 			case SpirvTypeKind.SampledImage:
 				{
+					// The texture is numbered with the textures and the sampler with the samplers, as in the rewritten
+					// parameters; the two numbers differ when a separate sampler serves several textures.
 					SpirvType image = module.GetType(type.ElementType);
-					int register = bindings.GetCombinedSamplerRegister(set, binding);
-					AddResource(register, image);
-					Program.Samplers.TryAdd(register, false);
-					return Variable.ForResource(type, (set, binding), SpirvValue.ForResource(register, register, image));
+					int texture = bindings.GetTextureRegister(set, binding);
+					int sampler = bindings.GetCombinedSamplerRegister(set, binding);
+					AddResource(texture, image);
+					Program.Samplers.TryAdd(sampler, false);
+					return Variable.ForResource(type, (set, binding), SpirvValue.ForResource(texture, sampler, image));
 				}
 			case SpirvTypeKind.Sampler:
 				{
