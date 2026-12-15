@@ -155,6 +155,10 @@ internal sealed partial class PassProgramWriter(ISerializedShader shader, ISeria
 		declarations.SetSharedLayouts(SharedBufferLayouts, blockTexts);
 		declarations.SetLibrary(Library is not null && Hlsl.Libraries.ShaderLibraryCatalog.AllowsKeywords(Library, passKeywords) ? Library : null);
 		declarations.Build(program.Indent);
+		if (declarations.LibraryRejection is not null)
+		{
+			Logger.Verbose(LogCategory.Export, $"Shader '{shader.Name}' pass {pass.State.Name}: declared without {Library?.Include}: {declarations.LibraryRejection}");
+		}
 		program.AppendRaw(declarations.GlobalDeclarations);
 
 		WriteSelection(program, blocks, passKeywords);
