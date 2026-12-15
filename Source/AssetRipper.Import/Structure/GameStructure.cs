@@ -113,6 +113,12 @@ public sealed class GameStructure : IDisposable
 			Logger.Error(ex);
 			AssemblyManager = new BaseManager(OnRequestAssembly);
 		}
+
+		// Neither Cpp2IL's exception nor the 'Unknown' backend says why no scripts loaded, but the metadata header usually does.
+		if (!AssemblyManager.IsSet && !configuration.DisableScriptImport && scriptBackend is (ScriptingBackend.IL2Cpp or ScriptingBackend.Unknown))
+		{
+			Il2CppMetadataInspector.ReportProblem(PlatformStructure);
+		}
 	}
 
 	private ScriptingBackend GetScriptingBackend(bool disableScriptImport)
