@@ -20,9 +20,12 @@ internal sealed class FakeShaderGraphReconstructor : IShaderGraphReconstructor
 
 	public List<ShaderGraphOrigin?> Origins { get; } = [];
 
+	public List<ShaderDecompilationResult> Decompilations { get; } = [];
+
 	public ShaderGraphReconstructionResult Reconstruct(IShader shader, ShaderDecompilationResult decompilation, ShaderGraphOrigin? origin)
 	{
 		Origins.Add(origin);
+		Decompilations.Add(decompilation);
 		return reconstruct();
 	}
 

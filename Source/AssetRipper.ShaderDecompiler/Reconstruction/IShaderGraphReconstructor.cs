@@ -8,6 +8,7 @@ namespace AssetRipper.ShaderDecompiler.Reconstruction;
 /// </summary>
 /// <remarks>
 /// The export calls this for every shader when Shader Graph reconstruction is turned on, after the shader was decompiled.
+/// A shader that could not be decompiled at all is passed only when it has Shader Graph evidence, with a failed decompilation.
 /// An implementation returns <see cref="DecompilationStatus.Skipped"/> for shaders it does not handle, and never throws for
 /// ordinary failures: those are reported through <see cref="ShaderGraphReconstructionResult.Reasons"/>.
 /// </remarks>
