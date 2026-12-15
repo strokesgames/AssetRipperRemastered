@@ -13,14 +13,29 @@ using AssetRipper.SourceGenerated.Subclasses.ComputeShaderVariant;
 namespace AssetRipper.Export.Tests.ShaderDecompiler.Compute;
 
 /// <summary>
-/// Builds compute shader assets the way a Unity 2022.3 build stores them.
+/// Builds compute shader assets the way Unity builds store them.
 /// </summary>
+/// <remarks>
+/// The layout follows the collection's version: since 2022.1 a kernel has a list of unique programs and a map from keyword
+/// set to program index, from 2020.1 to 2021 a map from keyword set to program, and before 2020.1 a variant has one program
+/// per kernel and no keywords.
+/// </remarks>
 internal static class ComputeTestShaders
 {
 	/// <summary>
 	/// The Unity version of the built assets.
 	/// </summary>
 	public static readonly UnityVersion Version = new(2022, 3, 62);
+
+	/// <summary>
+	/// A version that stores a map from keyword set to program.
+	/// </summary>
+	public static readonly UnityVersion VariantMapVersion = new(2020, 3, 48);
+
+	/// <summary>
+	/// A version that stores one program per kernel.
+	/// </summary>
+	public static readonly UnityVersion KernelListVersion = new(2019, 4, 40);
 
 	/// <summary>
 	/// A kernel program to store: its code, the keyword sets that select it, and its bindings.
@@ -42,6 +57,17 @@ internal static class ComputeTestShaders
 		variant.TargetRenderer = renderer;
 		foreach ((string kernelName, Program[] programs, string[] localKeywords) in kernels)
 		{
+			if (!variant.Has_KernelParents())
+			{
+				if (programs.Length != 1 || programs[0].KeywordSets is not [""])
+				{
+					throw new ArgumentException("Before Unity 2020.1 a kernel has exactly one program and no keywords.", nameof(kernels));
+				}
+				IComputeShaderKernel kernel = variant.Kernels!.AddNew();
+				SetName(kernel, kernelName);
+				Fill(variant, kernel, programs[0]);
+				continue;
+			}
 			IComputeShaderKernelParent parent = variant.KernelParents!.AddNew();
 			parent.Name_R = kernelName;
 			foreach (string keyword in localKeywords)
@@ -51,47 +77,137 @@ internal static class ComputeTestShaders
 			for (int i = 0; i < programs.Length; i++)
 			{
 				Program program = programs[i];
-				IComputeShaderKernel kernel = parent.UniqueVariants!.AddNew();
-				kernel.Code = program.Code;
-				kernel.ThreadGroupSize!.Add(8);
-				kernel.ThreadGroupSize.Add(8);
-				kernel.ThreadGroupSize.Add(1);
-				foreach (string keywords in program.KeywordSets)
+				if (parent.Has_UniqueVariants())
 				{
-					AssetPair<Utf8String, uint> pair = parent.VariantIndices!.AddNew();
-					pair.Key = keywords;
-					pair.Value = (uint)i;
-				}
-				if (program.Globals.Length > 0)
-				{
-					IComputeShaderCB layout = variant.ConstantBuffers.AddNew();
-					layout.Name_R_Utf8String = "$Globals";
-					layout.ByteSize = program.Globals.Max(g => g.Offset + g.Columns * 4 + 15) & ~15;
-					foreach ((string globalName, int type, int columns, int offset) in program.Globals)
+					IComputeShaderKernel kernel = parent.UniqueVariants!.AddNew();
+					Fill(variant, kernel, program);
+					foreach (string keywords in program.KeywordSets)
 					{
-						IComputeShaderParam parameter = layout.Params.AddNew();
-						parameter.Name_R_Utf8String = globalName;
-						parameter.Type = type;
-						parameter.RowCount_UInt32 = 1;
-						parameter.ColCount_UInt32 = (uint)columns;
-						parameter.Offset_UInt32 = (uint)offset;
+						AssetPair<Utf8String, uint> pair = parent.VariantIndices!.AddNew();
+						pair.Key = keywords;
+						pair.Value = (uint)i;
 					}
-					IComputeShaderResource binding = kernel.Cbs.AddNew();
-					binding.Name_R_Utf8String = "$Globals";
-					binding.BindPoint = 0;
-					binding.TexDimension = -1;
-					kernel.CbVariantIndices!.Add((uint)(variant.ConstantBuffers.Count - 1));
 				}
-				foreach ((string viewName, int register, int dimension) in program.Views)
+				else
 				{
-					IComputeShaderResource view = kernel.OutBuffers.AddNew();
-					view.Name_R_Utf8String = viewName;
-					view.BindPoint = register;
-					view.TexDimension = dimension;
-					view.SamplerBindPoint = -1;
+					// Each keyword set stores its own copy of the program.
+					foreach (string keywords in program.KeywordSets)
+					{
+						AccessPairBase<Utf8String, IComputeShaderKernel> pair = parent.VariantMap!.AddNew();
+						pair.Key = keywords;
+						Fill(variant, pair.Value, program);
+					}
 				}
 			}
 		}
 		return shader;
+	}
+
+	private static void Fill(IComputeShaderVariant variant, IComputeShaderKernel kernel, Program program)
+	{
+		kernel.Code = program.Code;
+		if (kernel.Has_ThreadGroupSize())
+		{
+			kernel.ThreadGroupSize!.Add(8);
+			kernel.ThreadGroupSize.Add(8);
+			kernel.ThreadGroupSize.Add(1);
+		}
+		if (program.Globals.Length > 0)
+		{
+			IComputeShaderCB layout = variant.ConstantBuffers.AddNew();
+			SetName(layout, "$Globals");
+			layout.ByteSize = program.Globals.Max(g => g.Offset + g.Columns * 4 + 15) & ~15;
+			foreach ((string globalName, int type, int columns, int offset) in program.Globals)
+			{
+				IComputeShaderParam parameter = layout.Params.AddNew();
+				SetName(parameter, globalName);
+				parameter.Type = type;
+				if (parameter.Has_RowCount_UInt32())
+				{
+					parameter.RowCount_UInt32 = 1;
+					parameter.ColCount_UInt32 = (uint)columns;
+					parameter.Offset_UInt32 = (uint)offset;
+				}
+				else
+				{
+					parameter.RowCount_Int32 = 1;
+					parameter.ColCount_Int32 = columns;
+					parameter.Offset_Int32 = offset;
+				}
+			}
+			IComputeShaderResource binding = kernel.Cbs.AddNew();
+			SetName(binding, "$Globals");
+			binding.BindPoint = 0;
+			if (binding.Has_TexDimension())
+			{
+				binding.TexDimension = -1;
+			}
+			if (kernel.Has_CbVariantIndices())
+			{
+				kernel.CbVariantIndices!.Add((uint)(variant.ConstantBuffers.Count - 1));
+			}
+		}
+		foreach ((string viewName, int register, int dimension) in program.Views)
+		{
+			IComputeShaderResource view = kernel.OutBuffers.AddNew();
+			SetName(view, viewName);
+			view.BindPoint = register;
+			if (view.Has_TexDimension())
+			{
+				view.TexDimension = dimension;
+			}
+			if (view.Has_SamplerBindPoint())
+			{
+				view.SamplerBindPoint = -1;
+			}
+		}
+	}
+
+	private static void SetName(IComputeShaderKernel kernel, string name)
+	{
+		if (kernel.Has_Name_R_Utf8String())
+		{
+			kernel.Name_R_Utf8String = name;
+		}
+		else
+		{
+			kernel.Name_R_FastPropertyName!.Name = name;
+		}
+	}
+
+	private static void SetName(IComputeShaderResource resource, string name)
+	{
+		if (resource.Has_Name_R_Utf8String())
+		{
+			resource.Name_R_Utf8String = name;
+		}
+		else
+		{
+			resource.Name_R_FastPropertyName!.Name = name;
+		}
+	}
+
+	private static void SetName(IComputeShaderCB buffer, string name)
+	{
+		if (buffer.Has_Name_R_Utf8String())
+		{
+			buffer.Name_R_Utf8String = name;
+		}
+		else
+		{
+			buffer.Name_R_FastPropertyName!.Name = name;
+		}
+	}
+
+	private static void SetName(IComputeShaderParam parameter, string name)
+	{
+		if (parameter.Has_Name_R_Utf8String())
+		{
+			parameter.Name_R_Utf8String = name;
+		}
+		else
+		{
+			parameter.Name_R_FastPropertyName!.Name = name;
+		}
 	}
 }

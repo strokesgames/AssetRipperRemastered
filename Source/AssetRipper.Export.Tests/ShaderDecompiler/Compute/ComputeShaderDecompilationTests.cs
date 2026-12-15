@@ -72,6 +72,67 @@ internal class ComputeShaderDecompilationTests
 	}
 
 	[Test]
+	public async Task KernelsAreReadFromTheVariantMapOf2020Assets()
+	{
+		// From 2020.1 to 2021 every keyword set stores its own copy of the program; equal copies share one branch.
+		byte[] plain = ComputeRoundTrip.Compile(PatternSource, "CSPattern", []);
+		byte[] checker = ComputeRoundTrip.Compile(PatternSource, "CSPattern", ["CHECKER"]);
+		IComputeShader shader = ComputeTestShaders.Create(AssetCreator.CreateCollection(ComputeTestShaders.VariantMapVersion), "Pattern", ComputeRenderer.Direct3D11,
+			("CSPattern", [new ComputeTestShaders.Program(plain, ["", "UNUSED"], PatternGlobals, PatternViews), new ComputeTestShaders.Program(checker, ["CHECKER"], PatternGlobals, PatternViews)], []));
+		ShaderDecompilerOptions options = new();
+		options.KeepOriginalPrograms = true;
+
+		List<ComputeKernelSource> kernels = ComputeShaderReader.ReadKernels(shader.Variants![0]);
+		ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader, options);
+		ProgramMatch plainMatch = ProgramComparer.Compare(result.Passes[0].Variants[0].Stages.Single(), ComputeRoundTrip.Compile(result.Text, "CSPattern", ["DECOMPILED_KERNEL_0"]))!;
+		ProgramMatch checkerMatch = ProgramComparer.Compare(result.Passes[0].Variants[2].Stages.Single(), ComputeRoundTrip.Compile(result.Text, "CSPattern", ["DECOMPILED_KERNEL_0", "CHECKER"]))!;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(shader.Variants[0].Has_KernelParents()).IsTrue();
+			await Assert.That(shader.Variants[0].KernelParents![0].Has_VariantMap()).IsTrue();
+			await Assert.That(shader.Variants[0].KernelParents![0].Has_UniqueVariants()).IsFalse();
+			await Assert.That(kernels.Single().Name).IsEqualTo("CSPattern");
+			await Assert.That(kernels.Single().Programs.Count).IsEqualTo(2);
+			await Assert.That(kernels.Single().Programs[0].KeywordSets.Select(s => string.Join(' ', s.Keywords))).IsEquivalentTo(["", "UNUSED"]);
+			await Assert.That(kernels.Single().Programs[0].Parameters.Uavs.Single().Name).IsEqualTo("_Result");
+			await Assert.That(result.Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(result.Passes[0].VariantsEmitted).IsEqualTo(3);
+			await Assert.That(result.Text).Contains("uint _Size;");
+			await ComputeRoundTrip.AssertSameProgram(plainMatch, result.Text);
+			await ComputeRoundTrip.AssertSameProgram(checkerMatch, result.Text);
+		}
+	}
+
+	[Test]
+	public async Task KernelsAreReadFromTheKernelListOfPre2020Assets()
+	{
+		// Before 2020.1 a variant stores one program per kernel and no keywords.
+		byte[] plain = ComputeRoundTrip.Compile(PatternSource, "CSPattern", []);
+		IComputeShader shader = ComputeTestShaders.Create(AssetCreator.CreateCollection(ComputeTestShaders.KernelListVersion), "Pattern", ComputeRenderer.Direct3D11,
+			("CSFirst", [new ComputeTestShaders.Program(plain, [""], PatternGlobals, PatternViews)], []),
+			("CSPattern", [new ComputeTestShaders.Program(plain, [""], PatternGlobals, PatternViews)], []));
+		ShaderDecompilerOptions options = new();
+		options.KeepOriginalPrograms = true;
+
+		List<ComputeKernelSource> kernels = ComputeShaderReader.ReadKernels(shader.Variants![0]);
+		ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader, options);
+		ProgramMatch match = ProgramComparer.Compare(result.Passes[1].Variants[0].Stages.Single(), ComputeRoundTrip.Compile(result.Text, "CSPattern", ["DECOMPILED_KERNEL_1"]))!;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(shader.Variants[0].Has_KernelParents()).IsFalse();
+			await Assert.That(kernels.Select(k => k.Name)).IsEquivalentTo(["CSFirst", "CSPattern"]);
+			await Assert.That(kernels[1].Programs.Single().Parameters.ConstantBuffers.Single().Name).IsEqualTo("$Globals");
+			await Assert.That(result.Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(result.Text).Contains("#pragma kernel CSFirst DECOMPILED_KERNEL_0\n#pragma kernel CSPattern DECOMPILED_KERNEL_1");
+			await Assert.That(result.Text).Contains("RWTexture2D<float4> _Result : register(u0);");
+			await Assert.That(result.Text).DoesNotContain("multi_compile");
+			await ComputeRoundTrip.AssertSameProgram(match, result.Text);
+		}
+	}
+
+	[Test]
 	public async Task KernelsWithoutProgramsKeepTheirIndexWithAnEmptyKernel()
 	{
 		byte[] plain = ComputeRoundTrip.Compile(PatternSource, "CSPattern", []);

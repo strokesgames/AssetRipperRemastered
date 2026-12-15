@@ -10,8 +10,10 @@ using AssetRipper.Processing;
 using AssetRipper.ShaderDecompiler.Compute;
 using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.SourceGenerated.Classes.ClassID_72;
+using AssetRipper.SourceGenerated.Classes.ClassID_937362698;
 using AssetRipper.SourceGenerated.Extensions;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace AssetRipper.Export.Tests.ShaderRecovery;
 
@@ -24,6 +26,7 @@ internal class ComputeShaderRecoveryExportTests
 	private const string AssetFile = "/output/ExportedProject/Assets/ComputeShader/Pattern.asset";
 	private const string JsonReport = "/output/AuxiliaryFiles/ShaderRecovery/ShaderRecoveryReport.json";
 	private const string MarkdownReport = "/output/AuxiliaryFiles/ShaderRecovery/ShaderRecoveryReport.md";
+	private const string VfxManagerFile = "/output/ExportedProject/ProjectSettings/VFXManager.asset";
 
 	private const string PatternSource = """
 		RWTexture2D<float4> _Result;
@@ -58,6 +61,52 @@ internal class ComputeShaderRecoveryExportTests
 			await Assert.That(root.GetProperty("computeShaderTotals").GetProperty("decompiled").GetInt32()).IsEqualTo(1);
 			await Assert.That(root.GetProperty("totals").GetProperty("shaders").GetInt32()).IsEqualTo(0);
 			await Assert.That(fileSystem.File.ReadAllText(MarkdownReport)).Contains("| Pattern | Assets/ComputeShader/Pattern.compute | D3D11 | 1 | 1 / 1 | Ok | Decompiled |");
+		}
+	}
+
+	[Test]
+	public async Task ReferencesToTheComputeShaderPointAtTheComputeFile()
+	{
+		byte[] code = ComputeRoundTrip.Compile(PatternSource, "CSPattern", []);
+		VirtualFileSystem fileSystem = Export(CreateGame(collection =>
+		{
+			IComputeShader shader = ComputeTestShaders.Create(collection, "Pattern", ComputeRenderer.Direct3D11,
+				("CSPattern", [new ComputeTestShaders.Program(code, [""], [("_Color", 0, 4, 0)], [("_Result", 0, 2)])], []));
+			IVFXManager manager = collection.CreateVFXManager();
+			manager.IndirectShaderP = shader;
+			return shader;
+		}), DecompileSettings());
+		string meta = fileSystem.File.ReadAllText($"{ComputeFile}.meta");
+		string guid = Regex.Match(meta, "^guid: ([0-9a-f]{32})$", RegexOptions.Multiline).Groups[1].Value;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(guid).IsNotEmpty();
+			await Assert.That(fileSystem.File.ReadAllText(VfxManagerFile)).Contains($"m_IndirectShader: {{fileID: 7200000, guid: {guid}, type: 3}}");
+		}
+	}
+
+	[Test]
+	public async Task ComputeShaderExportedAsBeforeCountsNoWrittenKernelVariants()
+	{
+		VirtualFileSystem fileSystem = Export(CreateGame(collection => ComputeTestShaders.Create(collection, "Pattern", ComputeRenderer.Direct3D11,
+			("CSBroken", [new ComputeTestShaders.Program([1, 2, 3, 4, 5, 6, 7, 8], [""], [], [])], []))), DecompileSettings());
+		using JsonDocument json = JsonDocument.Parse(fileSystem.File.ReadAllText(JsonReport));
+		JsonElement root = json.RootElement;
+		JsonElement entry = root.GetProperty("computeShaders").EnumerateArray().Single();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fileSystem.File.Exists(AssetFile)).IsTrue();
+			await Assert.That(entry.GetProperty("output").GetString()).IsEqualTo(nameof(ShaderExportOutput.AssetFallback));
+			await Assert.That(entry.GetProperty("variantsFound").GetInt32()).IsEqualTo(1);
+			await Assert.That(entry.GetProperty("variantsEmitted").GetInt32()).IsEqualTo(0);
+			await Assert.That(entry.GetProperty("variantsFailed").GetInt32()).IsEqualTo(0);
+			await Assert.That(entry.GetProperty("passDetails")[0].GetProperty("variantsEmitted").GetInt32()).IsEqualTo(0);
+			await Assert.That(entry.GetProperty("passDetails")[0].GetProperty("status").GetString()).IsEqualTo(nameof(DecompilationStatus.Failed));
+			await Assert.That(root.GetProperty("computeShaderTotals").GetProperty("variantsEmitted").GetInt32()).IsEqualTo(0);
+			await Assert.That(fileSystem.File.ReadAllText(MarkdownReport)).Contains("Kernel variants written / found: 0 / 1.");
+			await Assert.That(fileSystem.File.ReadAllText(MarkdownReport)).Contains("| Pattern |  | D3D11 | 1 | 0 / 1 | Failed | AssetFallback |");
 		}
 	}
 

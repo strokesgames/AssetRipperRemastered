@@ -66,6 +66,11 @@ public sealed class DecompiledComputeShaderExporter : BinaryAssetExporter
 		{
 			entry.Status = DecompilationStatus.Failed;
 			entry.Output = ShaderExportOutput.AssetFallback;
+			// No .compute file is written, so none of the decompiled kernel variants count as written.
+			for (int i = 0; i < entry.Passes.Count; i++)
+			{
+				entry.Passes[i] = entry.Passes[i] with { VariantsEmitted = 0, VariantsPartial = 0, VariantsFailed = 0 };
+			}
 			Report.AddComputeShader(entry);
 			return false;
 		}
