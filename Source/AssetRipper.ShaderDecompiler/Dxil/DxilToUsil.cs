@@ -111,6 +111,7 @@ internal sealed partial class DxilToUsil
 				if (instruction.Opcode == LlvmOpcode.Phi)
 				{
 					slots[instruction] = new DxilOperandSlot(IsWide(instruction.Type) ? AllocatePair() : AllocateLane());
+					ClearIfSometimesUndefined(instruction);
 				}
 			}
 		}
@@ -390,6 +391,35 @@ internal sealed partial class DxilToUsil
 			prologue.Add(clear);
 		}
 		return new UsilOperand(jumpFlag);
+	}
+
+	/// <summary>
+	/// Sets the component of a phi with an undefined incoming value to zero at the start of the program.
+	/// </summary>
+	/// <remarks>
+	/// The edge an undefined value comes in on gets no copy, so on that path the component is never written. Reading such a
+	/// component is harmless, since any value is allowed, but FXC can reject the program when it reads a register no path
+	/// wrote ("temp not initialized").
+	/// </remarks>
+	private void ClearIfSometimesUndefined(LlvmInstruction phi)
+	{
+		if (!phi.Operands.Any(o => o is LlvmConstant { Kind: LlvmConstantKind.Undef }))
+		{
+			return;
+		}
+		UsilOperand component = ((DxilOperandSlot)slots[phi]).Operand;
+		UsilOperand zero = new(0);
+		if (component.Mask.Length == 2)
+		{
+			// The two words of a 64-bit value.
+			zero.ImmInt = [0, 0];
+			zero.Mask = [0, 1];
+		}
+		UsilInstruction clear = new();
+		clear.InstructionType = UsilInstructionType.Move;
+		clear.DestOperand = new UsilOperand(component);
+		clear.SrcOperands.Add(zero);
+		prologue.Add(clear);
 	}
 
 	private void EmitPhiCopies(LlvmBasicBlock from, LlvmBasicBlock to)

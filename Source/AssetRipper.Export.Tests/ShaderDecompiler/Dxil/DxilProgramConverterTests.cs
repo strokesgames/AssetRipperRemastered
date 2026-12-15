@@ -239,6 +239,45 @@ internal class DxilProgramConverterTests
 	}
 
 	[Test]
+	public async Task APhiWithAnUndefinedIncomingValueStartsAtZero()
+	{
+		// float last; for (uint i = 0; i < n; i++) { previous = last; last = i; } return previous; the first previous is undef.
+		DxilTestShader shader = PixelShader();
+		DxilModuleBuilder m = shader.Module;
+		m.SetBlockCount(3);
+		Value count = m.Cast(3, LoadInput(shader, 0, 0), m.Int32);
+		m.Branch(1);
+		Value nextIndex = m.Forward(m.Int32);
+		Value nextLast = m.Forward(m.Float);
+		Value index = m.Phi(m.Int32, (m.Int(0), 0), (nextIndex, 1));
+		Value previous = m.Phi(m.Float, (m.Undef(m.Float), 0), (nextLast, 1));
+		DxilModuleBuilder.Bind(nextLast, m.Cast(5, index, m.Float));
+		DxilModuleBuilder.Bind(nextIndex, m.Binary(0, index, m.Int(1)));
+		m.Branch(m.Compare(36, nextIndex, count), 1, 2);
+		Value result = m.Phi(m.Float, (previous, 1));
+		for (int i = 0; i < 4; i++)
+		{
+			StoreOutput(shader, i, result);
+		}
+		m.Return();
+
+		UShaderProgram program = Convert(shader);
+		int loop = program.Instructions.FindIndex(i => i.InstructionType == UsilInstructionType.Loop);
+		// The phis were given the first components in block order: index tmp0.x, previous tmp0.y. The component of previous
+		// is written before the loop, so FXC never sees a read of a register no path wrote.
+		bool cleared = program.Instructions.Take(loop).Any(i => i.InstructionType == UsilInstructionType.Move
+			&& i.DestOperand is { OperandType: UsilOperandType.TempRegister, RegisterIndex: 0 } destination && destination.Mask.Contains(1)
+			&& i.SrcOperands[0].IsImmediate);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(loop).IsGreaterThan(0);
+			await Assert.That(cleared).IsTrue().Because(string.Join("\n", program.Instructions));
+			await AssertCompiles(WriteFragment(program));
+		}
+	}
+
+	[Test]
 	public async Task ALocalArrayBecomesAnIndexableTemporary()
 	{
 		// float a[4]; a[i] = x; return a[j];
