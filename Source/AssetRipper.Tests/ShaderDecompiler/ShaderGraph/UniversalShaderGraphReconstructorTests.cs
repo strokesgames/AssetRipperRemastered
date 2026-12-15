@@ -1,6 +1,9 @@
+using AssetRipper.ShaderDecompiler.Programs;
 using AssetRipper.ShaderDecompiler.Reconstruction;
 using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.ShaderDecompiler.ShaderGraph;
+using AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
+using AssetRipper.ShaderDecompiler.ShaderGraph.Programs;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
 using TUnit.Assertions.Enums;
 using GraphResult = AssetRipper.ShaderDecompiler.ShaderGraph.ShaderGraphReconstructionResult;
@@ -97,6 +100,30 @@ internal class UniversalShaderGraphReconstructorTests
 			"_Mask was a texture set inside a node; it becomes a hidden property without a texture, so assign the texture again.",
 			UniversalShaderGraphReconstructor.NotTheOriginalGraph,
 		], CollectionOrdering.Matching);
+	}
+
+	[Test]
+	[Arguments(true, false)]
+	[Arguments(false, true)]
+	public async Task PassThatCouldNotBeFollowedCompletelyMakesTheGraphPartial(bool unsupportedInstructions, bool conditionalReturn)
+	{
+		SgExpressionFactory factory = new();
+		SgExpression[] color = [factory.Constant(1), factory.Constant(1), factory.Constant(1), factory.Constant(1)];
+		ProgramEvaluation incomplete = GraphTestPrograms.Synthetic(color);
+		incomplete.HasUnsupportedInstructions = unsupportedInstructions;
+		incomplete.HasConditionalReturn = conditionalReturn;
+		GraphPassSet passes = new();
+		passes.Forward = new GraphPassProgram(null!, "Universal Forward", "UniversalForward", ShaderKeywordSet.Empty, null, incomplete);
+		GraphPassSet complete = new();
+		complete.Forward = new GraphPassProgram(null!, "Universal Forward", "UniversalForward", ShaderKeywordSet.Empty, null, GraphTestPrograms.Synthetic(color));
+		List<ShaderGraphBlockReport> blocks = [new ShaderGraphBlockReport(SurfaceBlockKind.BaseColor, BlockReconstruction.Constant, "Universal Forward pass output")];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(ShaderGraphReconstruction.GetStatus(blocks, passes)).IsEqualTo(ShaderGraphReconstructionStatus.Partial)
+				.Because("values read from a pass that could not be followed can be wrong without looking unknown");
+			await Assert.That(ShaderGraphReconstruction.GetStatus(blocks, complete)).IsEqualTo(ShaderGraphReconstructionStatus.Nodes);
+		}
 	}
 
 	[Test]

@@ -12,7 +12,8 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph;
 /// </summary>
 /// <remarks>
 /// A graph whose blocks all came back as nodes, constants or Custom Function code is <see cref="DecompilationStatus.Ok"/>;
-/// a block that could not be recovered makes it <see cref="DecompilationStatus.Partial"/>. Shaders that are not Shader
+/// a block that could not be recovered, or a pass that could not be followed completely, makes it
+/// <see cref="DecompilationStatus.Partial"/>. Shaders that are not Shader
 /// Graphs are <see cref="DecompilationStatus.Skipped"/>, and unsupported targets or platforms are
 /// <see cref="DecompilationStatus.Failed"/> with the reason.
 /// </remarks>

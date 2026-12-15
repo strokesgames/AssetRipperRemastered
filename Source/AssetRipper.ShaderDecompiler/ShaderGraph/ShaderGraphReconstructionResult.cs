@@ -29,7 +29,8 @@ public enum ShaderGraphReconstructionStatus
 	NodesAndCode,
 
 	/// <summary>
-	/// A graph was written, but some blocks could not be recovered and keep Shader Graph's defaults.
+	/// A graph was written, but some blocks could not be recovered and keep Shader Graph's defaults, or a pass the blocks were
+	/// read from could not be followed completely.
 	/// </summary>
 	Partial,
 

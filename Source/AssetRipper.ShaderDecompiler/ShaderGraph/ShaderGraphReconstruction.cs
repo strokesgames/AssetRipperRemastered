@@ -187,11 +187,27 @@ public static class ShaderGraphReconstruction
 		{
 			result.Notes.Add("The surface was recovered from one keyword variant per pass (the one with the fewest keywords); code that only other keyword states run is not in the graph.");
 		}
-		result.Status = result.Blocks.Any(b => b.Method == BlockReconstruction.NotRecovered)
-			? ShaderGraphReconstructionStatus.Partial
-			: result.Blocks.Any(b => b.Method is BlockReconstruction.CustomFunction or BlockReconstruction.NodesAndCustomFunction)
-				? ShaderGraphReconstructionStatus.NodesAndCode
-				: ShaderGraphReconstructionStatus.Nodes;
+		result.Status = GetStatus(result.Blocks, passes);
+	}
+
+	/// <summary>
+	/// The status of a written graph: partial when a block was not recovered or a pass it was read from could not be followed
+	/// completely, otherwise whether some blocks needed Custom Function code.
+	/// </summary>
+	/// <remarks>
+	/// An instruction the converter does not translate leaves the register it writes with its earlier value, and an early
+	/// return skips the outputs written after it, so values read from such a pass can be wrong without looking unknown.
+	/// </remarks>
+	internal static ShaderGraphReconstructionStatus GetStatus(IReadOnlyList<ShaderGraphBlockReport> blocks, GraphPassSet passes)
+	{
+		bool incomplete = passes.All.Any(p => p.Vertex?.HasUnsupportedInstructions == true || p.Fragment?.HasUnsupportedInstructions == true || p.Fragment?.HasConditionalReturn == true);
+		if (incomplete || blocks.Any(b => b.Method == BlockReconstruction.NotRecovered))
+		{
+			return ShaderGraphReconstructionStatus.Partial;
+		}
+		return blocks.Any(b => b.Method is BlockReconstruction.CustomFunction or BlockReconstruction.NodesAndCustomFunction)
+			? ShaderGraphReconstructionStatus.NodesAndCode
+			: ShaderGraphReconstructionStatus.Nodes;
 	}
 
 	/// <summary>
@@ -261,7 +277,7 @@ public static class ShaderGraphReconstruction
 		}
 		if (program.Fragment?.HasUnsupportedInstructions == true || program.Vertex?.HasUnsupportedInstructions == true)
 		{
-			result.Notes.Add($"Pass {program.Name} has instructions the converter does not translate; values that depend on them are unknown.");
+			result.Notes.Add($"Pass {program.Name} has instructions the converter does not translate; the registers they write keep earlier values, so values that depend on them may be wrong.");
 		}
 		if (program.Fragment?.HasConditionalReturn == true)
 		{
