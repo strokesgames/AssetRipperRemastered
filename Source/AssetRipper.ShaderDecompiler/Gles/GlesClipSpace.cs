@@ -14,13 +14,19 @@ namespace AssetRipper.ShaderDecompiler.Gles;
 /// range of the other APIs, where the triangle would be clipped away.
 /// </para>
 /// <para>
-/// When every write of the position's depth is the constant -1 or 1, OpenGL's near and far plane, the vertex entry returns through
-/// <see cref="HelperName"/>, which maps the depth from OpenGL's range to reversed depth (near -1 becomes 1 and far 1 becomes 0, the values
-/// <c>UNITY_NEAR_CLIP_VALUE</c> and <c>UNITY_RAW_FAR_CLIP_VALUE</c> have there). Other constants, such as the depth 0 that shaders
-/// written for every API use, are inside every API's range and stay as they are. When the stage also has no vertex inputs and its position comes from the vertex index,
-/// it is a fullscreen triangle whose texture coordinates were computed without <c>UNITY_UV_STARTS_AT_TOP</c>'s flip; flipping the
-/// position vertically instead gives every pixel the coordinates the flip would. That reverses the triangle's winding, so it is only
-/// done for passes that cull nothing (<c>Cull Off</c>, as Unity's blit and post-processing passes have). Positions a fullscreen pass
+/// When every write of the position's depth is the constant -1 or 1 (with w 1, OpenGL's near and far plane), the vertex entry returns
+/// through <see cref="HelperName"/>, which maps the depth from OpenGL's range to reversed depth (near -1 becomes 1 and far 1 becomes 0,
+/// the values <c>UNITY_NEAR_CLIP_VALUE</c> and <c>UNITY_RAW_FAR_CLIP_VALUE</c> have there), so the program keeps the depth it has on
+/// OpenGL. A shader that writes 1 for every API, such as URP's lens flares, therefore stays at the far plane, where Direct3D's own
+/// compilation of it draws at the near plane; those passes test depth with <c>ZTest Always</c>. Other constants, such as the depth 0
+/// that shaders written for every API use, are inside every API's range and stay as they are.
+/// </para>
+/// <para>
+/// When the stage also has no vertex inputs and the x and y of its position come from the vertex index alone
+/// (<see cref="GlslVertexIndexPosition"/>), it is Unity's fullscreen triangle or quad, whose texture coordinates were computed without
+/// <c>UNITY_UV_STARTS_AT_TOP</c>'s flip; flipping the position vertically instead gives every pixel the coordinates the flip would. A
+/// quad that uniforms place, such as a lens flare, keeps its position. The flip reverses the triangle's winding, so it is only done for
+/// passes that cull nothing (<c>Cull Off</c>, as Unity's blit and post-processing passes have). Positions a fullscreen pass
 /// reconstructs from its texture coordinates keep OpenGL's convention either way. The helper leaves OpenGL targets unchanged, so
 /// Unity's own OpenGL compilation of the output still gets the original program.
 /// </para>
@@ -51,7 +57,7 @@ internal static class GlesClipSpace
 		/// </summary>
 		Depth,
 		/// <summary>
-		/// A fullscreen triangle: the constant depth is mapped and the position flipped vertically.
+		/// A fullscreen triangle or quad made from the vertex index: the constant depth is mapped and the position flipped vertically.
 		/// </summary>
 		FullScreen,
 	}
@@ -87,7 +93,7 @@ internal static class GlesClipSpace
 		{
 			return Conversion.None;
 		}
-		return !hasInputs && usesVertexIndex && cullsNothing ? Conversion.FullScreen : Conversion.Depth;
+		return !hasInputs && usesVertexIndex && cullsNothing && GlslVertexIndexPosition.IsComputedFromVertexIndex(vertex) ? Conversion.FullScreen : Conversion.Depth;
 	}
 
 	/// <summary>
@@ -132,14 +138,85 @@ internal static class GlesClipSpace
 		{
 			return DepthWrite.Other;
 		}
-		GlslExpression? component = write.Value switch
-		{
-			GlslLiteralExpression literal when swizzle.Length == 1 => literal,
-			GlslCallExpression { IsArrayConstructor: false } constructor when constructor.Arguments.Count == swizzle.Length
-				&& constructor.Callee is "vec2" or "vec3" or "vec4" => constructor.Arguments[depth],
-			_ => null,
-		};
+		GlslExpression? component = swizzle.Length == 1 ? write.Value : FindComponent(write.Value, depth, swizzle.Length);
 		return TryEvaluate(component, out double value) && Math.Abs(value) == 1 ? DepthWrite.Constant : DepthWrite.Other;
+	}
+
+	/// <summary>
+	/// Finds the scalar argument that gives component <paramref name="index"/> of a vector constructor, such as the -1.0 of SPIRV-Cross's
+	/// <c>vec4(xy, -1.0, 1.0)</c>, or null.
+	/// </summary>
+	/// <remarks>
+	/// The arguments are counted from the first one while their sizes are known, and otherwise from the last one, which finds the depth
+	/// after an xy argument of unknown size.
+	/// </remarks>
+	/// <param name="value">The assigned value.</param>
+	/// <param name="index">The component.</param>
+	/// <param name="count">The number of components the value has.</param>
+	private static GlslExpression? FindComponent(GlslExpression value, int index, int count)
+	{
+		if (value is not GlslCallExpression { IsArrayConstructor: false } constructor || GetComponentCount(constructor) != count || count < 2)
+		{
+			return null;
+		}
+		if (constructor.Arguments is [GlslExpression single] && GetComponentCount(single) == 1)
+		{
+			// A vector made of one scalar repeats it.
+			return single;
+		}
+		int offset = 0;
+		foreach (GlslExpression argument in constructor.Arguments)
+		{
+			int size = GetComponentCount(argument);
+			if (size == 0)
+			{
+				break;
+			}
+			if (index < offset + size)
+			{
+				return size == 1 ? argument : FindComponent(argument, index - offset, size);
+			}
+			offset += size;
+		}
+		offset = count;
+		for (int i = constructor.Arguments.Count - 1; i >= 0; i--)
+		{
+			GlslExpression argument = constructor.Arguments[i];
+			int size = GetComponentCount(argument);
+			if (size == 0)
+			{
+				return null;
+			}
+			offset -= size;
+			if (index >= offset)
+			{
+				return size == 1 ? argument : FindComponent(argument, index - offset, size);
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// The number of components of an expression whose size shows in its syntax (a literal, a constructor, a swizzle), or 0.
+	/// </summary>
+	private static int GetComponentCount(GlslExpression expression)
+	{
+		switch (expression)
+		{
+			case GlslLiteralExpression:
+				return 1;
+			case GlslUnaryExpression { Operator: "-" or "+", IsPostfix: false } unary:
+				return GetComponentCount(unary.Operand);
+			case GlslCallExpression { IsArrayConstructor: false, Callee: "float" or "int" or "uint" or "bool" or "double" }:
+				return 1;
+			case GlslCallExpression { IsArrayConstructor: false } call when call.Callee.Length >= 4 && call.Callee[^1] is >= '2' and <= '4'
+				&& call.Callee[..^1] is "vec" or "ivec" or "uvec" or "bvec" or "dvec":
+				return call.Callee[^1] - '0';
+			case GlslMemberExpression member when member.Member.Length <= 4 && member.Member.All(c => "xyzwrgbastpq".Contains(c)):
+				return member.Member.Length;
+			default:
+				return 0;
+		}
 	}
 
 	/// <summary>
