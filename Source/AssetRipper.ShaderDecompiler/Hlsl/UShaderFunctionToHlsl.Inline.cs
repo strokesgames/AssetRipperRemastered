@@ -11,27 +11,26 @@ namespace AssetRipper.ShaderDecompiler.Hlsl;
 /// <para>
 /// An inlined instruction is written at its own place in capture mode: its writer runs as usual, but the value it would
 /// assign is kept instead of written. The operand that reads it later gets the kept expression, see
-/// <see cref="HlslInlineExpression"/>. An instruction whose writer would write anything else, or whose expression is longer
-/// than <see cref="MaxInlineLength"/>, is written as an assignment, and its reader reads the register as before.
+/// <see cref="HlslInlineExpression"/>.
+/// </para>
+/// <para>
+/// The folder moved other values past later writes on the assumption that every marked value is inlined, so inlining is
+/// all or nothing: when an instruction's writer would write anything but one assignment, or a kept expression is not
+/// written exactly once, the function is written again without inlining.
 /// </para>
 /// <para>
 /// An inlined expression is put in parentheses unless it is a primary, unary or multiplicative expression, which every
 /// operator context of the writer either accepts as it is or parenthesizes itself, so the nesting never changes the order
-/// of evaluation. After the function is written, every kept expression must have been written exactly once; otherwise
-/// the function is written again without inlining.
+/// of evaluation.
 /// </para>
 /// </remarks>
 internal sealed partial class UShaderFunctionToHlsl
 {
-	/// <summary>
-	/// The longest expression that is inlined, in characters; longer ones stay assignments, so lines stay readable.
-	/// </summary>
-	private const int MaxInlineLength = 110;
-
 	private const string MaskSuffix = $") ? {TrueMask} : 0u";
 
 	private readonly Dictionary<UsilInstruction, HlslInlineExpression> inlineExpressions = new(ReferenceEqualityComparer.Instance);
 	private bool inliningEnabled = true;
+	private bool inliningFailed;
 	private InlineCapture? capture;
 
 	/// <summary>
@@ -52,9 +51,10 @@ internal sealed partial class UShaderFunctionToHlsl
 	private string WriteFunctionWithInlining()
 	{
 		inliningEnabled = program.Instructions.Any(i => i.IsInlined);
+		inliningFailed = false;
 		inlineExpressions.Clear();
 		string text = WriteFunctionBody();
-		if (inliningEnabled && inlineExpressions.Values.Any(e => e.Writes != 1 || e.Invalid))
+		if (inliningEnabled && (inliningFailed || inlineExpressions.Values.Any(e => e.Writes != 1 || e.Invalid)))
 		{
 			inliningEnabled = false;
 			inlineExpressions.Clear();
@@ -214,8 +214,13 @@ internal sealed partial class UShaderFunctionToHlsl
 		}
 		try
 		{
-			if (!inst.IsInlined || !UsilInlining.CanInlineDefinition(inst) || !TryCapture(inst))
+			if (!inst.IsInlined)
 			{
+				WriteInstruction(inst);
+			}
+			else if (!UsilInlining.CanInlineDefinition(inst) || !TryCapture(inst))
+			{
+				inliningFailed = true;
 				WriteInstruction(inst);
 			}
 		}
@@ -253,7 +258,7 @@ internal sealed partial class UShaderFunctionToHlsl
 		{
 			capture = null;
 		}
-		if (result.Failed || result.Value is null || result.Value.Length > MaxInlineLength || result.Kind == UsilValueKind.Bool
+		if (result.Failed || result.Value is null || result.Kind == UsilValueKind.Bool
 			|| UnhandledInstructions.Count != unhandled)
 		{
 			UnhandledInstructions.RemoveRange(unhandled, UnhandledInstructions.Count - unhandled);

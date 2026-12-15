@@ -21,13 +21,26 @@ namespace AssetRipper.ShaderDecompiler.Usil.Readability;
 /// at the place where the original program read it from the register.</item>
 /// </list>
 /// <para>
-/// HLSL compilers see through local variables, so the inlined form compiles to the same instructions. The writer keeps
-/// the original assignment when the expression would be too long or cannot be written inline, see
-/// <see cref="Hlsl.UShaderFunctionToHlsl"/>.
+/// HLSL compilers see through local variables, so the inlined form compiles to the same instructions. To keep lines
+/// readable, a value whose expression would be longer than <see cref="MaxExpressionLength"/> characters stays an
+/// assignment, and no statement grows past <see cref="MaxStatementLength"/>; the lengths are estimated from the operands,
+/// because the names are not known yet. The writer inlines every marked value or, when it cannot, none of them, see
+/// <see cref="Hlsl.UShaderFunctionToHlsl"/>: the decision to move a value past a later write depends on the values
+/// inlined into it.
 /// </para>
 /// </remarks>
 internal sealed class UsilExpressionFolder : IUsilOptimizer
 {
+	/// <summary>
+	/// The longest estimated expression that is inlined, in characters.
+	/// </summary>
+	private const int MaxExpressionLength = 90;
+
+	/// <summary>
+	/// The longest estimated statement that inlining may produce, in characters.
+	/// </summary>
+	private const int MaxStatementLength = 140;
+
 	/// <inheritdoc/>
 	public bool Run(UShaderProgram shader, ShaderParameters shaderParameters)
 	{
@@ -39,6 +52,8 @@ internal sealed class UsilExpressionFolder : IUsilOptimizer
 		List<UsilInstruction> instructions = shader.Instructions;
 		// The register reads each instruction's expression performs, with the reads of the values inlined into it.
 		Dictionary<UsilInstruction, List<UsilOperand>> reads = new(ReferenceEqualityComparer.Instance);
+		// The estimated length of each inlined instruction's expression.
+		Dictionary<UsilInstruction, int> lengths = new(ReferenceEqualityComparer.Instance);
 		bool changed = false;
 		for (int i = 0; i < instructions.Count; i++)
 		{
@@ -47,17 +62,75 @@ internal sealed class UsilExpressionFolder : IUsilOptimizer
 			{
 				continue;
 			}
+			int length = EstimateLength(definition, lengths);
 			List<UsilOperand> definitionReads = GetReads(definition, reads);
-			if (!IsUnchangedUntil(instructions, definitionReads, i + 1, reader))
+			if (length > MaxExpressionLength || !IsUnchangedUntil(instructions, definitionReads, i + 1, reader))
 			{
 				continue;
 			}
-			definition.IsInlined = true;
+			lengths[definition] = length;
 			operand.InlinedDefinition = definition;
+			if (EstimateLength(instructions[reader], lengths) > MaxStatementLength)
+			{
+				operand.InlinedDefinition = null;
+				lengths.Remove(definition);
+				continue;
+			}
+			definition.IsInlined = true;
 			reads[definition] = definitionReads;
 			changed = true;
 		}
 		return changed;
+	}
+
+	/// <summary>
+	/// Estimates the length of an instruction's HLSL expression, with the expressions of the values inlined into it.
+	/// </summary>
+	private static int EstimateLength(UsilInstruction instruction, Dictionary<UsilInstruction, int> lengths)
+	{
+		int overhead = instruction.InstructionType switch
+		{
+			UsilInstructionType.Add or UsilInstructionType.Subtract or UsilInstructionType.Multiply or UsilInstructionType.Divide
+				or UsilInstructionType.And or UsilInstructionType.Or or UsilInstructionType.Xor or UsilInstructionType.Remainder => 3,
+			UsilInstructionType.ShiftLeft or UsilInstructionType.ShiftRight => 5,
+			UsilInstructionType.MultiplyAdd => 6,
+			UsilInstructionType.Move => 0,
+			UsilInstructionType.MoveConditional => 14,
+			UsilInstructionType.Equal or UsilInstructionType.NotEqual or UsilInstructionType.LessThan or UsilInstructionType.LessThanOrEqual
+				or UsilInstructionType.GreaterThan or UsilInstructionType.GreaterThanOrEqual => 26,
+			UsilInstructionType.Sample or UsilInstructionType.SampleLODBias or UsilInstructionType.SampleComparison
+				or UsilInstructionType.SampleComparisonLODZero or UsilInstructionType.SampleLOD or UsilInstructionType.SampleDerivative
+				or UsilInstructionType.Gather or UsilInstructionType.GatherComparison => 20,
+			UsilInstructionType.Intrinsic => instruction.Intrinsic?.Template?.Length ?? (instruction.Intrinsic?.Name.Length ?? 8) + 4,
+			_ => 10,
+		};
+		int length = overhead + (instruction.Saturate ? 10 : 0);
+		foreach (UsilOperand source in instruction.SrcOperands)
+		{
+			length += EstimateOperandLength(source, lengths);
+		}
+		return length;
+	}
+
+	private static int EstimateOperandLength(UsilOperand operand, Dictionary<UsilInstruction, int> lengths)
+	{
+		if (operand.InlinedDefinition is { } inner && lengths.TryGetValue(inner, out int innerLength))
+		{
+			return innerLength + 2;
+		}
+		int modifiers = (operand.Negative ? 1 : 0) + (operand.AbsoluteValue ? 5 : 0);
+		return modifiers + operand.OperandType switch
+		{
+			UsilOperandType.ImmediateFloat or UsilOperandType.ImmediateInt => operand.GetValueCount() == 1 ? 5 : 9 * operand.GetValueCount(),
+			UsilOperandType.TempRegister => operand.IntegerStorage ? 18 : 10,
+			UsilOperandType.InputRegister or UsilOperandType.OutputRegister => 8,
+			UsilOperandType.ConstantBuffer => operand.ArrayRelative is null ? 22 : 40,
+			UsilOperandType.Matrix => operand.MetadataName?.Length ?? 22,
+			UsilOperandType.ResourceRegister or UsilOperandType.SamplerRegister => 18,
+			UsilOperandType.Multiple => 12 * Math.Max(operand.Children.Length, 1),
+			UsilOperandType.Comment => 0,
+			_ => 12,
+		};
 	}
 
 	/// <summary>

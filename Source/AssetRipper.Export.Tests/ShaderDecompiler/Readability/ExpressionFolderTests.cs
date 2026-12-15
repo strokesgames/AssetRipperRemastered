@@ -132,6 +132,33 @@ internal class ExpressionFolderTests
 	}
 
 	[Test]
+	public async Task ValueReadingALongExpressionIsNotMovedPastAWriteOfItsRegister()
+	{
+		// tmp1.x is too long to inline, so the sum that reads it must be computed before tmp1.x is overwritten, even though
+		// the sum itself is read only after that.
+		List<UsilInstruction> instructions = [Instruction(UsilInstructionType.Add, Temp(1, 0), Input(0, 0), Float(1.2345678f))];
+		for (int i = 0; i < 8; i++)
+		{
+			instructions.Add(Instruction(UsilInstructionType.Multiply, Temp(1, 0), Temp(1, 0), Float(2.2345678f + i)));
+		}
+		instructions.Add(Instruction(UsilInstructionType.Add, Temp(2, 0), Temp(1, 0), Float(1f)));
+		instructions.Add(Instruction(UsilInstructionType.Multiply, Temp(3, 0), Temp(2, 0), Float(2f)));
+		instructions.Add(Instruction(UsilInstructionType.Multiply, Temp(1, 0), Input(0, 3), Input(0, 3)));
+		instructions.Add(Instruction(UsilInstructionType.Move, Output(1, 0), Temp(1, 0)));
+		instructions.Add(Instruction(UsilInstructionType.Add, Output(0, 0), Temp(3, 0), Temp(1, 0)));
+		string hlsl = ApplyAndWrite(Program([.. instructions]));
+
+		int overwrite = hlsl.IndexOf("tmp1.x = in0.w * in0.w;", StringComparison.Ordinal);
+		int sum = hlsl.IndexOf("tmp1.x + 1.0", StringComparison.Ordinal);
+		using (Assert.Multiple())
+		{
+			await Assert.That(overwrite).IsGreaterThan(0);
+			await Assert.That(sum).IsGreaterThan(0);
+			await Assert.That(sum).IsLessThan(overwrite);
+		}
+	}
+
+	[Test]
 	public async Task ValueTheWriterDoesNotReachIsWrittenAsBefore()
 	{
 		// A value marked as inlined into an operand the writer never reads as a value must not disappear: the function is
