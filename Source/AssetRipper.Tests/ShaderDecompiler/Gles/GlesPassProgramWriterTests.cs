@@ -51,6 +51,24 @@ internal class GlesPassProgramWriterTests
 	}
 
 	[Test]
+	public async Task DesktopOpenGLProgramsAreDecompiledToo()
+	{
+		string vertex = GlesTestPrograms.PassThroughVertex.Replace("#version 300 es", "#version 410", StringComparison.Ordinal);
+		string fragment = "#version 410\nin vec2 vs_TEXCOORD0;\nlayout(location = 0) out vec4 SV_Target0;\nvoid main()\n{\n    SV_Target0 = vec4(vs_TEXCOORD0, 0.0, 1.0);\n    return;\n}\n";
+		IShader shader = CreateShader([(GlesTestPrograms.Program(vertex, fragment), [])], GPUPlatform.GlCore, ShaderGpuProgramType55.GLCore41);
+
+		ShaderDecompilationResult result = ShaderDecompilation.Decompile(shader);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Platform).IsEqualTo(GPUPlatform.GlCore);
+			await Assert.That(result.Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(result.Passes.Single().HlslProgram).Contains("// Translated from GLSL 410.");
+			await Assert.That(result.Passes.Single().HlslProgram).Contains("o.target = float4(i.texcoord, 0.0, 1.0);");
+		}
+	}
+
+	[Test]
 	public async Task UntranslatableProgramFailsItsVariantWithAStub()
 	{
 		string plain = GlesTestPrograms.Fragment("uniform mediump vec4 _Color;", "SV_Target0 = _Color;");
@@ -99,6 +117,15 @@ internal class GlesPassProgramWriterTests
 	/// </summary>
 	private static IShader CreateShader(IReadOnlyList<(string Source, string[] Keywords)> programs)
 	{
+		return CreateShader(programs, GPUPlatform.Gles3x, ShaderGpuProgramType55.GLES3);
+	}
+
+	/// <summary>
+	/// Creates a 2022.3 shader with one pass whose vertex program has one sub-program of <paramref name="programType"/> per entry of
+	/// <paramref name="programs"/>, in the blob of <paramref name="platform"/>.
+	/// </summary>
+	private static IShader CreateShader(IReadOnlyList<(string Source, string[] Keywords)> programs, GPUPlatform platform, ShaderGpuProgramType55 programType)
+	{
 		IShader shader = AssetCreator.CreateCollection(Unity2022).CreateShader();
 		ISerializedShader parsedForm = shader.ParsedForm!;
 		parsedForm.Name = "Test/Gles";
@@ -112,7 +139,7 @@ internal class GlesPassProgramWriterTests
 		{
 			ISerializedPlayerSubProgram subProgram = tier.AddNew();
 			subProgram.BlobIndex = (uint)i;
-			subProgram.GpuProgramType = (sbyte)ShaderGpuProgramType55.GLES3;
+			subProgram.GpuProgramType = (sbyte)programType;
 			foreach (string keyword in programs[i].Keywords)
 			{
 				int index = parsedForm.KeywordNames!.IndexOf(keyword);
@@ -123,14 +150,14 @@ internal class GlesPassProgramWriterTests
 				}
 				subProgram.KeywordIndices.Add((ushort)index);
 			}
-			entries.Add(ShaderBlobBuilder.SubProgram2021((int)ShaderGpuProgramType55.GLES3, Encoding.UTF8.GetBytes(programs[i].Source), programs[i].Keywords));
+			entries.Add(ShaderBlobBuilder.SubProgram2021((int)programType, Encoding.UTF8.GetBytes(programs[i].Source), programs[i].Keywords));
 		}
 
 		parsedForm.KeywordFlags = new byte[parsedForm.KeywordNames!.Count];
 		byte[] segment = ShaderBlobBuilder.Segment(true, [.. entries]);
 		byte[] compressed = ShaderBlobTests.Compress(segment);
 		shader.CompressedBlob = compressed;
-		shader.Platforms!.Add((uint)GPUPlatform.Gles3x);
+		shader.Platforms!.Add((uint)platform);
 		shader.Offsets_AssetList_AssetList_UInt32!.AddNew().Add(0);
 		shader.CompressedLengths_AssetList_AssetList_UInt32!.AddNew().Add((uint)compressed.Length);
 		shader.DecompressedLengths_AssetList_AssetList_UInt32!.AddNew().Add((uint)segment.Length);
