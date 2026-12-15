@@ -14,7 +14,10 @@ internal sealed record class MslTypeReference(string Name, IReadOnlyList<MslType
 	/// <summary>
 	/// Creates a plain named type.
 	/// </summary>
-	public static MslTypeReference Named(string name) => new(name, [], string.Empty, false, 0, false);
+	public static MslTypeReference Named(string name)
+	{
+		return new(name, [], string.Empty, false, 0, false);
+	}
 
 	/// <inheritdoc/>
 	public override string ToString()
@@ -45,5 +48,8 @@ internal sealed record class MslAttribute(string Name, IReadOnlyList<string> Arg
 	public string Argument => Arguments.Count > 0 ? Arguments[0] : string.Empty;
 
 	/// <inheritdoc/>
-	public override string ToString() => Arguments.Count > 0 ? $"{Name}({string.Join(", ", Arguments)})" : Name;
+	public override string ToString()
+	{
+		return Arguments.Count > 0 ? $"{Name}({string.Join(", ", Arguments)})" : Name;
+	}
 }

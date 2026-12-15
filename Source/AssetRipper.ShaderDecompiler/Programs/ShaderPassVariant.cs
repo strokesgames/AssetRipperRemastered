@@ -30,10 +30,16 @@ internal sealed class ShaderPassVariant
 	/// <summary>
 	/// The sub-program of <paramref name="stage"/>, or null.
 	/// </summary>
-	public ShaderSubProgramReference? GetStage(ShaderType stage) => stages.GetValueOrDefault(stage);
+	public ShaderSubProgramReference? GetStage(ShaderType stage)
+	{
+		return stages.GetValueOrDefault(stage);
+	}
 
 	/// <summary>
 	/// Sets the sub-program of a stage.
 	/// </summary>
-	public void SetStage(ShaderSubProgramReference subProgram) => stages[subProgram.Stage] = subProgram;
+	public void SetStage(ShaderSubProgramReference subProgram)
+	{
+		stages[subProgram.Stage] = subProgram;
+	}
 }

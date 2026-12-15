@@ -103,5 +103,8 @@ internal readonly record struct SgSource(SgSourceKind Kind, string Name, int Com
 	public const string FrontFace = "FrontFace";
 
 	/// <inheritdoc/>
-	public override string ToString() => $"{Kind}:{Name}.{Component.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+	public override string ToString()
+	{
+		return $"{Kind}:{Name}.{Component.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+	}
 }

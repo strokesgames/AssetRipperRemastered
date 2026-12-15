@@ -43,7 +43,10 @@ internal sealed class MslStatementTranslator(MslStageContext context, MslType re
 		}
 	}
 
-	private static string Indent(int indent) => new('\t', indent);
+	private static string Indent(int indent)
+	{
+		return new('\t', indent);
+	}
 
 	/// <summary>
 	/// Whether <paramref name="statements"/> contain an if statement on a known condition whose untaken branch has code.

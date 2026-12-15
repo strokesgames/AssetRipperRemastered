@@ -26,7 +26,10 @@ internal sealed class GlslStatementWriter(GlesTranslationContext context, GlslEx
 	/// <summary>
 	/// The HLSL name for a GLSL variable or function name.
 	/// </summary>
-	public static string SafeName(string name) => ReservedNames.Contains(name) ? $"{name}_" : name;
+	public static string SafeName(string name)
+	{
+		return ReservedNames.Contains(name) ? $"{name}_" : name;
+	}
 
 	/// <summary>
 	/// Writes the statements of a block at <paramref name="indent"/> (without braces). Returns whether the last statement returns.

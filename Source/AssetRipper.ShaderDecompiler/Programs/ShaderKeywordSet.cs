@@ -70,14 +70,26 @@ public sealed class ShaderKeywordSet : IEquatable<ShaderKeywordSet>
 	}
 
 	/// <inheritdoc/>
-	public bool Equals(ShaderKeywordSet? other) => other is not null && string.Equals(key, other.key, StringComparison.Ordinal);
+	public bool Equals(ShaderKeywordSet? other)
+	{
+		return other is not null && string.Equals(key, other.key, StringComparison.Ordinal);
+	}
 
 	/// <inheritdoc/>
-	public override bool Equals(object? obj) => obj is ShaderKeywordSet other && Equals(other);
+	public override bool Equals(object? obj)
+	{
+		return obj is ShaderKeywordSet other && Equals(other);
+	}
 
 	/// <inheritdoc/>
-	public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(key);
+	public override int GetHashCode()
+	{
+		return StringComparer.Ordinal.GetHashCode(key);
+	}
 
 	/// <inheritdoc/>
-	public override string ToString() => key.Length == 0 ? "<no keywords>" : key;
+	public override string ToString()
+	{
+		return key.Length == 0 ? "<no keywords>" : key;
+	}
 }

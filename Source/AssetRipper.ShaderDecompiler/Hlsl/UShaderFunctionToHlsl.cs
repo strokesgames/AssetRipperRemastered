@@ -427,7 +427,10 @@ internal sealed class UShaderFunctionToHlsl
 	/// <summary>
 	/// The type an arithmetic instruction computes in, from its integer flags.
 	/// </summary>
-	private static UsilValueKind ArithmeticKind(UsilInstruction inst) => UsilInstructionKinds.GetArithmeticKind(inst);
+	private static UsilValueKind ArithmeticKind(UsilInstruction inst)
+	{
+		return UsilInstructionKinds.GetArithmeticKind(inst);
+	}
 
 	private static UsilValueKind DestinationKind(UsilInstruction inst)
 	{
@@ -634,7 +637,10 @@ internal sealed class UShaderFunctionToHlsl
 		return program.Resources.GetValueOrDefault(resource.RegisterIndex);
 	}
 
-	private static UsilValueKind ResourceKind(UsilOperand resource) => resource.ValueKind;
+	private static UsilValueKind ResourceKind(UsilOperand resource)
+	{
+		return resource.ValueKind;
+	}
 
 	private static string ResourceName(UsilOperand resource)
 	{

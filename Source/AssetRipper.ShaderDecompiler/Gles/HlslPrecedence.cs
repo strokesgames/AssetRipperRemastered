@@ -88,17 +88,20 @@ internal static class HlslPrecedence
 	/// <summary>
 	/// The precedence of a binary operator.
 	/// </summary>
-	public static int Of(string op) => op switch
+	public static int Of(string op)
 	{
-		"||" => LogicalOr,
-		"&&" => LogicalAnd,
-		"|" => BitwiseOr,
-		"^" => BitwiseXor,
-		"&" => BitwiseAnd,
-		"==" or "!=" => Equality,
-		"<" or ">" or "<=" or ">=" => Relational,
-		"<<" or ">>" => Shift,
-		"+" or "-" => Additive,
-		_ => Multiplicative,
-	};
+		return op switch
+		{
+			"||" => LogicalOr,
+			"&&" => LogicalAnd,
+			"|" => BitwiseOr,
+			"^" => BitwiseXor,
+			"&" => BitwiseAnd,
+			"==" or "!=" => Equality,
+			"<" or ">" or "<=" or ">=" => Relational,
+			"<<" or ">>" => Shift,
+			"+" or "-" => Additive,
+			_ => Multiplicative,
+		};
+	}
 }

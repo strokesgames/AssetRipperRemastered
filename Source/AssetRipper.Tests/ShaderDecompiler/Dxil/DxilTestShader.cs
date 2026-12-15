@@ -119,7 +119,10 @@ internal sealed class DxilTestShader
 		byte[] bitcode = m.Build();
 		return Container(Kind, bitcode, Signature(inputElements), Signature(outputElements));
 
-		int? List(List<int?> items) => items.Count == 0 ? null : m.MetadataNode([.. items]);
+		int? List(List<int?> items)
+		{
+			return items.Count == 0 ? null : m.MetadataNode([.. items]);
+		}
 	}
 
 	/// <summary>

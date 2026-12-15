@@ -46,7 +46,10 @@ internal sealed record class BitcodeRecord(uint Code, ulong[] Operands, byte[]? 
 	/// <summary>
 	/// The operand at <paramref name="index"/>, or <paramref name="fallback"/> when the record is shorter.
 	/// </summary>
-	public ulong Get(int index, ulong fallback = 0) => index < Operands.Length ? Operands[index] : fallback;
+	public ulong Get(int index, ulong fallback = 0)
+	{
+		return index < Operands.Length ? Operands[index] : fallback;
+	}
 
 	/// <summary>
 	/// The operands from <paramref name="start"/> on as text, one character per operand.

@@ -78,7 +78,10 @@ internal static partial class GlesDeclarationMerger
 		return Order(distinct.Where(p => shared.Contains(p.Key)).Select(p => p.Value));
 	}
 
-	private static (HlslDeclarationKind, string, string) Key(HlslDeclaration declaration) => (declaration.Kind, declaration.Name, declaration.Text);
+	private static (HlslDeclarationKind, string, string) Key(HlslDeclaration declaration)
+	{
+		return (declaration.Kind, declaration.Name, declaration.Text);
+	}
 
 	private static List<HlslDeclaration> Order(IEnumerable<HlslDeclaration> declarations)
 	{

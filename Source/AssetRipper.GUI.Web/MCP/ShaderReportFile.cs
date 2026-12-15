@@ -12,7 +12,10 @@ internal static class ShaderReportFile
 	/// <summary>
 	/// The path of the JSON report in an export.
 	/// </summary>
-	public static string GetJsonPath(string exportRoot) => Path.Join(exportRoot, "AuxiliaryFiles", "ShaderRecovery", "ShaderRecoveryReport.json");
+	public static string GetJsonPath(string exportRoot)
+	{
+		return Path.Join(exportRoot, "AuxiliaryFiles", "ShaderRecovery", "ShaderRecoveryReport.json");
+	}
 
 	/// <summary>
 	/// Parses the JSON report, or returns null if the export has none or it is not valid JSON.

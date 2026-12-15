@@ -69,10 +69,16 @@ internal sealed class ShaderKeywordInfo
 	/// <summary>
 	/// The declaration position of a keyword, or <see cref="int.MaxValue"/> when unknown.
 	/// </summary>
-	public int GetOrder(string keyword) => order.GetValueOrDefault(keyword, int.MaxValue);
+	public int GetOrder(string keyword)
+	{
+		return order.GetValueOrDefault(keyword, int.MaxValue);
+	}
 
 	/// <summary>
 	/// Whether a keyword is local to the shader.
 	/// </summary>
-	public bool IsLocal(string keyword) => local.Contains(keyword);
+	public bool IsLocal(string keyword)
+	{
+		return local.Contains(keyword);
+	}
 }

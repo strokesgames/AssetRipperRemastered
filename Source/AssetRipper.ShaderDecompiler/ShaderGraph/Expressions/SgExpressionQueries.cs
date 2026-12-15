@@ -340,5 +340,8 @@ internal static class SgExpressionQueries
 	/// <summary>
 	/// Whether <paramref name="expression"/> is a time value and, if so, which Time node output it is.
 	/// </summary>
-	public static bool IsTimeGlobal(string name) => TimeGlobals.Contains(name);
+	public static bool IsTimeGlobal(string name)
+	{
+		return TimeGlobals.Contains(name);
+	}
 }

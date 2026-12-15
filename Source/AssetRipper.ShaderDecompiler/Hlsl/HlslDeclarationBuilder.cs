@@ -557,7 +557,10 @@ internal sealed class HlslDeclarationBuilder
 		return mismatches;
 	}
 
-	private static bool IsGlobals(Item item) => string.Equals(item.Key, GlobalsKey, StringComparison.Ordinal);
+	private static bool IsGlobals(Item item)
+	{
+		return string.Equals(item.Key, GlobalsKey, StringComparison.Ordinal);
+	}
 
 	/// <summary>
 	/// The register of each declaration over the given programs, or null when they bind it to different registers.

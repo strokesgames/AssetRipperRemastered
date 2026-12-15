@@ -106,7 +106,10 @@ internal sealed class DxilContainer
 	/// <summary>
 	/// The data of the first chunk named <paramref name="name"/>, or null.
 	/// </summary>
-	public byte[]? GetChunk(string name) => Chunks.FirstOrDefault(c => c.Name == name)?.Data;
+	public byte[]? GetChunk(string name)
+	{
+		return Chunks.FirstOrDefault(c => c.Name == name)?.Data;
+	}
 
 	private static List<DxbcChunk> ReadChunks(ReadOnlySpan<byte> data)
 	{

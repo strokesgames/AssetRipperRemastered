@@ -132,7 +132,10 @@ internal sealed class SpirvModule
 	/// <summary>
 	/// Whether <paramref name="id"/> is a type.
 	/// </summary>
-	public bool IsType(uint id) => types.ContainsKey(id);
+	public bool IsType(uint id)
+	{
+		return types.ContainsKey(id);
+	}
 
 	/// <summary>
 	/// The result type of the instruction that defines <paramref name="id"/>, or null.
@@ -177,7 +180,10 @@ internal sealed class SpirvModule
 	/// <summary>
 	/// Whether <paramref name="id"/> has decoration <paramref name="decoration"/>.
 	/// </summary>
-	public bool HasDecoration(uint id, SpirvDecoration decoration) => TryGetDecoration(id, decoration, out _);
+	public bool HasDecoration(uint id, SpirvDecoration decoration)
+	{
+		return TryGetDecoration(id, decoration, out _);
+	}
 
 	/// <summary>
 	/// The first literal of decoration <paramref name="decoration"/> of member <paramref name="member"/> of a struct, or null.
@@ -247,7 +253,10 @@ internal sealed class SpirvModule
 	/// <summary>
 	/// The debug name of <paramref name="id"/>, or null.
 	/// </summary>
-	public string? GetName(uint id) => Names.GetValueOrDefault(id);
+	public string? GetName(uint id)
+	{
+		return Names.GetValueOrDefault(id);
+	}
 
 	private void ReadInstructions()
 	{

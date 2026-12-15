@@ -101,7 +101,10 @@ internal sealed class GraphAssembler(GraphDocument document, SgExpressionFactory
 		}
 
 		// The parts without nodes become outputs of the stage's Custom Function; boolean values cannot be outputs.
-		bool CanBeCode(VectorExpression part) => function.CanWrite(part) && !IsBoolean(part);
+		bool CanBeCode(VectorExpression part)
+		{
+			return function.CanWrite(part) && !IsBoolean(part);
+		}
 		if (!converter.CanConvertWithHoles(value, CanBeCode))
 		{
 			ShaderGraphBlockReport missing = new(kind, BlockReconstruction.NotRecovered, block.Origin);

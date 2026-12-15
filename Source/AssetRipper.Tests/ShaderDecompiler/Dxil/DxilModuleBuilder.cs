@@ -132,12 +132,18 @@ internal sealed class DxilModuleBuilder
 	/// <summary>
 	/// Adds an array type.
 	/// </summary>
-	public int ArrayType(int count, int element) => AddType(11, (ulong)count, (ulong)element);
+	public int ArrayType(int count, int element)
+	{
+		return AddType(11, (ulong)count, (ulong)element);
+	}
 
 	/// <summary>
 	/// Adds a pointer type.
 	/// </summary>
-	public int PointerType(int element) => AddType(8, (ulong)element, 0);
+	public int PointerType(int element)
+	{
+		return AddType(8, (ulong)element, 0);
+	}
 
 	/// <summary>
 	/// Declares the entry function, which has no parameters and returns void.
@@ -228,17 +234,26 @@ internal sealed class DxilModuleBuilder
 	/// <summary>
 	/// A stand-in for a value defined later, such as the back-edge value of a phi; see <see cref="Bind"/>.
 	/// </summary>
-	public Value Forward(int type) => new(type);
+	public Value Forward(int type)
+	{
+		return new(type);
+	}
 
 	/// <summary>
 	/// Makes <paramref name="forward"/> refer to <paramref name="value"/>.
 	/// </summary>
-	public static void Bind(Value forward, Value value) => forward.Target = value;
+	public static void Bind(Value forward, Value value)
+	{
+		forward.Target = value;
+	}
 
 	/// <summary>
 	/// The number of basic blocks of the entry function.
 	/// </summary>
-	public void SetBlockCount(int count) => blockCount = count;
+	public void SetBlockCount(int count)
+	{
+		blockCount = count;
+	}
 
 	private Value Add(uint code, int? resultType, Func<int, ulong[]> operands)
 	{
@@ -247,7 +262,10 @@ internal sealed class DxilModuleBuilder
 		return result!;
 	}
 
-	private static ulong Relative(int next, Value value) => unchecked((uint)(next - value.Id));
+	private static ulong Relative(int next, Value value)
+	{
+		return unchecked((uint)(next - value.Id));
+	}
 
 	private static ulong SignedRelative(int next, Value value)
 	{
@@ -270,17 +288,26 @@ internal sealed class DxilModuleBuilder
 	/// <summary>
 	/// A binary operation (codes as in the bitcode format: 0 add, 1 sub, 2 mul, 4 sdiv/fdiv, 10 and...).
 	/// </summary>
-	public Value Binary(int opcode, Value left, Value right) => Add(2, left.Type, next => [Relative(next, left), Relative(next, right), (ulong)opcode]);
+	public Value Binary(int opcode, Value left, Value right)
+	{
+		return Add(2, left.Type, next => [Relative(next, left), Relative(next, right), (ulong)opcode]);
+	}
 
 	/// <summary>
 	/// A comparison with the given predicate.
 	/// </summary>
-	public Value Compare(int predicate, Value left, Value right) => Add(28, Int1, next => [Relative(next, left), Relative(next, right), (ulong)predicate]);
+	public Value Compare(int predicate, Value left, Value right)
+	{
+		return Add(28, Int1, next => [Relative(next, left), Relative(next, right), (ulong)predicate]);
+	}
 
 	/// <summary>
 	/// A cast to <paramref name="type"/>.
 	/// </summary>
-	public Value Cast(int opcode, Value value, int type) => Add(3, type, next => [Relative(next, value), (ulong)type, (ulong)opcode]);
+	public Value Cast(int opcode, Value value, int type)
+	{
+		return Add(3, type, next => [Relative(next, value), (ulong)type, (ulong)opcode]);
+	}
 
 	/// <summary>
 	/// A select.
@@ -293,7 +320,10 @@ internal sealed class DxilModuleBuilder
 	/// <summary>
 	/// Extracts member <paramref name="index"/> of a struct value.
 	/// </summary>
-	public Value Extract(Value aggregate, int index, int memberType) => Add(26, memberType, next => [Relative(next, aggregate), (ulong)index]);
+	public Value Extract(Value aggregate, int index, int memberType)
+	{
+		return Add(26, memberType, next => [Relative(next, aggregate), (ulong)index]);
+	}
 
 	/// <summary>
 	/// A phi node; incoming values may be defined later.
@@ -322,22 +352,34 @@ internal sealed class DxilModuleBuilder
 	/// <summary>
 	/// A load of <paramref name="type"/>.
 	/// </summary>
-	public Value Load(Value pointer, int type) => Add(20, type, next => [Relative(next, pointer), (ulong)type, 3, 0]);
+	public Value Load(Value pointer, int type)
+	{
+		return Add(20, type, next => [Relative(next, pointer), (ulong)type, 3, 0]);
+	}
 
 	/// <summary>
 	/// A store.
 	/// </summary>
-	public void Store(Value pointer, Value value) => Add(44, null, next => [Relative(next, pointer), Relative(next, value), 3, 0]);
+	public void Store(Value pointer, Value value)
+	{
+		Add(44, null, next => [Relative(next, pointer), Relative(next, value), 3, 0]);
+	}
 
 	/// <summary>
 	/// An unconditional branch.
 	/// </summary>
-	public void Branch(int target) => Add(11, null, _ => [(ulong)target]);
+	public void Branch(int target)
+	{
+		Add(11, null, _ => [(ulong)target]);
+	}
 
 	/// <summary>
 	/// A conditional branch.
 	/// </summary>
-	public void Branch(Value condition, int whenTrue, int whenFalse) => Add(11, null, next => [(ulong)whenTrue, (ulong)whenFalse, Relative(next, condition)]);
+	public void Branch(Value condition, int whenTrue, int whenFalse)
+	{
+		Add(11, null, next => [(ulong)whenTrue, (ulong)whenFalse, Relative(next, condition)]);
+	}
 
 	/// <summary>
 	/// A switch on an i32 value; case values are constants.
@@ -350,7 +392,10 @@ internal sealed class DxilModuleBuilder
 	/// <summary>
 	/// Returns from the entry function.
 	/// </summary>
-	public void Return() => Add(10, null, _ => []);
+	public void Return()
+	{
+		Add(10, null, _ => []);
+	}
 
 	/// <summary>
 	/// A metadata string; returns its metadata id.
@@ -382,12 +427,18 @@ internal sealed class DxilModuleBuilder
 	/// <summary>
 	/// An i32 constant as metadata.
 	/// </summary>
-	public int MetadataInt(long value) => MetadataValue(Int(value));
+	public int MetadataInt(long value)
+	{
+		return MetadataValue(Int(value));
+	}
 
 	/// <summary>
 	/// Named metadata, such as dx.entryPoints.
 	/// </summary>
-	public void NamedMetadata(string name, params int[] nodes) => namedMetadata.Add((name, nodes));
+	public void NamedMetadata(string name, params int[] nodes)
+	{
+		namedMetadata.Add((name, nodes));
+	}
 
 	/// <summary>
 	/// Writes the module.

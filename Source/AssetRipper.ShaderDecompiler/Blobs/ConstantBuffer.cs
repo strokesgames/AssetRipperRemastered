@@ -45,8 +45,14 @@ internal sealed class ConstantBuffer
 	/// <summary>
 	/// Creates a copy whose member lists can be changed without affecting this buffer.
 	/// </summary>
-	public ConstantBuffer Clone() => new(Name, Size, IsPartial, [.. Parameters], [.. Structs]);
+	public ConstantBuffer Clone()
+	{
+		return new(Name, Size, IsPartial, [.. Parameters], [.. Structs]);
+	}
 
 	/// <inheritdoc/>
-	public override string ToString() => Name;
+	public override string ToString()
+	{
+		return Name;
+	}
 }

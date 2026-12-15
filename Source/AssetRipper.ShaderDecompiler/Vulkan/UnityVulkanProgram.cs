@@ -43,7 +43,10 @@ internal sealed class UnityVulkanProgram
 	/// <summary>
 	/// The number of stage slots Unity <paramref name="version"/> writes.
 	/// </summary>
-	public static int GetSlotCount(UnityVersion version) => version.GreaterThanOrEquals(2019, 3) ? 6 : 5;
+	public static int GetSlotCount(UnityVersion version)
+	{
+		return version.GreaterThanOrEquals(2019, 3) ? 6 : 5;
+	}
 
 	/// <summary>
 	/// Reads the stage table of <paramref name="programData"/>.

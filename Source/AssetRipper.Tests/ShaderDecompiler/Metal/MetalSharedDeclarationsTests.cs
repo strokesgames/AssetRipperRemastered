@@ -12,7 +12,10 @@ internal class MetalSharedDeclarationsTests
 		return new MetalDeclaration(MetalDeclarationKind.ConstantBuffer, name, [$"cbuffer {name}", "{", .. members.Select(m => "\t" + m), "};"]);
 	}
 
-	private static MetalDeclaration Global(string declaration, string name) => new(MetalDeclarationKind.Global, name, [declaration]);
+	private static MetalDeclaration Global(string declaration, string name)
+	{
+		return new(MetalDeclarationKind.Global, name, [declaration]);
+	}
 
 	private static MetalDeclaration Struct(string name, params string[] members)
 	{

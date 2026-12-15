@@ -181,5 +181,8 @@ internal sealed class SpirvType
 	public bool IsScalar => Kind is SpirvTypeKind.Bool or SpirvTypeKind.Int or SpirvTypeKind.Float;
 
 	/// <inheritdoc/>
-	public override string ToString() => $"%{Id} {Kind}";
+	public override string ToString()
+	{
+		return $"%{Id} {Kind}";
+	}
 }

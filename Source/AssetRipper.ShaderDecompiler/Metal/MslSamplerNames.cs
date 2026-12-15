@@ -103,10 +103,13 @@ internal static class MslSamplerNames
 		return arguments.OfType<MslIdentifierExpression>().Select(a => a.Name);
 	}
 
-	private static string GetWrapName(string address) => address switch
+	private static string GetWrapName(string address)
 	{
-		"repeat" => "Repeat",
-		"mirrored_repeat" => "Mirror",
-		_ => "Clamp",
-	};
+		return address switch
+		{
+			"repeat" => "Repeat",
+			"mirrored_repeat" => "Mirror",
+			_ => "Clamp",
+		};
+	}
 }

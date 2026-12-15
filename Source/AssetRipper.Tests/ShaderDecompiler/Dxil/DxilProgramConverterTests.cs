@@ -496,7 +496,10 @@ internal class DxilProgramConverterTests
 		await Assert.That(instructions.Count).IsEqualTo(2);
 	}
 
-	private static ulong Bits(float value) => (uint)BitConverter.SingleToInt32Bits(value);
+	private static ulong Bits(float value)
+	{
+		return (uint)BitConverter.SingleToInt32Bits(value);
+	}
 
 	private static DxilTestShader PixelShader()
 	{

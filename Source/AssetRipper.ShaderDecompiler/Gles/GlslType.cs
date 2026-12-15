@@ -86,32 +86,50 @@ internal sealed record class GlslType(GlslBaseType Base, int Rows, int Columns, 
 	/// <summary>
 	/// A scalar of <paramref name="baseType"/>.
 	/// </summary>
-	public static GlslType Scalar(GlslBaseType baseType) => new(baseType, 1, 1, 0, null, null);
+	public static GlslType Scalar(GlslBaseType baseType)
+	{
+		return new(baseType, 1, 1, 0, null, null);
+	}
 
 	/// <summary>
 	/// A vector (or scalar when <paramref name="size"/> is 1) of <paramref name="baseType"/>.
 	/// </summary>
-	public static GlslType Vector(GlslBaseType baseType, int size) => new(baseType, size, 1, 0, null, null);
+	public static GlslType Vector(GlslBaseType baseType, int size)
+	{
+		return new(baseType, size, 1, 0, null, null);
+	}
 
 	/// <summary>
 	/// A float matrix with <paramref name="columns"/> columns of <paramref name="rows"/> components.
 	/// </summary>
-	public static GlslType Matrix(int columns, int rows) => new(GlslBaseType.Float, rows, columns, 0, null, null);
+	public static GlslType Matrix(int columns, int rows)
+	{
+		return new(GlslBaseType.Float, rows, columns, 0, null, null);
+	}
 
 	/// <summary>
 	/// A struct type.
 	/// </summary>
-	public static GlslType Struct(string name) => new(GlslBaseType.Struct, 1, 1, 0, name, null);
+	public static GlslType Struct(string name)
+	{
+		return new(GlslBaseType.Struct, 1, 1, 0, name, null);
+	}
 
 	/// <summary>
 	/// The same shape with another component type.
 	/// </summary>
-	public GlslType WithBase(GlslBaseType baseType) => this with { Base = baseType };
+	public GlslType WithBase(GlslBaseType baseType)
+	{
+		return this with { Base = baseType };
+	}
 
 	/// <summary>
 	/// An array of this type.
 	/// </summary>
-	public GlslType WithArray(int length) => this with { ArrayLength = length };
+	public GlslType WithArray(int length)
+	{
+		return this with { ArrayLength = length };
+	}
 
 	/// <summary>
 	/// Looks up a built-in GLSL type name: scalars, vectors, matrices and samplers.

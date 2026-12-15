@@ -181,11 +181,20 @@ internal class DxilStructurizerTests
 
 		public LlvmFunction Function { get; }
 
-		public void Jump(int from, int to) => Terminate(from, LlvmOpcode.Branch, [], to);
+		public void Jump(int from, int to)
+		{
+			Terminate(from, LlvmOpcode.Branch, [], to);
+		}
 
-		public void Branch(int from, int whenTrue, int whenFalse) => Terminate(from, LlvmOpcode.Branch, [condition], whenTrue, whenFalse);
+		public void Branch(int from, int whenTrue, int whenFalse)
+		{
+			Terminate(from, LlvmOpcode.Branch, [condition], whenTrue, whenFalse);
+		}
 
-		public void Return(int block) => Terminate(block, LlvmOpcode.Return, []);
+		public void Return(int block)
+		{
+			Terminate(block, LlvmOpcode.Return, []);
+		}
 
 		public void Switch(int from, int defaultTarget, params (int Value, int Block)[] cases)
 		{

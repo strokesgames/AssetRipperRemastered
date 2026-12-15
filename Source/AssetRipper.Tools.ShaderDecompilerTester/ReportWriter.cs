@@ -168,7 +168,10 @@ internal static class ReportWriter
 		return space < 0 ? instruction : instruction[..space];
 	}
 
-	private static string Truncate(string text, int length) => text.Length <= length ? text : text[..length];
+	private static string Truncate(string text, int length)
+	{
+		return text.Length <= length ? text : text[..length];
+	}
 
 	private static void WriteStrings(Utf8JsonWriter writer, string name, IEnumerable<string> values)
 	{
@@ -385,7 +388,10 @@ internal static class ReportWriter
 			return builder.ToString();
 		}
 
-		public static string Percent(int part, int total) => total == 0 ? "n/a" : (100.0 * part / total).ToString("0.0", CultureInfo.InvariantCulture) + "%";
+		public static string Percent(int part, int total)
+		{
+			return total == 0 ? "n/a" : (100.0 * part / total).ToString("0.0", CultureInfo.InvariantCulture) + "%";
+		}
 
 		private static string FormatCounts(Dictionary<string, int> counts)
 		{

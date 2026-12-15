@@ -457,12 +457,18 @@ internal sealed class ShdrOperand
 	/// <summary>
 	/// The immediate value of index <paramref name="dimension"/> as an int, or 0 when the dimension does not exist.
 	/// </summary>
-	public int GetIndex(int dimension) => dimension < IndexValues.Length ? unchecked((int)IndexValues[dimension]) : 0;
+	public int GetIndex(int dimension)
+	{
+		return dimension < IndexValues.Length ? unchecked((int)IndexValues[dimension]) : 0;
+	}
 
 	/// <summary>
 	/// The relative register of index <paramref name="dimension"/>, or null.
 	/// </summary>
-	public ShdrOperand? GetRelative(int dimension) => dimension < RelativeIndices.Length ? RelativeIndices[dimension] : null;
+	public ShdrOperand? GetRelative(int dimension)
+	{
+		return dimension < RelativeIndices.Length ? RelativeIndices[dimension] : null;
+	}
 
 	/// <summary>
 	/// Reads one operand, including its relative index operands.

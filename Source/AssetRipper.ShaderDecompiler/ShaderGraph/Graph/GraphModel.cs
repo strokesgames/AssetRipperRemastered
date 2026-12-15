@@ -113,7 +113,10 @@ internal sealed record class GraphNode(string TypeName, string Name)
 	/// <summary>
 	/// The slot with id <paramref name="id"/>.
 	/// </summary>
-	public GraphSlot Slot(int id) => Slots.First(s => s.Id == id);
+	public GraphSlot Slot(int id)
+	{
+		return Slots.First(s => s.Id == id);
+	}
 }
 
 /// <summary>

@@ -107,7 +107,10 @@ internal static class HlslNamingUtils
 	/// <summary>
 	/// Whether a system value output has a fixed member name.
 	/// </summary>
-	public static bool HasSpecialInputOutputName(string semanticName) => GetSpecialInputOutputName(semanticName).Length != 0;
+	public static bool HasSpecialInputOutputName(string semanticName)
+	{
+		return GetSpecialInputOutputName(semanticName).Length != 0;
+	}
 
 	/// <summary>
 	/// The fixed member name of a system value output, or an empty string.
@@ -128,7 +131,10 @@ internal static class HlslNamingUtils
 	/// <summary>
 	/// Whether a special register operand has a fixed name.
 	/// </summary>
-	public static bool HasSpecialInputOutputName(UsilOperandType operandType) => GetSpecialInputOutputName(operandType).Length != 0;
+	public static bool HasSpecialInputOutputName(UsilOperandType operandType)
+	{
+		return GetSpecialInputOutputName(operandType).Length != 0;
+	}
 
 	/// <summary>
 	/// The fixed name of a special register operand, or an empty string.

@@ -203,7 +203,10 @@ internal sealed class SgExpression
 	/// <summary>
 	/// Whether this is a constant equal to <paramref name="value"/>.
 	/// </summary>
-	public bool IsConstant(float value) => Op == SgOp.Constant && Value == value;
+	public bool IsConstant(float value)
+	{
+		return Op == SgOp.Constant && Value == value;
+	}
 
 	/// <summary>
 	/// For a sample, the address components; for other nodes, nothing.

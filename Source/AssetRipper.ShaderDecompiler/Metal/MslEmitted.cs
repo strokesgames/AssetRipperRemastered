@@ -27,19 +27,22 @@ internal static class MslPrecedence
 	/// <summary>
 	/// The precedence of a binary operator.
 	/// </summary>
-	public static int OfBinary(string op) => op switch
+	public static int OfBinary(string op)
 	{
-		"||" => LogicalOr,
-		"&&" => LogicalAnd,
-		"|" => BitwiseOr,
-		"^" => BitwiseXor,
-		"&" => BitwiseAnd,
-		"==" or "!=" => Equality,
-		"<" or ">" or "<=" or ">=" => Relational,
-		"<<" or ">>" => Shift,
-		"+" or "-" => Additive,
-		_ => Multiplicative,
-	};
+		return op switch
+		{
+			"||" => LogicalOr,
+			"&&" => LogicalAnd,
+			"|" => BitwiseOr,
+			"^" => BitwiseXor,
+			"&" => BitwiseAnd,
+			"==" or "!=" => Equality,
+			"<" or ">" or "<=" or ">=" => Relational,
+			"<<" or ">>" => Shift,
+			"+" or "-" => Additive,
+			_ => Multiplicative,
+		};
+	}
 }
 
 /// <summary>
@@ -99,12 +102,18 @@ internal sealed record class MslEmitted(string Text, MslType Type, int Precedenc
 	/// <summary>
 	/// Creates a plain value.
 	/// </summary>
-	public static MslEmitted Value(string text, MslType type, int precedence) => new(text, type, precedence, MslValueKind.Value, string.Empty, 0, -1, string.Empty, string.Empty);
+	public static MslEmitted Value(string text, MslType type, int precedence)
+	{
+		return new(text, type, precedence, MslValueKind.Value, string.Empty, 0, -1, string.Empty, string.Empty);
+	}
 
 	/// <summary>
 	/// Creates a special expression.
 	/// </summary>
-	public static MslEmitted Special(MslValueKind kind, string text, MslType type) => new(text, type, MslPrecedence.Primary, kind, string.Empty, 0, -1, string.Empty, string.Empty);
+	public static MslEmitted Special(MslValueKind kind, string text, MslType type)
+	{
+		return new(text, type, MslPrecedence.Primary, kind, string.Empty, 0, -1, string.Empty, string.Empty);
+	}
 
 	/// <summary>
 	/// The text, parenthesized when its precedence is lower than <paramref name="minimum"/>.

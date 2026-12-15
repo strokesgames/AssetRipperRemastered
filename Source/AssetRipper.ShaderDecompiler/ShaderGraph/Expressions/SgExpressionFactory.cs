@@ -109,7 +109,10 @@ internal sealed class SgExpressionFactory
 	/// <summary>
 	/// <paramref name="left"/> minus <paramref name="right"/>.
 	/// </summary>
-	public SgExpression Subtract(SgExpression left, SgExpression right) => Add(left, Negate(right));
+	public SgExpression Subtract(SgExpression left, SgExpression right)
+	{
+		return Add(left, Negate(right));
+	}
 
 	/// <summary>
 	/// The product of <paramref name="factors"/>.
@@ -398,7 +401,10 @@ internal sealed class SgExpressionFactory
 	/// <summary>
 	/// The lane-independent structure hash of <paramref name="expression"/>.
 	/// </summary>
-	public ulong GetShapeHash(SgExpression expression) => shapeHashes[expression];
+	public ulong GetShapeHash(SgExpression expression)
+	{
+		return shapeHashes[expression];
+	}
 
 	private SgExpression Node(SgOp op, SgExpression[] children)
 	{

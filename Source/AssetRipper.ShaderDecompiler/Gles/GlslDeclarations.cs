@@ -29,12 +29,18 @@ internal sealed record class GlslQualifiers(string Storage, string Interpolation
 	/// <summary>
 	/// Whether the layout has the entry <paramref name="name"/>.
 	/// </summary>
-	public bool HasLayout(string name) => Layout.Any(l => string.Equals(l.Name, name, StringComparison.Ordinal));
+	public bool HasLayout(string name)
+	{
+		return Layout.Any(l => string.Equals(l.Name, name, StringComparison.Ordinal));
+	}
 
 	/// <summary>
 	/// The value of the layout entry <paramref name="name"/>, or null.
 	/// </summary>
-	public string? GetLayout(string name) => Layout.FirstOrDefault(l => string.Equals(l.Name, name, StringComparison.Ordinal))?.Value;
+	public string? GetLayout(string name)
+	{
+		return Layout.FirstOrDefault(l => string.Equals(l.Name, name, StringComparison.Ordinal))?.Value;
+	}
 }
 
 /// <summary>

@@ -122,7 +122,10 @@ internal sealed class VectorExpression
 	/// <summary>
 	/// Whether this is a constant whose components all equal <paramref name="value"/>.
 	/// </summary>
-	public bool IsConstant(float value) => Kind == VectorKind.Constant && Values.All(v => v == value);
+	public bool IsConstant(float value)
+	{
+		return Kind == VectorKind.Constant && Values.All(v => v == value);
+	}
 
 	/// <inheritdoc/>
 	public override string ToString()
@@ -140,5 +143,8 @@ internal sealed class VectorExpression
 	/// <summary>
 	/// The swizzle letters of <paramref name="components"/>.
 	/// </summary>
-	public static string Swizzle(int[] components) => new([.. components.Select(c => "xyzw"[c & 3])]);
+	public static string Swizzle(int[] components)
+	{
+		return new([.. components.Select(c => "xyzw"[c & 3])]);
+	}
 }

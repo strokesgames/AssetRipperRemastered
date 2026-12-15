@@ -166,7 +166,10 @@ internal sealed class UsilRegisterStorageAnalyzer : IUsilOptimizer
 		return orphan;
 	}
 
-	private static bool IsRegister(UsilOperand operand) => operand.OperandType is UsilOperandType.TempRegister or UsilOperandType.IndexableTempRegister;
+	private static bool IsRegister(UsilOperand operand)
+	{
+		return operand.OperandType is UsilOperandType.TempRegister or UsilOperandType.IndexableTempRegister;
+	}
 
 	private void Mark(UsilOperand operand, UsilValueKind? kind, int instructionIndex, bool isDestination)
 	{
@@ -234,7 +237,10 @@ internal sealed class UsilRegisterStorageAnalyzer : IUsilOptimizer
 	/// <summary>
 	/// The node of an indexable temporary array; the whole array has one storage.
 	/// </summary>
-	private static int ArrayKey(int register) => -1 - register;
+	private static int ArrayKey(int register)
+	{
+		return -1 - register;
+	}
 
 	private void Annotate(UsilOperand operand, int instructionIndex, bool isDestination, HashSet<int> integerArrays, HashSet<int> integerOutputs, HashSet<int> integerRegisters)
 	{
@@ -276,7 +282,10 @@ internal sealed class UsilRegisterStorageAnalyzer : IUsilOptimizer
 		}
 	}
 
-	private static int Key(int register, int lane) => register * 4 + (lane & 3);
+	private static int Key(int register, int lane)
+	{
+		return register * 4 + (lane & 3);
+	}
 
 	private int Find(int key)
 	{

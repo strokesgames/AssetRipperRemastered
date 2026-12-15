@@ -77,7 +77,10 @@ internal sealed class GlslStageTranslator
 	/// <summary>
 	/// Whether the stage's code references <paramref name="name"/>.
 	/// </summary>
-	public bool References(string name) => identifiers.Contains(name);
+	public bool References(string name)
+	{
+		return identifiers.Contains(name);
+	}
 
 	private void Collect()
 	{

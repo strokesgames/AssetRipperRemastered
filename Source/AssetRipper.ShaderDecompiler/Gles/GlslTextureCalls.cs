@@ -50,7 +50,10 @@ internal sealed class GlslTextureCalls
 	/// <summary>
 	/// Whether <paramref name="name"/> is a texture function this class translates.
 	/// </summary>
-	public static bool IsTextureFunction(string name) => Functions.Contains(name);
+	public static bool IsTextureFunction(string name)
+	{
+		return Functions.Contains(name);
+	}
 
 	/// <summary>
 	/// The texture a GLSL sampler variable samples: the name itself, or the name without the comparison sampler prefix.
@@ -65,7 +68,10 @@ internal sealed class GlslTextureCalls
 	/// <summary>
 	/// The sampler state Unity binds for regular sampling of <paramref name="textureName"/>.
 	/// </summary>
-	public static string GetSamplerName(string textureName) => $"sampler{textureName}";
+	public static string GetSamplerName(string textureName)
+	{
+		return $"sampler{textureName}";
+	}
 
 	/// <summary>
 	/// Translates a texture function call.

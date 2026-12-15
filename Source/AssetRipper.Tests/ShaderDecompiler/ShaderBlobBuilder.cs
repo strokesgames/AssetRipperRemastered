@@ -86,7 +86,10 @@ internal sealed class ShaderBlobBuilder
 	/// <summary>
 	/// Returns the bytes written.
 	/// </summary>
-	public byte[] ToArray() => [.. bytes];
+	public byte[] ToArray()
+	{
+		return [.. bytes];
+	}
 
 	/// <summary>
 	/// Builds one segment: an entry table followed by the entries, all in segment 0.

@@ -452,7 +452,10 @@ internal sealed partial class SpirvToUsil
 	/// <param name="Indices">The indices, outermost first.</param>
 	private sealed record class AccessPath(uint Root, PathIndex[] Indices);
 
-	private SpirvType GetResultType(SpirvInstruction instruction) => module.GetType(instruction[0]);
+	private SpirvType GetResultType(SpirvInstruction instruction)
+	{
+		return module.GetType(instruction[0]);
+	}
 
 	/// <summary>
 	/// The component type a scalar or vector type is stored as.
@@ -494,7 +497,10 @@ internal sealed partial class SpirvToUsil
 		};
 	}
 
-	private int AllocateTemporary() => temporaryCount++;
+	private int AllocateTemporary()
+	{
+		return temporaryCount++;
+	}
 
 	/// <summary>
 	/// Stops a recursion over nested types or values before it overflows the stack, which no handler could catch.
@@ -525,7 +531,10 @@ internal sealed partial class SpirvToUsil
 		return register;
 	}
 
-	private static int[] Lanes(int count) => Enumerable.Range(0, count).ToArray();
+	private static int[] Lanes(int count)
+	{
+		return Enumerable.Range(0, count).ToArray();
+	}
 
 	/// <summary>
 	/// A deep copy of an operand. Every instruction needs operands of its own, because the USIL passes change operands in

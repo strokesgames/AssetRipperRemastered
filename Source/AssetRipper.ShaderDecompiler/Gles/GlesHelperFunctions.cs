@@ -95,12 +95,15 @@ internal static class GlesHelperFunctions
 	/// <summary>
 	/// GLSL mod for one float type: x - y * floor(x / y).
 	/// </summary>
-	public static string Mod(string type) => $$"""
-		{{type}} glsl_mod({{type}} x, {{type}} y)
-		{
-			return x - y * floor(x / y);
-		}
-		""";
+	public static string Mod(string type)
+	{
+		return $$"""
+			{{type}} glsl_mod({{type}} x, {{type}} y)
+			{
+				return x - y * floor(x / y);
+			}
+			""";
+	}
 
 	/// <summary>
 	/// bitfieldExtract for one int or uint type. Signed values are sign-extended from the top extracted bit, as in GLSL.

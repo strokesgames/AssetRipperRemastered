@@ -11,10 +11,16 @@ internal readonly record struct HlslExpression(string Text, int Precedence, Glsl
 	/// <summary>
 	/// The text, parenthesized when its precedence is below <paramref name="minimum"/>.
 	/// </summary>
-	public string At(int minimum) => Precedence < minimum ? $"({Text})" : Text;
+	public string At(int minimum)
+	{
+		return Precedence < minimum ? $"({Text})" : Text;
+	}
 
 	/// <summary>
 	/// A primary expression, such as a call.
 	/// </summary>
-	public static HlslExpression Primary(string text, GlslType type) => new(text, HlslPrecedence.Primary, type);
+	public static HlslExpression Primary(string text, GlslType type)
+	{
+		return new(text, HlslPrecedence.Primary, type);
+	}
 }

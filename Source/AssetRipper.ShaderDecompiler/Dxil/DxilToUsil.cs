@@ -445,7 +445,10 @@ internal sealed partial class DxilToUsil
 		}
 	}
 
-	private static bool IsWideInteger(LlvmType type) => type.IsInteger && type.Width > 32;
+	private static bool IsWideInteger(LlvmType type)
+	{
+		return type.IsInteger && type.Width > 32;
+	}
 
 	private void ConvertBinary(LlvmInstruction instruction)
 	{
@@ -960,7 +963,10 @@ internal sealed partial class DxilToUsil
 		return Temp(laneRegister, [nextLane++]);
 	}
 
-	private int AllocateRegister() => registerCount++;
+	private int AllocateRegister()
+	{
+		return registerCount++;
+	}
 
 	/// <summary>
 	/// Emits an instruction that defines <paramref name="instruction"/>'s value in a new register component.

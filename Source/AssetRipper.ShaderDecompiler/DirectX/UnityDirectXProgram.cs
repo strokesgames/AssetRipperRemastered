@@ -15,12 +15,18 @@ internal static class UnityDirectXProgram
 	/// <summary>
 	/// Whether the platform's program data has Unity's header. Direct3D 9 programs do not.
 	/// </summary>
-	public static bool HasHeader(GPUPlatform platform) => platform != GPUPlatform.D3D9;
+	public static bool HasHeader(GPUPlatform platform)
+	{
+		return platform != GPUPlatform.D3D9;
+	}
 
 	/// <summary>
 	/// The geometry shader input primitive byte exists from Unity 5.4.
 	/// </summary>
-	public static bool HasGeometryInputPrimitive(UnityVersion version) => version.GreaterThanOrEquals(5, 4);
+	public static bool HasGeometryInputPrimitive(UnityVersion version)
+	{
+		return version.GreaterThanOrEquals(5, 4);
+	}
 
 	/// <summary>
 	/// The offset of the DXBC container inside the program data.

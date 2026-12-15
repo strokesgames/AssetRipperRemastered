@@ -176,13 +176,25 @@ internal class DxbcParserTests
 		await Assert.That(UsilOperand.FormatFloat(value)).IsEqualTo(expected);
 	}
 
-	private static uint MoveToken(uint length) => (uint)Opcode.mov | (length << 24);
+	private static uint MoveToken(uint length)
+	{
+		return (uint)Opcode.mov | (length << 24);
+	}
 
-	private static uint MaskOperand(uint operandType, uint mask) => 0x2u | (mask << 4) | (operandType << 12) | (1u << 20);
+	private static uint MaskOperand(uint operandType, uint mask)
+	{
+		return 0x2u | (mask << 4) | (operandType << 12) | (1u << 20);
+	}
 
-	private static uint SelectOperand(uint operandType, uint component) => 0x2u | (2u << 2) | (component << 4) | (operandType << 12) | (1u << 20);
+	private static uint SelectOperand(uint operandType, uint component)
+	{
+		return 0x2u | (2u << 2) | (component << 4) | (operandType << 12) | (1u << 20);
+	}
 
-	private static uint ScalarImmediate() => 0x1u | ((uint)Operand.Immediate32 << 12);
+	private static uint ScalarImmediate()
+	{
+		return 0x1u | ((uint)Operand.Immediate32 << 12);
+	}
 
 	private static uint ConstantBufferRelativeOperand()
 	{

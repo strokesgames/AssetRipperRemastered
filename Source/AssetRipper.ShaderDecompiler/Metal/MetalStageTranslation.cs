@@ -57,7 +57,10 @@ internal sealed record class MetalDeclaration(MetalDeclarationKind Kind, string 
 	/// <summary>
 	/// Whether two declarations are the same text.
 	/// </summary>
-	public bool SameAs(MetalDeclaration other) => Kind == other.Kind && string.Equals(Text, other.Text, StringComparison.Ordinal);
+	public bool SameAs(MetalDeclaration other)
+	{
+		return Kind == other.Kind && string.Equals(Text, other.Text, StringComparison.Ordinal);
+	}
 }
 
 /// <summary>

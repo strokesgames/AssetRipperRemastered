@@ -107,7 +107,10 @@ internal sealed class ConstantBufferLayout
 	/// <summary>
 	/// The name of the struct type declared for a struct parameter.
 	/// </summary>
-	public static string GetStructTypeName(StructParameter structParameter) => $"{structParameter.Name}_Type";
+	public static string GetStructTypeName(StructParameter structParameter)
+	{
+		return $"{structParameter.Name}_Type";
+	}
 
 	private void Add(Field field)
 	{
@@ -220,5 +223,8 @@ internal sealed class ConstantBufferLayout
 		return builder.ToString();
 	}
 
-	private static int RoundUp(int value) => (value + 15) & ~15;
+	private static int RoundUp(int value)
+	{
+		return (value + 15) & ~15;
+	}
 }

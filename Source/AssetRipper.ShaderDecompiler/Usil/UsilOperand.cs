@@ -206,7 +206,10 @@ internal sealed class UsilOperand
 	/// Writes the operand as HLSL.
 	/// </summary>
 	/// <param name="forceHideMask">Omits the component selection.</param>
-	public string ToString(bool forceHideMask) => ToString(forceHideMask, true);
+	public string ToString(bool forceHideMask)
+	{
+		return ToString(forceHideMask, true);
+	}
 
 	/// <summary>
 	/// Writes the operand as HLSL.

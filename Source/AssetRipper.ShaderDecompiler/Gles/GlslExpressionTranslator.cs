@@ -192,7 +192,10 @@ internal sealed class GlslExpressionTranslator
 		return new HlslExpression($"{left.At(leftMinimum)} {op} {right.At(rightMinimum)}", precedence, type);
 	}
 
-	private static bool IsBitwise(int precedence) => precedence is >= HlslPrecedence.BitwiseOr and <= HlslPrecedence.BitwiseAnd or HlslPrecedence.Shift;
+	private static bool IsBitwise(int precedence)
+	{
+		return precedence is >= HlslPrecedence.BitwiseOr and <= HlslPrecedence.BitwiseAnd or HlslPrecedence.Shift;
+	}
 
 	/// <summary>
 	/// A GLSL product with a matrix. Matrices are stored transposed, so <c>M * v</c> is <c>mul(v, M)</c> and the operand order of a matrix

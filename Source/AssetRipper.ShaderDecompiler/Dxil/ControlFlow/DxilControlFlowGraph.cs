@@ -59,12 +59,18 @@ internal sealed class DxilControlFlowGraph
 	/// <summary>
 	/// Whether <paramref name="block"/> is reachable from the entry.
 	/// </summary>
-	public bool IsReachable(LlvmBasicBlock block) => order.ContainsKey(block);
+	public bool IsReachable(LlvmBasicBlock block)
+	{
+		return order.ContainsKey(block);
+	}
 
 	/// <summary>
 	/// The position of <paramref name="block"/> in reverse postorder.
 	/// </summary>
-	public int GetOrder(LlvmBasicBlock block) => order[block];
+	public int GetOrder(LlvmBasicBlock block)
+	{
+		return order[block];
+	}
 
 	/// <summary>
 	/// Whether <paramref name="dominator"/> dominates <paramref name="block"/>.
@@ -91,18 +97,27 @@ internal sealed class DxilControlFlowGraph
 	/// <summary>
 	/// The loop whose header is <paramref name="block"/>, or null.
 	/// </summary>
-	public DxilLoop? GetLoopWithHeader(LlvmBasicBlock block) => loopsByHeader.GetValueOrDefault(block);
+	public DxilLoop? GetLoopWithHeader(LlvmBasicBlock block)
+	{
+		return loopsByHeader.GetValueOrDefault(block);
+	}
 
 	/// <summary>
 	/// The innermost loop that contains <paramref name="block"/>, or null.
 	/// </summary>
-	public DxilLoop? GetInnermostLoop(LlvmBasicBlock block) => innermostLoops.GetValueOrDefault(block);
+	public DxilLoop? GetInnermostLoop(LlvmBasicBlock block)
+	{
+		return innermostLoops.GetValueOrDefault(block);
+	}
 
 	/// <summary>
 	/// The block where the paths of the branch at the end of <paramref name="block"/> meet again, or null when they only
 	/// meet by leaving the innermost loop or the function.
 	/// </summary>
-	public LlvmBasicBlock? GetMerge(LlvmBasicBlock block) => merges.GetValueOrDefault(block);
+	public LlvmBasicBlock? GetMerge(LlvmBasicBlock block)
+	{
+		return merges.GetValueOrDefault(block);
+	}
 
 	private void ComputeOrder(LlvmBasicBlock entry)
 	{
