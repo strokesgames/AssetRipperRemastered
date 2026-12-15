@@ -164,6 +164,12 @@ public sealed class DecompiledShaderExporter : ShaderExporterBase
 			entry.AddReason("The decompiler wrote no ShaderLab.");
 			return false;
 		}
+		if (result.Passes.Count == 0)
+		{
+			// The decompiler calls a shader without passes complete; the report must not count it as decompiled programs.
+			entry.Status = DecompilationStatus.Skipped;
+			entry.AddReason("The shader has no passes, so there were no programs to decompile.");
+		}
 		return true;
 	}
 

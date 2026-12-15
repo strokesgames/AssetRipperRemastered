@@ -136,6 +136,22 @@ internal class DecompiledShaderExporterTests
 	}
 
 	[Test]
+	public async Task ShaderWithoutPassesIsReportedAsNothingToDecompile()
+	{
+		ShaderDecompilationResult empty = Result(DecompilationStatus.Ok, DecompiledText);
+		empty.Passes.Clear();
+
+		(VirtualFileSystem fileSystem, ShaderRecoveryEntry entry, _) = Export(CreateShader(), _ => empty);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fileSystem.File.ReadAllText(ShaderPath)).IsEqualTo(DecompiledText);
+			await Assert.That(entry.Output).IsEqualTo(ShaderExportOutput.Decompiled);
+			await Assert.That(entry.Status).IsEqualTo(DecompilationStatus.Skipped).Because("a shader without programs must not count as a complete decompilation");
+		}
+	}
+
+	[Test]
 	public async Task ProjectsBeforeUnity56GetTheDummyShader()
 	{
 		int calls = 0;
