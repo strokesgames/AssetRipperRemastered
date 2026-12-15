@@ -82,13 +82,19 @@ internal sealed partial class HlslStageChainWriter
 	/// Creates a writer for one variant. The vertex and fragment programs may be missing, in which case stubs are written;
 	/// a hull program needs a domain program and the reverse.
 	/// </summary>
-	/// <exception cref="InvalidOperationException">Only one of the hull and domain programs is given.</exception>
+	/// <exception cref="InvalidOperationException">
+	/// Only one of the hull and domain programs is given, or a geometry, hull or domain program lacks a stage declaration
+	/// (see <see cref="FindMissingDeclaration"/>).
+	/// </exception>
 	public HlslStageChainWriter(UShaderProgram? vertex, UShaderProgram? hull, UShaderProgram? domain, UShaderProgram? geometry, UShaderProgram? fragment)
 	{
 		if ((hull is null) != (domain is null))
 		{
 			throw new InvalidOperationException("A hull program needs a domain program, and a domain program a hull program.");
 		}
+		ThrowIfIncomplete(hull, UShaderFunctionType.Hull);
+		ThrowIfIncomplete(domain, UShaderFunctionType.Domain);
+		ThrowIfIncomplete(geometry, UShaderFunctionType.Geometry);
 		this.vertex = vertex;
 		this.hull = hull;
 		this.domain = domain;
@@ -201,7 +207,9 @@ internal sealed partial class HlslStageChainWriter
 		{
 			(vertexOutput, hullInput) = Link(previousName, previousOutputs, GetVertexInputs(hull), "hull", false);
 			// Control points that keep the input layout share its struct, so that a pass-through returns the input control point.
-			(hullOutput, domainInput) = Link("h2d", hull.Outputs, GetVertexInputs(domain), "domain", false, hullInput);
+			// A domain program that reads no control points has no struct of its own.
+			List<UsilInputOutput>? controlPoints = GetStageInfo(domain).InputControlPointCount > 0 ? GetVertexInputs(domain) : null;
+			(hullOutput, domainInput) = Link("h2d", hull.Outputs, controlPoints, "domain", false, hullInput);
 			(hullPatchConstants, domainPatchConstants) = Link("patchconstants", hull.StageInfo?.PatchConstants, domain.StageInfo?.PatchConstants, "domain", false);
 			previousOutputs = domain.Outputs;
 			previousName = geometry is not null ? "d2g" : "d2f";
@@ -211,7 +219,7 @@ internal sealed partial class HlslStageChainWriter
 			HlslStageStruct producer;
 			(producer, geometryInput) = Link(previousName, previousOutputs, GetVertexInputs(geometry), "geometry", false);
 			AssignProducer(producer);
-			UsilStageInfo info = geometry.StageInfo ?? new UsilStageInfo();
+			UsilStageInfo info = GetStageInfo(geometry);
 			geometryStreams.AddRange(info.Streams.Count > 0 ? info.Streams.Distinct().Order() : [0]);
 			foreach (int stream in geometryStreams)
 			{
@@ -397,10 +405,9 @@ internal sealed partial class HlslStageChainWriter
 
 	private string WriteGeometryFunction(UShaderProgram program, int indent)
 	{
-		UsilStageInfo info = program.StageInfo ?? new UsilStageInfo();
+		UsilStageInfo info = GetStageInfo(program);
 		HlslStageStruct input = geometryInput!;
-		int vertexCount = Math.Max(info.InputVertexCount, 1);
-		string count = vertexCount.ToString(CultureInfo.InvariantCulture);
+		string count = info.InputVertexCount.ToString(CultureInfo.InvariantCulture);
 		string inputParameter = info.InputPrimitive.Length > 0
 			? $"{input.Name} {GeometryInput}[{count}]"
 			: $"InputPatch<{input.Name}, {count}> {GeometryInput}";
@@ -420,6 +427,7 @@ internal sealed partial class HlslStageChainWriter
 
 		List<string> prologue = [];
 		List<HlslStreamOutput> streams = [];
+		// Only a program that never emits has no output topology (see FindMissingDeclaration); any stream type compiles to the same program.
 		string streamType = info.OutputStreamType.Length > 0 ? info.OutputStreamType : "TriangleStream";
 		for (int i = 0; i < geometryStreams.Count; i++)
 		{
@@ -437,7 +445,7 @@ internal sealed partial class HlslStageChainWriter
 		HlslStageStructs.AddOutputRegisters(prologue, program);
 
 		string tabs = new('\t', indent);
-		text.Append(tabs).Append("[maxvertexcount(").Append(Math.Max(info.MaxVertexCount, 1).ToString(CultureInfo.InvariantCulture)).Append(")]\n");
+		text.Append(tabs).Append("[maxvertexcount(").Append(info.MaxVertexCount.ToString(CultureInfo.InvariantCulture)).Append(")]\n");
 		if (info.InstanceCount > 0)
 		{
 			text.Append(tabs).Append("[instance(").Append(info.InstanceCount.ToString(CultureInfo.InvariantCulture)).Append(")]\n");

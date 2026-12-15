@@ -142,6 +142,7 @@ internal static class ReportWriter
 		writer.WriteBoolean("inputSignature", match.InputSignatureMatches);
 		writer.WriteBoolean("outputSignature", match.OutputSignatureMatches);
 		writer.WriteBoolean("patchConstantSignature", match.PatchConstantSignatureMatches);
+		writer.WriteBoolean("stageDeclarations", match.StageDeclarationsMatch);
 		writer.WriteNumber("originalInstructions", match.OriginalInstructionCount);
 		writer.WriteNumber("recompiledInstructions", match.RecompiledInstructionCount);
 		writer.WriteNumber("opcodeSimilarity", Math.Round(match.OpcodeSimilarity, 4));
@@ -445,6 +446,7 @@ internal static class ReportWriter
 		private int inputSignatureOk;
 		private int outputSignatureOk;
 		private int patchSignatureOk;
+		private int stageDeclarationsOk;
 		private int variables;
 		private int variablesOk;
 		private int sizesOk;
@@ -471,6 +473,7 @@ internal static class ReportWriter
 			inputSignatureOk += match.InputSignatureMatches ? 1 : 0;
 			outputSignatureOk += match.OutputSignatureMatches ? 1 : 0;
 			patchSignatureOk += match.PatchConstantSignatureMatches ? 1 : 0;
+			stageDeclarationsOk += match.StageDeclarationsMatch ? 1 : 0;
 			variables += match.ConstantBufferVariables;
 			variablesOk += match.ConstantBufferVariablesMatched;
 			sizesOk += match.ConstantBufferSizesMatch ? 1 : 0;
@@ -515,6 +518,7 @@ internal static class ReportWriter
 			writer.WriteNumber("inputSignatureMatches", inputSignatureOk);
 			writer.WriteNumber("outputSignatureMatches", outputSignatureOk);
 			writer.WriteNumber("patchConstantSignatureMatches", patchSignatureOk);
+			writer.WriteNumber("stageDeclarationMatches", stageDeclarationsOk);
 			writer.WriteNumber("constantBufferVariables", variables);
 			writer.WriteNumber("constantBufferVariablesMatched", variablesOk);
 			writer.WriteNumber("constantBufferSizesMatch", sizesOk);
@@ -547,7 +551,7 @@ internal static class ReportWriter
 				}
 			}
 			builder.AppendLine(CultureInfo.InvariantCulture, $"Match with the original ({total} compiled stages): interface {interfaceOk.Values.Sum()}/{total} ({Summary.Percent(interfaceOk.Values.Sum(), total)}; {stages})");
-			builder.AppendLine(CultureInfo.InvariantCulture, $"  signatures: input {Summary.Percent(inputSignatureOk, total)}, output {Summary.Percent(outputSignatureOk, total)}, patch constant {Summary.Percent(patchSignatureOk, total)}");
+			builder.AppendLine(CultureInfo.InvariantCulture, $"  signatures: input {Summary.Percent(inputSignatureOk, total)}, output {Summary.Percent(outputSignatureOk, total)}, patch constant {Summary.Percent(patchSignatureOk, total)}; stage declarations {Summary.Percent(stageDeclarationsOk, total)}");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"  cbuffer offsets {variablesOk}/{variables} ({Summary.Percent(variablesOk, variables)}), cbuffer sizes {Summary.Percent(sizesOk, total)}, bindings {bindingsOk}/{bindings} ({Summary.Percent(bindingsOk, bindings)})");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"  instructions: same count {Summary.Percent(sameInstructionCount, total)}, within 10% {Summary.Percent(within10Percent, total)}, total {recompiledInstructions}/{originalInstructions} ({(originalInstructions == 0 ? 0 : (double)recompiledInstructions / originalInstructions):0.000}x), mean opcode similarity {similarity / total:0.000}");
 			Summary.AppendTop(builder, "Interface mismatches", mismatchKinds, 25);

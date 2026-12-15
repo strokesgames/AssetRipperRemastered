@@ -142,6 +142,12 @@ internal sealed partial class PassProgramWriter
 		{
 			problem = $"A {failed.Stage.ToString().ToLowerInvariant()} program could not be decompiled: {string.Join(" ", failed.Converted.Report.Reasons)}";
 		}
+		else
+		{
+			problem = chains.SelectMany(c => c.Stages)
+				.Select(s => HlslStageChainWriter.FindMissingDeclaration(s.Converted.Converted!.Program, ToFunctionType(s.Stage)))
+				.FirstOrDefault(m => m is not null);
+		}
 
 		if (problem is null)
 		{
@@ -228,25 +234,17 @@ internal sealed partial class PassProgramWriter
 		catch (Exception ex)
 		{
 			Logger.Verbose(LogCategory.Export, $"Writing shader variant HLSL failed: {ex}");
-			foreach ((ShaderPassVariant _, VariantReport report) in block.Variants)
+			List<StageReport> stages = [];
+			if (block.Vertex is not null)
 			{
-				AddStageReport(report, block.Vertex, []);
-				foreach ((ShaderType _, ConvertedStage stage) in chain.Stages)
-				{
-					AddStageReport(report, stage, []);
-				}
-				AddStageReport(report, block.Fragment, []);
-				foreach (StageReport stage in report.Stages)
-				{
-					stage.Status = DecompilationStatus.Failed;
-				}
-				report.Status = DecompilationStatus.Failed;
-				report.Reasons.Add($"Writing HLSL failed: {ex.GetType().Name}: {ex.Message}");
+				stages.Add(block.Vertex.Report);
 			}
-			// Stubs with the same signatures keep the entry points the pragmas name.
-			builder.Clear();
-			new HlslStageChainWriter(null, CreateStub(hull), CreateStub(domain), CreateStub(geometry), null).Write(builder, indent);
-			return builder.ToString();
+			stages.AddRange(chain.Stages.Select(s => s.Converted.Report));
+			if (block.Fragment is not null)
+			{
+				stages.Add(block.Fragment.Report);
+			}
+			return WriteFailedChain(block.Variants.Select(v => v.Report).ToList(), stages, hull, domain, geometry, ex, indent);
 		}
 
 		foreach ((ShaderPassVariant variant, VariantReport report) in block.Variants)
@@ -263,6 +261,55 @@ internal sealed partial class PassProgramWriter
 			}
 		}
 		return builder.ToString();
+	}
+
+	/// <summary>
+	/// Reports the variants of a block whose HLSL could not be written as failed and writes stubs in its place.
+	/// </summary>
+	/// <remarks>
+	/// The stubs have the signatures and stage declarations of the programs and no code, so the entry points the pass's
+	/// pragmas name still exist and the pass still compiles. The programs passed the declaration check of
+	/// <see cref="ResolveStageChains"/>, so the stubs can be written; if even they fail, the exception reaches the shader
+	/// writer, which reports the whole pass as failed.
+	/// </remarks>
+	/// <param name="reports">The reports of the block's variants.</param>
+	/// <param name="stages">The reports of the block's stages, which every variant copies as failed.</param>
+	/// <param name="hull">The hull program, or null.</param>
+	/// <param name="domain">The domain program, or null.</param>
+	/// <param name="geometry">The geometry program, or null.</param>
+	/// <param name="exception">Why the block could not be written.</param>
+	/// <param name="indent">The indentation.</param>
+	/// <returns>The stub structs and entry functions.</returns>
+	internal static string WriteFailedChain(IReadOnlyList<VariantReport> reports, IReadOnlyList<StageReport> stages, UShaderProgram? hull, UShaderProgram? domain, UShaderProgram? geometry, Exception exception, int indent)
+	{
+		foreach (VariantReport report in reports)
+		{
+			foreach (StageReport stage in stages)
+			{
+				StageReport copy = stage.Clone();
+				copy.Status = DecompilationStatus.Failed;
+				report.Stages.Add(copy);
+			}
+			report.Status = DecompilationStatus.Failed;
+			report.Reasons.Add($"Writing HLSL failed: {exception.GetType().Name}: {exception.Message}");
+		}
+		StringBuilder builder = new();
+		new HlslStageChainWriter(null, CreateStub(hull), CreateStub(domain), CreateStub(geometry), null).Write(builder, indent);
+		return builder.ToString();
+	}
+
+	/// <summary>
+	/// The USIL function type of a geometry, hull or domain stage.
+	/// </summary>
+	private static UShaderFunctionType ToFunctionType(ShaderType stage)
+	{
+		return stage switch
+		{
+			ShaderType.Hull => UShaderFunctionType.Hull,
+			ShaderType.Domain => UShaderFunctionType.Domain,
+			ShaderType.Geometry => UShaderFunctionType.Geometry,
+			_ => UShaderFunctionType.Unknown,
+		};
 	}
 
 	/// <summary>

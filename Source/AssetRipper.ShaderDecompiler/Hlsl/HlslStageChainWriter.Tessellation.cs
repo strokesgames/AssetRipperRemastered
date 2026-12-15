@@ -11,12 +11,12 @@ internal sealed partial class HlslStageChainWriter
 {
 	private string WriteHullFunctions(UShaderProgram program, int indent)
 	{
-		UsilStageInfo info = program.StageInfo ?? new UsilStageInfo();
+		UsilStageInfo info = GetStageInfo(program);
 		HlslStageStruct input = hullInput!;
 		HlslStageStruct output = hullOutput!;
 		HlslStageStruct constants = hullPatchConstants!;
-		int inputCount = Math.Max(info.InputControlPointCount, 1);
-		int outputCount = info.OutputControlPointCount > 0 ? info.OutputControlPointCount : inputCount;
+		int inputCount = info.InputControlPointCount;
+		int outputCount = info.OutputControlPointCount;
 		int constantCount = Math.Max(info.PatchConstantRegisterCount, 1);
 		string inputPatch = $"InputPatch<{input.Name}, {inputCount.ToString(CultureInfo.InvariantCulture)}> {InputPatchName}";
 		string outputPatch = $"OutputPatch<{output.Name}, {outputCount.ToString(CultureInfo.InvariantCulture)}> {OutputPatchName}";
@@ -117,9 +117,9 @@ internal sealed partial class HlslStageChainWriter
 		text.Append(tabs).Append("}\n");
 
 		// The control point function, with the attributes that describe the whole hull program.
-		text.Append(tabs).Append("[domain(\"").Append(info.Domain.Length > 0 ? info.Domain : "tri").Append("\")]\n");
-		text.Append(tabs).Append("[partitioning(\"").Append(info.Partitioning.Length > 0 ? info.Partitioning : "integer").Append("\")]\n");
-		text.Append(tabs).Append("[outputtopology(\"").Append(info.OutputTopology.Length > 0 ? info.OutputTopology : "triangle_cw").Append("\")]\n");
+		text.Append(tabs).Append("[domain(\"").Append(info.Domain).Append("\")]\n");
+		text.Append(tabs).Append("[partitioning(\"").Append(info.Partitioning).Append("\")]\n");
+		text.Append(tabs).Append("[outputtopology(\"").Append(info.OutputTopology).Append("\")]\n");
 		text.Append(tabs).Append("[outputcontrolpoints(").Append(outputCount.ToString(CultureInfo.InvariantCulture)).Append(")]\n");
 		text.Append(tabs).Append("[patchconstantfunc(\"").Append(PatchConstantFunctionName).Append("\")]\n");
 		if (info.MaxTessFactor is { } maxTessFactor)
@@ -169,16 +169,18 @@ internal sealed partial class HlslStageChainWriter
 
 	private string WriteDomainFunction(UShaderProgram program, int indent)
 	{
-		UsilStageInfo info = program.StageInfo ?? new UsilStageInfo();
+		UsilStageInfo info = GetStageInfo(program);
 		HlslStageStruct input = domainInput!;
 		HlslStageStruct output = domainOutput!;
 		HlslStageStruct? constants = domainPatchConstants;
-		int count = Math.Max(info.InputControlPointCount, 1);
-		string outputPatch = $"OutputPatch<{input.Name}, {count.ToString(CultureInfo.InvariantCulture)}> {OutputPatchName}";
-		string domainName = info.Domain.Length > 0 ? info.Domain : "tri";
+		int count = info.InputControlPointCount;
+		string domainName = info.Domain;
 
 		StringBuilder text = new();
-		text.Append(WriteAccessors(indent, DomainFunctionName, [program], UsilOperandType.InputControlPointRegister, GetVertexInputs(program), input, OutputPatchName));
+		if (count > 0)
+		{
+			text.Append(WriteAccessors(indent, DomainFunctionName, [program], UsilOperandType.InputControlPointRegister, GetVertexInputs(program), input, OutputPatchName));
+		}
 
 		List<string> parameters = [];
 		List<string> prologue = [];
@@ -201,7 +203,11 @@ internal sealed partial class HlslStageChainWriter
 				}
 			}
 		}
-		parameters.Add(outputPatch);
+		// A domain program that reads no control points declares none, which only a function without an OutputPatch compiles to.
+		if (count > 0)
+		{
+			parameters.Add($"OutputPatch<{input.Name}, {count.ToString(CultureInfo.InvariantCulture)}> {OutputPatchName}");
+		}
 		string locationType = string.Equals(domainName, "tri", StringComparison.Ordinal) ? "float3" : "float2";
 		parameters.Add($"{locationType} {UsilOperand.GetTypeShortForm(UsilOperandType.InputDomainPoint)} : SV_DomainLocation");
 		if (UsesOperand(program, UsilOperandType.InputPrimitiveID))

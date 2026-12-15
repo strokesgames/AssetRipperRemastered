@@ -273,6 +273,76 @@ internal class TessellationRoundTripTests
 	}
 
 	[Test]
+	public async Task DomainThatReadsNoControlPointsDeclaresNone()
+	{
+		// The domain program only uses the domain location and the patch constants, so it declares 0 input control points.
+		StageChainRoundTrip.Result result = StageChainRoundTrip.RunTessellation(TriangleDeclarations + """
+			Factors patchConstants(InputPatch<ControlPoint, 3> patch)
+			{
+				Factors o;
+				o.edge[0] = _TessFactor; o.edge[1] = _TessFactor; o.edge[2] = _TessFactor; o.inside = _TessFactor * 0.5;
+				return o;
+			}
+			[domain("tri")]
+			[outputcontrolpoints(3)]
+			[outputtopology("triangle_cw")]
+			[partitioning("integer")]
+			[patchconstantfunc("patchConstants")]
+			ControlPoint hull(InputPatch<ControlPoint, 3> patch, uint id : SV_OutputControlPointID) { return patch[id]; }
+			[domain("tri")]
+			Varyings domain(Factors factors, float3 b : SV_DomainLocation)
+			{
+				Varyings o;
+				o.positionCS = float4(b * 2.0 - 1.0, 1.0);
+				o.uv = b.xy;
+				o.height = factors.inside;
+				return o;
+			}
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Programs["domain"].StageInfo?.InputControlPointCount).IsEqualTo(0);
+			await Assert.That(result.Hlsl).Contains("domain(patchconstants patch, float3 vDomain : SV_DomainLocation)");
+			await StageChainRoundTrip.AssertSamePrograms(result);
+		}
+	}
+
+	[Test]
+	public async Task ComparisonReportsDifferentTessellatorDeclarations()
+	{
+		const string Hull = """
+			struct ControlPoint { float3 positionOS : INTERNALTESSPOS; };
+			struct Factors { float edge[3] : SV_TessFactor; float inside : SV_InsideTessFactor; };
+			Factors patchConstants(InputPatch<ControlPoint, 3> patch)
+			{
+				Factors o;
+				o.edge[0] = 1.0; o.edge[1] = 2.0; o.edge[2] = 3.0; o.inside = 4.0;
+				return o;
+			}
+			[domain("tri")]
+			[outputcontrolpoints(3)]
+			[outputtopology("triangle_cw")]
+			[partitioning("PARTITIONING")]
+			[patchconstantfunc("patchConstants")]
+			ControlPoint hull(InputPatch<ControlPoint, 3> patch, uint id : SV_OutputControlPointID) { return patch[id]; }
+			""";
+		DxbcContainer original = ShaderRoundTrip.Compile(Hull.Replace("PARTITIONING", "fractional_odd", StringComparison.Ordinal), "hull", "hs_5_0");
+		DxbcContainer changed = ShaderRoundTrip.Compile(Hull.Replace("PARTITIONING", "integer", StringComparison.Ordinal), "hull", "hs_5_0");
+
+		ProgramMatch same = ProgramComparer.Compare(original, original, ShaderRoundTrip.CreateParameters(original));
+		ProgramMatch match = ProgramComparer.Compare(original, changed, ShaderRoundTrip.CreateParameters(original));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(same.StageDeclarationsMatch).IsTrue();
+			await Assert.That(match.StageDeclarationsMatch).IsFalse();
+			await Assert.That(match.InterfaceMatches).IsFalse().Because("the signatures are the same, only the partitioning differs");
+			await Assert.That(match.Mismatches.Any(m => m.StartsWith("stage declarations", StringComparison.Ordinal) && m.Contains("fractional_odd", StringComparison.Ordinal))).IsTrue();
+		}
+	}
+
+	[Test]
 	public async Task TessellationFollowedByAGeometryShaderKeepsEveryStage()
 	{
 		StageChainRoundTrip.Result result = StageChainRoundTrip.RunTessellation(TriangleDeclarations + TriangleDomain + """

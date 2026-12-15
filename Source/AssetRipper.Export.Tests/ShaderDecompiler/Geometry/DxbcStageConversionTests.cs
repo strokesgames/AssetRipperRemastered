@@ -1,8 +1,10 @@
 using AssetRipper.ShaderDecompiler.DirectX;
 using AssetRipper.ShaderDecompiler.Hlsl;
 using AssetRipper.ShaderDecompiler.Usil;
+using AssetRipper.ShaderDecompiler.Validation;
 using System.Buffers.Binary;
 using System.Text;
+using TUnit.Assertions.Enums;
 
 namespace AssetRipper.Export.Tests.ShaderDecompiler.Geometry;
 
@@ -88,7 +90,7 @@ internal class DxbcStageConversionTests
 			await Assert.That(program.Instructions.Select(i => i.InstructionType)).IsEquivalentTo(new[]
 			{
 				UsilInstructionType.Move, UsilInstructionType.EmitVertex, UsilInstructionType.CutPrimitive, UsilInstructionType.Return,
-			});
+			}, CollectionOrdering.Matching);
 		}
 	}
 
@@ -195,6 +197,137 @@ internal class DxbcStageConversionTests
 		UShaderProgram hull = Convert(CreateHullShader());
 
 		await Assert.That(() => new HlslStageChainWriter(null, hull, null, null, null)).Throws<InvalidOperationException>();
+	}
+
+	[Test]
+	public async Task CompleteStageProgramsHaveEveryDeclaration()
+	{
+		using (Assert.Multiple())
+		{
+			await Assert.That(HlslStageChainWriter.FindMissingDeclaration(Convert(CreateGeometryShader()), UShaderFunctionType.Geometry)).IsNull();
+			await Assert.That(HlslStageChainWriter.FindMissingDeclaration(Convert(CreateHullShader()), UShaderFunctionType.Hull)).IsNull();
+			await Assert.That(HlslStageChainWriter.FindMissingDeclaration(Convert(CreateDomainShader()), UShaderFunctionType.Domain)).IsNull();
+		}
+	}
+
+	[Test]
+	public async Task MissingStageDeclarationsAreFound()
+	{
+		using (Assert.Multiple())
+		{
+			await Assert.That(FindMissing(CreateGeometryShader(), UShaderFunctionType.Geometry, i => i.InputVertexCount = 0)).IsEqualTo("The geometry program declares no input primitive.");
+			await Assert.That(FindMissing(CreateGeometryShader(), UShaderFunctionType.Geometry, i => i.MaxVertexCount = 0)).IsEqualTo("The geometry program declares no maximum vertex count.");
+			await Assert.That(FindMissing(CreateGeometryShader(), UShaderFunctionType.Geometry, i => i.OutputStreamType = string.Empty)).IsEqualTo("The geometry program emits vertices but declares no output topology.");
+			await Assert.That(FindMissing(CreateHullShader(), UShaderFunctionType.Hull, i => i.Partitioning = string.Empty)).IsEqualTo("The hull program declares no tessellator domain, partitioning or output primitive.");
+			await Assert.That(FindMissing(CreateHullShader(), UShaderFunctionType.Hull, i => i.OutputControlPointCount = 0)).IsEqualTo("The hull program declares no input or output control point count.");
+			await Assert.That(FindMissing(CreateDomainShader(), UShaderFunctionType.Domain, i => i.Domain = string.Empty)).IsEqualTo("The domain program declares no tessellator domain.");
+			await Assert.That(FindMissing(CreateDomainShader(), UShaderFunctionType.Domain, i => i.InputControlPointCount = 0)).IsNull().Because("a domain program that reads no control points declares 0");
+		}
+	}
+
+	[Test]
+	public async Task GeometryProgramThatNeverEmitsNeedsNoOutputTopology()
+	{
+		// dcl_inputprimitive point; dcl_maxout 1; ret: the compiler declares no output topology for a program without emits.
+		UShaderProgram program = Convert(CreateContainer(
+		[
+			GeometryShader50, 0,
+			Token(Opcode.dcl_inputprimitive, 1, 1),
+			Token(Opcode.dcl_maxout, 2), 1,
+			Token(Opcode.ret, 1),
+		]));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.StageInfo?.OutputStreamType).IsEqualTo(string.Empty);
+			await Assert.That(HlslStageChainWriter.FindMissingDeclaration(program, UShaderFunctionType.Geometry)).IsNull();
+			await Assert.That(Write(new HlslStageChainWriter(null, null, null, program, null))).Contains("void geom(point v2g i[1]");
+		}
+	}
+
+	[Test]
+	public async Task ProgramWithoutStageDeclarationsIsRejectedInsteadOfGuessed()
+	{
+		UShaderProgram geometry = new();
+		geometry.ShaderFunctionType = UShaderFunctionType.Geometry;
+		UShaderProgram hull = Convert(CreateHullShader());
+		UShaderProgram domain = Convert(CreateDomainShader());
+		domain.StageInfo = null;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(() => new HlslStageChainWriter(null, null, null, geometry, null)).Throws<InvalidOperationException>()
+				.WithMessage("The geometry program has no stage declarations.", StringComparison.Ordinal);
+			await Assert.That(() => new HlslStageChainWriter(null, hull, domain, null, null)).Throws<InvalidOperationException>()
+				.WithMessage("The domain program has no stage declarations.", StringComparison.Ordinal);
+			await Assert.That(HlslStageChainWriter.FindMissingDeclaration(hull, UShaderFunctionType.Geometry)).IsEqualTo("The geometry program declares no input primitive.")
+				.Because("the declarations are checked for the stage the program is written as");
+		}
+	}
+
+	[Test]
+	public async Task DomainProgramWithoutControlPointsGetsNoOutputPatch()
+	{
+		// dcl_input_control_point_count 0; dcl_tessellator_domain domain_tri; mov r0.x, vDomain.x; ret
+		UShaderProgram domain = Convert(CreateContainer(
+		[
+			DomainShader50, 0,
+			Token(Opcode.dcl_input_control_point_count, 1, 0),
+			Token(Opcode.dcl_tessellator_domain, 1, 2),
+			Token(Opcode.dcl_temps, 2), 1,
+			Token(Opcode.mov, 4), MaskOperand(Operand.Temp, 0x1, 1), 0, SelectOperandWithoutIndex(Operand.InputDomainPoint, 0),
+			Token(Opcode.ret, 1),
+		]));
+		string hlsl = Write(new HlslStageChainWriter(null, Convert(CreateHullShader()), domain, null, null));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(domain.StageInfo?.InputControlPointCount).IsEqualTo(0);
+			await Assert.That(hlsl).Contains("domain(float3 vDomain : SV_DomainLocation)");
+			await Assert.That(hlsl).DoesNotContain("OutputPatch<");
+		}
+	}
+
+	[Test]
+	public async Task StageDeclarationsAreComparedByValue()
+	{
+		ShdrProgram original = ShdrProgram.Parse(ToBytes(
+		[
+			GeometryShader50, 0,
+			Token(Opcode.dcl_inputprimitive, 1, 7),
+			Token(Opcode.dcl_outputtopology, 1, 5),
+			Token(Opcode.dcl_maxout, 2), 12,
+			Token(Opcode.dcl_gsinstances, 2), 4,
+		]));
+		ShdrProgram recompiled = ShdrProgram.Parse(ToBytes(
+		[
+			GeometryShader50, 0,
+			Token(Opcode.dcl_gsinstances, 2), 4,
+			Token(Opcode.dcl_inputprimitive, 1, 7),
+			Token(Opcode.dcl_outputtopology, 1, 5),
+			Token(Opcode.dcl_maxout, 2), 6,
+		]));
+		List<string> mismatches = [];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(StageDeclarationComparer.Describe(original)).IsEquivalentTo(new[]
+			{
+				"dcl_gsinstances 4", "dcl_inputprimitive triangleadj", "dcl_maxout 12", "dcl_outputtopology trianglestrip",
+			}, CollectionOrdering.Matching);
+			await Assert.That(StageDeclarationComparer.Matches(original, original, mismatches)).IsTrue();
+			await Assert.That(StageDeclarationComparer.Matches(original, recompiled, mismatches)).IsFalse();
+			await Assert.That(mismatches.Count).IsEqualTo(1);
+			await Assert.That(mismatches[0]).Contains("dcl_maxout 12, dcl_outputtopology trianglestrip vs");
+			await Assert.That(mismatches[0]).Contains("dcl_maxout 6");
+		}
+	}
+
+	private static string? FindMissing(DxbcContainer container, UShaderFunctionType stage, Action<UsilStageInfo> change)
+	{
+		UShaderProgram program = Convert(container);
+		change(program.StageInfo!);
+		return HlslStageChainWriter.FindMissingDeclaration(program, stage);
 	}
 
 	private static string Write(HlslStageChainWriter writer)
