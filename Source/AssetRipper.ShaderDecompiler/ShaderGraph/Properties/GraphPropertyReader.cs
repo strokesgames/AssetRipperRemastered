@@ -1,4 +1,5 @@
 using AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
+using AssetRipper.ShaderDecompiler.ShaderLab;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader.SerializedShader;
 using AssetRipper.SourceGenerated.Subclasses.SerializedProperty;
@@ -155,7 +156,8 @@ internal static class GraphPropertyReader
 				break;
 			case SerializedPropertyType.Int:
 				property = new GraphProperty(name, display, GraphPropertyType.Integer);
-				property.Value = [serialized.DefValue_0_];
+				// Unity stores the default of an Integer property as the bits of an int in the float field.
+				property.Value = [ShaderLabNumbers.ReadIntegerDefault(serialized.DefValue_0_)];
 				break;
 			case SerializedPropertyType.Texture:
 				{

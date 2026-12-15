@@ -160,7 +160,7 @@ public static class ShaderGraphReconstruction
 		result.SurfaceCode = assembler.SurfaceCode;
 		document.Notes.Add(("Reconstructed graph", BuildNoteText(result)));
 
-		result.Text = ShaderGraphJsonWriter.Write(document);
+		result.Text = ShaderGraphJsonWriter.Write(document, result.Notes);
 		result.Properties.AddRange(properties.Select(Describe));
 		result.Properties.AddRange(keywords.Select(k => $"{k.ReferenceName} (\"{k.DisplayName}\"): boolean keyword, default {(k.DefaultOn ? "on" : "off")}"));
 		result.Properties.AddRange(propertyNotes);

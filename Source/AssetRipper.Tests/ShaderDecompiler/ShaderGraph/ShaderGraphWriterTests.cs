@@ -16,7 +16,7 @@ namespace AssetRipper.Tests.ShaderDecompiler.ShaderGraph;
 /// </summary>
 internal class ShaderGraphWriterTests
 {
-	private static List<JsonElement> Parse(string text)
+	internal static List<JsonElement> Parse(string text)
 	{
 		List<JsonElement> objects = [];
 		byte[] bytes = Encoding.UTF8.GetBytes(text);
@@ -148,6 +148,33 @@ internal class ShaderGraphWriterTests
 		source.Append($"RecoveredSurface_float({string.Join(", ", function.Slots.Where(s => !s.IsOutput).Select(s => s.Type == GraphSlotType.Texture2DInput ? "t" : "uv"))}, c); return float4(c, 1); }}\n");
 		D3DCompileResult compiled = D3DShaderCompiler.Compile(source.ToString(), "main", "ps_5_0", []);
 		await Assert.That(compiled.Success).IsTrue().Because(compiled.Messages + "\n" + source);
+	}
+
+	[Test]
+	public async Task ValuesThatAreNotFiniteAreWrittenAsZeroWithANote()
+	{
+		SgExpressionFactory factory = new();
+		GraphDocument document = CreateDocument(factory, ColorBlock([factory.Constant(float.NaN), factory.Constant(0.5f), factory.Constant(1)]), out _, out _);
+		GraphProperty broken = new("_Broken", "Broken", GraphPropertyType.Integer);
+		broken.Value = [float.NaN];
+		broken.RangeMax = float.PositiveInfinity;
+		document.Properties.Add(broken);
+
+		List<string> notes = [];
+		string text = ShaderGraphJsonWriter.Write(document, notes);
+		List<JsonElement> objects = Parse(text);
+		JsonElement property = objects.Single(o => o.TryGetProperty("m_OverrideReferenceName", out JsonElement name) && name.GetString() == "_Broken");
+		JsonElement slot = objects.Single(o => o.GetProperty("m_Type").GetString() == "UnityEditor.ShaderGraph.ColorRGBMaterialSlot");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(property.GetProperty("m_Value").GetSingle()).IsEqualTo(0f);
+			await Assert.That(property.GetProperty("m_RangeValues").GetProperty("y").GetSingle()).IsEqualTo(0f);
+			await Assert.That(slot.GetProperty("m_Value").GetProperty("x").GetSingle()).IsEqualTo(0f);
+			await Assert.That(slot.GetProperty("m_Value").GetProperty("y").GetSingle()).IsEqualTo(0.5f);
+			await Assert.That(notes).Contains("The m_Value of property _Broken was NaN, which a graph cannot hold; 0 was written.");
+			await Assert.That(notes.Count).IsEqualTo(4).Because("the property value and range and the slot value and its default color each held a value that is not finite");
+		}
 	}
 
 	[Test]
