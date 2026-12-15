@@ -741,11 +741,15 @@ public static class PackageRestorationPlanner
 	/// <summary>
 	/// Packages declare the minimum Unity version they support in package.json.
 	/// </summary>
+	/// <remarks>
+	/// The built-in packages of recent editors leave the minimum out. Such a copy is only compatible with games of the
+	/// major and minor version of an editor that bundles it, or newer.
+	/// </remarks>
 	private static bool IsCompatible(PackageScriptSet set, UnityVersion unityVersion)
 	{
 		if (string.IsNullOrEmpty(set.Unity))
 		{
-			return true;
+			return set.Editors is not { Count: > 0 } || set.Editors.Any(editor => IsNotNewer(editor, unityVersion));
 		}
 		string[] parts = set.Unity.Split('.');
 		if (parts.Length < 2 || !ushort.TryParse(parts[0], out ushort major) || !ushort.TryParse(parts[1], out ushort minor))
@@ -753,6 +757,18 @@ public static class PackageRestorationPlanner
 			return true;
 		}
 		return unityVersion.GreaterThanOrEquals(major, minor);
+	}
+
+	/// <summary>
+	/// True if an editor version, for example "6000.6.0f1", has the major and minor version of the game or an older one.
+	/// </summary>
+	private static bool IsNotNewer(string editorVersion, UnityVersion unityVersion)
+	{
+		string[] parts = editorVersion.Split('.');
+		return parts.Length >= 2
+			&& ushort.TryParse(parts[0], out ushort major)
+			&& ushort.TryParse(parts[1], out ushort minor)
+			&& unityVersion.GreaterThanOrEquals(major, minor);
 	}
 
 	private static string Format(ScriptIdentity script)

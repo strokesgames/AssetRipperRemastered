@@ -574,6 +574,31 @@ internal class PackageResolutionTests
 	}
 
 	[Test]
+	public async Task BuiltInCopiesWithoutAMinimumAreOnlyConsideredForTheirEditorsAndNewer()
+	{
+		// The built-in packages of recent editors leave the minimum Unity version out of package.json.
+		string[] script = ["Unity.Collections", "Unity.Collections", "NativeList", GuidA];
+		PackageScriptSet registry = Set("com.unity.collections", "2.6.7", script);
+		registry.Unity = "2022.3";
+		PackageScriptSet unity7 = Set("com.unity.collections", "7.0.0", script);
+		unity7.Editors = ["7000.0.0a23"];
+		PackageScriptSet unity6 = Set("com.unity.collections", "6.6.0", script);
+		unity6.Editors = ["6000.6.0f1", "7000.0.0a23"];
+		PackageScriptIndex index = Index(registry, unity6, unity7);
+		Dictionary<string, string> assemblies = new() { ["Unity.Collections"] = "com.unity.collections" };
+		Dictionary<string, IReadOnlyCollection<ScriptIdentity>> used = Scripts(new ScriptIdentity("Unity.Collections", "Unity.Collections", "NativeList"));
+
+		PackageDecision olderGame = await Single(PackageRestorationPlanner.Create(assemblies, used, UnityVersion.Parse("6000.0.67f1"), index));
+		PackageDecision sameMinor = await Single(PackageRestorationPlanner.Create(assemblies, used, UnityVersion.Parse("6000.6.2f1"), index));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(olderGame.Candidates.Select(c => c.Version)).IsEquivalentTo(new[] { "2.6.7" }, CollectionOrdering.Matching);
+			await Assert.That(sameMinor.Candidates.Select(c => c.Version)).IsEquivalentTo(new[] { "2.6.7", "6.6.0" }, CollectionOrdering.Matching);
+		}
+	}
+
+	[Test]
 	public async Task PlansAreDeterministic()
 	{
 		string[] a = ["Unity.TextMeshPro", "TMPro", "TextMeshProUGUI", GuidA];
