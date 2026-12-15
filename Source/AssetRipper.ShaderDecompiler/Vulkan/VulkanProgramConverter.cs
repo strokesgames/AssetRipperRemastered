@@ -27,8 +27,9 @@ internal static class VulkanProgramConverter
 	/// </summary>
 	/// <remarks>
 	/// Unity compiles the programs of Android builds (and of Magic Leap's, which runs Android) with UNITY_NO_DXT5nm, because
-	/// mobile normal maps keep x, y and z. Desktop Vulkan programs already read the two-channel form an editor on a desktop
-	/// platform uses.
+	/// mobile normal maps keep x, y and z, or with UNITY_ASTC_NORMALMAP_ENCODING, which reads x from alpha, when the Normal
+	/// Map Encoding player setting is DXT5nm-style; the helper suits both. Desktop Vulkan programs already read the
+	/// two-channel form an editor on a desktop platform uses.
 	/// </remarks>
 	public static List<string> GetNormalMapTextures(ISerializedShader shader, BuildTarget buildTarget)
 	{

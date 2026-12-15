@@ -307,7 +307,43 @@ internal class VulkanProgramConverterTests
 				await Assert.That(output[0]).IsEqualTo(0.75f);
 				await Assert.That(output[1]).IsEqualTo(0.5f);
 				await Assert.That(output[2]).IsEqualTo(z).Within(1e-5f);
-				await Assert.That(output[3]).IsEqualTo(1f);
+				await Assert.That(output[3]).IsEqualTo(0.75f).Because("x is also returned in alpha");
+			}
+		}
+	}
+
+	[Test]
+	[Arguments("float4(1.0, 0.25, 1.0, 0.75)")]
+	[Arguments("float4(0.75, 0.25, 0.0, 1.0)")]
+	[Arguments("float4(0.75, 0.25, 0.8535534, 1.0)")]
+	public async Task NormalMapHelperSuitsProgramsThatReadXFromAlpha(string texel)
+	{
+		// The normal (0.5, -0.5) as DXT5nm, BC5 and RGB. Android programs compiled for the DXT5nm-style normal map encoding
+		// (UNITY_ASTC_NORMALMAP_ENCODING) read x from alpha and y from green, as UnpackNormalDXT5nm does; programs compiled
+		// with UNITY_NO_DXT5nm read x, y and z from RGB.
+		string source = $$"""
+			{{NormalMapUnpacking.Function}}
+			float4 alphaGreen() : SV_Target
+			{
+				float4 packed = {{NormalMapUnpacking.FunctionName}}({{texel}});
+				float2 xy = packed.wy * 2.0 - 1.0;
+				return float4(xy, sqrt(1.0 - saturate(dot(xy, xy))), 0.0);
+			}
+			float4 rgb() : SV_Target { return float4({{NormalMapUnpacking.FunctionName}}({{texel}}).xyz * 2.0 - 1.0, 0.0); }
+			""";
+		float z = MathF.Sqrt(0.5f);
+
+		float[] alphaGreen = ShaderRoundTrip.GetConstantOutput(ShaderRoundTrip.Compile(source, "alphaGreen", "ps_4_0"));
+		float[] rgb = ShaderRoundTrip.GetConstantOutput(ShaderRoundTrip.Compile(source, "rgb", "ps_4_0"));
+
+		float[][] outputs = [alphaGreen, rgb];
+		using (Assert.Multiple())
+		{
+			foreach (float[] output in outputs)
+			{
+				await Assert.That(output[0]).IsEqualTo(0.5f).Within(1e-5f);
+				await Assert.That(output[1]).IsEqualTo(-0.5f).Within(1e-5f);
+				await Assert.That(output[2]).IsEqualTo(z).Within(1e-5f);
 			}
 		}
 	}
