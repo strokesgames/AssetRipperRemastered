@@ -19,7 +19,9 @@ internal sealed record class GlslLayoutQualifier(string Name, string? Value);
 /// <param name="Interpolation">flat, smooth, noperspective or empty.</param>
 /// <param name="IsCentroid">Whether centroid (or sample) interpolation is requested.</param>
 /// <param name="Layout">The layout qualifiers.</param>
-internal sealed record class GlslQualifiers(string Storage, string Interpolation, bool IsCentroid, IReadOnlyList<GlslLayoutQualifier> Layout)
+/// <param name="IsReadOnly">Whether the memory qualifier readonly is present, which marks a storage buffer the stage only reads.</param>
+/// <param name="IsCoherent">Whether the memory qualifier coherent is present, the globallycoherent of an HLSL resource.</param>
+internal sealed record class GlslQualifiers(string Storage, string Interpolation, bool IsCentroid, IReadOnlyList<GlslLayoutQualifier> Layout, bool IsReadOnly = false, bool IsCoherent = false)
 {
 	/// <summary>
 	/// No qualifiers.

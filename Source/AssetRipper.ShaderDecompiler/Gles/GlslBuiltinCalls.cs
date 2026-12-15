@@ -170,6 +170,15 @@ internal static class GlslBuiltinCalls
 				CheckCount(name, arguments, 1);
 				context.RequireHelper(name, GlesHelperFunctions.UnpackUnorm4x8);
 				return Call(GlesHelperFunctions.UnpackUnorm4x8Name, arguments, GlslType.Vector(GlslBaseType.Float, 4), 1);
+			case "memoryBarrier":
+			case "memoryBarrierBuffer":
+			case "memoryBarrierImage":
+			case "memoryBarrierAtomicCounter":
+				// Outside compute shaders the barriers order the stage's own writes to buffers and images, which is what
+				// DeviceMemoryBarrier does.
+				CheckCount(name, arguments, 0);
+				context.NeedsShaderModel5 = true;
+				return HlslExpression.Primary("DeviceMemoryBarrier()", GlslType.Void);
 		}
 		throw new GlslTranslationException($"The built-in function {name} has no HLSL translation.");
 	}

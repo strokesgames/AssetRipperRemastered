@@ -107,6 +107,12 @@ internal sealed class GlslStageTranslator
 					{
 						context.MultiviewViews = count;
 					}
+					if (qualifiers.Qualifiers.HasLayout("early_fragment_tests") && context.Stage == GlesShaderStage.Fragment)
+					{
+						// [earlydepthstencil] needs Shader Model 5.
+						context.EarlyFragmentTests = true;
+						context.NeedsShaderModel5 = true;
+					}
 					break;
 			}
 		}
@@ -204,12 +210,14 @@ internal sealed class GlslStageTranslator
 	}
 
 	/// <summary>
-	/// A storage buffer that holds one unsized array, which is how HLSLcc writes a StructuredBuffer: <c>buffer B { T B_buf[]; }</c>.
-	/// It becomes <c>StructuredBuffer&lt;T&gt; B</c>, and the array member reads from it.
+	/// A storage buffer that holds one unsized array, which is how HLSLcc writes a StructuredBuffer: <c>buffer B { T B_buf[]; }</c>, and
+	/// SPIRV-Cross with an instance: <c>buffer B { T _m0[]; } B_1;</c>. A <c>readonly</c> buffer becomes <c>StructuredBuffer&lt;T&gt; B</c>,
+	/// any other a <c>RWStructuredBuffer&lt;T&gt;</c> at the register of its binding (see <see cref="GlesUavRegisters"/>), and the array
+	/// member reads and writes it.
 	/// </summary>
 	private void RegisterStorageBuffer(GlslBlockDefinition block)
 	{
-		if (block.Members is not [{ Declarators: [{ IsArray: true, ArraySize: null } array] } member] || member.Type.IsArray || block.InstanceName is not null)
+		if (block.Members is not [{ Declarators: [{ IsArray: true, ArraySize: null } array] } member] || member.Type.IsArray || block.IsInstanceArray)
 		{
 			throw new GlslTranslationException($"The storage buffer {block.BlockName} is not a single unsized array.");
 		}
@@ -218,9 +226,49 @@ internal sealed class GlslStageTranslator
 		{
 			throw new GlslTranslationException($"The storage buffer {block.BlockName} holds {element}.");
 		}
+		// SPIRV-Cross names the block after the HLSL type (type_StructuredBuffer_float4) when it has not been renamed; then the
+		// instance has the resource name.
+		string name = block.InstanceName is not null && block.BlockName.StartsWith("type_", StringComparison.Ordinal) ? block.InstanceName : block.BlockName;
 		context.NeedsShaderModel5 = true;
-		context.Globals[array.Name] = new GlslSymbol(array.Name, element.WithArray(-1), block.BlockName, HlslPrecedence.Primary);
-		declarations.Add(new HlslDeclaration(HlslDeclarationKind.Texture, block.BlockName, $"StructuredBuffer<{element.ToHlsl()}> {block.BlockName};", [block.BlockName]));
+		GlslSymbol symbol = new(array.Name, element.WithArray(-1), name, HlslPrecedence.Primary);
+		if (block.InstanceName is null)
+		{
+			context.Globals[array.Name] = symbol;
+		}
+		else
+		{
+			// The instance has no HLSL name: its member is the buffer itself, as for uniform block instances.
+			context.Structs[block.BlockName] = new GlslStructInfo(block.BlockName, [symbol]);
+			context.Globals[block.InstanceName] = new GlslSymbol(block.InstanceName, GlslType.Struct(block.BlockName), string.Empty, HlslPrecedence.Primary);
+		}
+		string text = block.Qualifiers.IsReadOnly
+			? $"StructuredBuffer<{element.ToHlsl()}> {name};"
+			: $"{(block.Qualifiers.IsCoherent ? "globallycoherent " : string.Empty)}RWStructuredBuffer<{element.ToHlsl()}> {name}{GlesUavRegisters.GetRegister(block.Qualifiers)};";
+		declarations.Add(new HlslDeclaration(HlslDeclarationKind.Texture, name, text, [name]));
+	}
+
+	/// <summary>
+	/// An image becomes an HLSL RWTexture of the element type its format layout qualifier gives, at the register of its binding.
+	/// </summary>
+	private void RegisterImage(GlslVariableDeclaration declaration, GlslDeclarator declarator)
+	{
+		GlslType type = context.ResolveType(declaration.Type.Name);
+		if (type.Image is null)
+		{
+			throw new GlslTranslationException($"Images ({declaration.Type.Name}) are not supported.");
+		}
+		if (declarator.IsArray || declaration.Type.IsArray)
+		{
+			throw new GlslTranslationException($"Image arrays are not supported ({declarator.Name}).");
+		}
+		int components = declaration.Qualifiers.Layout.Select(l => GlslImageInfo.GetFormatComponents(l.Name)).FirstOrDefault(c => c > 0);
+		GlslImageInfo info = components > 0 ? type.Image with { Components = components } : type.Image;
+		type = type with { Image = info };
+		context.NeedsShaderModel5 = true;
+		context.Globals[declarator.Name] = new GlslSymbol(declarator.Name, type, declarator.Name, HlslPrecedence.Primary);
+		string coherent = declaration.Qualifiers.IsCoherent ? "globallycoherent " : string.Empty;
+		string text = $"{coherent}{info.HlslType} {declarator.Name}{GlesUavRegisters.GetRegister(declaration.Qualifiers)};";
+		declarations.Add(new HlslDeclaration(HlslDeclarationKind.Texture, declarator.Name, text, [declarator.Name]));
 	}
 
 	/// <summary>
@@ -337,9 +385,10 @@ internal sealed class GlslStageTranslator
 			declarations.Add(new HlslDeclaration(HlslDeclarationKind.Texture, texture, $"{hlslType} {texture};", [texture]));
 			return;
 		}
-		if (declaration.Type.Name.StartsWith("image", StringComparison.Ordinal) || declaration.Type.Name.Contains("image", StringComparison.Ordinal))
+		if (declaration.Type.Name.Contains("image", StringComparison.Ordinal))
 		{
-			throw new GlslTranslationException($"Images ({declaration.Type.Name}) are not supported.");
+			RegisterImage(declaration, declarator);
+			return;
 		}
 		(GlslSymbol symbol, string line) = TranslateUniformMember(declaration, declarator, false);
 		context.Globals[declarator.Name] = symbol;
@@ -481,6 +530,7 @@ internal sealed class GlslStageTranslator
 		output.BuiltinsUsed.UnionWith(context.BuiltinsUsed);
 		output.Issues.AddRange(context.Issues);
 		output.NeedsShaderModel5 = context.NeedsShaderModel5;
+		output.EarlyFragmentTests = context.EarlyFragmentTests;
 		return output;
 	}
 

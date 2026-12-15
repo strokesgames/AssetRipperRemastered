@@ -44,4 +44,9 @@ internal sealed class GlesStageOutput
 	/// Whether the stage needs Shader Model 5.
 	/// </summary>
 	public bool NeedsShaderModel5 { get; set; }
+
+	/// <summary>
+	/// Whether the fragment stage asks for early depth and stencil tests, the <c>[earlydepthstencil]</c> attribute.
+	/// </summary>
+	public bool EarlyFragmentTests { get; set; }
 }

@@ -40,12 +40,22 @@ internal sealed class GlslExpressionTranslator
 			GlslBinaryExpression binary => TranslateBinary(binary),
 			GlslAssignmentExpression assignment => TranslateAssignment(assignment),
 			GlslConditionalExpression conditional => TranslateConditional(conditional),
-			GlslCallExpression call => TranslateCall(call),
+			GlslCallExpression call => TranslateCall(call, true),
 			GlslIndexExpression index => TranslateIndex(index),
 			GlslMemberExpression member => TranslateMember(member),
 			GlslSequenceExpression sequence => TranslateSequence(sequence),
 			_ => throw new GlslTranslationException($"Unsupported expression {expression.GetType().Name}."),
 		};
+	}
+
+	/// <summary>
+	/// Translates an expression whose value is not used, such as an expression statement. An atomic call then needs no temporary for
+	/// its original value (see <see cref="GlslAtomicCalls"/>).
+	/// </summary>
+	/// <exception cref="GlslTranslationException">The expression uses something without an HLSL translation.</exception>
+	public HlslExpression TranslateDiscarded(GlslExpression expression)
+	{
+		return expression is GlslCallExpression call ? TranslateCall(call, false) : Translate(expression);
 	}
 
 	/// <summary>
@@ -155,8 +165,22 @@ internal sealed class GlslExpressionTranslator
 	private HlslExpression TranslateBinary(GlslBinaryExpression binary)
 	{
 		HlslExpression left = Translate(binary.Left);
-		HlslExpression right = Translate(binary.Right);
+		HlslExpression right = binary.Operator is "&&" or "||" ? TranslateConditionalOperand(binary.Right) : Translate(binary.Right);
 		return Combine(binary.Operator, left, right);
+	}
+
+	/// <summary>
+	/// Translates an operand that runs only under a condition. Statements it needs first cannot be moved before the whole statement.
+	/// </summary>
+	private HlslExpression TranslateConditionalOperand(GlslExpression operand)
+	{
+		int pending = context.PendingStatements.Count;
+		HlslExpression result = Translate(operand);
+		if (context.PendingStatements.Count != pending)
+		{
+			throw new GlslTranslationException("An atomic operation that runs only under a condition inside an expression is not supported.");
+		}
+		return result;
 	}
 
 	/// <summary>
@@ -234,8 +258,8 @@ internal sealed class GlslExpressionTranslator
 	private HlslExpression TranslateConditional(GlslConditionalExpression conditional)
 	{
 		HlslExpression condition = Translate(conditional.Condition);
-		HlslExpression whenTrue = Translate(conditional.WhenTrue);
-		HlslExpression whenFalse = Translate(conditional.WhenFalse);
+		HlslExpression whenTrue = TranslateConditionalOperand(conditional.WhenTrue);
+		HlslExpression whenFalse = TranslateConditionalOperand(conditional.WhenFalse);
 		GlslType type = whenTrue.Type.IsScalar && !whenFalse.Type.IsScalar ? whenFalse.Type : whenTrue.Type;
 		string text = $"{condition.At(HlslPrecedence.LogicalOr)} ? {whenTrue.At(HlslPrecedence.Conditional + 1)} : {whenFalse.At(HlslPrecedence.Conditional)}";
 		return new HlslExpression(text, HlslPrecedence.Conditional, type);
@@ -386,7 +410,7 @@ internal sealed class GlslExpressionTranslator
 		return builder.ToString();
 	}
 
-	private HlslExpression TranslateCall(GlslCallExpression call)
+	private HlslExpression TranslateCall(GlslCallExpression call, bool resultUsed)
 	{
 		if (call.IsArrayConstructor)
 		{
@@ -420,7 +444,24 @@ internal sealed class GlslExpressionTranslator
 			List<HlslExpression> textureArguments = call.Arguments.Skip(1).Select(Translate).ToList();
 			return textureCalls.Translate(call.Callee, sampler, textureArguments, call.Arguments.Skip(1).ToList());
 		}
+		if (GlslImageCalls.IsImageFunction(call.Callee))
+		{
+			if (call.Arguments.Count == 0 || call.Arguments[0] is not GlslIdentifierExpression imageName)
+			{
+				throw new GlslTranslationException($"{call.Callee} needs an image variable as its first argument.");
+			}
+			GlslSymbol image = context.Find(imageName.Name) ?? throw new GlslTranslationException($"Unknown image '{imageName.Name}'.");
+			return GlslImageCalls.Translate(call.Callee, image, call.Arguments.Skip(1).Select(Translate).ToList(), context, resultUsed);
+		}
 		List<HlslExpression> arguments = call.Arguments.Select(Translate).ToList();
+		if (GlslAtomicCalls.IsAtomicFunction(call.Callee))
+		{
+			if (arguments.Count < 2)
+			{
+				throw new GlslTranslationException($"{call.Callee} needs a memory location and a value.");
+			}
+			return GlslAtomicCalls.Translate(call.Callee, arguments[0], arguments.Skip(1).ToList(), context, resultUsed);
+		}
 		return GlslBuiltinCalls.Translate(call.Callee, arguments, context);
 	}
 

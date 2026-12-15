@@ -226,6 +226,8 @@ internal sealed class GlslParser
 		string storage = string.Empty;
 		string interpolation = string.Empty;
 		bool centroid = false;
+		bool readOnly = false;
+		bool coherent = false;
 		List<GlslLayoutQualifier> layout = [];
 		while (Current.Kind == GlslTokenKind.Identifier)
 		{
@@ -262,6 +264,12 @@ internal sealed class GlslParser
 				Next();
 				centroid = true;
 			}
+			else if (word is "readonly" or "coherent")
+			{
+				Next();
+				readOnly |= word == "readonly";
+				coherent |= word == "coherent";
+			}
 			else if (IgnoredQualifiers.Contains(word))
 			{
 				Next();
@@ -271,7 +279,7 @@ internal sealed class GlslParser
 				break;
 			}
 		}
-		return new GlslQualifiers(storage, interpolation, centroid, layout);
+		return new GlslQualifiers(storage, interpolation, centroid, layout, readOnly, coherent);
 	}
 
 	private GlslTypeSpecifier ParseTypeSpecifier()

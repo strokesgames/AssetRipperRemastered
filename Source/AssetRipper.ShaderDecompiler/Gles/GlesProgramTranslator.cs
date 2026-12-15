@@ -93,6 +93,7 @@ internal static class GlesProgramTranslator
 
 		AddBuiltinMembers(vertexOutput, fragmentOutput, appData, varyings, fragmentOutputs, out List<GlesStructMember> fragmentParameters);
 		MergeDeclarations(program.Declarations, vertexOutput.Declarations.Concat(fragmentOutput.Declarations));
+		GlesUavRegisters.Fit(program.Declarations, CountRenderTargets(fragmentOutputs));
 
 		StringBuilder code = new();
 		WriteStruct(code, AppDataName, appData);
@@ -206,6 +207,23 @@ internal static class GlesProgramTranslator
 			members[output.Name] = $"{GlesBuiltinVariables.Output}.{name}";
 		}
 		return result;
+	}
+
+	/// <summary>
+	/// The number of render target registers the fragment outputs take: the highest SV_Target index plus one.
+	/// </summary>
+	private static int CountRenderTargets(List<GlesStructMember> fragmentOutputs)
+	{
+		int count = 0;
+		foreach (GlesStructMember output in fragmentOutputs)
+		{
+			if (output.Semantic.StartsWith("SV_Target", StringComparison.OrdinalIgnoreCase)
+				&& int.TryParse(output.Semantic.AsSpan("SV_Target".Length), NumberStyles.None, CultureInfo.InvariantCulture, out int index))
+			{
+				count = Math.Max(count, index + 1);
+			}
+		}
+		return count;
 	}
 
 	private static GlesSemantic AllocateTexcoord(HashSet<string> semantics, ref int next, int count = 1)
@@ -407,6 +425,10 @@ internal static class GlesProgramTranslator
 	{
 		List<string> parameterList = [$"{VertexToFragmentName} {GlesBuiltinVariables.FragmentInput}"];
 		parameterList.AddRange(parameters.Select(p => p.Parameter));
+		if (fragment.EarlyFragmentTests)
+		{
+			code.Append("[earlydepthstencil]\n");
+		}
 		code.Append(hasOutput ? FragmentOutputName : "void").Append(' ').Append(HlslVariantWriter.FragmentFunctionName).Append('(').Append(string.Join(", ", parameterList)).Append(")\n{\n");
 		if (hasOutput)
 		{

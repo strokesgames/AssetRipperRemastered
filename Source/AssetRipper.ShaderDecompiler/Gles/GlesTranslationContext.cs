@@ -85,6 +85,22 @@ internal sealed class GlesTranslationContext
 	public string? CurrentFunction { get; set; }
 
 	/// <summary>
+	/// Whether the fragment stage asks for early depth and stencil tests (<c>layout(early_fragment_tests) in;</c>).
+	/// </summary>
+	public bool EarlyFragmentTests { get; set; }
+
+	/// <summary>
+	/// Statements that must run before the statement being translated, without indentation: HLSL atomics return their original value
+	/// through an out argument, so an atomic used as a value is written as a statement first (see <see cref="GlslAtomicCalls"/>).
+	/// </summary>
+	public List<string> PendingStatements { get; } = [];
+
+	/// <summary>
+	/// The number of temporaries made for <see cref="PendingStatements"/>, which keeps their names unique in the stage.
+	/// </summary>
+	public int TemporaryCount { get; set; }
+
+	/// <summary>
 	/// The helper functions the translated code calls, in the order they were first needed.
 	/// </summary>
 	public IEnumerable<string> HelperTexts => helperOrder.Select(key => helpers[key]);
