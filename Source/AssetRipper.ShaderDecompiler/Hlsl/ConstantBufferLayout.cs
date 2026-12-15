@@ -105,6 +105,24 @@ internal sealed class ConstantBufferLayout
 	}
 
 	/// <summary>
+	/// A copy of this layout without the members named in <paramref name="names"/>, whose bytes become padding.
+	/// </summary>
+	public ConstantBufferLayout Without(IReadOnlySet<string> names)
+	{
+		ConstantBufferLayout result = new();
+		result.Size = Size;
+		result.HasConflict = HasConflict;
+		foreach (Field field in fields.Values)
+		{
+			if (!names.Contains(field.Name))
+			{
+				result.fields.Add(field.Name, field);
+			}
+		}
+		return result;
+	}
+
+	/// <summary>
 	/// The name of the struct type declared for a struct parameter.
 	/// </summary>
 	public static string GetStructTypeName(StructParameter structParameter)

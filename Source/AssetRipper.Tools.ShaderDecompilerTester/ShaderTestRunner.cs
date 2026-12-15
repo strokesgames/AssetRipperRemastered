@@ -45,6 +45,7 @@ internal static class ShaderTestRunner
 		decompilerOptions.Platform = options.Platform;
 		decompilerOptions.MaxVariantsPerPass = options.MaxVariants;
 		decompilerOptions.KeepOriginalPrograms = options.Compile;
+		decompilerOptions.ShareSubShaderBufferLayouts = options.SharedLayouts;
 
 		bool compile = options.Compile && D3DShaderCompiler.IsAvailable;
 		if (options.Compile && !compile)
@@ -78,6 +79,10 @@ internal static class ShaderTestRunner
 			File.WriteAllText(Path.Combine(shaderFolder, fileNames[i]), result.Text, new UTF8Encoding(false));
 
 			ShaderTestResult testResult = new(result, shader.Collection.Name, shader.PathID, $"shaders/{fileNames[i]}", stopwatch.Elapsed.TotalSeconds);
+			if (shader.Has_ParsedForm())
+			{
+				testResult.MaterialProperties = SrpBatcherCheck.GetMaterialPropertyNames(shader.ParsedForm);
+			}
 			CheckSamplerNames(testResult);
 			if (compile)
 			{
@@ -136,13 +141,13 @@ internal static class ShaderTestRunner
 				}
 				List<CompileResult> compiles =
 				[
-					CompileStage(pass, variant, "Vertex", pass.VertexEntryPoint, $"vs_{version}", flags),
-					CompileStage(pass, variant, "Fragment", pass.FragmentEntryPoint, $"ps_{version}", flags),
+					CompileStage(pass, variant, "Vertex", pass.VertexEntryPoint, $"vs_{version}", flags, testResult.MaterialProperties),
+					CompileStage(pass, variant, "Fragment", pass.FragmentEntryPoint, $"ps_{version}", flags, testResult.MaterialProperties),
 				];
 				// Geometry, hull and domain programs are compiled when the pass writes them, which their entry points show.
 				foreach (StageReport stage in variant.Stages.Where(s => s.Stage is "Geometry" or "Hull" or "Domain" && s.EntryPoint.Length > 0 && s.Status != DecompilationStatus.Failed))
 				{
-					compiles.Add(CompileStage(pass, variant, stage.Stage, stage.EntryPoint, stage.Profile, flags));
+					compiles.Add(CompileStage(pass, variant, stage.Stage, stage.EntryPoint, stage.Profile, flags, testResult.MaterialProperties));
 				}
 				lock (CompilesLock)
 				{
@@ -172,14 +177,19 @@ internal static class ShaderTestRunner
 		};
 	}
 
-	private static CompileResult CompileStage(PassReport pass, VariantReport variant, string stageName, string entryPoint, string fallbackProfile, uint flags)
+	private static CompileResult CompileStage(PassReport pass, VariantReport variant, string stageName, string entryPoint, string fallbackProfile, uint flags, IReadOnlySet<string> materialProperties)
 	{
 		StageReport? stage = variant.Stages.FirstOrDefault(s => string.Equals(s.Stage, stageName, StringComparison.Ordinal));
 		string profile = stage is not null && stage.Profile.Length > 0 ? stage.Profile : fallbackProfile;
 		string entry = stage is not null && stage.EntryPoint.Length > 0 ? stage.EntryPoint : entryPoint;
 		D3DCompileResult result = D3DShaderCompiler.Compile(pass.HlslProgram, entry, profile, variant.Defines, flags);
 		ProgramMatch? match = result.Success && stage is not null ? ProgramComparer.Compare(stage, result.Bytecode) : null;
-		return new CompileResult(stageName.ToLowerInvariant(), profile, result.Success, result.Messages, match);
+		CompileResult compile = new(stageName.ToLowerInvariant(), profile, result.Success, result.Messages, match);
+		if (result.Success)
+		{
+			compile.Buffers = SrpBatcherCheck.KeepRelevant(SrpBatcherCheck.Reflect(result.Bytecode), materialProperties);
+		}
+		return compile;
 	}
 
 	/// <summary>

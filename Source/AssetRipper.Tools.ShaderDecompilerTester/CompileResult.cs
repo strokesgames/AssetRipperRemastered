@@ -18,4 +18,9 @@ internal sealed record class CompileResult(string Stage, string Profile, bool Su
 	public IEnumerable<string> ErrorCodes => System.Text.RegularExpressions.Regex.Matches(Messages, @"error (X\d{4})")
 		.Select(m => m.Groups[1].Value)
 		.Distinct(StringComparer.Ordinal);
+
+	/// <summary>
+	/// The constant buffers of the compiled program that the SRP Batcher check reads, see <see cref="SrpBatcherCheck.KeepRelevant"/>.
+	/// </summary>
+	public IReadOnlyList<ReflectedConstantBuffer> Buffers { get; set; } = [];
 }

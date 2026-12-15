@@ -23,7 +23,7 @@ namespace AssetRipper.ShaderDecompiler.Hlsl;
 /// program and no other declaration claims it. The <c>$Globals</c> members are written as plain global variables.
 /// </para>
 /// </remarks>
-internal sealed class HlslDeclarationBuilder
+internal sealed partial class HlslDeclarationBuilder
 {
 	private const string GlobalsName = "$Globals";
 	private const string GlobalsKey = "cbuffer:$Globals";
@@ -105,6 +105,7 @@ internal sealed class HlslDeclarationBuilder
 		{
 			variantItems.Add(CollectItems(variant, mergedBuffers, mergedStructs));
 		}
+		ApplySharedLayouts(variantItems);
 
 		Dictionary<string, Item> sharedItems = FindShared(variantItems);
 		List<Item> shared = OrderShared(sharedItems, variantItems);

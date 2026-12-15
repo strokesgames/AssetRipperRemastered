@@ -51,6 +51,12 @@ internal sealed partial class PassProgramWriter(ISerializedShader shader, ISeria
 	private readonly Dictionary<(ShaderType Stage, uint BlobIndex, uint? ParameterIndex), ConvertedStage> conversions = [];
 
 	/// <summary>
+	/// The constant buffer layouts of the whole sub-shader, which the pass declares instead of its own so that every pass
+	/// declares them the same way (see <see cref="SubShaderBufferLayouts"/>), or null.
+	/// </summary>
+	public SubShaderBufferLayouts? SharedBufferLayouts { get; set; }
+
+	/// <summary>
 	/// The normal maps whose samples are converted to the RGB form the programs read, see
 	/// <see cref="Vulkan.VulkanProgramConverter.GetNormalMapTextures"/>; empty for other platforms.
 	/// </summary>
@@ -132,7 +138,15 @@ internal sealed partial class PassProgramWriter(ISerializedShader shader, ISeria
 		}
 		program.AppendLine($"// {programs.Variants.Count} variants found, {written.Count} written in {blocks.Count} branches.");
 
+		// The code of each branch is written first: the declarations of the shared buffer layouts check its identifiers.
+		List<string> blockTexts = new(blocks.Count);
+		foreach (Block block in blocks)
+		{
+			blockTexts.Add(block.Chain is not null && writeStageChains ? WriteChainBlock(block, program.Indent) : WriteBlock(block, program.Indent));
+			ReportUnwrittenChain(block);
+		}
 		HlslDeclarationBuilder declarations = new(blocks.Select(GetStages).ToList());
+		declarations.SetSharedLayouts(SharedBufferLayouts, blockTexts);
 		declarations.Build(program.Indent);
 		program.AppendRaw(declarations.GlobalDeclarations);
 
@@ -149,8 +163,7 @@ internal sealed partial class PassProgramWriter(ISerializedShader shader, ISeria
 				program.AppendLine($"// and {(block.Variants.Count - MaxListedKeywordSets).ToString(CultureInfo.InvariantCulture)} more keyword sets");
 			}
 			program.AppendRaw(declarations.VariantDeclarations[block.Number]);
-			program.AppendRaw(block.Chain is not null && writeStageChains ? WriteChainBlock(block, program.Indent) : WriteBlock(block, program.Indent));
-			ReportUnwrittenChain(block);
+			program.AppendRaw(blockTexts[block.Number]);
 		}
 		program.AppendLine("#endif");
 

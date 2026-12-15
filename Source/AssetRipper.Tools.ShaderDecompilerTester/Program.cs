@@ -17,6 +17,7 @@ internal static class Program
 		  --no-compile          Skip the D3DCompile check
 		  --compute             Test compute shaders instead of shaders (kernels compiled as cs_5_0)
 		  --dump-programs       Write the original and recompiled DXBC of every compiled stage to <folder>/programs
+		  --no-shared-layouts   Declare UnityPerMaterial and UnityPerDraw per pass, not with the sub-shader's layout
 		Writes one .shader file per shader to <folder>/shaders, plus report.json and summary.txt.
 		""";
 
@@ -43,6 +44,10 @@ internal static class Program
 		List<ShaderTestResult> results = ShaderTestRunner.Run(options);
 		ReportWriter.Write(options, results);
 		Console.WriteLine(File.ReadAllText(Path.Combine(options.Output, "summary.txt")));
+		if (!options.Compute)
+		{
+			Console.WriteLine(SrpBatcherReport.Write(options.Output, results));
+		}
 		return 0;
 	}
 }

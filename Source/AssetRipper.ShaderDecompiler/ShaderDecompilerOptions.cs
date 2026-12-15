@@ -22,4 +22,11 @@ public sealed class ShaderDecompilerOptions
 	/// <see cref="Validation.ProgramComparer"/> can compare a recompiled stage with it. Off by default because it keeps every program in memory.
 	/// </summary>
 	public bool KeepOriginalPrograms { get; set; }
+
+	/// <summary>
+	/// Declares <c>UnityPerMaterial</c> and <c>UnityPerDraw</c> with the members of every pass of a sub-shader, so that every pass
+	/// declares them the same way, as the SRP Batcher requires (Direct3D 11 and Vulkan programs). On by default; off declares
+	/// each pass's own members only, as before.
+	/// </summary>
+	public bool ShareSubShaderBufferLayouts { get; set; } = true;
 }

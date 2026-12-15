@@ -58,6 +58,12 @@ internal sealed class TesterOptions
 	public bool Compute { get; set; }
 
 	/// <summary>
+	/// Whether UnityPerMaterial and UnityPerDraw are declared with the layout of the whole sub-shader, see
+	/// <see cref="AssetRipper.ShaderDecompiler.ShaderDecompilerOptions.ShareSubShaderBufferLayouts"/>.
+	/// </summary>
+	public bool SharedLayouts { get; set; } = true;
+
+	/// <summary>
 	/// Parses the arguments.
 	/// </summary>
 	/// <returns>The options, or null when the arguments are invalid.</returns>
@@ -100,6 +106,9 @@ internal sealed class TesterOptions
 					break;
 				case "--dump-programs":
 					options.DumpPrograms = true;
+					break;
+				case "--no-shared-layouts":
+					options.SharedLayouts = false;
 					break;
 				default:
 					if (arg.StartsWith("--", StringComparison.Ordinal))

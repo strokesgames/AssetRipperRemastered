@@ -145,14 +145,17 @@ internal sealed class ShaderLabWriter(ISerializedShader shader, ShaderPlatformBl
 		{
 			writer.AppendLine($"LOD {subShader.LOD}");
 		}
+		SubShaderBufferLayouts? layouts = options.ShareSubShaderBufferLayouts && blob is not null && platform is GPUPlatform.D3D11 or GPUPlatform.Vulkan
+			? SubShaderBufferLayouts.Read(shader, subShader, blob, platform, version, buildTarget)
+			: null;
 		for (int i = 0; i < subShader.Passes.Count; i++)
 		{
-			WritePass(writer, subShader.Passes[i], subShaderIndex, i, result);
+			WritePass(writer, subShader.Passes[i], subShaderIndex, i, result, layouts);
 		}
 		writer.CloseBlock();
 	}
 
-	private void WritePass(IndentedTextBuilder writer, ISerializedPass pass, int subShaderIndex, int passIndex, ShaderDecompilationResult result)
+	private void WritePass(IndentedTextBuilder writer, ISerializedPass pass, int subShaderIndex, int passIndex, ShaderDecompilationResult result, SubShaderBufferLayouts? layouts)
 	{
 		SerializedPassType type = pass.GetType_();
 		switch (type)
@@ -201,7 +204,9 @@ internal sealed class ShaderLabWriter(ISerializedShader shader, ShaderPlatformBl
 					{
 						try
 						{
-							new PassProgramWriter(shader, pass, blob, platform, version, buildTarget, options).Write(writer, report);
+							PassProgramWriter passWriter = new(shader, pass, blob, platform, version, buildTarget, options);
+							passWriter.SharedBufferLayouts = layouts;
+							passWriter.Write(writer, report);
 						}
 						catch (Exception ex)
 						{
