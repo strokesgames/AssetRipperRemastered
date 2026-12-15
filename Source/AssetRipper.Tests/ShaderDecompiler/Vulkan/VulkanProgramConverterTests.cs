@@ -264,6 +264,32 @@ internal class VulkanProgramConverterTests
 	}
 
 	[Test]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task BroadcastOfAVariableIsASwizzleThatStoresCannotChange(bool storeBetween)
+	{
+		// A store to the variable after the broadcast must not change the broadcast value: both programs compute (t.y + 1) * t.
+		const string Reference = """
+			struct v2f { float4 position : SV_POSITION; float4 texcoord : TEXCOORD; };
+			v2f vert(float4 vertex : POSITION, float4 texcoord : TEXCOORD1) { v2f o; o.position = vertex; o.texcoord = texcoord; return o; }
+			float4 frag(float4 texcoord : TEXCOORD) : SV_Target { return (texcoord.y + 1.0) * texcoord; }
+			""";
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), BroadcastFragment(storeBetween)), PositionAndTexcoord);
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, new ShaderParameters());
+
+		(DxbcContainer _, DxbcContainer decompiled) = VulkanTestPrograms.Compile(result);
+		DxbcContainer reference = ShaderRoundTrip.Compile(Reference, "frag", "ps_4_0");
+		ProgramMatch match = ProgramComparer.Compare(reference, decompiled, new ShaderParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains(".xxxx");
+			await Assert.That(result.Hlsl).DoesNotContain(".w = tmp").Because("the broadcast needs no copy per component");
+			await Assert.That(match.OpcodeDifferences).IsEmpty();
+		}
+	}
+
+	[Test]
 	public async Task VulkanStagesAreListedAsSeparateReferences()
 	{
 		ShaderPlatformBlob blob = new([ShaderBlobBuilder.Segment(true, SubProgramEntry())], VulkanTestPrograms.Unity6);
@@ -487,6 +513,32 @@ internal class VulkanProgramConverterTests
 		b.Decorate(variable, SpirvDecoration.DescriptorSet, 0);
 		b.Decorate(variable, SpirvDecoration.Binding, binding);
 		return variable;
+	}
+
+	/// <summary>
+	/// A fragment program that broadcasts a variable into a vector, and optionally changes the variable before using it.
+	/// </summary>
+	private static byte[] BroadcastFragment(bool storeBetween)
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint input = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		uint scale = b.Variable(SpirvStorageClass.Private, b.Float);
+		(uint main, _) = b.BeginFunction(b.Void);
+		uint value = b.Load(float4, input);
+		b.Store(scale, b.Op(SpirvOp.FAdd, b.Float, b.Op(SpirvOp.CompositeExtract, b.Float, value, 1), b.FloatConstant(1.0f)));
+		uint loaded = b.Load(b.Float, scale);
+		uint broadcast = b.Op(SpirvOp.CompositeConstruct, float4, loaded, loaded, loaded, loaded);
+		if (storeBetween)
+		{
+			b.Store(scale, b.FloatConstant(2.0f));
+		}
+		b.Store(target, b.Op(SpirvOp.FMul, float4, broadcast, value));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
+		return b.BuildBytes();
 	}
 
 	/// <summary>

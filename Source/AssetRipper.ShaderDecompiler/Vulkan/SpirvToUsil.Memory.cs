@@ -822,6 +822,13 @@ internal sealed partial class SpirvToUsil
 				return false;
 			}
 		}
+		foreach (uint alias in aliases)
+		{
+			if (module.Definitions[alias].Op == SpirvOp.CompositeConstruct)
+			{
+				aliasConstructs.Add(alias);
+			}
+		}
 		return true;
 	}
 
@@ -840,6 +847,8 @@ internal sealed partial class SpirvToUsil
 				return sources.Contains(instruction[2]) && instruction.OperandCount == 4 && module.GetValueType(instruction[2])?.Kind == SpirvTypeKind.Vector;
 			case SpirvOp.VectorShuffle:
 				return GetShuffleSource(instruction) is { } source && sources.Contains(source);
+			case SpirvOp.CompositeConstruct:
+				return module.GetValueType(instruction[1])?.Kind == SpirvTypeKind.Vector && instruction.GetOperands(2).ToArray().All(sources.Contains);
 			default:
 				return false;
 		}

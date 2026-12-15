@@ -40,6 +40,7 @@ internal sealed partial class SpirvToUsil
 	private readonly Dictionary<uint, SpirvBlock> blocks = [];
 	private readonly Dictionary<uint, List<SpirvInstruction>> phisByBlock = [];
 	private readonly HashSet<uint> aliasLoads = [];
+	private readonly HashSet<uint> aliasConstructs = [];
 	private readonly HashSet<int> comparisonSamplers = [];
 	private readonly HashSet<int> variableRegisters = [];
 	private readonly Dictionary<uint, uint> coalescedStores = [];

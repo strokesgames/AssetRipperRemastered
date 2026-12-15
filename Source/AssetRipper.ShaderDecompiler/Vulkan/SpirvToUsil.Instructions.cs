@@ -545,7 +545,7 @@ internal sealed partial class SpirvToUsil
 			values[id] = new SpirvValue { Elements = [.. parts] };
 			return;
 		}
-		if (TryCombineParts(parts) is { } combined)
+		if (TryCombineParts(parts, aliasConstructs.Contains(id)) is { } combined)
 		{
 			values[id] = new SpirvValue { Operand = combined, Kind = GetKind(type) };
 			return;
@@ -580,10 +580,11 @@ internal sealed partial class SpirvToUsil
 	/// that <c>float3(a.x, a.y, a.z)</c> reads <c>a.xyz</c>.
 	/// </summary>
 	/// <remarks>
-	/// Inputs, constant buffers and the registers of SSA values qualify; the registers of variables do not, because a later
-	/// store could change them before the vector is used.
+	/// Inputs, constant buffers and the registers of SSA values qualify. The registers of variables only qualify when
+	/// <paramref name="variableSafe"/>: the parts read a load that <see cref="FindAliasLoads"/> proved unchanged until the
+	/// vector's last use; otherwise a later store could change them first.
 	/// </remarks>
-	private UsilOperand? TryCombineParts(List<SpirvValue> parts)
+	private UsilOperand? TryCombineParts(List<SpirvValue> parts, bool variableSafe)
 	{
 		if (parts.Count == 0 || parts.Any(p => p.Operand is null))
 		{
@@ -594,7 +595,8 @@ internal sealed partial class SpirvToUsil
 		{
 			UsilOperandType.InputRegister => true,
 			UsilOperandType.ConstantBuffer => first.ArrayRelative is null,
-			UsilOperandType.TempRegister => !variableRegisters.Contains(first.RegisterIndex),
+			UsilOperandType.TempRegister => variableSafe || !variableRegisters.Contains(first.RegisterIndex),
+			UsilOperandType.OutputRegister => variableSafe,
 			_ => false,
 		};
 		if (!immutable)
