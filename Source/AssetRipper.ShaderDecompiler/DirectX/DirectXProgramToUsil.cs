@@ -553,6 +553,29 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		commentOperand.Comment = $" ERROR: unsupported DXBC instruction, not decompiled: {text}";
 		comment.DestOperand = commentOperand;
 		Instructions.Add(comment);
+		ZeroUnsupportedDestination(inst);
+	}
+
+	/// <summary>
+	/// Sets the temporary register that an untranslated instruction writes to zero.
+	/// </summary>
+	/// <remarks>
+	/// Without a value, later reads of the register use an uninitialized variable, which the compiler rejects (X4000), so one
+	/// untranslated instruction would stop the whole variant from compiling. The comment before it and the partial status of
+	/// the stage still report the instruction.
+	/// </remarks>
+	private void ZeroUnsupportedDestination(ShdrInstruction inst)
+	{
+		if (inst.Operands.Count == 0 || inst.Operands[0].Type != Operand.Temp || inst.Operands[0].Swizzle.Length == 0)
+		{
+			return;
+		}
+		ShdrOperand dest = inst.Operands[0];
+		UsilInstruction zero = new();
+		zero.InstructionType = UsilInstructionType.Move;
+		zero.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Typeless);
+		zero.SrcOperands.Add(new UsilOperand(0));
+		Instructions.Add(zero);
 	}
 
 	private void Simple(ShdrInstruction inst, UsilInstructionType type, ImmediateKind kind, bool isInt = false, bool isUnsigned = false)

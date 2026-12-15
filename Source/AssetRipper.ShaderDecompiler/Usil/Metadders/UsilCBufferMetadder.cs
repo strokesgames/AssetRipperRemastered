@@ -221,7 +221,8 @@ internal sealed class UsilCBufferMetadder : IUsilOptimizer
 	{
 		foreach (StructParameter structParameter in constantBuffer.Structs)
 		{
-			int strideRegisters = Math.Max(structParameter.Size / 16, 1);
+			// Array elements start on a register boundary, so a struct whose size is not a multiple of 16 still strides whole registers.
+			int strideRegisters = Math.Max((structParameter.Size + 15) / 16, 1);
 			int startRegister = structParameter.Index / 16;
 			int elementCount = Math.Max(structParameter.ArraySize, 1);
 			int registerOffset = operand.ArrayIndex - startRegister;
@@ -234,6 +235,7 @@ internal sealed class UsilCBufferMetadder : IUsilOptimizer
 			int memberRegister = registerOffset % strideRegisters;
 			ConstantBufferParameter? member = null;
 			List<int> components = new(operand.Mask.Length);
+			List<string> laneMembers = new(operand.Mask.Length);
 			foreach (int lane in operand.Mask)
 			{
 				int address = memberRegister * 16 + lane * 4;
@@ -248,16 +250,21 @@ internal sealed class UsilCBufferMetadder : IUsilOptimizer
 						break;
 					}
 				}
-				if (laneMember is null || (member is not null && !string.Equals(member.Name, laneMember.Name, StringComparison.Ordinal)))
+				if (laneMember is null)
 				{
 					return false;
 				}
-				member = laneMember;
+				member ??= laneMember;
+				laneMembers.Add(laneMember.Name);
 				components.Add(laneComponent);
 			}
 			if (member is null)
 			{
 				return false;
+			}
+			if (laneMembers.Any(name => !string.Equals(name, member.Name, StringComparison.Ordinal)))
+			{
+				return TryApplyStructMembers(operand, constantBuffer, laneMembers);
 			}
 
 			string memberName = member.Name.StartsWith(structParameter.Name + ".", StringComparison.Ordinal)
@@ -304,6 +311,46 @@ internal sealed class UsilCBufferMetadder : IUsilOptimizer
 			return true;
 		}
 		return false;
+	}
+
+	/// <summary>
+	/// Names a read from an array of structs whose lanes span several members, such as <c>cb3[rel].wz</c> reading two
+	/// per-instance floats, as one part per run of lanes that read the same member.
+	/// </summary>
+	/// <remarks>
+	/// Without this the read keeps its register form, which does not compile because the buffer is declared with its member names.
+	/// </remarks>
+	/// <param name="operand">The read, which becomes a <see cref="UsilOperandType.Multiple"/> operand.</param>
+	/// <param name="constantBuffer">The buffer that holds the struct array.</param>
+	/// <param name="laneMembers">The member each lane of the read selects, in lane order.</param>
+	private static bool TryApplyStructMembers(UsilOperand operand, ConstantBuffer constantBuffer, List<string> laneMembers)
+	{
+		List<UsilOperand> children = [];
+		int start = 0;
+		while (start < laneMembers.Count)
+		{
+			int end = start + 1;
+			while (end < laneMembers.Count && string.Equals(laneMembers[end], laneMembers[start], StringComparison.Ordinal))
+			{
+				end++;
+			}
+
+			UsilOperand child = new(operand);
+			child.Negative = false;
+			child.AbsoluteValue = false;
+			child.Mask = operand.Mask[start..end];
+			if (!TryApplyStruct(child, constantBuffer))
+			{
+				return false;
+			}
+			children.Add(child);
+			start = end;
+		}
+
+		operand.OperandType = UsilOperandType.Multiple;
+		operand.Children = [.. children];
+		operand.ArrayRelative = null;
+		return true;
 	}
 
 	private static ConstantBufferParameter ToStructRelative(ConstantBufferParameter member, StructParameter structParameter)

@@ -610,9 +610,19 @@ internal sealed class UShaderFunctionToHlsl
 		if (s.Count > 0 && s[0].OperandType == UsilOperandType.ResourceRegister)
 		{
 			string scratch = $"sampleinfo{scratchCount++}";
-			AppendLine($"uint3 {scratch} = 0;");
-			AppendLine($"{ResourceName(s[0])}.GetDimensions({scratch}.x, {scratch}.y, {scratch}.z);");
-			count = $"{scratch}.z";
+			// A multisampled array also returns its element count, so the sample count is the fourth value.
+			if (FindResource(s[0])?.Type == UsilResourceType.Texture2DMSArray)
+			{
+				AppendLine($"uint4 {scratch} = 0;");
+				AppendLine($"{ResourceName(s[0])}.GetDimensions({scratch}.x, {scratch}.y, {scratch}.z, {scratch}.w);");
+				count = $"{scratch}.w";
+			}
+			else
+			{
+				AppendLine($"uint3 {scratch} = 0;");
+				AppendLine($"{ResourceName(s[0])}.GetDimensions({scratch}.x, {scratch}.y, {scratch}.z);");
+				count = $"{scratch}.z";
+			}
 		}
 		else
 		{
