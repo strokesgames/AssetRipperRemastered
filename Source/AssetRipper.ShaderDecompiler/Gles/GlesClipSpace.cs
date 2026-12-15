@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace AssetRipper.ShaderDecompiler.Gles;
 
 /// <summary>
@@ -12,9 +14,10 @@ namespace AssetRipper.ShaderDecompiler.Gles;
 /// range of the other APIs, where the triangle would be clipped away.
 /// </para>
 /// <para>
-/// When every write of the position's depth is a constant, the vertex entry returns through <see cref="HelperName"/>, which maps the
-/// depth from OpenGL's range to reversed depth (near -1 becomes 1 and far 1 becomes 0, the values <c>UNITY_NEAR_CLIP_VALUE</c> and
-/// <c>UNITY_RAW_FAR_CLIP_VALUE</c> have there). When the stage also has no vertex inputs and its position comes from the vertex index,
+/// When every write of the position's depth is the constant -1 or 1, OpenGL's near and far plane, the vertex entry returns through
+/// <see cref="HelperName"/>, which maps the depth from OpenGL's range to reversed depth (near -1 becomes 1 and far 1 becomes 0, the values
+/// <c>UNITY_NEAR_CLIP_VALUE</c> and <c>UNITY_RAW_FAR_CLIP_VALUE</c> have there). Other constants, such as the depth 0 that shaders
+/// written for every API use, are inside every API's range and stay as they are. When the stage also has no vertex inputs and its position comes from the vertex index,
 /// it is a fullscreen triangle whose texture coordinates were computed without <c>UNITY_UV_STARTS_AT_TOP</c>'s flip; flipping the
 /// position vertically instead gives every pixel the coordinates the flip would. That reverses the triangle's winding, so it is only
 /// done for passes that cull nothing (<c>Cull Off</c>, as Unity's blit and post-processing passes have). Positions a fullscreen pass
@@ -136,17 +139,27 @@ internal static class GlesClipSpace
 				&& constructor.Callee is "vec2" or "vec3" or "vec4" => constructor.Arguments[depth],
 			_ => null,
 		};
-		return IsConstant(component) ? DepthWrite.Constant : DepthWrite.Other;
+		return TryEvaluate(component, out double value) && Math.Abs(value) == 1 ? DepthWrite.Constant : DepthWrite.Other;
 	}
 
-	private static bool IsConstant(GlslExpression? expression)
+	/// <summary>
+	/// Evaluates a literal with an optional sign.
+	/// </summary>
+	private static bool TryEvaluate(GlslExpression? expression, out double value)
 	{
-		return expression switch
+		switch (expression)
 		{
-			GlslLiteralExpression => true,
-			GlslUnaryExpression { Operator: "-" or "+", IsPostfix: false } unary => IsConstant(unary.Operand),
-			_ => false,
-		};
+			case GlslLiteralExpression literal:
+				return double.TryParse(literal.Text.TrimEnd('f', 'F'), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+			case GlslUnaryExpression { Operator: "-", IsPostfix: false } negation when TryEvaluate(negation.Operand, out double operand):
+				value = -operand;
+				return true;
+			case GlslUnaryExpression { Operator: "+", IsPostfix: false } plus:
+				return TryEvaluate(plus.Operand, out value);
+			default:
+				value = 0;
+				return false;
+		}
 	}
 
 	private static void CollectPositionWrites(GlslStatement? statement, List<GlslAssignmentExpression> writes)

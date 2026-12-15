@@ -121,6 +121,8 @@ internal class GlesClipSpaceTests
 	[Arguments("gl_Position = in_POSITION0;")]
 	[Arguments("gl_Position = in_POSITION0;\n    gl_Position.z = -1.0;")]
 	[Arguments("gl_Position.xyw = in_POSITION0.xyw;\n    gl_Position.z = in_POSITION0.z * 2.0;")]
+	// Depth 0, which shaders written for every API use (the post-processing stack's fullscreen vertex), is inside every API's range.
+	[Arguments("gl_Position.xy = in_POSITION0.xy;\n    gl_Position.zw = vec2(0.0, 1.0);")]
 	public async Task PositionsThatDoNotHaveAConstantDepthAreUnchanged(string body)
 	{
 		string vertex = $"#version 300 es\nin highp vec4 in_POSITION0;\nvoid main()\n{{\n    {body}\n    return;\n}}\n";
