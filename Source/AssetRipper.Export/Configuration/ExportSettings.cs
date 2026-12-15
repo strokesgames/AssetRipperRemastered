@@ -52,18 +52,8 @@ public sealed record class ExportSettings
 	public ShaderExportMode ShaderExportMode { get; set; } = ShaderExportMode.Dummy;
 
 	/// <summary>
-	/// If true, shaders are exported as ShaderLab with HLSL decompiled from their compiled programs instead of dummy shaders.
-	/// A shader that cannot be decompiled is exported as a dummy shader. Beta.
-	/// </summary>
-	/// <remarks>
-	/// Applies when <see cref="ShaderExportMode"/> would export a dummy shader; the YAML format is not affected.
-	/// The export writes a shader recovery report to <c>AuxiliaryFiles/ShaderRecovery</c>.
-	/// </remarks>
-	public bool EnableShaderDecompilation { get; set; } = false;
-
-	/// <summary>
 	/// If true, shaders made with Shader Graph are also reconstructed as Shader Graph assets where a reconstructor is available. Beta.
-	/// Needs <see cref="EnableShaderDecompilation"/>.
+	/// Needs <see cref="ShaderExportMode.Decompile"/>.
 	/// </summary>
 	public bool EnableShaderGraphReconstruction { get; set; } = false;
 
@@ -109,7 +99,6 @@ public sealed record class ExportSettings
 		Logger.Info(LogCategory.General, $"{nameof(JustMakeItCompile)}: {JustMakeItCompile}");
 		Logger.Info(LogCategory.General, $"{nameof(RestorePackageScriptReferences)}: {RestorePackageScriptReferences}");
 		Logger.Info(LogCategory.General, $"{nameof(ShaderExportMode)}: {ShaderExportMode}");
-		Logger.Info(LogCategory.General, $"{nameof(EnableShaderDecompilation)}: {EnableShaderDecompilation}");
 		Logger.Info(LogCategory.General, $"{nameof(EnableShaderGraphReconstruction)}: {EnableShaderGraphReconstruction}");
 		Logger.Info(LogCategory.General, $"{nameof(SpriteExportMode)}: {SpriteExportMode}");
 		Logger.Info(LogCategory.General, $"{nameof(TextExportMode)}: {TextExportMode}");

@@ -146,7 +146,7 @@ Script GUIDs and fileIDs are deterministic: they are computed by the same script
 
 Unlike `POST /Settings/Update`, an update changes only the settings it names. Enum values are accepted by name (any case) or number, Unity versions as strings. Import and processing settings, Script Content Level and Just Make It Compile take effect at the next load (`requiresReload`); the others apply to the next export. By default the settings file is written or deleted exactly as the settings page does it, following `SaveSettingsToDisk`; `persist: false` leaves the file alone.
 
-The Remastered settings are `ScriptContentLevel` (its `Level3` value), `JustMakeItCompile`, `RestorePackageScriptReferences` and `EnableStaticMeshSeparation`. `EnableAssetDeduplication` is listed but has no effect.
+The Remastered settings are `ScriptContentLevel` (its `Level3` value), `JustMakeItCompile`, `RestorePackageScriptReferences`, `EnableStaticMeshSeparation` and `EnableShaderGraphReconstruction`. `ShaderExportMode`'s `Decompile` value runs the Remastered shader decompiler (beta), where upstream's free edition exports dummy shaders. `EnableAssetDeduplication` is listed but has no effect.
 
 ```json
 {"name":"settings_update","arguments":{"values":{"JustMakeItCompile":true,"RestorePackageScriptReferences":true,"ScriptExportMode":"Hybrid"}}}
@@ -197,7 +197,7 @@ Findings are suggestions with evidence; they never change settings. Each has a s
 | `FailedFiles` | read the stack traces with `failed_files` |
 | `MonoBehavioursWithoutStructure`, `TextureConversion` | informational |
 
-`shader_report` reads `AuxiliaryFiles/ShaderRecovery/ShaderRecoveryReport.json`, which an export writes when `EnableShaderDecompilation` (beta) is on and `ShaderExportMode` is not `Yaml`; without it, the tool answers `NotFound` with that hint. See [ShaderDecompilation.md](ShaderDecompilation.md).
+`shader_report` reads `AuxiliaryFiles/ShaderRecovery/ShaderRecoveryReport.json`, which an export writes when `ShaderExportMode` is `Decompile` (beta); without it, the tool answers `NotFound` with that hint. See [ShaderDecompilation.md](ShaderDecompilation.md).
 
 The log summary comes from a collector registered with AssetRipper's logger when `--mcp-tools` is given. It does a small, bounded amount of work per log line: counters, one template lookup, and a ring buffer of the last 5,000 warnings and errors and 2,000 information lines, each cut to 1,000 characters. Export progress information lines, usually most of a large export's log, are only counted. Templates replace quoted text (`'…'`, `"…"`, `` `…` ``) with `*` and every word containing a digit with `#`, so the 53 `Dependency '…' wasn't found` warnings of a split APK loaded without its OBB become one template. The log file itself is unchanged.
 
@@ -217,7 +217,7 @@ Check script recovery:
 
 Check shader decompilation (beta):
 
-1. `export_start` with `settings: {"EnableShaderDecompilation": true}`, then `job_wait`.
+1. `export_start` with `settings: {"ShaderExportMode": "Decompile"}`, then `job_wait`.
 2. `shader_report` for the totals; `shader_report status=Failed,Partial passes=true` for what is missing and why.
 
 Android with OBB: `android_check` with the APK and OBBs, then `game_load` with `apk` and `obbs`.

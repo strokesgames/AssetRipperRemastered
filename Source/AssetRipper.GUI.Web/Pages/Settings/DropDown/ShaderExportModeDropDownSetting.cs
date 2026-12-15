@@ -12,7 +12,7 @@ public sealed class ShaderExportModeDropDownSetting : DropDownSetting<ShaderExpo
 	{
 		ShaderExportMode.Dummy => Localization.ShaderAssetFormatDummy,
 		ShaderExportMode.Yaml => Localization.ShaderAssetFormatYaml,
-		ShaderExportMode.Decompile => Localization.ShaderAssetFormatDecompile,
+		ShaderExportMode.Decompile => GameFileLoader.Premium ? Localization.ShaderAssetFormatDecompile : Localization.ShaderAssetFormatDecompileBeta,
 		_ => base.GetDisplayName(value),
 	};
 
@@ -22,7 +22,7 @@ public sealed class ShaderExportModeDropDownSetting : DropDownSetting<ShaderExpo
 		ShaderExportMode.Yaml => Localization.ShaderAssetFormatYamlDescription,
 		ShaderExportMode.Decompile => GameFileLoader.Premium
 			? Localization.ShaderAssetFormatDecompileDescription
-			: Localization.NotAvailableInTheFreeEdition,
+			: Localization.ShaderAssetFormatDecompileBetaDescription,
 		_ => base.GetDescription(value),
 	};
 }

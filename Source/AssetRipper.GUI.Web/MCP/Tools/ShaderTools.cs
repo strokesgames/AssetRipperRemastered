@@ -48,7 +48,7 @@ internal sealed class ShaderTools
 			};
 			using JsonDocument report = ShaderReportFile.TryRead(exportRoot)
 				?? throw new McpToolException(McpErrorCode.NotFound, $"'{exportRoot}' has no shader recovery report.",
-					"The report is written when EnableShaderDecompilation is on and ShaderExportMode is not Yaml; turn it on with settings_update and export again.");
+					"The report is written when ShaderExportMode is Decompile; set it with settings_update and export again.");
 			JsonElement root = report.RootElement;
 			int items = Math.Clamp(maxItems, 1, 200);
 			ExportSettings settings = McpGame.Settings.ExportSettings;
@@ -59,7 +59,7 @@ internal sealed class ShaderTools
 			json.WriteString("source", source);
 			json.WriteString("export", exportRoot);
 			json.WriteStartObject("settings");
-			json.WriteBoolean("enableShaderDecompilation", settings.EnableShaderDecompilation);
+			json.WriteBoolean("shaderDecompilation", settings.ShaderExportMode == ShaderExportMode.Decompile);
 			json.WriteBoolean("enableShaderGraphReconstruction", settings.EnableShaderGraphReconstruction);
 			json.WriteString("shaderExportMode", settings.ShaderExportMode.ToString());
 			json.WriteEndObject();

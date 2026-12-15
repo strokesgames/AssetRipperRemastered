@@ -12,7 +12,8 @@ namespace AssetRipper.ShaderDecompiler;
 /// Decompiles the compiled programs of a Unity shader back to ShaderLab with HLSL.
 /// </summary>
 /// <remarks>
-/// Only Direct3D 11 (DXBC) programs are converted so far; other platforms keep their render state and report why their programs are missing.
+/// Direct3D 11 (DXBC and DXIL), Vulkan, OpenGL ES, OpenGL Core and Metal programs are converted to HLSL; other platforms keep their render state
+/// and report why their programs are missing.
 /// Failures are contained per stage, per variant and per pass, so one bad program never loses the whole shader.
 /// </remarks>
 public static class ShaderDecompilation

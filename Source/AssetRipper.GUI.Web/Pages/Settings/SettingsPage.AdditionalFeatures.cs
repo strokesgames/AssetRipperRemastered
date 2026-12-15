@@ -99,8 +99,8 @@ partial class SettingsPage
 				}
 				using (new Div(writer).WithClass("col").End())
 				{
-					WriteCheckBoxForEnableShaderDecompilation(writer, Localization.EnableShaderDecompilation);
-					WriteDescription(writer, Localization.EnableShaderDecompilationDescription);
+					new P(writer).Close(Localization.ShaderAssetFormatDecompileBeta);
+					WriteDescription(writer, Localization.AdditionalFeaturesShaderDecompilationNote);
 				}
 				using (new Div(writer).WithClass("col").End())
 				{

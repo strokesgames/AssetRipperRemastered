@@ -16,7 +16,6 @@ internal partial class AdditionalFeaturesSettingsTests
 {
 	private static readonly string[] FeatureCheckBoxes =
 	[
-		nameof(ExportSettings.EnableShaderDecompilation),
 		nameof(ExportSettings.EnableShaderGraphReconstruction),
 		nameof(ExportSettings.JustMakeItCompile),
 		nameof(ExportSettings.RestorePackageScriptReferences),
@@ -40,7 +39,7 @@ internal partial class AdditionalFeaturesSettingsTests
 		ExportSettings settings = new();
 		using (Assert.Multiple())
 		{
-			await Assert.That(settings.EnableShaderDecompilation).IsFalse();
+			await Assert.That(settings.ShaderExportMode).IsEqualTo(ShaderExportMode.Dummy).Because("shaders are decompiled only when the Decompilation format is chosen");
 			await Assert.That(settings.EnableShaderGraphReconstruction).IsFalse();
 		}
 	}
@@ -85,39 +84,49 @@ internal partial class AdditionalFeaturesSettingsTests
 			{
 				await Assert.That(InputPosition(html, id) < features).IsTrue().Because($"{id} stays on the General tab");
 			}
-			await Assert.That(html).Contains(Localization.EnableShaderDecompilationDescription);
+			await Assert.That(html.IndexOf(Localization.AdditionalFeaturesShaderDecompilationNote, StringComparison.Ordinal) > features).IsTrue()
+				.Because("the Additional Features tab points to the shader export format");
 			await Assert.That(html).Contains(Localization.EnableShaderGraphReconstructionDescription);
 			await Assert.That(html).Contains(Localization.ScriptContentLevel3Note);
-			await Assert.That(html).Contains($">{Localization.EnableShaderDecompilation}</label>");
-			await Assert.That(Localization.EnableShaderDecompilation).Contains("(Beta)");
 			await Assert.That(Localization.EnableShaderGraphReconstruction).Contains("(Beta)");
+		}
+	}
+
+	[Test]
+	public async Task DecompilationShaderFormatIsOfferedAsTheBeta()
+	{
+		string html = RenderSettings();
+		int features = PanelStart(html, SettingsPage.AdditionalFeaturesTabId);
+		Match select = SelectRegex().Matches(html).Single(m => m.Groups["name"].Value == nameof(ExportSettings.ShaderExportMode));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(select.Index < features).IsTrue().Because("the shader export format stays on the General tab");
+			await Assert.That(select.Groups["options"].Value).Contains($">{Localization.ShaderAssetFormatDecompileBeta}</option>");
+			await Assert.That(html).Contains(Localization.ShaderAssetFormatDecompileBetaDescription);
+			await Assert.That(Localization.ShaderAssetFormatDecompileBeta).Contains("(Beta)");
 		}
 	}
 
 	// This changes the process-wide GameFileLoader.Settings, so it must not overlap other tests that change them.
 	[Test]
 	[NotInParallel("GameFileLoader.Settings")]
-	public async Task ShaderCheckBoxesReflectTheSettings()
+	public async Task ShaderGraphCheckBoxReflectsTheSetting()
 	{
 		ExportSettings settings = GameFileLoader.Settings.ExportSettings;
-		(bool decompile, bool graphs) = (settings.EnableShaderDecompilation, settings.EnableShaderGraphReconstruction);
+		bool graphs = settings.EnableShaderGraphReconstruction;
 		try
 		{
-			foreach ((bool a, bool b) in new[] { (false, false), (true, false), (true, true), (false, true) })
+			foreach (bool on in new[] { false, true })
 			{
-				settings.EnableShaderDecompilation = a;
-				settings.EnableShaderGraphReconstruction = b;
+				settings.EnableShaderGraphReconstruction = on;
 				string html = RenderSettings();
-				using (Assert.Multiple())
-				{
-					await Assert.That(GetInput(html, nameof(ExportSettings.EnableShaderDecompilation)).Contains("checked")).IsEqualTo(a);
-					await Assert.That(GetInput(html, nameof(ExportSettings.EnableShaderGraphReconstruction)).Contains("checked")).IsEqualTo(b);
-				}
+				await Assert.That(GetInput(html, nameof(ExportSettings.EnableShaderGraphReconstruction)).Contains("checked")).IsEqualTo(on);
 			}
 		}
 		finally
 		{
-			(settings.EnableShaderDecompilation, settings.EnableShaderGraphReconstruction) = (decompile, graphs);
+			settings.EnableShaderGraphReconstruction = graphs;
 		}
 	}
 
@@ -138,13 +147,12 @@ internal partial class AdditionalFeaturesSettingsTests
 			configuration.ProcessingSettings = processing with { PublicizeAssemblies = on, EnableStaticMeshSeparation = !on };
 			configuration.ExportSettings = export with
 			{
-				EnableShaderDecompilation = on,
 				EnableShaderGraphReconstruction = on,
 				JustMakeItCompile = !on,
 				RestorePackageScriptReferences = on,
 				CheckForUpdates = !on,
 				ScriptTypesFullyQualified = on,
-				ShaderExportMode = on ? ShaderExportMode.Dummy : ShaderExportMode.Yaml,
+				ShaderExportMode = on ? ShaderExportMode.Decompile : ShaderExportMode.Yaml,
 				SaveSettingsToDisk = false,
 			};
 			ImportSettings expectedImport = configuration.ImportSettings with { };
@@ -178,19 +186,22 @@ internal partial class AdditionalFeaturesSettingsTests
 			string path = Path.Combine(folder, SerializedSettings.DefaultFileName);
 			File.WriteAllText(path, """{ "Import": {}, "Processing": {}, "Export": { "SaveSettingsToDisk": true } }""");
 			SerializedSettings older = SerializedSettings.Load(path);
+			// A settings file from a beta build that had a separate shader decompilation checkbox.
+			File.WriteAllText(path, """{ "Import": {}, "Processing": {}, "Export": { "EnableShaderDecompilation": true } }""");
+			SerializedSettings beta = SerializedSettings.Load(path);
 
 			SerializedSettings saved = new(new ImportSettings(), new ProcessingSettings(), new ExportSettings());
-			saved.Export.EnableShaderDecompilation = true;
+			saved.Export.ShaderExportMode = ShaderExportMode.Decompile;
 			saved.Export.EnableShaderGraphReconstruction = true;
 			saved.Save(path);
 			SerializedSettings reloaded = SerializedSettings.Load(path);
 
 			using (Assert.Multiple())
 			{
-				await Assert.That(older.Export.EnableShaderDecompilation).IsFalse().Because("settings saved before the options existed keep them off");
+				await Assert.That(older.Export.ShaderExportMode).IsEqualTo(ShaderExportMode.Dummy).Because("settings saved before the options existed keep dummy shaders");
 				await Assert.That(older.Export.EnableShaderGraphReconstruction).IsFalse();
-				await Assert.That(File.ReadAllText(path)).Contains("\"EnableShaderDecompilation\": true");
-				await Assert.That(reloaded.Export.EnableShaderDecompilation).IsTrue().Because("headless runs read the saved settings");
+				await Assert.That(beta.Export.ShaderExportMode).IsEqualTo(ShaderExportMode.Dummy).Because("the old checkbox's key is ignored");
+				await Assert.That(reloaded.Export.ShaderExportMode).IsEqualTo(ShaderExportMode.Decompile).Because("headless runs read the saved settings");
 				await Assert.That(reloaded.Export.EnableShaderGraphReconstruction).IsTrue();
 			}
 		}
