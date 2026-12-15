@@ -206,7 +206,7 @@ internal static class GlslVertexIndexPosition
 		}
 
 		/// <summary>
-		/// Finds the user functions that read nothing but their parameters, their locals and other such functions.
+		/// Finds the program's own functions that read nothing but their parameters, their locals and other such functions.
 		/// </summary>
 		private void FindPureFunctions()
 		{
