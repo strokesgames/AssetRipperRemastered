@@ -1,4 +1,5 @@
 using AssetRipper.ShaderDecompiler.Metal;
+using AssetRipper.ShaderDecompiler.Validation;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
 
 namespace AssetRipper.Tests.ShaderDecompiler.Metal;
@@ -475,5 +476,49 @@ internal class MslStageTranslatorTests
 			""", ShaderType.Fragment);
 
 		await Assert.That(hlsl).Contains($"_T.Sample({expected}, float2(0.5, 0.5))");
+	}
+
+	[Test]
+	public async Task NormalMapSamplesAreConvertedWithEveryLevelOfDetail()
+	{
+		MetalStageTranslation translation = MetalTranslation.Translate(MetalTranslation.Header + """
+			struct Mtl_FragmentIn
+			{
+			    float2 TEXCOORD0 [[ user(TEXCOORD0) ]] ;
+			};
+			struct Mtl_FragmentOut
+			{
+			    float4 SV_Target0 [[ color(0) ]];
+			};
+			fragment Mtl_FragmentOut xlatMtlMain(
+			    sampler sampler_BumpMap [[ sampler (0) ]],
+			    texture2d<half, access::sample > _BumpMap [[ texture(0) ]] ,
+			    depth2d<float, access::sample > _ShadowMap [[ texture(1) ]] ,
+			    Mtl_FragmentIn input [[ stage_in ]])
+			{
+			    Mtl_FragmentOut output;
+			    float4 u_xlat0;
+			    u_xlat0 = float4(_BumpMap.sample(sampler_BumpMap, input.TEXCOORD0.xy, level(1.0)));
+			    u_xlat0 += float4(_BumpMap.sample(sampler_BumpMap, input.TEXCOORD0.xy, gradient2d(dfdx(input.TEXCOORD0.xy), dfdy(input.TEXCOORD0.xy))));
+			    u_xlat0.x += _ShadowMap.sample(sampler_BumpMap, input.TEXCOORD0.xy);
+			    output.SV_Target0 = u_xlat0;
+			    return output;
+			}
+			""", ShaderType.Fragment, normalMaps: ["_BumpMap", "_ShadowMap"]);
+		string hlsl = MetalTranslation.Write(null, translation);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("hlsl_normalMapForMobile(_BumpMap.SampleLevel(sampler_BumpMap, input.TEXCOORD0.xy, 1.0))");
+			await Assert.That(hlsl).Contains("hlsl_normalMapForMobile(_BumpMap.SampleGrad(sampler_BumpMap, input.TEXCOORD0.xy, ddx(input.TEXCOORD0.xy), ddy(input.TEXCOORD0.xy)))");
+			// A depth texture holds no normals, whatever its property says.
+			await Assert.That(hlsl).Contains("u_xlat0.x += _ShadowMap.Sample(sampler_BumpMap, input.TEXCOORD0.xy);");
+			await Assert.That(hlsl.Split("float4 hlsl_normalMapForMobile(float4 packed)").Length).IsEqualTo(2);
+			if (D3DShaderCompiler.IsAvailable)
+			{
+				D3DCompileResult compiled = D3DShaderCompiler.Compile(hlsl, "frag", "ps_4_0", []);
+				await Assert.That(compiled.Success).IsTrue().Because(compiled.Messages);
+			}
+		}
 	}
 }

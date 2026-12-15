@@ -16,6 +16,21 @@ namespace AssetRipper.Tests.ShaderDecompiler.Metal;
 /// </summary>
 internal class MetalPassProgramWriterTests
 {
+	private const string NormalMapParameters = """
+		sampler sampler_BumpMap [[ sampler (0) ]],
+		    sampler sampler_MainTex [[ sampler (1) ]],
+		    texture2d<half, access::sample > _BumpMap [[ texture(0) ]] ,
+		    texture2d<float, access::sample > _MainTex [[ texture(1) ]] ,
+		""";
+
+	private const string NormalMapBody = """
+		    half4 u_xlat16_0;
+		    float4 u_xlat1;
+		    u_xlat16_0 = _BumpMap.sample(sampler_BumpMap, input.TEXCOORD0.xy);
+		    u_xlat1 = _MainTex.sample(sampler_MainTex, input.TEXCOORD0.xy);
+		    output.SV_Target0 = float4(fma(float3(u_xlat16_0.xyz), float3(2.0, 2.0, 2.0), float3(-1.0, -1.0, -1.0)), 1.0) * u_xlat1;
+		""";
+
 	[Test]
 	public async Task CombiningFailureFailsEveryVariantOfTheBranchWithStubs()
 	{
@@ -59,6 +74,65 @@ internal class MetalPassProgramWriterTests
 						await Assert.That(compiled.Success).IsTrue().Because($"{string.Join(" ", variant.Keywords)} {stage.Stage}: {compiled.Messages}");
 					}
 				}
+			}
+		}
+	}
+
+	[Test]
+	[Arguments(BuildTarget.iOS)]
+	[Arguments(BuildTarget.tvOS)]
+	[Arguments(BuildTarget.VisionOS)]
+	public async Task NormalMapSamplesOfMobileBuildsAreConverted(BuildTarget buildTarget)
+	{
+		PassReport pass = DecompileNormalMapShader(buildTarget);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(pass.Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(pass.HlslProgram).Contains("u_xlat16_0 = hlsl_normalMapForMobile(_BumpMap.Sample(sampler_BumpMap, input.TEXCOORD0.xy));");
+			await Assert.That(pass.HlslProgram).Contains("u_xlat1 = _MainTex.Sample(sampler_MainTex, input.TEXCOORD0.xy);");
+			await Assert.That(pass.HlslProgram).Contains("float4 hlsl_normalMapForMobile(float4 packed)");
+			await AssertCompiles(pass);
+		}
+	}
+
+	[Test]
+	public async Task NormalMapSamplesOfMacBuildsStayAsTheyAre()
+	{
+		// macOS programs read normal maps as Direct3D stores them, so the samples need no conversion.
+		PassReport pass = DecompileNormalMapShader(BuildTarget.StandaloneOSXUniversal);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(pass.Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(pass.HlslProgram).Contains("u_xlat16_0 = _BumpMap.Sample(sampler_BumpMap, input.TEXCOORD0.xy);");
+			await Assert.That(pass.HlslProgram).DoesNotContain("hlsl_normalMapForMobile");
+			await AssertCompiles(pass);
+		}
+	}
+
+	private static PassReport DecompileNormalMapShader(BuildTarget buildTarget)
+	{
+		IShader shader = MetalTestShaders.CreateShader(buildTarget,
+		[
+			(ShaderType.Vertex, MetalTestShaders.PassThroughVertex, []),
+			(ShaderType.Fragment, MetalTestShaders.Fragment(NormalMapParameters, NormalMapBody), []),
+		], "_BumpMap");
+		return ShaderDecompilation.Decompile(shader).Passes.Single();
+	}
+
+	private static async Task AssertCompiles(PassReport pass)
+	{
+		if (!D3DShaderCompiler.IsAvailable)
+		{
+			return;
+		}
+		foreach (VariantReport variant in pass.Variants)
+		{
+			foreach (StageReport stage in variant.Stages)
+			{
+				D3DCompileResult compiled = D3DShaderCompiler.Compile(pass.HlslProgram, stage.EntryPoint, stage.Profile, variant.Defines);
+				await Assert.That(compiled.Success).IsTrue().Because($"{stage.Stage}: {compiled.Messages}");
 			}
 		}
 	}

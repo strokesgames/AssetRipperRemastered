@@ -37,6 +37,9 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 	private readonly Dictionary<int, string> nameTable = ShaderNameTable.Create(pass);
 	private readonly Dictionary<(ShaderType Stage, uint BlobIndex, uint? ParameterIndex), ConvertedStage> conversions = [];
 
+	// Mobile programs read normal maps as Unity stores them on mobile platforms; macOS programs read them as Direct3D stores them.
+	private readonly List<string> normalMaps = NormalMapSamples.IsMobile(buildTarget) ? NormalMapSamples.GetTextures(shader) : [];
+
 	/// <summary>
 	/// The translation of one sub-program, shared by every variant that uses it.
 	/// </summary>
@@ -381,8 +384,8 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 			UnityMetalProgram metalProgram = UnityMetalProgram.Read(data.ProgramData);
 			MslProgram parsed = MslParser.Parse(metalProgram.Source);
 			translation = stage == ShaderType.Vertex
-				? MslStageTranslator.Translate(parsed, metalProgram.EntryPoint, stage, MetalVariantWriter.VertexInputName, MetalVariantWriter.VertexOutputName, parameters)
-				: MslStageTranslator.Translate(parsed, metalProgram.EntryPoint, stage, MetalVariantWriter.FragmentInputName, MetalVariantWriter.FragmentOutputName, parameters);
+				? MslStageTranslator.Translate(parsed, metalProgram.EntryPoint, stage, MetalVariantWriter.VertexInputName, MetalVariantWriter.VertexOutputName, parameters, normalMaps)
+				: MslStageTranslator.Translate(parsed, metalProgram.EntryPoint, stage, MetalVariantWriter.FragmentInputName, MetalVariantWriter.FragmentOutputName, parameters, normalMaps);
 			if (translation.Unsupported.Count > 0)
 			{
 				stageReport.UnsupportedInstructions.AddRange(translation.Unsupported);

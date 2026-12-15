@@ -1,4 +1,7 @@
+using AssetRipper.Assets.Collections;
 using AssetRipper.Assets.Generics;
+using AssetRipper.IO.Files;
+using AssetRipper.IO.Files.SerializedFiles;
 using AssetRipper.Primitives;
 using AssetRipper.ShaderDecompiler;
 using AssetRipper.ShaderDecompiler.Results;
@@ -8,8 +11,10 @@ using AssetRipper.SourceGenerated.Classes.ClassID_48;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader.GpuProgramType;
+using AssetRipper.SourceGenerated.Extensions.Enums.Shader.SerializedShader;
 using AssetRipper.SourceGenerated.Subclasses.SerializedPass;
 using AssetRipper.SourceGenerated.Subclasses.SerializedPlayerSubProgram;
+using AssetRipper.SourceGenerated.Subclasses.SerializedProperty;
 using AssetRipper.SourceGenerated.Subclasses.SerializedShader;
 using AssetRipper.SourceGenerated.Subclasses.SerializedSubShader;
 using System.Text;
@@ -112,6 +117,26 @@ internal class GlesPassProgramWriterTests
 		}
 	}
 
+	[Test]
+	[Arguments(BuildTarget.Android, "hlsl_normalMapForMobile")]
+	[Arguments(BuildTarget.StandaloneWin64Player, "glsl_normalMapAsRgb")]
+	[Arguments(BuildTarget.WebGL, "glsl_normalMapAsRgb")]
+	public async Task NormalMapSamplesAreConvertedForTheBuildTarget(BuildTarget buildTarget, string helper)
+	{
+		// Mobile programs read normal maps as RGB or take x from alpha; others read RGB or multiply red by alpha.
+		string program = GlesTestPrograms.Fragment("uniform mediump sampler2D _BumpMap;", "SV_Target0 = texture(_BumpMap, vs_TEXCOORD0);");
+		IShader shader = CreateShader([(program, [])], GPUPlatform.Gles3x, ShaderGpuProgramType55.GLES3, buildTarget, ["_BumpMap"]);
+
+		PassReport pass = ShaderDecompilation.Decompile(shader).Passes.Single();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(pass.Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(pass.HlslProgram).Contains($"o.target = {helper}(_BumpMap.Sample(sampler_BumpMap, i.texcoord));");
+			await Assert.That(pass.HlslProgram).Contains($"float4 {helper}(float4 packed)");
+		}
+	}
+
 	/// <summary>
 	/// Creates a 2022.3 shader with one pass whose vertex program has one GLES3 sub-program per entry of <paramref name="programs"/>.
 	/// </summary>
@@ -126,9 +151,28 @@ internal class GlesPassProgramWriterTests
 	/// </summary>
 	private static IShader CreateShader(IReadOnlyList<(string Source, string[] Keywords)> programs, GPUPlatform platform, ShaderGpuProgramType55 programType)
 	{
-		IShader shader = AssetCreator.CreateCollection(Unity2022).CreateShader();
+		return CreateShader(programs, platform, programType, BuildTarget.NoTarget, []);
+	}
+
+	/// <summary>
+	/// Creates a shader as <see cref="CreateShader(IReadOnlyList{ValueTuple{string, string[]}}, GPUPlatform, ShaderGpuProgramType55)"/> does,
+	/// in a collection built for <paramref name="buildTarget"/> and with the texture properties <paramref name="normalMaps"/> marked [Normal].
+	/// </summary>
+	private static IShader CreateShader(IReadOnlyList<(string Source, string[] Keywords)> programs, GPUPlatform platform, ShaderGpuProgramType55 programType, BuildTarget buildTarget, string[] normalMaps)
+	{
+		ProcessedAssetCollection collection = AssetCreator.CreateCollection(Unity2022);
+		collection.SetLayout(Unity2022, buildTarget, TransferInstructionFlags.NoTransferInstructionFlags);
+		IShader shader = collection.CreateShader();
 		ISerializedShader parsedForm = shader.ParsedForm!;
 		parsedForm.Name = "Test/Gles";
+		foreach (string normalMap in normalMaps)
+		{
+			ISerializedProperty property = parsedForm.PropInfo.Props.AddNew();
+			property.Name = normalMap;
+			property.Description = normalMap;
+			property.Type = (int)SerializedPropertyType.Texture;
+			property.Flags = (uint)SerializedPropertyFlag.Normal;
+		}
 		ISerializedSubShader subShader = parsedForm.SubShaders.AddNew();
 		ISerializedPass pass = subShader.Passes.AddNew();
 		pass.ProgramMask = (uint)(ShaderType.Vertex.ToProgramMask() | ShaderType.Fragment.ToProgramMask());

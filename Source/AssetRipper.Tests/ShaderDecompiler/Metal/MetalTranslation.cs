@@ -22,12 +22,13 @@ internal static class MetalTranslation
 	/// <param name="source">The MSL source.</param>
 	/// <param name="stage">The stage of the entry function.</param>
 	/// <param name="parameters">Unity's parameters of the program, or null.</param>
-	public static MetalStageTranslation Translate(string source, ShaderType stage, ShaderParameters? parameters = null)
+	/// <param name="normalMaps">The textures whose samples are converted for a mobile program, or null for none.</param>
+	public static MetalStageTranslation Translate(string source, ShaderType stage, ShaderParameters? parameters = null, IReadOnlyCollection<string>? normalMaps = null)
 	{
 		MslProgram program = MslParser.Parse(source);
 		return stage == ShaderType.Vertex
-			? MslStageTranslator.Translate(program, "xlatMtlMain", stage, MetalVariantWriter.VertexInputName, MetalVariantWriter.VertexOutputName, parameters)
-			: MslStageTranslator.Translate(program, "xlatMtlMain", stage, MetalVariantWriter.FragmentInputName, MetalVariantWriter.FragmentOutputName, parameters);
+			? MslStageTranslator.Translate(program, "xlatMtlMain", stage, MetalVariantWriter.VertexInputName, MetalVariantWriter.VertexOutputName, parameters, normalMaps)
+			: MslStageTranslator.Translate(program, "xlatMtlMain", stage, MetalVariantWriter.FragmentInputName, MetalVariantWriter.FragmentOutputName, parameters, normalMaps);
 	}
 
 	/// <summary>

@@ -209,6 +209,11 @@ internal sealed class MslTextureMethods(MslStageContext context, MslExpressionTr
 			default:
 				return Unsupported($"sample option {option.FunctionName}");
 		}
+		if (!texture.IsDepthTexture && texture.Scalar is MslScalarType.Float or MslScalarType.Half && context.NormalMapTextures.Contains(name))
+		{
+			// Mobile programs read normal maps as Unity stores them on mobile platforms, not as Direct3D stores them.
+			return MslEmitted.Value($"{context.Helpers.RequestNormalMap()}({name}.{call})", SampleResult(texture), MslPrecedence.Postfix);
+		}
 		return MslEmitted.Value($"{name}.{call}", SampleResult(texture), MslPrecedence.Postfix);
 	}
 

@@ -49,8 +49,9 @@ internal static partial class MslStageTranslator
 	/// <param name="inputStructName">The HLSL name of the stage input struct.</param>
 	/// <param name="outputStructName">The HLSL name of the stage output struct.</param>
 	/// <param name="parameters">Unity's parameters of the program, used for the length of struct arrays, or null.</param>
+	/// <param name="normalMapTextures">The textures whose samples are converted for a mobile program, see <see cref="Hlsl.NormalMapSamples"/>, or null for none.</param>
 	/// <exception cref="MetalProgramException">The program has no entry function for <paramref name="stage"/>.</exception>
-	public static MetalStageTranslation Translate(MslProgram program, string entryPoint, ShaderType stage, string inputStructName, string outputStructName, ShaderParameters? parameters)
+	public static MetalStageTranslation Translate(MslProgram program, string entryPoint, ShaderType stage, string inputStructName, string outputStructName, ShaderParameters? parameters, IReadOnlyCollection<string>? normalMapTextures = null)
 	{
 		string qualifier = stage switch
 		{
@@ -63,6 +64,7 @@ internal static partial class MslStageTranslator
 			?? throw new MetalProgramException($"The program has no {qualifier} function.");
 
 		MslStageContext context = new(program, stage);
+		context.NormalMapTextures.UnionWith(normalMapTextures ?? []);
 		MetalStageTranslation result = new(stage);
 		DefineGlobals(context, program);
 

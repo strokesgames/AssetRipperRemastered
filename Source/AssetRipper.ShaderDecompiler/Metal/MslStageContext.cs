@@ -200,6 +200,11 @@ internal sealed partial class MslStageContext
 	public Dictionary<string, MslType> Textures { get; } = new(StringComparer.Ordinal);
 
 	/// <summary>
+	/// The texture parameters whose samples are converted for a mobile program, see <see cref="Hlsl.NormalMapSamples"/>.
+	/// </summary>
+	public HashSet<string> NormalMapTextures { get; } = new(StringComparer.Ordinal);
+
+	/// <summary>
 	/// The samplers by MSL name.
 	/// </summary>
 	public Dictionary<string, MslSamplerBinding> Samplers { get; } = new(StringComparer.Ordinal);

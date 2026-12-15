@@ -1,3 +1,4 @@
+using AssetRipper.ShaderDecompiler.Hlsl;
 using System.Globalization;
 
 namespace AssetRipper.ShaderDecompiler.Gles;
@@ -331,7 +332,7 @@ internal sealed class GlslTextureCalls
 	}
 
 	/// <summary>
-	/// A sample of a normal map goes through <see cref="GlesHelperFunctions.NormalMap"/>; other samples stay as they are.
+	/// A sample of a normal map goes through a helper of <see cref="NormalMapSamples"/>; other samples stay as they are.
 	/// </summary>
 	private HlslExpression Unpack(string texture, string sample, GlslType type)
 	{
@@ -339,8 +340,11 @@ internal sealed class GlslTextureCalls
 		{
 			return HlslExpression.Primary(sample, type);
 		}
-		context.RequireHelper(GlesHelperFunctions.NormalMapName, GlesHelperFunctions.NormalMap);
-		return HlslExpression.Primary($"{GlesHelperFunctions.NormalMapName}({sample})", type);
+		(string name, string helper) = context.MobileNormalMaps
+			? (NormalMapSamples.MobileName, NormalMapSamples.Mobile)
+			: (NormalMapSamples.RgbName, NormalMapSamples.Rgb);
+		context.RequireHelper(name, helper);
+		return HlslExpression.Primary($"{name}({sample})", type);
 	}
 
 	private string UseSampler(string texture)

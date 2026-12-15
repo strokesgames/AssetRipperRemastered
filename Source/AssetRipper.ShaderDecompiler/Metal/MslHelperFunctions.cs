@@ -1,3 +1,4 @@
+using AssetRipper.ShaderDecompiler.Hlsl;
 using AssetRipper.ShaderDecompiler.Metal.Syntax;
 using System.Globalization;
 
@@ -16,6 +17,7 @@ internal sealed class MslHelperFunctions(MslStageContext context)
 	private readonly Dictionary<string, (string Name, MslType ReturnType)> translated = new(StringComparer.Ordinal);
 	private readonly HashSet<string> inProgress = new(StringComparer.Ordinal);
 	private readonly HashSet<string> textureSizeHelpers = new(StringComparer.Ordinal);
+	private bool normalMapHelper;
 
 	/// <summary>
 	/// The name of the helper that returns the size of a texture as <c>uint4(width, height, depth or slices, levels or samples)</c>.
@@ -176,5 +178,18 @@ internal sealed class MslHelperFunctions(MslStageContext context)
 			"}",
 		]));
 		return TextureSizeFunction;
+	}
+
+	/// <summary>
+	/// Declares the helper that converts normal map samples for mobile programs (<see cref="NormalMapSamples.Mobile"/>) and returns its name.
+	/// </summary>
+	public string RequestNormalMap()
+	{
+		if (!normalMapHelper)
+		{
+			normalMapHelper = true;
+			context.AddFunction(new MetalDeclaration(MetalDeclarationKind.Function, $"{NormalMapSamples.MobileName}(float4)", NormalMapSamples.Mobile.Split('\n')));
+		}
+		return NormalMapSamples.MobileName;
 	}
 }

@@ -183,6 +183,36 @@ internal class GlesProgramTranslatorTests
 	}
 
 	[Test]
+	public async Task NormalMapSamplesOfMobileProgramsAlsoKeepXInAlpha()
+	{
+		// With the DXT5nm-style encoding, mobile programs take x from alpha (UnpackNormalAG) instead of reading RGB.
+		string program = GlesTestPrograms.Fragment("""
+			uniform mediump sampler2D _BumpMap;
+			mediump vec4 u_xlat16_0;
+			vec3 u_xlat1;
+			""", """
+			u_xlat16_0 = texture(_BumpMap, vs_TEXCOORD0);
+			u_xlat1.xy = u_xlat16_0.wy * vec2(2.0) + vec2(-1.0);
+			u_xlat1.z = sqrt(1.0 - dot(u_xlat1.xy, u_xlat1.xy));
+			SV_Target0 = vec4(u_xlat1, 1.0);
+			""");
+
+		GlesTranslatedProgram translated = GlesProgramTranslator.Translate(program, program, new GlesTranslationOptions([], ["_BumpMap"], MobileNormalMaps: true));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(translated.Code).Contains("u_xlat16_0 = hlsl_normalMapForMobile(_BumpMap.Sample(sampler_BumpMap, i.texcoord));");
+			await Assert.That(translated.Code).Contains("float4 hlsl_normalMapForMobile(float4 packed)");
+			await Assert.That(translated.Code).DoesNotContain("glsl_normalMapAsRgb");
+			if (D3DShaderCompiler.IsAvailable)
+			{
+				D3DCompileResult compiled = D3DShaderCompiler.Compile(GlesTestPrograms.ToSource(translated), "frag", "ps_4_0", []);
+				await Assert.That(compiled.Success).IsTrue().Because(compiled.Messages);
+			}
+		}
+	}
+
+	[Test]
 	public async Task VertexTextureReadsSampleMipZero()
 	{
 		string vertex = """

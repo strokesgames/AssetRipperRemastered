@@ -52,28 +52,6 @@ internal static class GlesHelperFunctions
 	public const string TextureSizeName = "glsl_textureSize";
 
 	/// <summary>
-	/// The name of the normal map helper.
-	/// </summary>
-	public const string NormalMapName = "glsl_normalMapAsRgb";
-
-	/// <summary>
-	/// Returns a normal map sample in the RGB form OpenGL ES programs read.
-	/// </summary>
-	/// <remarks>
-	/// Unity compiles OpenGL ES programs with UNITY_NO_DXT5nm, so they read normal maps as RGB. On Direct3D, Unity stores normal maps
-	/// with two channels (DXT5nm with x in alpha, or BC5 with x in red and alpha 1), which Direct3D programs unpack by multiplying red
-	/// by alpha. The helper does the same and rebuilds z, so the translated code gets the normal it expects with every encoding.
-	/// </remarks>
-	public const string NormalMap = """
-		float4 glsl_normalMapAsRgb(float4 packed)
-		{
-			packed.x *= packed.w;
-			float2 xy = packed.xy * 2.0 - 1.0;
-			return float4(packed.xy, sqrt(saturate(1.0 - dot(xy, xy))) * 0.5 + 0.5, 1.0);
-		}
-		""";
-
-	/// <summary>
 	/// packHalf2x16.
 	/// </summary>
 	public const string PackHalf2x16 = """

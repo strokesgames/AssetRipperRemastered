@@ -54,6 +54,7 @@ internal sealed class GlslStageTranslator
 		this.functionRenames = functionRenames ?? new Dictionary<string, string>(StringComparer.Ordinal);
 		context = new GlesTranslationContext(stage);
 		context.NormalMapTextures.UnionWith((options ?? GlesTranslationOptions.None).NormalMapTextures);
+		context.MobileNormalMaps = (options ?? GlesTranslationOptions.None).MobileNormalMaps;
 		expressions = new GlslExpressionTranslator(context);
 		Collect();
 	}
