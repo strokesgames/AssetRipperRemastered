@@ -1,8 +1,8 @@
 using AssetRipper.Primitives;
 using AssetRipper.ShaderDecompiler.ShaderGraph;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Properties;
-using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Classes.ClassID_48;
+using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader.SerializedShader;
 using AssetRipper.SourceGenerated.Subclasses.SerializedProperty;
 using AssetRipper.SourceGenerated.Subclasses.SerializedShader;
