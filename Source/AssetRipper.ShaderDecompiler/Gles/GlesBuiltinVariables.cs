@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace AssetRipper.ShaderDecompiler.Gles;
 
 /// <summary>
@@ -7,6 +9,7 @@ namespace AssetRipper.ShaderDecompiler.Gles;
 /// The member and parameter names follow the semantic naming of the Direct3D output (<c>position</c>, <c>vertexid</c>, <c>facing</c>).
 /// GLSL declares gl_VertexID, gl_InstanceID and gl_SampleID as int, while the HLSL system values are uint, so reads convert.
 /// gl_FragCoord.w is 1/w in GLSL and w in Direct3D; the fragment entry builds a GLSL-style value once (<see cref="FragCoordLocal"/>).
+/// The multiview index becomes the variable of Unity's multiview declaration (<see cref="MultiviewDeclaration"/>).
 /// </remarks>
 internal static class GlesBuiltinVariables
 {
@@ -36,6 +39,21 @@ internal static class GlesBuiltinVariables
 	public const string PointSizeLocal = "pointSize";
 
 	/// <summary>
+	/// The view index of a multiview program, as Unity's UNITY_DECLARE_MULTIVIEW declares it.
+	/// </summary>
+	public const string MultiviewViewId = "gl_ViewID";
+
+	/// <summary>
+	/// The declaration Unity's UNITY_DECLARE_MULTIVIEW macro makes: a constant buffer named OVR_multiview that HLSLcc turns back into
+	/// <c>gl_ViewID_OVR</c> and <c>layout(num_views = N) in;</c>. Direct3D 11 has no multiview, so there the view index reads 0.
+	/// </summary>
+	public static HlslDeclaration MultiviewDeclaration(int views)
+	{
+		string count = string.Create(CultureInfo.InvariantCulture, $"numViews_{views}");
+		return new HlslDeclaration(HlslDeclarationKind.ConstantBuffer, "OVR_multiview", $"cbuffer OVR_multiview\n{{\n\tuint {MultiviewViewId};\n\tuint {count};\n}};", ["OVR_multiview", MultiviewViewId, count]);
+	}
+
+	/// <summary>
 	/// Translates a built-in variable, or returns false when <paramref name="name"/> is not one.
 	/// </summary>
 	public static bool TryTranslate(string name, GlesTranslationContext context, out HlslExpression expression)
@@ -56,7 +74,7 @@ internal static class GlesBuiltinVariables
 			"gl_SampleID" when !vertex => ("int(sampleindex)", GlslType.Int, HlslPrecedence.Primary),
 			"gl_PrimitiveID" when !vertex => ("int(primitiveid)", GlslType.Int, HlslPrecedence.Primary),
 			"gl_Layer" when !vertex => ("int(rendertargetarrayindex)", GlslType.Int, HlslPrecedence.Primary),
-			"gl_ViewID_OVR" or "gl_ViewIndex" => ("0u", GlslType.UInt, HlslPrecedence.Primary),
+			"gl_ViewID_OVR" or "gl_ViewIndex" => (MultiviewViewId, GlslType.UInt, HlslPrecedence.Primary),
 			_ => ((string?)null, (GlslType?)null, 0),
 		};
 		if (text is null || type is null)
@@ -69,11 +87,7 @@ internal static class GlesBuiltinVariables
 		{
 			context.NeedsShaderModel5 = true;
 		}
-		if (name is "gl_ViewID_OVR" or "gl_ViewIndex")
-		{
-			context.AddIssue("Multiview (gl_ViewID_OVR) has no Direct3D 11 equivalent; view 0 is assumed.");
-		}
-		else if (name == "gl_PointSize")
+		if (name == "gl_PointSize")
 		{
 			context.AddIssue("gl_PointSize has no Direct3D 11 equivalent and is ignored.");
 		}

@@ -293,8 +293,9 @@ internal class GlesProgramTranslatorTests
 	}
 
 	[Test]
-	public async Task MultiviewIsReportedAsAnApproximation()
+	public async Task MultiviewUsesUnitysMultiviewDeclaration()
 	{
+		// UNITY_DECLARE_MULTIVIEW(2) declares this constant buffer, which HLSLcc turns into gl_ViewID_OVR and num_views.
 		string vertex = """
 			#version 300 es
 			#extension GL_OVR_multiview2 : require
@@ -314,9 +315,9 @@ internal class GlesProgramTranslatorTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.VertexIssues.Count).IsGreaterThan(0);
-			await Assert.That(program.VertexIssues[0]).Contains("Multiview");
-			await Assert.That(program.FragmentIssues).IsEmpty();
+			await Assert.That(program.Code).Contains("o.blendindices = gl_ViewID;");
+			await Assert.That(program.Declarations.Single(d => d.Name == "OVR_multiview").Text).IsEqualTo("cbuffer OVR_multiview\n{\n\tuint gl_ViewID;\n\tuint numViews_2;\n};");
+			await Assert.That(program.VertexIssues).IsEmpty();
 		}
 	}
 

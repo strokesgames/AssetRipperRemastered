@@ -98,9 +98,9 @@ internal sealed class GlslStageTranslator
 					GlslIdentifierCollector.Collect(function.Body, identifiers);
 					break;
 				case GlslQualifierDeclaration qualifiers:
-					if (qualifiers.Qualifiers.HasLayout("num_views"))
+					if (qualifiers.Qualifiers.GetLayout("num_views") is { } views && int.TryParse(views, NumberStyles.None, CultureInfo.InvariantCulture, out int count))
 					{
-						context.AddIssue("Multiview (num_views) has no Direct3D 11 equivalent; view 0 is assumed.");
+						context.MultiviewViews = count;
 					}
 					break;
 			}
@@ -466,6 +466,10 @@ internal sealed class GlslStageTranslator
 		{
 			output.Declarations.Add(new HlslDeclaration(HlslDeclarationKind.Sampler, GlslTextureCalls.ComparisonSamplerName,
 				$"SamplerComparisonState {GlslTextureCalls.ComparisonSamplerName};", [GlslTextureCalls.ComparisonSamplerName]));
+		}
+		if (context.MultiviewViews > 0 || context.BuiltinsUsed.Contains("gl_ViewID_OVR") || context.BuiltinsUsed.Contains("gl_ViewIndex"))
+		{
+			output.Declarations.Add(GlesBuiltinVariables.MultiviewDeclaration(context.MultiviewViews > 0 ? context.MultiviewViews : 2));
 		}
 		output.BuiltinsUsed.UnionWith(context.BuiltinsUsed);
 		output.Issues.AddRange(context.Issues);

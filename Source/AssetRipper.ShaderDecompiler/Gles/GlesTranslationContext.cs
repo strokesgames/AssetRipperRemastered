@@ -64,6 +64,11 @@ internal sealed class GlesTranslationContext
 	public bool NeedsShaderModel5 { get; set; }
 
 	/// <summary>
+	/// The number of views of an OVR_multiview program (<c>layout(num_views = N) in;</c>), or 0.
+	/// </summary>
+	public int MultiviewViews { get; set; }
+
+	/// <summary>
 	/// The name of the function being translated, or null outside functions.
 	/// </summary>
 	public string? CurrentFunction { get; set; }
