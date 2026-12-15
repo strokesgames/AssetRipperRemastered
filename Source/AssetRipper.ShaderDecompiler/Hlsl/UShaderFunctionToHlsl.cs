@@ -634,14 +634,27 @@ internal sealed class UShaderFunctionToHlsl
 		List<string> arguments = [];
 		for (int i = first; i < s.Count; i++)
 		{
-			arguments.Add(i == first && intrinsic.ReadsInputAttribute ? InputAttribute(s[i]) : Argument(s[i], IntrinsicArgumentKind(intrinsic, i)));
+			arguments.Add(i == first && intrinsic.ReadsInputAttribute ? InputAttribute(s[i])
+				: intrinsic.IsDoubleArgument(i) ? DoubleArgument(s[i])
+				: Argument(s[i], IntrinsicArgumentKind(intrinsic, i)));
 		}
-		string call = intrinsic.IsResourceMethod
-			? $"{ResourceName(s[0])}.{intrinsic.Name}({string.Join(", ", arguments)})"
-			: $"{intrinsic.Name}({string.Join(", ", arguments)})";
+		string call = intrinsic.Template is { } template
+			? string.Format(CultureInfo.InvariantCulture, template, [.. arguments])
+			: intrinsic.IsResourceMethod
+				? $"{ResourceName(s[0])}.{intrinsic.Name}({string.Join(", ", arguments)})"
+				: $"{intrinsic.Name}({string.Join(", ", arguments)})";
 		if (intrinsic.ResultKind is not { } resultKind || inst.DestOperand is null || inst.DestOperand.OperandType == UsilOperandType.Null)
 		{
 			AppendLine($"{CommentString(inst)}{call};");
+			return;
+		}
+		if (intrinsic.ResultIsDouble)
+		{
+			// The words of the result go through a uint2, which the destination's storage then receives like any value.
+			string words = $"words{scratchCount++}";
+			AppendLine($"{CommentString(inst)}uint2 {words};");
+			AppendLine($"{CommentString(inst)}asuint({call}, {words}.x, {words}.y);");
+			Assign(inst, inst.DestOperand.Mask.Length == 2 ? words : $"{words}.x", UsilValueKind.UInt);
 			return;
 		}
 		if (intrinsic.ResultComponents > 1)
@@ -662,6 +675,28 @@ internal sealed class UShaderFunctionToHlsl
 	private static UsilValueKind IntrinsicArgumentKind(UsilIntrinsic intrinsic, int index)
 	{
 		return index < intrinsic.ArgumentKinds.Count ? intrinsic.ArgumentKinds[index] : UsilValueKind.Float;
+	}
+
+	/// <summary>
+	/// Reads a double precision argument from its low and high word.
+	/// </summary>
+	private static string DoubleArgument(UsilOperand operand)
+	{
+		if (operand.GetValueCount() < 2)
+		{
+			return $"asdouble({Read(operand, UsilValueKind.UInt)}, 0u)";
+		}
+		if (operand.OperandType == UsilOperandType.ImmediateInt && !operand.Negative && !operand.AbsoluteValue)
+		{
+			// A constant is written as a double literal when it has one, such as 0.5L.
+			double value = BitConverter.Int64BitsToDouble(unchecked((long)(((ulong)(uint)operand.ImmInt[1] << 32) | (uint)operand.ImmInt[0])));
+			if (double.IsFinite(value))
+			{
+				string text = value.ToString("R", CultureInfo.InvariantCulture);
+				return text.Contains('.', StringComparison.Ordinal) || text.Contains('E', StringComparison.Ordinal) ? $"{text}L" : $"{text}.0L";
+			}
+		}
+		return $"asdouble({Read(SelectLanes(operand, [0]), UsilValueKind.UInt)}, {Read(SelectLanes(operand, [1]), UsilValueKind.UInt)})";
 	}
 
 	/// <summary>

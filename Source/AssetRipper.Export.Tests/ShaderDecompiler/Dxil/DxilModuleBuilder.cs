@@ -200,6 +200,16 @@ internal sealed class DxilModuleBuilder
 	}
 
 	/// <summary>
+	/// A double constant of <paramref name="doubleType"/>, a type added with <c>AddType(4)</c>.
+	/// </summary>
+	public Value DoubleConstant(double value, int doubleType)
+	{
+		Value result = new(doubleType);
+		constants.Add((doubleType, 6, [(ulong)BitConverter.DoubleToInt64Bits(value)], result, []));
+		return result;
+	}
+
+	/// <summary>
 	/// An undefined value of <paramref name="type"/>.
 	/// </summary>
 	public Value Undef(int type)

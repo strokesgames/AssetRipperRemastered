@@ -69,6 +69,32 @@ internal sealed class UsilIntrinsic
 	/// </summary>
 	public string? RequiredFeature { get; set; }
 
+	/// <summary>
+	/// An expression to write instead of a call of <see cref="Name"/>, with <c>{0}</c>, <c>{1}</c> and so on for the
+	/// arguments, such as <c>{0} + {1}</c>; null for a function call.
+	/// </summary>
+	public string? Template { get; set; }
+
+	/// <summary>
+	/// The sources that are double precision values: each is two uint components, the low and the high word, read as
+	/// <c>asdouble(low, high)</c>. Null when there are none.
+	/// </summary>
+	public IReadOnlyList<bool>? DoubleArguments { get; set; }
+
+	/// <summary>
+	/// Whether the result is a double precision value, stored as its low and high word in the two destination components
+	/// with <c>asuint(value, low, high)</c>.
+	/// </summary>
+	public bool ResultIsDouble { get; set; }
+
+	/// <summary>
+	/// Whether source <paramref name="index"/> is a double precision value, see <see cref="DoubleArguments"/>.
+	/// </summary>
+	public bool IsDoubleArgument(int index)
+	{
+		return DoubleArguments is { } doubles && index < doubles.Count && doubles[index];
+	}
+
 	/// <inheritdoc/>
 	public override string ToString()
 	{

@@ -550,7 +550,8 @@ internal sealed partial class DxilToUsil
 			Unsupported(instruction, "cbufferLoadLegacy of an unknown buffer");
 			return;
 		}
-		if (instruction.Type.Members.Count != 4)
+		// A row is four 32-bit components, or two doubles of two words each.
+		if (instruction.Type.Members.Count != 4 && !(instruction.Type.Members.Count == 2 && instruction.Type.Members.All(IsDouble)))
 		{
 			Unsupported(instruction, $"cbufferLoadLegacy returning {instruction.Type}");
 			return;

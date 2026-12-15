@@ -40,7 +40,9 @@ internal static class UsilInstructionKinds
 				? UsilValueKind.UInt
 				: UsilValueKind.Float,
 			UsilInstructionType.SampleCountInfo => inst.IsIntUnsigned ? UsilValueKind.UInt : UsilValueKind.Float,
-			UsilInstructionType.Intrinsic or UsilInstructionType.UavAtomic => Storage(inst.Intrinsic?.ResultKind ?? UsilValueKind.Float),
+			UsilInstructionType.Intrinsic or UsilInstructionType.UavAtomic => inst.Intrinsic?.ResultIsDouble == true
+				? UsilValueKind.UInt
+				: Storage(inst.Intrinsic?.ResultKind ?? UsilValueKind.Float),
 			_ => UsilValueKind.Float,
 		};
 	}
@@ -66,6 +68,11 @@ internal static class UsilInstructionKinds
 				return index == 0 ? UsilValueKind.Float : UsilValueKind.UInt;
 			}
 			index -= 2;
+		}
+		if (inst.Intrinsic?.IsDoubleArgument(index) == true)
+		{
+			// The words of a double are integers.
+			return UsilValueKind.UInt;
 		}
 		IReadOnlyList<UsilValueKind> kinds = inst.Intrinsic?.ArgumentKinds ?? [];
 		return index < kinds.Count ? Storage(kinds[index]) : UsilValueKind.Float;

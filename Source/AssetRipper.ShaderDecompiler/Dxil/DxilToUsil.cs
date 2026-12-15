@@ -57,7 +57,6 @@ internal sealed partial class DxilToUsil
 	private int laneRegister = -1;
 	private int nextLane = 4;
 	private int arrayCount;
-	private bool reportedDouble;
 	private bool reportedWideInteger;
 	private UsilOperand? jumpFlag;
 
@@ -112,7 +111,7 @@ internal sealed partial class DxilToUsil
 				}
 				if (instruction.Opcode == LlvmOpcode.Phi)
 				{
-					slots[instruction] = new DxilOperandSlot(AllocateLane());
+					slots[instruction] = new DxilOperandSlot(IsDouble(instruction.Type) ? AllocatePair() : AllocateLane());
 				}
 			}
 		}
@@ -416,13 +415,13 @@ internal sealed partial class DxilToUsil
 			}
 		}
 		// The copies happen at once: when one reads a phi another one writes, go through scratch components first.
-		bool overlap = copies.Any(c => copies.Any(d => SameLane(c.Source, d.Destination)));
+		bool overlap = copies.Any(c => copies.Any(d => SharesLane(c.Source, d.Destination)));
 		if (overlap)
 		{
 			List<(UsilOperand, UsilOperand)> staged = [];
 			foreach ((UsilOperand destination, UsilOperand source) in copies)
 			{
-				UsilOperand scratch = AllocateLane();
+				UsilOperand scratch = destination.Mask.Length == 2 ? AllocatePair() : AllocateLane();
 				Emit(UsilInstructionType.Move, scratch, source);
 				staged.Add((destination, new UsilOperand(scratch)));
 			}
@@ -434,6 +433,15 @@ internal sealed partial class DxilToUsil
 		}
 	}
 
+	/// <summary>
+	/// Whether two register operands have a component in common, such as the two words of a double and one of them.
+	/// </summary>
+	private static bool SharesLane(UsilOperand a, UsilOperand b)
+	{
+		return a.OperandType == UsilOperandType.TempRegister && b.OperandType == UsilOperandType.TempRegister
+			&& a.RegisterIndex == b.RegisterIndex && a.Mask.Intersect(b.Mask).Any();
+	}
+
 	private static bool SameLane(UsilOperand a, UsilOperand b)
 	{
 		return a.OperandType == UsilOperandType.TempRegister && b.OperandType == UsilOperandType.TempRegister
@@ -443,11 +451,13 @@ internal sealed partial class DxilToUsil
 
 	private void ConvertInstruction(LlvmInstruction instruction)
 	{
-		if (!reportedDouble && (instruction.Type.Kind == LlvmTypeKind.Double || instruction.Operands.Any(o => o.Type.Kind == LlvmTypeKind.Double)))
+		if (InvolvesDouble(instruction))
 		{
-			// Registers hold 32-bit values here, so doubles are narrowed; the result is close but not exact.
-			reportedDouble = true;
-			Shader.UnsupportedInstructions.Add("double precision values are computed in single precision");
+			if (!TryConvertDouble(instruction))
+			{
+				Unsupported(instruction, $"double precision {instruction}");
+			}
+			return;
 		}
 		if (!reportedWideInteger && (IsWideInteger(instruction.Type) || instruction.Operands.Any(o => IsWideInteger(o.Type))))
 		{
@@ -979,7 +989,7 @@ internal sealed partial class DxilToUsil
 	{
 		if (value is LlvmConstant constant)
 		{
-			return Immediate(constant);
+			return IsDouble(constant.Type) ? DoubleImmediate(constant) : Immediate(constant);
 		}
 		if (slots.TryGetValue(value, out DxilValueSlot? slot) && slot is DxilOperandSlot operandSlot)
 		{

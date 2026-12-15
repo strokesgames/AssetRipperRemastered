@@ -121,6 +121,24 @@ internal class DxilIntrinsicRoundTripTests
 		}
 		""";
 
+	private const string DoubleSource = """
+		cbuffer Data : register(b0) { double scale; double offset; float bias; uint count; };
+		float4 frag(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
+		{
+			double x = (double)uv.x * scale + offset;
+			double y = (double)uv.y / scale - (double)(int)count;
+			double z = max(abs(x), y);
+			double w = x < y ? fma(x, y, z) : z * 0.5;
+			for (uint i = 0; i < count; i++)
+			{
+				w = w * x + 1.0;
+			}
+			int whole = (int)w;
+			uint words = asuint(bias) + (uint)y;
+			return float4((float)x, (float)w, (float)whole, (float)words);
+		}
+		""";
+
 	[Test]
 	public async Task WaveAndQuadOperationsCompileWithDxcToTheSameOperations()
 	{
@@ -208,6 +226,26 @@ internal class DxilIntrinsicRoundTripTests
 			await Assert.That(program.UnsupportedInstructions).IsEmpty();
 			await Assert.That(match.OpcodeDifferences.Keys.Where(k => k.StartsWith("ld_", StringComparison.Ordinal) || k.Contains("atomic", StringComparison.Ordinal)))
 				.IsEmpty().Because(hlsl);
+		}
+	}
+
+	[Test]
+	public async Task DoublePrecisionMathCompilesWithFxcToTheOriginalDoubleInstructions()
+	{
+		Skip.Unless(D3DShaderCompiler.IsAvailable, ShaderRoundTrip.Requirement);
+		byte[] original = DxilRoundTrip.CompileDxil(DoubleSource, "frag", "ps_6_0");
+		UShaderProgram program = DxilRoundTrip.Decompile(original);
+		string hlsl = DxilRoundTrip.WriteFragment(program);
+		ProgramMatch match = CompareWithFxc(DoubleSource, hlsl);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.UnsupportedInstructions).IsEmpty();
+			// The words of a selected double are moved as two uints instead of with dmov and dmovc, which is the same.
+			await Assert.That(match.OpcodeDifferences.Keys.Where(k => k.StartsWith('d') && k is not "div" and not "discard" and not "dp2" and not "dp3" and not "dp4"
+				and not "dmov" and not "dmovc"))
+				.IsEmpty().Because($"{string.Join(", ", match.OpcodeDifferences)}\n{hlsl}");
+			await Assert.That(hlsl).Contains("0.5L");
 		}
 	}
 
