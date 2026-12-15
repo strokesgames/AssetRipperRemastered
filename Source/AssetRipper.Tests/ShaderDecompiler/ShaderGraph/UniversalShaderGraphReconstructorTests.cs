@@ -120,9 +120,9 @@ internal class UniversalShaderGraphReconstructorTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(ShaderGraphReconstruction.GetStatus(blocks, passes)).IsEqualTo(ShaderGraphReconstructionStatus.Partial)
+			await Assert.That(ShaderGraphReconstruction.GetStatus(blocks, passes, false)).IsEqualTo(ShaderGraphReconstructionStatus.Partial)
 				.Because("values read from a pass that could not be followed can be wrong without looking unknown");
-			await Assert.That(ShaderGraphReconstruction.GetStatus(blocks, complete)).IsEqualTo(ShaderGraphReconstructionStatus.Nodes);
+			await Assert.That(ShaderGraphReconstruction.GetStatus(blocks, complete, false)).IsEqualTo(ShaderGraphReconstructionStatus.Nodes);
 		}
 	}
 

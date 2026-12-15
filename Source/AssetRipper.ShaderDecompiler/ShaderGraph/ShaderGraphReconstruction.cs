@@ -173,13 +173,7 @@ public static class ShaderGraphReconstruction
 		GraphDocument document = new(parsed.Name.String, path, settings);
 		document.Properties.AddRange(properties);
 		document.Keywords.AddRange(keywords);
-		GraphAssembler assembler = new(document, factory);
-		result.Blocks.AddRange(assembler.Assemble(blocks, result.Notes));
-		result.VertexCode = assembler.VertexCode;
-		result.SurfaceCode = assembler.SurfaceCode;
-		document.Notes.Add(("Reconstructed graph", BuildNoteText(result)));
-
-		result.Text = ShaderGraphJsonWriter.Write(document, result.Notes);
+		Build(document, factory, blocks, passes, result);
 		result.Properties.AddRange(properties.Select(Describe));
 		result.Properties.AddRange(keywords.Select(k => $"{k.ReferenceName} (\"{k.DisplayName}\"): boolean keyword, default {(k.DefaultOn ? "on" : "off")}"));
 		result.Properties.AddRange(propertyNotes);
@@ -191,21 +185,47 @@ public static class ShaderGraphReconstruction
 		{
 			result.Notes.Add("The surface was recovered from one keyword variant per pass (the one with the fewest keywords); code that only other keyword states run is not in the graph.");
 		}
-		result.Status = GetStatus(result.Blocks, passes);
 	}
 
 	/// <summary>
-	/// The status of a written graph: partial when a block was not recovered or a pass it was read from could not be followed
-	/// completely, otherwise whether some blocks needed Custom Function code.
+	/// Assembles the graph of <paramref name="document"/> from the recovered blocks, writes it into <paramref name="result"/> and
+	/// decides its status.
+	/// </summary>
+	/// <param name="document">The graph, with its blackboard and target settings.</param>
+	/// <param name="factory">The factory the blocks were built with.</param>
+	/// <param name="blocks">The recovered blocks.</param>
+	/// <param name="passes">The passes the blocks were read from.</param>
+	/// <param name="result">Receives the blocks, the code, the text, the notes and the status.</param>
+	internal static void Build(GraphDocument document, SgExpressionFactory factory, Dictionary<SurfaceBlockKind, SurfaceBlock> blocks, GraphPassSet passes, ShaderGraphReconstructionResult result)
+	{
+		GraphAssembler assembler = new(document, factory);
+		result.Blocks.AddRange(assembler.Assemble(blocks, result.Notes));
+		result.VertexCode = assembler.VertexCode;
+		result.SurfaceCode = assembler.SurfaceCode;
+		document.Notes.Add(("Reconstructed graph", BuildNoteText(result)));
+
+		List<string> replaced = [];
+		result.Text = ShaderGraphJsonWriter.Write(document, replaced);
+		result.Notes.AddRange(replaced);
+		result.Status = GetStatus(result.Blocks, passes, replaced.Count > 0);
+	}
+
+	/// <summary>
+	/// The status of a written graph: partial when a block was not recovered, a pass it was read from could not be followed
+	/// completely or a value had to be written as 0, otherwise whether some blocks needed Custom Function code.
 	/// </summary>
 	/// <remarks>
 	/// An instruction the converter does not translate leaves the register it writes with its earlier value, and an early
-	/// return skips the outputs written after it, so values read from such a pass can be wrong without looking unknown.
+	/// return skips the outputs written after it, so values read from such a pass can be wrong without looking unknown. A graph
+	/// cannot hold NaN or infinity, so such a value is written as 0, which can change what the graph computes.
 	/// </remarks>
-	internal static ShaderGraphReconstructionStatus GetStatus(IReadOnlyList<ShaderGraphBlockReport> blocks, GraphPassSet passes)
+	/// <param name="blocks">How each block was rebuilt.</param>
+	/// <param name="passes">The passes the blocks were read from.</param>
+	/// <param name="valuesReplaced">Whether a value that is not finite was written as 0.</param>
+	internal static ShaderGraphReconstructionStatus GetStatus(IReadOnlyList<ShaderGraphBlockReport> blocks, GraphPassSet passes, bool valuesReplaced)
 	{
 		bool incomplete = passes.All.Any(p => p.Vertex?.HasUnsupportedInstructions == true || p.Fragment?.HasUnsupportedInstructions == true || p.Fragment?.HasConditionalReturn == true);
-		if (incomplete || blocks.Any(b => b.Method == BlockReconstruction.NotRecovered))
+		if (incomplete || valuesReplaced || blocks.Any(b => b.Method == BlockReconstruction.NotRecovered))
 		{
 			return ShaderGraphReconstructionStatus.Partial;
 		}

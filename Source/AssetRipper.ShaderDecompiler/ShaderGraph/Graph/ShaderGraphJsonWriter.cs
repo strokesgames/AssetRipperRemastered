@@ -14,7 +14,8 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Graph;
 /// <remarks>
 /// The layout follows the graphs Shader Graph 17 writes (graph version 3); Shader Graph 12 to 17 read it, filling in fields they
 /// lack and ignoring fields they do not know. Object ids are derived from the shader name and a counter, so the same shader
-/// always produces the same file. JSON has no NaN or infinity, so a value that is not finite is written as 0 and noted.
+/// always produces the same file. JSON has no NaN or infinity, so a value that is not finite is written as 0 and noted; the
+/// reconstruction reports a graph with such a note as partial, because the 0 can change what the graph computes.
 /// </remarks>
 internal sealed class ShaderGraphJsonWriter
 {

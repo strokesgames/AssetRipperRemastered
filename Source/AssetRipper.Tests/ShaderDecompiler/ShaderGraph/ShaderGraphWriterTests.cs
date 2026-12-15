@@ -1,6 +1,8 @@
+using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.ShaderDecompiler.ShaderGraph;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Graph;
+using AssetRipper.ShaderDecompiler.ShaderGraph.Programs;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Properties;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Target;
@@ -174,6 +176,34 @@ internal class ShaderGraphWriterTests
 			await Assert.That(slot.GetProperty("m_Value").GetProperty("y").GetSingle()).IsEqualTo(0.5f);
 			await Assert.That(notes).Contains("The m_Value of property _Broken was NaN, which a graph cannot hold; 0 was written.");
 			await Assert.That(notes.Count).IsEqualTo(4).Because("the property value and range and the slot value and its default color each held a value that is not finite");
+		}
+	}
+
+	[Test]
+	public async Task GraphWithAValueWrittenAsZeroIsPartial()
+	{
+		SgExpressionFactory factory = new();
+		ShaderGraphReconstructionResult infinite = BuildGraph(factory, factory.Constant(float.PositiveInfinity));
+		ShaderGraphReconstructionResult finite = BuildGraph(factory, factory.Constant(0.25f));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(infinite.HasGraph).IsTrue();
+			await Assert.That(infinite.Status).IsEqualTo(ShaderGraphReconstructionStatus.Partial)
+				.Because("the 0 written in place of infinity changes what the block computes");
+			await Assert.That(infinite.Notes.Any(n => n.Contains("which a graph cannot hold; 0 was written", StringComparison.Ordinal))).IsTrue();
+			await Assert.That(UniversalShaderGraphReconstructor.Convert(infinite).Status).IsEqualTo(DecompilationStatus.Partial);
+			await Assert.That(finite.Status).IsEqualTo(ShaderGraphReconstructionStatus.Nodes);
+		}
+
+		static ShaderGraphReconstructionResult BuildGraph(SgExpressionFactory factory, SgExpression red)
+		{
+			GraphTargetSettings settings = new();
+			settings.Kind = GraphTargetKind.UniversalUnlit;
+			GraphDocument document = new("Tests/NotFinite", "Tests", settings);
+			ShaderGraphReconstructionResult result = new("Tests/NotFinite");
+			ShaderGraphReconstruction.Build(document, factory, ColorBlock([red, factory.Constant(0.5f), factory.Constant(1)]), new GraphPassSet(), result);
+			return result;
 		}
 	}
 
