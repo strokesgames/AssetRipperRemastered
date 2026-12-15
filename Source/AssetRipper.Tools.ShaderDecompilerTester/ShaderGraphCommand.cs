@@ -26,16 +26,32 @@ internal static class ShaderGraphCommand
 		""";
 
 	/// <summary>
-	/// Runs the mode with the arguments that follow <see cref="Switch"/>.
+	/// The arguments of the mode.
 	/// </summary>
-	public static int Run(string[] args)
+	/// <param name="Inputs">The game paths.</param>
+	/// <param name="Output">The output folder.</param>
+	/// <param name="Filter">Only shaders whose name contains this text are reconstructed, or null for all.</param>
+	internal sealed record class Arguments(IReadOnlyList<string> Inputs, string Output, string? Filter);
+
+	/// <summary>
+	/// Parses the arguments that follow <see cref="Switch"/>.
+	/// </summary>
+	/// <remarks>
+	/// Like the main mode, an unknown option or an option without its value is an error rather than a game path.
+	/// </remarks>
+	/// <param name="args">The arguments.</param>
+	/// <param name="error">What is wrong with the arguments, or null when they are only incomplete.</param>
+	/// <returns>The arguments, or null when they are wrong or incomplete.</returns>
+	internal static Arguments? Parse(string[] args, out string? error)
 	{
 		List<string> inputs = [];
 		string? output = null;
 		string? filter = null;
+		error = null;
 		for (int i = 0; i < args.Length; i++)
 		{
-			switch (args[i])
+			string arg = args[i];
+			switch (arg)
 			{
 				case "--out" when i + 1 < args.Length:
 					output = args[++i];
@@ -43,16 +59,40 @@ internal static class ShaderGraphCommand
 				case "--filter" when i + 1 < args.Length:
 					filter = args[++i];
 					break;
+				case "--out" or "--filter":
+					error = $"Option '{arg}' needs a value.";
+					return null;
 				default:
-					inputs.Add(args[i]);
+					if (arg.StartsWith("--", StringComparison.Ordinal))
+					{
+						error = $"Unknown option '{arg}'.";
+						return null;
+					}
+					inputs.Add(arg);
 					break;
 			}
 		}
-		if (output is null || inputs.Count == 0)
+		return output is null || inputs.Count == 0 ? null : new Arguments(inputs, output, filter);
+	}
+
+	/// <summary>
+	/// Runs the mode with the arguments that follow <see cref="Switch"/>.
+	/// </summary>
+	public static int Run(string[] args)
+	{
+		Arguments? arguments = Parse(args, out string? error);
+		if (arguments is null)
 		{
+			if (error is not null)
+			{
+				Console.Error.WriteLine(error);
+			}
 			Console.Error.WriteLine(Usage);
 			return 1;
 		}
+		IReadOnlyList<string> inputs = arguments.Inputs;
+		string output = arguments.Output;
+		string? filter = arguments.Filter;
 
 		string graphFolder = Path.Combine(output, "graphs");
 		Directory.CreateDirectory(graphFolder);
