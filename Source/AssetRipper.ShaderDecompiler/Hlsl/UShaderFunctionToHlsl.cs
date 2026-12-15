@@ -1129,6 +1129,7 @@ internal sealed partial class UShaderFunctionToHlsl
 
 	private void Assign(UsilInstruction inst, string value, UsilValueKind kind)
 	{
+		value = WithoutOuterParentheses(value);
 		if (CaptureAssignment(inst, value, kind))
 		{
 			return;

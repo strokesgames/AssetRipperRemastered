@@ -78,4 +78,38 @@ internal class CopyPropagationTests
 
 		await Assert.That(hlsl).Contains("EvaluateAttributeCentroid(tmp0.xy)");
 	}
+
+	[Test]
+	public async Task BranchThatOnlySelectsAValueBecomesASelection()
+	{
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.IfTrue, null, Input(0, 0)),
+			Instruction(UsilInstructionType.Move, Temp(0, 1), Input(1, 2)),
+			Instruction(UsilInstructionType.Else, null),
+			Instruction(UsilInstructionType.Move, Temp(0, 1), Input(2, 0)),
+			Instruction(UsilInstructionType.EndIf, null),
+			Instruction(UsilInstructionType.Move, Output(0, 0), Temp(0, 1))));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("out0.x = asuint(in0.x) != 0u ? in1.z : in2.x;");
+			await Assert.That(hlsl).DoesNotContain("if (");
+		}
+	}
+
+	[Test]
+	public async Task BranchTheOriginalKeptStaysABranch()
+	{
+		UsilInstruction branch = Instruction(UsilInstructionType.IfTrue, null, Input(0, 0));
+		branch.IsBranch = true;
+		string hlsl = ApplyAndWrite(Program(
+			branch,
+			Instruction(UsilInstructionType.Move, Temp(0, 1), Input(1, 2)),
+			Instruction(UsilInstructionType.Else, null),
+			Instruction(UsilInstructionType.Move, Temp(0, 1), Input(2, 0)),
+			Instruction(UsilInstructionType.EndIf, null),
+			Instruction(UsilInstructionType.Move, Output(0, 0), Temp(0, 1))));
+
+		await Assert.That(hlsl).Contains("[branch] if (");
+	}
 }

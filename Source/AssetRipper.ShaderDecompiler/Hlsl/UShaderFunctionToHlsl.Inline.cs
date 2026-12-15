@@ -365,6 +365,39 @@ internal sealed partial class UShaderFunctionToHlsl
 	}
 
 	/// <summary>
+	/// The value without the parentheses that enclose all of it, which an assigned value does not need.
+	/// </summary>
+	private static string WithoutOuterParentheses(string value)
+	{
+		while (value.Length > 2 && value[0] == '(' && FindClosing(value) == value.Length - 1)
+		{
+			value = value[1..^1];
+		}
+		return value;
+
+		static int FindClosing(string text)
+		{
+			int depth = 0;
+			for (int i = 0; i < text.Length; i++)
+			{
+				if (text[i] is '(' or '[')
+				{
+					depth++;
+				}
+				else if (text[i] is ')' or ']')
+				{
+					depth--;
+					if (depth == 0)
+					{
+						return i;
+					}
+				}
+			}
+			return -1;
+		}
+	}
+
+	/// <summary>
 	/// Whether the sign at <paramref name="index"/> belongs to the exponent of a float literal, such as the minus of
 	/// <c>6.1035156E-05</c>, so the literal stays one term.
 	/// </summary>
