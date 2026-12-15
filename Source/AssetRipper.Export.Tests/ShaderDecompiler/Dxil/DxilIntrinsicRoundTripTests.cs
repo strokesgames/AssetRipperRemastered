@@ -93,6 +93,21 @@ internal class DxilIntrinsicRoundTripTests
 		}
 		""";
 
+	private const string ViewLoadSource = """
+		struct Item { float3 color; uint count; };
+		RWStructuredBuffer<Item> items : register(u1);
+		RWByteAddressBuffer raw : register(u2);
+		float4 frag(float4 position : SV_Position) : SV_Target
+		{
+			uint i = (uint)position.x & 15u;
+			Item item = items[i];
+			uint4 words = raw.Load4(i * 16u);
+			uint previous;
+			InterlockedAdd(items[i].count, 1u, previous);
+			return float4(item.color, asfloat(words.x)) + (float)(previous + words.w);
+		}
+		""";
+
 	[Test]
 	public async Task WaveAndQuadOperationsCompileWithDxcToTheSameOperations()
 	{
@@ -162,6 +177,23 @@ internal class DxilIntrinsicRoundTripTests
 		{
 			await Assert.That(program.UnsupportedInstructions).IsEmpty();
 			await Assert.That(match.OpcodeDifferences.Keys.Where(k => k.StartsWith("sync", StringComparison.Ordinal) || k.Contains("uav", StringComparison.Ordinal)))
+				.IsEmpty().Because(hlsl);
+		}
+	}
+
+	[Test]
+	public async Task LoadsAndAtomicsOnStructuredAndRawViewsCompileWithFxcToTheOriginalInstructions()
+	{
+		Skip.Unless(D3DShaderCompiler.IsAvailable, ShaderRoundTrip.Requirement);
+		byte[] original = DxilRoundTrip.CompileDxil(ViewLoadSource, "frag", "ps_6_0");
+		UShaderProgram program = DxilRoundTrip.Decompile(original);
+		string hlsl = DxilRoundTrip.WriteFragment(program);
+		ProgramMatch match = CompareWithFxc(ViewLoadSource, hlsl);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(match.OpcodeDifferences.Keys.Where(k => k.StartsWith("ld_", StringComparison.Ordinal) || k.Contains("atomic", StringComparison.Ordinal)))
 				.IsEmpty().Because(hlsl);
 		}
 	}

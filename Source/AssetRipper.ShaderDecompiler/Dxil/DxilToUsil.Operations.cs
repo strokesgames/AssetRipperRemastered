@@ -831,13 +831,15 @@ internal sealed partial class DxilToUsil
 			LoadTypedView(instruction, view, arguments.Slice(2, 1));
 			return;
 		}
-		DxilHandleSlot? buffer = GetHandle(arguments[1], DxilResourceClass.ShaderResource);
+		// Raw and structured views are read like the buffers they view: RWByteAddressBuffer.Load4 and RWStructuredBuffer elements.
+		DxilHandleSlot? buffer = GetHandle(arguments[1], DxilResourceClass.ShaderResource) ?? GetHandle(arguments[1], DxilResourceClass.UnorderedAccess);
 		DxilResourceKind kind = buffer?.Resource?.Kind ?? DxilResourceKind.Invalid;
 		if (buffer is null || UsesStatus(instruction) || kind is not (DxilResourceKind.TypedBuffer or DxilResourceKind.RawBuffer or DxilResourceKind.StructuredBuffer))
 		{
-			Unsupported(instruction, "buffer load from an unknown or writable buffer");
+			Unsupported(instruction, "buffer load from an unknown buffer");
 			return;
 		}
+		UsilOperandType operandType = buffer.Class == DxilResourceClass.UnorderedAccess ? UsilOperandType.UavRegister : UsilOperandType.ResourceRegister;
 		int[] mask = GetUsedComponents(instruction, 4);
 		int register = AllocateRegister();
 		UsilInstruction load = new();
@@ -852,13 +854,13 @@ internal sealed partial class DxilToUsil
 			case DxilResourceKind.RawBuffer:
 				load.InstructionType = UsilInstructionType.LoadResourceRaw;
 				load.SrcOperands.Add(Read(arguments[2]));
-				load.SrcOperands.Add(ResourceOperand(UsilOperandType.ResourceRegister, buffer.Register, [.. mask]));
+				load.SrcOperands.Add(ResourceOperand(operandType, buffer.Register, [.. mask]));
 				break;
 			default:
 				load.InstructionType = UsilInstructionType.LoadResourceStructured;
 				load.SrcOperands.Add(Read(arguments[2]));
 				load.SrcOperands.Add(Read(arguments[3]));
-				load.SrcOperands.Add(ResourceOperand(UsilOperandType.ResourceRegister, buffer.Register, [.. mask]));
+				load.SrcOperands.Add(ResourceOperand(operandType, buffer.Register, [.. mask]));
 				break;
 		}
 		output.Add(load);
