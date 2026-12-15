@@ -166,7 +166,9 @@ internal sealed class HlslVariantWriter
 				fragmentOutput.Add(CreateMember(output, names, string.Empty));
 			}
 		}
-		if (fragmentOutput.Count == 0)
+		// A fragment program without outputs (depth-only, stencil-only or side-effect passes) keeps an empty output struct, so
+		// that it does not write a color target the original left untouched.
+		if (fragmentOutput.Count == 0 && fragment is null)
 		{
 			fragmentOutput.Add(new Member("float4", "target", "SV_Target", string.Empty, UsilValueKind.Float, 4, null));
 		}
@@ -179,11 +181,25 @@ internal sealed class HlslVariantWriter
 			? fragment?.Inputs.FirstOrDefault(i => i.HasSameSemantic(element))
 			: element;
 		string modifier = input is not null && fragment is not null ? fragment.InputInterpolation.GetValueOrDefault(input.Register, string.Empty) : string.Empty;
-		if (modifier.Length == 0 && element.Kind != UsilValueKind.Float)
+		if (modifier.Length == 0 && (element.Kind != UsilValueKind.Float || SharesRegisterWithInteger(element)))
 		{
 			modifier = "nointerpolation";
 		}
 		return modifier;
+	}
+
+	/// <summary>
+	/// Whether another element of the same signature register holds integers.
+	/// </summary>
+	/// <remarks>
+	/// Integers are never interpolated, and the compiler packs only elements with the same interpolation mode into one
+	/// register, so a float element next to an integer one was declared <c>nointerpolation</c>. The fragment program declares
+	/// no mode for a register it does not read, and without the modifier the float would be packed elsewhere.
+	/// </remarks>
+	private bool SharesRegisterWithInteger(UsilInputOutput element)
+	{
+		IEnumerable<UsilInputOutput> signature = element.IsOutput ? vertex?.Outputs ?? [] : fragment?.Inputs ?? [];
+		return element.Register >= 0 && signature.Any(other => other.Register == element.Register && other.Kind != UsilValueKind.Float);
 	}
 
 	/// <summary>

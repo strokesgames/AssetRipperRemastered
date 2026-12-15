@@ -367,15 +367,27 @@ internal sealed class UShaderFunctionToHlsl
 			case UsilInstructionType.SampleCountInfo:
 				WriteSampleCountInfo(inst);
 				break;
+			case UsilInstructionType.SamplePosition:
+				WriteSamplePosition(inst);
+				break;
+			case UsilInstructionType.EvaluateAttributeCentroid:
+				Assign(inst, $"EvaluateAttributeCentroid({Read(s[0], UsilValueKind.Float)})", UsilValueKind.Float);
+				break;
+			case UsilInstructionType.EvaluateAttributeAtSample:
+				Assign(inst, $"EvaluateAttributeAtSample({Read(s[0], UsilValueKind.Float)}, {Read(s[1], UsilValueKind.UInt)})", UsilValueKind.Float);
+				break;
+			case UsilInstructionType.EvaluateAttributeSnapped:
+				Assign(inst, $"EvaluateAttributeSnapped({Read(s[0], UsilValueKind.Float)}, {Read(s[1], UsilValueKind.Int)})", UsilValueKind.Float);
+				break;
 			case UsilInstructionType.Discard:
 				AppendLine($"{CommentString(inst)}discard;");
 				break;
 			case UsilInstructionType.IfTrue:
-				AppendLine($"{CommentString(inst)}if ({Condition(s[0], true)}) {{");
+				AppendLine($"{CommentString(inst)}{IfAttribute(inst)}if ({Condition(s[0], true)}) {{");
 				indentLevel++;
 				break;
 			case UsilInstructionType.IfFalse:
-				AppendLine($"{CommentString(inst)}if ({Condition(s[0], false)}) {{");
+				AppendLine($"{CommentString(inst)}{IfAttribute(inst)}if ({Condition(s[0], false)}) {{");
 				indentLevel++;
 				break;
 			case UsilInstructionType.Else:
@@ -623,9 +635,19 @@ internal sealed class UShaderFunctionToHlsl
 		if (s.Count > 0 && s[0].OperandType == UsilOperandType.ResourceRegister)
 		{
 			string scratch = $"sampleinfo{scratchCount++}";
-			DeclareScratch(string.Empty, "uint3", scratch, "0");
-			AppendLine($"{ResourceName(s[0])}.GetDimensions({scratch}.x, {scratch}.y, {scratch}.z);");
-			count = $"{scratch}.z";
+			// A multisampled array also returns its element count, so the sample count is the fourth value.
+			if (FindResource(s[0])?.Type == UsilResourceType.Texture2DMSArray)
+			{
+				DeclareScratch(string.Empty, "uint4", scratch, "0");
+				AppendLine($"{ResourceName(s[0])}.GetDimensions({scratch}.x, {scratch}.y, {scratch}.z, {scratch}.w);");
+				count = $"{scratch}.w";
+			}
+			else
+			{
+				DeclareScratch(string.Empty, "uint3", scratch, "0");
+				AppendLine($"{ResourceName(s[0])}.GetDimensions({scratch}.x, {scratch}.y, {scratch}.z);");
+				count = $"{scratch}.z";
+			}
 		}
 		else
 		{
@@ -853,6 +875,29 @@ internal sealed class UShaderFunctionToHlsl
 		{
 			Assign(inst, $"asint({previous})", UsilValueKind.Int);
 		}
+	}
+
+	/// <summary>
+	/// The attribute that makes the compiler keep the original form of an <c>if</c>: a conditional jump or a branch.
+	/// </summary>
+	private static string IfAttribute(UsilInstruction inst)
+	{
+		return inst.IsConditionalJump ? "[flatten] " : inst.IsBranch ? "[branch] " : string.Empty;
+	}
+
+	private void WriteSamplePosition(UsilInstruction inst)
+	{
+		// The position is a float2; lanes past it read zero, as samplepos returns (x, y, 0, 0).
+		List<UsilOperand> s = inst.SrcOperands;
+		string index = Read(s[1], UsilValueKind.UInt);
+		string position = s[0].OperandType == UsilOperandType.ResourceRegister
+			? $"{ResourceName(s[0])}.GetSamplePosition({index})"
+			: $"GetRenderTargetSamplePosition({index})";
+		string swizzle = ResultSwizzle(s[0]);
+		string value = s[0].Mask.All(c => c is 0 or 1)
+			? $"{position}{(swizzle is ".xy" ? string.Empty : swizzle)}"
+			: $"float4({position}, 0.0, 0.0){swizzle}";
+		Assign(inst, value, UsilValueKind.Float);
 	}
 
 	private static void AddOffset(UsilInstruction inst, List<string> arguments, int count)
