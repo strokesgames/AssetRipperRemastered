@@ -254,7 +254,10 @@ internal sealed partial class MslStageContext
 	/// <summary>
 	/// Leaves one level of statement or expression nesting.
 	/// </summary>
-	public void LeaveNesting() => nesting--;
+	public void LeaveNesting()
+	{
+		nesting--;
+	}
 
 	/// <summary>
 	/// The struct, constant and helper function declarations requested so far, in dependency order.
