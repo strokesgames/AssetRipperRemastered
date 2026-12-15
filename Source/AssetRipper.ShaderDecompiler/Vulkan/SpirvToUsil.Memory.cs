@@ -447,6 +447,7 @@ internal sealed partial class SpirvToUsil
 			values[id] = CreateZero(resultType);
 			return;
 		}
+		location = RedirectFragCoord(location, variable);
 		bool alias = variable.Kind switch
 		{
 			VariableKind.Input => true,

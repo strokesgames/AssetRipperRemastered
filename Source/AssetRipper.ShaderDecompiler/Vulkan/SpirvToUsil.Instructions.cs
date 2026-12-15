@@ -176,7 +176,10 @@ internal sealed partial class SpirvToUsil
 				Binary(instruction, UsilInstructionType.Multiply);
 				break;
 			case SpirvOp.FDiv:
-				Binary(instruction, UsilInstructionType.Divide);
+				if (!TryConvertFragCoordReciprocal(instruction))
+				{
+					Binary(instruction, UsilInstructionType.Divide);
+				}
 				break;
 			case SpirvOp.IAdd:
 				IntegerBinary(instruction, UsilInstructionType.Add, IsUnsignedResult(instruction));
