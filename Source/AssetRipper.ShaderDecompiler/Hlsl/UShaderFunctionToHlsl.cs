@@ -365,6 +365,18 @@ internal sealed class UShaderFunctionToHlsl
 			case UsilInstructionType.SampleCountInfo:
 				WriteSampleCountInfo(inst);
 				break;
+			case UsilInstructionType.SamplePosition:
+				WriteSamplePosition(inst);
+				break;
+			case UsilInstructionType.EvaluateAttributeCentroid:
+				Assign(inst, $"EvaluateAttributeCentroid({Read(s[0], UsilValueKind.Float)})", UsilValueKind.Float);
+				break;
+			case UsilInstructionType.EvaluateAttributeAtSample:
+				Assign(inst, $"EvaluateAttributeAtSample({Read(s[0], UsilValueKind.Float)}, {Read(s[1], UsilValueKind.UInt)})", UsilValueKind.Float);
+				break;
+			case UsilInstructionType.EvaluateAttributeSnapped:
+				Assign(inst, $"EvaluateAttributeSnapped({Read(s[0], UsilValueKind.Float)}, {Read(s[1], UsilValueKind.Int)})", UsilValueKind.Float);
+				break;
 			case UsilInstructionType.Discard:
 				AppendLine($"{CommentString(inst)}discard;");
 				break;
@@ -629,6 +641,21 @@ internal sealed class UShaderFunctionToHlsl
 			count = "GetRenderTargetSampleCount()";
 		}
 		Assign(inst, inst.IsIntUnsigned ? count : $"float({count})", inst.IsIntUnsigned ? UsilValueKind.UInt : UsilValueKind.Float);
+	}
+
+	private void WriteSamplePosition(UsilInstruction inst)
+	{
+		// The position is a float2; lanes past it read zero, as samplepos returns (x, y, 0, 0).
+		List<UsilOperand> s = inst.SrcOperands;
+		string index = Read(s[1], UsilValueKind.UInt);
+		string position = s[0].OperandType == UsilOperandType.ResourceRegister
+			? $"{ResourceName(s[0])}.GetSamplePosition({index})"
+			: $"GetRenderTargetSamplePosition({index})";
+		string swizzle = ResultSwizzle(s[0]);
+		string value = s[0].Mask.All(c => c is 0 or 1)
+			? $"{position}{(swizzle is ".xy" ? string.Empty : swizzle)}"
+			: $"float4({position}, 0.0, 0.0){swizzle}";
+		Assign(inst, value, UsilValueKind.Float);
 	}
 
 	private static void AddOffset(UsilInstruction inst, List<string> arguments, int count)

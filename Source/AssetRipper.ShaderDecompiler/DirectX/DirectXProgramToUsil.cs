@@ -355,6 +355,18 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 			case Opcode.sampleinfo:
 				SampleInfo(inst);
 				break;
+			case Opcode.samplepos:
+				SamplePosition(inst);
+				break;
+			case Opcode.eval_centroid:
+				EvaluateAttribute(inst, UsilInstructionType.EvaluateAttributeCentroid);
+				break;
+			case Opcode.eval_sample_index:
+				EvaluateAttribute(inst, UsilInstructionType.EvaluateAttributeAtSample);
+				break;
+			case Opcode.eval_snapped:
+				EvaluateAttribute(inst, UsilInstructionType.EvaluateAttributeSnapped);
+				break;
 			case Opcode.@if:
 				Instructions.Add(Condition(inst));
 				break;
@@ -544,6 +556,41 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		usilInst.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Float);
 		usilInst.SrcOperands.Add(source.Type == Operand.Resource ? Fill(source, MapMask(dest.Swizzle, source.Swizzle), ImmediateKind.Int) : NullOperand());
 		usilInst.IsIntUnsigned = (inst.Controls & 1) != 0;
+		Instructions.Add(usilInst);
+	}
+
+	private void SamplePosition(ShdrInstruction inst)
+	{
+		// samplepos dest, resource (or rasterizer), sample index: the source swizzle selects from (x, y, 0, 0) per destination lane.
+		ShdrOperand dest = inst.Operands[0];
+		ShdrOperand source = inst.Operands[1];
+		ShdrOperand index = inst.Operands[2];
+		int[] mask = MapMask(dest.Swizzle, source.Swizzle);
+		UsilInstruction usilInst = new();
+		usilInst.InstructionType = UsilInstructionType.SamplePosition;
+		usilInst.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Float);
+		UsilOperand position = source.Type == Operand.Resource ? Fill(source, mask, ImmediateKind.Int) : NullOperand();
+		position.Mask = mask;
+		usilInst.SrcOperands.Add(position);
+		usilInst.SrcOperands.Add(Fill(index, TakeLanes(index.Swizzle, 1), ImmediateKind.Int));
+		Instructions.Add(usilInst);
+	}
+
+	private void EvaluateAttribute(ShdrInstruction inst, UsilInstructionType type)
+	{
+		// eval_* dest, input[, sample index or offset]: the input's swizzle maps onto the destination lanes; the offset is an int2.
+		ShdrOperand dest = inst.Operands[0];
+		ShdrOperand input = inst.Operands[1];
+		UsilInstruction usilInst = new();
+		usilInst.InstructionType = type;
+		usilInst.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Float);
+		usilInst.SrcOperands.Add(Fill(input, MapMask(dest.Swizzle, input.Swizzle), ImmediateKind.Float));
+		if (inst.Operands.Count > 2)
+		{
+			ShdrOperand argument = inst.Operands[2];
+			int lanes = type == UsilInstructionType.EvaluateAttributeSnapped ? 2 : 1;
+			usilInst.SrcOperands.Add(Fill(argument, TakeLanes(argument.Swizzle, lanes), ImmediateKind.Int));
+		}
 		Instructions.Add(usilInst);
 	}
 

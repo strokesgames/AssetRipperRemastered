@@ -114,6 +114,11 @@ internal static class UsilInstructionKinds
 				};
 			case UsilInstructionType.ResourceDimensionInfo:
 				return index == 1 ? UsilValueKind.UInt : UsilValueKind.Float;
+			case UsilInstructionType.SamplePosition:
+			case UsilInstructionType.EvaluateAttributeAtSample:
+				return index == 1 ? UsilValueKind.UInt : UsilValueKind.Float;
+			case UsilInstructionType.EvaluateAttributeSnapped:
+				return index == 1 ? UsilValueKind.Int : UsilValueKind.Float;
 			default:
 				return UsilValueKind.Float;
 		}

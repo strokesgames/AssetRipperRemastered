@@ -100,6 +100,24 @@ internal enum UsilInstructionType
 
 	ResourceDimensionInfo,
 	SampleCountInfo,
+	/// <summary>
+	/// The position of a sample relative to the pixel center (DXBC samplepos): sources are the multisampled texture, or a
+	/// null operand for the render target, and the sample index.
+	/// </summary>
+	SamplePosition,
+	/// <summary>
+	/// A pixel shader input evaluated at the centroid (DXBC eval_centroid).
+	/// </summary>
+	EvaluateAttributeCentroid,
+	/// <summary>
+	/// A pixel shader input evaluated at a sample (DXBC eval_sample_index): sources are the input and the sample index.
+	/// </summary>
+	EvaluateAttributeAtSample,
+	/// <summary>
+	/// A pixel shader input evaluated at an offset on the 16 by 16 grid of the pixel (DXBC eval_snapped): sources are the
+	/// input and the integer offset.
+	/// </summary>
+	EvaluateAttributeSnapped,
 
 	DerivativeRenderTargetX,
 	DerivativeRenderTargetY,
