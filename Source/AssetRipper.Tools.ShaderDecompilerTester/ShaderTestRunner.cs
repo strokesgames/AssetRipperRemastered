@@ -1,0 +1,133 @@
+using AssetRipper.Assets;
+using AssetRipper.Import.Configuration;
+using AssetRipper.Import.Logging;
+using AssetRipper.Import.Structure;
+using AssetRipper.IO.Files;
+using AssetRipper.ShaderDecompiler;
+using AssetRipper.ShaderDecompiler.Results;
+using AssetRipper.SourceGenerated.Classes.ClassID_48;
+using System.Diagnostics;
+using System.Text;
+
+namespace AssetRipper.Tools.ShaderDecompilerTester;
+
+/// <summary>
+/// Loads a game, decompiles every shader and compiles the result.
+/// </summary>
+internal static class ShaderTestRunner
+{
+	/// <summary>
+	/// Runs the test and returns the results in a stable order.
+	/// </summary>
+	public static List<ShaderTestResult> Run(TesterOptions options)
+	{
+		Logger.Info(LogCategory.General, $"Loading {string.Join(", ", options.Inputs)}");
+		using GameStructure gameStructure = GameStructure.Load(options.Inputs, LocalFileSystem.Instance, new CoreConfiguration());
+		List<IShader> shaders = gameStructure.FileCollection.FetchAssets().OfType<IShader>()
+			.Where(s => options.Filter is null || GetName(s).Contains(options.Filter, StringComparison.OrdinalIgnoreCase))
+			.ToList();
+		Logger.Info(LogCategory.General, $"Found {shaders.Count} shaders");
+
+		string shaderFolder = Path.Combine(options.Output, "shaders");
+		Directory.CreateDirectory(shaderFolder);
+
+		ShaderDecompilerOptions decompilerOptions = new();
+		decompilerOptions.Platform = options.Platform;
+		decompilerOptions.MaxVariantsPerPass = options.MaxVariants;
+
+		bool compile = options.Compile && D3DCompiler.IsAvailable;
+		if (options.Compile && !compile)
+		{
+			Logger.Warning(LogCategory.General, "d3dcompiler_47.dll is not available; skipping the compile check.");
+		}
+
+		ShaderTestResult[] results = new ShaderTestResult[shaders.Count];
+		HashSet<string> usedNames = new(StringComparer.OrdinalIgnoreCase);
+		string[] fileNames = new string[shaders.Count];
+		for (int i = 0; i < shaders.Count; i++)
+		{
+			string baseName = SanitizeFileName(GetName(shaders[i]));
+			string fileName = $"{baseName}.shader";
+			for (int n = 1; !usedNames.Add(fileName); n++)
+			{
+				fileName = $"{baseName}_{n}.shader";
+			}
+			fileNames[i] = fileName;
+		}
+
+		int done = 0;
+		ParallelOptions parallelOptions = new();
+		parallelOptions.MaxDegreeOfParallelism = options.Parallelism;
+		Parallel.For(0, shaders.Count, parallelOptions, i =>
+		{
+			IShader shader = shaders[i];
+			Stopwatch stopwatch = Stopwatch.StartNew();
+			ShaderDecompilationResult result = ShaderDecompilation.Decompile(shader, decompilerOptions);
+			stopwatch.Stop();
+			File.WriteAllText(Path.Combine(shaderFolder, fileNames[i]), result.Text, new UTF8Encoding(false));
+
+			ShaderTestResult testResult = new(result, shader.Collection.Name, shader.PathID, $"shaders/{fileNames[i]}", stopwatch.Elapsed.TotalSeconds);
+			if (compile)
+			{
+				CompilePasses(testResult);
+			}
+			results[i] = testResult;
+
+			int count = Interlocked.Increment(ref done);
+			if (count % 10 == 0 || count == shaders.Count)
+			{
+				Logger.Info(LogCategory.General, $"{count}/{shaders.Count} shaders");
+			}
+		});
+
+		return [.. results];
+	}
+
+	private static void CompilePasses(ShaderTestResult testResult)
+	{
+		foreach (PassReport pass in testResult.Result.Passes)
+		{
+			if (pass.HlslProgram.Length == 0)
+			{
+				continue;
+			}
+			string version = pass.Target.Replace('.', '_');
+			foreach (VariantReport variant in pass.Variants)
+			{
+				if (!variant.Emitted)
+				{
+					continue;
+				}
+				List<CompileResult> compiles = [];
+				(bool vertexOk, string vertexMessages) = D3DCompiler.Compile(pass.HlslProgram, pass.VertexEntryPoint, $"vs_{version}", variant.Defines);
+				compiles.Add(new CompileResult("vertex", $"vs_{version}", vertexOk, vertexMessages));
+				(bool fragmentOk, string fragmentMessages) = D3DCompiler.Compile(pass.HlslProgram, pass.FragmentEntryPoint, $"ps_{version}", variant.Defines);
+				compiles.Add(new CompileResult("fragment", $"ps_{version}", fragmentOk, fragmentMessages));
+				lock (testResult.Compiles)
+				{
+					testResult.Compiles[variant] = compiles;
+				}
+			}
+		}
+	}
+
+	private static string GetName(IShader shader)
+	{
+		return shader.Has_ParsedForm() ? shader.ParsedForm.Name.String : shader.Name.String;
+	}
+
+	/// <summary>
+	/// Turns a shader name into a safe file name: path separators and reserved characters become underscores and no ".." remains.
+	/// </summary>
+	public static string SanitizeFileName(string name)
+	{
+		StringBuilder builder = new(name.Length);
+		char[] invalid = Path.GetInvalidFileNameChars();
+		foreach (char c in name)
+		{
+			builder.Append(c is '/' or '\\' or ':' || invalid.Contains(c) ? '_' : c);
+		}
+		string result = builder.ToString().Replace("..", "_", StringComparison.Ordinal).Trim(' ', '.');
+		return result.Length == 0 ? "unnamed" : result;
+	}
+}
