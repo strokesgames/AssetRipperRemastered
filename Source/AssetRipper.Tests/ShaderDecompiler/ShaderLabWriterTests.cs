@@ -5,6 +5,7 @@ using AssetRipper.SourceGenerated;
 using AssetRipper.SourceGenerated.Classes.ClassID_48;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Subclasses.SerializedCustomEditorForRenderPipeline;
+using AssetRipper.SourceGenerated.Subclasses.SerializedShader;
 using AssetRipper.SourceGenerated.Subclasses.SerializedShaderDependency;
 
 namespace AssetRipper.Tests.ShaderDecompiler;
@@ -18,12 +19,13 @@ internal class ShaderLabWriterTests
 	public async Task RenderPipelineEditorsAndDependenciesAreKept()
 	{
 		IShader shader = AssetCreator.CreateCollection(new UnityVersion(2022, 3, 62)).CreateShader();
-		shader.ParsedForm.Name = "Custom/Example";
-		shader.ParsedForm.CustomEditorName = "ExampleEditor";
-		ISerializedCustomEditorForRenderPipeline editor = shader.ParsedForm.CustomEditorForRenderPipelines.AddNew();
+		ISerializedShader parsedForm = shader.ParsedForm!;
+		parsedForm.Name = "Custom/Example";
+		parsedForm.CustomEditorName = "ExampleEditor";
+		ISerializedCustomEditorForRenderPipeline editor = parsedForm.CustomEditorForRenderPipelines!.AddNew();
 		editor.CustomEditorName = "ExampleUrpEditor";
 		editor.RenderPipelineType = "UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset";
-		ISerializedShaderDependency dependency = shader.ParsedForm.Dependencies.AddNew();
+		ISerializedShaderDependency dependency = parsedForm.Dependencies.AddNew();
 		dependency.From = "BaseMapShader";
 		dependency.To = "Custom/ExampleBase";
 
