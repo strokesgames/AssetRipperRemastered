@@ -12,6 +12,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Packages;
 /// This is the authoritative source: GUIDs come from the package's own .meta files,
 /// assembly names from its .asmdef files, and class names from the script file names, as Unity does it.
 /// Editor-only and test assemblies are left out, because their scripts cannot be referenced by built games.
+/// So are precompiled assemblies that no build can contain (see <see cref="PluginImporterSettings"/>).
 /// </remarks>
 public static partial class PackageFolderScanner
 {
@@ -124,13 +125,29 @@ public static partial class PackageFolderScanner
 		set.Assemblies = assemblies.ToList();
 		set.Scripts = scripts;
 		List<string> precompiled = files.Paths
-			.Where(p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+			.Where(p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && CanBeInPlayer(p, files, asmdefByFolder))
 			.Select(p => p[(p.LastIndexOf('/') + 1)..^4])
 			.Distinct(StringComparer.Ordinal)
 			.Order(StringComparer.Ordinal)
 			.ToList();
 		set.PrecompiledAssemblies = precompiled.Count > 0 ? precompiled : null;
 		return set;
+	}
+
+	/// <summary>
+	/// Whether a player build can contain a precompiled assembly of the package.
+	/// </summary>
+	/// <remarks>
+	/// Assemblies in the folder of an editor-only or test assembly definition are left out like the scripts there,
+	/// and so are assemblies that their plugin importer settings keep out of players.
+	/// </remarks>
+	private static bool CanBeInPlayer(string path, PackageFiles files, Dictionary<string, AssemblyDefinitionInfo?> asmdefByFolder)
+	{
+		if (FindAssemblyDefinition(GetFolder(path), asmdefByFolder) is { IsRuntime: false })
+		{
+			return false;
+		}
+		return PluginImporterSettings.CanBeInPlayer(files.ReadText(path + ".meta"));
 	}
 
 	private static string GetFolder(string path)
@@ -382,6 +399,7 @@ public static partial class PackageFolderScanner
 				|| fileName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
 				|| fileName.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
 				|| fileName.EndsWith(".cs.meta", StringComparison.OrdinalIgnoreCase)
+				|| fileName.EndsWith(".dll.meta", StringComparison.OrdinalIgnoreCase)
 				|| fileName.EndsWith(".asmdef", StringComparison.OrdinalIgnoreCase);
 		}
 
