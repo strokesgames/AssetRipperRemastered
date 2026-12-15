@@ -32,6 +32,7 @@ internal static class UsilInstructionKinds
 			UsilInstructionType.Sample or UsilInstructionType.SampleLODBias or UsilInstructionType.SampleLOD or UsilInstructionType.SampleComparison
 				or UsilInstructionType.SampleComparisonLODZero or UsilInstructionType.SampleDerivative or UsilInstructionType.Gather
 				or UsilInstructionType.GatherComparison or UsilInstructionType.LoadResource or UsilInstructionType.LoadResourceMultisampled
+				or UsilInstructionType.LoadUavTyped
 				=> inst.SrcOperands.Count > 1 ? inst.SrcOperands[1].ValueKind : UsilValueKind.Float,
 			UsilInstructionType.ResourceDimensionInfo => inst.SrcOperands.Count > 2 && inst.SrcOperands[2].ImmInt.Length > 0 && inst.SrcOperands[2].ImmInt[0] == 2
 				? UsilValueKind.UInt
@@ -98,6 +99,15 @@ internal static class UsilInstructionKinds
 			case UsilInstructionType.LoadResourceRaw:
 			case UsilInstructionType.LoadResourceStructured:
 				return UsilValueKind.UInt;
+			case UsilInstructionType.LoadUavTyped:
+				return index == 0 ? UsilValueKind.Int : UsilValueKind.Float;
+			case UsilInstructionType.StoreUavTyped:
+				return index switch
+				{
+					1 => UsilValueKind.Int,
+					2 => inst.SrcOperands[0].ValueKind,
+					_ => UsilValueKind.Float,
+				};
 			case UsilInstructionType.ResourceDimensionInfo:
 				return index == 1 ? UsilValueKind.UInt : UsilValueKind.Float;
 			default:

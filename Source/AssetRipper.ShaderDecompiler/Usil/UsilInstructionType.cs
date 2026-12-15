@@ -138,6 +138,14 @@ internal enum UsilInstructionType
 	/// Raw buffer load (DXBC ld_raw): byte address, resource.
 	/// </summary>
 	LoadResourceRaw,
+	/// <summary>
+	/// Typed unordered access view load (DXBC ld_uav_typed): address, view.
+	/// </summary>
+	LoadUavTyped,
+	/// <summary>
+	/// Typed unordered access view store (DXBC store_uav_typed): view, address, value.
+	/// </summary>
+	StoreUavTyped,
 
 	GetDimensions,
 

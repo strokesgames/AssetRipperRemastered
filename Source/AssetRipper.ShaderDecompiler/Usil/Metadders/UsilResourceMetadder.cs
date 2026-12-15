@@ -45,6 +45,14 @@ internal sealed class UsilResourceMetadder : IUsilOptimizer
 				operand.MetadataName = ShaderResourceNames.GetSamplerName(shaderParameters, operand.RegisterIndex);
 				operand.MetadataNameAssigned = true;
 				break;
+			case UsilOperandType.UavRegister:
+				operand.MetadataName = ShaderResourceNames.GetUavName(shaderParameters, operand.RegisterIndex);
+				operand.MetadataNameAssigned = true;
+				if (shader.Uavs.TryGetValue(operand.RegisterIndex, out UsilResource? uav))
+				{
+					operand.ValueKind = uav.ElementKind;
+				}
+				break;
 		}
 	}
 }

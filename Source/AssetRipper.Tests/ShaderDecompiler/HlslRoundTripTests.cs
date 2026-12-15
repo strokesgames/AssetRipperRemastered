@@ -266,6 +266,28 @@ internal class HlslRoundTripTests
 	}
 
 	[Test]
+	public async Task TypedViewStoresAndLoadsKeepTheirAddress()
+	{
+		ShaderRoundTrip.Result result = ShaderRoundTrip.Run(PassThroughVertex + """
+			RWTexture2D<float4> _Output : register(u1);
+			float4 frag(v2f i) : SV_Target
+			{
+				uint2 p = uint2(i.pos.xy);
+				float4 previous = _Output[p];
+				_Output[p] = previous + i.uv;
+				return previous;
+			}
+			""", "5_0");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("RWTexture2D<float4> _Output : register(u1);");
+			await Assert.That(result.Hlsl).Contains("_Output[");
+			await AssertSameProgram(result.Fragment, result.Hlsl);
+		}
+	}
+
+	[Test]
 	public async Task StructuredBufferLoadReadsTheMemberDwords()
 	{
 		ShaderRoundTrip.Result result = ShaderRoundTrip.Run(PassThroughVertex + """

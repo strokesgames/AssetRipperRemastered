@@ -153,6 +153,11 @@ internal static class ShaderRoundTrip
 				case 7:
 					parameters.Buffers.Add(new BufferBinding(binding.Name, binding.BindPoint, 0));
 					break;
+				case 4:
+				case 6:
+				case 8:
+					parameters.Uavs.Add(new UavParameter(binding.Name, binding.BindPoint, binding.BindPoint));
+					break;
 				case 3 when !resources.Bindings.Any(b => b.InputType == 2 && $"sampler{b.Name}" == binding.Name):
 					// Unity stores an inline sampler as its state; find the state whose name is this one.
 					for (uint state = 0; state < 512; state++)

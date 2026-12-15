@@ -340,6 +340,12 @@ internal sealed class UShaderFunctionToHlsl
 			case UsilInstructionType.LoadResourceStructured:
 				WriteLoadStructured(inst);
 				break;
+			case UsilInstructionType.LoadUavTyped:
+				Assign(inst, $"{ResourceName(s[1])}[{Read(s[0], UsilValueKind.UInt)}]{ResultSwizzle(s[1])}", ResourceKind(s[1]));
+				break;
+			case UsilInstructionType.StoreUavTyped:
+				AppendLine($"{CommentString(inst)}{ResourceName(s[0])}[{Read(s[1], UsilValueKind.UInt)}] = {Read(s[2], ResourceKind(s[0]))};");
+				break;
 			case UsilInstructionType.ResourceDimensionInfo:
 				WriteResourceDimensionInfo(inst);
 				break;

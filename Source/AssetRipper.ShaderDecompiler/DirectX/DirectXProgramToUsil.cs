@@ -334,6 +334,12 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 			case Opcode.ld_raw:
 				LoadRaw(inst);
 				break;
+			case Opcode.ld_uav_typed:
+				LoadUavTyped(inst);
+				break;
+			case Opcode.store_uav_typed:
+				StoreUavTyped(inst);
+				break;
 			case Opcode.discard:
 				ConditionalBlock(inst, UsilInstructionType.Discard);
 				break;
@@ -784,6 +790,48 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		Instructions.Add(usilInst);
 	}
 
+	private void LoadUavTyped(ShdrInstruction inst)
+	{
+		// ld_uav_typed dest, address, view: the view's swizzle moves the loaded components into the destination lanes.
+		ShdrOperand dest = inst.Operands[0];
+		ShdrOperand address = inst.Operands[1];
+		ShdrOperand view = inst.Operands[2];
+		Shader.Uavs.TryGetValue(view.GetIndex(0), out UsilResource? declared);
+		UsilInstruction usilInst = new();
+		usilInst.InstructionType = UsilInstructionType.LoadUavTyped;
+		usilInst.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Typeless);
+		usilInst.SrcOperands.Add(Fill(address, MapMask(FirstLanes(GetViewCoordinateCount(declared)), address.Swizzle), ImmediateKind.Int));
+		usilInst.SrcOperands.Add(Fill(view, MapMask(dest.Swizzle, view.Swizzle), ImmediateKind.Int));
+		Instructions.Add(usilInst);
+	}
+
+	private void StoreUavTyped(ShdrInstruction inst)
+	{
+		// store_uav_typed view.xyzw, address, value: typed stores always write every component.
+		ShdrOperand view = inst.Operands[0];
+		ShdrOperand address = inst.Operands[1];
+		ShdrOperand value = inst.Operands[2];
+		Shader.Uavs.TryGetValue(view.GetIndex(0), out UsilResource? declared);
+		UsilInstruction usilInst = new();
+		usilInst.InstructionType = UsilInstructionType.StoreUavTyped;
+		usilInst.SrcOperands.Add(Fill(view, UsilConstants.XyzwMask, ImmediateKind.Int));
+		usilInst.SrcOperands.Add(Fill(address, MapMask(FirstLanes(GetViewCoordinateCount(declared)), address.Swizzle), ImmediateKind.Int));
+		usilInst.SrcOperands.Add(Fill(value, MapMask(UsilConstants.XyzwMask, value.Swizzle), ImmediateKind.Typeless));
+		Instructions.Add(usilInst);
+	}
+
+	/// <summary>
+	/// The number of address components of an unordered access view: one per dimension plus the array slice, no mip level.
+	/// </summary>
+	private static int GetViewCoordinateCount(UsilResource? view)
+	{
+		if (view is null)
+		{
+			return 2;
+		}
+		return view.IsBuffer ? 1 : view.SampleCoordinateCount;
+	}
+
 	private void ResourceInfo(ShdrInstruction inst)
 	{
 		// resinfo dest, mipLevel, resource: (width, height, depth or elements, levels) swizzled by the resource operand.
@@ -905,6 +953,10 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				break;
 			case Operand.Sampler:
 				result.OperandType = UsilOperandType.SamplerRegister;
+				result.RegisterIndex = source.GetIndex(0);
+				break;
+			case Operand.UnorderedAccessView:
+				result.OperandType = UsilOperandType.UavRegister;
 				result.RegisterIndex = source.GetIndex(0);
 				break;
 			case Operand.InputCoverageMask:

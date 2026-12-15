@@ -46,6 +46,11 @@ internal enum UsilOperandType
 	Matrix,
 
 	/// <summary>
+	/// An unordered access view register (u#).
+	/// </summary>
+	UavRegister,
+
+	/// <summary>
 	/// A vector built from several constant buffer parameters, such as <c>float2(_A.x, _B.y)</c>.
 	/// </summary>
 	Multiple,

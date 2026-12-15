@@ -439,6 +439,7 @@ internal sealed class UsilOperand
 			UsilOperandType.InputRegister => "in",
 			UsilOperandType.OutputRegister => "out",
 			UsilOperandType.ResourceRegister => "rsc",
+			UsilOperandType.UavRegister => "uav",
 			UsilOperandType.SamplerRegister => "smp",
 			UsilOperandType.ConstantBuffer => "cb",
 			UsilOperandType.ImmediateConstantBuffer => "icb",
