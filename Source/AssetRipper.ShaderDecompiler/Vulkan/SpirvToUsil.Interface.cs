@@ -400,6 +400,10 @@ internal sealed partial class SpirvToUsil
 				case SpirvStorageClass.Private:
 					DeclareLocalVariable(definition, type);
 					break;
+				case SpirvStorageClass.Uniform when type.Kind == SpirvTypeKind.Struct && module.HasDecoration(type.Id, SpirvDecoration.BufferBlock):
+				case SpirvStorageClass.StorageBuffer:
+					variables[id] = DeclareStorageBuffer(id, type);
+					break;
 				case SpirvStorageClass.Uniform:
 				case SpirvStorageClass.PushConstant:
 					variables[id] = DeclareUniformBlock(id, type, storage);
@@ -453,11 +457,49 @@ internal sealed partial class SpirvToUsil
 		}
 	}
 
+	/// <summary>
+	/// Declares a read-only storage buffer in the two shapes HLSLcc writes them: a runtime array of structs holding one
+	/// array of 32-bit words (a StructuredBuffer, the stride of the array is the element size) or a runtime array of words
+	/// (a ByteAddressBuffer).
+	/// </summary>
+	private Variable DeclareStorageBuffer(uint id, SpirvType type)
+	{
+		bool readOnly = type.Kind == SpirvTypeKind.Struct && type.Members.Length == 1 && (module.HasMemberDecoration(type.Id, 0, SpirvDecoration.NonWritable) || module.HasDecoration(id, SpirvDecoration.NonWritable));
+		SpirvType? array = type.Kind == SpirvTypeKind.Struct && type.Members.Length == 1 ? module.GetType(type.Members[0]) : null;
+		if (!readOnly || array is not { Kind: SpirvTypeKind.RuntimeArray })
+		{
+			Notes.Add($"Storage buffer %{id} is writable or has a layout that is not supported.");
+			return new Variable { Kind = VariableKind.Unsupported, Type = type };
+		}
+		SpirvType element = module.GetType(array.ElementType);
+		int stride = (int)(module.GetDecorationValue(array.Id, SpirvDecoration.ArrayStride) ?? 4);
+		UsilResourceType resourceType;
+		if (element.IsScalar && element.Width == 32)
+		{
+			resourceType = UsilResourceType.ByteAddressBuffer;
+		}
+		else if (element.Kind == SpirvTypeKind.Struct && element.Members.Length == 1 && module.GetType(element.Members[0]) is { Kind: SpirvTypeKind.Array } words
+			&& module.GetType(words.ElementType) is { IsScalar: true, Width: 32 })
+		{
+			resourceType = UsilResourceType.StructuredBuffer;
+		}
+		else
+		{
+			Notes.Add($"Storage buffer %{id} has a layout that is not supported.");
+			return new Variable { Kind = VariableKind.Unsupported, Type = type };
+		}
+		uint set = module.GetDecorationValue(id, SpirvDecoration.DescriptorSet) ?? 0;
+		uint binding = module.GetDecorationValue(id, SpirvDecoration.Binding) ?? 0;
+		int register = bindings.GetTextureRegister(set, binding);
+		Program.Resources[register] = new UsilResource(register, resourceType, "uint", UsilValueKind.UInt, 0, resourceType == UsilResourceType.StructuredBuffer ? stride : 0, false);
+		return new Variable { Kind = VariableKind.StorageBuffer, Register = register, Type = type, Binding = (set, binding) };
+	}
+
 	private Variable DeclareUniformBlock(uint id, SpirvType type, SpirvStorageClass storage)
 	{
-		if (type.Kind != SpirvTypeKind.Struct || module.HasDecoration(type.Id, SpirvDecoration.BufferBlock))
+		if (type.Kind != SpirvTypeKind.Struct)
 		{
-			Notes.Add($"Uniform %{id} is a storage buffer, which is not supported.");
+			Notes.Add($"Uniform %{id} is not a block, which is not supported.");
 			return new Variable { Kind = VariableKind.Unsupported, Type = type };
 		}
 		uint set = module.GetDecorationValue(id, SpirvDecoration.DescriptorSet) ?? 0;

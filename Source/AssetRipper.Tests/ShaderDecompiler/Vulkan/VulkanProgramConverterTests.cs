@@ -242,6 +242,28 @@ internal class VulkanProgramConverterTests
 	}
 
 	[Test]
+	public async Task ReadOnlyStorageBuffersBecomeStructuredAndByteAddressBuffers()
+	{
+		ShaderParameters parameters = new();
+		parameters.Buffers.Add(new BufferBinding("_Elements", VulkanTestPrograms.FragmentBinding(0, 0), 1));
+		parameters.Buffers.Add(new BufferBinding("_Raw", VulkanTestPrograms.FragmentBinding(0, 1), 1));
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), StorageFragment()), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, parameters);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(result.Hlsl).Contains("StructuredBuffer<_Elements_Element> _Elements;");
+			await Assert.That(result.Hlsl).Contains("uint data[2];");
+			await Assert.That(result.Hlsl).Contains("].data[1]");
+			await Assert.That(result.Hlsl).Contains("ByteAddressBuffer _Raw;");
+			await Assert.That(result.Hlsl).Contains("_Raw.Load4(");
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
 	public async Task VulkanStagesAreListedAsSeparateReferences()
 	{
 		ShaderPlatformBlob blob = new([ShaderBlobBuilder.Segment(true, SubProgramEntry())], VulkanTestPrograms.Unity6);
@@ -419,6 +441,52 @@ internal class VulkanProgramConverterTests
 		b.EndFunction();
 		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
 		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A fragment program that reads word 1 of an element of a structured buffer and a word of a byte address buffer, in the
+	/// layouts HLSLcc gives them.
+	/// </summary>
+	private static byte[] StorageFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint words = b.Array(b.UInt, 2, 4);
+		uint element = b.Struct(words);
+		b.MemberDecorate(element, 0, SpirvDecoration.Offset, 0);
+		uint structured = StorageBuffer(b, element, 8, 0);
+		uint bytes = StorageBuffer(b, b.UInt, 4, 1);
+		uint input = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		uint zero = b.IntConstant(0);
+		(uint main, _) = b.BeginFunction(b.Void);
+		uint index = b.Op(SpirvOp.ConvertFToS, b.Int, b.Op(SpirvOp.CompositeExtract, b.Float, b.Load(float4, input), 0));
+		uint first = b.Load(b.UInt, b.Chain(SpirvStorageClass.Uniform, b.UInt, structured, zero, index, zero, b.IntConstant(1)));
+		uint second = b.Load(b.UInt, b.Chain(SpirvStorageClass.Uniform, b.UInt, bytes, zero, index));
+		uint sum = b.Op(SpirvOp.Bitcast, b.Float, b.Op(SpirvOp.IAdd, b.UInt, first, second));
+		b.Store(target, b.Op(SpirvOp.CompositeConstruct, float4, sum, sum, sum, sum));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A read-only storage buffer (a BufferBlock struct holding a runtime array) in descriptor set 0.
+	/// </summary>
+	private static uint StorageBuffer(SpirvBuilder b, uint element, int stride, uint binding)
+	{
+		uint runtimeArray = b.NewId();
+		b.RawType(SpirvOp.TypeRuntimeArray, runtimeArray, element);
+		b.Decorate(runtimeArray, SpirvDecoration.ArrayStride, (uint)stride);
+		uint block = b.Struct(runtimeArray);
+		b.Decorate(block, SpirvDecoration.BufferBlock);
+		b.MemberDecorate(block, 0, SpirvDecoration.NonWritable);
+		b.MemberDecorate(block, 0, SpirvDecoration.Offset, 0);
+		uint variable = b.Variable(SpirvStorageClass.Uniform, block);
+		b.Decorate(variable, SpirvDecoration.DescriptorSet, 0);
+		b.Decorate(variable, SpirvDecoration.Binding, binding);
+		return variable;
 	}
 
 	/// <summary>

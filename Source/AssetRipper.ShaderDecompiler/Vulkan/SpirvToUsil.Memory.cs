@@ -394,6 +394,13 @@ internal sealed partial class SpirvToUsil
 				Unsupported(instruction, "the variable is not supported");
 				values[id] = CreateZero(resultType);
 				return;
+			case VariableKind.StorageBuffer:
+				if (!TryLoadStorage(root, path, instruction))
+				{
+					Unsupported(instruction, "the storage buffer access cannot be represented");
+					values[id] = CreateZero(resultType);
+				}
+				return;
 		}
 
 		if (resultType.Kind == SpirvTypeKind.Matrix && root.Kind == VariableKind.UniformBlock && LoadUniformMatrix(root, path) is { } matrix)
@@ -445,6 +452,47 @@ internal sealed partial class SpirvToUsil
 		{
 			EmitMove(DefineResult(instruction), location);
 		}
+	}
+
+	/// <summary>
+	/// Loads one 32-bit word of a storage buffer: <c>buffer[element].data[word]</c> of a structured buffer or <c>Load</c> at
+	/// four times the word index of a byte address buffer.
+	/// </summary>
+	private bool TryLoadStorage(Variable variable, AccessPath path, SpirvInstruction instruction)
+	{
+		UsilResource resource = Program.Resources[variable.Register];
+		bool structured = resource.Type == UsilResourceType.StructuredBuffer;
+		int expected = structured ? 4 : 2;
+		if (path.Indices.Length != expected || !path.Indices[0].IsConstant || path.Indices[0].Constant != 0 || (structured && (!path.Indices[2].IsConstant || path.Indices[2].Constant != 0))
+			|| GetComponentCount(GetResultType(instruction)) != 1)
+		{
+			return false;
+		}
+		PathIndex word = path.Indices[^1];
+		UsilOperand byteOffset;
+		if (word.IsConstant)
+		{
+			byteOffset = IntImmediate((int)word.Constant * 4, 1, UsilValueKind.UInt);
+		}
+		else
+		{
+			byteOffset = NewTemporary(1);
+			EmitInteger(UsilInstructionType.ShiftLeft, true, byteOffset, Read(word.Id, 1), IntImmediate(2, 1, UsilValueKind.UInt));
+			byteOffset = Copy(byteOffset);
+		}
+		UsilOperand dest = DefineResult(instruction);
+		UsilOperand buffer = RegisterOperand(UsilOperandType.ResourceRegister, variable.Register, [0]);
+		if (structured)
+		{
+			PathIndex element = path.Indices[1];
+			UsilOperand index = element.IsConstant ? IntImmediate((int)element.Constant, 1, UsilValueKind.UInt) : Read(element.Id, 1);
+			Emit(UsilInstructionType.LoadResourceStructured, dest, index, byteOffset, buffer);
+		}
+		else
+		{
+			Emit(UsilInstructionType.LoadResourceRaw, dest, byteOffset, buffer);
+		}
+		return true;
 	}
 
 	/// <summary>

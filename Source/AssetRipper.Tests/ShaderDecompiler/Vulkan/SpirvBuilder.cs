@@ -65,6 +65,14 @@ internal sealed class SpirvBuilder
 	}
 
 	/// <summary>
+	/// Declares a type with an id allocated earlier, such as a runtime array.
+	/// </summary>
+	public void RawType(SpirvOp op, uint id, params uint[] operands)
+	{
+		Add(globals, op, [id, .. operands]);
+	}
+
+	/// <summary>
 	/// A new struct type.
 	/// </summary>
 	public uint Struct(params uint[] members)

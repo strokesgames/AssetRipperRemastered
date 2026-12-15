@@ -201,6 +201,8 @@ internal sealed partial class SpirvToUsil
 		Output,
 		/// <summary>A uniform or push constant block read as a constant buffer.</summary>
 		UniformBlock,
+		/// <summary>A read-only storage buffer read as a structured or byte address buffer.</summary>
+		StorageBuffer,
 		/// <summary>An image, sampler or sampled image.</summary>
 		Resource,
 		/// <summary>The gl_PerVertex output block, whose members are separate outputs.</summary>
