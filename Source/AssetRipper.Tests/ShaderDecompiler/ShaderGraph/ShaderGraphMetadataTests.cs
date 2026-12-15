@@ -50,7 +50,7 @@ internal class ShaderGraphMetadataTests
 		ISerializedShader untagged = CreateShader("Custom/Lit", ("RenderPipeline", "UniversalPipeline"), ("UniversalMaterialType", "Lit"));
 		untagged.FallbackName = "Hidden/Shader Graph/FallbackError";
 		untagged.SubShaders[0].Passes.AddNew().State.Name = "Universal Forward";
-		ISerializedShader otherEditor = CreateShader("Custom/Amplify", ("RenderPipeline", "UniversalPipeline"), ("UniversalMaterialType", "Unlit"));
+		ISerializedShader otherEditor = CreateShader("Custom/OtherEditor", ("RenderPipeline", "UniversalPipeline"), ("UniversalMaterialType", "Unlit"));
 		otherEditor.FallbackName = "Hidden/Shader Graph/FallbackError";
 		otherEditor.SubShaders[0].Passes.AddNew().State.Name = "Forward";
 		ISerializedShader handWritten = CreateShader("Custom/Plain", ("RenderPipeline", "UniversalPipeline"));

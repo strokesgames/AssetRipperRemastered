@@ -11,7 +11,7 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph;
 /// From Shader Graph 12 (Unity 2021.2) every generated sub-shader carries the tags <c>"ShaderGraphShader"="true"</c> and
 /// <c>"ShaderGraphTargetId"="&lt;sub-target class&gt;"</c>, which survive in the build. Older graphs are recognized by the
 /// <c>Hidden/Shader Graph/FallbackError</c> fallback that every generated shader has together with Shader Graph's pass names
-/// (other editors such as Amplify copy the fallback but name their passes differently), with the URP material type tag giving the target.
+/// (other shader editors copy the fallback but name their passes differently), with the URP material type tag giving the target.
 /// </remarks>
 internal static class ShaderGraphDetector
 {
