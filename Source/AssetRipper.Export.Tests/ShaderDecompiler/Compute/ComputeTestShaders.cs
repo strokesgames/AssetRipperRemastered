@@ -38,27 +38,27 @@ internal static class ComputeTestShaders
 	{
 		IComputeShader shader = collection.CreateComputeShader();
 		shader.Name = name;
-		IComputeShaderVariant variant = shader.Variants.AddNew();
+		IComputeShaderVariant variant = shader.Variants!.AddNew();
 		variant.TargetRenderer = renderer;
 		foreach ((string kernelName, Program[] programs, string[] localKeywords) in kernels)
 		{
-			IComputeShaderKernelParent parent = variant.KernelParents.AddNew();
+			IComputeShaderKernelParent parent = variant.KernelParents!.AddNew();
 			parent.Name_R = kernelName;
 			foreach (string keyword in localKeywords)
 			{
-				parent.LocalKeywords.Add(keyword);
+				parent.LocalKeywords!.Add(keyword);
 			}
 			for (int i = 0; i < programs.Length; i++)
 			{
 				Program program = programs[i];
-				IComputeShaderKernel kernel = parent.UniqueVariants.AddNew();
+				IComputeShaderKernel kernel = parent.UniqueVariants!.AddNew();
 				kernel.Code = program.Code;
-				kernel.ThreadGroupSize.Add(8);
+				kernel.ThreadGroupSize!.Add(8);
 				kernel.ThreadGroupSize.Add(8);
 				kernel.ThreadGroupSize.Add(1);
 				foreach (string keywords in program.KeywordSets)
 				{
-					AssetPair<Utf8String, uint> pair = parent.VariantIndices.AddNew();
+					AssetPair<Utf8String, uint> pair = parent.VariantIndices!.AddNew();
 					pair.Key = keywords;
 					pair.Value = (uint)i;
 				}
@@ -80,7 +80,7 @@ internal static class ComputeTestShaders
 					binding.Name_R_Utf8String = "$Globals";
 					binding.BindPoint = 0;
 					binding.TexDimension = -1;
-					kernel.CbVariantIndices.Add((uint)(variant.ConstantBuffers.Count - 1));
+					kernel.CbVariantIndices!.Add((uint)(variant.ConstantBuffers.Count - 1));
 				}
 				foreach ((string viewName, int register, int dimension) in program.Views)
 				{

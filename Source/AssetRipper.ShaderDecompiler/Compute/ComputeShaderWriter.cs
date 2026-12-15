@@ -327,12 +327,9 @@ internal sealed class ComputeShaderWriter
 		StringBuilder builder = new();
 		if (block.Converted is not { } converted)
 		{
+			// The stage report says why; the kernel is empty, so the variant is reported as failed.
 			HlslComputeKernelWriter.WriteStub(builder, 0, block.Kernel.Name, block.Program.ThreadGroupSize);
 			CopyReports(block, []);
-			foreach (VariantReport variant in block.Variants)
-			{
-				variant.Reasons.Add("The kernel program failed; an empty kernel was written.");
-			}
 			return builder.ToString();
 		}
 		try

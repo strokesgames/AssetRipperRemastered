@@ -15,6 +15,17 @@ namespace AssetRipper.ShaderDecompiler.Hlsl;
 /// </remarks>
 internal sealed class HlslComputeKernelWriter
 {
+	/// <summary>
+	/// The semantics of the thread ID inputs, in parameter order.
+	/// </summary>
+	private static readonly (UsilOperandType Type, string HlslType, string Semantic)[] ThreadIds =
+	[
+		(UsilOperandType.InputThreadID, "uint3", "SV_DispatchThreadID"),
+		(UsilOperandType.InputThreadGroupID, "uint3", "SV_GroupID"),
+		(UsilOperandType.InputThreadIDInGroup, "uint3", "SV_GroupThreadID"),
+		(UsilOperandType.InputThreadIDInGroupFlattened, "uint", "SV_GroupIndex"),
+	];
+
 	private readonly UShaderProgram program;
 	private readonly string kernelName;
 	private readonly IReadOnlyList<int> fallbackThreadGroupSize;
@@ -36,17 +47,6 @@ internal sealed class HlslComputeKernelWriter
 	/// Instructions the function writer had no output for.
 	/// </summary>
 	public List<string> Unhandled { get; } = [];
-
-	/// <summary>
-	/// The semantics of the thread ID inputs, in parameter order.
-	/// </summary>
-	private static readonly (UsilOperandType Type, string HlslType, string Semantic)[] ThreadIds =
-	[
-		(UsilOperandType.InputThreadID, "uint3", "SV_DispatchThreadID"),
-		(UsilOperandType.InputThreadGroupID, "uint3", "SV_GroupID"),
-		(UsilOperandType.InputThreadIDInGroup, "uint3", "SV_GroupThreadID"),
-		(UsilOperandType.InputThreadIDInGroupFlattened, "uint", "SV_GroupIndex"),
-	];
 
 	/// <summary>
 	/// Writes the thread group memory and the kernel function.

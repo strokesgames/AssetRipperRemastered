@@ -26,7 +26,9 @@ internal class CommonBufferParameterTests
 		ISamplerParameter sampler = common.Samplers.AddNew();
 		sampler.Sampler = 0x54;
 		sampler.BindPoint = 2;
-		Dictionary<int, string> names = new() { [1] = "vertices", [2] = "_VoxelCounts" };
+		Dictionary<int, string> names = [];
+		names.Add(1, "vertices");
+		names.Add(2, "_VoxelCounts");
 		ShaderParameters own = new();
 		own.Buffers.Add(new BufferBinding("coordFlip", 0, 0));
 

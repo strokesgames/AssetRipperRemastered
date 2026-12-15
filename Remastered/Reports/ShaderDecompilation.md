@@ -4,7 +4,7 @@
 
 Unity games ship their shaders compiled: ShaderLab state (passes, tags, blending, stencil, properties) plus one compiled program per graphics API and keyword variant. AssetRipper exports them as dummy shaders by default: the properties and fallback are kept, but the shader code is a generic opaque surface shader, so every material looks the same. AssetRipper once had a shader decompiler and removed it in October 2025, closing the bug reports that went with it.
 
-Shader Decompilation (Beta) brings decompilation back as an option, for Direct3D 11 (DXBC and DXIL), Vulkan, OpenGL ES, OpenGL Core and Metal programs. With it on, each shader is exported as ShaderLab with HLSL rebuilt from the shader's compiled programs, so materials keep their real shading. Any shader that cannot be decompiled is exported as the same dummy shader as before, so turning the option on never makes a shader worse.
+Shader Decompilation (Beta) brings decompilation back as an option, for Direct3D 11 (DXBC and DXIL), Vulkan, OpenGL ES, OpenGL Core and Metal programs. With it on, each shader is exported as ShaderLab with HLSL rebuilt from the shader's compiled programs, so materials keep their real shading, and each compute shader with Direct3D kernels is exported as a `.compute` source file. Any shader that cannot be decompiled is exported as the same dummy shader as before, and any compute shader that cannot be decompiled as the same asset as before, so turning the option on never makes one worse.
 
 ## Using it
 
@@ -42,22 +42,42 @@ The decompiled ShaderLab keeps the properties with their attributes and defaults
 
 Unsupported instructions are never silently dropped: an instruction the decompiler cannot translate becomes a `// ERROR:` comment at its place in the HLSL, and the stage is reported as partial.
 
+### Compute shaders
+
+For every compute shader asset:
+
+| Case | Written | Report `output` |
+|---|---|---|
+| At least one kernel was decompiled | `<name>.compute` with a `ComputeShaderImporter` meta file | `Decompiled` |
+| Nothing could be decompiled: no Direct3D kernels, every kernel a DXIL program, or every kernel stripped from the build | The compute shader asset (`<name>.asset`), exactly as without the option | `AssetFallback` |
+
+The `.compute` file keeps the asset's GUID and the file ID of its main object, so scenes, prefabs and scripts that reference the compute shader keep working. It has:
+
+- one `#pragma kernel` line per kernel, in the original order, so kernel indices stay the same. Each line defines a kernel macro (`#pragma kernel CSMain DECOMPILED_KERNEL_0`), which Unity sets only while it compiles that kernel;
+- `multi_compile` and `multi_compile_local` lines rebuilt from the keyword variants of all kernels (compute shaders have no `shader_feature`);
+- the constant buffers, textures, buffers, views and inline samplers of all kernels, shared where they are identical, with members at the offsets Unity's metadata records;
+- one branch per kernel program, selected by the kernel macro and the kernel's keywords, with the kernel's `groupshared` memory, `[numthreads(x, y, z)]` and the kernel function, whose parameters are the thread IDs the program reads (`SV_DispatchThreadID`, `SV_GroupID`, `SV_GroupThreadID`, `SV_GroupIndex`).
+
+A kernel whose programs the build stripped gets an empty kernel and is reported as skipped; a kernel program that cannot be converted gets an empty kernel and is reported as failed, and the compute shader as partial.
+
+Kernels are decompiled from the compute shader's Direct3D 11 variant, otherwise from its Direct3D 12 variant (both hold DXBC programs). Kernels of other graphics APIs are reported as not decompiled yet. The selection is per renderer, and a converter for another graphics API only has to be added to the list of compute kernel backends.
+
 ## Platforms
 
 | Graphics API | Programs | Status in this beta |
 |---|---|---|
-| Direct3D 11 / 12 | DXBC (Shader Model 4.0 and 5.0) | Decompiled: vertex and fragment programs |
+| Direct3D 11 / 12 | DXBC (Shader Model 4.0 and 5.0) | Decompiled: vertex, fragment and compute programs |
 | Direct3D 11 / 12 | DXIL (Shader Model 6, `#pragma use_dxc`) | Decompiled: vertex and fragment programs, written for Shader Model 5 |
 | Vulkan | SPIR-V (SMOL-V compressed) | Decompiled: vertex and fragment programs |
 | OpenGL ES 3, OpenGL Core, OpenGL ES 2 | GLSL | Decompiled: vertex and fragment programs |
 | Metal | MSL | Decompiled: vertex and fragment programs |
 | Direct3D 9, Direct3D 11 feature level 9 | | Not decompiled; dummy fallback |
 
-On every API, geometry, hull and domain programs (and Metal tessellation, mesh and object functions) are not converted: the pass keeps its vertex and fragment programs and is reported as partial. Compute shaders are a different asset type and are exported as before.
+On every API, geometry, hull and domain programs (and Metal tessellation, mesh and object functions) are not converted: the pass keeps its vertex and fragment programs and is reported as partial. Compute shaders are decompiled from their DXBC kernels (see [Compute shaders](#compute-shaders)); compute shaders with only DXIL, Vulkan, OpenGL or Metal kernels are exported as before.
 
 How each converter works and what it does not cover yet:
 
-- **DXBC** is read instruction by instruction into an intermediate form and written as HLSL. Raw or structured UAV stores, atomics, double precision and shader interfaces are not translated yet; each becomes an `// ERROR:` comment and the stage is partial.
+- **DXBC** is read instruction by instruction into an intermediate form and written as HLSL. Double precision and shader interfaces are not translated yet; each becomes an `// ERROR:` comment and the stage is partial. Memory instructions are translated on every stage: raw and structured loads and stores, typed view loads and stores, every atomic operation (with and without the original value), append and consume buffers and structured buffer counters, barriers (`sync` with each combination of flags), buffer and view size queries and sample positions, on textures, buffers, views and thread group memory. DXBC only shows some declarations through their use, and they are rebuilt from it: an `imm_atomic_alloc` whose index only feeds the stores of one element is `Append`, an `imm_atomic_consume` whose index only feeds loads is `Consume` (otherwise `IncrementCounter` or `DecrementCounter`); a typed view whose loads and stores use one component, or that atomics change, is declared with one component (`RWTexture2D<uint>`); structured elements that signed atomics change are declared `int`; views keep `globallycoherent` and rasterizer ordering, and pixel programs `[earlydepthstencil]`. Unity strips the reflection data, so the members of structured buffer elements are unknown: an element is a struct with one `data` array of dwords of the original stride, which compiles to the same element size and offsets. Loops and conditions around memory writes are written with `[loop]` and `[branch]`, because the compiler cannot unroll or flatten them. A fragment program without outputs (a depth-only pass, or one that only writes views) is a `void` function.
 - **DXIL** is read from its LLVM bitcode, its control flow is rebuilt into structured `if`, loops and `switch`, and it goes through the same HLSL writer. Wave, quad, atomic, barrier, sample-position and 64-bit operations and some others are not translated yet (`// ERROR:` comment, stage partial), and double and 64-bit integer math is computed in 32 bits and reported. A loop break from inside a `switch` and multi-level breaks fail the stage with a reason.
 - **Vulkan** programs are read from Unity's stage table and SMOL-V, and their SPIR-V is converted to the same intermediate form as DXBC: about 120 opcodes and most of GLSL.std.450, images, structured control flow, and Unity's binding layout. Unity's flip of the y coordinate for Vulkan is removed, and the per-stage constant buffers are merged back into `$Globals`.
 - **OpenGL** programs are GLSL text. They are translated to HLSL by a GLSL parser: `mod`, matrix order, texture functions and samplers, bit operations, Unity's multiview and storage buffers. OpenGL compiles with OpenGL's conventions (reversed depth off, texture origin at the bottom, mobile quality paths), and those remain in the code, so depth, shadow and fog code can differ slightly from the Direct3D original. External OES textures (video decoding), images, framebuffer fetch and sampler arrays are not supported; those variants fail with a reason. OpenGL Core and OpenGL ES 2 share the translator but are covered only by unit tests.
@@ -77,9 +97,10 @@ The JSON report has:
 - `totals`: shaders, `decompiled` (shaders written with decompiled programs), `nothingToDecompile` (shaders without passes, written as ShaderLab without sub-shaders), `dummyFallback`, `source`, the shaders by status (`ok`, `partial`, `failed`, `skipped`), passes, variants found, written, partial and failed, Shader Graph candidates (shaders with Shader Graph evidence) and graphs written, and the decompilation time;
 - `platforms`: per decompiled graphics API, the number of shaders, decompiled shaders, shaders with nothing to decompile and fallbacks;
 - `commonReasons`: the reasons of the shaders that are not complete, each counted once per shader, most frequent first;
-- `shaders`: per shader its name, path in the project, decompiled platform, available platforms, status, output, passes, variants, time and reasons, and `passDetails` with each pass's kind, name, status, variants, unsupported stages and reasons with counts.
+- `shaders`: per shader its name, path in the project, decompiled platform, available platforms, status, output, passes, variants, time and reasons, and `passDetails` with each pass's kind, name, status, variants, unsupported stages and reasons with counts;
+- `computeShaderTotals` and `computeShaders`: the same for compute shaders, with one `passDetails` entry of kind `Kernel` per kernel. A compute shader that could not be decompiled has the output `AssetFallback` and no path. The shader totals do not count compute shaders.
 
-Statuses: `Ok` means every pass with programs was decompiled; `Partial` means output was written but something is missing; `Failed` means nothing could be decompiled; `Skipped` means there was nothing to decompile (a shader without passes, or source text). A shader is never reported as `Ok` when its output is a placeholder. A shader without passes is counted as `nothingToDecompile`, not as `decompiled`, because Unity substitutes its error shader for ShaderLab without sub-shaders. The Markdown report has the same totals, the platforms, the most common reasons and one row per shader with its first reason, and with Shader Graph Reconstruction on, one row per Shader Graph candidate with its evidence, outcome, graph file and most important reason. The export log gets one line with the shader counts.
+Statuses: `Ok` means every pass with programs was decompiled; `Partial` means output was written but something is missing; `Failed` means nothing could be decompiled; `Skipped` means there was nothing to decompile (a shader without passes, or source text). A shader is never reported as `Ok` when its output is a placeholder. A shader without passes is counted as `nothingToDecompile`, not as `decompiled`, because Unity substitutes its error shader for ShaderLab without sub-shaders. The Markdown report has the same totals, the platforms, the most common reasons and one row per shader with its first reason, a compute shader section with one row per compute shader, and with Shader Graph Reconstruction on, one row per Shader Graph candidate with its evidence, outcome, graph file and most important reason. The export log gets one line with the shader and compute shader counts.
 
 ## Results
 
@@ -96,6 +117,17 @@ The numbers come from the Debug build, with one export per configuration, the De
 | macOS | Metal | 43 | 37 | 6 | 0 | 1,039 of 1,039 | 0 (needs Direct3D 11 programs) |
 
 The export logs have no errors.
+
+**Compute shaders and memory instructions** (the test tool's `--compute` mode compiles every written kernel variant for its original profile, `cs_5_0`, with its kernel macro and keywords, and compares it with the original program; up to 4 programs per kernel for the games):
+
+| Build | Compute shaders | Decompiled | Kernel variants compile | Same interface | Same instruction count | Mean opcode similarity |
+|---|---|---|---|---|---|---|
+| Shader test corpus, Windows | 9 | 8 (1 has only Vulkan kernels) | 73 of 73 | 73 of 73 | 75.3% | 0.989 |
+| Second test corpus, Windows | 10 | 8 (1 DXIL, 1 only Vulkan) | 77 of 77 | 77 of 77 | 76.6% | 0.990 |
+| Animal Company (Unity 6000, VFX Graph) | 273 | 272 | 573 of 573 | 569 of 573 | 19.7% | 0.966 |
+| Lethal Company (Unity 2022.3, HDRP) | 122 | 115 (6 with every kernel stripped, 1 only Vulkan) | 445 of 445 | 444 of 445 | 42.0% | 0.976 |
+
+The test corpus's pattern kernel and the five kernels of the second corpus's compute shader (groupshared reduction, structured buffer atomics, an append buffer, a byte address buffer with an atomic and a barrier, a 3D texture write) recompile to exactly the original instructions and bindings. The remaining interface differences are a load the original compiler kept although its result is unused, and two sampler registers with the same inline state that the output declares once. The instruction differences come from the newer compiler that checks the output (loop exits written as `if (...) break;`, integer multiply-adds split into shifts and additions, and loads it merges), not from the memory instructions. Vertex and fragment programs with views, checked the same way: Animal Company's voxelize shader (structured buffer loads and stores and atomics, before partial with 16 variants failing to compile) compiles 4 of 4 variants with the original interface; its 113 VFX Graph output shaders read particle attributes from byte address buffers with no unsupported instruction; Lethal Company's 66 HDRP shaders (pixel shader atomics in the debug passes, depth-only passes without outputs) compile 546 of 546 variants with the original interface in 1,026 of 1,026 stages.
 
 **Unity compiles the output.** The decompiled shaders and rebuilt graphs of each export were imported into a new Unity 6000.0.79f1 project with the Universal Render Pipeline, and every pass was compiled with Unity's own shader compiler through `ShaderData.Pass.CompileVariant`: for Direct3D 11 with no keywords and with each of up to 12 of the shader's keywords, and for Vulkan, OpenGL ES 3 and Metal (through Unity's cross-compiler) with no keywords.
 
@@ -151,7 +183,8 @@ For other reconstructors: the export calls the `IShaderGraphReconstructor` insta
 
 ## Limitations
 
-- Geometry, hull and domain programs, Metal tessellation, mesh and object functions, and compute programs are not converted.
+- Geometry, hull and domain programs and Metal tessellation, mesh and object functions are not converted. Compute kernels are converted from DXBC only: DXIL kernels (`#pragma use_dxc`, wave operations) and Vulkan, OpenGL and Metal kernels are not, and a compute shader that has nothing else is exported as before.
+- Structured buffer elements and thread group memory are written as arrays of dwords, because Unity strips the reflection data that names their members. Views of vertex and fragment programs are bound by register (`register(u1)`); Unity records no names for them, so they get placeholder names such as `_Uav1`.
 - Each converter has instructions it does not translate yet (listed under [Platforms](#platforms)); they are marked `// ERROR:` in the HLSL or fail the variant, and the report always says so.
 - Normal maps: samples are converted only for textures that the shader's properties mark `[Normal]`. A mobile shader that samples a normal map through a texture without that flag reads it in the wrong encoding in an editor. The Metal conversion for iOS has unit tests only (there is no iOS build in the corpus).
 - OpenGL programs keep OpenGL's conventions (reversed depth off, texture origin at the bottom, mobile quality paths), and mobile programs (OpenGL ES, Metal) keep only the uniforms and inputs they use, so their constant buffer layouts can differ from the Direct3D original. Unity binds by name, so this does not stop them from working.
@@ -168,11 +201,12 @@ For other reconstructors: the export calls the `IShaderGraphReconstructor` insta
 ## Implementation
 
 - `Source/AssetRipper.ShaderDecompiler`: the decompiler. `ShaderDecompilation.Decompile(shader)` returns the ShaderLab text and a report per pass, variant and stage. Failures are contained per stage, variant and pass. Folders: `Blobs` and `Programs` (Unity's shader data and variant collection), `DirectX` (DXBC), `Dxil`, `Vulkan` (SPIR-V and SMOL-V), `Gles` (GLSL), `Metal` (MSL), `Usil` (the intermediate form and its passes), `Hlsl` and `ShaderLab` (the writers), `ShaderGraph` (the reconstructor), `Reconstruction` (the export's Shader Graph hook and detection), `Validation` (the checks the test tool uses).
-- `Source/AssetRipper.Export.UnityProjects/Shaders/Decompilation`: `DecompiledShaderExporter` (decompiles each shader, writes the text or the dummy fallback, calls the Shader Graph reconstructor), `ShaderRecoveryExport` (adds the exporter when the settings ask for it and keeps the report of the game's last export), `ShaderRecoveryReportPostExporter` and `ShaderRecoveryReportWriter` (the report).
+- `Source/AssetRipper.Export.UnityProjects/Shaders/Decompilation`: `DecompiledShaderExporter` (decompiles each shader, writes the text or the dummy fallback, calls the Shader Graph reconstructor), `DecompiledComputeShaderExporter` and `ComputeShaderExportCollection` (decompile each compute shader when its collection is created, write the `.compute` file and its `ComputeShaderImporter` meta, or leave the compute shader to the next exporter), `ShaderRecoveryExport` (adds the exporters when the settings ask for it and keeps the report of the game's last export), `ShaderRecoveryReportPostExporter` and `ShaderRecoveryReportWriter` (the report).
+- `Source/AssetRipper.ShaderDecompiler/Compute` and `ComputeShaderDecompilation`: compute shaders. `ComputeShaderReader` reads the kernels and keyword variants of one renderer and builds their binding metadata, `ComputeShaderWriter` writes the `.compute` source, and `IComputeKernelBackend` converts kernel programs (`DirectXComputeKernelBackend` for DXBC).
 - Upstream files: `ExportHandler.cs` gets a using, one line that attaches the exporter and one line for the report post-exporter; `ExportSettings.cs` gets `EnableShaderGraphReconstruction` and its log line; `ShaderExportModeDropDownSetting.cs` labels the Decompile option "Decompilation (Beta)" with its description in the free edition, instead of "not available"; `SettingsPage.cs` gets two calls that open and close the tabs and loses upstream's disabled Static Mesh Separation checkbox (the fork's own checkbox and the Additional Features tab are in `SettingsPage.AdditionalFeatures.cs`); `Localizations/en_US.json` gets the new texts. `ProjectExporter.Overrides.cs` is unchanged: `ShaderRecoveryExport` replaces the shader exporter only when the format is Decompile, so Dummy Shader and Yaml Asset work as before.
 - The decompiler writes no files and starts no processes. The Direct3D compiler wrapper in the decompiler project is used only by the test tool and the tests, not by the export.
 - Tests: `Source/AssetRipper.Export.Tests/ShaderRecovery` (the exporter with its fallbacks, the report, the Shader Graph hook, whole exports through `ExportHandler`), `Source/AssetRipper.Export.Tests/ShaderDecompiler` (the decompiler, with round trips through the Direct3D compiler on Windows), `Source/AssetRipper.GUI.Web.Tests` (the settings page tabs, a save that posts what a browser posts, saved settings, the MCP settings and `shader_report`).
-- Test tool: `Source/AssetRipper.Tools.ShaderDecompilerTester` loads a game, decompiles every shader, compiles every written variant with the Direct3D shader compiler, compares the result with the original programs and checks Unity's sampler naming rules.
+- Test tool: `Source/AssetRipper.Tools.ShaderDecompilerTester` loads a game, decompiles every shader, compiles every written variant with the Direct3D shader compiler, compares the result with the original programs and checks Unity's sampler naming rules. With `--compute` it does the same for every compute shader and kernel variant.
 
 ## Credits
 

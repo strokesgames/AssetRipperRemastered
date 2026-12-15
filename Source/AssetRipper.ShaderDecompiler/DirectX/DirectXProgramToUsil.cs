@@ -509,7 +509,7 @@ internal sealed partial class DirectXProgramToUsil(DxbcContainer container)
 		{
 			(elementType, elementKind) = ("uint", UsilValueKind.UInt);
 		}
-		UsilResource resource = new(register, type, elementType, elementKind, declaration.SampleCount, declaration.Stride, writable)
+		UsilResource resource = new UsilResource(register, type, elementType, elementKind, declaration.SampleCount, declaration.Stride, writable) with
 		{
 			GloballyCoherent = flags.GloballyCoherent,
 			RasterizerOrdered = flags.RasterizerOrdered,
