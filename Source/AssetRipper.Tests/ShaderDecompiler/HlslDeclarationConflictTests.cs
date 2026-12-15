@@ -42,6 +42,32 @@ internal class HlslDeclarationConflictTests
 		await Assert.That(builder.GlobalDeclarations).Contains("cbuffer UnityStereoGlobals");
 	}
 
+	[Test]
+	public async Task ConflictInTheLastOfManyVariantsKeepsTheBufferPerVariant()
+	{
+		// Passes such as the Standard shader's have thousands of variants; each variant's names are collected once.
+		HlslDeclarationBuilder.Stage stereo = CreateStage("UnityStereoGlobals", 1);
+		HlslDeclarationBuilder.Stage plain = new(new UShaderProgram(), new ShaderParameters());
+		HlslDeclarationBuilder.Stage globals = CreateStage("$Globals", 0);
+		List<IReadOnlyList<HlslDeclarationBuilder.Stage>> variants = [];
+		for (int i = 0; i < 1000; i++)
+		{
+			variants.Add(i % 2 == 0 ? [stereo] : [plain]);
+		}
+		variants.Add([globals]);
+
+		HlslDeclarationBuilder builder = new(variants);
+		builder.Build(0);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(builder.GlobalDeclarations).DoesNotContain("cbuffer UnityStereoGlobals");
+			await Assert.That(builder.VariantDeclarations[0]).Contains("cbuffer UnityStereoGlobals");
+			await Assert.That(builder.VariantDeclarations[1]).DoesNotContain("unity_StereoMatrixVP");
+			await Assert.That(builder.VariantDeclarations[1000]).Contains("float4x4 unity_StereoMatrixVP[2];");
+		}
+	}
+
 	private static HlslDeclarationBuilder.Stage CreateStage(string bufferName, int register)
 	{
 		ShaderParameters parameters = new();
