@@ -381,11 +381,11 @@ internal sealed class UShaderFunctionToHlsl
 				AppendLine($"{CommentString(inst)}discard;");
 				break;
 			case UsilInstructionType.IfTrue:
-				AppendLine($"{CommentString(inst)}{(inst.IsConditionalJump ? "[flatten] " : string.Empty)}if ({Condition(s[0], true)}) {{");
+				AppendLine($"{CommentString(inst)}{IfAttribute(inst)}if ({Condition(s[0], true)}) {{");
 				indentLevel++;
 				break;
 			case UsilInstructionType.IfFalse:
-				AppendLine($"{CommentString(inst)}{(inst.IsConditionalJump ? "[flatten] " : string.Empty)}if ({Condition(s[0], false)}) {{");
+				AppendLine($"{CommentString(inst)}{IfAttribute(inst)}if ({Condition(s[0], false)}) {{");
 				indentLevel++;
 				break;
 			case UsilInstructionType.Else:
@@ -641,6 +641,14 @@ internal sealed class UShaderFunctionToHlsl
 			count = "GetRenderTargetSampleCount()";
 		}
 		Assign(inst, inst.IsIntUnsigned ? count : $"float({count})", inst.IsIntUnsigned ? UsilValueKind.UInt : UsilValueKind.Float);
+	}
+
+	/// <summary>
+	/// The attribute that makes the compiler keep the original form of an <c>if</c>: a conditional jump or a branch.
+	/// </summary>
+	private static string IfAttribute(UsilInstruction inst)
+	{
+		return inst.IsConditionalJump ? "[flatten] " : inst.IsBranch ? "[branch] " : string.Empty;
 	}
 
 	private void WriteSamplePosition(UsilInstruction inst)

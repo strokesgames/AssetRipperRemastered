@@ -368,7 +368,11 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				EvaluateAttribute(inst, UsilInstructionType.EvaluateAttributeSnapped);
 				break;
 			case Opcode.@if:
-				Instructions.Add(Condition(inst));
+				{
+					UsilInstruction condition = Condition(inst);
+					condition.IsBranch = true;
+					Instructions.Add(condition);
+				}
 				break;
 			case Opcode.@else:
 				AddControl(UsilInstructionType.Else);

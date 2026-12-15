@@ -63,6 +63,16 @@ internal sealed class UsilInstruction
 	/// </remarks>
 	public bool IsConditionalJump { get; set; }
 
+	/// <summary>
+	/// Whether an <see cref="UsilInstructionType.IfTrue"/> or <see cref="UsilInstructionType.IfFalse"/> was a branch in the
+	/// original program and is written with <c>[branch]</c>.
+	/// </summary>
+	/// <remarks>
+	/// Without the attribute the compiler may flatten a short <c>if</c> or <c>if</c>/<c>else</c> into conditional moves, so
+	/// the recompiled program would evaluate both sides where the original branched.
+	/// </remarks>
+	public bool IsBranch { get; set; }
+
 	/// <inheritdoc/>
 	public override string ToString()
 	{
