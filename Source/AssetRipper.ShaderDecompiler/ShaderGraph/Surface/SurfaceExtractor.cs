@@ -2,6 +2,7 @@ using AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Programs;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Target;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
 
@@ -881,6 +882,8 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		{
 			return known;
 		}
+		// Deep expressions throw a catchable exception here instead of overflowing the stack, which would end the export.
+		RuntimeHelpers.EnsureSufficientExecutionStack();
 		bool result = expression.Op switch
 		{
 			SgOp.Unknown => false,

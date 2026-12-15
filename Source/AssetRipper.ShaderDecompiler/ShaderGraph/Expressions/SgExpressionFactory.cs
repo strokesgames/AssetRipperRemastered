@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
@@ -368,6 +369,8 @@ internal sealed class SgExpressionFactory
 		{
 			return done;
 		}
+		// Deep expressions throw a catchable exception here instead of overflowing the stack, which would end the export.
+		RuntimeHelpers.EnsureSufficientExecutionStack();
 		SgExpression result;
 		if (replace(expression) is { } replacement)
 		{

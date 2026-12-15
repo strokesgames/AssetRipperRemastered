@@ -1,5 +1,6 @@
 using AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Properties;
+using System.Runtime.CompilerServices;
 
 namespace AssetRipper.ShaderDecompiler.ShaderGraph.Graph;
 
@@ -27,6 +28,8 @@ internal sealed class NodeConverter
 	private readonly Dictionary<string, GraphNode> inputNodes = new(StringComparer.Ordinal);
 	private readonly Dictionary<VectorExpression, GraphValue> converted = [];
 	private readonly Dictionary<VectorExpression, bool> convertible = [];
+	private readonly Dictionary<VectorExpression, bool> convertibleWithHoles = [];
+	private Func<VectorExpression, bool>? holeTest;
 	private readonly Dictionary<string, GraphNode> sampleNodes = new(StringComparer.Ordinal);
 
 	/// <summary>
@@ -58,6 +61,8 @@ internal sealed class NodeConverter
 		{
 			return known;
 		}
+		// Deep expressions throw a catchable exception here instead of overflowing the stack, which would end the export.
+		RuntimeHelpers.EnsureSufficientExecutionStack();
 		bool result = expression.Kind switch
 		{
 			VectorKind.Constant => true,
@@ -133,11 +138,27 @@ internal sealed class NodeConverter
 	/// Whether <paramref name="expression"/> can be built from nodes when the parts that have no node come from a Custom Function,
 	/// which <paramref name="canBeHole"/> decides for each such part.
 	/// </summary>
+	/// <remarks>
+	/// Memoized per node for the same <paramref name="canBeHole"/>: values share subexpressions, and walking them as a tree
+	/// takes time exponential in the sharing.
+	/// </remarks>
 	public bool CanConvertWithHoles(VectorExpression expression, Func<VectorExpression, bool> canBeHole)
 	{
-		return CanConvert(expression)
+		if (!ReferenceEquals(canBeHole, holeTest))
+		{
+			holeTest = canBeHole;
+			convertibleWithHoles.Clear();
+		}
+		if (convertibleWithHoles.TryGetValue(expression, out bool known))
+		{
+			return known;
+		}
+		RuntimeHelpers.EnsureSufficientExecutionStack();
+		bool result = CanConvert(expression)
 			|| (IsDescendable(expression) && expression.Children.All(c => CanConvertWithHoles(c, canBeHole)))
 			|| canBeHole(expression);
+		convertibleWithHoles[expression] = result;
+		return result;
 	}
 
 	/// <summary>
@@ -179,6 +200,7 @@ internal sealed class NodeConverter
 		{
 			return done;
 		}
+		RuntimeHelpers.EnsureSufficientExecutionStack();
 		if (Hole is not null && !CanConvert(expression) && !IsDescendable(expression))
 		{
 			GraphValue code = Hole(expression);

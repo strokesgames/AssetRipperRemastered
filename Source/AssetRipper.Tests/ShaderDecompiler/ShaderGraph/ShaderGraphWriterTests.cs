@@ -178,6 +178,41 @@ internal class ShaderGraphWriterTests
 	}
 
 	[Test]
+	public async Task ValuesThatShareSubexpressionsAreAssembledWithoutWalkingEveryPath()
+	{
+		SgExpressionFactory factory = new();
+		// The texel size has no node, so the value takes the Custom Function path. Every level uses the one below twice, so a
+		// walk that does not remember the nodes it has seen takes 2^60 steps.
+		SgExpression value = factory.Source(new SgSource(SgSourceKind.Global, "_BaseMap_TexelSize", 0));
+		for (int i = 0; i < 60; i++)
+		{
+			value = factory.MinMax(true, value, factory.Multiply(value, factory.Constant(0.5f)));
+		}
+
+		CreateDocument(factory, ColorBlock([value, value, value]), out List<ShaderGraphBlockReport> reports, out GraphAssembler assembler);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(reports.Single().Method).IsEqualTo(BlockReconstruction.NodesAndCustomFunction);
+			await Assert.That(assembler.SurfaceCode).Contains("_BaseMap_TexelSize");
+		}
+	}
+
+	[Test]
+	public async Task ValueTooDeepForTheStackThrowsACatchableException()
+	{
+		SgExpressionFactory factory = new();
+		SgExpression value = factory.Source(new SgSource(SgSourceKind.Property, "_BaseColor", 0));
+		for (int i = 0; i < 200_000; i++)
+		{
+			value = factory.MinMax(i % 2 == 0, value, factory.Constant(i));
+		}
+
+		// The reconstruction turns this exception into a failed graph; a stack overflow would end the whole export.
+		await Assert.That(() => CreateDocument(factory, ColorBlock([value, value, value]), out _, out _)).Throws<InsufficientExecutionStackException>();
+	}
+
+	[Test]
 	public async Task ConstantBlocksAreWrittenIntoTheBlockSlot()
 	{
 		SgExpressionFactory factory = new();

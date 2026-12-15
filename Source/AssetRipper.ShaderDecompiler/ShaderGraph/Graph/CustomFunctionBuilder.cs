@@ -1,6 +1,7 @@
 using AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Properties;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace AssetRipper.ShaderDecompiler.ShaderGraph.Graph;
@@ -41,15 +42,25 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 	private readonly HashSet<string> usedNames = new(StringComparer.Ordinal);
 	private readonly Dictionary<VectorExpression, int> uses = [];
 	private readonly Dictionary<VectorExpression, string> locals = [];
+	private readonly Dictionary<VectorExpression, bool> writable = [];
 	private readonly StringBuilder body = new();
 	private int nextLocal;
 
 	/// <summary>
 	/// Whether every leaf of <paramref name="value"/> can be provided to a Custom Function.
 	/// </summary>
+	/// <remarks>
+	/// Memoized per node: values share subexpressions, and walking them as a tree takes time exponential in the sharing.
+	/// </remarks>
 	public bool CanWrite(VectorExpression value)
 	{
-		return value.Kind switch
+		if (writable.TryGetValue(value, out bool known))
+		{
+			return known;
+		}
+		// Deep expressions throw a catchable exception here instead of overflowing the stack, which would end the export.
+		RuntimeHelpers.EnsureSufficientExecutionStack();
+		bool result = value.Kind switch
 		{
 			VectorKind.Source => value.Source.Kind switch
 			{
@@ -62,6 +73,8 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 			VectorKind.Operation => value.Op != SgOp.Unknown && value.Children.All(CanWrite),
 			_ => value.Children.All(CanWrite),
 		};
+		writable[value] = result;
+		return result;
 	}
 
 	/// <summary>
@@ -139,6 +152,7 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 
 	private void CountUses(VectorExpression value)
 	{
+		RuntimeHelpers.EnsureSufficientExecutionStack();
 		uses[value] = uses.GetValueOrDefault(value) + 1;
 		if (uses[value] == 1)
 		{
@@ -155,6 +169,7 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 		{
 			return local;
 		}
+		RuntimeHelpers.EnsureSufficientExecutionStack();
 		string text = value.Kind switch
 		{
 			VectorKind.Constant => Literal(value.Values),
