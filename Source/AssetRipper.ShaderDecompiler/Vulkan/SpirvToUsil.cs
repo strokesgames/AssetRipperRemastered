@@ -715,6 +715,8 @@ internal sealed partial class SpirvToUsil
 			case SpirvOp.ConstantNull:
 			case SpirvOp.Undef:
 				return CreateZero(GetResultType(definition));
+			case SpirvOp.SpecConstantOp:
+				return FoldSpecConstantOp(definition);
 			case SpirvOp.ConstantComposite:
 			case SpirvOp.SpecConstantComposite:
 				{

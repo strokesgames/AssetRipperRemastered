@@ -1,4 +1,5 @@
 using AssetRipper.ShaderDecompiler.Blobs;
+using AssetRipper.ShaderDecompiler.DirectX;
 using AssetRipper.ShaderDecompiler.Vulkan;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
 
@@ -417,6 +418,27 @@ internal class SpirvCoverageTests
 			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
 		}
 		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task SpecializationConstantOperationsUseTheDefaultValues()
+	{
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, _, _) =>
+		{
+			uint float4 = b.Vector(b.Float, 4);
+			uint specialized = b.NewId();
+			b.RawType(SpirvOp.SpecConstant, b.Int, specialized, 3);
+			uint sum = b.NewId();
+			b.RawType(SpirvOp.SpecConstantOp, b.Int, sum, (uint)SpirvOp.IAdd, specialized, b.IntConstant(2));
+			uint shifted = b.NewId();
+			b.RawType(SpirvOp.SpecConstantOp, b.Int, shifted, (uint)SpirvOp.ShiftLeftLogical, sum, b.IntConstant(1));
+			uint value = b.Op(SpirvOp.ConvertSToF, b.Float, shifted);
+			return b.Op(SpirvOp.CompositeConstruct, float4, value, value, value, value);
+		}));
+
+		await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		(_, DxbcContainer fragment) = VulkanTestPrograms.Compile(result);
+		await Assert.That(ShaderRoundTrip.GetConstantOutput(fragment)).IsEquivalentTo(new float[] { 10, 10, 10, 10 }).Because("(3 + 2) << 1");
 	}
 
 	private static VulkanTestPrograms.Result Decompile(byte[] fragment, ShaderParameters? parameters = null)
