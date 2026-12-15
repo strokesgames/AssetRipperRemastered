@@ -194,6 +194,8 @@ internal class DxilStageRoundTripTests
 			await Assert.That(result.Hlsl).Contains("float insidetessfactor : SV_InsideTessFactor;");
 			await Assert.That(result.Hlsl).Contains("[patchconstantfunc(\"hull_patchconstants\")]");
 			await Assert.That(result.Hlsl).Contains("float3 vDomain : SV_DomainLocation");
+			// The copies of the control point's members read whole rows.
+			await Assert.That(result.Hlsl).Contains("out0.xyz = hull_icp0(ip, vOutputControlPointID).xyz;");
 			await DxilStageChainRoundTrip.AssertSameStage(result, "hull", 0.95, DxilOpCode.StorePatchConstant, DxilOpCode.PrimitiveID, DxilOpCode.OutputControlPointID);
 			await DxilStageChainRoundTrip.AssertSameStage(result, "domain", 0.95, DxilOpCode.LoadPatchConstant, DxilOpCode.DomainLocation, DxilOpCode.SampleLevel);
 		}

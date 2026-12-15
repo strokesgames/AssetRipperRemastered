@@ -362,10 +362,39 @@ internal sealed partial class DxilToUsil
 		{
 			return false;
 		}
-		return source.IsImmediate
-			? source.GetValueCount() == 1
-			: source.OperandType is UsilOperandType.TempRegister or UsilOperandType.InputRegister or UsilOperandType.ConstantBuffer
-				&& source.ArrayRelative is null && source.Mask.Length == 1;
+		if (source.IsImmediate)
+		{
+			return source.GetValueCount() == 1;
+		}
+		// Vertices, control points and patch constants are read-only rows like inputs; their index may be a system value.
+		if (source.OperandType is UsilOperandType.InputControlPointRegister or UsilOperandType.OutputControlPointRegister or UsilOperandType.PatchConstantRegister)
+		{
+			return source.Mask.Length == 1 && (source.ArrayRelative is null || IsSystemValueIndex(source.ArrayRelative));
+		}
+		return source.OperandType is UsilOperandType.TempRegister or UsilOperandType.InputRegister or UsilOperandType.ConstantBuffer
+			&& source.ArrayRelative is null && source.Mask.Length == 1;
+	}
+
+	/// <summary>
+	/// Whether an index is a system value that no instruction writes, such as the output control point ID, so that two
+	/// reads with it read the same row.
+	/// </summary>
+	private static bool IsSystemValueIndex(UsilOperand index)
+	{
+		return index.OperandType is UsilOperandType.OutputControlPointID or UsilOperandType.InputGSInstanceID or UsilOperandType.InputPrimitiveID
+			&& index.ArrayRelative is null && !index.Negative && !index.AbsoluteValue;
+	}
+
+	/// <summary>
+	/// Whether two relative indices are the same value: both absent, or the same system value component.
+	/// </summary>
+	private static bool SameRelativeIndex(UsilOperand? a, UsilOperand? b)
+	{
+		if (a is null || b is null)
+		{
+			return a is null && b is null;
+		}
+		return a.OperandType == b.OperandType && a.Mask.SequenceEqual(b.Mask);
 	}
 
 	private static bool CanJoin(List<UsilInstruction> group, UsilInstruction candidate)
@@ -390,7 +419,8 @@ internal sealed partial class DxilToUsil
 		{
 			return source.OperandType == firstSource.OperandType;
 		}
-		if (source.OperandType != firstSource.OperandType || source.RegisterIndex != firstSource.RegisterIndex || source.ArrayIndex != firstSource.ArrayIndex)
+		if (source.OperandType != firstSource.OperandType || source.RegisterIndex != firstSource.RegisterIndex || source.ArrayIndex != firstSource.ArrayIndex
+			|| !SameRelativeIndex(source.ArrayRelative, firstSource.ArrayRelative))
 		{
 			return false;
 		}
