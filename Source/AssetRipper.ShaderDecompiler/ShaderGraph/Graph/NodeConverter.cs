@@ -56,6 +56,14 @@ internal sealed class NodeConverter
 	}
 
 	/// <summary>
+	/// The boolean keyword with reference name <paramref name="name"/>, or null.
+	/// </summary>
+	public GraphKeyword? FindKeyword(string name)
+	{
+		return document.Keywords.FirstOrDefault(k => string.Equals(k.ReferenceName, name, StringComparison.Ordinal));
+	}
+
+	/// <summary>
 	/// Whether every part of <paramref name="expression"/> has a node.
 	/// </summary>
 	public bool CanConvert(VectorExpression expression)
@@ -85,6 +93,7 @@ internal sealed class NodeConverter
 		{
 			SgSourceKind.Property => properties.TryGetValue(source.Name, out GraphProperty? property) && !property.IsTexture,
 			SgSourceKind.Semantic => source.Name is not (SgSource.TangentSign or SgSource.PixelPosition),
+			SgSourceKind.Keyword => FindKeyword(source.Name) is not null,
 			SgSourceKind.Global => expression.Components.All(c => GetTimeOutput(source.Name, c) is not null || (source.Name == "_WorldSpaceCameraPos" && c < 3))
 				|| (source.Name.EndsWith("_ST", StringComparison.Ordinal) && TextureOfTransform(source.Name) is not null),
 			_ => false,
@@ -282,6 +291,8 @@ internal sealed class NodeConverter
 				}
 			case SgSourceKind.Semantic:
 				return Swizzle(GetSemantic(source.Name), expression.Components);
+			case SgSourceKind.Keyword:
+				return KeywordNode(source.Name, GraphValue.Constant([1]), GraphValue.Constant([0]), 1);
 			default:
 				if (source.Name.EndsWith("_ST", StringComparison.Ordinal) && TextureOfTransform(source.Name) is { } texture)
 				{
@@ -470,6 +481,8 @@ internal sealed class NodeConverter
 					Connect(Convert(children[0]), node, 0);
 					return GraphValue.Output(node, 1, 1);
 				}
+			case SgOp.Select when children[0].Kind == VectorKind.Source && children[0].Source.Kind == SgSourceKind.Keyword:
+				return KeywordNode(children[0].Source.Name, Convert(children[1]), Convert(children[2]), width);
 			case SgOp.Select:
 				{
 					GraphNode node = GraphNodes.Branch();
@@ -639,6 +652,18 @@ internal sealed class NodeConverter
 		VectorExpression[] factors = [.. expression.Children.Select(c => c.Kind == VectorKind.Constant && c.Values.All(v => v < 0) ? vectorizer.Constant([.. c.Values.Select(v => -v)]) : c)];
 		factors = [.. factors.Where(f => !f.IsConstant(1))];
 		return factors.Length == 1 ? factors[0] : vectorizer.Operation(SgOp.Multiply, SgCompare.Equal, expression.Width, factors);
+	}
+
+	/// <summary>
+	/// A Keyword node that gives <paramref name="on"/> when the keyword is on and <paramref name="off"/> otherwise.
+	/// </summary>
+	private GraphValue KeywordNode(string keyword, GraphValue on, GraphValue off, int width)
+	{
+		GraphNode node = GraphNodes.Keyword(FindKeyword(keyword)!);
+		AddNode(node);
+		Connect(on, node, 1);
+		Connect(off, node, 2);
+		return new GraphValue(node, 0, width, Math.Max(on.SlotWidth, off.SlotWidth), null);
 	}
 
 	private GraphValue TilingAndOffset(VectorExpression uv, VectorExpression tiling, VectorExpression offset)

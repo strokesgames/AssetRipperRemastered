@@ -93,6 +93,11 @@ internal sealed record class GraphNode(string TypeName, string Name)
 	public GraphProperty? Property { get; set; }
 
 	/// <summary>
+	/// The keyword a Keyword node switches on.
+	/// </summary>
+	public GraphKeyword? Keyword { get; set; }
+
+	/// <summary>
 	/// The block descriptor of a block node, such as SurfaceDescription.BaseColor.
 	/// </summary>
 	public string? Descriptor { get; set; }

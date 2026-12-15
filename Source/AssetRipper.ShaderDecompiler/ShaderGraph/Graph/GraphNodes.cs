@@ -472,6 +472,19 @@ internal static class GraphNodes
 	}
 
 	/// <summary>
+	/// A Keyword node for a boolean keyword: Out (0), On (1), Off (2).
+	/// </summary>
+	public static GraphNode Keyword(GraphKeyword keyword)
+	{
+		GraphNode node = new(Prefix + "KeywordNode", keyword.DisplayName);
+		node.Keyword = keyword;
+		node.Slots.Add(new GraphSlot(0, "Out", "Out", true, GraphSlotType.DynamicVector));
+		node.Slots.Add(new GraphSlot(1, "On", "On", false, GraphSlotType.DynamicVector));
+		node.Slots.Add(new GraphSlot(2, "Off", "Off", false, GraphSlotType.DynamicVector));
+		return node;
+	}
+
+	/// <summary>
 	/// An Is Front Face node; output Out (0, boolean).
 	/// </summary>
 	public static GraphNode IsFrontFace()

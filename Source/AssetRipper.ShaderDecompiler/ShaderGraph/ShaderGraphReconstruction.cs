@@ -174,6 +174,8 @@ public static class ShaderGraphReconstruction
 
 		SurfaceExtractor extractor = new(factory, textureNames, settings);
 		Dictionary<SurfaceBlockKind, SurfaceBlock> blocks = extractor.Extract(kind, passes);
+		List<string> keywordNotes = [];
+		KeywordVariants.Merge(loader, kind, settings, factory, textureNames, keywords, preferred, passes, blocks, keywordNotes);
 
 		(string path, string assetName) = SplitName(parsed.Name.String);
 		result.AssetName = assetName;
@@ -190,7 +192,8 @@ public static class ShaderGraphReconstruction
 		result.SettingNotes.AddRange(settings.Notes);
 		if (keywords.Count > 0)
 		{
-			result.Notes.Add("The surface was recovered from one keyword variant per pass (the one with the fewest keywords); code that only other keyword states run is not in the graph.");
+			result.Notes.Add("The surface was recovered from the variants without the graph's keywords, with the variants of each keyword alone merged in as Keyword nodes; combinations of keywords use the variant of one of them, and code that only other keyword states run is not in the graph.");
+			result.Notes.AddRange(keywordNotes);
 		}
 	}
 

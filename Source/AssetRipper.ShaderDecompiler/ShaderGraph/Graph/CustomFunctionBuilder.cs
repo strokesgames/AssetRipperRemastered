@@ -46,7 +46,16 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 	private readonly Dictionary<VectorExpression, bool> writable = [];
 	private readonly StringBuilder body = new();
 	private readonly HashSet<string> pipelineGlobals = new(StringComparer.Ordinal);
+	private readonly HashSet<string> keywords = new(StringComparer.Ordinal);
 	private int nextLocal;
+
+	/// <summary>
+	/// The local that holds whether <paramref name="keyword"/> is on, set by the preprocessor at the start of the body.
+	/// </summary>
+	private static string KeywordLocal(string keyword)
+	{
+		return $"keyword{keyword}";
+	}
 
 	/// <summary>
 	/// The pipeline values (see <see cref="PipelineGlobals"/>) the body reads by name, once <see cref="Finish"/> has run.
@@ -100,6 +109,7 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 			SgSourceKind.Property => converter.FindProperty(source.Name) is { IsTexture: false },
 			SgSourceKind.Semantic => source.Name is not (SgSource.TangentSign or SgSource.PixelPosition),
 			SgSourceKind.Global => SgExpressionQueries.IsSurfaceGlobal(source.Name) || PipelineGlobals.IsKnown(source.Name),
+			SgSourceKind.Keyword => converter.FindKeyword(source.Name) is not null,
 			_ => false,
 		};
 	}
@@ -164,8 +174,12 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 		{
 			body.Append(assignment).Append('\n');
 		}
-		// The stand-ins go before the locals, which may read them.
+		// The stand-ins and the keyword states go before the locals, which may read them.
 		List<string> standIns = PipelineGlobals.GetPreviewStandIns(pipelineGlobals);
+		foreach (string keyword in keywords.Order(StringComparer.Ordinal))
+		{
+			standIns.AddRange([$"#if defined({keyword})", $"bool {KeywordLocal(keyword)} = true;", "#else", $"bool {KeywordLocal(keyword)} = false;", "#endif"]);
+		}
 		if (standIns.Count > 0)
 		{
 			body.Insert(afterHeader, string.Concat(standIns.Select(line => line + "\n")));
@@ -317,6 +331,11 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 	private string EmitSource(VectorExpression value)
 	{
 		SgSource source = value.Source;
+		if (source.Kind == SgSourceKind.Keyword)
+		{
+			keywords.Add(source.Name);
+			return KeywordLocal(source.Name);
+		}
 		if (source.Kind == SgSourceKind.Global && PipelineGlobals.IsKnown(source.Name))
 		{
 			pipelineGlobals.Add(source.Name);

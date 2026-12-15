@@ -430,6 +430,12 @@ internal sealed class ShaderGraphJsonWriter
 			writer.WriteString("m_Id", propertyIds[node.Property]);
 			writer.WriteEndObject();
 		}
+		if (node.Keyword is not null)
+		{
+			writer.WriteStartObject("m_Keyword");
+			writer.WriteString("m_Id", keywordIds[node.Keyword]);
+			writer.WriteEndObject();
+		}
 		foreach ((string name, object value) in node.Fields)
 		{
 			switch (value)

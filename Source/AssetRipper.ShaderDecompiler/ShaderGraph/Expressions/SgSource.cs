@@ -32,6 +32,12 @@ internal enum SgSourceKind
 	/// A Shader Graph input recognized from the interpolators, such as UV0 or NormalWS.
 	/// </summary>
 	Semantic,
+
+	/// <summary>
+	/// Whether a boolean keyword of the graph is on; the name is the keyword. Only used as the condition of a select between the
+	/// values of the variants with and without the keyword.
+	/// </summary>
+	Keyword,
 }
 
 /// <summary>
