@@ -1,11 +1,18 @@
+using AssetRipper.IO.Files;
 using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.DirectX;
+using AssetRipper.ShaderDecompiler.Hlsl;
 using AssetRipper.ShaderDecompiler.Programs;
 using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.ShaderDecompiler.Validation;
 using AssetRipper.ShaderDecompiler.Vulkan;
+using AssetRipper.SourceGenerated;
+using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader.GpuProgramType;
+using AssetRipper.SourceGenerated.Extensions.Enums.Shader.SerializedShader;
+using AssetRipper.SourceGenerated.Subclasses.SerializedProperty;
+using AssetRipper.SourceGenerated.Subclasses.SerializedShader;
 
 namespace AssetRipper.Tests.ShaderDecompiler.Vulkan;
 
@@ -237,6 +244,72 @@ internal class VulkanProgramConverterTests
 
 		await Assert.That(() => VulkanProgramConverter.Convert(data, new ShaderParameters(), VulkanTestPrograms.Unity6, ShaderType.Fragment, report))
 			.Throws<SpirvException>().WithMessageContaining("too deeply");
+	}
+
+	[Test]
+	public async Task NormalMapSamplesAreConvertedToTheRgbFormMobileProgramsRead()
+	{
+		// Android programs read normal maps as RGB (UNITY_NO_DXT5nm); a Windows editor stores them as DXT5nm or BC5.
+		(byte[] vertex, byte[] fragment) = VulkanTestPrograms.UnlitTextured();
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(vertex, fragment), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result converted = VulkanTestPrograms.Decompile(data, VulkanTestPrograms.UnlitParameters(), ["_MainTex"]);
+		VulkanTestPrograms.Result plain = VulkanTestPrograms.Decompile(data, VulkanTestPrograms.UnlitParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(converted.Hlsl).Contains($"{NormalMapUnpacking.FunctionName}(_MainTex.Sample(sampler_MainTex, ");
+			await Assert.That(converted.Hlsl.Split("float4 decompiled_normalMapAsRgb(float4 packed)").Length).IsEqualTo(2).Because("the helper is declared once");
+			await Assert.That(converted.FragmentReport.Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(plain.Hlsl).DoesNotContain(NormalMapUnpacking.FunctionName);
+		}
+		VulkanTestPrograms.Compile(converted);
+	}
+
+	[Test]
+	public async Task NormalMapHelperGivesTheSameNormalForEveryEncoding()
+	{
+		// The same normal (x 0.75, y 0.5) as DXT5nm (x in alpha, red 1), BC5 (x in red, alpha 1) and RGB (z in blue, alpha 1).
+		string source = $$"""
+			{{NormalMapUnpacking.Function}}
+			float4 dxt5nm() : SV_Target { return {{NormalMapUnpacking.FunctionName}}(float4(1.0, 0.5, 1.0, 0.75)); }
+			float4 bc5() : SV_Target { return {{NormalMapUnpacking.FunctionName}}(float4(0.75, 0.5, 0.0, 1.0)); }
+			float4 rgb() : SV_Target { return {{NormalMapUnpacking.FunctionName}}(float4(0.75, 0.5, 0.9330127, 1.0)); }
+			""";
+		float z = (MathF.Sqrt(0.75f) * 0.5f) + 0.5f;
+
+		float[] dxt5nm = ShaderRoundTrip.GetConstantOutput(ShaderRoundTrip.Compile(source, "dxt5nm", "ps_4_0"));
+		float[] bc5 = ShaderRoundTrip.GetConstantOutput(ShaderRoundTrip.Compile(source, "bc5", "ps_4_0"));
+		float[] rgb = ShaderRoundTrip.GetConstantOutput(ShaderRoundTrip.Compile(source, "rgb", "ps_4_0"));
+
+		float[][] outputs = [dxt5nm, bc5, rgb];
+		using (Assert.Multiple())
+		{
+			foreach (float[] output in outputs)
+			{
+				await Assert.That(output[0]).IsEqualTo(0.75f);
+				await Assert.That(output[1]).IsEqualTo(0.5f);
+				await Assert.That(output[2]).IsEqualTo(z).Within(1e-5f);
+				await Assert.That(output[3]).IsEqualTo(1f);
+			}
+		}
+	}
+
+	[Test]
+	[Arguments(BuildTarget.Android, true)]
+	[Arguments(BuildTarget.Lumin, true)]
+	[Arguments(BuildTarget.StandaloneWin64Player, false)]
+	[Arguments(BuildTarget.StandaloneLinux64, false)]
+	public async Task OnlyMobileTargetsConvertTheTexturesMarkedAsNormalMaps(BuildTarget buildTarget, bool converted)
+	{
+		ISerializedShader shader = AssetCreator.CreateCollection(VulkanTestPrograms.Unity6).CreateShader().ParsedForm!;
+		AddProperty(shader, "_MainTex", SerializedPropertyType.Texture, 0);
+		AddProperty(shader, "_BumpMap", SerializedPropertyType.Texture, SerializedPropertyFlag.Normal);
+		AddProperty(shader, "_BumpScale", SerializedPropertyType.Float, 0);
+
+		List<string> textures = VulkanProgramConverter.GetNormalMapTextures(shader, buildTarget);
+
+		await Assert.That(textures).IsEquivalentTo(converted ? ["_BumpMap"] : Array.Empty<string>());
 	}
 
 	[Test]
@@ -763,6 +836,14 @@ internal class VulkanProgramConverterTests
 	/// <summary>
 	/// A fragment program that reads a subpass input, Unity's framebuffer fetch on Vulkan.
 	/// </summary>
+	private static void AddProperty(ISerializedShader shader, string name, SerializedPropertyType type, SerializedPropertyFlag flags)
+	{
+		ISerializedProperty property = shader.PropInfo.Props.AddNew();
+		property.Name = name;
+		property.Type = (int)type;
+		property.Flags = (uint)flags;
+	}
+
 	/// <summary>
 	/// A fragment stage that reads a null constant of an array type nested far deeper than the stack can follow.
 	/// </summary>

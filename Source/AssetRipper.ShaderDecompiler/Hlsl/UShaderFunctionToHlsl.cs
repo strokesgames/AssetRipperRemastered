@@ -465,7 +465,12 @@ internal sealed class UShaderFunctionToHlsl
 			arguments.Add(Read(s[3 + i], UsilValueKind.Float));
 		}
 		AddOffset(inst, arguments, FindResource(s[1])?.OffsetCount ?? 2);
-		Assign(inst, $"{ResourceName(s[1])}.{method}({string.Join(", ", arguments)}){ResultSwizzle(s[1])}", ResourceKind(s[1]));
+		string sample = $"{ResourceName(s[1])}.{method}({string.Join(", ", arguments)})";
+		if (inst.ConvertsNormalMapToRgb)
+		{
+			sample = $"{NormalMapUnpacking.FunctionName}({sample})";
+		}
+		Assign(inst, $"{sample}{ResultSwizzle(s[1])}", ResourceKind(s[1]));
 	}
 
 	private void WriteGather(UsilInstruction inst, bool comparison)

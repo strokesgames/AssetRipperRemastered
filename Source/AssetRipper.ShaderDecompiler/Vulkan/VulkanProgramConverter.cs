@@ -3,7 +3,10 @@ using AssetRipper.ShaderDecompiler.DirectX;
 using AssetRipper.ShaderDecompiler.Hlsl;
 using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.ShaderDecompiler.Usil;
+using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
+using AssetRipper.SourceGenerated.Extensions.Enums.Shader.SerializedShader;
+using AssetRipper.SourceGenerated.Subclasses.SerializedShader;
 
 namespace AssetRipper.ShaderDecompiler.Vulkan;
 
@@ -18,11 +21,41 @@ namespace AssetRipper.ShaderDecompiler.Vulkan;
 internal static class VulkanProgramConverter
 {
 	/// <summary>
+	/// The textures whose samples are converted to the RGB form the Vulkan programs of <paramref name="buildTarget"/> read: the
+	/// ones the properties of <paramref name="shader"/> mark as normal maps ([Normal]) on Android and Magic Leap, none on
+	/// other targets.
+	/// </summary>
+	/// <remarks>
+	/// Unity compiles the programs of Android builds (and of Magic Leap's, which runs Android) with UNITY_NO_DXT5nm, because
+	/// mobile normal maps keep x, y and z. Desktop Vulkan programs already read the two-channel form an editor on a desktop
+	/// platform uses.
+	/// </remarks>
+	public static List<string> GetNormalMapTextures(ISerializedShader shader, BuildTarget buildTarget)
+	{
+		if (buildTarget is not (BuildTarget.Android or BuildTarget.Lumin))
+		{
+			return [];
+		}
+		return shader.PropInfo.Props
+			.Where(p => p.GetType_() == SerializedPropertyType.Texture && (p.GetFlags() & SerializedPropertyFlag.Normal) != 0)
+			.Select(p => p.Name.String)
+			.ToList();
+	}
+
+	/// <summary>
 	/// Converts <paramref name="stage"/> of <paramref name="subProgram"/> and fills the stage report's profile, entry point
 	/// and notes.
 	/// </summary>
+	/// <param name="subProgram">The sub-program, which holds every stage.</param>
+	/// <param name="parameters">Unity's parameters of the sub-program.</param>
+	/// <param name="version">The Unity version.</param>
+	/// <param name="stage">The stage to convert.</param>
+	/// <param name="report">The report of the stage.</param>
+	/// <param name="normalMapTextures">The textures whose samples are converted from the two-channel normal map form an editor
+	/// on a desktop platform uses to the RGB form the program reads (see <see cref="NormalMapUnpacking"/>), or null for
+	/// none.</param>
 	/// <exception cref="SpirvException">The program cannot be read or converted.</exception>
-	public static Dx11ConvertedProgram Convert(ShaderSubProgramData subProgram, ShaderParameters parameters, UnityVersion version, ShaderType stage, StageReport report)
+	public static Dx11ConvertedProgram Convert(ShaderSubProgramData subProgram, ShaderParameters parameters, UnityVersion version, ShaderType stage, StageReport report, IReadOnlyCollection<string>? normalMapTextures = null)
 	{
 		UnityVulkanProgram program = UnityVulkanProgram.Read(subProgram.ProgramData, version);
 		SpirvModule? vertex = program.HasStage(ShaderType.Vertex) ? SpirvModule.Parse(program.GetSpirv(ShaderType.Vertex)) : null;
@@ -43,6 +76,16 @@ internal static class VulkanProgramConverter
 		VulkanBindings bindings = VulkanBindings.Create(parameters);
 		VulkanInterface stageInterface = VulkanInterface.Create(subProgram.BindChannels, vertex, fragment);
 		SpirvToUsil converter = new(module, entryPoint, bindings, stageInterface);
+		if (normalMapTextures is not null)
+		{
+			foreach (TextureParameter texture in bindings.Parameters.Textures)
+			{
+				if (normalMapTextures.Contains(texture.Name, StringComparer.Ordinal))
+				{
+					converter.NormalMapTextures.Add(texture.Index);
+				}
+			}
+		}
 		converter.Convert();
 		UsilOptimizerApplier.Apply(converter.Program, bindings.Parameters);
 

@@ -97,6 +97,12 @@ internal sealed partial class SpirvToUsil
 	public bool NeedsShaderModel5 { get; private set; }
 
 	/// <summary>
+	/// The t# registers of the normal maps whose samples are converted to the RGB form, see
+	/// <see cref="UsilInstruction.ConvertsNormalMapToRgb"/>. Empty unless the caller fills it before <see cref="Convert"/>.
+	/// </summary>
+	public HashSet<int> NormalMapTextures { get; } = [];
+
+	/// <summary>
 	/// Converts the entry point.
 	/// </summary>
 	/// <exception cref="SpirvException">The module cannot be converted, for example because its control flow is not structured.</exception>

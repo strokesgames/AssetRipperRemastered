@@ -152,6 +152,7 @@ internal sealed partial class SpirvToUsil
 		{
 			usil = Emit(UsilInstructionType.Sample, dest, address, texture, sampler);
 		}
+		usil.ConvertsNormalMapToRgb = !comparison && NormalMapTextures.Contains(image.Texture);
 		usil.TexelOffset = GetTexelOffset(operands);
 		if (operands.Offset is not null || operands.HasUnsupported)
 		{

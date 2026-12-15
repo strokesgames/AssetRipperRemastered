@@ -87,12 +87,15 @@ internal static class VulkanTestPrograms
 	/// <summary>
 	/// Decompiles both stages and writes them as one HLSL program.
 	/// </summary>
-	public static Result Decompile(ShaderSubProgramData data, ShaderParameters parameters)
+	/// <param name="data">The sub-program.</param>
+	/// <param name="parameters">Unity's parameters of the sub-program.</param>
+	/// <param name="normalMapTextures">The textures sampled as normal maps in RGB form, or null for none.</param>
+	public static Result Decompile(ShaderSubProgramData data, ShaderParameters parameters, IReadOnlyCollection<string>? normalMapTextures = null)
 	{
 		StageReport vertexReport = new("Vertex", "SPIRV", 0);
 		StageReport fragmentReport = new("Fragment", "SPIRV", 0);
-		Dx11ConvertedProgram vertex = VulkanProgramConverter.Convert(data, parameters, Unity6, ShaderType.Vertex, vertexReport);
-		Dx11ConvertedProgram fragment = VulkanProgramConverter.Convert(data, parameters, Unity6, ShaderType.Fragment, fragmentReport);
+		Dx11ConvertedProgram vertex = VulkanProgramConverter.Convert(data, parameters, Unity6, ShaderType.Vertex, vertexReport, normalMapTextures);
+		Dx11ConvertedProgram fragment = VulkanProgramConverter.Convert(data, parameters, Unity6, ShaderType.Fragment, fragmentReport, normalMapTextures);
 		string hlsl = ShaderRoundTrip.Write(vertex.Program, vertex.Parameters, fragment.Program, fragment.Parameters);
 		return new Result(vertex, vertexReport, fragment, fragmentReport, hlsl);
 	}

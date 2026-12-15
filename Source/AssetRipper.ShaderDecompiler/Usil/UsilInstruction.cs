@@ -47,6 +47,12 @@ internal sealed class UsilInstruction
 	/// </summary>
 	public int[]? TexelOffset { get; set; }
 
+	/// <summary>
+	/// Whether a sample reads a normal map that the program expects in RGB form, so that the texel goes through
+	/// <see cref="Hlsl.NormalMapUnpacking"/>.
+	/// </summary>
+	public bool ConvertsNormalMapToRgb { get; set; }
+
 	/// <inheritdoc/>
 	public override string ToString()
 	{
