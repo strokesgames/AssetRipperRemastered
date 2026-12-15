@@ -5,6 +5,7 @@ using AssetRipper.Import.Structure;
 using AssetRipper.IO.Files;
 using AssetRipper.ShaderDecompiler;
 using AssetRipper.ShaderDecompiler.Results;
+using AssetRipper.ShaderDecompiler.Validation;
 using AssetRipper.SourceGenerated.Classes.ClassID_48;
 using System.Diagnostics;
 using System.Text;
@@ -35,7 +36,7 @@ internal static class ShaderTestRunner
 		decompilerOptions.Platform = options.Platform;
 		decompilerOptions.MaxVariantsPerPass = options.MaxVariants;
 
-		bool compile = options.Compile && D3DCompiler.IsAvailable;
+		bool compile = options.Compile && D3DShaderCompiler.IsAvailable;
 		if (options.Compile && !compile)
 		{
 			Logger.Warning(LogCategory.General, "d3dcompiler_47.dll is not available; skipping the compile check.");
@@ -99,10 +100,10 @@ internal static class ShaderTestRunner
 					continue;
 				}
 				List<CompileResult> compiles = [];
-				(bool vertexOk, string vertexMessages) = D3DCompiler.Compile(pass.HlslProgram, pass.VertexEntryPoint, $"vs_{version}", variant.Defines);
-				compiles.Add(new CompileResult("vertex", $"vs_{version}", vertexOk, vertexMessages));
-				(bool fragmentOk, string fragmentMessages) = D3DCompiler.Compile(pass.HlslProgram, pass.FragmentEntryPoint, $"ps_{version}", variant.Defines);
-				compiles.Add(new CompileResult("fragment", $"ps_{version}", fragmentOk, fragmentMessages));
+				D3DCompileResult vertex = D3DShaderCompiler.Compile(pass.HlslProgram, pass.VertexEntryPoint, $"vs_{version}", variant.Defines);
+				compiles.Add(new CompileResult("vertex", $"vs_{version}", vertex.Success, vertex.Messages));
+				D3DCompileResult fragment = D3DShaderCompiler.Compile(pass.HlslProgram, pass.FragmentEntryPoint, $"ps_{version}", variant.Defines);
+				compiles.Add(new CompileResult("fragment", $"ps_{version}", fragment.Success, fragment.Messages));
 				lock (testResult.Compiles)
 				{
 					testResult.Compiles[variant] = compiles;

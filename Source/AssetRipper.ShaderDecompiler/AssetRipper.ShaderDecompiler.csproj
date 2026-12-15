@@ -3,6 +3,7 @@
 	<PropertyGroup>
 		<OutputPath>..\0Bins\Other\AssetRipper.ShaderDecompiler\$(Configuration)\</OutputPath>
 		<IntermediateOutputPath>..\0Bins\obj\AssetRipper.ShaderDecompiler\$(Configuration)\</IntermediateOutputPath>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 	</PropertyGroup>
 
 	<ItemGroup>

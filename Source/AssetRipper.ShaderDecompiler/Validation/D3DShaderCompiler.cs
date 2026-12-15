@@ -1,17 +1,27 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 
-namespace AssetRipper.Tools.ShaderDecompilerTester;
+namespace AssetRipper.ShaderDecompiler.Validation;
 
 /// <summary>
-/// Compiles HLSL with the system d3dcompiler_47.dll (Windows only), the same compiler Unity uses for Direct3D 11.
+/// Compiles HLSL with the system d3dcompiler_47.dll, the compiler Unity uses for Direct3D 11.
 /// </summary>
-internal static unsafe partial class D3DCompiler
+/// <remarks>
+/// Only available on Windows; <see cref="IsAvailable"/> is false elsewhere. It checks decompiled output without Unity
+/// and produces DXBC from known HLSL for tests.
+/// </remarks>
+public static unsafe partial class D3DShaderCompiler
 {
 	/// <summary>
 	/// D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY, which Unity passes so that DX9-style sampler syntax compiles.
 	/// </summary>
-	private const uint EnableBackwardsCompatibility = 1 << 12;
+	public const uint EnableBackwardsCompatibility = 1 << 12;
+
+	/// <summary>
+	/// The name the source is compiled under; messages start with it.
+	/// </summary>
+	public const string SourceName = "decompiled.hlsl";
 
 	private static readonly Lazy<bool> available = new(CheckAvailable);
 
@@ -27,8 +37,8 @@ internal static unsafe partial class D3DCompiler
 	/// <param name="entryPoint">The entry function.</param>
 	/// <param name="profile">The target profile, such as ps_5_0.</param>
 	/// <param name="defines">Preprocessor symbols to define as 1.</param>
-	/// <returns>Whether compilation succeeded, and the compiler messages.</returns>
-	public static (bool Success, string Messages) Compile(string source, string entryPoint, string profile, IReadOnlyList<string> defines)
+	/// <param name="flags">The D3DCOMPILE flags.</param>
+	public static D3DCompileResult Compile(string source, string entryPoint, string profile, IReadOnlyList<string> defines, uint flags = EnableBackwardsCompatibility)
 	{
 		byte[] sourceBytes = Encoding.UTF8.GetBytes(source);
 		List<nint> allocations = [];
@@ -47,7 +57,7 @@ internal static unsafe partial class D3DCompiler
 
 			nint entry = Marshal.StringToCoTaskMemUTF8(entryPoint);
 			nint target = Marshal.StringToCoTaskMemUTF8(profile);
-			nint sourceName = Marshal.StringToCoTaskMemUTF8("decompiled.hlsl");
+			nint sourceName = Marshal.StringToCoTaskMemUTF8(SourceName);
 			allocations.Add(entry);
 			allocations.Add(target);
 			allocations.Add(sourceName);
@@ -57,13 +67,14 @@ internal static unsafe partial class D3DCompiler
 			int result;
 			fixed (byte* sourcePointer = sourceBytes)
 			{
-				result = D3DCompile(sourcePointer, (nuint)sourceBytes.Length, (byte*)sourceName, macros, null, (byte*)entry, (byte*)target, EnableBackwardsCompatibility, 0, &code, &errors);
+				result = D3DCompile(sourcePointer, (nuint)sourceBytes.Length, (byte*)sourceName, macros, null, (byte*)entry, (byte*)target, flags, 0, &code, &errors);
 			}
 
-			string messages = errors is null ? string.Empty : StripSourcePath(ReadBlobText(errors));
+			string messages = errors is null ? string.Empty : StripSourcePath(Encoding.UTF8.GetString(TrimTerminator(ReadBlob(errors))));
+			byte[] bytecode = code is null ? [] : ReadBlob(code).ToArray();
 			Release(code);
 			Release(errors);
-			return (result >= 0, messages);
+			return new D3DCompileResult(result >= 0, messages, bytecode);
 		}
 		finally
 		{
@@ -79,7 +90,7 @@ internal static unsafe partial class D3DCompiler
 	/// </summary>
 	private static string StripSourcePath(string messages)
 	{
-		return System.Text.RegularExpressions.Regex.Replace(messages, @"^[^\r\n]*?(decompiled\.hlsl)", "$1", System.Text.RegularExpressions.RegexOptions.Multiline);
+		return Regex.Replace(messages, @"^[^\r\n]*?(decompiled\.hlsl)", "$1", RegexOptions.Multiline);
 	}
 
 	private static bool CheckAvailable()
@@ -90,8 +101,7 @@ internal static unsafe partial class D3DCompiler
 		}
 		try
 		{
-			(bool success, _) = Compile("float4 main() : SV_Target { return 1; }", "main", "ps_4_0", []);
-			return success;
+			return Compile("float4 main() : SV_Target { return 1; }", "main", "ps_4_0", []).Success;
 		}
 		catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
 		{
@@ -99,16 +109,18 @@ internal static unsafe partial class D3DCompiler
 		}
 	}
 
-	private static string ReadBlobText(void* blob)
+	private static ReadOnlySpan<byte> ReadBlob(void* blob)
 	{
 		void** vtable = *(void***)blob;
 		delegate* unmanaged[Stdcall]<void*, void*> getBufferPointer = (delegate* unmanaged[Stdcall]<void*, void*>)vtable[3];
 		delegate* unmanaged[Stdcall]<void*, nuint> getBufferSize = (delegate* unmanaged[Stdcall]<void*, nuint>)vtable[4];
-		byte* pointer = (byte*)getBufferPointer(blob);
-		int size = (int)getBufferSize(blob);
-		ReadOnlySpan<byte> bytes = new(pointer, size);
+		return new ReadOnlySpan<byte>(getBufferPointer(blob), checked((int)getBufferSize(blob)));
+	}
+
+	private static ReadOnlySpan<byte> TrimTerminator(ReadOnlySpan<byte> bytes)
+	{
 		int terminator = bytes.IndexOf((byte)0);
-		return Encoding.UTF8.GetString(terminator >= 0 ? bytes[..terminator] : bytes);
+		return terminator >= 0 ? bytes[..terminator] : bytes;
 	}
 
 	private static void Release(void* blob)
