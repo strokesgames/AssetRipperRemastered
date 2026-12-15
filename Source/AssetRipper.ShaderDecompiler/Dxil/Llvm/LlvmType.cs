@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 
 namespace AssetRipper.ShaderDecompiler.Dxil.Llvm;
 
@@ -15,6 +16,11 @@ internal sealed class LlvmType
 	/// The deepest nesting <see cref="ToString"/> writes out.
 	/// </summary>
 	private const int MaxFormatDepth = 16;
+
+	/// <summary>
+	/// The length after which <see cref="ToString"/> writes the remaining parts as an ellipsis.
+	/// </summary>
+	private const int MaxFormatLength = 1024;
 
 	/// <summary>
 	/// What kind of type this is.
@@ -92,39 +98,101 @@ internal sealed class LlvmType
 	/// <inheritdoc/>
 	public override string ToString()
 	{
-		return Format(0);
+		StringBuilder builder = new();
+		Append(builder, 0);
+		return builder.ToString();
 	}
 
 	/// <summary>
-	/// The text of the type, with the parts nested deeper than <see cref="MaxFormatDepth"/> written as an ellipsis.
+	/// Appends the text of the type, with the parts nested deeper than <see cref="MaxFormatDepth"/> or written after
+	/// <see cref="MaxFormatLength"/> characters as an ellipsis.
 	/// </summary>
 	/// <remarks>
 	/// A struct without a name is written with its members, and an identified struct may hold a pointer to itself, so
-	/// without the limit such a type would be written forever.
+	/// without the depth limit such a type would be written forever. Within the depth limit, structs whose members share
+	/// parts can still describe a text that grows exponentially with the depth, which the length limit cuts short.
 	/// </remarks>
-	private string Format(int depth)
+	private void Append(StringBuilder builder, int depth)
 	{
-		if (depth > MaxFormatDepth)
+		if (depth > MaxFormatDepth || builder.Length >= MaxFormatLength)
 		{
-			return "...";
+			builder.Append("...");
+			return;
 		}
 		int inner = depth + 1;
-		return Kind switch
+		switch (Kind)
 		{
-			LlvmTypeKind.Void => "void",
-			LlvmTypeKind.Half => "half",
-			LlvmTypeKind.Float => "float",
-			LlvmTypeKind.Double => "double",
-			LlvmTypeKind.Label => "label",
-			LlvmTypeKind.Metadata => "metadata",
-			LlvmTypeKind.Integer => string.Create(CultureInfo.InvariantCulture, $"i{Width}"),
-			LlvmTypeKind.Pointer => $"{ElementType?.Format(inner)}*",
-			LlvmTypeKind.Array => string.Create(CultureInfo.InvariantCulture, $"[{Count} x {ElementType?.Format(inner)}]"),
-			LlvmTypeKind.Vector => string.Create(CultureInfo.InvariantCulture, $"<{Count} x {ElementType?.Format(inner)}>"),
-			LlvmTypeKind.Struct => Name.Length > 0 ? $"%{Name}" : $"{{ {string.Join(", ", Members.Select(m => m.Format(inner)))} }}",
-			LlvmTypeKind.Function => $"{ElementType?.Format(inner)} ({string.Join(", ", Members.Select(m => m.Format(inner)))})",
-			_ => Name.Length > 0 ? $"%{Name}" : "opaque",
-		};
+			case LlvmTypeKind.Void:
+				builder.Append("void");
+				break;
+			case LlvmTypeKind.Half:
+				builder.Append("half");
+				break;
+			case LlvmTypeKind.Float:
+				builder.Append("float");
+				break;
+			case LlvmTypeKind.Double:
+				builder.Append("double");
+				break;
+			case LlvmTypeKind.Label:
+				builder.Append("label");
+				break;
+			case LlvmTypeKind.Metadata:
+				builder.Append("metadata");
+				break;
+			case LlvmTypeKind.Integer:
+				builder.Append(CultureInfo.InvariantCulture, $"i{Width}");
+				break;
+			case LlvmTypeKind.Pointer:
+				ElementType?.Append(builder, inner);
+				builder.Append('*');
+				break;
+			case LlvmTypeKind.Array:
+				builder.Append(CultureInfo.InvariantCulture, $"[{Count} x ");
+				ElementType?.Append(builder, inner);
+				builder.Append(']');
+				break;
+			case LlvmTypeKind.Vector:
+				builder.Append(CultureInfo.InvariantCulture, $"<{Count} x ");
+				ElementType?.Append(builder, inner);
+				builder.Append('>');
+				break;
+			case LlvmTypeKind.Struct when Name.Length == 0:
+				builder.Append("{ ");
+				AppendList(builder, Members, inner);
+				builder.Append(" }");
+				break;
+			case LlvmTypeKind.Function:
+				ElementType?.Append(builder, inner);
+				builder.Append(" (");
+				AppendList(builder, Members, inner);
+				builder.Append(')');
+				break;
+			default:
+				builder.Append(Name.Length > 0 ? $"%{Name}" : "opaque");
+				break;
+		}
+	}
+
+	/// <summary>
+	/// Appends <paramref name="types"/> separated by commas, ending the list with an ellipsis once the text is longer than
+	/// <see cref="MaxFormatLength"/>.
+	/// </summary>
+	private static void AppendList(StringBuilder builder, List<LlvmType> types, int depth)
+	{
+		for (int i = 0; i < types.Count; i++)
+		{
+			if (i > 0)
+			{
+				builder.Append(", ");
+			}
+			if (builder.Length >= MaxFormatLength)
+			{
+				builder.Append("...");
+				return;
+			}
+			types[i].Append(builder, depth);
+		}
 	}
 }
 

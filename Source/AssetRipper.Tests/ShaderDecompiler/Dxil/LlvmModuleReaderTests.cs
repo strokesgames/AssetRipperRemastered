@@ -130,6 +130,51 @@ internal class LlvmModuleReaderTests
 	}
 
 	[Test]
+	public async Task StructWithoutANameWhoseMembersAllPointToItIsWrittenShort()
+	{
+		// Every struct level within the depth limit writes each member again: 4^8 innermost structs here, and with a few dozen
+		// members a text too long to ever finish.
+		LlvmType node = new();
+		node.Kind = LlvmTypeKind.Struct;
+		LlvmType pointer = new();
+		pointer.Kind = LlvmTypeKind.Pointer;
+		pointer.ElementType = node;
+		for (int i = 0; i < 4; i++)
+		{
+			node.Members.Add(pointer);
+		}
+
+		string text = node.ToString();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(text.Length).IsLessThan(2048);
+			await Assert.That(text).StartsWith("{ { { ");
+			await Assert.That(text).Contains("...");
+		}
+	}
+
+	[Test]
+	public async Task NestedStructsThatShareTheirMembersAreWrittenShort()
+	{
+		// Sixteen levels of structs that each hold the level below twice describe 2^16 floats.
+		LlvmType level = new();
+		level.Kind = LlvmTypeKind.Float;
+		for (int i = 0; i < 16; i++)
+		{
+			LlvmType pair = new();
+			pair.Kind = LlvmTypeKind.Struct;
+			pair.Members.Add(level);
+			pair.Members.Add(level);
+			level = pair;
+		}
+
+		string text = level.ToString();
+
+		await Assert.That(text.Length).IsLessThan(2048);
+	}
+
+	[Test]
 	public async Task AggregateConstantThatContainsItselfIsRejected()
 	{
 		DxilModuleBuilder builder = new();
