@@ -23,11 +23,13 @@ namespace AssetRipper.Export.Tests.Scripts;
 /// <remarks>
 /// The corpus imitates Netcode for GameObjects: its IL post-processor gives game classes overrides of
 /// <c>protected internal</c> members of the package's assembly, and those overrides keep the base member's attributes.
+/// It also imitates Mirror, whose weaver gives game classes <c>public</c> overrides of <c>protected</c> members.
 /// </remarks>
 internal class OverrideAccessibilityTests
 {
 	private const string GameAssembly = "Assembly-CSharp";
 	private const string NetcodeAssembly = "Unity.Netcode.Runtime";
+	private const string MirrorAssembly = "Mirror";
 	private const string CoreAssembly = "Game.Core";
 	private static readonly UnityVersion Unity2021 = UnityVersion.Parse("2021.3.58f1");
 
@@ -123,6 +125,55 @@ internal class OverrideAccessibilityTests
 	}
 
 	[Test]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task AnExpressionBodiedOverrideGetsTheRequiredAccessibility(bool grantsAccess)
+	{
+		// Scout's getters are protected, as if the game was compiled against a Netcode build without InternalsVisibleTo.
+		// The decompiler writes a getter-only override without an accessor modifier as an expression body.
+		string scout = ReadScript(Export(ScriptExportMode.Hybrid, grantsAccess ? GameAssembly : null), "Scout.cs");
+		string accessibility = grantsAccess ? "protected internal" : "protected";
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(scout).Contains($"\t{accessibility} override int Level => 0;");
+			await Assert.That(scout).Contains($"\t{accessibility} override int this[int index] => 0;").Because("Player's indexer, which Scout overrides, follows the same rule");
+		}
+	}
+
+	[Test]
+	public async Task PublicOverridesOfProtectedMembersBecomeProtected()
+	{
+		// Mirror's weaver declares the overrides it adds public, also where the base member is protected.
+		VirtualFileSystem fileSystem = Export(ScriptExportMode.Hybrid, null);
+		string door = ReadScript(fileSystem, "Door.cs");
+		string slidingDoor = ReadScript(fileSystem, "SlidingDoor.cs");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(door).Contains("protected override void SerializeSyncVars()");
+			await Assert.That(door).Matches(@"protected override int SyncInterval\s*\{\s*get\s*\{[^}]*\}\s*set");
+			await Assert.That(slidingDoor).Contains("protected override void SerializeSyncVars()").Because("Door's method, which SlidingDoor overrides, is now protected");
+			await Assert.That(slidingDoor).Matches(@"protected override int SyncInterval\s*\{\s*get");
+			await Assert.That(slidingDoor).DoesNotContain("public override");
+			await Assert.That(slidingDoor).DoesNotContain("public get");
+		}
+	}
+
+	[Test]
+	public async Task AnExpressionBodyBecomesAGetterWhenTheGetterNeedsItsOwnModifier()
+	{
+		// Mirror's Priority has a protected getter and a public setter, and Door overrides the getter as public.
+		string door = ReadScript(Export(ScriptExportMode.Hybrid, null), "Door.cs");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(door).Matches(@"public override int Priority\s*\{\s*protected get\s*\{\s*return 0;\s*\}\s*\}");
+			await Assert.That(door).DoesNotContain("Priority =>");
+		}
+	}
+
+	[Test]
 	public async Task AnOverrideInAnotherDecompiledAssemblyCountsAsRewritten()
 	{
 		// Game.Core grants the game internal access, and its Hero base class overrides a protected internal member of Netcode.
@@ -138,16 +189,18 @@ internal class OverrideAccessibilityTests
 	}
 
 	/// <summary>
-	/// Exports a game made of a Netcode-like package, an extra game assembly and Assembly-CSharp.
+	/// Exports a game made of a Netcode-like package, a Mirror-like package, an extra game assembly and Assembly-CSharp.
 	/// </summary>
 	/// <param name="mode">The script export mode.</param>
-	/// <param name="friend">The value of the package's InternalsVisibleTo attribute, or null for none.</param>
+	/// <param name="friend">The value of the Netcode-like package's InternalsVisibleTo attribute, or null for none.</param>
 	private static VirtualFileSystem Export(ScriptExportMode mode, string? friend)
 	{
 		MonoManager manager = new((_) => { });
 		manager.Initialize(new MixedGameStructure([], LocalFileSystem.Instance));
 		ModuleDefinition unityEngine = manager.Load(typeof(UnityEngine.Object).Assembly.Location, LocalFileSystem.Instance).ManifestModule!;
 		TypeDefinition monoBehaviour = unityEngine.TopLevelTypes.Single(t => t.Name == "MonoBehaviour");
+		const MethodAttributes Accessor = MethodAttributes.SpecialName;
+		const MethodAttributes BaseVirtual = MethodAttributes.Virtual | MethodAttributes.NewSlot;
 
 		ModuleDefinition netcode = CreateModule(NetcodeAssembly, unityEngine);
 		if (friend is not null)
@@ -156,8 +209,23 @@ internal class OverrideAccessibilityTests
 		}
 		TypeDefinition networkBehaviour = AddType(netcode, monoBehaviour, "Unity.Netcode", "NetworkBehaviour");
 		AddDefaultMember(networkBehaviour);
-		AddMembers(networkBehaviour, MethodAttributes.Virtual | MethodAttributes.NewSlot);
+		AddMembers(networkBehaviour, BaseVirtual);
+		// protected internal virtual int Level { get; }
+		AddProperty(networkBehaviour, "Level", AddMethod(networkBehaviour, "get_Level", MethodSignature.CreateInstance(netcode.CorLibTypeFactory.Int32), MethodAttributes.FamilyOrAssembly | Accessor | BaseVirtual, ReturnZero()), null);
 		Read(manager, netcode);
+
+		ModuleDefinition mirror = CreateModule(MirrorAssembly, unityEngine);
+		TypeDefinition mirrorBehaviour = AddType(mirror, monoBehaviour, "Mirror", "NetworkBehaviour");
+		AddMethod(mirrorBehaviour, "SerializeSyncVars", MethodSignature.CreateInstance(mirror.CorLibTypeFactory.Void), MethodAttributes.Family | BaseVirtual, new CilInstruction(CilOpCodes.Ret));
+		// protected virtual int SyncInterval { get; set; }
+		AddProperty(mirrorBehaviour, "SyncInterval",
+			AddMethod(mirrorBehaviour, "get_SyncInterval", MethodSignature.CreateInstance(mirror.CorLibTypeFactory.Int32), MethodAttributes.Family | Accessor | BaseVirtual, ReturnZero()),
+			AddMethod(mirrorBehaviour, "set_SyncInterval", MethodSignature.CreateInstance(mirror.CorLibTypeFactory.Void, [mirror.CorLibTypeFactory.Int32]), MethodAttributes.Family | Accessor | BaseVirtual, new CilInstruction(CilOpCodes.Ret)));
+		// public virtual int Priority { protected get; set; }
+		AddProperty(mirrorBehaviour, "Priority",
+			AddMethod(mirrorBehaviour, "get_Priority", MethodSignature.CreateInstance(mirror.CorLibTypeFactory.Int32), MethodAttributes.Family | Accessor | BaseVirtual, ReturnZero()),
+			AddMethod(mirrorBehaviour, "set_Priority", MethodSignature.CreateInstance(mirror.CorLibTypeFactory.Void, [mirror.CorLibTypeFactory.Int32]), MethodAttributes.Public | Accessor | BaseVirtual, new CilInstruction(CilOpCodes.Ret)));
+		Read(manager, mirror);
 
 		ModuleDefinition core = CreateModule(CoreAssembly, unityEngine);
 		AddInternalsVisibleTo(core, GameAssembly);
@@ -177,6 +245,21 @@ internal class OverrideAccessibilityTests
 		AddMethod(relay, "Ping", MethodSignature.CreateInstance(game.CorLibTypeFactory.Void), MethodAttributes.FamilyOrAssembly | MethodAttributes.Virtual | MethodAttributes.NewSlot, new CilInstruction(CilOpCodes.Ret));
 		TypeDefinition relayChild = AddType(game, relay, null, "RelayChild");
 		AddMethod(relayChild, "Ping", MethodSignature.CreateInstance(game.CorLibTypeFactory.Void), MethodAttributes.Family | MethodAttributes.Virtual, new CilInstruction(CilOpCodes.Ret));
+		// Getter-only overrides that are protected, whether or not Netcode grants internal access.
+		TypeDefinition scout = AddType(game, player, null, "Scout");
+		AddDefaultMember(scout);
+		AddProperty(scout, "Level", AddMethod(scout, "get_Level", MethodSignature.CreateInstance(game.CorLibTypeFactory.Int32), MethodAttributes.Family | Accessor | MethodAttributes.Virtual, ReturnZero()), null);
+		AddIndexer(scout, MethodAttributes.Family | Accessor | MethodAttributes.Virtual);
+		// The overrides Mirror's weaver adds, which are public whatever the base member's accessibility.
+		TypeDefinition door = AddType(game, mirrorBehaviour, null, "Door");
+		AddMethod(door, "SerializeSyncVars", MethodSignature.CreateInstance(game.CorLibTypeFactory.Void), MethodAttributes.Public | MethodAttributes.Virtual, new CilInstruction(CilOpCodes.Ret));
+		AddProperty(door, "SyncInterval",
+			AddMethod(door, "get_SyncInterval", MethodSignature.CreateInstance(game.CorLibTypeFactory.Int32), MethodAttributes.Public | Accessor | MethodAttributes.Virtual, ReturnZero()),
+			AddMethod(door, "set_SyncInterval", MethodSignature.CreateInstance(game.CorLibTypeFactory.Void, [game.CorLibTypeFactory.Int32]), MethodAttributes.Public | Accessor | MethodAttributes.Virtual, new CilInstruction(CilOpCodes.Ret)));
+		AddProperty(door, "Priority", AddMethod(door, "get_Priority", MethodSignature.CreateInstance(game.CorLibTypeFactory.Int32), MethodAttributes.Public | Accessor | MethodAttributes.Virtual, ReturnZero()), null);
+		TypeDefinition slidingDoor = AddType(game, door, null, "SlidingDoor");
+		AddMethod(slidingDoor, "SerializeSyncVars", MethodSignature.CreateInstance(game.CorLibTypeFactory.Void), MethodAttributes.Public | MethodAttributes.Virtual, new CilInstruction(CilOpCodes.Ret));
+		AddProperty(slidingDoor, "SyncInterval", AddMethod(slidingDoor, "get_SyncInterval", MethodSignature.CreateInstance(game.CorLibTypeFactory.Int32), MethodAttributes.Public | Accessor | MethodAttributes.Virtual, ReturnZero()), null);
 		Read(manager, game);
 
 		ProcessedAssetCollection collection = AssetCreator.CreateCollection(Unity2021);
@@ -224,11 +307,7 @@ internal class OverrideAccessibilityTests
 		AddProperty(type, "Health", healthGetter,
 			AddMethod(type, "set_Health", MethodSignature.CreateInstance(types.Void, [types.Int32]), FamilyOrAssembly | Accessor | virtualness, new CilInstruction(CilOpCodes.Ret)));
 		// protected internal int this[int index] { get; }
-		MethodDefinition item = AddMethod(type, "get_Item", MethodSignature.CreateInstance(types.Int32, [types.Int32]), FamilyOrAssembly | Accessor | virtualness, ReturnZero());
-		item.ParameterDefinitions.Add(new ParameterDefinition(1, "index", default));
-		PropertyDefinition indexer = new("Item", default, PropertySignature.CreateInstance(types.Int32, [types.Int32]));
-		indexer.SetSemanticMethods(item, null);
-		type.Properties.Add(indexer);
+		AddIndexer(type, FamilyOrAssembly | Accessor | virtualness);
 		// protected internal event Action Spawned
 		TypeReference action = new(module, types.CorLibScope, "System", "Action");
 		TypeSignature actionType = action.ToTypeSignature(false);
@@ -241,12 +320,25 @@ internal class OverrideAccessibilityTests
 		type.Events.Add(spawned);
 	}
 
-	private static void AddProperty(TypeDefinition type, string name, MethodDefinition? getter, MethodDefinition setter)
+	private static void AddProperty(TypeDefinition type, string name, MethodDefinition? getter, MethodDefinition? setter)
 	{
-		setter.ParameterDefinitions.Add(new ParameterDefinition(1, "value", default));
+		setter?.ParameterDefinitions.Add(new ParameterDefinition(1, "value", default));
 		PropertyDefinition property = new(name, default, PropertySignature.CreateInstance(type.DeclaringModule!.CorLibTypeFactory.Int32));
 		property.SetSemanticMethods(getter, setter);
 		type.Properties.Add(property);
+	}
+
+	/// <summary>
+	/// Adds <c>int this[int index] { get; }</c>, which the type needs <see cref="AddDefaultMember"/> for.
+	/// </summary>
+	private static void AddIndexer(TypeDefinition type, MethodAttributes attributes)
+	{
+		CorLibTypeFactory types = type.DeclaringModule!.CorLibTypeFactory;
+		MethodDefinition item = AddMethod(type, "get_Item", MethodSignature.CreateInstance(types.Int32, [types.Int32]), attributes, ReturnZero());
+		item.ParameterDefinitions.Add(new ParameterDefinition(1, "index", default));
+		PropertyDefinition indexer = new("Item", default, PropertySignature.CreateInstance(types.Int32, [types.Int32]));
+		indexer.SetSemanticMethods(item, null);
+		type.Properties.Add(indexer);
 	}
 
 	private static CilInstruction[] ReturnNull()

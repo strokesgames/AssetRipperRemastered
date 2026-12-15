@@ -59,19 +59,21 @@ internal sealed class OverrideAccessibilityTransform : IAstTransform
 		{
 			return;
 		}
-		(Accessor? getter, Accessor? setter) = declaration switch
+		(Accessor? getter, Accessor? setter, Expression? expressionBody) = declaration switch
 		{
-			PropertyDeclaration property => (property.Getter, property.Setter),
-			IndexerDeclaration indexer => (indexer.Getter, indexer.Setter),
-			_ => (null, null),
+			PropertyDeclaration property => (property.Getter, property.Setter, property.ExpressionBody),
+			IndexerDeclaration indexer => (indexer.Getter, indexer.Setter, indexer.ExpressionBody),
+			_ => (null, null, null),
 		};
-		if ((getter is null) != (required.Getter is null) || (setter is null) != (required.Setter is null))
+		// The decompiler writes a getter-only property as an expression body when its getter has no modifier.
+		bool hasGetter = getter is not null || expressionBody is not null;
+		if (hasGetter != (required.Getter is not null) || (setter is null) != (required.Setter is null))
 		{
 			// The declaration does not have the accessors of the property in metadata, so it is left alone.
 			return;
 		}
 		// An accessor without a modifier has the accessibility of its property.
-		Accessibility? currentGetter = getter is null ? null : GetAccessibility(getter.Modifiers) ?? current;
+		Accessibility? currentGetter = hasGetter ? GetAccessibility(getter?.Modifiers ?? Modifiers.None) ?? current : null;
 		Accessibility? currentSetter = setter is null ? null : GetAccessibility(setter.Modifiers) ?? current;
 		if (current == required.Property && currentGetter == required.Getter && currentSetter == required.Setter)
 		{
@@ -84,9 +86,34 @@ internal sealed class OverrideAccessibilityTransform : IAstTransform
 			return;
 		}
 
+		if (expressionBody is not null && required.Getter != required.Property)
+		{
+			// Only an accessor can have its own modifier, so the expression body becomes the body of a getter.
+			getter = ToGetter(declaration, expressionBody);
+		}
 		declaration.Modifiers = WithAccessibility(declaration.Modifiers, required.Property);
 		RewriteAccessor(getter, required.Getter, required.Property);
 		RewriteAccessor(setter, required.Setter, required.Property);
+	}
+
+	/// <summary>
+	/// Replaces the expression body of a property or indexer with a getter that returns the expression.
+	/// </summary>
+	private static Accessor ToGetter(EntityDeclaration declaration, Expression expressionBody)
+	{
+		// A node can only have one parent, so the expression leaves the declaration before it joins the getter.
+		expressionBody.Remove();
+		Accessor getter = new(AccessorKind.Getter);
+		getter.Body = new BlockStatement(new ReturnStatement(expressionBody));
+		if (declaration is PropertyDeclaration property)
+		{
+			property.Getter = getter;
+		}
+		else if (declaration is IndexerDeclaration indexer)
+		{
+			indexer.Getter = getter;
+		}
+		return getter;
 	}
 
 	private static void RewriteAccessor(Accessor? accessor, Accessibility? required, Accessibility property)
