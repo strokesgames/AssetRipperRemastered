@@ -7,7 +7,7 @@ namespace AssetRipper.ShaderDecompiler.Gles;
 /// </summary>
 /// <remarks>
 /// Identifiers left after macro expansion count as 0. Division by zero gives 0 instead of failing, since such branches are
-/// normally inactive anyway.
+/// normally inactive anyway. Nesting deeper than <see cref="GlslParser.MaxDepth"/> is an error, as in the parser.
 /// </remarks>
 internal static class GlslConstantExpression
 {
@@ -32,30 +32,39 @@ internal static class GlslConstantExpression
 	/// <param name="position">The first token; on return, the first token after the expression.</param>
 	public static long Evaluate(IReadOnlyList<string> tokens, ref int position)
 	{
-		long condition = EvaluateBinary(tokens, ref position, 0);
+		return Evaluate(tokens, ref position, 0);
+	}
+
+	private static long Evaluate(IReadOnlyList<string> tokens, ref int position, int depth)
+	{
+		if (depth > GlslParser.MaxDepth)
+		{
+			throw new GlslTranslationException($"An #if expression nests more than {GlslParser.MaxDepth} levels deep.");
+		}
+		long condition = EvaluateBinary(tokens, ref position, 0, depth);
 		if (position < tokens.Count && tokens[position] == "?")
 		{
 			position++;
-			long whenTrue = Evaluate(tokens, ref position);
+			long whenTrue = Evaluate(tokens, ref position, depth + 1);
 			Expect(tokens, ref position, ":");
-			long whenFalse = Evaluate(tokens, ref position);
+			long whenFalse = Evaluate(tokens, ref position, depth + 1);
 			return condition != 0 ? whenTrue : whenFalse;
 		}
 		return condition;
 	}
 
-	private static long EvaluateBinary(IReadOnlyList<string> tokens, ref int position, int level)
+	private static long EvaluateBinary(IReadOnlyList<string> tokens, ref int position, int level, int depth)
 	{
 		if (level == BinaryLevels.Length)
 		{
-			return EvaluateUnary(tokens, ref position);
+			return EvaluateUnary(tokens, ref position, depth);
 		}
-		long left = EvaluateBinary(tokens, ref position, level + 1);
+		long left = EvaluateBinary(tokens, ref position, level + 1, depth);
 		while (position < tokens.Count && BinaryLevels[level].Contains(tokens[position], StringComparer.Ordinal))
 		{
 			string op = tokens[position];
 			position++;
-			long right = EvaluateBinary(tokens, ref position, level + 1);
+			long right = EvaluateBinary(tokens, ref position, level + 1, depth);
 			left = unchecked(op switch
 			{
 				"||" => (left != 0 || right != 0) ? 1 : 0,
@@ -81,27 +90,31 @@ internal static class GlslConstantExpression
 		return left;
 	}
 
-	private static long EvaluateUnary(IReadOnlyList<string> tokens, ref int position)
+	private static long EvaluateUnary(IReadOnlyList<string> tokens, ref int position, int depth)
 	{
 		if (position >= tokens.Count)
 		{
 			throw new GlslTranslationException("Unexpected end of #if expression.");
+		}
+		if (depth > GlslParser.MaxDepth)
+		{
+			throw new GlslTranslationException($"An #if expression nests more than {GlslParser.MaxDepth} levels deep.");
 		}
 		string token = tokens[position];
 		position++;
 		switch (token)
 		{
 			case "!":
-				return EvaluateUnary(tokens, ref position) == 0 ? 1 : 0;
+				return EvaluateUnary(tokens, ref position, depth + 1) == 0 ? 1 : 0;
 			case "~":
-				return ~EvaluateUnary(tokens, ref position);
+				return ~EvaluateUnary(tokens, ref position, depth + 1);
 			case "-":
-				return unchecked(-EvaluateUnary(tokens, ref position));
+				return unchecked(-EvaluateUnary(tokens, ref position, depth + 1));
 			case "+":
-				return EvaluateUnary(tokens, ref position);
+				return EvaluateUnary(tokens, ref position, depth + 1);
 			case "(":
 				{
-					long value = Evaluate(tokens, ref position);
+					long value = Evaluate(tokens, ref position, depth + 1);
 					Expect(tokens, ref position, ")");
 					return value;
 				}

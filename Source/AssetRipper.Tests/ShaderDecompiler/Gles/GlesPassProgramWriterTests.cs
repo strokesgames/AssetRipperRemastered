@@ -137,6 +137,25 @@ internal class GlesPassProgramWriterTests
 		}
 	}
 
+	[Test]
+	public async Task DeeplyNestedProgramFailsItsVariantWithAStub()
+	{
+		string expression = new string('(', 200) + "vs_TEXCOORD0.x" + new string(')', 200);
+		string program = GlesTestPrograms.Fragment(string.Empty, $"SV_Target0 = vec4({expression});");
+		IShader shader = CreateShader([(program, [])]);
+
+		PassReport pass = ShaderDecompilation.Decompile(shader).Passes.Single();
+		VariantReport variant = pass.Variants.Single();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(variant.Status).IsEqualTo(DecompilationStatus.Failed);
+			await Assert.That(variant.Stages.All(s => s.Status == DecompilationStatus.Failed)).IsTrue();
+			await Assert.That(variant.Stages[1].Reasons[0]).Contains("more than 128 levels deep");
+			await Assert.That(pass.HlslProgram).Contains("// The GLSL program could not be translated:");
+		}
+	}
+
 	/// <summary>
 	/// Creates a 2022.3 shader with one pass whose vertex program has one GLES3 sub-program per entry of <paramref name="programs"/>.
 	/// </summary>

@@ -10,14 +10,27 @@ namespace AssetRipper.ShaderDecompiler.Gles;
 /// <remarks>
 /// Unity stores both stages of a GLSL program in one text, inside <c>#ifdef VERTEX</c> and <c>#ifdef FRAGMENT</c>, so preprocessing
 /// with one stage macro defined selects that stage. Identifiers in #if expressions that are not macros count as 0, as in C.
-/// #pragma and #line are dropped.
+/// #pragma and #line are dropped. Macro expansion is limited in depth and in the number of tokens it produces, so that a malformed
+/// program fails to translate instead of exhausting the stack or the memory.
 /// </remarks>
 internal sealed class GlslPreprocessor
 {
+	/// <summary>
+	/// The number of tokens macro expansion may produce for each character of the source, on top of <see cref="MinimumExpansionBudget"/>.
+	/// </summary>
+	private const int ExpansionBudgetPerCharacter = 16;
+
+	/// <summary>
+	/// The number of tokens macro expansion may always produce.
+	/// </summary>
+	private const long MinimumExpansionBudget = 1 << 20;
+
 	private readonly Dictionary<string, GlslMacro> macros = new(StringComparer.Ordinal);
 	private readonly List<string> extensions = [];
 	private int version = 100;
 	private bool isEs;
+	private int expansionDepth;
+	private long expansionBudget;
 
 	/// <summary>
 	/// One level of conditional compilation.
@@ -47,6 +60,7 @@ internal sealed class GlslPreprocessor
 	private string Run(string source)
 	{
 		string code = RemoveComments(source.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\\\n", string.Empty, StringComparison.Ordinal));
+		expansionBudget = MinimumExpansionBudget + (long)ExpansionBudgetPerCharacter * code.Length;
 		StringBuilder output = new(code.Length);
 		Stack<Conditional> conditions = new();
 		bool active = true;
@@ -214,6 +228,11 @@ internal sealed class GlslPreprocessor
 	/// </summary>
 	private List<string> Expand(List<string> tokens, HashSet<string> disabled)
 	{
+		expansionDepth++;
+		if (expansionDepth > GlslParser.MaxDepth)
+		{
+			throw new GlslTranslationException($"Macros expand inside each other more than {GlslParser.MaxDepth} levels deep.");
+		}
 		List<string> output = new(tokens.Count);
 		int i = 0;
 		while (i < tokens.Count)
@@ -251,6 +270,13 @@ internal sealed class GlslPreprocessor
 			}
 			output.Add(token);
 			i++;
+		}
+		expansionDepth--;
+		// Every level counts the tokens it returns, so nested expansions count more than once; the budget allows for that.
+		expansionBudget -= output.Count;
+		if (expansionBudget < 0)
+		{
+			throw new GlslTranslationException("Macro expansion produces far more text than the program has.");
 		}
 		return output;
 	}

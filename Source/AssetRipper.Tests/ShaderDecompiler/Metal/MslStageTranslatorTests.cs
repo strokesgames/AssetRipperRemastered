@@ -521,4 +521,49 @@ internal class MslStageTranslatorTests
 			}
 		}
 	}
+
+	[Test]
+	public async Task HelperFunctionsCallingEachOtherTooDeeplyAreAnError()
+	{
+		// Helpers are translated on first use, from inside the code that calls them, so a long chain of calls nests.
+		string helpers = string.Concat(Enumerable.Range(0, 200).Select(i => $"float f{i}(float x) {{ return f{i + 1}(x); }}\n")) + "float f200(float x) { return x; }\n";
+		string source = MetalTranslation.Header + helpers + """
+			struct Mtl_FragmentOut
+			{
+			    float4 SV_Target0 [[ color(0) ]];
+			};
+			fragment Mtl_FragmentOut xlatMtlMain()
+			{
+			    Mtl_FragmentOut output;
+			    output.SV_Target0 = float4(f0(1.0));
+			    return output;
+			}
+			""";
+
+		await Assert.That(() => MetalTranslation.Translate(source, ShaderType.Fragment)).Throws<MetalProgramException>().WithMessageContaining("more than 256 levels deep");
+	}
+
+	[Test]
+	public async Task HelperFunctionsCallingEachOtherWithinTheLimitTranslate()
+	{
+		string helpers = string.Concat(Enumerable.Range(0, 20).Select(i => $"float f{i}(float x) {{ return f{i + 1}(x) + 1.0; }}\n")) + "float f20(float x) { return x; }\n";
+		MetalStageTranslation translation = MetalTranslation.Translate(MetalTranslation.Header + helpers + """
+			struct Mtl_FragmentOut
+			{
+			    float4 SV_Target0 [[ color(0) ]];
+			};
+			fragment Mtl_FragmentOut xlatMtlMain()
+			{
+			    Mtl_FragmentOut output;
+			    output.SV_Target0 = float4(f0(1.0));
+			    return output;
+			}
+			""", ShaderType.Fragment);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(translation.Unsupported).IsEmpty();
+			await Assert.That(translation.Declarations.Count(d => d.Kind == MetalDeclarationKind.Function)).IsEqualTo(21);
+		}
+	}
 }

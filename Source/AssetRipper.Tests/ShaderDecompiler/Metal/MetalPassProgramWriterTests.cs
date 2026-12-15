@@ -141,6 +141,28 @@ internal class MetalPassProgramWriterTests
 		}
 	}
 
+	[Test]
+	public async Task DeeplyNestedProgramFailsItsStage()
+	{
+		string expression = new string('(', 200) + "input.TEXCOORD0.x" + new string(')', 200);
+		string fragment = MetalTestShaders.Fragment(string.Empty, $"    output.SV_Target0 = float4({expression});");
+		IShader shader = MetalTestShaders.CreateShader(BuildTarget.iOS,
+		[
+			(ShaderType.Vertex, MetalTestShaders.PassThroughVertex, []),
+			(ShaderType.Fragment, fragment, []),
+		]);
+
+		PassReport pass = ShaderDecompilation.Decompile(shader).Passes.Single();
+		StageReport fragmentStage = pass.Variants.Single().Stages.Single(s => s.Stage == nameof(ShaderType.Fragment));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fragmentStage.Status).IsEqualTo(DecompilationStatus.Failed);
+			await Assert.That(fragmentStage.Reasons.Single()).StartsWith("MslSyntaxException: Nesting deeper than 128 levels");
+			await Assert.That(pass.HlslProgram).Contains("// ERROR: the fragment program could not be translated; this is a stub.");
+		}
+	}
+
 	private static PassReport DecompileNormalMapShader(BuildTarget buildTarget)
 	{
 		IShader shader = MetalTestShaders.CreateShader(buildTarget,

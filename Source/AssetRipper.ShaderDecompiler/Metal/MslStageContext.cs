@@ -231,6 +231,32 @@ internal sealed partial class MslStageContext
 	public bool RequiresShaderModel5 { get; set; }
 
 	/// <summary>
+	/// The deepest nesting of statements and expressions the translation follows. It counts across the helper functions that
+	/// are translated on first use from inside other code, which the parser's own limit does not cover.
+	/// </summary>
+	public const int MaxNesting = 2 * MslParser.MaxDepth;
+
+	private int nesting;
+
+	/// <summary>
+	/// Enters one level of statement or expression nesting; <see cref="LeaveNesting"/> leaves it.
+	/// </summary>
+	/// <exception cref="MetalProgramException">The code nests deeper than <see cref="MaxNesting"/> levels.</exception>
+	public void EnterNesting()
+	{
+		nesting++;
+		if (nesting > MaxNesting)
+		{
+			throw new MetalProgramException($"The code nests more than {MaxNesting} levels deep, counting the helper functions it calls.");
+		}
+	}
+
+	/// <summary>
+	/// Leaves one level of statement or expression nesting.
+	/// </summary>
+	public void LeaveNesting() => nesting--;
+
+	/// <summary>
 	/// The struct, constant and helper function declarations requested so far, in dependency order.
 	/// </summary>
 	public IEnumerable<MetalDeclaration> CodeDeclarations => structDeclarations.Concat(constantDeclarations).Concat(functionDeclarations);

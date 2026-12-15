@@ -98,6 +98,13 @@ internal sealed class MslStatementTranslator(MslStageContext context, MslType re
 
 	private void TranslateStatement(MslStatement statement, List<string> output, int indent)
 	{
+		context.EnterNesting();
+		TranslateNestedStatement(statement, output, indent);
+		context.LeaveNesting();
+	}
+
+	private void TranslateNestedStatement(MslStatement statement, List<string> output, int indent)
+	{
 		string prefix = Indent(indent);
 		switch (statement)
 		{

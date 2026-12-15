@@ -3,8 +3,19 @@ namespace AssetRipper.ShaderDecompiler.Gles;
 /// <summary>
 /// A recursive descent parser for preprocessed GLSL (ES 1.00 to 3.20 and desktop GLSL as Unity's compilers emit it).
 /// </summary>
+/// <remarks>
+/// Nesting is limited to <see cref="MaxDepth"/> levels: statements and parenthesized or nested expressions while parsing, and the
+/// height of every expression tree, which also grows with chains such as <c>a + b + c</c>. Unity's compilers nest far less. The
+/// limit turns a malformed program into a translation error instead of a stack overflow, here and in the translation, which
+/// recurses over the same trees.
+/// </remarks>
 internal sealed class GlslParser
 {
+	/// <summary>
+	/// The deepest nesting of statements and expressions, and the tallest expression tree, the parser accepts.
+	/// </summary>
+	public const int MaxDepth = 128;
+
 	private static readonly string[][] BinaryLevels =
 	[
 		["||"],
@@ -29,6 +40,12 @@ internal sealed class GlslParser
 	private readonly List<GlslToken> tokens;
 	private readonly HashSet<string> structNames = new(StringComparer.Ordinal);
 	private int position;
+	private int depth;
+
+	/// <summary>
+	/// The height of the tree the last expression method returned: 1 for a leaf, one more than the tallest operand otherwise.
+	/// </summary>
+	private int height;
 
 	private GlslParser(List<GlslToken> tokens)
 	{
@@ -118,6 +135,35 @@ internal sealed class GlslParser
 	private bool IsTypeName(GlslToken token)
 	{
 		return token.Kind == GlslTokenKind.Identifier && (GlslType.IsBuiltinTypeName(token.Text) || structNames.Contains(token.Text));
+	}
+
+	/// <summary>
+	/// Enters one level of nesting; the caller decrements <see cref="depth"/> when it leaves.
+	/// </summary>
+	private void Enter()
+	{
+		depth++;
+		if (depth > MaxDepth)
+		{
+			throw TooDeep();
+		}
+	}
+
+	/// <summary>
+	/// Records the height of the expression being returned.
+	/// </summary>
+	private void SetHeight(int value)
+	{
+		if (value > MaxDepth)
+		{
+			throw TooDeep();
+		}
+		height = value;
+	}
+
+	private GlslTranslationException TooDeep()
+	{
+		return new GlslTranslationException($"The program nests statements or expressions more than {MaxDepth} levels deep on line {Current.Line}.");
 	}
 
 	private void ParseExternal(List<GlslExternalDeclaration> declarations)
@@ -374,6 +420,14 @@ internal sealed class GlslParser
 
 	private GlslStatement ParseStatement()
 	{
+		Enter();
+		GlslStatement statement = ParseNestedStatement();
+		depth--;
+		return statement;
+	}
+
+	private GlslStatement ParseNestedStatement()
+	{
 		if (Current.Is("{"))
 		{
 			return ParseBlockStatement();
@@ -525,22 +579,30 @@ internal sealed class GlslParser
 		{
 			return first;
 		}
+		int tallest = height;
 		List<GlslExpression> expressions = [first];
 		while (Accept(","))
 		{
 			expressions.Add(ParseAssignment());
+			tallest = Math.Max(tallest, height);
 		}
+		SetHeight(tallest + 1);
 		return new GlslSequenceExpression(expressions);
 	}
 
 	private GlslExpression ParseAssignment()
 	{
+		Enter();
 		GlslExpression left = ParseConditional();
 		if (Current.Kind == GlslTokenKind.Punctuator && AssignmentOperators.Contains(Current.Text))
 		{
+			int leftHeight = height;
 			string op = Next().Text;
-			return new GlslAssignmentExpression(op, left, ParseAssignment());
+			GlslExpression value = ParseAssignment();
+			SetHeight(Math.Max(leftHeight, height) + 1);
+			left = new GlslAssignmentExpression(op, left, value);
 		}
+		depth--;
 		return left;
 	}
 
@@ -549,9 +611,12 @@ internal sealed class GlslParser
 		GlslExpression condition = ParseBinary(0);
 		if (Accept("?"))
 		{
+			int tallest = height;
 			GlslExpression whenTrue = ParseExpression();
+			tallest = Math.Max(tallest, height);
 			Expect(":");
 			GlslExpression whenFalse = ParseAssignment();
+			SetHeight(Math.Max(tallest, height) + 1);
 			return new GlslConditionalExpression(condition, whenTrue, whenFalse);
 		}
 		return condition;
@@ -566,8 +631,11 @@ internal sealed class GlslParser
 		GlslExpression left = ParseBinary(level + 1);
 		while (Current.Kind == GlslTokenKind.Punctuator && BinaryLevels[level].Contains(Current.Text, StringComparer.Ordinal))
 		{
+			int leftHeight = height;
 			string op = Next().Text;
-			left = new GlslBinaryExpression(op, left, ParseBinary(level + 1));
+			GlslExpression right = ParseBinary(level + 1);
+			SetHeight(Math.Max(leftHeight, height) + 1);
+			left = new GlslBinaryExpression(op, left, right);
 		}
 		return left;
 	}
@@ -577,7 +645,11 @@ internal sealed class GlslParser
 		if (Current.Kind == GlslTokenKind.Punctuator && Current.Text is "+" or "-" or "!" or "~" or "++" or "--")
 		{
 			string op = Next().Text;
-			return new GlslUnaryExpression(op, ParseUnary(), false);
+			Enter();
+			GlslExpression operand = ParseUnary();
+			depth--;
+			SetHeight(height + 1);
+			return new GlslUnaryExpression(op, operand, false);
 		}
 		return ParsePostfix();
 	}
@@ -585,17 +657,20 @@ internal sealed class GlslParser
 	private GlslExpression ParsePostfix()
 	{
 		GlslExpression expression = ParsePrimary();
+		int expressionHeight = height;
 		while (true)
 		{
 			if (Accept("["))
 			{
 				GlslExpression index = ParseExpression();
 				Expect("]");
+				SetHeight(Math.Max(expressionHeight, height) + 1);
 				expression = new GlslIndexExpression(expression, index);
 			}
 			else if (Accept("."))
 			{
 				string member = ExpectIdentifier();
+				SetHeight(expressionHeight + 1);
 				if (Current.Is("("))
 				{
 					Next();
@@ -609,12 +684,15 @@ internal sealed class GlslParser
 			}
 			else if (Current.Is("++") || Current.Is("--"))
 			{
+				SetHeight(expressionHeight + 1);
 				expression = new GlslUnaryExpression(Next().Text, expression, true);
 			}
 			else
 			{
+				height = expressionHeight;
 				return expression;
 			}
+			expressionHeight = height;
 		}
 	}
 
@@ -625,9 +703,11 @@ internal sealed class GlslParser
 		{
 			case GlslTokenKind.IntLiteral:
 				Next();
+				SetHeight(1);
 				return new GlslLiteralExpression(token.Text, token.Text.EndsWith('u') || token.Text.EndsWith('U') ? GlslType.UInt : GlslType.Int);
 			case GlslTokenKind.FloatLiteral:
 				Next();
+				SetHeight(1);
 				return new GlslLiteralExpression(token.Text, GlslType.Float);
 			case GlslTokenKind.Punctuator when token.Text == "(":
 				{
@@ -641,29 +721,45 @@ internal sealed class GlslParser
 					Next();
 					if (token.Text is "true" or "false")
 					{
+						SetHeight(1);
 						return new GlslLiteralExpression(token.Text, GlslType.Bool);
 					}
 					if (Current.Is("("))
 					{
-						return new GlslCallExpression(token.Text, ParseArguments(), null, false);
+						List<GlslExpression> arguments = ParseArguments();
+						SetHeight(height + 1);
+						return new GlslCallExpression(token.Text, arguments, null, false);
 					}
 					if (Current.Is("[") && IsTypeName(token))
 					{
 						Next();
-						GlslExpression? size = Current.Is("]") ? null : ParseExpression();
+						GlslExpression? size = null;
+						int sizeHeight = 0;
+						if (!Current.Is("]"))
+						{
+							size = ParseExpression();
+							sizeHeight = height;
+						}
 						Expect("]");
-						return new GlslCallExpression(token.Text, ParseArguments(), size, true);
+						List<GlslExpression> elements = ParseArguments();
+						SetHeight(Math.Max(sizeHeight, height) + 1);
+						return new GlslCallExpression(token.Text, elements, size, true);
 					}
+					SetHeight(1);
 					return new GlslIdentifierExpression(token.Text);
 				}
 		}
 		throw Error("an expression");
 	}
 
+	/// <summary>
+	/// Parses a parenthesized argument list and sets <see cref="height"/> to the height of the tallest argument, or 0.
+	/// </summary>
 	private List<GlslExpression> ParseArguments()
 	{
 		Expect("(");
 		List<GlslExpression> arguments = [];
+		int tallest = 0;
 		if (Current.Is("void") && Peek(1).Is(")"))
 		{
 			Next();
@@ -671,11 +767,13 @@ internal sealed class GlslParser
 		while (!Accept(")"))
 		{
 			arguments.Add(ParseAssignment());
+			tallest = Math.Max(tallest, height);
 			if (!Current.Is(")"))
 			{
 				Expect(",");
 			}
 		}
+		height = tallest;
 		return arguments;
 	}
 }

@@ -49,7 +49,8 @@ internal sealed class MslExpressionTranslator
 	/// </summary>
 	public MslEmitted TranslateSpecial(MslExpression expression, MslType? expected = null)
 	{
-		return expression switch
+		context.EnterNesting();
+		MslEmitted result = expression switch
 		{
 			MslLiteralExpression literal => TranslateLiteral(literal),
 			MslIdentifierExpression identifier => TranslateIdentifier(identifier),
@@ -65,6 +66,8 @@ internal sealed class MslExpressionTranslator
 			MslCommaExpression comma => MslEmitted.Value(string.Join(", ", comma.Expressions.Select(e => Translate(e).Wrap(MslPrecedence.Assignment))), MslType.Unknown, MslPrecedence.Comma),
 			_ => Unsupported(expression.GetType().Name),
 		};
+		context.LeaveNesting();
+		return result;
 	}
 
 	private MslEmitted Unsupported(string construct)

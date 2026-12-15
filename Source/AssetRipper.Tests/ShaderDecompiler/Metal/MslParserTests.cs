@@ -120,4 +120,46 @@ internal class MslParserTests
 			await Assert.That(statements[1]).IsTypeOf<MslExpressionStatement>();
 		}
 	}
+
+	[Test]
+	public async Task ExpressionsWithinTheNestingLimitParse()
+	{
+		string parentheses = new string('(', 100) + "a" + new string(')', 100);
+		string chain = string.Join(" + ", Enumerable.Repeat("a", 100));
+
+		MslProgram program = MslParser.Parse($"float f(float a) {{ float b = {parentheses}; return {chain}; }}");
+
+		await Assert.That(program.Declarations.OfType<MslFunctionDeclaration>().Single().Body!.Statements.Count).IsEqualTo(2);
+	}
+
+	[Test]
+	[Arguments("parentheses")]
+	[Arguments("calls")]
+	[Arguments("indices")]
+	[Arguments("negations")]
+	[Arguments("casts")]
+	[Arguments("chain")]
+	[Arguments("members")]
+	[Arguments("initializers")]
+	[Arguments("statements")]
+	[Arguments("templates")]
+	public async Task DeepNestingIsASyntaxError(string kind)
+	{
+		const int Count = 100_000;
+		string source = kind switch
+		{
+			"parentheses" => $"float f(float a) {{ return {new string('(', Count)}a{new string(')', Count)}; }}",
+			"calls" => $"float f(float a) {{ return {string.Concat(Enumerable.Repeat("abs(", Count))}a{new string(')', Count)}; }}",
+			"indices" => $"float f(float a) {{ return a{string.Concat(Enumerable.Repeat("[a", Count))}{new string(']', Count)}; }}",
+			"negations" => $"float f(float a) {{ return {string.Concat(Enumerable.Repeat("- ", Count))}a; }}",
+			"casts" => $"float f(float a) {{ return {string.Concat(Enumerable.Repeat("(float)", Count))}a; }}",
+			"chain" => $"float f(float a) {{ return {string.Join(" + ", Enumerable.Repeat("a", Count))}; }}",
+			"members" => $"float f(float4 a) {{ return a{string.Concat(Enumerable.Repeat(".x", Count))}; }}",
+			"initializers" => $"constant float a[1] = {new string('{', Count)}1.0{new string('}', Count)};",
+			"statements" => $"void f(bool a) {{ {string.Concat(Enumerable.Repeat("if (a) ", Count))}return; }}",
+			_ => $"constant {string.Concat(Enumerable.Repeat("array<", Count))}float{string.Concat(Enumerable.Repeat(", 1>", Count))} a;",
+		};
+
+		await Assert.That(() => MslParser.Parse(MetalTranslation.Header + source)).Throws<MslSyntaxException>().WithMessageContaining("deeper than 128 levels");
+	}
 }

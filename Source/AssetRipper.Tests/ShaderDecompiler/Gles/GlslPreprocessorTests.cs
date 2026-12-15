@@ -1,4 +1,6 @@
 using AssetRipper.ShaderDecompiler.Gles;
+using System.Globalization;
+using System.Text;
 
 namespace AssetRipper.Tests.ShaderDecompiler.Gles;
 
@@ -91,5 +93,59 @@ internal class GlslPreprocessorTests
 	public async Task UnterminatedIfIsAnError()
 	{
 		await Assert.That(() => GlslPreprocessor.Process("#ifdef VERTEX\nint a;\n", ["VERTEX"])).Throws<GlslTranslationException>();
+	}
+
+	[Test]
+	public async Task MacrosThatExpandExponentiallyAreAnError()
+	{
+		// Each macro expands to two copies of the one before, so the last one would be 2^40 tokens.
+		StringBuilder source = new("#define M0 x x\n");
+		for (int i = 1; i <= 40; i++)
+		{
+			source.Append(CultureInfo.InvariantCulture, $"#define M{i} M{i - 1} M{i - 1}\n");
+		}
+		source.Append("M40\n");
+
+		await Assert.That(() => GlslPreprocessor.Process(source.ToString(), [])).Throws<GlslTranslationException>().WithMessageContaining("Macro expansion produces far more text");
+	}
+
+	[Test]
+	public async Task DeeplyNestedMacrosAreAnError()
+	{
+		StringBuilder source = new("#define M0 x\n");
+		for (int i = 1; i <= 1000; i++)
+		{
+			source.Append(CultureInfo.InvariantCulture, $"#define M{i} M{i - 1}\n");
+		}
+		source.Append("M1000\n");
+
+		await Assert.That(() => GlslPreprocessor.Process(source.ToString(), [])).Throws<GlslTranslationException>().WithMessageContaining("more than 128 levels deep");
+	}
+
+	[Test]
+	public async Task NestedMacrosWithinTheLimitExpand()
+	{
+		StringBuilder source = new("#define M0 x\n");
+		for (int i = 1; i <= 100; i++)
+		{
+			source.Append(CultureInfo.InvariantCulture, $"#define M{i} M{i - 1}\n");
+		}
+		source.Append("M100\n");
+
+		GlslPreprocessorResult result = GlslPreprocessor.Process(source.ToString(), []);
+
+		await Assert.That(result.Text.Trim()).IsEqualTo("x");
+	}
+
+	[Test]
+	[Arguments("(", ")")]
+	[Arguments("!", "")]
+	[Arguments("1 ? ", " : 0")]
+	public async Task DeeplyNestedIfExpressionsAreAnError(string prefix, string suffix)
+	{
+		const int Count = 100_000;
+		string expression = string.Concat(Enumerable.Repeat(prefix, Count)) + "1" + string.Concat(Enumerable.Repeat(suffix, Count));
+
+		await Assert.That(() => GlslPreprocessor.Process($"#if {expression}\nint a;\n#endif\n", [])).Throws<GlslTranslationException>().WithMessageContaining("more than 128 levels deep");
 	}
 }
