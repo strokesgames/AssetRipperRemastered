@@ -57,6 +57,7 @@ internal enum SpirvOp : ushort
 	CopyMemory = 63,
 	AccessChain = 65,
 	InBoundsAccessChain = 66,
+	ArrayLength = 68,
 	Decorate = 71,
 	MemberDecorate = 72,
 	DecorationGroup = 73,
