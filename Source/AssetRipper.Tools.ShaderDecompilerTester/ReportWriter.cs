@@ -398,7 +398,7 @@ internal static class ReportWriter
 					otherStages.Append(CultureInfo.InvariantCulture, $", {stage} {ok}/{compiled} ({Percent(ok, compiled)})");
 				}
 			}
-			builder.AppendLine(CultureInfo.InvariantCulture, $"D3DCompile: vertex {VertexOk}/{VertexCompiled} ({Percent(VertexOk, VertexCompiled)}), fragment {FragmentOk}/{FragmentCompiled} ({Percent(FragmentOk, FragmentCompiled)}){otherStages}, all stages {VariantsBothOk}/{VariantsCompiled} ({Percent(VariantsBothOk, VariantsCompiled)})");
+			builder.AppendLine(CultureInfo.InvariantCulture, $"D3DCompile: vertex {VertexOk}/{VertexCompiled} ({Percent(VertexOk, VertexCompiled)}), fragment {FragmentOk}/{FragmentCompiled} ({Percent(FragmentOk, FragmentCompiled)}){otherStages}, {(otherStages.Length == 0 ? "both" : "all stages")} {VariantsBothOk}/{VariantsCompiled} ({Percent(VariantsBothOk, VariantsCompiled)})");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"Unity sampler names: rejected in {SamplerPassesRejected}/{SamplerPassesChecked} passes ({SamplerShadersRejected} shaders)");
 			Match.AppendText(builder);
 			AppendTop(builder, "Samplers Unity would reject (passes)", RejectedSamplers, 15);

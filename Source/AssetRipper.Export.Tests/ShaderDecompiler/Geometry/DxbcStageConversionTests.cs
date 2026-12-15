@@ -176,6 +176,20 @@ internal class DxbcStageConversionTests
 	}
 
 	[Test]
+	public async Task RelativeOutputIndexOfAGeometryShaderFailsTheStage()
+	{
+		// mov o[r0.x + 1].x, l(1.0): the output registers are separate variables, so a computed index cannot be written.
+		DxbcContainer container = CreateContainer(
+		[
+			GeometryShader50, 0,
+			Token(Opcode.mov, 7), MaskOperand(Operand.Output, 0x1, 1) | (3u << 22), 1, SelectOperand(Operand.Temp, 0), 0, ScalarImmediate(), BitConverter.SingleToUInt32Bits(1f),
+			Token(Opcode.ret, 1),
+		]);
+
+		await Assert.That(() => Convert(container)).Throws<DxbcException>().WithMessageContaining("relative output", StringComparison.Ordinal);
+	}
+
+	[Test]
 	public async Task OnlyOneOfHullAndDomainIsRejected()
 	{
 		UShaderProgram hull = Convert(CreateHullShader());

@@ -988,6 +988,8 @@ internal sealed partial class DirectXProgramToUsil(DxbcContainer container)
 			case Operand.Output when outputsArePatchConstants:
 				FillPatchConstant(result, source);
 				break;
+			case Operand.Output when source.GetRelative(0) is not null && IsGeometryOrTessellationStage:
+				throw new DxbcException("A relative output register index is not supported.");
 			case Operand.Output:
 				result.OperandType = UsilOperandType.OutputRegister;
 				result.RegisterIndex = source.GetIndex(0);

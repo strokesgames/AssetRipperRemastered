@@ -28,6 +28,11 @@ internal sealed partial class DirectXProgramToUsil
 
 	private UsilStageInfo StageInfo => Shader.StageInfo ??= new UsilStageInfo();
 
+	/// <summary>
+	/// Whether the program is a geometry, hull or domain program.
+	/// </summary>
+	private bool IsGeometryOrTessellationStage => Shader.ShaderFunctionType is UShaderFunctionType.Geometry or UShaderFunctionType.Hull or UShaderFunctionType.Domain;
+
 	private void ConvertHull()
 	{
 		List<ShdrInstruction> shared = [];
