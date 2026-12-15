@@ -115,7 +115,7 @@ AssetRipperRemastered reads what AssetRipper reads. AssetRipper states that it s
 
 ## Testing
 
-- 1,553 automated tests (TUnit) run on GitHub Actions on every push to `main` ([remastered-ci.yml](.github/workflows/remastered-ci.yml)).
+- 2,080 automated tests (TUnit) run on GitHub Actions on every push to `main` ([remastered-ci.yml](.github/workflows/remastered-ci.yml)).
 - A test project built with Unity 2021.3, 2022.3, 6000.0 and 6000.3, as Mono and IL2CPP games, is exported and re-imported into the same Unity version, then compared with the original project.
 - The same test project built with Unity 7000.0.0a23 as a CoreCLR game is re-imported into Unity 7 (see above), and an exported `.unitypackage` is imported into a new Unity 6000.0 project with 0 import errors.
 - Real games, including Content Warning, Lethal Company, Among Us and the Shift At Midnight demo.

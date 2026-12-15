@@ -85,7 +85,7 @@ Statuses: `Ok` means every pass with programs was decompiled; `Partial` means ou
 
 The numbers come from the Debug build, with one export per configuration, the Decompilation (Beta) format and Shader Graph Reconstruction on, unless noted.
 
-**Content Warning** (Unity 6000.0, Windows, Direct3D 11): the project has 141 shader assets; the game's other shaders are Unity's built-in shaders, which the export references instead of copying. 132 are decompiled completely, and 9 are URP shaders whose passes were stripped from the build, written as ShaderLab without sub-shaders (`nothingToDecompile`). No shader falls back to the dummy shader; 366 passes and 3,119 of 3,119 variants are written. The game's one URP Unlit Shader Graph is rebuilt completely as nodes, and its fullscreen Shader Graph is reported as unsupported. Its 35 Amplify Shader Editor shaders carry Shader Graph's URP Unlit material editor and fallback but not its pass names, so they are not taken for Shader Graphs. Exports took 64 and 67 s with the option and 58 s without it (one machine, game already cached), of which the decompiler itself took about 4 s; the decompiled shaders take 37 MB. Without the option, the same 141 shader files are written, all of them dummy shaders, and no report.
+**Content Warning** (Unity 6000.0, Windows, Direct3D 11): the project has 141 shader assets; the game's other shaders are Unity's built-in shaders, which the export references instead of copying. 132 are decompiled completely, and 9 are URP shaders whose passes were stripped from the build, written as ShaderLab without sub-shaders (`nothingToDecompile`). No shader falls back to the dummy shader; 366 passes and 3,119 of 3,119 variants are written. The game's one URP Unlit Shader Graph is rebuilt completely as nodes, and its fullscreen Shader Graph is reported as unsupported. Its 35 Amplify Shader Editor shaders carry Shader Graph's URP Unlit material editor and fallback but not its pass names, so they are not taken for Shader Graphs. Exports took 64 and 67 s with the option and 58 s without it (one machine, game already cached), of which the decompiler itself took about 4 s; the decompiled shaders take 40.2 MB. Without the option, the same 141 shader files are written, all of them dummy shaders, and no report.
 
 **Shader test corpus.** A project with original test shaders (unlit, hand-written URP lit with normal maps, emission, alpha clip and shadows, transparent with stencil and vertex animation, integer and loop heavy math, the URP lit shader compiled with DXC, and two Shader Graphs), built for Windows, Android and macOS:
 
@@ -108,24 +108,24 @@ The export logs have no errors.
 
 The counts leave out the shaders without passes, for which Unity substitutes its error shader. Earlier imports found two ShaderLab problems that the Direct3D compiler check cannot see, both fixed before these numbers: property defaults written with exponents (`1E-05`, and Integer properties, whose default Unity stores as the bits of an int) and sub-shaders without passes.
 
-**Compared with the original programs.** The decompiler's test tool recompiles every written variant with the Direct3D shader compiler and compares the result with the original programs:
+**Compared with the original programs** (measured with the decompiler's branches before they were merged and before the final review fixes). The decompiler's test tool recompiles every written variant with the Direct3D shader compiler and compares the result with the original programs:
 
 - Direct3D 11: all 195 shaders of Content Warning including Unity's built-in ones; 3,389 of 3,389 variants compile, 84.5% of the recompiled stages have exactly the original interface (signatures, every constant buffer member at its offset, every resource in its register), 97.1% are within 10% of the original instruction count, and the mean opcode similarity is 0.988.
 - DXIL: the corpus shader compiled with DXC is the same source as one compiled with FXC. Its decompiled programs, recompiled with FXC, match the FXC programs' interface in 32 of 32 stages; the vertex, shadow and depth stages have identical opcode histograms, and the overall similarity is 0.958.
 - Vulkan, OpenGL ES and Metal, compared with the Direct3D 11 build of the same corpus: mean opcode similarity 0.979 (Vulkan), 0.970 (OpenGL ES) and 0.985 (Metal). The remaining differences are mostly real platform differences: mobile quality paths, OpenGL's depth and fog conventions, and uniforms or inputs the mobile compilers removed.
-- OpenGL ES on real games: in five Android and Quest game builds, 11,173 of 11,245 GLSL programs (99.4%) are translated and compile; the rest are video decoding programs that use external OES textures.
+- OpenGL ES on real games: in four Android and Quest games, 10,331 of 10,379 GLSL programs (99.5%) are translated and compile; the rest are video decoding programs that use external OES textures. With the test project's 2021.3 and 2022.3 Android builds, 11,173 of 11,245 (99.4%).
 
 **Rendering.** The corpus test scene was rendered in Unity with the decompiled shaders in place of the originals and compared with reference renders of the original project, on separate branches before they were merged:
 
 - Direct3D 11: the unlit, lit and transparent shaders render identically to the originals.
-- Vulkan (after the normal map conversion): 13 of 14 images match within one level, 6 of them pixel for pixel. The lit shader compiled by Unity's default compiler differs in 0.5% of the sphere's pixels, along one edge of its silhouette; the same shader compiled with DXC matches. Before the conversion, the normal-mapped lit shaders differed visibly.
+- Vulkan (after the normal map conversion): 13 of 14 images match within one level, 6 of them pixel for pixel. In the image of the lit shader compiled by Unity's default compiler, 0.5% of the pixels differ, along one edge of the sphere's silhouette; the same shader compiled with DXC matches. Before the conversion, the normal-mapped lit shaders differed visibly.
 - OpenGL ES: 20 of 20 images match, 12 pixel for pixel and 8 within one level in at most 644 pixels.
 - Metal: 16 of 20 images are pixel-identical and 4 differ by at most one level in a few pixels.
-- Shader Graph: with the two rebuilt corpus graphs in place of the originals, both render pixel-identically to the originals.
+- Shader Graph: with the two rebuilt corpus graphs in place of the originals, both render pixel-identically to the originals (measured before the final review fixes).
 
-Content Warning's decompiled shaders were also compared with the game's store screenshots in matched views: colors and brightness agree within a few percent, and no difference could be traced to a decompiled shader. Bloom and the game's runtime post-processing account for the differences that remain.
+Content Warning's decompiled shaders were also compared with the game's store screenshots in matched views, before the merge. Most matched colors (grass, house walls, corridor brightness) agree closely; bushes and the upper sky come out more saturated than in the screenshots. No difference could be traced to a decompiled shader; the likely but unconfirmed cause is bloom and the game's runtime post-processing.
 
-**Release build.** The Native AOT publish has the same three trim and AOT warnings as before (SwaggerThemes and SharpGLTF) and no new ones. The Windows x64 executable is 146.1 MB, 4.7 MB (3.3%) more than the build of 2026-12-13 without the decompiler.
+**Release build.** The Native AOT publish has the same three trim and AOT warnings as before (SwaggerThemes and SharpGLTF) and no new ones. The released Windows x64 executable is 145.7 MB, 4.1 MB (2.9%) more than 2.0.0-remastered.1's. Its exports of the three corpus builds write the same shader files as the Debug build.
 
 ## Shader Graph Reconstruction (beta)
 
@@ -160,7 +160,7 @@ For other reconstructors: the export calls the `IShaderGraphReconstructor` insta
 - Vertex and fragment programs of one variant that bind a constant buffer to different registers, or declare it with different sizes, cannot both be matched by one declaration; the recompiled program then differs in its bindings. Unity reflects bindings after compiling, so this is cosmetic.
 - Only the keyword variants in the build are decompiled. The `multi_compile` lines let Unity compile other combinations of the same keywords, which then use the default variant (the one without keywords, or else the one with the fewest).
 - Projects for Unity versions before 5.6 always get the dummy shader, because `HLSLPROGRAM` blocks need Unity 5.6.
-- Decompiled shaders are larger than the originals' source: about 37 MB for Content Warning's 141 shaders.
+- Decompiled shaders are larger than the originals' source: about 40 MB for Content Warning's 141 shaders.
 - The dummy fallback is AssetRipper's dummy shader exporter, unchanged. It writes property defaults the way the decompiler did before the fix above, so a fallback shader with an Integer property, or a default small or large enough to be written with an exponent, does not parse in Unity.
 - Validation coverage is uneven: Vulkan was also checked on Android builds of Unity 2021.3, 2022.3, 6000.0 and 6000.3 (every variant compiles), but OpenGL Core and OpenGL ES 2 are covered only by unit tests, DXIL by one corpus shader and synthetic tests, and Metal by one macOS build of Unity 6000.0 (no iOS build).
 - Shader Graph Reconstruction: see [its section](#shader-graph-reconstruction-beta).
