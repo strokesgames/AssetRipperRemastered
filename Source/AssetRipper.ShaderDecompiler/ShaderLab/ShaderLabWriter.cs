@@ -182,7 +182,7 @@ internal sealed class ShaderLabWriter(ISerializedShader shader, ShaderPlatformBl
 						report.Status = DecompilationStatus.Failed;
 						report.Reasons.Add($"No program blob for {platform}.");
 					}
-					else if (platform != GPUPlatform.D3D11)
+					else if (platform is not (GPUPlatform.D3D11 or GPUPlatform.Vulkan))
 					{
 						report.Status = DecompilationStatus.Failed;
 						report.Reasons.Add($"{platform} programs are not decompiled yet.");

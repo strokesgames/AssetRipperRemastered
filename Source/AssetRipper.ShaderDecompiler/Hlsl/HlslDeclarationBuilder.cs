@@ -140,6 +140,7 @@ internal sealed class HlslDeclarationBuilder
 				shared.Add(key, versions[0]);
 			}
 		}
+		RemoveNameConflicts(shared, variantItems);
 		bool changed = true;
 		while (changed)
 		{
@@ -154,6 +155,72 @@ internal sealed class HlslDeclarationBuilder
 			}
 		}
 		return shared;
+	}
+
+	/// <summary>
+	/// Keeps a declaration that only some variants have out of the shared ones when a variant without it declares one of its
+	/// names in another declaration, such as a stereo matrix that some variants read from a cbuffer and others as a global.
+	/// </summary>
+	private static void RemoveNameConflicts(Dictionary<string, Item> shared, List<VariantItems> variantItems)
+	{
+		foreach (Item item in shared.Values.ToList())
+		{
+			HashSet<string> names = GetDeclaredNames(item);
+			if (names.Count == 0)
+			{
+				continue;
+			}
+			foreach (VariantItems variant in variantItems)
+			{
+				if (!variant.Items.ContainsKey(item.Key) && variant.Items.Values.Any(other => GetDeclaredNames(other).Overlaps(names)))
+				{
+					shared.Remove(item.Key);
+					break;
+				}
+			}
+		}
+	}
+
+	/// <summary>
+	/// The variable names a declaration introduces at global scope; none for struct types, whose members are scoped.
+	/// </summary>
+	private static HashSet<string> GetDeclaredNames(Item item)
+	{
+		HashSet<string> names = new(StringComparer.Ordinal);
+		if (item.Group == 0)
+		{
+			return names;
+		}
+		foreach (string line in item.Lines)
+		{
+			string text = line.Trim();
+			if (!text.EndsWith(';') || text.StartsWith('}'))
+			{
+				continue;
+			}
+			text = text[..^1];
+			int colon = text.IndexOf(':', StringComparison.Ordinal);
+			if (colon >= 0)
+			{
+				text = text[..colon];
+			}
+			int bracket = text.IndexOf('[', StringComparison.Ordinal);
+			if (bracket >= 0)
+			{
+				text = text[..bracket];
+			}
+			text = text.TrimEnd();
+			int start = text.Length;
+			while (start > 0 && (char.IsAsciiLetterOrDigit(text[start - 1]) || text[start - 1] == '_'))
+			{
+				start--;
+			}
+			if (start < text.Length)
+			{
+				names.Add(text[start..]);
+			}
+		}
+		return names;
 	}
 
 	private static void AddLayouts(ShaderParameters parameters, Dictionary<string, ConstantBufferLayout> buffers, Dictionary<string, ConstantBufferLayout> structs)

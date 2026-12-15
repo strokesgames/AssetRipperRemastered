@@ -278,7 +278,8 @@ internal sealed class PassProgramWriter(ISerializedShader shader, ISerializedPas
 	private string GetTarget(IReadOnlyList<ShaderSubProgramReference> subPrograms)
 	{
 		bool shaderModel5 = subPrograms.Any(s => s.ProgramType is ShaderGpuProgramType.DX11VertexSM50 or ShaderGpuProgramType.DX11PixelSM50
-			or ShaderGpuProgramType.DX11GeometrySM50 or ShaderGpuProgramType.DX11HullSM50 or ShaderGpuProgramType.DX11DomainSM50);
+			or ShaderGpuProgramType.DX11GeometrySM50 or ShaderGpuProgramType.DX11HullSM50 or ShaderGpuProgramType.DX11DomainSM50)
+			|| conversions.Values.Any(c => c.Report.Profile.EndsWith("_5_0", StringComparison.Ordinal));
 		if (shaderModel5)
 		{
 			return "5.0";
@@ -376,12 +377,12 @@ internal sealed class PassProgramWriter(ISerializedShader shader, ISerializedPas
 			ShaderParameters parameters = subProgram.ParameterBlobIndex is { } parameterIndex
 				? blob.GetParameterEntry(parameterIndex)
 				: data.EmbeddedParameters ?? new ShaderParameters();
-			ISerializedProgram program = stage == ShaderType.Vertex ? pass.ProgVertex : pass.ProgFragment;
+			ISerializedProgram program = stage == ShaderType.Vertex || platform == GPUPlatform.Vulkan ? pass.ProgVertex : pass.ProgFragment;
 			parameters = CommonParameterMerger.Merge(parameters, program.Has_CommonParameters() ? program.CommonParameters : null, nameTable);
-			converted = Dx11ProgramConverter.Convert(data, parameters, version);
-			stageReport.Profile = GetProfile(converted.Container.Program);
+			converted = platform == GPUPlatform.Vulkan ? Vulkan.VulkanProgramConverter.Convert(data, parameters, version, stage, stageReport) : Dx11ProgramConverter.Convert(data, parameters, version);
+			stageReport.Profile = converted.Container is null ? stageReport.Profile : GetProfile(converted.Container.Program);
 			stageReport.EntryPoint = stage == ShaderType.Vertex ? HlslVariantWriter.VertexFunctionName : HlslVariantWriter.FragmentFunctionName;
-			if (options.KeepOriginalPrograms)
+			if (options.KeepOriginalPrograms && converted.Container is not null)
 			{
 				stageReport.OriginalProgram = UnityDirectXProgram.GetContainer(data.ProgramData, version, GPUPlatform.D3D11).ToArray();
 				stageReport.Parameters = parameters;
