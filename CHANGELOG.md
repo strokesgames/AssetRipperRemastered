@@ -2,7 +2,9 @@
 
 Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own changes come in through regular merges and are not repeated here.
 
-## Unreleased
+## 2.0.0-remastered.2 - 2026-12-15
+
+The first regular release: Shader Decompilation and Shader Graph Reconstruction (both beta) and the Settings page tabs, on the same upstream code as 2.0.0-remastered.1. Release notes: [2.0.0-remastered.2.md](Remastered/ReleaseNotes/2.0.0-remastered.2.md).
 
 ### Added
 

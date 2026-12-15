@@ -85,7 +85,7 @@ Statuses: `Ok` means every pass with programs was decompiled; `Partial` means ou
 
 The numbers come from the Debug build, with one export per configuration, the Decompilation (Beta) format and Shader Graph Reconstruction on, unless noted.
 
-**Content Warning** (Unity 6000.0, Windows, Direct3D 11): the project has 141 shader assets; the game's other shaders are Unity's built-in shaders, which the export references instead of copying. 132 are decompiled completely, and 9 are URP shaders whose passes were stripped from the build, written as ShaderLab without sub-shaders (`nothingToDecompile`). No shader falls back to the dummy shader; 366 passes and 3,119 of 3,119 variants are written. The game's one URP Unlit Shader Graph is rebuilt completely as nodes, and its fullscreen Shader Graph is reported as unsupported. Its 35 Amplify Shader Editor shaders carry Shader Graph's URP Unlit material editor and fallback but not its pass names, so they are not taken for Shader Graphs. The export took about 80 s with the option and 59 s without it, of which the decompiler itself took about 5 s; the decompiled shaders take 37 MB. Without the option, the same 141 shader files are written, all of them dummy shaders, and no report.
+**Content Warning** (Unity 6000.0, Windows, Direct3D 11): the project has 141 shader assets; the game's other shaders are Unity's built-in shaders, which the export references instead of copying. 132 are decompiled completely, and 9 are URP shaders whose passes were stripped from the build, written as ShaderLab without sub-shaders (`nothingToDecompile`). No shader falls back to the dummy shader; 366 passes and 3,119 of 3,119 variants are written. The game's one URP Unlit Shader Graph is rebuilt completely as nodes, and its fullscreen Shader Graph is reported as unsupported. Its 35 Amplify Shader Editor shaders carry Shader Graph's URP Unlit material editor and fallback but not its pass names, so they are not taken for Shader Graphs. Exports took 64 and 67 s with the option and 58 s without it (one machine, game already cached), of which the decompiler itself took about 4 s; the decompiled shaders take 37 MB. Without the option, the same 141 shader files are written, all of them dummy shaders, and no report.
 
 **Shader test corpus.** A project with original test shaders (unlit, hand-written URP lit with normal maps, emission, alpha clip and shadows, transparent with stencil and vertex animation, integer and loop heavy math, the URP lit shader compiled with DXC, and two Shader Graphs), built for Windows, Android and macOS:
 
@@ -125,7 +125,7 @@ The counts leave out the shaders without passes, for which Unity substitutes its
 
 Content Warning's decompiled shaders were also compared with the game's store screenshots in matched views: colors and brightness agree within a few percent, and no difference could be traced to a decompiled shader. Bloom and the game's runtime post-processing account for the differences that remain.
 
-**Release build.** The Native AOT publish has the same three trim and AOT warnings as before (SwaggerThemes and SharpGLTF) and no new ones. The Windows x64 executable is 146.1 MB, 4.6 MB (3.3%) more than the build of 2026-12-13 without the decompiler.
+**Release build.** The Native AOT publish has the same three trim and AOT warnings as before (SwaggerThemes and SharpGLTF) and no new ones. The Windows x64 executable is 146.1 MB, 4.7 MB (3.3%) more than the build of 2026-12-13 without the decompiler.
 
 ## Shader Graph Reconstruction (beta)
 
