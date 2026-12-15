@@ -194,7 +194,9 @@ internal sealed partial class SpirvToUsil
 						}
 						else if (stride % 16 == 0)
 						{
-							place.Dynamic.Add((index.Id, stride / 16));
+							(uint dynamicIndex, int constantIndex) = SplitIndexOffset(index.Id);
+							place.Offset += constantIndex * stride;
+							place.Dynamic.Add((dynamicIndex, stride / 16));
 						}
 						else
 						{
