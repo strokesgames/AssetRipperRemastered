@@ -74,6 +74,36 @@ internal class MslSimdFunctionTests
 		}
 		""";
 
+	/// <summary>
+	/// A fragment function with the SIMD-group functions SPIRV-Cross does not wrap, a quad shuffle by a value only known at
+	/// run time, and the lane in the quad as an input.
+	/// </summary>
+	private const string ShuffleFragment = """
+		#include <metal_stdlib>
+		#include <simd/simd.h>
+		using namespace metal;
+		struct xlatMtlMain_out
+		{
+		    float4 out_var_SV_Target [[color(0)]];
+		};
+		struct xlatMtlMain_in
+		{
+		    float2 in_var_TEXCOORD0 [[user(locn0)]];
+		};
+		fragment xlatMtlMain_out xlatMtlMain(xlatMtlMain_in in [[stage_in]], uint mtl_QuadLane [[thread_index_in_quadgroup]])
+		{
+		    xlatMtlMain_out out = {};
+		    float _40 = in.in_var_TEXCOORD0.x;
+		    float _41 = simd_shuffle_xor(_40, 2u);
+		    float _42 = simd_prefix_inclusive_sum(_40);
+		    float _43 = simd_prefix_inclusive_product(_40 + 1.0);
+		    uint _44 = uint(in.in_var_TEXCOORD0.y * 3.0);
+		    float _45 = quad_shuffle_xor(_40, _44);
+		    out.out_var_SV_Target = float4(_41 + _42, _43, _45, float(mtl_QuadLane));
+		    return out;
+		}
+		""";
+
 	[Test]
 	public async Task SubgroupFunctionsBecomeWaveIntrinsics()
 	{
@@ -94,6 +124,49 @@ internal class MslSimdFunctionTests
 			await Assert.That(hlsl).Contains("float _60 = QuadReadAcrossX(_40) + QuadReadAcrossY(_40) + QuadReadAcrossDiagonal(_40);");
 			await Assert.That(hlsl).DoesNotContain("simd_vote");
 		}
+	}
+
+	[Test]
+	public async Task ShufflesAndInclusivePrefixesBecomeWaveIntrinsics()
+	{
+		MetalStageTranslation translation = MetalTranslation.Translate(ShuffleFragment, ShaderType.Fragment);
+		string hlsl = MetalTranslation.Write(null, translation);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(translation.Unsupported).IsEmpty();
+			await Assert.That(translation.RequiresWaveOperations).IsTrue();
+			await Assert.That(hlsl).Contains("uint mtl_QuadLane = (WaveGetLaneIndex() & 3u);");
+			await Assert.That(hlsl).Contains("float _41 = WaveReadLaneAt(_40, WaveGetLaneIndex() ^ 2u);");
+			await Assert.That(hlsl).Contains("float _42 = WavePrefixSum(_40) + _40;");
+			await Assert.That(hlsl).Contains("float _43 = WavePrefixProduct(_40 + 1.0) * (_40 + 1.0);");
+		}
+	}
+
+	[Test]
+	public async Task QuadShufflesByRunTimeMasksReadTheLaneOfTheMask()
+	{
+		MetalStageTranslation translation = MetalTranslation.Translate(ShuffleFragment, ShaderType.Fragment);
+		string hlsl = MetalTranslation.Write(null, translation);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(translation.Unsupported).IsEmpty();
+			await Assert.That(hlsl).Contains("float _45 = QuadReadLaneAt(_40, (WaveGetLaneIndex() ^ _44) & 3);");
+		}
+	}
+
+	[Test]
+	[Arguments(nameof(WaveFragment))]
+	[Arguments(nameof(ShuffleFragment))]
+	public async Task WaveAndQuadOutputCompilesWithDxc(string fragment)
+	{
+		string source = fragment == nameof(WaveFragment) ? WaveFragment : ShuffleFragment;
+		string hlsl = MetalTranslation.Write(null, MetalTranslation.Translate(source, ShaderType.Fragment));
+
+		DxcTestCompiler.Result result = DxcTestCompiler.Compile(hlsl, "frag", "ps_6_0");
+
+		await Assert.That(result.Success).IsTrue().Because(result.Messages);
 	}
 
 	[Test]

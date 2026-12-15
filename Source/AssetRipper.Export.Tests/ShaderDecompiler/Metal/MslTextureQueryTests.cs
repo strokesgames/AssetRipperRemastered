@@ -2,6 +2,7 @@ using AssetRipper.ShaderDecompiler.DirectX;
 using AssetRipper.ShaderDecompiler.Metal;
 using AssetRipper.ShaderDecompiler.Metal.Syntax;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
+using TUnit.Assertions.Enums;
 
 namespace AssetRipper.Export.Tests.ShaderDecompiler.Metal;
 
@@ -162,7 +163,7 @@ internal class MslTextureQueryTests
 
 		float[] values = ShaderRoundTrip.GetConstantOutput(ShaderRoundTrip.Compile(direction, "test", "ps_4_0"));
 
-		await Assert.That(values[..3]).IsEquivalentTo([expectedX, expectedY, expectedZ]);
+		await Assert.That(values[..3]).IsEquivalentTo([expectedX, expectedY, expectedZ], CollectionOrdering.Matching);
 	}
 
 	[Test]
