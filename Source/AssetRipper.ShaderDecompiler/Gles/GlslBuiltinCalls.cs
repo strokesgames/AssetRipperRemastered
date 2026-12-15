@@ -70,12 +70,17 @@ internal static class GlslBuiltinCalls
 			case "dFdy":
 				return Call("ddy", arguments, arguments[0].Type, 1);
 			case "dFdxFine":
+				// The fine and coarse derivatives exist from Shader Model 5 on.
+				context.NeedsShaderModel5 = true;
 				return Call("ddx_fine", arguments, arguments[0].Type, 1);
 			case "dFdyFine":
+				context.NeedsShaderModel5 = true;
 				return Call("ddy_fine", arguments, arguments[0].Type, 1);
 			case "dFdxCoarse":
+				context.NeedsShaderModel5 = true;
 				return Call("ddx_coarse", arguments, arguments[0].Type, 1);
 			case "dFdyCoarse":
+				context.NeedsShaderModel5 = true;
 				return Call("ddy_coarse", arguments, arguments[0].Type, 1);
 			case "fwidthFine":
 			case "fwidthCoarse":
@@ -127,7 +132,7 @@ internal static class GlslBuiltinCalls
 			case "intBitsToFloat":
 			case "uintBitsToFloat":
 				return Call("asfloat", arguments, arguments[0].Type.WithBase(GlslBaseType.Float), 1);
-			case "bitCount" or "findLSB" or "findMSB" or "bitfieldReverse" or "dFdxFine" or "dFdyFine" or "dFdxCoarse" or "dFdyCoarse" or "fwidthFine" or "fwidthCoarse" when !context.NeedsShaderModel5:
+			case "bitCount" or "findLSB" or "findMSB" or "bitfieldReverse" when !context.NeedsShaderModel5:
 				// These intrinsics exist from Shader Model 5 on.
 				context.NeedsShaderModel5 = true;
 				return Translate(name, arguments, context);

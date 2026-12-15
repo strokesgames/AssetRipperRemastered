@@ -93,6 +93,46 @@ internal class GlslExpressionTranslationTests
 	}
 
 	[Test]
+	[Arguments("dFdxFine", "ddx_fine")]
+	[Arguments("dFdyFine", "ddy_fine")]
+	[Arguments("dFdxCoarse", "ddx_coarse")]
+	[Arguments("dFdyCoarse", "ddy_coarse")]
+	public async Task FineAndCoarseDerivativesNeedShaderModel5(string glsl, string hlsl)
+	{
+		GlesTranslatedProgram program = GlesTestPrograms.TranslateFragment("vec4 u_xlat0;", $$"""
+			u_xlat0.x = {{glsl}}(vs_TEXCOORD0.x);
+			SV_Target0 = u_xlat0;
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.Code).Contains($"u_xlat0.x = {hlsl}(i.texcoord.x);");
+			await Assert.That(program.NeedsShaderModel5).IsTrue();
+			if (D3DShaderCompiler.IsAvailable)
+			{
+				D3DCompileResult compiled = D3DShaderCompiler.Compile(GlesTestPrograms.ToSource(program), "frag", "ps_5_0", []);
+				await Assert.That(compiled.Success).IsTrue().Because(compiled.Messages);
+			}
+		}
+	}
+
+	[Test]
+	public async Task FineAndCoarseWidthsNeedNoShaderModel5()
+	{
+		// HLSL has no fine or coarse fwidth, so both become fwidth, which Shader Model 4 has.
+		GlesTranslatedProgram program = GlesTestPrograms.TranslateFragment("vec4 u_xlat0;", """
+			u_xlat0.x = fwidthFine(vs_TEXCOORD0.x) + fwidthCoarse(vs_TEXCOORD0.y);
+			SV_Target0 = u_xlat0;
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.Code).Contains("u_xlat0.x = fwidth(i.texcoord.x) + fwidth(i.texcoord.y);");
+			await Assert.That(program.NeedsShaderModel5).IsFalse();
+		}
+	}
+
+	[Test]
 	public async Task ModUsesAFlooringHelper()
 	{
 		// HLSL fmod truncates toward zero; GLSL mod floors, which differs for negative values.
