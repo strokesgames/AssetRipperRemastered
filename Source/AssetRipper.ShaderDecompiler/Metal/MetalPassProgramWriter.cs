@@ -1,0 +1,435 @@
+using AssetRipper.Import.Logging;
+using AssetRipper.ShaderDecompiler.Blobs;
+using AssetRipper.ShaderDecompiler.Hlsl;
+using AssetRipper.ShaderDecompiler.Metal.Syntax;
+using AssetRipper.ShaderDecompiler.Programs;
+using AssetRipper.ShaderDecompiler.Results;
+using AssetRipper.ShaderDecompiler.ShaderLab;
+using AssetRipper.SourceGenerated.Extensions;
+using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
+using AssetRipper.SourceGenerated.Subclasses.SerializedPass;
+using AssetRipper.SourceGenerated.Subclasses.SerializedProgram;
+using AssetRipper.SourceGenerated.Subclasses.SerializedShader;
+using System.Globalization;
+
+namespace AssetRipper.ShaderDecompiler.Metal;
+
+/// <summary>
+/// Translates the Metal programs of one pass and writes them as one HLSLPROGRAM block, in the layout of
+/// <see cref="PassProgramWriter"/>: pragmas, shared declarations, a variant selection chain and one branch per distinct
+/// pair of vertex and fragment programs.
+/// </summary>
+/// <remarks>
+/// Unity stores Metal programs as MSL source (see <see cref="UnityMetalProgram"/>), which is parsed
+/// (<see cref="MslParser"/>) and translated per stage (<see cref="MslStageTranslator"/>). Failures are contained per stage:
+/// a stage that cannot be translated is replaced by a stub and reported.
+/// </remarks>
+/// <param name="shader">The parsed shader.</param>
+/// <param name="pass">The pass.</param>
+/// <param name="blob">The Metal blob.</param>
+/// <param name="version">The Unity version.</param>
+/// <param name="buildTarget">The build target.</param>
+/// <param name="options">The options.</param>
+internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializedPass pass, ShaderPlatformBlob blob, UnityVersion version, BuildTarget buildTarget, ShaderDecompilerOptions options)
+{
+	private const int MaxListedKeywordSets = 8;
+
+	private readonly Dictionary<int, string> nameTable = ShaderNameTable.Create(pass);
+	private readonly Dictionary<(ShaderType Stage, uint BlobIndex, uint? ParameterIndex), ConvertedStage> conversions = [];
+
+	/// <summary>
+	/// The translation of one sub-program, shared by every variant that uses it.
+	/// </summary>
+	/// <param name="Translation">The translated stage, or null when the translation failed.</param>
+	/// <param name="Report">The stage report every variant copies.</param>
+	private sealed record class ConvertedStage(MetalStageTranslation? Translation, StageReport Report);
+
+	/// <summary>
+	/// The variants written into one preprocessor branch.
+	/// </summary>
+	private sealed record class Block(int Number, ConvertedStage? Vertex, ConvertedStage? Fragment)
+	{
+		public List<(ShaderPassVariant Variant, VariantReport Report)> Variants { get; } = [];
+
+		public MetalVariantWriter? Writer { get; set; }
+
+		public List<MetalDeclaration> Declarations { get; } = [];
+	}
+
+	/// <summary>
+	/// Writes the program block of <paramref name="pass"/>, marking the pass as failed instead of throwing.
+	/// </summary>
+	public static void WriteContained(ISerializedShader shader, ISerializedPass pass, ShaderPlatformBlob blob, UnityVersion version, BuildTarget buildTarget, ShaderDecompilerOptions options, IndentedTextBuilder writer, PassReport report)
+	{
+		try
+		{
+			new MetalPassProgramWriter(shader, pass, blob, version, buildTarget, options).Write(writer, report);
+		}
+		catch (Exception ex)
+		{
+			report.Status = DecompilationStatus.Failed;
+			report.Reasons.Add($"{ex.GetType().Name}: {ex.Message}");
+		}
+	}
+
+	/// <summary>
+	/// Writes the program block of the pass into <paramref name="writer"/> and fills <paramref name="report"/>.
+	/// </summary>
+	public void Write(IndentedTextBuilder writer, PassReport report)
+	{
+		ShaderPassPrograms programs = ShaderVariantCollector.Collect(shader, pass, GPUPlatform.Metal, version, buildTarget, blob);
+		report.SubProgramsFound = programs.SubPrograms.Count;
+		report.VariantsFound = programs.Variants.Count;
+		foreach (ShaderSubProgramReference subProgram in programs.SubPrograms)
+		{
+			if (subProgram.Stage is not (ShaderType.Vertex or ShaderType.Fragment))
+			{
+				string stage = subProgram.Stage.ToString();
+				if (!report.UnsupportedStages.Contains(stage))
+				{
+					report.UnsupportedStages.Add(stage);
+					report.Reasons.Add($"{stage} programs are not decompiled.");
+				}
+			}
+		}
+		if (programs.Variants.Count == 0)
+		{
+			report.Status = DecompilationStatus.Skipped;
+			report.Reasons.Add("The pass has no Metal sub-programs.");
+			return;
+		}
+
+		List<ShaderPassVariant> ordered = OrderVariants(programs.Variants);
+		List<ShaderPassVariant> written = options.MaxVariantsPerPass > 0 && ordered.Count > options.MaxVariantsPerPass
+			? ordered.Take(options.MaxVariantsPerPass).ToList()
+			: ordered;
+		List<Block> blocks = BuildBlocks(written, report);
+		bool shaderModel5 = conversions.Values.Any(c => c.Translation?.RequiresShaderModel5 == true);
+		report.Target = shaderModel5 ? "4.5" : "3.5";
+		string profileSuffix = shaderModel5 ? "5_0" : "4_0";
+		report.VertexEntryPoint = HlslVariantWriter.VertexFunctionName;
+		report.FragmentEntryPoint = HlslVariantWriter.FragmentFunctionName;
+
+		IndentedTextBuilder program = new();
+		program.Indent = writer.Indent;
+		program.AppendLine($"#pragma vertex {report.VertexEntryPoint}");
+		program.AppendLine($"#pragma fragment {report.FragmentEntryPoint}");
+		program.AppendLine($"#pragma target {report.Target}");
+		ShaderKeywordInfo keywordInfo = ShaderKeywordInfo.Create(shader, pass, programs, blob);
+		foreach (string line in KeywordPragmaBuilder.Build(written.Select(v => v.Keywords).ToList(), keywordInfo.GetOrder, keywordInfo.IsLocal))
+		{
+			program.AppendLine(line);
+		}
+		program.AppendLine($"// Translated from Metal. {programs.Variants.Count.ToString(CultureInfo.InvariantCulture)} variants found, {written.Count.ToString(CultureInfo.InvariantCulture)} written in {blocks.Count.ToString(CultureInfo.InvariantCulture)} branches.");
+
+		List<MetalDeclaration> shared = SplitSharedDeclarations(blocks);
+		AppendDeclarations(program, shared);
+
+		List<string> passKeywords = written.SelectMany(v => v.Keywords.Keywords).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+		WriteSelection(program, blocks, passKeywords);
+		foreach (Block block in blocks)
+		{
+			program.AppendLine($"{(block.Number == 0 ? "#if" : "#elif")} {PassProgramWriter.VariantMacro} == {block.Number.ToString(CultureInfo.InvariantCulture)}");
+			foreach ((ShaderPassVariant variant, VariantReport _) in block.Variants.Take(MaxListedKeywordSets))
+			{
+				program.AppendLine($"// Keywords: {variant.Keywords}");
+			}
+			if (block.Variants.Count > MaxListedKeywordSets)
+			{
+				program.AppendLine($"// and {(block.Variants.Count - MaxListedKeywordSets).ToString(CultureInfo.InvariantCulture)} more keyword sets");
+			}
+			foreach (string note in GetNotes(block))
+			{
+				program.AppendLine($"// Note: {note}");
+			}
+			AppendDeclarations(program, block.Declarations);
+			foreach (string line in block.Writer?.Code ?? [])
+			{
+				program.AppendLine(line);
+			}
+			FinishReports(block, profileSuffix);
+		}
+		program.AppendLine("#endif");
+
+		foreach (ShaderPassVariant skipped in ordered.Skip(written.Count))
+		{
+			VariantReport skippedReport = new(skipped.Keywords.Keywords);
+			skippedReport.Status = DecompilationStatus.Skipped;
+			skippedReport.Reasons.Add("Not written because of the variant limit.");
+			report.Variants.Add(skippedReport);
+		}
+
+		report.VariantsEmitted = written.Count;
+		report.HlslProgram = program.ToString();
+		writer.AppendLine("HLSLPROGRAM");
+		writer.AppendRaw(report.HlslProgram);
+		writer.AppendLine("ENDHLSL");
+
+		report.Status = DecompilationStatusExtensions.Combine(report.Variants.Where(v => v.Emitted).Select(v => v.Status));
+		if (report.UnsupportedStages.Count > 0 && report.Status == DecompilationStatus.Ok)
+		{
+			report.Status = DecompilationStatus.Partial;
+		}
+	}
+
+	private static IEnumerable<string> GetNotes(Block block)
+	{
+		IEnumerable<string> vertexNotes = block.Vertex?.Translation?.Notes ?? [];
+		IEnumerable<string> fragmentNotes = block.Fragment?.Translation?.Notes ?? [];
+		return vertexNotes.Concat(fragmentNotes).Distinct(StringComparer.Ordinal);
+	}
+
+	private static void AppendDeclarations(IndentedTextBuilder program, IEnumerable<MetalDeclaration> declarations)
+	{
+		foreach (MetalDeclaration declaration in declarations)
+		{
+			foreach (string line in declaration.Lines)
+			{
+				program.AppendLine(line);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Moves the resource declarations every branch makes the same way to the shared part and leaves the rest in the branches.
+	/// </summary>
+	private static List<MetalDeclaration> SplitSharedDeclarations(List<Block> blocks)
+	{
+		List<MetalDeclaration> shared = [];
+		Dictionary<(MetalDeclarationKind, string), List<MetalDeclaration>> byName = [];
+		foreach (Block block in blocks)
+		{
+			foreach (MetalDeclaration declaration in block.Writer?.Declarations ?? [])
+			{
+				if (!byName.TryGetValue((declaration.Kind, declaration.Name), out List<MetalDeclaration>? list))
+				{
+					list = [];
+					byName.Add((declaration.Kind, declaration.Name), list);
+				}
+				list.Add(declaration);
+			}
+		}
+
+		HashSet<(MetalDeclarationKind, string)> sharedKeys = [];
+		foreach (((MetalDeclarationKind kind, string name), List<MetalDeclaration> list) in byName)
+		{
+			if (kind is MetalDeclarationKind.Constant or MetalDeclarationKind.Function)
+			{
+				continue;
+			}
+			if (list.All(d => d.SameAs(list[0])))
+			{
+				sharedKeys.Add((kind, name));
+			}
+		}
+
+		// A loose uniform cannot be shared when a branch declares a constant buffer member of the same name.
+		HashSet<string> bufferMembers = new(StringComparer.Ordinal);
+		foreach (List<MetalDeclaration> list in byName.Where(p => p.Key.Item1 == MetalDeclarationKind.ConstantBuffer).Select(p => p.Value))
+		{
+			foreach (MetalDeclaration buffer in list)
+			{
+				bufferMembers.UnionWith(MetalVariantWriter.GetMemberNames(buffer));
+			}
+		}
+		sharedKeys.RemoveWhere(k => k.Item1 == MetalDeclarationKind.Global && bufferMembers.Contains(k.Item2));
+
+		foreach (Block block in blocks)
+		{
+			foreach (MetalDeclaration declaration in block.Writer?.Declarations ?? [])
+			{
+				if (sharedKeys.Contains((declaration.Kind, declaration.Name)))
+				{
+					if (!shared.Any(d => d.Kind == declaration.Kind && string.Equals(d.Name, declaration.Name, StringComparison.Ordinal)))
+					{
+						shared.Add(declaration);
+					}
+				}
+				else
+				{
+					block.Declarations.Add(declaration);
+				}
+			}
+		}
+		return shared.OrderBy(d => (int)d.Kind).ToList();
+	}
+
+	/// <summary>
+	/// Puts the default variant first: the one without keywords, or else the first one with the fewest keywords.
+	/// </summary>
+	private static List<ShaderPassVariant> OrderVariants(IReadOnlyList<ShaderPassVariant> variants)
+	{
+		int defaultIndex = 0;
+		for (int i = 1; i < variants.Count; i++)
+		{
+			if (variants[i].Keywords.Count < variants[defaultIndex].Keywords.Count)
+			{
+				defaultIndex = i;
+			}
+		}
+		List<ShaderPassVariant> result = new(variants.Count);
+		result.Add(variants[defaultIndex]);
+		for (int i = 0; i < variants.Count; i++)
+		{
+			if (i != defaultIndex)
+			{
+				result.Add(variants[i]);
+			}
+		}
+		return result;
+	}
+
+	private List<Block> BuildBlocks(List<ShaderPassVariant> variants, PassReport report)
+	{
+		List<Block> blocks = [];
+		Dictionary<(ConvertedStage?, ConvertedStage?), Block> byPrograms = [];
+		foreach (ShaderPassVariant variant in variants)
+		{
+			VariantReport variantReport = new(variant.Keywords.Keywords);
+			variantReport.Emitted = true;
+			variantReport.Defines.AddRange(variant.Keywords.Keywords);
+			report.Variants.Add(variantReport);
+
+			ConvertedStage? vertex = ConvertStage(variant, ShaderType.Vertex);
+			ConvertedStage? fragment = ConvertStage(variant, ShaderType.Fragment);
+			if (!byPrograms.TryGetValue((vertex, fragment), out Block? block))
+			{
+				block = new Block(blocks.Count, vertex, fragment);
+				try
+				{
+					block.Writer = new MetalVariantWriter(vertex?.Translation, fragment?.Translation);
+				}
+				catch (Exception ex)
+				{
+					Logger.Verbose(LogCategory.Export, $"Combining Metal stages failed: {ex}");
+					block.Writer = new MetalVariantWriter(null, null);
+					variantReport.Reasons.Add($"Writing HLSL failed: {ex.GetType().Name}: {ex.Message}");
+				}
+				blocks.Add(block);
+				byPrograms.Add((vertex, fragment), block);
+			}
+			block.Variants.Add((variant, variantReport));
+		}
+		return blocks;
+	}
+
+	private static void FinishReports(Block block, string profileSuffix)
+	{
+		foreach ((ShaderPassVariant variant, VariantReport report) in block.Variants)
+		{
+			AddStageReport(report, block.Vertex, "vs_" + profileSuffix, HlslVariantWriter.VertexFunctionName);
+			AddStageReport(report, block.Fragment, "ps_" + profileSuffix, HlslVariantWriter.FragmentFunctionName);
+			report.Status = DecompilationStatusExtensions.Combine(report.Stages.Select(s => s.Status));
+			if (report.Stages.Count == 0)
+			{
+				report.Status = DecompilationStatus.Failed;
+				report.Reasons.Add("The variant has no vertex or fragment program.");
+			}
+			if (block.Writer is { Conflicts.Count: > 0 } writer)
+			{
+				report.Reasons.AddRange(writer.Conflicts);
+				if (report.Status == DecompilationStatus.Ok)
+				{
+					report.Status = DecompilationStatus.Partial;
+				}
+			}
+			if ((block.Vertex?.Translation is null && variant.GetStage(ShaderType.Vertex) is not null)
+				|| (block.Fragment?.Translation is null && variant.GetStage(ShaderType.Fragment) is not null))
+			{
+				report.Reasons.Add(block.Vertex?.Translation is null ? "The vertex program failed; it was left out." : "The fragment program failed; it was left out.");
+			}
+		}
+	}
+
+	private static void AddStageReport(VariantReport report, ConvertedStage? stage, string profile, string entryPoint)
+	{
+		if (stage is null)
+		{
+			return;
+		}
+		StageReport copy = stage.Report.Clone();
+		if (stage.Translation is not null)
+		{
+			copy.Profile = profile;
+			copy.EntryPoint = entryPoint;
+		}
+		report.Stages.Add(copy);
+	}
+
+	/// <summary>
+	/// Writes the chain that sets <see cref="PassProgramWriter.VariantMacro"/> from the defined keywords.
+	/// </summary>
+	private static void WriteSelection(IndentedTextBuilder program, List<Block> blocks, List<string> passKeywords)
+	{
+		bool first = true;
+		foreach (Block block in blocks)
+		{
+			if (block.Number == 0)
+			{
+				continue;
+			}
+			List<string> conditions = block.Variants.Select(v => PassProgramWriter.GetCondition(v.Variant.Keywords, passKeywords)).ToList();
+			string condition = conditions.Count == 1 ? conditions[0] : string.Join(" || ", conditions.Select(c => $"({c})"));
+			program.AppendLine($"{(first ? "#if" : "#elif")} {condition}");
+			program.AppendLine($"#define {PassProgramWriter.VariantMacro} {block.Number.ToString(CultureInfo.InvariantCulture)}");
+			first = false;
+		}
+		if (first)
+		{
+			program.AppendLine($"#define {PassProgramWriter.VariantMacro} 0");
+		}
+		else
+		{
+			program.AppendLine("#else");
+			program.AppendLine($"#define {PassProgramWriter.VariantMacro} 0");
+			program.AppendLine("#endif");
+		}
+	}
+
+	private ConvertedStage? ConvertStage(ShaderPassVariant variant, ShaderType stage)
+	{
+		ShaderSubProgramReference? subProgram = variant.GetStage(stage);
+		if (subProgram is null)
+		{
+			return null;
+		}
+		(ShaderType, uint, uint?) key = (stage, subProgram.BlobIndex, subProgram.ParameterBlobIndex);
+		if (conversions.TryGetValue(key, out ConvertedStage? cached))
+		{
+			return cached;
+		}
+
+		StageReport stageReport = new(stage.ToString(), subProgram.ProgramType.ToString(), subProgram.BlobIndex);
+		MetalStageTranslation? translation;
+		try
+		{
+			ShaderSubProgramData data = blob.GetSubProgram(subProgram.BlobIndex);
+			ShaderParameters parameters = subProgram.ParameterBlobIndex is { } parameterIndex
+				? blob.GetParameterEntry(parameterIndex)
+				: data.EmbeddedParameters ?? new ShaderParameters();
+			ISerializedProgram serializedProgram = stage == ShaderType.Vertex ? pass.ProgVertex : pass.ProgFragment;
+			parameters = CommonParameterMerger.Merge(parameters, serializedProgram.Has_CommonParameters() ? serializedProgram.CommonParameters : null, nameTable);
+			UnityMetalProgram metalProgram = UnityMetalProgram.Read(data.ProgramData);
+			MslProgram parsed = MslParser.Parse(metalProgram.Source);
+			translation = stage == ShaderType.Vertex
+				? MslStageTranslator.Translate(parsed, metalProgram.EntryPoint, stage, MetalVariantWriter.VertexInputName, MetalVariantWriter.VertexOutputName, parameters)
+				: MslStageTranslator.Translate(parsed, metalProgram.EntryPoint, stage, MetalVariantWriter.FragmentInputName, MetalVariantWriter.FragmentOutputName, parameters);
+			if (translation.Unsupported.Count > 0)
+			{
+				stageReport.UnsupportedInstructions.AddRange(translation.Unsupported);
+				stageReport.Status = DecompilationStatus.Partial;
+				stageReport.Reasons.Add($"{translation.Unsupported.Count.ToString(CultureInfo.InvariantCulture)} MSL constructs could not be translated.");
+			}
+		}
+		catch (Exception ex)
+		{
+			translation = null;
+			stageReport.Status = DecompilationStatus.Failed;
+			stageReport.Reasons.Add($"{ex.GetType().Name}: {ex.Message}");
+			Logger.Verbose(LogCategory.Export, $"Metal shader stage {stage} (blob {subProgram.BlobIndex}) failed: {ex}");
+		}
+		ConvertedStage result = new(translation, stageReport);
+		conversions.Add(key, result);
+		return result;
+	}
+}
