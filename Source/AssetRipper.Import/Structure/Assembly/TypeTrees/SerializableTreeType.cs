@@ -6,7 +6,7 @@ namespace AssetRipper.Import.Structure.Assembly.TypeTrees;
 
 public sealed class SerializableTreeType : SerializableType
 {
-	private SerializableTreeType(string name, PrimitiveType type, int version, bool flowMappedInYaml) : base(null, type, name)
+	private SerializableTreeType(string name, PrimitiveType type, int version, bool flowMappedInYaml, string? @namespace = null) : base(@namespace, type, name)
 	{
 		Version = version;
 		FlowMappedInYaml = flowMappedInYaml;
@@ -103,7 +103,7 @@ public sealed class SerializableTreeType : SerializableType
 
 	private static SerializableTreeType FromStructureNode(string name, TypeTreeNodeStruct node, PrimitiveType type)
 	{
-		SerializableTreeType serializableTreeType = new SerializableTreeType(name, type, node.Version, node.FlowMappedInYaml);
+		SerializableTreeType serializableTreeType = new SerializableTreeType(name, type, node.Version, node.FlowMappedInYaml, EngineStructTreeNodes.GetNamespace(name, node));
 		List<Field> fields = new();
 		foreach (TypeTreeNodeStruct subNode in node.SubNodes)
 		{
