@@ -114,6 +114,7 @@ internal sealed class ShaderLabWriter(ISerializedShader shader, ShaderPlatformBl
 			SerializedPropertyType.Color or SerializedPropertyType.Vector =>
 				$"({property.DefValue_0_.ToStringInvariant()}, {property.DefValue_1_.ToStringInvariant()}, {property.DefValue_2_.ToStringInvariant()}, {property.DefValue_3_.ToStringInvariant()})",
 			SerializedPropertyType.Texture => $"\"{property.DefTexture.DefaultName}\" {{}}",
+			SerializedPropertyType.Int => IntegerPropertyDefault.Format(property.DefValue_0_),
 			_ => property.DefValue_0_.ToStringInvariant(),
 		};
 
