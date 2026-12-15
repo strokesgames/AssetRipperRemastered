@@ -288,6 +288,35 @@ internal class SpirvCoverageTests
 	}
 
 	[Test]
+	public async Task DxcStructuredBufferOfVectorsIsReadByMemberOffsets()
+	{
+		ShaderParameters parameters = new();
+		parameters.Buffers.Add(new BufferBinding("_Points", VulkanTestPrograms.FragmentBinding(0, 1), 0));
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _) =>
+		{
+			// StructuredBuffer<float4>: DXC keeps the vector element, 16 bytes apart.
+			b.Generator = DxcGenerator;
+			uint float4 = b.Vector(b.Float, 4);
+			uint array = RuntimeArray(b, float4, 16);
+			uint buffer = StorageBuffer(b, array, 0, 1);
+			b.Decorate(buffer, SpirvDecoration.NonWritable);
+			uint index = b.Op(SpirvOp.ConvertFToU, b.UInt, b.Op(SpirvOp.CompositeExtract, b.Float, value, 0));
+			uint point = b.Load(float4, b.Chain(SpirvStorageClass.Uniform, float4, buffer, b.IntConstant(0), index));
+			uint z = b.Load(b.Float, b.Chain(SpirvStorageClass.Uniform, b.Float, buffer, b.IntConstant(0), index, b.IntConstant(2)));
+			return b.Op(SpirvOp.VectorTimesScalar, float4, point, z);
+		}), parameters);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("StructuredBuffer<_Points_Element> _Points");
+			await Assert.That(result.Hlsl).Contains("uint data[4];");
+			await Assert.That(result.Hlsl).Contains(".data[2]").Because("component 2 is 8 bytes into the element");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
 	public async Task AtomicOnASingleChannelStorageImageUsesAScalarView()
 	{
 		ShaderParameters parameters = new();
