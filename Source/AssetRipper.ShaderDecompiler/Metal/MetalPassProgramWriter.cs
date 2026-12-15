@@ -168,6 +168,10 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 			{
 				program.AppendLine($"// Note: {note}");
 			}
+			foreach (string error in GetErrors(block))
+			{
+				program.AppendLine($"// ERROR: {error}");
+			}
 			if (block.WriteFailure is not null)
 			{
 				program.AppendLine($"// ERROR: {block.WriteFailure.ReplaceLineEndings(" ")}");
@@ -207,6 +211,17 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 		IEnumerable<string> vertexNotes = block.Vertex?.Translation is { } vertex ? vertex.Notes.Concat(vertex.Assumptions) : [];
 		IEnumerable<string> fragmentNotes = block.Fragment?.Translation is { } fragment ? fragment.Notes.Concat(fragment.Assumptions) : [];
 		return vertexNotes.Concat(fragmentNotes).Distinct(StringComparer.Ordinal);
+	}
+
+	/// <summary>
+	/// The MSL constructs of the branch's stages that are not translated; the code marks each place with an
+	/// <c>unsupported</c> comment.
+	/// </summary>
+	private static IEnumerable<string> GetErrors(Block block)
+	{
+		IEnumerable<string> vertexErrors = block.Vertex?.Translation is { } vertex ? vertex.Unsupported.Select(u => $"the vertex program's {u} is not translated.") : [];
+		IEnumerable<string> fragmentErrors = block.Fragment?.Translation is { } fragment ? fragment.Unsupported.Select(u => $"the fragment program's {u} is not translated.") : [];
+		return vertexErrors.Concat(fragmentErrors);
 	}
 
 	private static void AppendDeclarations(IndentedTextBuilder program, IEnumerable<MetalDeclaration> declarations)

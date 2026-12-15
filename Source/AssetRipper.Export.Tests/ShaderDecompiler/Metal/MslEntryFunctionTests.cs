@@ -230,4 +230,25 @@ internal class MslEntryFunctionTests
 			await Assert.That(pass.HlslProgram).Contains("float4 frag() : SV_Target");
 		}
 	}
+
+	[Test]
+	public async Task UntranslatedConstructsAreMarkedAsErrorsInTheBranch()
+	{
+		IShader shader = MetalTestShaders.CreateShader(BuildTarget.StandaloneOSXUniversal,
+		[
+			(ShaderType.Vertex, MetalTestShaders.PassThroughVertex, []),
+			(ShaderType.Fragment, MetalTestShaders.Fragment(string.Empty, "    output.SV_Target0 = float4(nextafter(input.TEXCOORD0.x, 1.0));"), []),
+		]);
+		ISerializedShader parsedForm = shader.ParsedForm!;
+		MetalPassProgramWriter writer = new(parsedForm, parsedForm.SubShaders[0].Passes[0], ShaderPlatformBlob.Decompress(shader, 0), MetalTestShaders.Unity2022, BuildTarget.StandaloneOSXUniversal, new ShaderDecompilerOptions());
+		PassReport pass = new(0, 0, "Pass", string.Empty);
+
+		writer.Write(new IndentedTextBuilder(), pass);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(pass.Status).IsEqualTo(DecompilationStatus.Partial);
+			await Assert.That(pass.HlslProgram).Contains("// ERROR: the fragment program's function nextafter is not translated.");
+		}
+	}
 }
