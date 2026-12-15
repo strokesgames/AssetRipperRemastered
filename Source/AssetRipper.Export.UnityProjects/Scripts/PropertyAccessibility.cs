@@ -38,7 +38,7 @@ internal readonly record struct PropertyAccessibility(Accessibility Property, Ac
 	/// <remarks>
 	/// <c>protected</c> and <c>internal</c> do not restrict each other.
 	/// </remarks>
-	public static bool IsMoreRestrictive(Accessibility accessor, Accessibility property)
+	private static bool IsMoreRestrictive(Accessibility accessor, Accessibility property)
 	{
 		if (accessor is Accessibility.Protected && property is Accessibility.Internal)
 		{

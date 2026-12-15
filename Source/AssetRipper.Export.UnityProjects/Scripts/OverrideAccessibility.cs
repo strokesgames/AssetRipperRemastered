@@ -61,7 +61,7 @@ internal sealed class OverrideAccessibility
 	/// <summary>
 	/// Whether an assembly can see the internals of another, as the compiler decides it for an assembly that is not strong-named.
 	/// </summary>
-	public bool HasInternalAccess(IModule wanting, IModule granting)
+	private bool HasInternalAccess(IModule wanting, IModule granting)
 	{
 		if (wanting == granting || string.Equals(wanting.AssemblyName, granting.AssemblyName, StringComparison.OrdinalIgnoreCase))
 		{
@@ -94,7 +94,7 @@ internal sealed class OverrideAccessibility
 	/// an assembly signed with that key, which an exported Unity project does not have. A public key token is not
 	/// a public key, so the compiler does not hold it against an unsigned assembly.
 	/// </remarks>
-	internal static bool TryGetFriendName(string value, [NotNullWhen(true)] out string? name)
+	private static bool TryGetFriendName(string value, [NotNullWhen(true)] out string? name)
 	{
 		if (AssemblyNameInfo.TryParse(value.AsSpan(), out AssemblyNameInfo? info)
 			&& info.Name.Length > 0

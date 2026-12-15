@@ -115,7 +115,7 @@ internal sealed class OverrideAccessibilityTransform : IAstTransform
 	/// <summary>
 	/// The accessibility that modifiers declare, or null when they declare none.
 	/// </summary>
-	internal static Accessibility? GetAccessibility(Modifiers modifiers)
+	private static Accessibility? GetAccessibility(Modifiers modifiers)
 	{
 		return (modifiers & Modifiers.VisibilityMask) switch
 		{
@@ -132,7 +132,7 @@ internal sealed class OverrideAccessibilityTransform : IAstTransform
 	/// <summary>
 	/// The modifiers with their accessibility replaced.
 	/// </summary>
-	internal static Modifiers WithAccessibility(Modifiers modifiers, Accessibility accessibility)
+	private static Modifiers WithAccessibility(Modifiers modifiers, Accessibility accessibility)
 	{
 		Modifiers visibility = accessibility switch
 		{
