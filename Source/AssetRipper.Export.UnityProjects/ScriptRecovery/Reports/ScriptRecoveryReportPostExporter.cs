@@ -94,6 +94,10 @@ public sealed class ScriptRecoveryReportPostExporter : IPostExporter
 		md.AppendLine($"- Script export mode: {settings.ExportSettings.ScriptExportMode}");
 		md.AppendLine($"- Just Make It Compile: {settings.ExportSettings.JustMakeItCompile}");
 		md.AppendLine($"- Restore Package Script References: {settings.ExportSettings.RestorePackageScriptReferences}");
+		if (context.ScriptLoadProblem is { } scriptLoadProblem)
+		{
+			md.AppendLine($"- Scripts were not loaded: {scriptLoadProblem}");
+		}
 		md.AppendLine();
 
 		md.AppendLine("## Assembly ownership");
@@ -321,6 +325,10 @@ public sealed class ScriptRecoveryReportPostExporter : IPostExporter
 		json.WriteString("scriptContentLevel", settings.ImportSettings.ScriptContentLevel.ToString());
 		json.WriteBoolean("justMakeItCompile", settings.ExportSettings.JustMakeItCompile);
 		json.WriteBoolean("restorePackageScriptReferences", settings.ExportSettings.RestorePackageScriptReferences);
+		if (context.ScriptLoadProblem is { } scriptLoadProblem)
+		{
+			json.WriteString("scriptLoadProblem", scriptLoadProblem);
+		}
 
 		json.WriteStartObject("ownership");
 		foreach ((string assembly, ScriptOwnership owner) in context.Ownership.OrderBy(p => p.Key, StringComparer.Ordinal))

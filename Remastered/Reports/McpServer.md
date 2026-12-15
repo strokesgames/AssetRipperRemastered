@@ -192,7 +192,7 @@ Findings are suggestions with evidence; they never change settings. Each has a s
 | `Il2CppStubs` | `ScriptContentLevel: Level3` (reload); native analysis needs the x86-64 build |
 | `NativeAnalysisUnavailable` | load the x86-64 build |
 | `MissingDependencies` | for an APK, load it with its OBB files; otherwise load the whole game folder |
-| `AssembliesUnreadable` | none; usually encrypted or modified IL2CPP metadata |
+| `AssembliesUnreadable` | none; names the cause when the IL2CPP metadata header shows it (missing, encrypted or obfuscated, unsupported version, truncated or damaged), otherwise says it is usually encrypted or modified IL2CPP metadata |
 | `UnreadableAssets` | `ExportUnreadableAssets: true` |
 | `FailedFiles` | read the stack traces with `failed_files` |
 | `MonoBehavioursWithoutStructure`, `TextureConversion` | informational |

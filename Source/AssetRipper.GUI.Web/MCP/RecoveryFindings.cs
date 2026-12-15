@@ -23,7 +23,13 @@ internal static class RecoveryFindings
 		ExportSettings export = evidence.Settings.ExportSettings;
 		ImportSettings import = evidence.Settings.ImportSettings;
 
-		if (evidence.Backend == "Unknown" && evidence.AssemblyManagerFailures > 0)
+		if (evidence.Backend == "Unknown" && evidence.ScriptLoadProblem is { } scriptLoadProblem)
+		{
+			findings.Add(new Finding("error", "AssembliesUnreadable",
+				$"The script assemblies could not be read, so scripts export as empty stubs. {scriptLoadProblem} No setting fixes it.",
+				evidence.AssemblyManagerFailures > 0 ? evidence.AssemblyManagerFailures : 1, [], null, false, "Check log_summary contains='IL2CPP metadata'."));
+		}
+		else if (evidence.Backend == "Unknown" && evidence.AssemblyManagerFailures > 0)
 		{
 			findings.Add(new Finding("error", "AssembliesUnreadable",
 				"The script assemblies could not be read, so scripts export as empty stubs. This usually means encrypted or modified IL2CPP metadata; no setting fixes it.",
@@ -281,6 +287,11 @@ internal sealed class RecoveryEvidence
 	/// "Could not initialize assembly manager" errors.
 	/// </summary>
 	public long AssemblyManagerFailures { get; set; }
+
+	/// <summary>
+	/// Why no scripts were loaded, when the game's IL2CPP metadata explains it; otherwise null.
+	/// </summary>
+	public string? ScriptLoadProblem { get; set; }
 
 	/// <summary>
 	/// "Unable to convert ... to bitmap" warnings.

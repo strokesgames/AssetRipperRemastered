@@ -4,6 +4,7 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.Packages;
 using AssetRipper.Export.UnityProjects.Scripts;
 using AssetRipper.Import.Logging;
 using AssetRipper.Import.Structure.Assembly;
+using AssetRipper.Import.Structure.Assembly.Managers;
 using AssetRipper.Assets;
 using AssetRipper.Processing;
 using AssetRipper.SourceGenerated.Classes.ClassID_114;
@@ -90,6 +91,13 @@ public sealed class ScriptRecoveryContext
 			ownership[name] = ScriptAssemblyClassifier.Classify(name, assembly, ReferenceAssemblies, Version);
 		}
 		Ownership = ownership;
+
+		// The same check as the warning at load time, so a game loaded with script import off, or a Mono game, is not blamed on its metadata.
+		ScriptingBackend detectedBackend = gameData.PlatformStructure?.Backend ?? ScriptingBackend.Unknown;
+		if (Il2CppMetadataInspector.ShouldExplainMissingScripts(gameData.AssemblyManager.IsSet, settings.DisableScriptImport, detectedBackend))
+		{
+			ScriptLoadProblem = Il2CppMetadataInspector.Diagnose(gameData.PlatformStructure)?.Problem;
+		}
 
 		this.assemblies = assemblies;
 		if (settings.ExportSettings.RestorePackageScriptReferences)
@@ -232,6 +240,15 @@ public sealed class ScriptRecoveryContext
 	public string? PackagePlanError { get; private set; }
 
 	public TimeSpan PackageResolutionTime { get; private set; }
+
+	/// <summary>
+	/// Why no scripts were loaded, when the game's IL2CPP metadata explains it; otherwise <see langword="null"/>.
+	/// </summary>
+	/// <remarks>
+	/// See <see cref="Il2CppMetadataInspector"/>. Set only when <see cref="Il2CppMetadataInspector.ShouldExplainMissingScripts"/> allows it:
+	/// the assembly manager has no scripting backend, script import is on, and the game is not a Mono or CoreCLR game.
+	/// </remarks>
+	public string? ScriptLoadProblem { get; }
 
 	/// <summary>
 	/// Errors the decompiler recorded while exporting scripts.
