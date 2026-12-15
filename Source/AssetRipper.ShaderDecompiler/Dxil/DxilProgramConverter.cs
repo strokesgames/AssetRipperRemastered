@@ -39,6 +39,10 @@ internal static class DxilProgramConverter
 			throw new DxilException($"DXIL {container.ShaderKind} programs are not supported.");
 		}
 		UsilOptimizerApplier.Apply(program, parameters);
+		foreach (UsilHullPhase phase in program.StageInfo?.Phases ?? [])
+		{
+			UsilOptimizerApplier.Apply(phase.Program, parameters);
+		}
 		int majorVersion = program.RequiredFeatures.Count > 0 ? ShaderModel6MajorVersion : ProgramMajorVersion;
 		return new Dx11ConvertedProgram(DxbcContainer.Parse(CreateStandInContainer(container, majorVersion)), program, parameters);
 	}

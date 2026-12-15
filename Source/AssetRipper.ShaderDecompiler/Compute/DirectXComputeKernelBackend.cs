@@ -10,7 +10,8 @@ namespace AssetRipper.ShaderDecompiler.Compute;
 /// </summary>
 /// <remarks>
 /// Unity stores a compute kernel's DXBC container without the header it puts before shader programs, and with its reflection
-/// chunk stripped; the kernel's binding metadata replaces it.
+/// chunk stripped; the kernel's binding metadata replaces it. Kernels compiled with DXC hold DXIL in the same container
+/// format; they are converted by <see cref="DxilComputeKernelBackend"/>.
 /// </remarks>
 internal sealed class DirectXComputeKernelBackend : IComputeKernelBackend
 {
@@ -26,7 +27,7 @@ internal sealed class DirectXComputeKernelBackend : IComputeKernelBackend
 		byte[] container = GetContainer(program.Code);
 		if (Dxil.DxilContainer.IsDxil(container))
 		{
-			throw new DxbcException("The kernel is a DXIL program (compiled with DXC); DXIL compute kernels are not decompiled yet.");
+			return DxilComputeKernelBackend.Convert(container, program);
 		}
 		DxbcContainer parsed = DxbcContainer.Parse(container);
 		DirectXProgramToUsil converter = new(parsed);
@@ -42,7 +43,7 @@ internal sealed class DirectXComputeKernelBackend : IComputeKernelBackend
 	/// <summary>
 	/// The DXBC container of a kernel: the code itself, or the container after a header.
 	/// </summary>
-	private static byte[] GetContainer(byte[] code)
+	internal static byte[] GetContainer(byte[] code)
 	{
 		if (code.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(code) == DxbcContainer.Magic)
 		{

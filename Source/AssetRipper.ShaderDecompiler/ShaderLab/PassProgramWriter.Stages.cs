@@ -166,6 +166,35 @@ internal sealed partial class PassProgramWriter
 	}
 
 	/// <summary>
+	/// The converted programs the blocks are written with: vertex and fragment programs, and the geometry, hull and domain
+	/// programs and hull phases when the stages are written.
+	/// </summary>
+	private IEnumerable<UShaderProgram?> GetWrittenPrograms(List<Block> blocks)
+	{
+		foreach (Block block in blocks)
+		{
+			yield return block.Vertex?.Converted?.Program;
+			yield return block.Fragment?.Converted?.Program;
+			if (!writeStageChains || block.Chain is null)
+			{
+				continue;
+			}
+			foreach ((ShaderType _, ConvertedStage stage) in block.Chain.Stages)
+			{
+				if (stage.Converted?.Program is not { } program)
+				{
+					continue;
+				}
+				yield return program;
+				foreach (UsilHullPhase phase in program.StageInfo?.Phases ?? [])
+				{
+					yield return phase.Program;
+				}
+			}
+		}
+	}
+
+	/// <summary>
 	/// Writes the entry point and requirement pragmas of the geometry, hull and domain stages.
 	/// </summary>
 	private void AppendStagePragmas(IndentedTextBuilder program, List<Block> blocks)

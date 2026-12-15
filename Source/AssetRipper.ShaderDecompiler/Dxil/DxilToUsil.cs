@@ -79,20 +79,19 @@ internal sealed partial class DxilToUsil
 	/// <exception cref="DxilException">The control flow cannot be structured or the module is malformed.</exception>
 	public void Convert()
 	{
-		Shader.ShaderFunctionType = container.ShaderKind switch
-		{
-			DxilShaderKind.Vertex => UShaderFunctionType.Vertex,
-			DxilShaderKind.Pixel => UShaderFunctionType.Fragment,
-			_ => UShaderFunctionType.Unknown,
-		};
+		Shader.ShaderFunctionType = GetFunctionType(container.ShaderKind);
 		if (Shader.ShaderFunctionType == UShaderFunctionType.Unknown)
 		{
 			return;
 		}
-		ConvertSignatures();
+		if (phaseFunction is null)
+		{
+			ConvertSignatures();
+			ConvertStageInfo();
+		}
 		DeclareResources();
 
-		LlvmFunction function = info.EntryFunction;
+		LlvmFunction function = phaseFunction ?? info.EntryFunction;
 		DxilControlFlowGraph graph = new(function);
 		List<DxilStructuredNode> nodes = DxilStructurizer.Structurize(graph);
 		foreach (LlvmBasicBlock block in graph.Blocks)
@@ -133,6 +132,8 @@ internal sealed partial class DxilToUsil
 		{
 			Shader.Locals.Add(new UsilLocal("float4", tempPrefix + i.ToString(CultureInfo.InvariantCulture), UsilLocalType.Vector4));
 		}
+		CheckGroupAtomicSignedness();
+		ConvertPatchConstantPhase();
 	}
 
 	private void ConvertSignatures()
@@ -493,6 +494,10 @@ internal sealed partial class DxilToUsil
 			case LlvmOpcode.Binary:
 				ConvertBinary(instruction);
 				break;
+			case LlvmOpcode.Cast when instruction.Type.Kind == LlvmTypeKind.Pointer && GetGroupPointer(instruction.Operands[0]) is { } groupPointer:
+				// Thread group memory holds dwords, so a pointer cast between 32-bit types points to the same scalar.
+				slots[instruction] = groupPointer;
+				break;
 			case LlvmOpcode.Cast:
 				ConvertCast(instruction);
 				break;
@@ -522,6 +527,13 @@ internal sealed partial class DxilToUsil
 				break;
 			case LlvmOpcode.ElementPointer:
 				ConvertElementPointer(instruction);
+				break;
+			case LlvmOpcode.Load when TryConvertGroupMemoryAccess(instruction):
+			case LlvmOpcode.Store when TryConvertGroupMemoryAccess(instruction):
+				break;
+			case LlvmOpcode.AtomicReadModifyWrite:
+			case LlvmOpcode.CompareExchange:
+				ConvertGroupAtomic(instruction);
 				break;
 			case LlvmOpcode.Load:
 				if (GetPointer(instruction.Operands[0]) is { } source)
@@ -767,10 +779,12 @@ internal sealed partial class DxilToUsil
 	/// <see cref="MaxNestingDepth"/>.
 	/// </summary>
 	/// <remarks>
-	/// Counts above <see cref="MaxArrayScalars"/> are returned as <see cref="MaxArrayScalars"/> + 1, which every caller rejects,
+	/// Counts above <paramref name="limit"/> are returned as <paramref name="limit"/> + 1, which every caller rejects,
 	/// so array lengths from the module can never overflow the count.
 	/// </remarks>
-	internal static long GetScalarCount(LlvmType type)
+	/// <param name="type">The type.</param>
+	/// <param name="limit">The largest count that is returned as it is: <see cref="MaxArrayScalars"/> unless given.</param>
+	internal static long GetScalarCount(LlvmType type, long limit = MaxArrayScalars)
 	{
 		long count = 1;
 		for (int depth = 0; depth <= MaxNestingDepth; depth++)
@@ -787,9 +801,9 @@ internal sealed partial class DxilToUsil
 			{
 				return -1;
 			}
-			if (type.Count > MaxArrayScalars || count * type.Count > MaxArrayScalars)
+			if (type.Count > limit || count * type.Count > limit)
 			{
-				return MaxArrayScalars + 1;
+				return limit + 1;
 			}
 			count *= type.Count;
 			type = element;
@@ -921,6 +935,10 @@ internal sealed partial class DxilToUsil
 
 	private void ConvertElementPointer(LlvmInstruction instruction)
 	{
+		if (TryConvertGroupElementPointer(instruction))
+		{
+			return;
+		}
 		DxilPointerSlot? root = GetPointer(instruction.Operands[0]);
 		LlvmType? sourceType = instruction.ExplicitType;
 		if (root is null || sourceType is null)

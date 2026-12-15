@@ -151,6 +151,10 @@ internal sealed partial class DxilToUsil
 				}
 				break;
 			case DxilOpCode.FMad:
+				// HLSL's mad is FMad for DXC and mad for FXC; a * b + c would be a separate multiply and add for DXC.
+				Call(instruction, new UsilIntrinsic("mad", UsilValueKind.Float, UsilValueKind.Float, UsilValueKind.Float, UsilValueKind.Float), null,
+					Read(arguments[1]), Read(arguments[2]), Read(arguments[3]));
+				break;
 			case DxilOpCode.Fma:
 				Define(instruction, UsilInstructionType.MultiplyAdd, Read(arguments[1]), Read(arguments[2]), Read(arguments[3]));
 				break;
@@ -278,7 +282,7 @@ internal sealed partial class DxilToUsil
 				Unary(instruction, arguments, UsilInstructionType.HalfToFloat);
 				break;
 			default:
-				if (!TryConvertShaderModel6Operation(instruction, opcode, arguments))
+				if (!TryConvertStageOperation(instruction, opcode, arguments) && !TryConvertShaderModel6Operation(instruction, opcode, arguments))
 				{
 					Unsupported(instruction, opcode.ToString());
 				}
@@ -343,6 +347,10 @@ internal sealed partial class DxilToUsil
 		operand.OperandType = UsilOperandType.InputRegister;
 		operand.RegisterIndex = element.StartRow + (int)row;
 		operand.Mask = [Math.Max(element.StartColumn, 0) + (int)column];
+		if (ReadsControlPoints && arguments.Length > 4)
+		{
+			SetControlPoint(operand, UsilOperandType.InputControlPointRegister, arguments[4]);
+		}
 		slots[instruction] = new DxilOperandSlot(operand);
 	}
 
@@ -913,9 +921,14 @@ internal sealed partial class DxilToUsil
 		// textureStore(uav, c0, c1, c2, v0, v1, v2, v3, mask); bufferStore(uav, index, offset, v0, v1, v2, v3, mask)
 		DxilHandleSlot? view = GetHandle(arguments[1], DxilResourceClass.UnorderedAccess);
 		DxilResourceKind kind = view?.Resource?.Kind ?? DxilResourceKind.Invalid;
-		if (view is null || kind is DxilResourceKind.RawBuffer or DxilResourceKind.StructuredBuffer)
+		if (view is not null && kind is DxilResourceKind.RawBuffer or DxilResourceKind.StructuredBuffer)
 		{
-			Unsupported(instruction, "store to a raw or structured buffer");
+			RawOrStructuredStore(instruction, arguments, view);
+			return;
+		}
+		if (view is null)
+		{
+			Unsupported(instruction, "store to an unknown view");
 			return;
 		}
 		int coordinates = opcode == DxilOpCode.BufferStore ? 1 : kind switch

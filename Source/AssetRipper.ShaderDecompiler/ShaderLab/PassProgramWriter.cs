@@ -121,7 +121,7 @@ internal sealed partial class PassProgramWriter(ISerializedShader shader, ISeria
 		program.AppendLine($"#pragma fragment {report.FragmentEntryPoint}");
 		AppendStagePragmas(program, blocks);
 		program.AppendLine($"#pragma target {report.Target}");
-		foreach (string line in ShaderModel6Pragmas.Build(blocks.SelectMany(b => new[] { b.Vertex?.Converted?.Program, b.Fragment?.Converted?.Program })))
+		foreach (string line in ShaderModel6Pragmas.Build(GetWrittenPrograms(blocks)))
 		{
 			program.AppendLine(line);
 		}

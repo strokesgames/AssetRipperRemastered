@@ -39,15 +39,72 @@ internal static class HlslStageStructs
 	/// </summary>
 	/// <param name="elements">The signature elements, in register order.</param>
 	/// <param name="getModifier">The interpolation modifier of an element.</param>
+	/// <remarks>
+	/// The tessellation factors of a patch (SV_TessFactor, and SV_InsideTessFactor of a quad) become the elements of one
+	/// array member, <c>float tessfactor[3] : SV_TessFactor</c>, as in the original source: DXC accepts tessellation
+	/// factors only as an array of the size of the domain, and FXC packs the array into the same registers as separate
+	/// members. Each element is a member of its own named <c>tessfactor[i]</c>, so that the statements that read and write
+	/// members index the array, and <see cref="WriteStruct"/> declares the array once.
+	/// </remarks>
 	public static List<HlslStageMember> CreateMembers(IEnumerable<UsilInputOutput> elements, Func<UsilInputOutput, string> getModifier)
 	{
 		HashSet<string> names = new(StringComparer.Ordinal);
+		List<UsilInputOutput> list = [.. elements];
+		Dictionary<string, string> arrays = new(StringComparer.OrdinalIgnoreCase);
 		List<HlslStageMember> members = [];
-		foreach (UsilInputOutput element in elements)
+		foreach (UsilInputOutput element in list)
 		{
+			if (IsTessellationFactorArray(element, list))
+			{
+				if (!arrays.TryGetValue(element.SemanticName, out string? arrayName))
+				{
+					arrayName = UniqueName(HlslVariantWriter.GetMemberName(element with { SemanticIndex = 0 }), names);
+					arrays.Add(element.SemanticName, arrayName);
+				}
+				string name = string.Create(CultureInfo.InvariantCulture, $"{arrayName}[{element.SemanticIndex}]");
+				members.Add(new HlslStageMember("float", name, element.Type, getModifier(element), UsilValueKind.Float, 1, element));
+				continue;
+			}
 			members.Add(CreateMember(element, names, getModifier(element)));
 		}
 		return members;
+	}
+
+	/// <summary>
+	/// Whether <paramref name="element"/> is one of several scalar tessellation factors of the same kind in
+	/// <paramref name="elements"/>, listed one after the other with the semantic indices 0 to n - 1, which are written as one array.
+	/// </summary>
+	private static bool IsTessellationFactorArray(UsilInputOutput element, List<UsilInputOutput> elements)
+	{
+		if (element.SemanticName.ToUpperInvariant() is not ("SV_TESSFACTOR" or "SV_INSIDETESSFACTOR"))
+		{
+			return false;
+		}
+		int first = elements.FindIndex(e => string.Equals(e.SemanticName, element.SemanticName, StringComparison.OrdinalIgnoreCase));
+		int count = elements.Count(e => string.Equals(e.SemanticName, element.SemanticName, StringComparison.OrdinalIgnoreCase));
+		if (count < 2)
+		{
+			return false;
+		}
+		for (int i = 0; i < count; i++)
+		{
+			UsilInputOutput factor = elements[first + i];
+			if (!string.Equals(factor.SemanticName, element.SemanticName, StringComparison.OrdinalIgnoreCase) || factor.SemanticIndex != i
+				|| factor.ComponentCount != 1 || factor.Kind != UsilValueKind.Float)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/// <summary>
+	/// The array a member is an element of, such as <c>tessfactor</c> for <c>tessfactor[1]</c>, or null.
+	/// </summary>
+	private static string? GetArrayName(HlslStageMember member)
+	{
+		int bracket = member.Name.IndexOf('[', StringComparison.Ordinal);
+		return bracket > 0 ? member.Name[..bracket] : null;
 	}
 
 	/// <summary>
@@ -118,12 +175,25 @@ internal static class HlslStageStructs
 		string tabs = new('\t', indent);
 		builder.Append(tabs).Append("struct ").Append(type.Name).Append('\n');
 		builder.Append(tabs).Append("{\n");
-		foreach (HlslStageMember member in type.Members)
+		for (int i = 0; i < type.Members.Count; i++)
 		{
+			HlslStageMember member = type.Members[i];
 			builder.Append(tabs).Append('\t');
 			if (member.Modifier.Length > 0)
 			{
 				builder.Append(member.Modifier).Append(' ');
+			}
+			if (GetArrayName(member) is { } arrayName)
+			{
+				// The elements of an array member follow each other; the first declares the array with the semantic of element 0.
+				int count = 1;
+				while (i + count < type.Members.Count && string.Equals(GetArrayName(type.Members[i + count]), arrayName, StringComparison.Ordinal))
+				{
+					count++;
+				}
+				builder.Append(member.Type).Append(' ').Append(arrayName).Append('[').Append(count.ToString(CultureInfo.InvariantCulture)).Append("] : ").Append(member.Semantic).Append(";\n");
+				i += count - 1;
+				continue;
 			}
 			builder.Append(member.Type).Append(' ').Append(member.Name).Append(" : ").Append(member.Semantic).Append(";\n");
 		}
