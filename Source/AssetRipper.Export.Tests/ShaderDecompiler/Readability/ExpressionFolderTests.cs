@@ -1,0 +1,160 @@
+using AssetRipper.ShaderDecompiler.Usil;
+using static AssetRipper.Export.Tests.ShaderDecompiler.Readability.UsilTestPrograms;
+
+namespace AssetRipper.Export.Tests.ShaderDecompiler.Readability;
+
+/// <summary>
+/// Tests for writing values that are read once as expressions inside their reader.
+/// </summary>
+internal class ExpressionFolderTests
+{
+	[Test]
+	public async Task ValueReadOnceIsWrittenInsideItsReader()
+	{
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Multiply, Temp(0, 0), Input(0, 0), Input(0, 1)),
+			Instruction(UsilInstructionType.Add, Output(0, 0), Temp(0, 0), Input(0, 2))));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("out0.x = in0.x * in0.y + in0.z;");
+			await Assert.That(hlsl).DoesNotContain("tmp0");
+		}
+	}
+
+	[Test]
+	public async Task ValueReadTwiceStaysAnAssignment()
+	{
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Multiply, Temp(0, 0), Input(0, 0), Input(0, 1)),
+			Instruction(UsilInstructionType.Add, Output(0, 0), Temp(0, 0), Input(0, 2)),
+			Instruction(UsilInstructionType.Add, Output(0, 1), Temp(0, 0), Input(0, 3))));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("tmp0.x = in0.x * in0.y;");
+			await Assert.That(hlsl).Contains("out0.x = tmp0.x + in0.z;");
+			await Assert.That(hlsl).Contains("out0.y = tmp0.x + in0.w;");
+		}
+	}
+
+	[Test]
+	public async Task ValueIsNotMovedPastAWriteOfARegisterItReads()
+	{
+		// Register 1 holds a value read twice, so it stays a variable, and is overwritten before the sum is read.
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Multiply, Temp(1, 0), Input(0, 1), Input(0, 3)),
+			Instruction(UsilInstructionType.Move, Output(0, 1), Temp(1, 0)),
+			Instruction(UsilInstructionType.Add, Temp(0, 0), Input(0, 0), Temp(1, 0)),
+			Instruction(UsilInstructionType.Move, Temp(1, 0), Float(2f)),
+			Instruction(UsilInstructionType.Multiply, Output(0, 0), Temp(0, 0), Temp(1, 0))));
+
+		await Assert.That(hlsl).Contains("tmp0.x = in0.x + tmp1.x;");
+	}
+
+	[Test]
+	public async Task ValueIsNotMovedIntoAnotherBlock()
+	{
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Multiply, Temp(0, 0), Input(0, 0), Input(0, 1)),
+			Instruction(UsilInstructionType.IfTrue, null, Input(1, 0)),
+			Instruction(UsilInstructionType.Move, Output(0, 0), Temp(0, 0)),
+			Instruction(UsilInstructionType.EndIf, null)));
+
+		await Assert.That(hlsl).Contains("tmp0.x = in0.x * in0.y;");
+	}
+
+	[Test]
+	public async Task InnerSumKeepsItsParentheses()
+	{
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Add, Temp(0, 0), Input(0, 1), Input(0, 2)),
+			Instruction(UsilInstructionType.Add, Output(0, 0), Input(0, 0), Temp(0, 0))));
+
+		await Assert.That(hlsl).Contains("out0.x = in0.x + (in0.y + in0.z);");
+	}
+
+	[Test]
+	public async Task ScalarIsBroadcastWhereTheRegisterWas()
+	{
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.DotProduct3, Temp(0, 3), Input(0, 0, 1, 2), Input(1, 0, 1, 2)),
+			Instruction(UsilInstructionType.Multiply, Output(0, 0, 1, 2), Temp(0, 3, 3, 3), Input(2, 0, 1, 2))));
+
+		await Assert.That(hlsl).Contains("out0.xyz = dot(in0.xyz, in1.xyz) * in2.xyz;");
+	}
+
+	[Test]
+	public async Task ComparisonReadByAConditionIsWrittenAsATest()
+	{
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.LessThan, Temp(0, 0), Input(0, 0), Input(0, 1)),
+			Instruction(UsilInstructionType.IfTrue, null, Temp(0, 0)),
+			Instruction(UsilInstructionType.Discard, null),
+			Instruction(UsilInstructionType.EndIf, null),
+			Instruction(UsilInstructionType.GreaterThan, Temp(0, 1), Input(0, 2), Input(0, 3)),
+			Instruction(UsilInstructionType.IfFalse, null, Temp(0, 1)),
+			Instruction(UsilInstructionType.Discard, null),
+			Instruction(UsilInstructionType.EndIf, null)));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("if (in0.x < in0.y) {");
+			await Assert.That(hlsl).Contains("if (!(in0.z > in0.w)) {");
+		}
+	}
+
+	[Test]
+	public async Task LongExpressionStaysAnAssignment()
+	{
+		// Each step multiplies by a long constant, so the chain is longer than the writer inlines in one expression.
+		List<UsilInstruction> instructions = [Instruction(UsilInstructionType.Add, Temp(0, 0), Input(0, 0), Float(1.2345678f))];
+		for (int i = 1; i < 8; i++)
+		{
+			instructions.Add(Instruction(UsilInstructionType.Multiply, Temp(i, 0), Temp(i - 1, 0), Float(1.2345678f + i)));
+		}
+		instructions.Add(Instruction(UsilInstructionType.Add, Temp(0, 0), Temp(7, 0), Float(1.2345678f)));
+		for (int i = 1; i < 8; i++)
+		{
+			instructions.Add(Instruction(UsilInstructionType.Multiply, Temp(i, 0), Temp(i - 1, 0), Float(1.2345678f + i)));
+		}
+		instructions.Add(Instruction(UsilInstructionType.Move, Output(0, 0), Temp(7, 0)));
+		string hlsl = ApplyAndWrite(Program([.. instructions]));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl.Split('\n').Max(line => line.Length)).IsLessThan(140);
+			await Assert.That(hlsl).Contains(".x = (");
+			await Assert.That(hlsl).Contains("out0.x = ");
+		}
+	}
+
+	[Test]
+	public async Task ValueTheWriterDoesNotReachIsWrittenAsBefore()
+	{
+		// A value marked as inlined into an operand the writer never reads as a value must not disappear: the function is
+		// written again without inlining.
+		UsilInstruction definition = Instruction(UsilInstructionType.Add, Temp(0, 0), Input(0, 0), Float(1f));
+		UsilOperand relative = Temp(0, 0);
+		UsilOperand read = Constant(0, 0, 0);
+		read.ArrayRelative = relative;
+		UsilInstruction reader = Instruction(UsilInstructionType.Move, Output(0, 0), read);
+		UShaderProgram program = Program(definition, reader);
+		definition.IsInlined = true;
+		relative.InlinedDefinition = definition;
+
+		string hlsl = Write(program);
+
+		await Assert.That(hlsl).Contains("tmp0.x = in0.x + 1.0;");
+	}
+
+	[Test]
+	public async Task WithoutTheReadableFormsEveryInstructionIsAnAssignment()
+	{
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Multiply, Temp(0, 0), Input(0, 0), Input(0, 1)),
+			Instruction(UsilInstructionType.Add, Output(0, 0), Temp(0, 0), Input(0, 2))), readableForms: false);
+
+		await Assert.That(hlsl).Contains("tmp0.x = in0.x * in0.y;");
+	}
+}

@@ -480,7 +480,7 @@ internal class VulkanProgramConverterTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains(".xxxx");
+			await Assert.That(result.Hlsl).Contains("(in0.y + 1.0) * in0;").Because("the broadcast scalar is read once, in the expression that uses it");
 			await Assert.That(result.Hlsl).DoesNotContain(".w = tmp").Because("the broadcast needs no copy per component");
 			await Assert.That(match.OpcodeDifferences).IsEmpty();
 		}

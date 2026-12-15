@@ -85,6 +85,12 @@ internal sealed class UsilInstruction
 	/// </summary>
 	public string? ElementLocal { get; set; }
 
+	/// <summary>
+	/// Whether the value is written as an expression inside the one operand that reads it (see
+	/// <see cref="UsilOperand.InlinedDefinition"/>) instead of as an assignment, see <see cref="Readability.UsilExpressionFolder"/>.
+	/// </summary>
+	public bool IsInlined { get; set; }
+
 	/// <inheritdoc/>
 	public override string ToString()
 	{

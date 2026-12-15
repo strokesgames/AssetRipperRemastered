@@ -29,7 +29,7 @@ internal sealed class UsilCBufferMetadder : IUsilOptimizer
 		return true;
 	}
 
-	private static ConstantBuffer? FindBuffer(ShaderParameters shaderParameters, int register)
+	internal static ConstantBuffer? FindBuffer(ShaderParameters shaderParameters, int register)
 	{
 		ConstantBuffer? buffer = shaderParameters.FindConstantBufferByRegister(register);
 		if (buffer is not null)
@@ -196,7 +196,7 @@ internal sealed class UsilCBufferMetadder : IUsilOptimizer
 		}
 	}
 
-	private static bool TryFindParameter(ConstantBuffer constantBuffer, int address, [NotNullWhen(true)] out ConstantBufferParameter? result, out int component)
+	internal static bool TryFindParameter(ConstantBuffer constantBuffer, int address, [NotNullWhen(true)] out ConstantBufferParameter? result, out int component)
 	{
 		foreach (ConstantBufferParameter parameter in constantBuffer.Parameters)
 		{
