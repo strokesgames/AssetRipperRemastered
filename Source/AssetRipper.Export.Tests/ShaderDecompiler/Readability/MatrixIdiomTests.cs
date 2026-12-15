@@ -1,4 +1,6 @@
+using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.Usil;
+using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
 using static AssetRipper.Export.Tests.ShaderDecompiler.Readability.UsilTestPrograms;
 
 namespace AssetRipper.Export.Tests.ShaderDecompiler.Readability;
@@ -100,6 +102,33 @@ internal class MatrixIdiomTests
 		{
 			await Assert.That(hlsl).Contains("tmp0.x = dot(in0.xyz, _Matrix._m00_m10_m20);");
 			await Assert.That(hlsl).Contains("mul(in0.xyz, (float3x3)_Matrix).yz");
+		}
+	}
+
+	[Test]
+	public async Task DynamicallyIndexedMatrixKeepsItsIndex()
+	{
+		// unity_StereoMatrixVP[eye]: every column read is cb0[index + column], with the same index register.
+		ShaderParameters parameters = new();
+		parameters.ConstantBuffers.Add(new ConstantBuffer("$Globals", 128, false,
+		[
+			new ConstantBufferParameter("_Matrices", ShaderParamType.Float, 4, 4, true, 2, 0),
+		], []));
+		parameters.ConstantBufferBindings.Add(new BufferBinding("$Globals", 0, 0));
+
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Multiply, Temp(0, 0, 1, 2, 3), Input(0, 1, 1, 1, 1), Indexed(1)),
+			Instruction(UsilInstructionType.MultiplyAdd, Temp(0, 0, 1, 2, 3), Indexed(0), Input(0, 0, 0, 0, 0), Temp(0, 0, 1, 2, 3)),
+			Instruction(UsilInstructionType.MultiplyAdd, Temp(0, 0, 1, 2, 3), Indexed(2), Input(0, 2, 2, 2, 2), Temp(0, 0, 1, 2, 3)),
+			Instruction(UsilInstructionType.Add, Output(0, 0, 1, 2, 3), Temp(0, 0, 1, 2, 3), Indexed(3))), parameters);
+
+		await Assert.That(hlsl).Contains("out0 = mul(_Matrices[asuint(in1.x) / 4], float4(in0.xyz, 1.0));");
+
+		static UsilOperand Indexed(int column)
+		{
+			UsilOperand read = Constant(0, column, 0, 1, 2, 3);
+			read.ArrayRelative = Input(1, 0);
+			return read;
 		}
 	}
 
