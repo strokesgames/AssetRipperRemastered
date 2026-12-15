@@ -268,6 +268,7 @@ public sealed class GameAssetFactory : AssetFactoryBase
 			MonoUtils.ColorName => ColorRGBAf.Create(),
 			MonoUtils.Color32Name => ColorRGBA32.Create(),
 			MonoUtils.LayerMaskName => LayerMask.Create(),
+			MonoUtils.RenderingLayerMaskName => new RenderingLayerMask(),
 			MonoUtils.AnimationCurveName => AnimationCurve_Single.Create(version),
 			//This is the new Gradient. The old one was (most likely) not exposed to user code.
 			MonoUtils.GradientName => Gradient.Create(version),

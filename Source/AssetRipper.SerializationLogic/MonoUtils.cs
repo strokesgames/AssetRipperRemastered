@@ -65,6 +65,7 @@ public static class MonoUtils
 	public const string ColorName = "Color";
 	public const string Color32Name = "Color32";
 	public const string LayerMaskName = "LayerMask";
+	public const string RenderingLayerMaskName = "RenderingLayerMask";
 	public const string FloatCurveName = "FloatCurve";
 	public const string Vector3CurveName = "Vector3Curve";
 	public const string QuaternionCurveName = "QuaternionCurve";
@@ -191,6 +192,7 @@ public static class MonoUtils
 				case ColorName:
 				case Color32Name:
 				case LayerMaskName:
+				case RenderingLayerMaskName:
 				case AnimationCurveName:
 				case GradientName:
 				case RectOffsetName:
