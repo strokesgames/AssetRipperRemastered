@@ -98,6 +98,49 @@ internal class UavShaderRoundTripTests
 	}
 
 	[Test]
+	public async Task AtomicsInLoopsAndConditionsStayBranches()
+	{
+		// A spin lock like HDRP's quad overdraw debug view: unrolling the loop would flatten the atomics, which the compiler rejects.
+		ShaderRoundTrip.Result result = ShaderRoundTrip.Run(PassThroughVertex + """
+			RWStructuredBuffer<uint> _Lock : register(u1);
+			RWStructuredBuffer<uint> _Count : register(u2);
+			float4 frag(v2f i, uint prim : SV_PrimitiveID) : SV_Target
+			{
+				uint id = prim + 1;
+				bool done = false;
+				int locked = 0;
+				[allow_uav_condition] for (int k = 0; k < 16; k++)
+				{
+					if (!done)
+					{
+						uint previous;
+						InterlockedCompareExchange(_Lock[(uint)i.pos.x], 0, id, previous);
+						if (previous == 0)
+						{
+							locked++;
+							InterlockedExchange(_Lock[(uint)i.pos.x], 0, previous);
+							done = true;
+						}
+					}
+				}
+				if (locked != 0)
+				{
+					InterlockedAdd(_Count[0], 1);
+				}
+				return locked;
+			}
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("[loop] while (true) {");
+			await Assert.That(result.Hlsl).Contains("[branch] if (");
+			await Assert.That(result.Fragment.InterfaceMatches).IsTrue().Because(string.Join("; ", result.Fragment.Mismatches));
+			await Assert.That(result.Fragment.OpcodeSimilarity).IsGreaterThanOrEqualTo(0.9);
+		}
+	}
+
+	[Test]
 	public async Task OneElementArraysAreIndexed()
 	{
 		ShaderRoundTrip.Result result = ShaderRoundTrip.Run(PassThroughVertex + """

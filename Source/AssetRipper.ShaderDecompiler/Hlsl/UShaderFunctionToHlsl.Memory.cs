@@ -37,6 +37,60 @@ internal sealed partial class UShaderFunctionToHlsl
 	private const int SyncDeviceMemory = 4 | 8;
 
 	/// <summary>
+	/// The loops and conditions whose bodies write memory, found when the first block is written.
+	/// </summary>
+	private HashSet<UsilInstruction>? blocksWithSideEffects;
+
+	/// <summary>
+	/// The attribute a loop or condition is written with: <c>[loop]</c> or <c>[branch]</c> when its body writes memory,
+	/// otherwise none.
+	/// </summary>
+	/// <remarks>
+	/// DXBC loops and conditions are real loops and branches: the original compiler did not unroll or flatten them. A
+	/// compiler that unrolls a loop or flattens a condition around writes to views or thread group memory fails ("internal
+	/// error: flattened side effect"), so such blocks are kept as they were in the original program.
+	/// </remarks>
+	private string GetBlockAttribute(UsilInstruction block)
+	{
+		blocksWithSideEffects ??= FindBlocksWithSideEffects(program.Instructions);
+		if (!blocksWithSideEffects.Contains(block))
+		{
+			return string.Empty;
+		}
+		return block.InstructionType == UsilInstructionType.Loop ? "[loop] " : "[branch] ";
+	}
+
+	/// <summary>
+	/// Finds the loops and conditions that contain, at any depth, an instruction that writes memory.
+	/// </summary>
+	public static HashSet<UsilInstruction> FindBlocksWithSideEffects(List<UsilInstruction> instructions)
+	{
+		HashSet<UsilInstruction> result = new(ReferenceEqualityComparer.Instance);
+		Stack<UsilInstruction> open = new();
+		foreach (UsilInstruction instruction in instructions)
+		{
+			switch (instruction.InstructionType)
+			{
+				case UsilInstructionType.Loop or UsilInstructionType.IfTrue or UsilInstructionType.IfFalse:
+					open.Push(instruction);
+					break;
+				case UsilInstructionType.EndLoop or UsilInstructionType.EndIf:
+					if (open.Count > 0)
+					{
+						open.Pop();
+					}
+					break;
+				case UsilInstructionType.StoreRaw or UsilInstructionType.StoreStructured or UsilInstructionType.StoreUavTyped
+					or UsilInstructionType.AtomicOperation or UsilInstructionType.IncrementCounter or UsilInstructionType.DecrementCounter
+					or UsilInstructionType.AppendStructured or UsilInstructionType.ConsumeStructured:
+					result.UnionWith(open);
+					break;
+			}
+		}
+		return result;
+	}
+
+	/// <summary>
 	/// Whether the function returns nothing, as compute kernels do.
 	/// </summary>
 	private bool IsVoid => string.Equals(functionInterface.ReturnType, "void", StringComparison.Ordinal);

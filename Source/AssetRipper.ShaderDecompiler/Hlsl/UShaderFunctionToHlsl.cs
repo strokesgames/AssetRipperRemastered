@@ -372,11 +372,11 @@ internal sealed partial class UShaderFunctionToHlsl
 				AppendLine($"{CommentString(inst)}discard;");
 				break;
 			case UsilInstructionType.IfTrue:
-				AppendLine($"{CommentString(inst)}if ({Condition(s[0], true)}) {{");
+				AppendLine($"{CommentString(inst)}{GetBlockAttribute(inst)}if ({Condition(s[0], true)}) {{");
 				indentLevel++;
 				break;
 			case UsilInstructionType.IfFalse:
-				AppendLine($"{CommentString(inst)}if ({Condition(s[0], false)}) {{");
+				AppendLine($"{CommentString(inst)}{GetBlockAttribute(inst)}if ({Condition(s[0], false)}) {{");
 				indentLevel++;
 				break;
 			case UsilInstructionType.Else:
@@ -391,7 +391,7 @@ internal sealed partial class UShaderFunctionToHlsl
 				AppendLine($"{CommentString(inst)}}}");
 				break;
 			case UsilInstructionType.Loop:
-				AppendLine($"{CommentString(inst)}while (true) {{");
+				AppendLine($"{CommentString(inst)}{GetBlockAttribute(inst)}while (true) {{");
 				indentLevel++;
 				break;
 			case UsilInstructionType.Break:
