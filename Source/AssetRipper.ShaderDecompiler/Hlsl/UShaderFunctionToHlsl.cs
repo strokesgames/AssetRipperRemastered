@@ -20,7 +20,7 @@ namespace AssetRipper.ShaderDecompiler.Hlsl;
 /// Instructions without a writer are emitted as comments and listed in <see cref="UnhandledInstructions"/>.
 /// </para>
 /// </remarks>
-internal sealed class UShaderFunctionToHlsl
+internal sealed partial class UShaderFunctionToHlsl
 {
 	private const string TrueMask = "0xFFFFFFFFu";
 
@@ -60,7 +60,10 @@ internal sealed class UShaderFunctionToHlsl
 		AppendLine(functionInterface.Declaration);
 		AppendLine("{");
 		indentLevel++;
-		AppendLine($"{functionInterface.ReturnType} o;");
+		if (functionInterface.ReturnType.Length > 0)
+		{
+			AppendLine($"{functionInterface.ReturnType} o;");
+		}
 		foreach (string line in functionInterface.Prologue)
 		{
 			AppendLine(line);
@@ -412,7 +415,12 @@ internal sealed class UShaderFunctionToHlsl
 				{
 					AppendLine(line);
 				}
-				AppendLine($"{CommentString(inst)}return o;");
+				AppendLine($"{CommentString(inst)}{functionInterface.ReturnStatement}");
+				break;
+			case UsilInstructionType.EmitVertex:
+			case UsilInstructionType.CutPrimitive:
+			case UsilInstructionType.EmitVertexThenCut:
+				WriteStreamInstruction(inst);
 				break;
 			case UsilInstructionType.Comment:
 				AppendLine($"//{inst.DestOperand?.Comment}");

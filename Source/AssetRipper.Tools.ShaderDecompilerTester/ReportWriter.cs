@@ -141,6 +141,7 @@ internal static class ReportWriter
 		writer.WriteStartObject("match");
 		writer.WriteBoolean("inputSignature", match.InputSignatureMatches);
 		writer.WriteBoolean("outputSignature", match.OutputSignatureMatches);
+		writer.WriteBoolean("patchConstantSignature", match.PatchConstantSignatureMatches);
 		writer.WriteNumber("originalInstructions", match.OriginalInstructionCount);
 		writer.WriteNumber("recompiledInstructions", match.RecompiledInstructionCount);
 		writer.WriteNumber("opcodeSimilarity", Math.Round(match.OpcodeSimilarity, 4));
@@ -204,6 +205,8 @@ internal static class ReportWriter
 		public int VertexOk { get; private set; }
 		public int FragmentCompiled { get; private set; }
 		public int FragmentOk { get; private set; }
+		public Dictionary<string, int> OtherStagesCompiled { get; } = new(StringComparer.Ordinal);
+		public Dictionary<string, int> OtherStagesOk { get; } = new(StringComparer.Ordinal);
 		public int VariantsCompiled { get; private set; }
 		public int VariantsBothOk { get; private set; }
 		public Dictionary<string, int> CompileErrors { get; } = new(StringComparer.Ordinal);
@@ -264,16 +267,24 @@ internal static class ReportWriter
 							bool allOk = true;
 							foreach (CompileResult compile in compiles)
 							{
-								bool isVertex = string.Equals(compile.Stage, "vertex", StringComparison.Ordinal);
-								if (isVertex)
+								switch (compile.Stage)
 								{
-									summary.VertexCompiled++;
-									summary.VertexOk += compile.Success ? 1 : 0;
-								}
-								else
-								{
-									summary.FragmentCompiled++;
-									summary.FragmentOk += compile.Success ? 1 : 0;
+									case "vertex":
+										summary.VertexCompiled++;
+										summary.VertexOk += compile.Success ? 1 : 0;
+										break;
+									case "fragment":
+										summary.FragmentCompiled++;
+										summary.FragmentOk += compile.Success ? 1 : 0;
+										break;
+									default:
+										// Geometry, hull and domain stages.
+										Increment(summary.OtherStagesCompiled, compile.Stage);
+										if (compile.Success)
+										{
+											Increment(summary.OtherStagesOk, compile.Stage);
+										}
+										break;
 								}
 								allOk &= compile.Success;
 								if (compile.Match is { } match)
@@ -346,6 +357,8 @@ internal static class ReportWriter
 			writer.WriteNumber("vertexOk", VertexOk);
 			writer.WriteNumber("fragmentCompiled", FragmentCompiled);
 			writer.WriteNumber("fragmentOk", FragmentOk);
+			WriteCounts(writer, "otherStagesCompiled", OtherStagesCompiled);
+			WriteCounts(writer, "otherStagesOk", OtherStagesOk);
 			WriteCounts(writer, "errorCodes", CompileErrors);
 			WriteCounts(writer, "firstErrors", CompileErrorLines);
 			writer.WriteEndObject();
@@ -376,7 +389,16 @@ internal static class ReportWriter
 			builder.AppendLine(CultureInfo.InvariantCulture, $"Passes: {FormatCounts(PassKinds)}; status {FormatCounts(PassStatus)}");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"Sub-programs: {SubPrograms}; variants found {VariantsFound}, written {VariantsEmitted} ({FormatCounts(VariantStatus)})");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"Stages: {FormatCounts(StageStatus)}");
-			builder.AppendLine(CultureInfo.InvariantCulture, $"D3DCompile: vertex {VertexOk}/{VertexCompiled} ({Percent(VertexOk, VertexCompiled)}), fragment {FragmentOk}/{FragmentCompiled} ({Percent(FragmentOk, FragmentCompiled)}), both {VariantsBothOk}/{VariantsCompiled} ({Percent(VariantsBothOk, VariantsCompiled)})");
+			StringBuilder otherStages = new();
+			foreach (string stage in (ReadOnlySpan<string>)["hull", "domain", "geometry"])
+			{
+				if (OtherStagesCompiled.TryGetValue(stage, out int compiled))
+				{
+					int ok = OtherStagesOk.GetValueOrDefault(stage);
+					otherStages.Append(CultureInfo.InvariantCulture, $", {stage} {ok}/{compiled} ({Percent(ok, compiled)})");
+				}
+			}
+			builder.AppendLine(CultureInfo.InvariantCulture, $"D3DCompile: vertex {VertexOk}/{VertexCompiled} ({Percent(VertexOk, VertexCompiled)}), fragment {FragmentOk}/{FragmentCompiled} ({Percent(FragmentOk, FragmentCompiled)}){otherStages}, all stages {VariantsBothOk}/{VariantsCompiled} ({Percent(VariantsBothOk, VariantsCompiled)})");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"Unity sampler names: rejected in {SamplerPassesRejected}/{SamplerPassesChecked} passes ({SamplerShadersRejected} shaders)");
 			Match.AppendText(builder);
 			AppendTop(builder, "Samplers Unity would reject (passes)", RejectedSamplers, 15);
@@ -422,6 +444,7 @@ internal static class ReportWriter
 		private readonly Dictionary<string, int> interfaceOk = new(StringComparer.Ordinal);
 		private int inputSignatureOk;
 		private int outputSignatureOk;
+		private int patchSignatureOk;
 		private int variables;
 		private int variablesOk;
 		private int sizesOk;
@@ -447,6 +470,7 @@ internal static class ReportWriter
 			}
 			inputSignatureOk += match.InputSignatureMatches ? 1 : 0;
 			outputSignatureOk += match.OutputSignatureMatches ? 1 : 0;
+			patchSignatureOk += match.PatchConstantSignatureMatches ? 1 : 0;
 			variables += match.ConstantBufferVariables;
 			variablesOk += match.ConstantBufferVariablesMatched;
 			sizesOk += match.ConstantBufferSizesMatch ? 1 : 0;
@@ -490,6 +514,7 @@ internal static class ReportWriter
 			Summary.WriteCounts(writer, "interfaceMatches", interfaceOk);
 			writer.WriteNumber("inputSignatureMatches", inputSignatureOk);
 			writer.WriteNumber("outputSignatureMatches", outputSignatureOk);
+			writer.WriteNumber("patchConstantSignatureMatches", patchSignatureOk);
 			writer.WriteNumber("constantBufferVariables", variables);
 			writer.WriteNumber("constantBufferVariablesMatched", variablesOk);
 			writer.WriteNumber("constantBufferSizesMatch", sizesOk);
@@ -513,8 +538,16 @@ internal static class ReportWriter
 			{
 				return;
 			}
-			builder.AppendLine(CultureInfo.InvariantCulture, $"Match with the original ({total} compiled stages): interface {interfaceOk.Values.Sum()}/{total} ({Summary.Percent(interfaceOk.Values.Sum(), total)}; vertex {interfaceOk.GetValueOrDefault("vertex")}/{compared.GetValueOrDefault("vertex")}, fragment {interfaceOk.GetValueOrDefault("fragment")}/{compared.GetValueOrDefault("fragment")})");
-			builder.AppendLine(CultureInfo.InvariantCulture, $"  signatures: input {Summary.Percent(inputSignatureOk, total)}, output {Summary.Percent(outputSignatureOk, total)}");
+			StringBuilder stages = new();
+			foreach (string stage in (ReadOnlySpan<string>)["vertex", "hull", "domain", "geometry", "fragment"])
+			{
+				if (compared.TryGetValue(stage, out int count))
+				{
+					stages.Append(CultureInfo.InvariantCulture, $"{(stages.Length == 0 ? string.Empty : ", ")}{stage} {interfaceOk.GetValueOrDefault(stage)}/{count}");
+				}
+			}
+			builder.AppendLine(CultureInfo.InvariantCulture, $"Match with the original ({total} compiled stages): interface {interfaceOk.Values.Sum()}/{total} ({Summary.Percent(interfaceOk.Values.Sum(), total)}; {stages})");
+			builder.AppendLine(CultureInfo.InvariantCulture, $"  signatures: input {Summary.Percent(inputSignatureOk, total)}, output {Summary.Percent(outputSignatureOk, total)}, patch constant {Summary.Percent(patchSignatureOk, total)}");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"  cbuffer offsets {variablesOk}/{variables} ({Summary.Percent(variablesOk, variables)}), cbuffer sizes {Summary.Percent(sizesOk, total)}, bindings {bindingsOk}/{bindings} ({Summary.Percent(bindingsOk, bindings)})");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"  instructions: same count {Summary.Percent(sameInstructionCount, total)}, within 10% {Summary.Percent(within10Percent, total)}, total {recompiledInstructions}/{originalInstructions} ({(originalInstructions == 0 ? 0 : (double)recompiledInstructions / originalInstructions):0.000}x), mean opcode similarity {similarity / total:0.000}");
 			Summary.AppendTop(builder, "Interface mismatches", mismatchKinds, 25);

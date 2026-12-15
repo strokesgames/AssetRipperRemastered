@@ -365,7 +365,7 @@ internal enum SamplerMode
 }
 
 /// <summary>
-/// The output topology of a geometry shader.
+/// The output topology of a geometry shader. The values are the token values, which skip 6 to 9.
 /// </summary>
 internal enum PrimitiveTopology
 {
@@ -375,14 +375,14 @@ internal enum PrimitiveTopology
 	linestrip,
 	trianglelist,
 	trianglestrip,
-	linelistadj,
+	linelistadj = 10,
 	linestripadj,
 	trianglelistadj,
 	trianglestripadj
 }
 
 /// <summary>
-/// The input primitive of a geometry shader or the patch size of a hull shader.
+/// The input primitive of a geometry shader or the patch size of a hull shader. The values are the token values, which skip 4 and 5.
 /// </summary>
 internal enum Primitive
 {
@@ -390,7 +390,7 @@ internal enum Primitive
 	point,
 	line,
 	triangle,
-	lineadj,
+	lineadj = 6,
 	triangleadj,
 	patch1,
 	patch2,

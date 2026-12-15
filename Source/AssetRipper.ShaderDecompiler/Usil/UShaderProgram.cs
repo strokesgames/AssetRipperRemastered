@@ -59,4 +59,9 @@ internal sealed class UShaderProgram
 	/// The source instructions the converter could not translate, as disassembly text.
 	/// </summary>
 	public List<string> UnsupportedInstructions { get; } = [];
+
+	/// <summary>
+	/// The declarations of a geometry, hull or domain program, or null for other stages.
+	/// </summary>
+	public UsilStageInfo? StageInfo { get; set; }
 }

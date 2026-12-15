@@ -17,7 +17,7 @@ namespace AssetRipper.ShaderDecompiler.DirectX;
 /// </para>
 /// </remarks>
 /// <param name="container">The parsed DXBC container.</param>
-internal sealed class DirectXProgramToUsil(DxbcContainer container)
+internal sealed partial class DirectXProgramToUsil(DxbcContainer container)
 {
 
 	/// <summary>
@@ -46,38 +46,54 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		{
 			DxbcProgramType.Vertex => UShaderFunctionType.Vertex,
 			DxbcProgramType.Pixel => UShaderFunctionType.Fragment,
+			DxbcProgramType.Geometry => UShaderFunctionType.Geometry,
+			DxbcProgramType.Hull => UShaderFunctionType.Hull,
+			DxbcProgramType.Domain => UShaderFunctionType.Domain,
 			_ => UShaderFunctionType.Unknown,
 		};
+		if (Shader.ShaderFunctionType == UShaderFunctionType.Hull)
+		{
+			ConvertHull();
+			return;
+		}
 		foreach (ShdrInstruction instruction in container.Program.Instructions)
 		{
 			ConvertInstruction(instruction);
 		}
 		ConvertSignature(container.InputSignature, false);
 		ConvertSignature(container.OutputSignature, true);
+		ConvertStageSignatures();
 	}
 
 	private void ConvertSignature(DxbcSignature signature, bool isOutput)
 	{
 		foreach (DxbcSignatureElement element in signature.Elements)
 		{
-			UsilInputOutput item = new(
-				HlslNamingUtils.GetFormatName(element),
-				isOutput ? HlslNamingUtils.GetOutputName(element) : HlslNamingUtils.GetInputName(element),
-				HlslNamingUtils.GetSemantic(element),
-				element.Register,
-				element.Mask,
-				isOutput,
-				element.ComponentType switch
-				{
-					1 => UsilValueKind.UInt,
-					2 => UsilValueKind.Int,
-					_ => UsilValueKind.Float,
-				},
-				element.SemanticName,
-				element.SemanticIndex,
-				element.SystemValue);
-			(isOutput ? Shader.Outputs : Shader.Inputs).Add(item);
+			(isOutput ? Shader.Outputs : Shader.Inputs).Add(CreateInputOutput(element, isOutput));
 		}
+	}
+
+	/// <summary>
+	/// Creates the USIL input or output of a signature element.
+	/// </summary>
+	private static UsilInputOutput CreateInputOutput(DxbcSignatureElement element, bool isOutput)
+	{
+		return new UsilInputOutput(
+			HlslNamingUtils.GetFormatName(element),
+			isOutput ? HlslNamingUtils.GetOutputName(element) : HlslNamingUtils.GetInputName(element),
+			HlslNamingUtils.GetSemantic(element),
+			element.Register,
+			element.Mask,
+			isOutput,
+			element.ComponentType switch
+			{
+				1 => UsilValueKind.UInt,
+				2 => UsilValueKind.Int,
+				_ => UsilValueKind.Float,
+			},
+			element.SemanticName,
+			element.SemanticIndex,
+			element.SystemValue);
 	}
 
 	private void ConvertInstruction(ShdrInstruction inst)
@@ -404,6 +420,31 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				break;
 			case Opcode.endswitch:
 				AddControl(UsilInstructionType.EndSwitch);
+				break;
+			case Opcode.emit:
+			case Opcode.emit_stream:
+				StreamInstruction(inst, UsilInstructionType.EmitVertex);
+				break;
+			case Opcode.cut:
+			case Opcode.cut_stream:
+				StreamInstruction(inst, UsilInstructionType.CutPrimitive);
+				break;
+			case Opcode.emit_then_cut:
+			case Opcode.emit_then_cut_stream:
+				StreamInstruction(inst, UsilInstructionType.EmitVertexThenCut);
+				break;
+			case Opcode.dcl_inputprimitive:
+			case Opcode.dcl_outputtopology:
+			case Opcode.dcl_maxout:
+			case Opcode.dcl_gsinstances:
+			case Opcode.dcl_stream:
+			case Opcode.dcl_input_control_point_count:
+			case Opcode.dcl_output_control_point_count:
+			case Opcode.dcl_tessellator_domain:
+			case Opcode.dcl_tessellator_paritioning:
+			case Opcode.dcl_tessellator_output_primitive:
+			case Opcode.dcl_hs_max_tessfactor:
+				DeclareStage(inst);
 				break;
 			case Opcode.nop:
 				break;
@@ -936,13 +977,33 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 					result.ArrayRelative = Fill(immediateRelative, immediateRelative.Swizzle, ImmediateKind.Int);
 				}
 				break;
+			case Operand.Input when source.IndexDimension > 1:
+				// Geometry shader vertices and hull shader control points: v[vertex][register].
+				FillControlPoint(result, source, UsilOperandType.InputControlPointRegister);
+				break;
 			case Operand.Input:
 				result.OperandType = UsilOperandType.InputRegister;
-				result.RegisterIndex = source.GetIndex(source.IndexDimension > 1 ? 1 : 0);
+				result.RegisterIndex = source.GetIndex(0);
+				break;
+			case Operand.Output when outputsArePatchConstants:
+				FillPatchConstant(result, source);
 				break;
 			case Operand.Output:
 				result.OperandType = UsilOperandType.OutputRegister;
 				result.RegisterIndex = source.GetIndex(0);
+				break;
+			case Operand.InputControlPoint:
+				FillControlPoint(result, source, UsilOperandType.InputControlPointRegister);
+				break;
+			case Operand.OutputControlPoint:
+				FillControlPoint(result, source, UsilOperandType.OutputControlPointRegister);
+				break;
+			case Operand.InputPatchConstant:
+				FillPatchConstant(result, source);
+				break;
+			case Operand.InputJoinInstanceID:
+				result.OperandType = UsilOperandType.InputJoinInstanceID;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.Temp:
 				result.OperandType = UsilOperandType.TempRegister;
@@ -982,15 +1043,18 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				break;
 			case Operand.InputForkInstanceID:
 				result.OperandType = UsilOperandType.InputForkInstanceID;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.InputGSInstanceID:
 				result.OperandType = UsilOperandType.InputGSInstanceID;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.InputDomainPoint:
 				result.OperandType = UsilOperandType.InputDomainPoint;
 				break;
 			case Operand.OutputControlPointID:
 				result.OperandType = UsilOperandType.OutputControlPointID;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.OutputDepth:
 				result.OperandType = UsilOperandType.OutputDepth;

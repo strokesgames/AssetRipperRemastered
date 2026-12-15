@@ -7,4 +7,23 @@ namespace AssetRipper.ShaderDecompiler.Hlsl;
 /// <param name="ReturnType">The struct the function returns.</param>
 /// <param name="Prologue">Statements that declare and fill the input and output register variables.</param>
 /// <param name="Epilogue">Statements that copy the output register variables into the returned struct <c>o</c>.</param>
-internal sealed record class HlslFunctionInterface(string Declaration, string ReturnType, IReadOnlyList<string> Prologue, IReadOnlyList<string> Epilogue);
+/// <param name="ReturnStatement">The statement a return becomes after the epilogue; <c>return;</c> for functions without a result.</param>
+/// <param name="Streams">The geometry shader output streams that emit and cut instructions write to, or null.</param>
+/// <remarks>
+/// When <paramref name="ReturnType"/> is empty, the function has no result struct and <c>o</c> is not declared.
+/// </remarks>
+internal sealed record class HlslFunctionInterface(
+	string Declaration,
+	string ReturnType,
+	IReadOnlyList<string> Prologue,
+	IReadOnlyList<string> Epilogue,
+	string ReturnStatement = "return o;",
+	IReadOnlyList<HlslStreamOutput>? Streams = null);
+
+/// <summary>
+/// How a geometry shader writes to one output stream.
+/// </summary>
+/// <param name="Index">The stream index.</param>
+/// <param name="EmitStatements">The statements that emit the output registers as one vertex.</param>
+/// <param name="CutStatement">The statement that ends the current strip.</param>
+internal sealed record class HlslStreamOutput(int Index, IReadOnlyList<string> EmitStatements, string CutStatement);

@@ -50,6 +50,7 @@ public static class ProgramComparer
 		List<string> mismatches = [];
 		bool inputs = SignaturesMatch(original.InputSignature, recompiled.InputSignature, "input", mismatches);
 		bool outputs = SignaturesMatch(original.OutputSignature, recompiled.OutputSignature, "output", mismatches);
+		bool patchConstants = SignaturesMatch(original.PatchConstantSignature ?? DxbcSignature.Empty, recompiled.PatchConstantSignature ?? DxbcSignature.Empty, "patch constant", mismatches);
 
 		Dictionary<Opcode, int> originalOpcodes = CountOpcodes(original.Program);
 		Dictionary<Opcode, int> recompiledOpcodes = CountOpcodes(recompiled.Program);
@@ -72,7 +73,7 @@ public static class ProgramComparer
 		(int variables, int variablesMatched, bool sizesMatch) = CompareConstantBuffers(parameters, resources, mismatches);
 		(int bindings, int bindingsMatched) = CompareBindings(parameters, resources, mismatches);
 
-		return new ProgramMatch(inputs, outputs, originalCount, recompiledCount, similarity, variables, variablesMatched, sizesMatch, bindings, bindingsMatched, mismatches, differences);
+		return new ProgramMatch(inputs, outputs, originalCount, recompiledCount, similarity, variables, variablesMatched, sizesMatch, bindings, bindingsMatched, mismatches, differences, patchConstants);
 	}
 
 	private static bool SignaturesMatch(DxbcSignature original, DxbcSignature recompiled, string kind, List<string> mismatches)

@@ -126,6 +126,11 @@ internal static class ShaderTestRunner
 					CompileStage(pass, variant, "Vertex", pass.VertexEntryPoint, $"vs_{version}", flags),
 					CompileStage(pass, variant, "Fragment", pass.FragmentEntryPoint, $"ps_{version}", flags),
 				];
+				// Geometry, hull and domain programs are compiled when the pass writes them, which their entry points show.
+				foreach (StageReport stage in variant.Stages.Where(s => s.Stage is "Geometry" or "Hull" or "Domain" && s.EntryPoint.Length > 0 && s.Status != DecompilationStatus.Failed))
+				{
+					compiles.Add(CompileStage(pass, variant, stage.Stage, stage.EntryPoint, stage.Profile, flags));
+				}
 				lock (CompilesLock)
 				{
 					testResult.Compiles[variant] = compiles;
