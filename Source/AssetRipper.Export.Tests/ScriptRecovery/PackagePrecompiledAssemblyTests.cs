@@ -8,7 +8,7 @@ namespace AssetRipper.Export.Tests.ScriptRecovery;
 
 /// <summary>
 /// The precompiled assemblies a package scan records decide which game assemblies the package index attributes to a package,
-/// so assemblies that no build can contain must be left out.
+/// so assemblies that no build can contain, and third-party libraries that projects replace with their own build, must be left out.
 /// </summary>
 internal class PackagePrecompiledAssemblyTests
 {
@@ -145,6 +145,40 @@ internal class PackagePrecompiledAssemblyTests
 		      settings: {}
 		""";
 
+	/// <summary>
+	/// The plugin importer settings of a third-party library that projects can leave out, as com.unity.services.wire writes them for websocket-sharp.
+	/// </summary>
+	private const string ProjectsCanLeaveItOutMeta = """
+		fileFormatVersion: 2
+		guid: 00d00d78d80b04938bef4374d15da12b
+		PluginImporter:
+		  defineConstraints:
+		  - '!WIRE_EXCLUDE_WEBSOCKETSHARP'
+		  isOverridable: 1
+		  platformData:
+		  - first:
+		      Any:
+		    second:
+		      enabled: 1
+		      settings: {}
+		""";
+
+	/// <summary>
+	/// The plugin importer settings of an assembly that only editors before Unity 2021.1 load into players.
+	/// </summary>
+	private const string OlderEditorsMeta = """
+		fileFormatVersion: 2
+		guid: 22222222222222222222222222222222
+		PluginImporter:
+		  defineConstraints: ['!UNITY_2021_1_OR_NEWER']
+		  platformData:
+		  - first:
+		      Any:
+		    second:
+		      enabled: 1
+		      settings: {}
+		""";
+
 	private const string PackageJson = """{ "name": "com.example.widgets", "version": "1.2.3" }""";
 
 	[Test]
@@ -166,17 +200,51 @@ internal class PackagePrecompiledAssemblyTests
 			Write(root, "Mono.Cecil.dll.meta", EditorOnlyMeta);
 			Write(root, "Analyzers/Widgets.Analyzer.dll", "");
 			Write(root, "Analyzers/Widgets.Analyzer.dll.meta", AnalyzerMeta);
-			// Like the System.IO.Hashing that com.unity.collections keeps in the folder of its test assembly.
-			Write(root, "Tests/Example.Widgets.Tests.asmdef", """{ "name": "Example.Widgets.Tests", "defineConstraints": [ "UNITY_INCLUDE_TESTS" ] }""");
-			Write(root, "Tests/System.IO.Hashing/System.IO.Hashing.dll", "");
-			Write(root, "Tests/System.IO.Hashing/System.IO.Hashing.dll.meta", AnyPlatformMeta);
-			Write(root, "Editor/Example.Widgets.Editor.asmdef", """{ "name": "Example.Widgets.Editor", "includePlatforms": [ "Editor" ] }""");
-			Write(root, "Editor/Widgets.EditorTools.dll", "");
+			Write(root, "Plugins/websocket-sharp.dll", "");
+			Write(root, "Plugins/websocket-sharp.dll.meta", ProjectsCanLeaveItOutMeta);
+			Write(root, "Plugins/Widgets.Legacy.dll", "");
+			Write(root, "Plugins/Widgets.Legacy.dll.meta", OlderEditorsMeta);
+			Write(root, "Plugins/Widgets.Json.dll", "");
+			Write(root, "Plugins/Widgets.Json.dll.meta", OlderEditorsMeta.Replace("'!UNITY_2021_1_OR_NEWER'", "\"!WIDGETS_EXCLUDE_JSON\"", StringComparison.Ordinal));
 
 			PackageScriptSet? set = PackageFolderScanner.Scan(root);
 
 			await Assert.That(set).IsNotNull();
-			await Assert.That(set!.PrecompiledAssemblies).IsEquivalentTo(new[] { "Widgets.NoMeta", "Widgets.Runtime", "Widgets.Standalone" }, CollectionOrdering.Matching);
+			await Assert.That(set!.PrecompiledAssemblies)
+				.IsEquivalentTo(new[] { "Widgets.Legacy", "Widgets.NoMeta", "Widgets.Runtime", "Widgets.Standalone" }, CollectionOrdering.Matching)
+				.Because("a negated Unity symbol only limits the editor versions, but a negated symbol of the project lets it bring its own build");
+		}
+		finally
+		{
+			if (Directory.Exists(root))
+			{
+				Directory.Delete(root, true);
+			}
+		}
+	}
+
+	[Test]
+	public async Task PrecompiledAssembliesNextToEditorOrTestAssembliesAreKept()
+	{
+		string root = Path.Combine(Path.GetTempPath(), "AssetRipperTests", $"PackagePluginFolders_{Guid.NewGuid():N}");
+		try
+		{
+			Write(root, "package.json", PackageJson);
+			// Like com.unity.collections, which keeps System.IO.Hashing next to its test assembly. Players contain it, because the
+			// define constraints of an assembly definition only apply to the scripts it compiles, not to the plugins in its folder.
+			Write(root, "Tests/Example.Widgets.Tests.asmdef", """{ "name": "Example.Widgets.Tests", "defineConstraints": [ "UNITY_INCLUDE_TESTS" ] }""");
+			Write(root, "Tests/System.IO.Hashing/System.IO.Hashing.dll", "");
+			Write(root, "Tests/System.IO.Hashing/System.IO.Hashing.dll.meta", AnyPlatformMeta);
+			Write(root, "Editor/Example.Widgets.Editor.asmdef", """{ "name": "Example.Widgets.Editor", "includePlatforms": [ "Editor" ] }""");
+			Write(root, "Editor/Widgets.Native.dll", "");
+			Write(root, "Editor/Widgets.Native.dll.meta", StandaloneMeta);
+			Write(root, "Editor/Widgets.EditorTools.dll", "");
+			Write(root, "Editor/Widgets.EditorTools.dll.meta", EditorOnlyMeta);
+
+			PackageScriptSet? set = PackageFolderScanner.Scan(root);
+
+			await Assert.That(set).IsNotNull();
+			await Assert.That(set!.PrecompiledAssemblies).IsEquivalentTo(new[] { "System.IO.Hashing", "Widgets.Native" }, CollectionOrdering.Matching);
 		}
 		finally
 		{
@@ -205,6 +273,8 @@ internal class PackagePrecompiledAssemblyTests
 				AddEntry(writer, "package/Widgets.Runtime.dll.meta", AnyPlatformMeta);
 				AddEntry(writer, "package/Mono.Cecil.dll", "MZ");
 				AddEntry(writer, "package/Mono.Cecil.dll.meta", EditorOnlyMeta);
+				AddEntry(writer, "package/Plugins/websocket-sharp.dll", "MZ");
+				AddEntry(writer, "package/Plugins/websocket-sharp.dll.meta", ProjectsCanLeaveItOutMeta);
 			}
 
 			PackageScriptSet? set = PackageFolderScanner.Scan(archive);
@@ -218,6 +288,23 @@ internal class PackagePrecompiledAssemblyTests
 			{
 				Directory.Delete(root, true);
 			}
+		}
+	}
+
+	[Test]
+	public async Task ScansCachedByAnOlderScannerAreNotUsed()
+	{
+		// Cache entries are only invalidated when their package files change, so the precompiled assemblies that an older
+		// scanner recorded would otherwise stay in use.
+		PackageScriptCacheFile older = new();
+		// The version of caches written before the scanner read the plugin importer settings.
+		older.FormatVersion = 3;
+		PackageScriptCacheFile current = new();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(older.IsCurrent).IsFalse();
+			await Assert.That(current.IsCurrent).IsTrue();
 		}
 	}
 

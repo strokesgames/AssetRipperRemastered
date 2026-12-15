@@ -202,13 +202,31 @@ public sealed class PackageScriptCacheEntry
 	public PackageScriptSet? Set { get; set; }
 }
 
+/// <summary>
+/// The scanned package folders that are kept on disk between runs.
+/// </summary>
 public sealed class PackageScriptCacheFile
 {
 	[JsonPropertyName("formatVersion")]
-	public int FormatVersion { get; set; } = PackageScriptIndexFile.CurrentFormatVersion;
+	public int FormatVersion { get; set; } = CurrentFormatVersion;
 
 	[JsonPropertyName("entries")]
 	public List<PackageScriptCacheEntry> Entries { get; set; } = [];
+
+	/// <summary>
+	/// Whether the entries were written by the current scanner. Older entries are not used, so their folders are scanned again.
+	/// </summary>
+	[JsonIgnore]
+	public bool IsCurrent => FormatVersion == CurrentFormatVersion;
+
+	/// <summary>
+	/// The version of the cache, which changes whenever <see cref="PackageFolderScanner"/> records something differently.
+	/// </summary>
+	/// <remarks>
+	/// Entries are only invalidated when their package files change, so a cache written by an older scanner would keep its results.
+	/// Version 4: precompiled assemblies are recorded only when their names identify the package (see <see cref="PluginImporterSettings"/>).
+	/// </remarks>
+	public const int CurrentFormatVersion = 4;
 }
 
 [JsonSourceGenerationOptions(WriteIndented = false)]

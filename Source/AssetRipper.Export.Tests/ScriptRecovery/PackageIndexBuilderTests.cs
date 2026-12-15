@@ -133,8 +133,8 @@ internal class PackageIndexBuilderTests
 		collections.PrecompiledAssemblies = ["Example.ILSupport"];
 		List<PackageScriptSet> sets = [collections];
 		PackageScriptSet oldCollections = Set("com.example.collections", "6.6.0", GuidB, ["6000.6.0f1"]);
-		// An older scanner also recorded the test library of the package's test folder.
-		oldCollections.PrecompiledAssemblies = ["Example.ILSupport", "System.IO.Hashing"];
+		// An older scanner also recorded an assembly that only the editor loads.
+		oldCollections.PrecompiledAssemblies = ["Example.ILSupport", "Example.EditorTools"];
 		PackageScriptSet unread = Set("com.example.native", "1.0.0", GuidA);
 		unread.PrecompiledAssemblies = ["Example.Native"];
 
