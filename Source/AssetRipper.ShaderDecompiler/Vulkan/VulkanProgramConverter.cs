@@ -105,7 +105,11 @@ internal static class VulkanProgramConverter
 	/// <summary>
 	/// The number of render target slots the fragment stage writes: one past its highest output location, at least 1.
 	/// </summary>
-	private static int CountRenderTargets(SpirvModule? fragment)
+	/// <remarks>
+	/// <see cref="VulkanBindings.Create"/> numbers the unordered access views after these slots. The Shader Graph reader
+	/// (<see cref="ShaderGraph.Programs.VulkanGraphPrograms"/>) uses it too, so both give a view the same register.
+	/// </remarks>
+	internal static int CountRenderTargets(SpirvModule? fragment)
 	{
 		int count = 1;
 		SpirvEntryPoint? entryPoint = fragment?.EntryPoints.FirstOrDefault(e => e.Model == SpirvExecutionModel.Fragment);

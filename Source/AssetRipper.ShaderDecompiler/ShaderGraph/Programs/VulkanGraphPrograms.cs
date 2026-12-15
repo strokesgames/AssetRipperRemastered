@@ -13,8 +13,10 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Programs;
 /// <remarks>
 /// This is the conversion <see cref="VulkanProgramConverter"/> does for the decompiler, without the passes that prepare the
 /// program for the HLSL writer: <see cref="Expressions.ProgramInterpreter"/> names constant buffer reads itself and needs them
-/// in register form, so only the resource names are applied. The converter removes Unity's clip space flip at the end of the
-/// vertex program, so the position transform has the same shape as in a Direct3D 11 program.
+/// in register form, so only the resource names are applied. The bindings are mapped as for the decompiler, unordered access
+/// views after the fragment stage's render targets included, so a register means the same resource in both. The converter
+/// removes Unity's clip space flip at the end of the vertex program, so the position transform has the same shape as in a
+/// Direct3D 11 program.
 /// </remarks>
 internal static class VulkanGraphPrograms
 {
@@ -45,7 +47,7 @@ internal static class VulkanGraphPrograms
 		SpirvEntryPoint entryPoint = module.EntryPoints.FirstOrDefault(e => e.Model == model)
 			?? throw new SpirvException($"The {stage} module has no {model} entry point.");
 
-		VulkanBindings bindings = VulkanBindings.Create(parameters);
+		VulkanBindings bindings = VulkanBindings.Create(parameters, VulkanProgramConverter.CountRenderTargets(fragment));
 		VulkanInterface stageInterface = VulkanInterface.Create(subProgram.BindChannels, vertex, fragment);
 		SpirvToUsil converter = new(module, entryPoint, bindings, stageInterface);
 		converter.Convert();

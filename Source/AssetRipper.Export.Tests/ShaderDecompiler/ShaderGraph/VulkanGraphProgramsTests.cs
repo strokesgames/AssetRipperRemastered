@@ -43,6 +43,25 @@ internal class VulkanGraphProgramsTests
 		}
 	}
 
+	[Test]
+	public async Task UnorderedAccessViewsGetTheRegistersTheDecompilerGivesThem()
+	{
+		// Unity recorded u1 for the view, which the second render target takes, so it moves to u2.
+		ShaderParameters parameters = new();
+		parameters.Uavs.Add(new UavParameter("_Log", VulkanTestPrograms.FragmentBinding(0, 1), 1));
+		byte[] programData = VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), VulkanTestPrograms.TwoTargetsAndAStorageImageFragment());
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(programData, PositionAndTexcoord);
+
+		(_, ShaderParameters graphParameters) = VulkanGraphPrograms.Convert(data, parameters, VulkanTestPrograms.Unity6, ShaderType.Fragment);
+		VulkanTestPrograms.Result decompiled = VulkanTestPrograms.Decompile(data, parameters);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(graphParameters.Uavs.Single().Index).IsEqualTo(2);
+			await Assert.That(graphParameters.Uavs.Single().Index).IsEqualTo(decompiled.Fragment.Parameters.Uavs.Single().Index);
+		}
+	}
+
 	private static SgExpression Attribute(UShaderProgram program, int register, int lane, SgExpressionFactory factory)
 	{
 		UsilInputOutput input = program.Inputs.First(i => i.Register == register && (i.Mask & (1 << lane)) != 0);
