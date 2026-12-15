@@ -446,12 +446,12 @@ internal class MslStageTranslatorTests
 			fragment Mtl_FragmentOut xlatMtlMain()
 			{
 			    Mtl_FragmentOut output;
-			    output.SV_Target0 = float4(simd_sum(1.0));
+			    output.SV_Target0 = float4(nextafter(1.0, 2.0));
 			    return output;
 			}
 			""", ShaderType.Fragment);
 
-		await Assert.That(translation.Unsupported).Contains("function simd_sum");
+		await Assert.That(translation.Unsupported).Contains("function nextafter");
 	}
 
 	[Test]

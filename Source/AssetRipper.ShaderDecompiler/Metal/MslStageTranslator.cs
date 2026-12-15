@@ -62,10 +62,20 @@ internal static partial class MslStageTranslator
 		MslFunctionDeclaration entry = program.EntryPoints.FirstOrDefault(f => string.Equals(f.Name, entryPoint, StringComparison.Ordinal) && f.StageQualifier == qualifier)
 			?? program.EntryPoints.FirstOrDefault(f => f.StageQualifier == qualifier)
 			?? throw new MetalProgramException($"The program has no {qualifier} function.");
+		if (entry.GetAttribute("patch") is { } patch)
+		{
+			// Unity runs the vertex and hull programs of a tessellated pass in a compute kernel and the domain program as this
+			// post-tessellation vertex function, which reads the kernel's control points; neither is a vertex program.
+			throw new MetalProgramException($"The vertex program is a Metal post-tessellation vertex function ([[patch({string.Join(", ", patch.Arguments)})]]) that runs the domain program; Metal tessellation is not converted.");
+		}
 
 		MslStageContext context = new(program, stage);
 		context.NormalMapTextures.UnionWith(normalMapTextures ?? []);
 		MetalStageTranslation result = new(stage);
+		if (stage == ShaderType.Fragment && entry.GetAttribute("early_fragment_tests") is not null)
+		{
+			result.FunctionAttributes.Add("[earlydepthstencil]");
+		}
 		DefineGlobals(context, program);
 
 		context.PushScope();
@@ -81,6 +91,15 @@ internal static partial class MslStageTranslator
 			context.ReportUnsupported($"entry function returning {entry.ReturnType}");
 		}
 
+		TranslateBody(context, result, entry, returnType);
+		return result;
+	}
+
+	/// <summary>
+	/// Translates the body of <paramref name="entry"/>, whose parameters are read, and collects the declarations and diagnostics.
+	/// </summary>
+	private static void TranslateBody(MslStageContext context, MetalStageTranslation result, MslFunctionDeclaration entry, MslType returnType)
+	{
 		context.InitializeLocals = MslStatementTranslator.RemovesBranches(entry.Body!.Statements, context.Constants);
 		MslStatementTranslator statements = new(context, returnType);
 		statements.TranslateStatements(entry.Body.Statements, result.Body, 0);
@@ -93,7 +112,7 @@ internal static partial class MslStageTranslator
 		result.Unsupported.AddRange(context.Unsupported);
 		result.Assumptions.AddRange(context.Constants.Assumptions);
 		result.RequiresShaderModel5 |= context.RequiresShaderModel5;
-		return result;
+		result.RequiresWaveOperations |= context.RequiresWaveOperations;
 	}
 
 	private static void DefineGlobals(MslStageContext context, MslProgram program)
@@ -155,6 +174,7 @@ internal static partial class MslStageTranslator
 					continue;
 				}
 				string name = context.DeclareLocal(parameter.Name, type);
+				context.StageInputName = parameter.Name;
 				result.Input = new MetalIoStruct(name, ReadIoMembers(context, result, type.Name, context.Stage, isInput: true));
 				context.StructRenames[type.Name] = inputStructName;
 			}
@@ -162,9 +182,13 @@ internal static partial class MslStageTranslator
 			{
 				ReadBuffer(context, parameter, parameters);
 			}
-			else if (declarator.GetAttribute("texture") is not null && type.Kind == MslTypeKind.Texture)
+			else if (declarator.GetAttribute("texture") is { } textureBinding && type.Kind == MslTypeKind.Texture)
 			{
 				context.Textures[parameter.Name] = type;
+				if (type.IsWritableTexture && MslDeviceBuffers.GetRegister(context, textureBinding) is >= 0 and int textureRegister)
+				{
+					context.UavRegisters[parameter.Name] = textureRegister;
+				}
 				// Read-write textures and multisampled textures without a sample count need Shader Model 5 (4.1 for the latter).
 				if (type.IsWritableTexture || type.Name.Contains("_ms", StringComparison.Ordinal))
 				{
@@ -185,6 +209,11 @@ internal static partial class MslStageTranslator
 	private static void ReadBuffer(MslStageContext context, MslParameter parameter, ShaderParameters? parameters)
 	{
 		MslTypeReference reference = parameter.Type;
+		if (reference.AddressSpace == "device")
+		{
+			MslDeviceBuffers.Read(context, parameter);
+			return;
+		}
 		MslType type = context.ResolveType(reference);
 		if (type.Kind != MslTypeKind.Struct)
 		{
@@ -192,13 +221,6 @@ internal static partial class MslStageTranslator
 			return;
 		}
 		string name = parameter.Name;
-		if (reference.AddressSpace == "device")
-		{
-			context.RequestStruct(type.Name);
-			context.Buffers[name] = new MslBufferBinding(MslStageContext.GetSafeName(name), MslBufferKind.StructuredBuffer, type.Name, string.Empty, 0, !reference.IsConst);
-			context.RequiresShaderModel5 = true;
-			return;
-		}
 		if (reference.PointerDepth > 0)
 		{
 			string arrayName = GetStructArrayName(type.Name);
@@ -260,6 +282,12 @@ internal static partial class MslStageTranslator
 				"primitive_id" => "SV_PrimitiveID",
 				"position" => "SV_POSITION",
 				"base_vertex" or "base_instance" => string.Empty,
+				"thread_index_in_simdgroup" or "threads_per_simdgroup" or "thread_index_in_quadgroup" => "wave",
+				"thread_position_in_grid" when context.IsKernel => "SV_DispatchThreadID",
+				"threadgroup_position_in_grid" when context.IsKernel => "SV_GroupID",
+				"thread_position_in_threadgroup" when context.IsKernel => "SV_GroupThreadID",
+				"thread_index_in_threadgroup" when context.IsKernel => "SV_GroupIndex",
+				"threads_per_threadgroup" when context.IsKernel => "numthreads",
 				_ => null,
 			};
 		}
@@ -277,6 +305,20 @@ internal static partial class MslStageTranslator
 				// Direct3D's vertex and instance IDs do not include the base vertex or instance, so they count as 0.
 				result.Prologue.Add($"{hlslType} {name} = 0;");
 				result.Notes.Add($"{parameter.Name} (base vertex or instance) is 0 in Direct3D's vertex and instance IDs.");
+				break;
+			case "wave":
+				{
+					// The lane of a SIMD-group or quad-group is a wave intrinsic in HLSL, not an input.
+					string lane = declarator.GetAttribute("threads_per_simdgroup") is not null ? "WaveGetLaneCount()"
+						: declarator.GetAttribute("thread_index_in_quadgroup") is not null ? "(WaveGetLaneIndex() & 3u)"
+						: "WaveGetLaneIndex()";
+					result.Prologue.Add($"{hlslType} {name} = {lane};");
+					context.RequiresWaveOperations = true;
+				}
+				break;
+			case "numthreads":
+				// The threadgroup size is the kernel's [numthreads], which MetalKernelWriter declares as a constant.
+				result.Prologue.Add($"{hlslType} {name} = ({hlslType}){MetalKernelWriter.ThreadGroupSizeName};");
 				break;
 			case "SV_POSITION":
 				// Metal passes 1/w in the w component of the fragment position, Direct3D passes w.
@@ -323,7 +365,7 @@ internal static partial class MslStageTranslator
 					context.ReportUnsupported($"stage member {declarator.Name} [[{string.Join(", ", declarator.Attributes)}]]");
 					semantic = "TEXCOORD" + (15 - members.Count).ToString(CultureInfo.InvariantCulture);
 				}
-				members.Add(new MetalIoMember(MslStageContext.GetSafeName(declarator.Name), type, semantic, GetInterpolation(declarator), arrayLength));
+				members.Add(new MetalIoMember(MslStageContext.GetSafeName(declarator.Name), type, semantic, GetInterpolation(statement.Type, declarator), arrayLength));
 			}
 		}
 		return members;
@@ -401,7 +443,7 @@ internal static partial class MslStageTranslator
 		return SemanticName().IsMatch(text) ? text : null;
 	}
 
-	private static string GetInterpolation(MslDeclarator declarator)
+	private static string GetInterpolation(MslTypeReference type, MslDeclarator declarator)
 	{
 		foreach (MslAttribute attribute in declarator.Attributes)
 		{
@@ -420,7 +462,9 @@ internal static partial class MslStageTranslator
 				return interpolation;
 			}
 		}
-		return string.Empty;
+		// SPIRV-Cross declares an input that is also read at other positions as interpolant<T, interpolation::...>.
+		bool noPerspective = type.Name == "interpolant" && type.TemplateArguments.Count > 1 && type.TemplateArguments[1].Name == "interpolation::no_perspective";
+		return noPerspective ? "noperspective" : string.Empty;
 	}
 
 	private static List<MetalDeclaration> DeclareResources(MslStageContext context)
@@ -430,6 +474,9 @@ internal static partial class MslStageTranslator
 		List<MetalDeclaration> textures = [];
 		List<MetalDeclaration> samplers = [];
 		List<MetalDeclaration> buffers = [];
+		Dictionary<string, int> registers = MslDeviceBuffers.AssignRegisters(
+			context.Buffers.Values.Where(b => b.Register >= 0).Select(b => ("buffer:" + b.Name, b.Register))
+				.Concat(context.UavRegisters.Select(t => ("texture:" + t.Key, t.Value))));
 		foreach (MslBufferBinding buffer in context.Buffers.Values)
 		{
 			switch (buffer.Kind)
@@ -456,13 +503,18 @@ internal static partial class MslStageTranslator
 					}
 					break;
 				case MslBufferKind.StructuredBuffer:
-					buffers.Add(new MetalDeclaration(MetalDeclarationKind.Buffer, buffer.Name, [$"{(buffer.IsWritable ? "RWStructuredBuffer" : "StructuredBuffer")}<{buffer.StructName}> {buffer.Name};"]));
+				case MslBufferKind.RawBuffer:
+					{
+						int register = registers.TryGetValue("buffer:" + buffer.Name, out int assigned) ? assigned : -1;
+						buffers.Add(new MetalDeclaration(MetalDeclarationKind.Buffer, buffer.Name, [MslDeviceBuffers.Declare(context, buffer, register)]));
+					}
 					break;
 			}
 		}
 		foreach ((string name, MslType texture) in context.Textures)
 		{
-			textures.Add(new MetalDeclaration(MetalDeclarationKind.Texture, name, [$"{MslTextureMethods.GetHlslType(texture)} {name};"]));
+			string binding = registers.TryGetValue("texture:" + name, out int register) ? $" : register(u{register.ToString(CultureInfo.InvariantCulture)})" : string.Empty;
+			textures.Add(new MetalDeclaration(MetalDeclarationKind.Texture, name, [$"{MslTextureMethods.GetHlslType(texture)} {name}{binding};"]));
 		}
 		foreach (MslSamplerBinding sampler in context.Samplers.Values.DistinctBy(s => s.Name, StringComparer.Ordinal))
 		{

@@ -12,7 +12,8 @@ namespace AssetRipper.ShaderDecompiler.Metal.Syntax;
 /// <c>#define</c> macros, object-like and function-like with <c>##</c> pasting, are expanded.
 /// </para>
 /// <para>
-/// HLSLcc only uses the preprocessor for the framebuffer fetch attribute, which it guards with <c>__METAL_VERSION__</c>.
+/// HLSLcc only uses the preprocessor for the framebuffer fetch attribute and the level of detail query, which it guards with
+/// <c>__METAL_VERSION__</c>.
 /// The version is taken as <see cref="MetalVersion"/>, the Metal 2.3 that Unity 2021 and later require on macOS.
 /// </para>
 /// </remarks>
@@ -65,7 +66,15 @@ internal static class MslLexer
 			string trimmed = line.TrimStart();
 			if (trimmed.StartsWith('#'))
 			{
-				active = ProcessDirective(trimmed[1..].Trim(), lineNumber, macros, conditions, active);
+				string directive = trimmed[1..].Trim();
+				if (active && directive == "else" && conditions.Count > 0 && tokens.Count > 0 && tokens[^1].IsIdentifier("else"))
+				{
+					// HLSLcc guards its level of detail query as "#if __METAL_VERSION__ >= 230 / if (has_lod_query) query; else /
+					// #else / fallback; / #endif", which would make the else take the statement after the #endif. The fallback
+					// is the else branch it means, so the #else block is kept.
+					continue;
+				}
+				active = ProcessDirective(directive, lineNumber, macros, conditions, active);
 				continue;
 			}
 			if (active)

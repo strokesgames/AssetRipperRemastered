@@ -34,6 +34,11 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 {
 	private const int MaxListedKeywordSets = 8;
 
+	/// <summary>
+	/// The <c>#pragma require</c> features of a pass with SIMD-group or quad-group functions.
+	/// </summary>
+	private static readonly string[] WaveFeatures = ["WaveBasic", "WaveVote", "WaveBallot", "WaveMath", "QuadShuffle"];
+
 	private readonly Dictionary<int, string> nameTable = ShaderNameTable.Create(pass);
 	private readonly Dictionary<(ShaderType Stage, uint BlobIndex, uint? ParameterIndex), ConvertedStage> conversions = [];
 
@@ -68,7 +73,7 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 	/// Combines the translated stages of a branch. It can be replaced so that tests can make combining fail.
 	/// </summary>
 	public Func<MetalStageTranslation?, MetalStageTranslation?, bool, bool, MetalVariantWriter> CreateWriter { get; set; } =
-		static (vertex, fragment, vertexFailed, fragmentFailed) => new MetalVariantWriter(vertex, fragment, vertexFailed, fragmentFailed);
+		static (vertex, fragment, vertexFailed, fragmentFailed) => new MetalVariantWriter(vertex, fragment, vertexFailed, fragmentFailed, vertexMissing: vertex is null && !vertexFailed, fragmentMissing: fragment is null && !fragmentFailed);
 
 	/// <summary>
 	/// Writes the program block of <paramref name="pass"/>, marking the pass as failed instead of throwing.
@@ -119,7 +124,8 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 			: ordered;
 		List<Block> blocks = BuildBlocks(written, report);
 		bool shaderModel5 = conversions.Values.Any(c => c.Translation?.RequiresShaderModel5 == true);
-		report.Target = shaderModel5 ? "4.5" : "3.5";
+		bool waveOperations = conversions.Values.Any(c => c.Translation?.RequiresWaveOperations == true);
+		report.Target = waveOperations ? "5.0" : shaderModel5 ? "4.5" : "3.5";
 		string profileSuffix = shaderModel5 ? "5_0" : "4_0";
 		report.VertexEntryPoint = HlslVariantWriter.VertexFunctionName;
 		report.FragmentEntryPoint = HlslVariantWriter.FragmentFunctionName;
@@ -129,6 +135,14 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 		program.AppendLine($"#pragma vertex {report.VertexEntryPoint}");
 		program.AppendLine($"#pragma fragment {report.FragmentEntryPoint}");
 		program.AppendLine($"#pragma target {report.Target}");
+		if (waveOperations)
+		{
+			// Wave and quad intrinsics need Shader Model 6, which only DXC compiles, and OpenGL cannot run them.
+			foreach (string line in ShaderModel6Pragmas.BuildForFeatures(WaveFeatures))
+			{
+				program.AppendLine(line);
+			}
+		}
 		ShaderKeywordInfo keywordInfo = ShaderKeywordInfo.Create(shader, pass, programs, blob);
 		foreach (string line in KeywordPragmaBuilder.Build(written.Select(v => v.Keywords).ToList(), keywordInfo.GetOrder, keywordInfo.IsLocal))
 		{
@@ -160,6 +174,10 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 			foreach (string note in GetNotes(block))
 			{
 				program.AppendLine($"// Note: {note}");
+			}
+			foreach (string error in GetErrors(block))
+			{
+				program.AppendLine($"// ERROR: {error}");
 			}
 			if (block.WriteFailure is not null)
 			{
@@ -200,6 +218,17 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 		IEnumerable<string> vertexNotes = block.Vertex?.Translation is { } vertex ? vertex.Notes.Concat(vertex.Assumptions) : [];
 		IEnumerable<string> fragmentNotes = block.Fragment?.Translation is { } fragment ? fragment.Notes.Concat(fragment.Assumptions) : [];
 		return vertexNotes.Concat(fragmentNotes).Distinct(StringComparer.Ordinal);
+	}
+
+	/// <summary>
+	/// The MSL constructs of the branch's stages that are not translated; the code marks each place with an
+	/// <c>unsupported</c> comment.
+	/// </summary>
+	private static IEnumerable<string> GetErrors(Block block)
+	{
+		IEnumerable<string> vertexErrors = block.Vertex?.Translation is { } vertex ? vertex.Unsupported.Select(u => $"the vertex program's {u} is not translated.") : [];
+		IEnumerable<string> fragmentErrors = block.Fragment?.Translation is { } fragment ? fragment.Unsupported.Select(u => $"the fragment program's {u} is not translated.") : [];
+		return vertexErrors.Concat(fragmentErrors);
 	}
 
 	private static void AppendDeclarations(IndentedTextBuilder program, IEnumerable<MetalDeclaration> declarations)
@@ -309,6 +338,15 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 				|| (block.Fragment?.Translation is null && variant.GetStage(ShaderType.Fragment) is not null))
 			{
 				report.Reasons.Add(block.Vertex?.Translation is null ? "The vertex program failed; a stub was written." : "The fragment program failed; a stub was written.");
+			}
+			if ((block.Vertex is null) != (block.Fragment is null))
+			{
+				// The build has no Metal program for this stage, as when Unity could not compile it; the stub renders nothing.
+				report.Reasons.Add(block.Vertex is null ? "The variant has no Metal vertex program; a stub was written." : "The variant has no Metal fragment program; a stub was written.");
+				if (report.Status == DecompilationStatus.Ok)
+				{
+					report.Status = DecompilationStatus.Partial;
+				}
 			}
 		}
 	}

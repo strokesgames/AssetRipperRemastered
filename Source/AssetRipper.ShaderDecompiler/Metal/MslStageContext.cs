@@ -26,6 +26,10 @@ internal enum MslBufferKind
 	/// A device buffer, declared as a structured buffer.
 	/// </summary>
 	StructuredBuffer,
+	/// <summary>
+	/// A device buffer of 32-bit words, declared as a byte address buffer.
+	/// </summary>
+	RawBuffer,
 }
 
 /// <summary>
@@ -36,8 +40,10 @@ internal enum MslBufferKind
 /// <param name="StructName">The MSL struct of the buffer contents or elements.</param>
 /// <param name="ArrayName">For a struct array, the name of the array inside the cbuffer.</param>
 /// <param name="ArrayLength">For a struct array, the element count.</param>
-/// <param name="IsWritable">For a structured buffer, whether it is written.</param>
-internal sealed record class MslBufferBinding(string Name, MslBufferKind Kind, string StructName, string ArrayName, int ArrayLength, bool IsWritable);
+/// <param name="IsWritable">For a structured or raw buffer, whether it is written.</param>
+/// <param name="Element">For a structured buffer that SPIRV-Cross wraps in a struct, the element type; null when the elements are <paramref name="StructName"/>.</param>
+/// <param name="Register">For a read-write buffer of a fragment program, the UAV register to declare, or -1 to let the compiler choose.</param>
+internal sealed record class MslBufferBinding(string Name, MslBufferKind Kind, string StructName, string ArrayName, int ArrayLength, bool IsWritable, MslType? Element = null, int Register = -1);
 
 /// <summary>
 /// A sampler parameter or inline sampler of the entry function.
@@ -153,6 +159,17 @@ internal sealed partial class MslStageContext
 	public bool IsVertex => Stage == ShaderType.Vertex;
 
 	/// <summary>
+	/// Whether the entry function is a compute kernel. Its <see cref="Stage"/> is <see cref="ShaderType.None"/>, since Unity's
+	/// shader stages do not include compute.
+	/// </summary>
+	public bool IsKernel { get; set; }
+
+	/// <summary>
+	/// Whether the stage has implicit derivatives, which only fragment functions do.
+	/// </summary>
+	public bool HasDerivatives => Stage == ShaderType.Fragment;
+
+	/// <summary>
 	/// The structs by name.
 	/// </summary>
 	public Dictionary<string, MslStructDeclaration> Structs { get; } = new(StringComparer.Ordinal);
@@ -200,6 +217,21 @@ internal sealed partial class MslStageContext
 	public Dictionary<string, MslType> Textures { get; } = new(StringComparer.Ordinal);
 
 	/// <summary>
+	/// The MSL name of the entry parameter that holds the stage input struct, or an empty string.
+	/// </summary>
+	public string StageInputName { get; set; } = string.Empty;
+
+	/// <summary>
+	/// The hidden counters of buffers, by the MSL name of the counter, with the HLSL name of the buffer they count.
+	/// </summary>
+	public Dictionary<string, string> Counters { get; } = new(StringComparer.Ordinal);
+
+	/// <summary>
+	/// The UAV registers requested for the read-write textures of a fragment program, by MSL name.
+	/// </summary>
+	public Dictionary<string, int> UavRegisters { get; } = new(StringComparer.Ordinal);
+
+	/// <summary>
 	/// The texture parameters whose samples are converted for a mobile program, see <see cref="Hlsl.NormalMapSamples"/>.
 	/// </summary>
 	public HashSet<string> NormalMapTextures { get; } = new(StringComparer.Ordinal);
@@ -229,6 +261,39 @@ internal sealed partial class MslStageContext
 	/// Whether the output needs Shader Model 5.
 	/// </summary>
 	public bool RequiresShaderModel5 { get; set; }
+
+	/// <summary>
+	/// Whether the output uses wave or quad intrinsics, which need Shader Model 6 and DXC.
+	/// </summary>
+	public bool RequiresWaveOperations { get; set; }
+
+	/// <summary>
+	/// Statements that must run before the statement being translated, such as an atomic operation whose result an expression
+	/// reads (HLSL returns it through an out parameter); null where no statement can be placed, as in a loop condition.
+	/// </summary>
+	public List<string>? HoistedStatements { get; set; }
+
+	/// <summary>
+	/// How many operands that MSL evaluates only conditionally enclose the expression being translated: the branches of
+	/// <c>?:</c> and the right operands of <c>&amp;&amp;</c> and <c>||</c>.
+	/// </summary>
+	/// <remarks>
+	/// HLSL evaluates every operand of these operators, and an operation placed before the statement always runs, so an
+	/// operation with side effects, such as an atomic, cannot be translated there.
+	/// </remarks>
+	public int ConditionalOperandDepth { get; set; }
+
+	private int temporaryCount;
+
+	/// <summary>
+	/// A new local variable name that starts with <paramref name="prefix"/>, unique in the stage.
+	/// </summary>
+	public string CreateTemporaryName(string prefix)
+	{
+		string name = prefix + temporaryCount.ToString(CultureInfo.InvariantCulture);
+		temporaryCount++;
+		return name;
+	}
 
 	/// <summary>
 	/// The deepest nesting of statements and expressions the translation follows. It counts across the helper functions that
@@ -476,6 +541,25 @@ internal sealed partial class MslStageContext
 	}
 
 	/// <summary>
+	/// The name of the point sampler with clamped addressing that reads single texels.
+	/// </summary>
+	public const string PointSamplerName = "sampler_PointClamp";
+
+	/// <summary>
+	/// Declares the inline point sampler <see cref="PointSamplerName"/>, which Unity creates from its name, and returns its name.
+	/// </summary>
+	public string RequestPointSampler()
+	{
+		if (!Samplers.TryGetValue(PointSamplerName, out MslSamplerBinding? binding))
+		{
+			binding = new MslSamplerBinding(PointSamplerName, true);
+			Samplers[PointSamplerName] = binding;
+		}
+		binding.IsSampling = true;
+		return PointSamplerName;
+	}
+
+	/// <summary>
 	/// Declares a struct used by the translated code, unless it was declared already.
 	/// </summary>
 	public void RequestStruct(string name)
@@ -489,6 +573,19 @@ internal sealed partial class MslStageContext
 		lines.AddRange(members.Select(m => "\t" + m));
 		lines.Add("};");
 		structDeclarations.Add(new MetalDeclaration(MetalDeclarationKind.Struct, name, lines));
+	}
+
+	/// <summary>
+	/// Declares a <c>groupshared</c> variable for a <c>threadgroup</c> variable of a kernel, which HLSL declares at program scope.
+	/// </summary>
+	/// <param name="name">The HLSL name.</param>
+	/// <param name="line">The declaration.</param>
+	public void DeclareGroupShared(string name, string line)
+	{
+		if (emittedConstants.Add("groupshared:" + name))
+		{
+			constantDeclarations.Add(new MetalDeclaration(MetalDeclarationKind.GroupShared, name, [line]));
+		}
 	}
 
 	/// <summary>

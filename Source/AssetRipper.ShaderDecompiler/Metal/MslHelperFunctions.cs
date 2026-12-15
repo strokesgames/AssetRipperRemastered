@@ -17,6 +17,7 @@ internal sealed class MslHelperFunctions(MslStageContext context)
 	private readonly Dictionary<string, (string Name, MslType ReturnType)> translated = new(StringComparer.Ordinal);
 	private readonly HashSet<string> inProgress = new(StringComparer.Ordinal);
 	private readonly HashSet<string> textureSizeHelpers = new(StringComparer.Ordinal);
+	private readonly HashSet<string> generatedFunctions = new(StringComparer.Ordinal);
 	private bool normalMapHelper;
 
 	/// <summary>
@@ -131,6 +132,42 @@ internal sealed class MslHelperFunctions(MslStageContext context)
 		lines.AddRange(statements.TranslateBlock(function.Body!));
 		context.PopScope();
 		return lines;
+	}
+
+	/// <summary>
+	/// Declares a helper function the translation writes itself, unless it was declared already under <paramref name="key"/>.
+	/// </summary>
+	/// <param name="key">The identity of the function, such as its name and parameter types.</param>
+	/// <param name="lines">Produces the function's lines.</param>
+	public void RequestFunction(string key, Func<IReadOnlyList<string>> lines)
+	{
+		if (generatedFunctions.Add(key))
+		{
+			context.AddFunction(new MetalDeclaration(MetalDeclarationKind.Function, key, lines()));
+		}
+	}
+
+	/// <summary>
+	/// The name of the helper that returns the direction to the center of a texel of a cube face.
+	/// </summary>
+	public const string CubeTexelDirectionFunction = "mtl_CubeTexelDirection";
+
+	/// <summary>
+	/// Declares the helper that returns the direction to the center of texel <c>texel</c> of cube face <c>face</c> in a face of
+	/// <c>size</c> texels, in Direct3D's and Metal's face order (+X, -X, +Y, -Y, +Z, -Z), and returns its name.
+	/// </summary>
+	public string RequestCubeTexelDirection()
+	{
+		RequestFunction(CubeTexelDirectionFunction, () =>
+		[
+			$"float3 {CubeTexelDirectionFunction}(uint2 texel, uint face, uint2 size)",
+			"{",
+			"\tfloat2 uv = (float2(texel) + 0.5) / float2(size) * 2.0 - 1.0;",
+			"\tfloat3 directions[6] = { float3(1.0, -uv.y, -uv.x), float3(-1.0, -uv.y, uv.x), float3(uv.x, 1.0, uv.y), float3(uv.x, -1.0, -uv.y), float3(uv.x, -uv.y, 1.0), float3(-uv.x, -uv.y, -1.0) };",
+			"\treturn directions[min(face, 5u)];",
+			"}",
+		]);
+		return CubeTexelDirectionFunction;
 	}
 
 	/// <summary>

@@ -127,7 +127,7 @@ internal static class ShaderTestRunner
 			{
 				continue;
 			}
-			string version = pass.Target.Replace('.', '_');
+			string version = GetFallbackProfileVersion(pass.Target);
 			foreach (VariantReport variant in pass.Variants)
 			{
 				if (!variant.Emitted)
@@ -154,6 +154,22 @@ internal static class ShaderTestRunner
 				}
 			}
 		}
+	}
+
+	/// <summary>
+	/// The Direct3D profile version for stages without a profile of their own (stubs), from Unity's <c>#pragma target</c> level.
+	/// </summary>
+	/// <remarks>
+	/// Levels below 4.0 and 4.5 are not Direct3D profiles; Unity compiles them with the 4.0 and 5.0 profiles.
+	/// </remarks>
+	internal static string GetFallbackProfileVersion(string target)
+	{
+		return target switch
+		{
+			"2.0" or "2.5" or "3.0" or "3.5" => "4_0",
+			"4.5" or "4.6" => "5_0",
+			_ => target.Replace('.', '_'),
+		};
 	}
 
 	private static CompileResult CompileStage(PassReport pass, VariantReport variant, string stageName, string entryPoint, string fallbackProfile, uint flags)

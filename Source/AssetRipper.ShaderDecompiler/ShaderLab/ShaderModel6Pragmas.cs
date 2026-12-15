@@ -26,6 +26,17 @@ internal static class ShaderModel6Pragmas
 				features.UnionWith(program.RequiredFeatures);
 			}
 		}
+		return BuildForFeatures(features);
+	}
+
+	/// <summary>
+	/// The pragma lines for a pass that needs <paramref name="features"/>, written in the given order; empty when there are none.
+	/// </summary>
+	/// <remarks>
+	/// The text converters (Metal) know the features without USIL programs.
+	/// </remarks>
+	public static List<string> BuildForFeatures(IReadOnlyCollection<string> features)
+	{
 		if (features.Count == 0)
 		{
 			return [];
