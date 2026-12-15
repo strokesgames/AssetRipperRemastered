@@ -725,7 +725,8 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 			block.Notes.Add("Metallic is read from the diffuse share of the base color, which needs the base color and the forward pass.");
 			return;
 		}
-		List<SgExpression> albedoFactors = SgExpressionQueries.Factors(baseColor.Lanes[0], factory);
+		List<SgExpression> albedo = SgExpressionQueries.Factors(baseColor.Lanes[0], factory);
+		albedoFactors = albedo;
 		float bestShare = -1;
 		SgExpression? surfaceShare = null;
 		foreach (SgExpression node in SgExpressionQueries.Nodes([color[0]!]))
@@ -736,7 +737,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 			}
 			List<SgExpression> rest = [.. node.Children];
 			bool containsAlbedo = true;
-			foreach (SgExpression factor in albedoFactors)
+			foreach (SgExpression factor in albedo)
 			{
 				int index = rest.IndexOf(factor);
 				if (index < 0)
@@ -781,6 +782,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		}
 		if (bestShare > 0)
 		{
+			diffuseShare = bestShare;
 			float value = (float)Math.Round(1 - bestShare / OneMinusDielectricSpecular, 4);
 			block.SetRecovered([factory.Constant(Math.Clamp(value, 0, 1))], "forward pass diffuse share");
 			return;
@@ -814,8 +816,105 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 					return;
 				}
 			}
+			if (TrySolveConstantOcclusion(nodes, out float constant))
+			{
+				if (MathF.Abs(constant - 1) < 1e-4f)
+				{
+					block.SetDefault("forward pass ambient term", "The ambient light gets the same diffuse share as the direct light, so the occlusion is 1, the block's default.");
+				}
+				else
+				{
+					block.SetRecovered([factory.Constant(constant)], "forward pass ambient term");
+					block.Notes.Add($"Solved from the share of the ambient light ({constant.ToString(CultureInfo.InvariantCulture)} of the direct light's).");
+				}
+				return;
+			}
 		}
 		block.Notes.Add("A constant occlusion is folded into the lighting constants of the forward pass and cannot be read back; the block keeps the default of 1, which is right when the graph left it at 1.");
+	}
+
+	/// <summary>
+	/// The diffuse share <c>0.96 * (1 - metallic)</c> found by <see cref="ExtractMetallic"/> when metallic is constant, or 0.
+	/// </summary>
+	private float diffuseShare;
+
+	/// <summary>
+	/// The albedo factors of the base color, set by <see cref="ExtractMetallic"/>.
+	/// </summary>
+	private List<SgExpression>? albedoFactors;
+
+	/// <summary>
+	/// Solves a constant occlusion from the ambient term of the forward output.
+	/// </summary>
+	/// <remarks>
+	/// URP multiplies the ambient light (the spherical harmonics times the albedo's diffuse share, plus the reflection) by
+	/// <c>min(1, occlusion)</c>. With a constant occlusion the compiler folds it into the diffuse share of the ambient product, or
+	/// into a factor on the whole ambient sum, so the occlusion is the ambient product's constant divided by the direct light's
+	/// diffuse share, times that factor. Only a constant metallic gives a known diffuse share; a metallic of 1 leaves no diffuse
+	/// share at all.
+	/// </remarks>
+	/// <param name="nodes">The nodes of the forward output.</param>
+	/// <param name="occlusion">The occlusion.</param>
+	private bool TrySolveConstantOcclusion(List<SgExpression> nodes, out float occlusion)
+	{
+		occlusion = 0;
+		if (diffuseShare <= 0 || albedoFactors is null)
+		{
+			return false;
+		}
+		foreach (SgExpression node in nodes)
+		{
+			if (node.Op != SgOp.Multiply || !TryRemoveAll(node.Children, albedoFactors, out List<SgExpression>? rest))
+			{
+				continue;
+			}
+			SgExpression[] ambient = [.. rest.Where(f => f.Op != SgOp.Constant)];
+			if (ambient.Length != 1 || !ReadsSphericalHarmonics(ambient[0]))
+			{
+				continue;
+			}
+			float share = rest.Where(f => f.Op == SgOp.Constant).Aggregate(1f, (product, f) => product * f.Value);
+			// A factor on the whole ambient sum: (diffuse + reflection) * occlusion.
+			foreach (SgExpression scaled in nodes)
+			{
+				if (scaled.Op == SgOp.Multiply && scaled.Children.Length == 2 && scaled.Children.Any(c => c.Op == SgOp.Constant)
+					&& scaled.Children.FirstOrDefault(c => c.Op == SgOp.Add) is { } sum && sum.Children.Contains(node))
+				{
+					share *= scaled.Children.First(c => c.Op == SgOp.Constant).Value;
+					break;
+				}
+			}
+			float value = share / diffuseShare;
+			if (value <= 0 || value > 1 + 1e-4f)
+			{
+				return false;
+			}
+			occlusion = MathF.Min((float)Math.Round(value, 4), 1);
+			return true;
+		}
+		return false;
+	}
+
+	private static bool TryRemoveAll(SgExpression[] factors, List<SgExpression> remove, [NotNullWhen(true)] out List<SgExpression>? rest)
+	{
+		rest = [.. factors];
+		foreach (SgExpression factor in remove)
+		{
+			if (!rest.Remove(factor))
+			{
+				rest = null;
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/// <summary>
+	/// Whether <paramref name="expression"/> reads the ambient probe's spherical harmonics.
+	/// </summary>
+	private static bool ReadsSphericalHarmonics(SgExpression expression)
+	{
+		return SgExpressionQueries.Sources(expression).Any(s => s.Kind == SgSourceKind.Global && s.Name.StartsWith("unity_SH", StringComparison.Ordinal));
 	}
 
 	/// <summary>
