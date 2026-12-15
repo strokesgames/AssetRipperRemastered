@@ -106,7 +106,14 @@ internal static class ShaderTestRunner
 		}
 	}
 
-	private static void CompilePasses(ShaderTestResult testResult, uint flags, string? dumpFolder)
+	/// <summary>
+	/// Compiles every stage of every written variant, compares it with the original program and records the results in
+	/// <see cref="ShaderTestResult.Compiles"/>.
+	/// </summary>
+	/// <param name="testResult">The decompiled shader.</param>
+	/// <param name="flags">The D3DCOMPILE flags.</param>
+	/// <param name="dumpFolder">The folder for the original and recompiled containers, or null to write none.</param>
+	internal static void CompilePasses(ShaderTestResult testResult, uint flags, string? dumpFolder)
 	{
 		int passNumber = 0;
 		foreach (PassReport pass in testResult.Result.Passes)
