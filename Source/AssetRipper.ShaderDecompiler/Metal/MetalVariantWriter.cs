@@ -47,12 +47,33 @@ internal sealed partial class MetalVariantWriter
 	/// <summary>
 	/// Combines <paramref name="vertex"/> and <paramref name="fragment"/>; either may be null.
 	/// </summary>
-	public MetalVariantWriter(MetalStageTranslation? vertex, MetalStageTranslation? fragment)
+	/// <param name="vertex">The translated vertex function, or null.</param>
+	/// <param name="fragment">The translated fragment function, or null.</param>
+	/// <param name="vertexFailed">Whether the variant has a vertex program that could not be translated; a stub is written for it.</param>
+	/// <param name="fragmentFailed">Whether the variant has a fragment program that could not be translated; a stub is written for it.</param>
+	public MetalVariantWriter(MetalStageTranslation? vertex, MetalStageTranslation? fragment, bool vertexFailed = false, bool fragmentFailed = false)
 	{
 		this.vertex = vertex;
 		this.fragment = fragment;
 		MergeDeclarations();
 		WriteCode();
+		if (vertexFailed && vertex is null)
+		{
+			// A stub keeps the shader importable; the report marks the stage as failed.
+			Code.Add("// ERROR: the vertex program could not be translated; this is a stub.");
+			Code.Add($"float4 {HlslVariantWriter.VertexFunctionName}() : SV_POSITION");
+			Code.Add("{");
+			Code.Add("\treturn 0;");
+			Code.Add("}");
+		}
+		if (fragmentFailed && fragment is null)
+		{
+			Code.Add("// ERROR: the fragment program could not be translated; this is a stub.");
+			Code.Add($"float4 {HlslVariantWriter.FragmentFunctionName}() : SV_Target");
+			Code.Add("{");
+			Code.Add("\treturn 0;");
+			Code.Add("}");
+		}
 	}
 
 	/// <summary>

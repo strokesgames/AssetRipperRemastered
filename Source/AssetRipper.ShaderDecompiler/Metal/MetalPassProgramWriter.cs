@@ -297,7 +297,7 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 				block = new Block(blocks.Count, vertex, fragment);
 				try
 				{
-					block.Writer = new MetalVariantWriter(vertex?.Translation, fragment?.Translation);
+					block.Writer = new MetalVariantWriter(vertex?.Translation, fragment?.Translation, vertex is { Translation: null }, fragment is { Translation: null });
 				}
 				catch (Exception ex)
 				{
@@ -336,7 +336,7 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 			if ((block.Vertex?.Translation is null && variant.GetStage(ShaderType.Vertex) is not null)
 				|| (block.Fragment?.Translation is null && variant.GetStage(ShaderType.Fragment) is not null))
 			{
-				report.Reasons.Add(block.Vertex?.Translation is null ? "The vertex program failed; it was left out." : "The fragment program failed; it was left out.");
+				report.Reasons.Add(block.Vertex?.Translation is null ? "The vertex program failed; a stub was written." : "The fragment program failed; a stub was written.");
 			}
 		}
 	}

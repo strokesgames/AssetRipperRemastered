@@ -288,4 +288,16 @@ internal class MetalRoundTripTests
 			await Assert.That(hlsl).Contains("input.POSITION0.yyyy * unity_Builtins0Array[u_xlati0].unity_ObjectToWorldArray._m01_m11_m21_m31;");
 		}
 	}
+
+	[Test]
+	public async Task FailedStagesGetCompilableStubs()
+	{
+		MetalVariantWriter writer = new(null, MetalTranslation.Translate(UnlitFragment, ShaderType.Fragment), vertexFailed: true);
+		string hlsl = string.Join("\n", writer.Declarations.SelectMany(d => d.Lines).Concat(writer.Code));
+
+		ShaderRoundTrip.Compile(hlsl, "vert", "vs_4_0");
+		ShaderRoundTrip.Compile(hlsl, "frag", "ps_4_0");
+
+		await Assert.That(hlsl).Contains("// ERROR: the vertex program could not be translated; this is a stub.");
+	}
 }
