@@ -50,7 +50,7 @@ public static class ShaderRecoveryExport
 			return null;
 		}
 
-		IShaderGraphReconstructor? reconstructor = export.EnableShaderGraphReconstruction ? ShaderGraphReconstruction.Reconstructor : null;
+		IShaderGraphReconstructor? reconstructor = export.EnableShaderGraphReconstruction ? ShaderGraphReconstructorRegistry.Reconstructor : null;
 		ShaderRecoveryReport report = new(gameData.ProjectVersion, export.ShaderExportMode, export.EnableShaderGraphReconstruction, reconstructor?.Name);
 		DecompiledShaderExporter exporter = new(report, export.EnableShaderGraphReconstruction, reconstructor);
 		projectExporter.OverrideExporter<IShader>(exporter);

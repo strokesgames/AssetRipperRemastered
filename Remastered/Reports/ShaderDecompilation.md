@@ -109,7 +109,7 @@ Shader Graph Reconstruction is wired into the export, but this build has no reco
 How a reconstructor plugs in:
 
 - It implements `IShaderGraphReconstructor` (`Source/AssetRipper.ShaderDecompiler/Reconstruction`): `Reconstruct(shader, decompilation, origin)` gets the shader asset, the full decompilation result (including failed ones) and the detected Shader Graph evidence or null, and returns a `ShaderGraphReconstructionResult` with a status, reasons and the `.shadergraph` text.
-- It is installed once with `ShaderGraphReconstruction.Reconstructor`. The export reads it when it starts and names it in the report.
+- It is installed once with `ShaderGraphReconstructorRegistry.Reconstructor`. The export reads it when it starts and names it in the report.
 - It returns `Skipped` for shaders it does not handle; those are left out of the report unless they carried Shader Graph evidence.
 
 What the export does with the result:

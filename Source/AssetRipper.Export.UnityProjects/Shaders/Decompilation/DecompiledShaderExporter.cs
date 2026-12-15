@@ -19,6 +19,11 @@ namespace AssetRipper.Export.UnityProjects.Shaders.Decompilation;
 /// </remarks>
 public sealed class DecompiledShaderExporter : ShaderExporterBase
 {
+	/// <summary>
+	/// The end of the file name of a reconstructed graph, after the shader's file name without its extension.
+	/// </summary>
+	public const string ShaderGraphFileSuffix = " (Reconstructed).shadergraph";
+
 	private readonly Func<IShader, ShaderDecompilationResult> decompile;
 	private readonly bool reconstructShaderGraphs;
 	private readonly IShaderGraphReconstructor? shaderGraphReconstructor;
@@ -223,7 +228,9 @@ public sealed class DecompiledShaderExporter : ShaderExporterBase
 		{
 			case DecompilationStatus.Ok or DecompilationStatus.Partial when reconstruction.GraphText.Length > 0:
 				{
-					string graphPath = Path.ChangeExtension(path, ".shadergraph");
+					// Shader Graph names its shader after the file, so a distinct file name keeps the graph's shader from
+					// taking the name of the decompiled shader that materials reference.
+					string graphPath = $"{Path.ChangeExtension(path, null)}{ShaderGraphFileSuffix}";
 					WriteText(graphPath, reconstruction.GraphText, fileSystem);
 					graph.FilePath = graphPath;
 					graph.Outcome = reconstruction.Status == DecompilationStatus.Ok ? ShaderGraphOutcome.Reconstructed : ShaderGraphOutcome.Partial;

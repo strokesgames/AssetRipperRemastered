@@ -206,7 +206,7 @@ internal class DecompiledShaderExporterTests
 			await Assert.That(entry.ShaderGraph).IsNotNull();
 			await Assert.That(entry.ShaderGraph!.Outcome).IsEqualTo(ShaderGraphOutcome.Unavailable);
 			await Assert.That(entry.ShaderGraph.TargetId).IsEqualTo("UniversalLitSubTarget");
-			await Assert.That(fileSystem.File.Exists("/project/Assets/Shader/Example.shadergraph")).IsFalse();
+			await Assert.That(fileSystem.File.Exists("/project/Assets/Shader/Example (Reconstructed).shadergraph")).IsFalse();
 			await Assert.That(entry.Output).IsEqualTo(ShaderExportOutput.Decompiled);
 		}
 	}
@@ -230,10 +230,10 @@ internal class DecompiledShaderExporterTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(fileSystem.File.ReadAllText("/project/Assets/Shader/Example.shadergraph")).Contains("GraphData");
+			await Assert.That(fileSystem.File.ReadAllText("/project/Assets/Shader/Example (Reconstructed).shadergraph")).Contains("GraphData");
 			await Assert.That(fileSystem.File.ReadAllText(ShaderPath)).IsEqualTo(DecompiledText).Because("the decompiled shader stays the asset that materials reference");
 			await Assert.That(entry.ShaderGraph!.Outcome).IsEqualTo(ShaderGraphOutcome.Partial);
-			await Assert.That(entry.ShaderGraph.FilePath).IsEqualTo("/project/Assets/Shader/Example.shadergraph");
+			await Assert.That(entry.ShaderGraph.FilePath).IsEqualTo("/project/Assets/Shader/Example (Reconstructed).shadergraph");
 			await Assert.That(reconstructor.Origins.Single()?.Evidence).IsEqualTo("ShaderGraphShader tag");
 		}
 	}
@@ -253,7 +253,7 @@ internal class DecompiledShaderExporterTests
 			await Assert.That(fileSystem.File.ReadAllText(ShaderPath)).IsEqualTo(DecompiledText);
 			await Assert.That(entry.ShaderGraph!.Outcome).IsEqualTo(ShaderGraphOutcome.Failed);
 			await Assert.That(entry.ShaderGraph.Reasons.Single()).IsEqualTo("The reconstructor failed: NotSupportedException: custom function node");
-			await Assert.That(fileSystem.File.Exists("/project/Assets/Shader/Example.shadergraph")).IsFalse();
+			await Assert.That(fileSystem.File.Exists("/project/Assets/Shader/Example (Reconstructed).shadergraph")).IsFalse();
 		}
 	}
 
@@ -269,7 +269,7 @@ internal class DecompiledShaderExporterTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(entry.ShaderGraph!.Outcome).IsEqualTo(ShaderGraphOutcome.Failed);
-			await Assert.That(fileSystem.File.Exists("/project/Assets/Shader/Example.shadergraph")).IsFalse();
+			await Assert.That(fileSystem.File.Exists("/project/Assets/Shader/Example (Reconstructed).shadergraph")).IsFalse();
 		}
 	}
 
