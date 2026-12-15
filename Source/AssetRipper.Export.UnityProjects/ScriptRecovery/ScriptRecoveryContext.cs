@@ -92,7 +92,9 @@ public sealed class ScriptRecoveryContext
 		}
 		Ownership = ownership;
 
-		if (!gameData.AssemblyManager.IsSet)
+		// The same check as the warning at load time, so a game loaded with script import off, or a Mono game, is not blamed on its metadata.
+		ScriptingBackend detectedBackend = gameData.PlatformStructure?.Backend ?? ScriptingBackend.Unknown;
+		if (Il2CppMetadataInspector.ShouldExplainMissingScripts(gameData.AssemblyManager.IsSet, settings.DisableScriptImport, detectedBackend))
 		{
 			ScriptLoadProblem = Il2CppMetadataInspector.Diagnose(gameData.PlatformStructure)?.Problem;
 		}
@@ -243,7 +245,8 @@ public sealed class ScriptRecoveryContext
 	/// Why no scripts were loaded, when the game's IL2CPP metadata explains it; otherwise <see langword="null"/>.
 	/// </summary>
 	/// <remarks>
-	/// See <see cref="Il2CppMetadataInspector"/>. Set only when the assembly manager has no scripting backend.
+	/// See <see cref="Il2CppMetadataInspector"/>. Set only when <see cref="Il2CppMetadataInspector.ShouldExplainMissingScripts"/> allows it:
+	/// the assembly manager has no scripting backend, script import is on, and the game is not a Mono or CoreCLR game.
 	/// </remarks>
 	public string? ScriptLoadProblem { get; }
 

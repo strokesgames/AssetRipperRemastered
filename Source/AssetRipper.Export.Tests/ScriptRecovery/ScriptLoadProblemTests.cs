@@ -3,7 +3,9 @@ using AssetRipper.Assets.Collections;
 using AssetRipper.Export.Configuration;
 using AssetRipper.Export.UnityProjects.ScriptRecovery;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Reports;
+using AssetRipper.Import.Configuration;
 using AssetRipper.Import.Platforms;
+using AssetRipper.Import.Structure.Assembly;
 using AssetRipper.Import.Structure.Assembly.Managers;
 using AssetRipper.Import.Structure.Platforms;
 using AssetRipper.IO.Files;
@@ -80,6 +82,47 @@ internal class ScriptLoadProblemTests
 	}
 
 	[Test]
+	public async Task DisabledScriptImportIsNotReportedAsAProblem()
+	{
+		// With script import off no scripts load on purpose, and the load logs no metadata warning either.
+		GameData gameData = CreateGameData(new BaseManager(_ => { }), EncryptedMetadata);
+		FullConfiguration settings = new();
+		settings.ImportSettings.ScriptContentLevel = ScriptContentLevel.Level0;
+		settings.ExportSettings.JustMakeItCompile = true;
+		settings.ExportRootPath = "/output";
+		VirtualFileSystem output = new();
+
+		new ScriptRecoveryReportPostExporter().DoPostExport(gameData, settings, output);
+
+		string markdown = output.File.ReadAllText("/output/AuxiliaryFiles/ScriptRecovery/ScriptRecoveryReport.md");
+		using JsonDocument json = JsonDocument.Parse(output.File.ReadAllText("/output/AuxiliaryFiles/ScriptRecovery/ScriptRecoveryReport.json"));
+		using (Assert.Multiple())
+		{
+			await Assert.That(gameData.PlatformStructure?.Backend).IsEqualTo(ScriptingBackend.IL2Cpp);
+			await Assert.That(ScriptRecoveryContext.Get(gameData, settings).ScriptLoadProblem).IsNull();
+			await Assert.That(markdown).DoesNotContain("Scripts were not loaded");
+			await Assert.That(json.RootElement.TryGetProperty("scriptLoadProblem", out _)).IsFalse();
+		}
+	}
+
+	[Test]
+	public async Task MonoGameIsNotBlamedOnIl2CppMetadata()
+	{
+		// A stray GameAssembly.dll without metadata reads as missing metadata, but a Mono game has none to miss.
+		VirtualFileSystem fileSystem = CreateWindowsGame();
+		fileSystem.Directory.Create("/game/Game_Data/Managed");
+		fileSystem.File.WriteAllBytes("/game/Game_Data/Managed/Assembly-CSharp.dll", [0]);
+		GameData gameData = CreateGameData(new BaseManager(_ => { }), fileSystem);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(gameData.PlatformStructure?.Backend).IsEqualTo(ScriptingBackend.Mono);
+			await Assert.That(Il2CppMetadataInspector.Diagnose(gameData.PlatformStructure)?.Status).IsEqualTo(Il2CppMetadataStatus.Missing);
+			await Assert.That(ScriptRecoveryContext.Get(gameData, new FullConfiguration()).ScriptLoadProblem).IsNull();
+		}
+	}
+
+	[Test]
 	public async Task GameWithoutPlatformStructureHasNoProblem()
 	{
 		ProcessedAssetCollection collection = AssetCreator.CreateCollection(Unity6000);
@@ -93,15 +136,33 @@ internal class ScriptLoadProblemTests
 	/// </summary>
 	private static GameData CreateGameData(BaseManager manager, byte[] metadata)
 	{
-		VirtualFileSystem fileSystem = new();
+		VirtualFileSystem fileSystem = CreateWindowsGame();
 		fileSystem.Directory.Create("/game/Game_Data/il2cpp_data/Metadata");
-		fileSystem.File.WriteAllBytes("/game/Game.exe", [0]);
-		fileSystem.File.WriteAllBytes("/game/UnityPlayer.dll", [0]);
-		fileSystem.File.WriteAllBytes("/game/GameAssembly.dll", [0]);
 		fileSystem.File.WriteAllBytes("/game/Game_Data/il2cpp_data/Metadata/global-metadata.dat", metadata);
+		return CreateGameData(manager, fileSystem);
+	}
+
+	/// <summary>
+	/// Creates the data of a game with no assets from the files of its folder.
+	/// </summary>
+	private static GameData CreateGameData(BaseManager manager, VirtualFileSystem fileSystem)
+	{
 		PlatformChecker.CheckPlatform(["/game"], fileSystem, out PlatformGameStructure? platform, out _);
 
 		ProcessedAssetCollection collection = AssetCreator.CreateCollection(Unity6000);
 		return new GameData((GameBundle)collection.Bundle, collection.Version, manager, platform);
+	}
+
+	/// <summary>
+	/// Creates the folder of a Windows game with an IL2CPP binary and nothing else.
+	/// </summary>
+	private static VirtualFileSystem CreateWindowsGame()
+	{
+		VirtualFileSystem fileSystem = new();
+		fileSystem.Directory.Create("/game/Game_Data");
+		fileSystem.File.WriteAllBytes("/game/Game.exe", [0]);
+		fileSystem.File.WriteAllBytes("/game/UnityPlayer.dll", [0]);
+		fileSystem.File.WriteAllBytes("/game/GameAssembly.dll", [0]);
+		return fileSystem;
 	}
 }

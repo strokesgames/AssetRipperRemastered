@@ -287,6 +287,19 @@ internal class Il2CppMetadataInspectorTests
 		}
 	}
 
+	[Test]
+	[Arguments(false, false, ScriptingBackend.IL2Cpp, true)]
+	[Arguments(false, false, ScriptingBackend.Unknown, true)]
+	[Arguments(true, false, ScriptingBackend.IL2Cpp, false)]
+	[Arguments(false, true, ScriptingBackend.IL2Cpp, false)]
+	[Arguments(false, true, ScriptingBackend.Unknown, false)]
+	[Arguments(false, false, ScriptingBackend.Mono, false)]
+	[Arguments(false, false, ScriptingBackend.CoreClr, false)]
+	public async Task OnlyMissingScriptsOfAnIl2CppOrUnknownGameWithScriptImportOnAreExplained(bool scriptsLoaded, bool scriptImportDisabled, ScriptingBackend backend, bool expected)
+	{
+		await Assert.That(Il2CppMetadataInspector.ShouldExplainMissingScripts(scriptsLoaded, scriptImportDisabled, backend)).IsEqualTo(expected);
+	}
+
 	private static Il2CppMetadataDiagnosis Inspect(byte[] file)
 	{
 		return Il2CppMetadataInspector.Inspect(file, file.Length, FileName);

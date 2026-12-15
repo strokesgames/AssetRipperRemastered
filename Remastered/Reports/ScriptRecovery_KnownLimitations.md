@@ -64,7 +64,7 @@ This covers the limitations of the three script recovery features as delivered: 
 
 ### Why IL2CPP scripts did not load
 
-When an IL2CPP game ends up with no scripts, `Il2CppMetadataInspector` (in `AssetRipper.Import`) reads the header and the length of `global-metadata.dat` and logs one warning with the cause, followed by what it means: script code and most MonoBehaviour data are not recovered, and every other asset exports normally. The load itself is unchanged. The causes it names:
+When an IL2CPP game ends up with no scripts, `Il2CppMetadataInspector` (in `AssetRipper.Import`) reads the header and the length of `global-metadata.dat` and logs one warning with the cause, followed by what it means: script code and most MonoBehaviour data are not recovered, and every other asset exports normally. The load itself is unchanged. Nothing is inspected when script import is off (`ScriptContentLevel: Level0`) or the game is a Mono or CoreCLR game, and the script recovery report and the MCP finding follow the same rule. The causes it names:
 
 | Cause | How it is recognized |
 |---|---|

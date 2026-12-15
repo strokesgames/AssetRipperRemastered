@@ -53,6 +53,24 @@ public static class Il2CppMetadataInspector
 	private const int PrefixSize = 8;
 
 	/// <summary>
+	/// Whether the IL2CPP metadata may explain why a game loaded no scripts, so that it is worth inspecting.
+	/// </summary>
+	/// <param name="scriptsLoaded">Whether the assembly manager has a scripting backend.</param>
+	/// <param name="scriptImportDisabled">Whether the settings turn script import off.</param>
+	/// <param name="backend">The scripting backend the game was detected with.</param>
+	/// <returns>
+	/// <see langword="true"/> when no scripts were loaded although script import is on, and the game is IL2CPP or its backend is unknown.
+	/// </returns>
+	/// <remarks>
+	/// A game whose script import is turned off loads no scripts on purpose, and a Mono or CoreCLR game has no IL2CPP metadata
+	/// to blame. The warning at load time and the script recovery report both use this check, so they never disagree.
+	/// </remarks>
+	public static bool ShouldExplainMissingScripts(bool scriptsLoaded, bool scriptImportDisabled, ScriptingBackend backend)
+	{
+		return !scriptsLoaded && !scriptImportDisabled && backend is (ScriptingBackend.IL2Cpp or ScriptingBackend.Unknown);
+	}
+
+	/// <summary>
 	/// Inspects the IL2CPP metadata of a game and logs a warning that explains the problem, if its header shows one.
 	/// </summary>
 	/// <param name="structure">The game's platform structure, or <see langword="null"/>.</param>
