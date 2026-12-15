@@ -352,8 +352,9 @@ internal class PackageResolutionTests
 	[Test]
 	public async Task PackageWhoseUnknownDependencyProbablyDefinesAGameAssemblyIsNotRestored()
 	{
-		// The index does not describe light-transport, but the game's Unity.Rendering.LightTransport.Runtime is exported as before:
+		// This index does not describe light-transport, but the game's Unity.Rendering.LightTransport.Runtime is exported as before:
 		// restoring the core package would make the Package Manager install a second copy of it.
+		// (The embedded index describes light-transport; see PackageIndexCoverageTests.)
 		PackageScriptSet core = Set("com.unity.render-pipelines.core", "17.0.4", ["Unity.RenderPipelines.Core.Runtime", "UnityEngine.Rendering", "Volume", GuidA]);
 		core.Dependencies = new() { ["com.unity.rendering.light-transport"] = "1.0.1", ["com.unity.modules.physics"] = "1.0.0" };
 		PackageScriptIndex index = Index(core);
@@ -569,6 +570,31 @@ internal class PackageResolutionTests
 		{
 			await Assert.That(decision.Version).IsEqualTo("1.6.5");
 			await Assert.That(decision.Candidates.Select(c => c.Version)).IsEquivalentTo(new[] { "1.6.5" }, CollectionOrdering.Matching);
+		}
+	}
+
+	[Test]
+	public async Task BuiltInCopiesWithoutAMinimumAreOnlyConsideredForTheirEditorsAndNewer()
+	{
+		// The built-in packages of recent editors leave the minimum Unity version out of package.json.
+		string[] script = ["Unity.Collections", "Unity.Collections", "NativeList", GuidA];
+		PackageScriptSet registry = Set("com.unity.collections", "2.6.7", script);
+		registry.Unity = "2022.3";
+		PackageScriptSet unity7 = Set("com.unity.collections", "7.0.0", script);
+		unity7.Editors = ["7000.0.0a23"];
+		PackageScriptSet unity6 = Set("com.unity.collections", "6.6.0", script);
+		unity6.Editors = ["6000.6.0f1", "7000.0.0a23"];
+		PackageScriptIndex index = Index(registry, unity6, unity7);
+		Dictionary<string, string> assemblies = new() { ["Unity.Collections"] = "com.unity.collections" };
+		Dictionary<string, IReadOnlyCollection<ScriptIdentity>> used = Scripts(new ScriptIdentity("Unity.Collections", "Unity.Collections", "NativeList"));
+
+		PackageDecision olderGame = await Single(PackageRestorationPlanner.Create(assemblies, used, UnityVersion.Parse("6000.0.67f1"), index));
+		PackageDecision sameMinor = await Single(PackageRestorationPlanner.Create(assemblies, used, UnityVersion.Parse("6000.6.2f1"), index));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(olderGame.Candidates.Select(c => c.Version)).IsEquivalentTo(new[] { "2.6.7" }, CollectionOrdering.Matching);
+			await Assert.That(sameMinor.Candidates.Select(c => c.Version)).IsEquivalentTo(new[] { "2.6.7", "6.6.0" }, CollectionOrdering.Matching);
 		}
 	}
 

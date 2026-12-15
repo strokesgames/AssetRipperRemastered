@@ -12,6 +12,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Packages;
 /// This is the authoritative source: GUIDs come from the package's own .meta files,
 /// assembly names from its .asmdef files, and class names from the script file names, as Unity does it.
 /// Editor-only and test assemblies are left out, because their scripts cannot be referenced by built games.
+/// So are precompiled assemblies whose names do not identify the package (see <see cref="PluginImporterSettings"/>).
 /// </remarks>
 public static partial class PackageFolderScanner
 {
@@ -124,7 +125,7 @@ public static partial class PackageFolderScanner
 		set.Assemblies = assemblies.ToList();
 		set.Scripts = scripts;
 		List<string> precompiled = files.Paths
-			.Where(p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+			.Where(p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && PluginImporterSettings.IdentifiesPackage(files.ReadText(p + ".meta")))
 			.Select(p => p[(p.LastIndexOf('/') + 1)..^4])
 			.Distinct(StringComparer.Ordinal)
 			.Order(StringComparer.Ordinal)
@@ -382,6 +383,7 @@ public static partial class PackageFolderScanner
 				|| fileName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
 				|| fileName.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
 				|| fileName.EndsWith(".cs.meta", StringComparison.OrdinalIgnoreCase)
+				|| fileName.EndsWith(".dll.meta", StringComparison.OrdinalIgnoreCase)
 				|| fileName.EndsWith(".asmdef", StringComparison.OrdinalIgnoreCase);
 		}
 

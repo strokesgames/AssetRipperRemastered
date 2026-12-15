@@ -302,7 +302,7 @@ public sealed class PackageScriptIndex
 			{
 				using FileStream stream = File.OpenRead(path);
 				PackageScriptCacheFile? file = JsonSerializer.Deserialize(stream, PackageScriptJsonContext.Default.PackageScriptCacheFile);
-				if (file is not null && file.FormatVersion == PackageScriptIndexFile.CurrentFormatVersion)
+				if (file is not null && file.IsCurrent)
 				{
 					foreach (PackageScriptCacheEntry entry in file.Entries)
 					{
