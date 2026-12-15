@@ -7,8 +7,9 @@ namespace AssetRipper.ShaderDecompiler.ShaderLab;
 /// </summary>
 /// <remarks>
 /// Such a pass is compiled with DXC (<c>#pragma use_dxc</c>), as the original was, and declares the features it needs
-/// with <c>#pragma require</c>, so Unity only runs it where the hardware has them. Passes without such functions keep
-/// being written for FXC and Shader Model 5, which also runs on Direct3D 11.
+/// with <c>#pragma require</c>, so Unity only runs it where the hardware has them. OpenGL cannot express wave operations
+/// or 64-bit integers, so the pass excludes the OpenGL renderers, as such a shader has to. Passes without such functions
+/// keep being written for FXC and Shader Model 5, which also runs on Direct3D 11.
 /// </remarks>
 internal static class ShaderModel6Pragmas
 {
@@ -29,6 +30,6 @@ internal static class ShaderModel6Pragmas
 		{
 			return [];
 		}
-		return ["#pragma use_dxc", $"#pragma require {string.Join(' ', features)}"];
+		return ["#pragma use_dxc", $"#pragma require {string.Join(' ', features)}", "#pragma exclude_renderers gles3 glcore"];
 	}
 }

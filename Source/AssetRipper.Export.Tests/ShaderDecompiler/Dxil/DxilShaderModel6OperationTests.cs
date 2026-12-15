@@ -368,7 +368,10 @@ internal class DxilShaderModel6OperationTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(ShaderModel6Pragmas.Build([vertex, null])).IsEmpty();
-			await Assert.That(ShaderModel6Pragmas.Build([vertex, fragment])).IsEquivalentTo(new string[] { "#pragma use_dxc", "#pragma require QuadShuffle WaveMath" });
+			await Assert.That(ShaderModel6Pragmas.Build([vertex, fragment])).IsEquivalentTo(new string[]
+			{
+				"#pragma use_dxc", "#pragma require QuadShuffle WaveMath", "#pragma exclude_renderers gles3 glcore",
+			});
 		}
 	}
 
