@@ -17,4 +17,8 @@ public enum ShaderExportOutput
 	/// The source text that the shader asset holds, written as it is.
 	/// </summary>
 	Source,
+	/// <summary>
+	/// The compute shader asset written as before (a YAML asset), because its kernels could not be decompiled.
+	/// </summary>
+	AssetFallback,
 }

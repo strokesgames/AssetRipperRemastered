@@ -204,6 +204,8 @@ internal static class ReportWriter
 		public int VertexOk { get; private set; }
 		public int FragmentCompiled { get; private set; }
 		public int FragmentOk { get; private set; }
+		public int ComputeCompiled { get; private set; }
+		public int ComputeOk { get; private set; }
 		public int VariantsCompiled { get; private set; }
 		public int VariantsBothOk { get; private set; }
 		public Dictionary<string, int> CompileErrors { get; } = new(StringComparer.Ordinal);
@@ -269,6 +271,11 @@ internal static class ReportWriter
 								{
 									summary.VertexCompiled++;
 									summary.VertexOk += compile.Success ? 1 : 0;
+								}
+								else if (string.Equals(compile.Stage, ComputeShaderTestRunner.StageName, StringComparison.Ordinal))
+								{
+									summary.ComputeCompiled++;
+									summary.ComputeOk += compile.Success ? 1 : 0;
 								}
 								else
 								{
@@ -346,6 +353,8 @@ internal static class ReportWriter
 			writer.WriteNumber("vertexOk", VertexOk);
 			writer.WriteNumber("fragmentCompiled", FragmentCompiled);
 			writer.WriteNumber("fragmentOk", FragmentOk);
+			writer.WriteNumber("computeCompiled", ComputeCompiled);
+			writer.WriteNumber("computeOk", ComputeOk);
 			WriteCounts(writer, "errorCodes", CompileErrors);
 			WriteCounts(writer, "firstErrors", CompileErrorLines);
 			writer.WriteEndObject();
@@ -377,6 +386,10 @@ internal static class ReportWriter
 			builder.AppendLine(CultureInfo.InvariantCulture, $"Sub-programs: {SubPrograms}; variants found {VariantsFound}, written {VariantsEmitted} ({FormatCounts(VariantStatus)})");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"Stages: {FormatCounts(StageStatus)}");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"D3DCompile: vertex {VertexOk}/{VertexCompiled} ({Percent(VertexOk, VertexCompiled)}), fragment {FragmentOk}/{FragmentCompiled} ({Percent(FragmentOk, FragmentCompiled)}), both {VariantsBothOk}/{VariantsCompiled} ({Percent(VariantsBothOk, VariantsCompiled)})");
+			if (ComputeCompiled > 0)
+			{
+				builder.AppendLine(CultureInfo.InvariantCulture, $"D3DCompile kernels: {ComputeOk}/{ComputeCompiled} ({Percent(ComputeOk, ComputeCompiled)})");
+			}
 			builder.AppendLine(CultureInfo.InvariantCulture, $"Unity sampler names: rejected in {SamplerPassesRejected}/{SamplerPassesChecked} passes ({SamplerShadersRejected} shaders)");
 			Match.AppendText(builder);
 			AppendTop(builder, "Samplers Unity would reject (passes)", RejectedSamplers, 15);
@@ -513,7 +526,7 @@ internal static class ReportWriter
 			{
 				return;
 			}
-			builder.AppendLine(CultureInfo.InvariantCulture, $"Match with the original ({total} compiled stages): interface {interfaceOk.Values.Sum()}/{total} ({Summary.Percent(interfaceOk.Values.Sum(), total)}; vertex {interfaceOk.GetValueOrDefault("vertex")}/{compared.GetValueOrDefault("vertex")}, fragment {interfaceOk.GetValueOrDefault("fragment")}/{compared.GetValueOrDefault("fragment")})");
+			builder.AppendLine(CultureInfo.InvariantCulture, $"Match with the original ({total} compiled stages): interface {interfaceOk.Values.Sum()}/{total} ({Summary.Percent(interfaceOk.Values.Sum(), total)}; vertex {interfaceOk.GetValueOrDefault("vertex")}/{compared.GetValueOrDefault("vertex")}, fragment {interfaceOk.GetValueOrDefault("fragment")}/{compared.GetValueOrDefault("fragment")}, compute {interfaceOk.GetValueOrDefault(ComputeShaderTestRunner.StageName)}/{compared.GetValueOrDefault(ComputeShaderTestRunner.StageName)})");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"  signatures: input {Summary.Percent(inputSignatureOk, total)}, output {Summary.Percent(outputSignatureOk, total)}");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"  cbuffer offsets {variablesOk}/{variables} ({Summary.Percent(variablesOk, variables)}), cbuffer sizes {Summary.Percent(sizesOk, total)}, bindings {bindingsOk}/{bindings} ({Summary.Percent(bindingsOk, bindings)})");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"  instructions: same count {Summary.Percent(sameInstructionCount, total)}, within 10% {Summary.Percent(within10Percent, total)}, total {recompiledInstructions}/{originalInstructions} ({(originalInstructions == 0 ? 0 : (double)recompiledInstructions / originalInstructions):0.000}x), mean opcode similarity {similarity / total:0.000}");

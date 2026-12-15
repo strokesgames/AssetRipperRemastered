@@ -20,7 +20,7 @@ namespace AssetRipper.ShaderDecompiler.Hlsl;
 /// Instructions without a writer are emitted as comments and listed in <see cref="UnhandledInstructions"/>.
 /// </para>
 /// </remarks>
-internal sealed class UShaderFunctionToHlsl
+internal sealed partial class UShaderFunctionToHlsl
 {
 	private const string TrueMask = "0xFFFFFFFFu";
 
@@ -62,7 +62,10 @@ internal sealed class UShaderFunctionToHlsl
 		AppendLine(functionInterface.Declaration);
 		AppendLine("{");
 		indentLevel++;
-		AppendLine($"{functionInterface.ReturnType} o;");
+		if (!IsVoid)
+		{
+			AppendLine($"{functionInterface.ReturnType} o;");
+		}
 		foreach (string line in functionInterface.Prologue)
 		{
 			AppendLine(line);
@@ -350,7 +353,7 @@ internal sealed class UShaderFunctionToHlsl
 				WriteLoad(inst);
 				break;
 			case UsilInstructionType.LoadResourceRaw:
-				Assign(inst, $"{ResourceName(s[1])}.Load4({Read(s[0], UsilValueKind.UInt)}){ResultSwizzle(s[1])}", UsilValueKind.UInt);
+				WriteLoadRaw(inst);
 				break;
 			case UsilInstructionType.LoadResourceStructured:
 				WriteLoadStructured(inst);
@@ -406,7 +409,7 @@ internal sealed class UShaderFunctionToHlsl
 				AppendLine($"{CommentString(inst)}}}");
 				break;
 			case UsilInstructionType.Loop:
-				AppendLine($"{CommentString(inst)}while (true) {{");
+				AppendLine($"{CommentString(inst)}{GetBlockAttribute(inst)}while (true) {{");
 				indentLevel++;
 				break;
 			case UsilInstructionType.Break:
@@ -431,7 +434,7 @@ internal sealed class UShaderFunctionToHlsl
 				{
 					AppendLine(line);
 				}
-				AppendLine($"{CommentString(inst)}return o;");
+				AppendLine($"{CommentString(inst)}{(IsVoid ? "return;" : "return o;")}");
 				break;
 			case UsilInstructionType.Comment:
 				AppendLine($"//{inst.DestOperand?.Comment}");
@@ -443,6 +446,10 @@ internal sealed class UShaderFunctionToHlsl
 				WriteUavAtomic(inst, inst.Intrinsic);
 				break;
 			default:
+				if (WriteMemoryInstruction(inst))
+				{
+					break;
+				}
 				UnhandledInstructions.Add(inst.ToString());
 				AppendLine($"// ERROR: no HLSL for this instruction: {inst}");
 				break;
@@ -550,36 +557,6 @@ internal sealed class UShaderFunctionToHlsl
 		Assign(inst, $"{ResourceName(s[1])}.Load({string.Join(", ", arguments)}){ResultSwizzle(s[1])}", ResourceKind(s[1]));
 	}
 
-	private void WriteLoadStructured(UsilInstruction inst)
-	{
-		// Source order: element index, byte offset, resource. Each destination lane reads the dword its swizzle selects.
-		List<UsilOperand> s = inst.SrcOperands;
-		string element = $"{ResourceName(s[2])}[{Read(s[0], UsilValueKind.UInt)}].data";
-		string dwordBase;
-		bool constantOffset = s[1].IsImmediate;
-		if (constantOffset)
-		{
-			dwordBase = string.Empty;
-		}
-		else
-		{
-			dwordBase = $"({Parenthesize(Read(s[1], UsilValueKind.UInt))} >> 2) + ";
-		}
-		int constantDword = constantOffset ? ImmediateBits(s[1], 0) / 4 : 0;
-		List<string> lanes = [];
-		int[] swizzle = s[2].Mask.Length > 0 ? s[2].Mask : UsilConstants.XyzwMask;
-		int laneCount = inst.DestOperand?.Mask.Length ?? swizzle.Length;
-		for (int i = 0; i < laneCount; i++)
-		{
-			int component = swizzle[Math.Min(i, swizzle.Length - 1)];
-			lanes.Add(constantOffset
-				? $"{element}[{(constantDword + component).ToString(CultureInfo.InvariantCulture)}]"
-				: $"{element}[{dwordBase}{component.ToString(CultureInfo.InvariantCulture)}]");
-		}
-		string value = lanes.Count == 1 ? lanes[0] : $"uint{lanes.Count}({string.Join(", ", lanes)})";
-		Assign(inst, value, UsilValueKind.UInt);
-	}
-
 	private void WriteResourceDimensionInfo(UsilInstruction inst)
 	{
 		// Source order: resource (its mask selects width, height, depth or elements, and levels per destination lane), mip level, return type.
@@ -594,7 +571,7 @@ internal sealed class UShaderFunctionToHlsl
 		string scratch = $"resinfo{scratchCount++}";
 		string type = unsigned ? "uint" : "float";
 		int sizes = resource?.SizeComponentCount ?? 2;
-		bool hasLevels = resource is null || (!resource.IsMultisampled && !resource.IsBuffer);
+		bool hasLevels = resource is null || (!resource.IsMultisampled && !resource.IsBuffer && !resource.IsWritable);
 
 		List<string> arguments = [];
 		if (hasLevels)
@@ -878,11 +855,12 @@ internal sealed class UShaderFunctionToHlsl
 	}
 
 	/// <summary>
-	/// The attribute that makes the compiler keep the original form of an <c>if</c>: a conditional jump or a branch.
+	/// The attribute that makes the compiler keep the original form of an <c>if</c>: a conditional jump, a branch, or a
+	/// condition whose body writes memory (see <see cref="GetBlockAttribute"/>).
 	/// </summary>
-	private static string IfAttribute(UsilInstruction inst)
+	private string IfAttribute(UsilInstruction inst)
 	{
-		return inst.IsConditionalJump ? "[flatten] " : inst.IsBranch ? "[branch] " : string.Empty;
+		return inst.IsConditionalJump ? "[flatten] " : inst.IsBranch ? "[branch] " : GetBlockAttribute(inst);
 	}
 
 	private void WriteSamplePosition(UsilInstruction inst)
@@ -913,7 +891,9 @@ internal sealed class UShaderFunctionToHlsl
 
 	private UsilResource? FindResource(UsilOperand resource)
 	{
-		return program.Resources.GetValueOrDefault(resource.RegisterIndex);
+		return resource.OperandType == UsilOperandType.UavRegister
+			? program.Uavs.GetValueOrDefault(resource.RegisterIndex)
+			: program.Resources.GetValueOrDefault(resource.RegisterIndex);
 	}
 
 	private static UsilValueKind ResourceKind(UsilOperand resource)

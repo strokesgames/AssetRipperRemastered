@@ -65,14 +65,53 @@ internal sealed record class UsilResource(int Register, UsilResourceType Type, s
 	public bool IsBuffer => Type is UsilResourceType.Buffer or UsilResourceType.ByteAddressBuffer or UsilResourceType.StructuredBuffer;
 
 	/// <summary>
+	/// Whether the unordered access view is declared <c>globallycoherent</c>, so that its writes are visible across thread groups.
+	/// </summary>
+	public bool GloballyCoherent { get; init; }
+
+	/// <summary>
+	/// Whether the unordered access view is a rasterizer ordered view.
+	/// </summary>
+	public bool RasterizerOrdered { get; init; }
+
+	/// <summary>
+	/// Whether the structured view has a counter that the program increments or decrements itself (the declaration's
+	/// order preserving counter flag), as <c>IncrementCounter</c> and <c>DecrementCounter</c> of a <c>RWStructuredBuffer</c> do.
+	/// </summary>
+	public bool HasCounter { get; init; }
+
+	/// <summary>
+	/// Whether the structured view is an append or consume buffer.
+	/// </summary>
+	public UsilCounterBufferKind CounterBufferKind { get; init; }
+
+	/// <summary>
+	/// Whether the dwords of a structured buffer's elements are declared as <c>int</c>, because signed atomic operations
+	/// (InterlockedMax and InterlockedMin on int) target them; otherwise they are <c>uint</c>.
+	/// </summary>
+	public bool SignedElements { get; init; }
+
+	/// <summary>
+	/// What the program's uses of a typed unordered access view show about its component count, which decides the number of
+	/// components of <see cref="ElementType"/>.
+	/// </summary>
+	public UsilViewComponents ComponentEvidence { get; init; }
+
+	/// <summary>
 	/// The HLSL type of the declaration, without the element type of structured buffers.
 	/// </summary>
 	public string GetHlslType()
 	{
-		string prefix = IsWritable ? "RW" : string.Empty;
+		string prefix = IsWritable ? RasterizerOrdered ? "RasterizerOrdered" : "RW" : string.Empty;
+		if (GloballyCoherent)
+		{
+			prefix = $"globallycoherent {prefix}";
+		}
 		return Type switch
 		{
 			UsilResourceType.ByteAddressBuffer => $"{prefix}ByteAddressBuffer",
+			UsilResourceType.StructuredBuffer when CounterBufferKind == UsilCounterBufferKind.Append => "AppendStructuredBuffer",
+			UsilResourceType.StructuredBuffer when CounterBufferKind == UsilCounterBufferKind.Consume => "ConsumeStructuredBuffer",
 			UsilResourceType.StructuredBuffer => $"{prefix}StructuredBuffer",
 			UsilResourceType.Texture2DMS or UsilResourceType.Texture2DMSArray => SampleCount > 0 ? $"{Type}<{ElementType}, {SampleCount}>" : $"{Type}<{ElementType}>",
 			_ when !IsWritable && Type is not UsilResourceType.Buffer && string.Equals(ElementType, "float4", StringComparison.Ordinal) => $"{Type}",

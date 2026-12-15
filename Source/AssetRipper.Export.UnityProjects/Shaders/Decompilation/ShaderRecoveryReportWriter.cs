@@ -59,6 +59,8 @@ public static class ShaderRecoveryReportWriter
 		json.WriteNumber("shaderGraphsWritten", totals.ShaderGraphsWritten);
 		json.WriteNumber("decompilationMs", (long)totals.DecompilationTime.TotalMilliseconds);
 		json.WriteEndObject();
+		IReadOnlyList<ShaderRecoveryEntry> computeShaders = report.GetComputeShaderEntries();
+		ComputeShaderTotals.Compute(computeShaders).WriteJson(json);
 
 		json.WriteStartArray("platforms");
 		foreach (PlatformTotals platform in PlatformTotals.Compute(entries))
@@ -85,6 +87,12 @@ public static class ShaderRecoveryReportWriter
 
 		json.WriteStartArray("shaders");
 		foreach (ShaderRecoveryEntry entry in entries)
+		{
+			WriteEntry(json, entry, projectRoot);
+		}
+		json.WriteEndArray();
+		json.WriteStartArray("computeShaders");
+		foreach (ShaderRecoveryEntry entry in computeShaders)
 		{
 			WriteEntry(json, entry, projectRoot);
 		}
@@ -230,6 +238,8 @@ public static class ShaderRecoveryReportWriter
 		}
 		md.Append('\n');
 
+		AppendComputeShaders(md, report.GetComputeShaderEntries(), projectRoot);
+
 		List<ShaderRecoveryEntry> graphs = entries.Where(e => e.ShaderGraph is not null).ToList();
 		if (report.ShaderGraphReconstruction && graphs.Count > 0)
 		{
@@ -252,7 +262,39 @@ public static class ShaderRecoveryReportWriter
 	{
 		IReadOnlyList<ShaderRecoveryEntry> entries = report.GetEntries();
 		Totals totals = Totals.Compute(entries);
-		return $"Shader recovery (beta): {entries.Count} shaders, {totals.Decompiled} decompiled ({totals.Partial} partial), {totals.NothingToDecompile} with nothing to decompile, {totals.DummyFallback} dummy fallbacks, {totals.Source} from source text";
+		string line = $"Shader recovery (beta): {entries.Count} shaders, {totals.Decompiled} decompiled ({totals.Partial} partial), {totals.NothingToDecompile} with nothing to decompile, {totals.DummyFallback} dummy fallbacks, {totals.Source} from source text";
+		IReadOnlyList<ShaderRecoveryEntry> computeShaders = report.GetComputeShaderEntries();
+		if (computeShaders.Count > 0)
+		{
+			ComputeShaderTotals compute = ComputeShaderTotals.Compute(computeShaders);
+			line += $"; {computeShaders.Count} compute shaders, {compute.Decompiled} decompiled ({compute.Partial} partial), {compute.AssetFallback} exported as before";
+		}
+		return line;
+	}
+
+	/// <summary>
+	/// Appends the compute shader section of the Markdown report, when the export had compute shaders.
+	/// </summary>
+	private static void AppendComputeShaders(StringBuilder md, IReadOnlyList<ShaderRecoveryEntry> computeShaders, string projectRoot)
+	{
+		if (computeShaders.Count == 0)
+		{
+			return;
+		}
+		ComputeShaderTotals totals = ComputeShaderTotals.Compute(computeShaders);
+		md.Append("## Compute shaders\n\n");
+		md.Append(CultureInfo.InvariantCulture, $"{computeShaders.Count} compute shaders: {totals.Decompiled} decompiled to .compute files (complete {totals.Ok}, partial {totals.Partial}), {totals.AssetFallback} exported as before because no kernel could be decompiled. Kernel variants written / found: {totals.VariantsEmitted} / {totals.VariantsFound}.\n\n");
+		md.Append("| Compute shader | Path | Platform | Kernels | Variants written / found | Status | Output | Reason |\n|---|---|---|---|---|---|---|---|\n");
+		foreach (ShaderRecoveryEntry entry in computeShaders.Take(MaxMarkdownRows))
+		{
+			string path = entry.FilePath.Length > 0 ? GetProjectPath(entry.FilePath, projectRoot) : string.Empty;
+			md.Append(CultureInfo.InvariantCulture, $"| {Cell(entry.Name)} | {Cell(path)} | {Cell(entry.Platform)} | {entry.Passes.Count} | {entry.VariantsEmitted} / {entry.VariantsFound} | {entry.Status} | {entry.Output} | {Cell(GetFirstReason(entry))} |\n");
+		}
+		if (computeShaders.Count > MaxMarkdownRows)
+		{
+			md.Append(CultureInfo.InvariantCulture, $"| ... {computeShaders.Count - MaxMarkdownRows} more in the JSON report | | | | | | | |\n");
+		}
+		md.Append('\n');
 	}
 
 	/// <summary>
@@ -370,6 +412,47 @@ public static class ShaderRecoveryReportWriter
 				entries.Count(e => e.ShaderGraph is { Evidence.Length: > 0 }),
 				entries.Count(e => e.ShaderGraph is { FilePath.Length: > 0 }),
 				new TimeSpan(entries.Sum(e => e.DecompilationTime.Ticks)));
+		}
+	}
+
+	/// <summary>
+	/// The counts of the compute shaders of a report.
+	/// </summary>
+	private sealed record class ComputeShaderTotals(int ComputeShaders, int Decompiled, int AssetFallback, int Ok, int Partial, int Failed, int Kernels, int VariantsFound, int VariantsEmitted, int VariantsPartial, int VariantsFailed, TimeSpan DecompilationTime)
+	{
+		public static ComputeShaderTotals Compute(IReadOnlyList<ShaderRecoveryEntry> entries)
+		{
+			return new ComputeShaderTotals(
+				entries.Count,
+				entries.Count(e => e.Output == ShaderExportOutput.Decompiled),
+				entries.Count(e => e.Output == ShaderExportOutput.AssetFallback),
+				entries.Count(e => e.Status == DecompilationStatus.Ok),
+				entries.Count(e => e.Status == DecompilationStatus.Partial),
+				entries.Count(e => e.Status == DecompilationStatus.Failed),
+				entries.Sum(e => e.Passes.Count),
+				entries.Sum(e => e.VariantsFound),
+				entries.Sum(e => e.VariantsEmitted),
+				entries.Sum(e => e.Passes.Sum(p => p.VariantsPartial)),
+				entries.Sum(e => e.Passes.Sum(p => p.VariantsFailed)),
+				new TimeSpan(entries.Sum(e => e.DecompilationTime.Ticks)));
+		}
+
+		public void WriteJson(Utf8JsonWriter json)
+		{
+			json.WriteStartObject("computeShaderTotals");
+			json.WriteNumber("computeShaders", ComputeShaders);
+			json.WriteNumber("decompiled", Decompiled);
+			json.WriteNumber("assetFallback", AssetFallback);
+			json.WriteNumber("ok", Ok);
+			json.WriteNumber("partial", Partial);
+			json.WriteNumber("failed", Failed);
+			json.WriteNumber("kernels", Kernels);
+			json.WriteNumber("variantsFound", VariantsFound);
+			json.WriteNumber("variantsEmitted", VariantsEmitted);
+			json.WriteNumber("variantsPartial", VariantsPartial);
+			json.WriteNumber("variantsFailed", VariantsFailed);
+			json.WriteNumber("decompilationMs", (long)DecompilationTime.TotalMilliseconds);
+			json.WriteEndObject();
 		}
 	}
 

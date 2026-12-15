@@ -182,7 +182,8 @@ internal sealed class UsilCBufferMetadder : IUsilOptimizer
 		operand.Mask = components;
 		operand.MetadataName = parameter.Name;
 		operand.MetadataNameAssigned = true;
-		operand.MetadataNameWithArray = parameter.ArraySize > 1 || (parameter.ArraySize > 0 && operand.ArrayRelative is not null);
+		// A one-element array is declared as an array too, so its element must be indexed.
+		operand.MetadataNameWithArray = parameter.ArraySize > 0;
 		if (!operand.MetadataNameWithArray)
 		{
 			operand.ArrayRelative = null;

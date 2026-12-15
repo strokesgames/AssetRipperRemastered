@@ -137,6 +137,15 @@ internal static class HlslNamingUtils
 	}
 
 	/// <summary>
+	/// Whether a special register operand is a vector whose components are selected like those of a register, such as
+	/// <c>vThreadID.xy</c>.
+	/// </summary>
+	public static bool HasComponentSelection(UsilOperandType operandType)
+	{
+		return operandType is UsilOperandType.InputThreadGroupID or UsilOperandType.InputThreadID or UsilOperandType.InputThreadIDInGroup;
+	}
+
+	/// <summary>
 	/// The fixed name of a special register operand, or an empty string.
 	/// </summary>
 	public static string GetSpecialInputOutputName(UsilOperandType operandType)

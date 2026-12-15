@@ -4,7 +4,9 @@ using AssetRipper.SourceGenerated.Subclasses.ConstantBuffer;
 using AssetRipper.SourceGenerated.Subclasses.MatrixParameter;
 using AssetRipper.SourceGenerated.Subclasses.SerializedProgramParameters;
 using AssetRipper.SourceGenerated.Subclasses.TextureParameter;
+using AssetRipper.SourceGenerated.Subclasses.UAVParameter;
 using AssetRipper.SourceGenerated.Subclasses.VectorParameter;
+using ISamplerParameter = AssetRipper.SourceGenerated.Subclasses.SamplerParameter.ISamplerParameter;
 
 namespace AssetRipper.ShaderDecompiler.Blobs;
 
@@ -82,7 +84,39 @@ internal static class CommonParameterMerger
 			}
 		}
 
+		MergeBuffersAndViews(result, common, nameTable);
 		return result;
+	}
+
+	/// <summary>
+	/// Adds the structured and raw buffers, unordered access views and inline samplers that every variant shares, which
+	/// Unity also moves into the common parameters. Without them, those resources would get placeholder names that Unity cannot bind.
+	/// </summary>
+	private static void MergeBuffersAndViews(ShaderParameters result, ISerializedProgramParameters common, IReadOnlyDictionary<int, string> nameTable)
+	{
+		foreach (IBufferBindingParameter buffer in common.BufferParams)
+		{
+			string name = Resolve(nameTable, buffer.NameIndex);
+			if (!result.Buffers.Any(b => string.Equals(b.Name, name, StringComparison.Ordinal)))
+			{
+				result.Buffers.Add(new BufferBinding(name, buffer.Index, buffer.ArraySize));
+			}
+		}
+		foreach (IUAVParameter view in common.UAVParams)
+		{
+			string name = Resolve(nameTable, view.NameIndex);
+			if (!result.Uavs.Any(u => string.Equals(u.Name, name, StringComparison.Ordinal)))
+			{
+				result.Uavs.Add(new UavParameter(name, view.Index, view.OriginalIndex));
+			}
+		}
+		foreach (ISamplerParameter sampler in common.Samplers)
+		{
+			if (!result.Samplers.Any(s => s.BindPoint == sampler.BindPoint))
+			{
+				result.Samplers.Add(new SamplerParameter(sampler.Sampler, sampler.BindPoint));
+			}
+		}
 	}
 
 	private static ConstantBuffer Convert(IConstantBuffer buffer, IReadOnlyDictionary<int, string> nameTable)

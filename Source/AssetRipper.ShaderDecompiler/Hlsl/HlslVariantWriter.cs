@@ -91,7 +91,10 @@ internal sealed class HlslVariantWriter
 		{
 			WriteStruct(builder, indent, FragmentInputName, fragmentInput);
 		}
-		WriteStruct(builder, indent, FragmentOutputName, fragmentOutput);
+		if (!HasNoOutputs)
+		{
+			WriteStruct(builder, indent, FragmentOutputName, fragmentOutput);
+		}
 		if (NormalMapUnpacking.IsUsedBy(vertex) || NormalMapUnpacking.IsUsedBy(fragment))
 		{
 			NormalMapUnpacking.Write(builder, indent);
@@ -166,8 +169,8 @@ internal sealed class HlslVariantWriter
 				fragmentOutput.Add(CreateMember(output, names, string.Empty));
 			}
 		}
-		// A fragment program without outputs (depth-only, stencil-only or side-effect passes) keeps an empty output struct, so
-		// that it does not write a color target the original left untouched.
+		// A fragment program without outputs (depth-only, stencil-only or side-effect passes) gets no output struct and
+		// returns nothing (see HasNoOutputs), so that it does not write a color target the original left untouched.
 		if (fragmentOutput.Count == 0 && fragment is null)
 		{
 			fragmentOutput.Add(new Member("float4", "target", "SV_Target", string.Empty, UsilValueKind.Float, 4, null));
@@ -201,6 +204,11 @@ internal sealed class HlslVariantWriter
 		IEnumerable<UsilInputOutput> signature = element.IsOutput ? vertex?.Outputs ?? [] : fragment?.Inputs ?? [];
 		return element.Register >= 0 && signature.Any(other => other.Register == element.Register && other.Kind != UsilValueKind.Float);
 	}
+
+	/// <summary>
+	/// Whether the fragment program writes no outputs, so that the fragment function returns nothing.
+	/// </summary>
+	private bool HasNoOutputs => fragment is not null && fragmentOutput.Count == 0;
 
 	/// <summary>
 	/// The struct the fragment function takes, or null when it has no interpolated inputs.
@@ -335,7 +343,10 @@ internal sealed class HlslVariantWriter
 		{
 			parameters.Add($"{parameter.Type} {parameter.Name} : {parameter.Semantic}");
 		}
-		string declaration = $"{FragmentOutputName} {FragmentFunctionName}({string.Join(", ", parameters)})";
+		string functionAttributes = fragment?.ForceEarlyDepthStencil == true ? "[earlydepthstencil] " : string.Empty;
+		// A fragment program without outputs, such as a depth-only pass or one that only writes views, returns nothing.
+		string returnType = HasNoOutputs ? "void" : FragmentOutputName;
+		string declaration = $"{functionAttributes}{returnType} {FragmentFunctionName}({string.Join(", ", parameters)})";
 		if (fragment is null)
 		{
 			return WriteStub(indent, declaration, FragmentOutputName);
@@ -355,7 +366,7 @@ internal sealed class HlslVariantWriter
 				: $"o.{member.Name} = {ReadOutput(member.Source, member)};");
 		}
 
-		HlslFunctionInterface functionInterface = new(declaration, FragmentOutputName, prologue, epilogue, attributes);
+		HlslFunctionInterface functionInterface = new(declaration, returnType, prologue, epilogue, attributes);
 		UShaderFunctionToHlsl writer = new(fragment, functionInterface, indent);
 		string text = writer.WriteFunction();
 		FragmentUnhandled.AddRange(writer.UnhandledInstructions);

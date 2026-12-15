@@ -48,6 +48,11 @@ internal sealed class TesterOptions
 	public int Parallelism { get; set; } = Environment.ProcessorCount;
 
 	/// <summary>
+	/// Whether compute shaders are tested instead of shaders.
+	/// </summary>
+	public bool Compute { get; set; }
+
+	/// <summary>
 	/// Parses the arguments.
 	/// </summary>
 	/// <returns>The options, or null when the arguments are invalid.</returns>
@@ -84,6 +89,9 @@ internal sealed class TesterOptions
 					break;
 				case "--no-compile":
 					options.Compile = false;
+					break;
+				case "--compute":
+					options.Compute = true;
 					break;
 				default:
 					if (arg.StartsWith("--", StringComparison.Ordinal))

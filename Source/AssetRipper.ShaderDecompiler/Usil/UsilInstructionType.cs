@@ -182,6 +182,48 @@ internal enum UsilInstructionType
 	/// Typed unordered access view store (DXBC store_uav_typed): view, address, value.
 	/// </summary>
 	StoreUavTyped,
+	/// <summary>
+	/// Raw buffer or raw thread group memory store (DXBC store_raw): buffer (its mask holds the written dwords), byte address, value.
+	/// </summary>
+	StoreRaw,
+	/// <summary>
+	/// Structured buffer or structured thread group memory store (DXBC store_structured): buffer (its mask holds the
+	/// written dwords), element index, byte offset, value.
+	/// </summary>
+	StoreStructured,
+	/// <summary>
+	/// Atomic read-modify-write (DXBC atomic_* and imm_atomic_*): buffer, address, value, [new value,] operation
+	/// (<see cref="UsilAtomicOperation"/>). The destination, when there is one, receives the original value.
+	/// </summary>
+	AtomicOperation,
+	/// <summary>
+	/// Increments the hidden counter of a structured view (DXBC imm_atomic_alloc): buffer. The destination receives the old count.
+	/// </summary>
+	IncrementCounter,
+	/// <summary>
+	/// Decrements the hidden counter of a structured view (DXBC imm_atomic_consume): buffer. The destination receives the new count.
+	/// </summary>
+	DecrementCounter,
+	/// <summary>
+	/// Declares the element an append group fills (the imm_atomic_alloc of an append buffer): buffer.
+	/// </summary>
+	AppendElement,
+	/// <summary>
+	/// Appends the element its group filled: buffer.
+	/// </summary>
+	AppendStructured,
+	/// <summary>
+	/// Takes an element from a consume buffer into its group's local (the imm_atomic_consume of a consume buffer): buffer.
+	/// </summary>
+	ConsumeStructured,
+	/// <summary>
+	/// A memory barrier (DXBC sync): the sync flags as an immediate.
+	/// </summary>
+	Barrier,
+	/// <summary>
+	/// The element count of a buffer (DXBC bufinfo): resource.
+	/// </summary>
+	BufferInfo,
 
 	GetDimensions,
 

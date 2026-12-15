@@ -3,6 +3,7 @@ using AssetRipper.Import.Logging;
 using AssetRipper.Processing;
 using AssetRipper.ShaderDecompiler.Reconstruction;
 using AssetRipper.SourceGenerated.Classes.ClassID_48;
+using AssetRipper.SourceGenerated.Classes.ClassID_72;
 using System.Runtime.CompilerServices;
 
 namespace AssetRipper.Export.UnityProjects.Shaders.Decompilation;
@@ -12,7 +13,8 @@ namespace AssetRipper.Export.UnityProjects.Shaders.Decompilation;
 /// </summary>
 /// <remarks>
 /// Shaders are decompiled when <see cref="ExportSettings.ShaderExportMode"/> is <see cref="ShaderExportMode.Decompile"/>, which
-/// the free edition otherwise exports as dummy shaders. With any other format, nothing is changed and no report is written, so the
+/// the free edition otherwise exports as dummy shaders. Compute shaders are then decompiled to <c>.compute</c> files too, see
+/// <see cref="DecompiledComputeShaderExporter"/>. With any other format, nothing is changed and no report is written, so the
 /// export is the same as upstream's.
 /// </remarks>
 public static class ShaderRecoveryExport
@@ -50,6 +52,7 @@ public static class ShaderRecoveryExport
 		ShaderRecoveryReport report = new(gameData.ProjectVersion, export.ShaderExportMode, export.EnableShaderGraphReconstruction, reconstructor?.Name);
 		DecompiledShaderExporter exporter = new(report, export.EnableShaderGraphReconstruction, reconstructor);
 		projectExporter.OverrideExporter<IShader>(exporter);
+		projectExporter.OverrideExporter<IComputeShader>(new DecompiledComputeShaderExporter(report));
 		Reports.AddOrUpdate(gameData, report);
 		Logger.Info(LogCategory.Export, export.EnableShaderGraphReconstruction
 			? $"Shaders are decompiled (beta); Shader Graph reconstructor: {reconstructor?.Name ?? "none in this build"}"

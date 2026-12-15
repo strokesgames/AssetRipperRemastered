@@ -197,6 +197,9 @@ internal static class ShaderRoundTrip
 				case 4:
 				case 6:
 				case 8:
+				case 9:
+				case 10:
+				case 11:
 					parameters.Uavs.Add(new UavParameter(binding.Name, binding.BindPoint, binding.BindPoint));
 					break;
 				case 3 when !resources.Bindings.Any(b => b.InputType == 2 && $"sampler{b.Name}" == binding.Name):

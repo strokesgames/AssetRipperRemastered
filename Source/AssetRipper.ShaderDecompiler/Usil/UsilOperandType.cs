@@ -54,4 +54,9 @@ internal enum UsilOperandType
 	/// A vector built from several constant buffer parameters, such as <c>float2(_A.x, _B.y)</c>.
 	/// </summary>
 	Multiple,
+
+	/// <summary>
+	/// A thread group shared memory register (g#), see <see cref="UsilThreadGroupMemory"/>.
+	/// </summary>
+	ThreadGroupMemory,
 }
