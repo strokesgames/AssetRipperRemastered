@@ -903,7 +903,7 @@ internal class VulkanProgramConverterTests
 	}
 
 	/// <summary>
-	/// A fragment program that reads a subpass input, Unity's framebuffer fetch on Vulkan.
+	/// Adds a property with <paramref name="name"/>, <paramref name="type"/> and <paramref name="flags"/> to the shader.
 	/// </summary>
 	private static void AddProperty(ISerializedShader shader, string name, SerializedPropertyType type, SerializedPropertyFlag flags)
 	{
@@ -1018,6 +1018,9 @@ internal class VulkanProgramConverterTests
 		return b.BuildBytes();
 	}
 
+	/// <summary>
+	/// A fragment program that reads a subpass input, Unity's framebuffer fetch on Vulkan.
+	/// </summary>
 	private static byte[] SubpassFragment()
 	{
 		SpirvBuilder b = new();

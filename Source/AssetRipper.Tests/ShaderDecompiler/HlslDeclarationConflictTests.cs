@@ -45,7 +45,8 @@ internal class HlslDeclarationConflictTests
 	[Test]
 	public async Task ConflictInTheLastOfManyVariantsKeepsTheBufferPerVariant()
 	{
-		// Passes such as the Standard shader's have thousands of variants; each variant's names are collected once.
+		// Passes such as the Standard shader's have thousands of variants, so each variant's names are collected only once.
+		// This checks that a conflict in the last variant is still found, not how often the names are collected.
 		HlslDeclarationBuilder.Stage stereo = CreateStage("UnityStereoGlobals", 1);
 		HlslDeclarationBuilder.Stage plain = new(new UShaderProgram(), new ShaderParameters());
 		HlslDeclarationBuilder.Stage globals = CreateStage("$Globals", 0);
