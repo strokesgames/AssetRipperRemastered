@@ -380,8 +380,17 @@ internal sealed partial class DirectXProgramToUsil
 			if (!groupable.GetValueOrDefault(register))
 			{
 				Shader.Uavs[register] = view with { HasCounter = true };
-				Shader.UnsupportedInstructions.Add(string.Create(CultureInfo.InvariantCulture,
-					$"{(increments[g] ? "imm_atomic_alloc" : "imm_atomic_consume")} u{register}: the {(increments[g] ? "append" : "consume")} buffer's element index is used outside its own stores and loads, so it is written as a RWStructuredBuffer counter"));
+				string text = string.Create(CultureInfo.InvariantCulture,
+					$"{(increments[g] ? "imm_atomic_alloc" : "imm_atomic_consume")} u{register}: the {(increments[g] ? "append" : "consume")} buffer's element index is used outside its own stores and loads, so it is written as a RWStructuredBuffer counter");
+				Shader.UnsupportedInstructions.Add(text);
+				// The source says where the declaration differs from the original, like every untranslated instruction.
+				UsilInstruction comment = new();
+				comment.InstructionType = UsilInstructionType.Comment;
+				UsilOperand commentOperand = new();
+				commentOperand.OperandType = UsilOperandType.Comment;
+				commentOperand.Comment = $" ERROR: not decompiled exactly: {text}";
+				comment.DestOperand = commentOperand;
+				Instructions.Insert(Instructions.IndexOf(counter), comment);
 				continue;
 			}
 			bool append = increments[g];

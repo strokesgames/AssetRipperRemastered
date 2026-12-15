@@ -4,6 +4,7 @@ using AssetRipper.ShaderDecompiler.DirectX;
 using AssetRipper.ShaderDecompiler.Programs;
 using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.ShaderDecompiler.Validation;
+using System.Buffers.Binary;
 
 namespace AssetRipper.Export.Tests.ShaderDecompiler.Compute;
 
@@ -307,6 +308,71 @@ internal class ComputeKernelRoundTripTests
 			await Assert.That(result.Source).Contains("RWTexture2D<float4> _Colors");
 			await ComputeRoundTrip.AssertSameProgram(result.Kernels[0], result.Source);
 		}
+	}
+
+	[Test]
+	public async Task AppendIndexUsedElsewhereIsAnErrorLineAndPartial()
+	{
+		// HLSL cannot use the index of an appended element, so this program is built by removing the order preserving counter
+		// flag from a RWStructuredBuffer whose IncrementCounter index is also written elsewhere: the view then looks like an
+		// append buffer whose allocation cannot become Append.
+		const string Source = """
+			RWStructuredBuffer<uint> _List;
+			RWStructuredBuffer<uint> _Indices;
+			[numthreads(8, 1, 1)]
+			void CSCount(uint3 id : SV_DispatchThreadID)
+			{
+				uint index = _List.IncrementCounter();
+				_List[index] = id.x;
+				_Indices[id.x] = index;
+			}
+			""";
+		byte[] code = ComputeRoundTrip.Compile(Source, "CSCount", []);
+		ShdrInstruction declaration = ComputeRoundTrip.Find(DxbcContainer.Parse(code), Opcode.dcl_uav_structured).Single(d => (d.Token & 0x800000u) != 0);
+		byte[] patched = ClearFlag(code, declaration.Token, 0x800000u);
+		DxbcContainer container = DxbcContainer.Parse(patched);
+		ComputeKernelProgram program = new(patched, ShaderRoundTrip.CreateParameters(container), [ShaderKeywordSet.Empty], []);
+		ComputeKernelSource kernel = new(0, "CSCount", [program], new HashSet<string>(StringComparer.Ordinal), []);
+
+		(string text, ShaderDecompilationResult result) = ComputeRoundTrip.Decompile([kernel]);
+		StageReport stage = result.Passes[0].Variants[0].Stages[0];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(ComputeRoundTrip.Find(container, Opcode.dcl_uav_structured).All(d => (d.Token & 0x800000u) == 0)).IsTrue();
+			await Assert.That(text).Contains("// ERROR: not decompiled exactly: imm_atomic_alloc u0:");
+			await Assert.That(text).Contains("_List.IncrementCounter()");
+			await Assert.That(stage.Status).IsEqualTo(DecompilationStatus.Partial);
+			await Assert.That(stage.UnsupportedInstructions.Single()).StartsWith("imm_atomic_alloc u0:");
+			await Assert.That(result.Passes[0].Status).IsEqualTo(DecompilationStatus.Partial);
+			await Assert.That(D3DShaderCompiler.Compile(text, "CSCount", "cs_5_0", ["DECOMPILED_KERNEL_0"]).Success).IsTrue();
+		}
+	}
+
+	/// <summary>
+	/// Clears <paramref name="flag"/> in the only occurrence of the instruction token <paramref name="token"/>.
+	/// </summary>
+	private static byte[] ClearFlag(byte[] code, uint token, uint flag)
+	{
+		byte[] patched = [.. code];
+		int found = -1;
+		for (int i = 0; i + 4 <= patched.Length; i += 4)
+		{
+			if (BinaryPrimitives.ReadUInt32LittleEndian(patched.AsSpan(i)) == token)
+			{
+				if (found >= 0)
+				{
+					throw new InvalidOperationException("The token occurs more than once.");
+				}
+				found = i;
+			}
+		}
+		if (found < 0)
+		{
+			throw new InvalidOperationException("The token does not occur.");
+		}
+		BinaryPrimitives.WriteUInt32LittleEndian(patched.AsSpan(found), token & ~flag);
+		return patched;
 	}
 
 	[Test]
