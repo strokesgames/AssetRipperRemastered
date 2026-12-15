@@ -828,28 +828,45 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 	{
 		foreach (UsilOperand source in part.SrcOperands)
 		{
-			if (source.OperandType != UsilOperandType.TempRegister || !Reads(source, dest))
-			{
-				continue;
-			}
-			int scratch = Shader.Locals.Count(l => !l.IsArray && l.Name.StartsWith(UsilOperand.GetTypeShortForm(UsilOperandType.TempRegister), StringComparison.Ordinal));
-			Shader.Locals.Add(new UsilLocal("float4", UsilOperand.GetTypeShortForm(UsilOperandType.TempRegister) + scratch, UsilLocalType.Vector4));
-			int[] lanes = [.. source.Mask.Distinct().Order()];
-			UsilInstruction copy = new();
-			copy.InstructionType = UsilInstructionType.Move;
-			copy.DestOperand = new UsilOperand(source);
-			copy.DestOperand.RegisterIndex = scratch;
-			copy.DestOperand.Mask = lanes;
-			copy.DestOperand.Negative = false;
-			copy.DestOperand.AbsoluteValue = false;
-			UsilOperand original = new(source);
-			original.Mask = lanes;
-			original.Negative = false;
-			original.AbsoluteValue = false;
-			copy.SrcOperands.Add(original);
-			Instructions.Add(copy);
-			source.RegisterIndex = scratch;
+			CopyIfOverwritten(source, dest);
 		}
+	}
+
+	/// <summary>
+	/// Copies <paramref name="source"/> to a new temporary register when it is a temporary register that
+	/// <paramref name="dest"/> overwrites, and makes it read the copy.
+	/// </summary>
+	/// <remarks>
+	/// The relative index of a source, as in <c>cb0[r0.x + 2]</c>, is checked too: the part must index with the value the
+	/// register had before the other part wrote it.
+	/// </remarks>
+	private void CopyIfOverwritten(UsilOperand source, UsilOperand dest)
+	{
+		if (source.ArrayRelative is not null)
+		{
+			CopyIfOverwritten(source.ArrayRelative, dest);
+		}
+		if (source.OperandType != UsilOperandType.TempRegister || !Reads(source, dest))
+		{
+			return;
+		}
+		int scratch = Shader.Locals.Count(l => !l.IsArray && l.Name.StartsWith(UsilOperand.GetTypeShortForm(UsilOperandType.TempRegister), StringComparison.Ordinal));
+		Shader.Locals.Add(new UsilLocal("float4", UsilOperand.GetTypeShortForm(UsilOperandType.TempRegister) + scratch, UsilLocalType.Vector4));
+		int[] lanes = [.. source.Mask.Distinct().Order()];
+		UsilInstruction copy = new();
+		copy.InstructionType = UsilInstructionType.Move;
+		copy.DestOperand = new UsilOperand(source);
+		copy.DestOperand.RegisterIndex = scratch;
+		copy.DestOperand.Mask = lanes;
+		copy.DestOperand.Negative = false;
+		copy.DestOperand.AbsoluteValue = false;
+		UsilOperand original = new(source);
+		original.Mask = lanes;
+		original.Negative = false;
+		original.AbsoluteValue = false;
+		copy.SrcOperands.Add(original);
+		Instructions.Add(copy);
+		source.RegisterIndex = scratch;
 	}
 
 	private void DotProduct(ShdrInstruction inst, UsilInstructionType type, int size)
