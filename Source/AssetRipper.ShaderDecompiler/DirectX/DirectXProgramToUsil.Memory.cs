@@ -475,73 +475,92 @@ internal sealed partial class DirectXProgramToUsil
 	}
 
 	/// <summary>
-	/// Declares typed views as one component (such as <c>RWTexture2D&lt;float&gt;</c>) when every use reads or writes one.
+	/// Declares typed views with the component count their uses show, such as <c>RWTexture2D&lt;float&gt;</c> for one.
 	/// </summary>
 	/// <remarks>
-	/// DXBC declares every typed view with four return types. Atomics need a one component integer view, loads of a one
-	/// component view write one lane, and stores to it replicate the value into every lane, so a view whose uses all look
-	/// like that was declared with one component. Its stores then write the first lane only.
+	/// <para>
+	/// DXBC declares every typed view with four return types. Atomics need a one-component integer view. A typed store
+	/// writes four lanes and pads a value with fewer components by repeating its first one, so its lanes give the count. A
+	/// load of the first lane is the common one-component case; a load of another lane only shows more than one.
+	/// </para>
+	/// <para>
+	/// A constant whose components are all equal, such as the 0 of a clear, compiles to the same store for any component
+	/// count, so it is only weak evidence (<see cref="UsilViewComponentEvidence.EqualConstants"/>). A shader program with
+	/// nothing stronger declares one component, because views that only clears write are mostly one-component views. In a
+	/// compute kernel, only stores and atomics decide here: the compute shader writer decides the views that a kernel only
+	/// clears or loads from with the other kernels of the file, see <see cref="Compute.ComputeViewComponentConsensus"/>.
+	/// </para>
 	/// </remarks>
 	private void ResolveTypedViewElements()
 	{
-		Dictionary<int, bool> scalar = [];
+		Dictionary<int, UsilViewComponents> evidence = [];
 		foreach (UsilInstruction instruction in Instructions)
 		{
 			switch (instruction.InstructionType)
 			{
 				case UsilInstructionType.LoadUavTyped:
-					Vote(instruction.SrcOperands[1], instruction.DestOperand?.Mask.Length == 1);
-					break;
-				case UsilInstructionType.StoreUavTyped:
 					{
-						UsilOperand value = instruction.SrcOperands[2];
-						bool replicated = value.IsImmediate
-							? value.GetValueCount() == 1 || (value.OperandType == UsilOperandType.ImmediateInt ? value.ImmInt.Distinct().Count() == 1 : value.ImmFloat.Select(BitConverter.SingleToInt32Bits).Distinct().Count() == 1)
-							: value.Mask.Distinct().Count() == 1;
-						Vote(instruction.SrcOperands[0], replicated);
+						// The view operand's mask holds the lane read into each destination lane.
+						int[] lanes = instruction.SrcOperands[1].Mask;
+						Vote(instruction.SrcOperands[1], new UsilViewComponents(UsilViewComponentEvidence.Loads, lanes.Length == 0 ? 1 : lanes.Max() + 1));
 					}
 					break;
+				case UsilInstructionType.StoreUavTyped:
+					Vote(instruction.SrcOperands[0], GetStoreEvidence(instruction.SrcOperands[2]));
+					break;
 				case UsilInstructionType.AtomicOperation:
-					Vote(instruction.SrcOperands[0], true);
+					Vote(instruction.SrcOperands[0], new UsilViewComponents(UsilViewComponentEvidence.Stores, 1));
 					break;
 			}
 		}
-		foreach ((int register, bool isScalar) in scalar)
+		foreach (int register in Shader.Uavs.Keys.ToList())
 		{
-			if (!isScalar || !Shader.Uavs.TryGetValue(register, out UsilResource? view) || view.Type is UsilResourceType.ByteAddressBuffer or UsilResourceType.StructuredBuffer)
+			UsilResource view = Shader.Uavs[register];
+			if (!UsilTypedViews.IsTyped(view))
 			{
 				continue;
 			}
-			string elementType = view.ElementType.EndsWith('4') ? view.ElementType[..^1] : view.ElementType;
-			Shader.Uavs[register] = view with { ElementType = elementType };
-		}
-		foreach (UsilInstruction instruction in Instructions)
-		{
-			if (instruction.InstructionType == UsilInstructionType.StoreUavTyped && scalar.GetValueOrDefault(instruction.SrcOperands[0].RegisterIndex))
+			UsilViewComponents components = evidence.GetValueOrDefault(register);
+			Shader.Uavs[register] = view with { ComponentEvidence = components };
+			if (components.Evidence == UsilViewComponentEvidence.Stores || Shader.ShaderFunctionType != UShaderFunctionType.Compute)
 			{
-				UsilOperand value = instruction.SrcOperands[2];
-				if (value.IsImmediate)
-				{
-					if (value.OperandType == UsilOperandType.ImmediateInt)
-					{
-						value.ImmInt = value.ImmInt[..1];
-					}
-					else
-					{
-						value.ImmFloat = value.ImmFloat[..1];
-					}
-				}
-				value.Mask = value.Mask[..1];
+				UsilTypedViews.SetComponentCount(Shader, register, components.DeclaredCount);
 			}
 		}
 
-		void Vote(UsilOperand view, bool isScalar)
+		void Vote(UsilOperand view, UsilViewComponents vote)
 		{
 			if (view.OperandType == UsilOperandType.UavRegister)
 			{
-				scalar[view.RegisterIndex] = scalar.GetValueOrDefault(view.RegisterIndex, true) && isScalar;
+				evidence[view.RegisterIndex] = UsilViewComponents.Combine(evidence.GetValueOrDefault(view.RegisterIndex), vote);
 			}
 		}
+	}
+
+	/// <summary>
+	/// What the value of a typed store shows about the component count of the view.
+	/// </summary>
+	private static UsilViewComponents GetStoreEvidence(UsilOperand value)
+	{
+		int[] lanes;
+		if (value.IsImmediate)
+		{
+			if (value.GetValueCount() == 1)
+			{
+				return new UsilViewComponents(UsilViewComponentEvidence.EqualConstants, 1);
+			}
+			// Constants are compared by their bits, lane by lane.
+			lanes = value.OperandType == UsilOperandType.ImmediateInt ? value.ImmInt : [.. value.ImmFloat.Select(BitConverter.SingleToInt32Bits)];
+			if (lanes.Distinct().Count() == 1)
+			{
+				return new UsilViewComponents(UsilViewComponentEvidence.EqualConstants, 1);
+			}
+		}
+		else
+		{
+			lanes = value.Mask;
+		}
+		return new UsilViewComponents(UsilViewComponentEvidence.Stores, UsilTypedViews.GetStoredComponentCount(lanes));
 	}
 
 	/// <summary>

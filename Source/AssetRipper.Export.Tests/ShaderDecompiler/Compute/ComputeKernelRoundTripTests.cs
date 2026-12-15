@@ -311,6 +311,137 @@ internal class ComputeKernelRoundTripTests
 	}
 
 	[Test]
+	public async Task ViewsThatOnlyClearsWriteDeclareOneComponent()
+	{
+		// A clear compiles to the same store for any component count; views that only clears write are mostly uint textures
+		// and indirect argument buffers, so without other kernels they get one component.
+		ComputeRoundTrip.Result result = ComputeRoundTrip.Run("""
+			RWTexture2D<uint> _Target;
+			RWBuffer<uint> _IndirectArgs;
+			[numthreads(1, 1, 1)]
+			void CSClear(uint3 id : SV_DispatchThreadID)
+			{
+				_Target[id.xy] = 0;
+				_IndirectArgs[0] = 0;
+				_IndirectArgs[1] = 1;
+				_IndirectArgs[2] = 1;
+			}
+			""", "CSClear");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Source).Contains("RWTexture2D<uint> _Target");
+			await Assert.That(result.Source).Contains("RWBuffer<uint> _IndirectArgs");
+			await ComputeRoundTrip.AssertSameProgram(result.Kernels[0], result.Source);
+		}
+	}
+
+	[Test]
+	public async Task StoresOfOneReplicatedValueDeclareOneComponent()
+	{
+		ComputeRoundTrip.Result result = ComputeRoundTrip.Run("""
+			Texture2D<float4> _Source;
+			RWTexture2D<float> _Luminance;
+			[numthreads(8, 8, 1)]
+			void CSLuminance(uint3 id : SV_DispatchThreadID)
+			{
+				_Luminance[id.xy] = dot(_Source.Load(int3(id.xy, 0)).rgb, float3(0.2126, 0.7152, 0.0722));
+			}
+			""", "CSLuminance");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Source).Contains("RWTexture2D<float> _Luminance");
+			await ComputeRoundTrip.AssertSameProgram(result.Kernels[0], result.Source);
+		}
+	}
+
+	[Test]
+	public async Task StoresOfTwoAndThreeComponentsDeclareThem()
+	{
+		// The compiler pads a stored value into four lanes by repeating its first component: r0.zwzz, r0.xyzx. When it computes
+		// the padding lanes instead (float4(a, b, a, a) * 2 - 1), the store does not show the count and the view keeps four.
+		ComputeRoundTrip.Result result = ComputeRoundTrip.Run("""
+			Texture2D<float4> _Source;
+			RWTexture2D<float2> _Velocity;
+			RWTexture2D<float3> _Normal;
+			RWBuffer<uint2> _Pairs;
+			[numthreads(8, 8, 1)]
+			void CSSplit(uint3 id : SV_DispatchThreadID)
+			{
+				float4 value = _Source.Load(int3(id.xy, 0));
+				_Velocity[id.xy] = value.zw;
+				_Normal[id.xy] = value.xyz;
+				_Pairs[id.x] = id.yx;
+			}
+			""", "CSSplit");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Source).Contains("RWTexture2D<float2> _Velocity");
+			await Assert.That(result.Source).Contains("RWTexture2D<float3> _Normal");
+			await Assert.That(result.Source).Contains("RWBuffer<uint2> _Pairs");
+			await ComputeRoundTrip.AssertSameProgram(result.Kernels[0], result.Source);
+		}
+	}
+
+	[Test]
+	public async Task LoadsOfOtherComponentsKeepFourComponents()
+	{
+		// Typed loads from four-component views read one lane at a time; a lane other than x shows the view has more than one.
+		ComputeRoundTrip.Result result = ComputeRoundTrip.Run("""
+			RWTexture2D<float4> _Colors;
+			RWStructuredBuffer<float> _Green;
+			[numthreads(8, 8, 1)]
+			void CSGreen(uint3 id : SV_DispatchThreadID)
+			{
+				_Green[id.x] = _Colors[id.xy].y;
+			}
+			""", "CSGreen");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Source).Contains("RWTexture2D<float4> _Colors");
+			await Assert.That(result.Source).Contains("_Colors[");
+			await ComputeRoundTrip.AssertSameProgram(result.Kernels[0], result.Source);
+		}
+	}
+
+	[Test]
+	public async Task ClearKernelsTakeTheComponentCountOfTheOtherKernels()
+	{
+		// The clear of _Color alone would narrow it; the kernel that writes a whole color shows it has four components.
+		ComputeRoundTrip.Result result = ComputeRoundTrip.Run("""
+			Texture2D<float4> _Source;
+			RWTexture2D<float> _Mask;
+			RWTexture2D<float4> _Color;
+			[numthreads(8, 8, 1)]
+			void CSClear(uint3 id : SV_DispatchThreadID)
+			{
+				_Mask[id.xy] = 0;
+				_Color[id.xy] = 0;
+			}
+			[numthreads(8, 8, 1)]
+			void CSWrite(uint3 id : SV_DispatchThreadID)
+			{
+				float4 color = _Source.Load(int3(id.xy, 0));
+				_Mask[id.xy] = color.a;
+				_Color[id.xy] = color.bgra;
+			}
+			""", "CSClear", "CSWrite");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Source).Contains("RWTexture2D<float> _Mask : register(u0);");
+			await Assert.That(result.Source).DoesNotContain("RWTexture2D<float4> _Mask");
+			await Assert.That(result.Source).Contains("RWTexture2D<float4> _Color : register(u1);");
+			await Assert.That(result.Source).DoesNotContain("RWTexture2D<float> _Color");
+			await ComputeRoundTrip.AssertSameProgram(result.Kernels[0], result.Source);
+			await ComputeRoundTrip.AssertSameProgram(result.Kernels[1], result.Source);
+		}
+	}
+
+	[Test]
 	public async Task AppendIndexUsedElsewhereIsAnErrorLineAndPartial()
 	{
 		// HLSL cannot use the index of an appended element, so this program is built by removing the order preserving counter

@@ -139,6 +139,7 @@ internal sealed class ComputeShaderWriter
 			report.Target = GetTarget(kernelBlocks);
 			written.Add((kernel, report, kernelBlocks));
 		}
+		ComputeViewComponentConsensus.Apply([.. blocks.Where(b => b.Converted is not null).Select(b => (b.Converted!.Program, b.Program.Parameters))]);
 
 		IndentedTextBuilder text = new();
 		text.AppendLine($"// Compute shader decompiled from its {rendererName} programs: {Count(kernels.Count, "kernel")}, {Count(blocks.Count, "program")} written.");

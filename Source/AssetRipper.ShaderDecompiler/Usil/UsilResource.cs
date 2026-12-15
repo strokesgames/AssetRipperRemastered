@@ -92,6 +92,12 @@ internal sealed record class UsilResource(int Register, UsilResourceType Type, s
 	public bool SignedElements { get; init; }
 
 	/// <summary>
+	/// What the program's uses of a typed unordered access view show about its component count, which decides the number of
+	/// components of <see cref="ElementType"/>.
+	/// </summary>
+	public UsilViewComponents ComponentEvidence { get; init; }
+
+	/// <summary>
 	/// The HLSL type of the declaration, without the element type of structured buffers.
 	/// </summary>
 	public string GetHlslType()
