@@ -23,6 +23,10 @@ internal static class Program
 	/// </summary>
 	public static int Main(string[] args)
 	{
+		if (args.Length > 0 && args[0] == ShaderGraphCommand.Switch)
+		{
+			return ShaderGraphCommand.Run(args[1..]);
+		}
 		TesterOptions? options = TesterOptions.Parse(args);
 		if (options is null)
 		{
