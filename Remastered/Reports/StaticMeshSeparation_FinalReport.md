@@ -33,7 +33,7 @@ Modified upstream files:
 | `Source/AssetRipper.SourceGenerated.Extensions/MeshExtensions.cs` | `IsCombinedMesh` matches Unity's real names (`Combined Mesh (root: scene) 3`). `CalculateMeshMetric` covers every triangle submesh, and is robust to line/point submeshes, bad ranges and incomplete primitives. `MeshLodInfo` gets one level per submesh on Unity 6.2+, without which Unity cannot read the indices. |
 | `Source/AssetRipper.SourceGenerated.Extensions/CompressedMeshExtensions.cs` | `SetUV` no longer drops UV1 when UV0 is absent: it uses `UVInfo` on Unity 5+, and a zero-filled UV0 before Unity 5. Before Unity 5, `SetFloatColors` stores 32-bit RGBA, which fixes corrupted colors when alpha < 0.5. |
 
-New tests: `Source/AssetRipper.Tests/StaticMeshes/{StaticMeshSeparationTests,StaticBatchingSimulator,StaticMeshHelperTests}.cs` and `Source/AssetRipper.GUI.Web.Tests/SettingsPageTests.cs`. Three tests were added to `Source/AssetRipper.Tests/CompressedMeshTests.cs`.
+New tests: `Source/AssetRipper.Export.Tests/StaticMeshes/{StaticMeshSeparationTests,StaticBatchingSimulator,StaticMeshHelperTests}.cs` and `Source/AssetRipper.GUI.Web.Tests/SettingsPageTests.cs`. Three tests were added to `Source/AssetRipper.SourceGenerated.Extensions.Tests/CompressedMeshTests.cs`.
 
 ## 3. Feature architecture
 

@@ -1,3 +1,3 @@
 using System.Runtime.CompilerServices;
 
-[assembly: InternalsVisibleTo("AssetRipper.Tests")]
+[assembly: InternalsVisibleTo("AssetRipper.Export.Tests")]

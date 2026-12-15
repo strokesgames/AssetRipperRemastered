@@ -127,7 +127,7 @@ You need the [.NET 11 SDK](https://dotnet.microsoft.com/download) (**11.0.101 or
 ```
 dotnet build Source/AssetRipper.GUI.Free/AssetRipper.GUI.Free.csproj -c Release
 dotnet test
-dotnet test --project Source/AssetRipper.Tests/AssetRipper.Tests.csproj
+dotnet test --project Source/AssetRipper.Export.Tests/AssetRipper.Export.Tests.csproj
 ```
 
 `dotnet test` runs every test project; `--project` runs one. Build output goes to `Source/0Bins`. A `dotnet build` executable needs the .NET 11 runtime.

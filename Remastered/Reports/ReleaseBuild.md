@@ -175,8 +175,8 @@ The workflow's version step was run locally against these cases: `v2.0.0-remaste
 
 ## Tests
 
-- `AssetRipper.Tests/Release/ReleaseWorkflowTests`: the release matrix equals upstream's `publish.yml` matrix; the packed file list and the tar command equal upstream's apart from the name; the archives are named `AssetRipperRemastered_<name>`; the workflow and the local script pass the same publish properties and compression level; `draft_release` defaults to false and the only release command creates a draft.
-- `AssetRipper.Tests/ScriptRecovery/PackageScriptIndexCompressionTests`: the embedded index is Zstandard and no gzip copy is embedded; it loads and finds `com.unity.ugui`; a compressed index round-trips; the compression stream leaves its destination open.
+- `AssetRipper.Export.Tests/Release/ReleaseWorkflowTests`: the release matrix equals upstream's `publish.yml` matrix; the packed file list and the tar command equal upstream's apart from the name; the archives are named `AssetRipperRemastered_<name>`; the workflow and the local script pass the same publish properties and compression level; `draft_release` defaults to false and the only release command creates a draft.
+- `AssetRipper.Export.Tests/ScriptRecovery/PackageScriptIndexCompressionTests`: the embedded index is Zstandard and no gzip copy is embedded; it loads and finds `com.unity.ugui`; a compressed index round-trips; the compression stream leaves its destination open.
 - `AssetRipper.GUI.Web.Tests/RemasteredVersionTests`: parsing release, development and malformed versions; the current version matches the assembly version; `get_version` still returns a parsable version; `get_remastered_version` returns the full version and is an MCP tool; the footer shows the version.
 
 ## Limitations

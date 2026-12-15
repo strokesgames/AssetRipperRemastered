@@ -125,7 +125,7 @@ The export runs synchronously inside the request, like the other exports.
 
 ## Tests
 
-`Source/AssetRipper.Tests/UnityPackages`:
+`Source/AssetRipper.Export.Tests/UnityPackages`:
 
 - `UnityPackageWriterTests` (on `VirtualFileSystem`, read back with `TarReader`): the exact entry list and order; exact `pathname` bytes; unchanged `asset` and `asset.meta` bytes, including a `.meta` file with a byte order mark and CRLF line endings; folders with `asset.meta` and `pathname` only; folders without `.meta` left out while their files are kept; gzip magic, ustar format, entry types, fixed timestamps, owners and modes, lowercase GUID directory names; byte-identical output for the same project built in a different order; files without `.meta` skipped with no generated GUID; five kinds of invalid `.meta` files; orphan `.meta` files; duplicate GUIDs; `ProjectSettings`, `Packages`, root files, an `AssetsBackup` sibling and an `Assets.meta` excluded; nested folders with spaces and non-Latin names; a project without `Assets`; an empty package; the destination stream left open; `ReadGuid` case handling and indented keys.
 - `UnityPackageEndToEndTests`: exports a small in-memory game (two materials, one a variant of the other, a mesh and a scriptable object in nested folders with accented names) through `ExportHandler` into a `VirtualFileSystem`, packs it and checks that every `.meta` GUID of the export is in the package with the same path, `.meta` bytes and file bytes, and that every GUID referenced inside the packaged assets resolves to a packaged asset, including the variant's reference to its parent.

@@ -121,7 +121,7 @@ All of it is in `AssetRipper.Import/Platforms/Android`:
 
 ## Tests
 
-`AssetRipper.Tests/AndroidImport` (TUnit, namespace `AssetRipper.Tests.AndroidImport`):
+`AssetRipper.Export.Tests/AndroidImport` (TUnit, namespace `AssetRipper.Export.Tests.AndroidImport`):
 
 - `ObbFileNameTests`: valid names and edge cases such as signs, overflow, single-segment packages, wrong case and extra extensions.
 - `AndroidManifestInfoTests`: synthetic manifests built byte by byte by `BinaryXmlBuilder` and `ManifestBuilder`. They cover UTF-8 and UTF-16 pools, the version code as decimal, hexadecimal and string values, blanked attribute names, a missing resource map, a missing package, long strings, non-ASCII text, a wrong root element and text XML. Robustness is checked by truncating at every length, corrupting every byte, feeding 2000 random inputs and using overflowing chunk sizes and string counts; none may throw.

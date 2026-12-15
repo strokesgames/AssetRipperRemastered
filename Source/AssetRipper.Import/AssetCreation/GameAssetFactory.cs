@@ -165,6 +165,13 @@ public sealed class GameAssetFactory : AssetFactoryBase
 				{
 					error = null;
 				}
+				else if (reader.Length - reader.Position == 4 && asset.ClassID == 129)
+				{
+					// PlayerSettings has 4 extra bytes starting sometime during Unity 6.
+					// It is assumed, but not confirmed that these 4 bytes are at the end of the asset data.
+					reader.ReadInt32();
+					error = null;
+				}
 				else
 				{
 					error = MakeError_IncorrectNumberOfBytesRead(asset, ref reader);

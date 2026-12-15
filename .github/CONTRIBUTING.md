@@ -53,7 +53,7 @@ The repository's `Source/.editorconfig` is the baseline. In short:
 
 ### Tests
 
-Tests use [TUnit](https://tunit.dev/), like upstream. Test methods are `public async Task`, and every assertion is awaited (`await Assert.That(x).IsEqualTo(y)`). TUnit runs tests in parallel, so a test that changes global state (settings, environment variables, static caches) needs `[NotInParallel]` with a shared key, and must restore what it changed. Fork feature tests live in a folder and namespace named after the feature, for example `Source/AssetRipper.Tests/StaticMeshes`.
+Tests use [TUnit](https://tunit.dev/), like upstream. Test methods are `public async Task`, and every assertion is awaited (`await Assert.That(x).IsEqualTo(y)`). TUnit runs tests in parallel, so a test that changes global state (settings, environment variables, static caches) needs `[NotInParallel]` with a shared key, and must restore what it changed. Fork feature tests live in a folder and namespace named after the feature, for example `Source/AssetRipper.Export.Tests/StaticMeshes`.
 
 Some tests are marked `[Explicit]` because they need large external inputs, such as Unity builds or the Unity package cache. They only run when selected on purpose; without their inputs they are skipped, and the skip message says what each one needs.
 
@@ -64,7 +64,7 @@ You need the [.NET 11 SDK](https://dotnet.microsoft.com/download) (**11.0.101 or
 ```
 dotnet build Source/AssetRipper.GUI.Free/AssetRipper.GUI.Free.csproj -c Debug
 dotnet test
-dotnet test --project Source/AssetRipper.Tests/AssetRipper.Tests.csproj
+dotnet test --project Source/AssetRipper.Export.Tests/AssetRipper.Export.Tests.csproj
 ```
 
 `dotnet test` runs every test project; `--project` runs one. Run `dotnet test` from the repository root: the root `global.json` selects the Microsoft Testing Platform runner that TUnit needs. Run the whole suite before opening a pull request. The same build and tests run on GitHub Actions for every push and pull request to `main` ([remastered-ci.yml](workflows/remastered-ci.yml)).
