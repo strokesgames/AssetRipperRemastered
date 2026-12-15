@@ -87,10 +87,56 @@ internal class HlslWriterTests
 
 		string hlsl = WriteFunction(program);
 
+		// The second write starts a new value, which is a float.
 		using (Assert.Multiple())
 		{
-			await Assert.That(hlsl).Contains("itmp0.x = asuint(saturate(-tmp2.x));");
+			await Assert.That(hlsl).Contains("tmp0.x = saturate(-tmp2.x);");
 			await Assert.That(hlsl).DoesNotContain("itmp2");
+		}
+	}
+
+	[Test]
+	public async Task RegisterReusedForAFloatKeepsTheFloatInTheFloatVariable()
+	{
+		UShaderProgram program = new();
+		program.Instructions.Add(Instruction(UsilInstructionType.And, Temp(0, 0), Temp(1, 0), new UsilOperand(1)));
+		program.Instructions.Add(Instruction(UsilInstructionType.UIntToFloat, Temp(2, 0), Temp(0, 0)));
+		program.Instructions.Add(Instruction(UsilInstructionType.Multiply, Temp(0, 0), Temp(2, 0), Temp(2, 0)));
+		program.Instructions.Add(Instruction(UsilInstructionType.Move, Temp(3, 0), Temp(0, 0)));
+
+		string hlsl = WriteFunction(program);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("itmp0.x = itmp1.x & 1u;");
+			await Assert.That(hlsl).Contains("tmp0.x = tmp2.x * tmp2.x;");
+			await Assert.That(hlsl).Contains("tmp3.x = tmp0.x;");
+		}
+	}
+
+	[Test]
+	public async Task LoopCounterKeepsOneStorageAcrossTheBackEdge()
+	{
+		// tmp0.x = 0; while (true) { if (tmp1.x) break; tmp0.x = tmp0.x + 1; } tmp2.x = float(tmp0.x)
+		UShaderProgram program = new();
+		program.Instructions.Add(Instruction(UsilInstructionType.Move, Temp(0, 0), new UsilOperand(0)));
+		program.Instructions.Add(Instruction(UsilInstructionType.Loop, null));
+		program.Instructions.Add(Instruction(UsilInstructionType.IfTrue, null, Temp(1, 0)));
+		program.Instructions.Add(Instruction(UsilInstructionType.Break, null));
+		program.Instructions.Add(Instruction(UsilInstructionType.EndIf, null));
+		UsilInstruction increment = Instruction(UsilInstructionType.Add, Temp(0, 0), Temp(0, 0), new UsilOperand(1));
+		increment.IsIntVariant = true;
+		program.Instructions.Add(increment);
+		program.Instructions.Add(Instruction(UsilInstructionType.EndLoop, null));
+		program.Instructions.Add(Instruction(UsilInstructionType.UIntToFloat, Temp(2, 0), Temp(0, 0)));
+
+		string hlsl = WriteFunction(program);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("itmp0.x = 0u;");
+			await Assert.That(hlsl).Contains("itmp0.x = asuint(asint(itmp0.x) + 1);");
+			await Assert.That(hlsl).Contains("tmp2.x = float(itmp0.x);");
 		}
 	}
 
@@ -251,7 +297,7 @@ internal class HlslWriterTests
 		return operand;
 	}
 
-	private static UsilInstruction Instruction(UsilInstructionType type, UsilOperand dest, params UsilOperand[] sources)
+	private static UsilInstruction Instruction(UsilInstructionType type, UsilOperand? dest, params UsilOperand[] sources)
 	{
 		UsilInstruction instruction = new();
 		instruction.InstructionType = type;

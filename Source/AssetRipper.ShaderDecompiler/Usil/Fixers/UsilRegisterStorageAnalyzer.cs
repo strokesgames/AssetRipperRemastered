@@ -3,7 +3,7 @@ using AssetRipper.ShaderDecompiler.Blobs;
 namespace AssetRipper.ShaderDecompiler.Usil.Fixers;
 
 /// <summary>
-/// Decides which register components hold integers, so that the HLSL writer can keep those in <c>uint</c> variables.
+/// Decides which register values hold integers, so that the HLSL writer can keep those in <c>uint</c> variables.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -12,20 +12,25 @@ namespace AssetRipper.ShaderDecompiler.Usil.Fixers;
 /// and flushes them to zero. Integer data therefore cannot pass through float variables.
 /// </para>
 /// <para>
-/// A temporary register component is stored as <c>uint</c> when any instruction reads or writes it as an integer. Typeless
-/// moves join their source and destination components into one group, so a value copied around keeps one storage, and a
-/// move of an integer immediate counts as an integer write. The decision is made per component over the whole program, which
-/// may also put a few float values into <c>uint</c> storage; those are read with <c>asfloat</c> and stay exact. Indexable
-/// temporary arrays are decided per array, and output registers by the component type of their signature elements.
+/// Each temporary register is written as two variables, <c>tmpN</c> (float4) and <c>itmpN</c> (uint4). The decision is made
+/// per value: <see cref="UsilReachingDefinitions"/> links every read to the writes that reach it, and a write together with
+/// its reads forms one value that lives in one variable. A value is an integer when any instruction writes or reads it as
+/// one. Typeless moves join their source and destination values, and a move of an integer immediate counts as an integer
+/// write. When the control flow cannot be analyzed, the decision is made per register component over the whole program.
+/// Indexable temporary arrays are decided per array, and output registers by the component type of their signature elements.
 /// </para>
 /// </remarks>
 internal sealed class UsilRegisterStorageAnalyzer : IUsilOptimizer
 {
+	private const int FirstOrphanNode = -1_000_000;
+
 	private readonly Dictionary<int, int> parents = [];
 	private readonly HashSet<int> integers = [];
+	private readonly Dictionary<(UsilOperand Operand, int Lane), int> orphans = [];
+	private UsilReachingDefinitions? definitions;
 
 	/// <summary>
-	/// The prefix of the uint variable that holds the integer components of a temporary register.
+	/// The prefix of the uint variable that holds the integer values of a temporary register.
 	/// </summary>
 	public const string IntegerPrefix = "i";
 
@@ -34,6 +39,22 @@ internal sealed class UsilRegisterStorageAnalyzer : IUsilOptimizer
 	{
 		parents.Clear();
 		integers.Clear();
+		orphans.Clear();
+		definitions = UsilReachingDefinitions.Analyze(shader.Instructions);
+		if (definitions is not null)
+		{
+			foreach (HashSet<int>[] lanes in definitions.Uses.Values)
+			{
+				foreach (HashSet<int> reaching in lanes)
+				{
+					int first = reaching.FirstOrDefault(int.MinValue);
+					foreach (int definition in reaching)
+					{
+						Union(definition, first);
+					}
+				}
+			}
+		}
 
 		HashSet<int> integerOutputs = [];
 		foreach (UsilInputOutput output in shader.Outputs)
@@ -44,22 +65,23 @@ internal sealed class UsilRegisterStorageAnalyzer : IUsilOptimizer
 			}
 		}
 
-		foreach (UsilInstruction instruction in shader.Instructions)
+		List<UsilInstruction> instructions = shader.Instructions;
+		for (int index = 0; index < instructions.Count; index++)
 		{
+			UsilInstruction instruction = instructions[index];
 			UsilOperand? dest = instruction.DestOperand;
-			UsilValueKind? destKind = UsilInstructionKinds.GetDestinationKind(instruction);
 			if (dest is not null)
 			{
-				Mark(dest, destKind);
+				Mark(dest, UsilInstructionKinds.GetDestinationKind(instruction), index, true);
 			}
 			for (int i = 0; i < instruction.SrcOperands.Count; i++)
 			{
 				UsilOperand source = instruction.SrcOperands[i];
 				UsilValueKind? sourceKind = UsilInstructionKinds.GetSourceKind(instruction, i);
-				Mark(source, sourceKind);
+				Mark(source, sourceKind, index, false);
 				if (sourceKind is null && dest is not null)
 				{
-					Join(dest, source, integerOutputs);
+					Join(dest, source, index, integerOutputs);
 				}
 			}
 		}
@@ -75,15 +97,16 @@ internal sealed class UsilRegisterStorageAnalyzer : IUsilOptimizer
 		}
 
 		HashSet<int> integerRegisters = [];
-		foreach (UsilInstruction instruction in shader.Instructions)
+		for (int index = 0; index < instructions.Count; index++)
 		{
+			UsilInstruction instruction = instructions[index];
 			if (instruction.DestOperand is not null)
 			{
-				Annotate(instruction.DestOperand, integerArrays, integerOutputs, integerRegisters);
+				Annotate(instruction.DestOperand, index, true, integerArrays, integerOutputs, integerRegisters);
 			}
 			foreach (UsilOperand source in instruction.SrcOperands)
 			{
-				Annotate(source, integerArrays, integerOutputs, integerRegisters);
+				Annotate(source, index, false, integerArrays, integerOutputs, integerRegisters);
 			}
 		}
 
@@ -111,66 +134,87 @@ internal sealed class UsilRegisterStorageAnalyzer : IUsilOptimizer
 		return name.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(name.AsSpan(prefix.Length), out int register) ? register : -1;
 	}
 
-	private void Mark(UsilOperand operand, UsilValueKind? kind)
+	/// <summary>
+	/// The value node of one component of a register operand: the write it makes, the writes that reach its read, the
+	/// register component when the control flow could not be analyzed, or the whole array for indexable temporaries.
+	/// </summary>
+	private int GetNode(UsilOperand operand, int lane, int instructionIndex, bool isDestination)
+	{
+		if (operand.OperandType == UsilOperandType.IndexableTempRegister)
+		{
+			return ArrayKey(operand.RegisterIndex);
+		}
+		int component = operand.Mask[lane];
+		if (definitions is null)
+		{
+			return Key(operand.RegisterIndex, component);
+		}
+		if (isDestination)
+		{
+			return UsilReachingDefinitions.GetDefinition(instructionIndex, component);
+		}
+		if (definitions.Uses.TryGetValue(operand, out HashSet<int>[]? lanes) && lanes[lane].Count > 0)
+		{
+			return lanes[lane].First();
+		}
+		// A read nothing writes before: its own value.
+		if (!orphans.TryGetValue((operand, lane), out int orphan))
+		{
+			orphan = FirstOrphanNode - orphans.Count;
+			orphans.Add((operand, lane), orphan);
+		}
+		return orphan;
+	}
+
+	private static bool IsRegister(UsilOperand operand) => operand.OperandType is UsilOperandType.TempRegister or UsilOperandType.IndexableTempRegister;
+
+	private void Mark(UsilOperand operand, UsilValueKind? kind, int instructionIndex, bool isDestination)
 	{
 		if (operand.ArrayRelative is not null)
 		{
 			// Relative indices are unsigned integers.
-			Mark(operand.ArrayRelative, UsilValueKind.UInt);
+			Mark(operand.ArrayRelative, UsilValueKind.UInt, instructionIndex, false);
 		}
-		if (kind is not (UsilValueKind.Int or UsilValueKind.UInt))
+		if (kind is not (UsilValueKind.Int or UsilValueKind.UInt) || !IsRegister(operand))
 		{
 			return;
 		}
-		switch (operand.OperandType)
+		for (int lane = 0; lane < operand.Mask.Length; lane++)
 		{
-			case UsilOperandType.TempRegister:
-				foreach (int lane in operand.Mask)
-				{
-					integers.Add(Find(Key(operand.RegisterIndex, lane)));
-				}
-				break;
-			case UsilOperandType.IndexableTempRegister:
-				integers.Add(Find(ArrayKey(operand.RegisterIndex)));
-				break;
+			integers.Add(Find(GetNode(operand, lane, instructionIndex, isDestination)));
 		}
 	}
 
 	/// <summary>
-	/// Joins the components a typeless instruction copies, and marks components that receive integer immediates or feed integer outputs.
+	/// Joins the values a typeless instruction copies, and marks values that receive integer immediates or feed integer outputs.
 	/// </summary>
-	private void Join(UsilOperand dest, UsilOperand source, HashSet<int> integerOutputs)
+	private void Join(UsilOperand dest, UsilOperand source, int instructionIndex, HashSet<int> integerOutputs)
 	{
 		if (dest.OperandType == UsilOperandType.OutputRegister)
 		{
 			if (integerOutputs.Contains(dest.RegisterIndex))
 			{
-				Mark(source, UsilValueKind.UInt);
+				Mark(source, UsilValueKind.UInt, instructionIndex, false);
 			}
 			return;
 		}
-		if (dest.OperandType is not (UsilOperandType.TempRegister or UsilOperandType.IndexableTempRegister))
+		if (!IsRegister(dest))
 		{
 			return;
 		}
 		if (source.OperandType == UsilOperandType.ImmediateInt)
 		{
-			Mark(dest, UsilValueKind.UInt);
+			Mark(dest, UsilValueKind.UInt, instructionIndex, true);
 			return;
 		}
-		if (source.OperandType is not (UsilOperandType.TempRegister or UsilOperandType.IndexableTempRegister) || source.Mask.Length != dest.Mask.Length)
+		if (!IsRegister(source) || source.Mask.Length != dest.Mask.Length)
 		{
 			return;
 		}
-		for (int i = 0; i < dest.Mask.Length; i++)
+		for (int lane = 0; lane < dest.Mask.Length; lane++)
 		{
-			Union(NodeKey(dest, i), NodeKey(source, i));
+			Union(GetNode(dest, lane, instructionIndex, true), GetNode(source, lane, instructionIndex, false));
 		}
-	}
-
-	private static int NodeKey(UsilOperand operand, int lane)
-	{
-		return operand.OperandType == UsilOperandType.IndexableTempRegister ? ArrayKey(operand.RegisterIndex) : Key(operand.RegisterIndex, operand.Mask[lane]);
 	}
 
 	private void Union(int first, int second)
@@ -192,11 +236,11 @@ internal sealed class UsilRegisterStorageAnalyzer : IUsilOptimizer
 	/// </summary>
 	private static int ArrayKey(int register) => -1 - register;
 
-	private void Annotate(UsilOperand operand, HashSet<int> integerArrays, HashSet<int> integerOutputs, HashSet<int> integerRegisters)
+	private void Annotate(UsilOperand operand, int instructionIndex, bool isDestination, HashSet<int> integerArrays, HashSet<int> integerOutputs, HashSet<int> integerRegisters)
 	{
 		if (operand.ArrayRelative is not null)
 		{
-			Annotate(operand.ArrayRelative, integerArrays, integerOutputs, integerRegisters);
+			Annotate(operand.ArrayRelative, instructionIndex, false, integerArrays, integerOutputs, integerRegisters);
 		}
 		switch (operand.OperandType)
 		{
@@ -205,7 +249,7 @@ internal sealed class UsilRegisterStorageAnalyzer : IUsilOptimizer
 					UsilValueKind[] lanes = new UsilValueKind[operand.Mask.Length];
 					for (int i = 0; i < lanes.Length; i++)
 					{
-						lanes[i] = integers.Contains(Find(Key(operand.RegisterIndex, operand.Mask[i]))) ? UsilValueKind.UInt : UsilValueKind.Float;
+						lanes[i] = integers.Contains(Find(GetNode(operand, i, instructionIndex, isDestination))) ? UsilValueKind.UInt : UsilValueKind.Float;
 					}
 					if (lanes.Any(l => l == UsilValueKind.UInt))
 					{
