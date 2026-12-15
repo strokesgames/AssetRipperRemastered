@@ -134,7 +134,8 @@ internal static class ShaderVariantCollector
 				if (seen.Add((subProgram.BlobIndex, null)))
 				{
 					IReadOnlyList<string>? keywords = ResolveSubProgramKeywords(shader, subProgram, nameTable);
-					result.Add(new ShaderSubProgramReference(stage, programType, subProgram.BlobIndex, null, subProgram.ShaderHardwareTier, keywords));
+					IReadOnlyList<string>? localKeywords = ResolveLocalKeywords(subProgram, nameTable);
+					result.Add(new ShaderSubProgramReference(stage, programType, subProgram.BlobIndex, null, subProgram.ShaderHardwareTier, keywords, localKeywords));
 				}
 			}
 		}
@@ -171,6 +172,23 @@ internal static class ShaderVariantCollector
 			return names;
 		}
 		return null;
+	}
+
+	private static IReadOnlyList<string>? ResolveLocalKeywords(ISerializedSubProgram subProgram, Dictionary<int, string> nameTable)
+	{
+		if (!subProgram.Has_LocalKeywordIndices())
+		{
+			return null;
+		}
+		List<string> names = [];
+		foreach (ushort index in subProgram.LocalKeywordIndices)
+		{
+			if (nameTable.TryGetValue(index, out string? name))
+			{
+				names.Add(name);
+			}
+		}
+		return names;
 	}
 
 	private static IReadOnlyList<string>? ResolveKeywordIndices(ISerializedShader shader, IReadOnlyList<ushort> indices)

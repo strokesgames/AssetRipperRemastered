@@ -170,7 +170,7 @@ internal class DxbcParserTests
 	[Arguments(1f, "1.0")]
 	[Arguments(0.5f, "0.5")]
 	[Arguments(5.9604645E-08f, "5.9604645E-08")]
-	[Arguments(float.PositiveInfinity, "asfloat(0x7F800000)")]
+	[Arguments(float.PositiveInfinity, "asfloat(0x7F800000u)")]
 	public async Task FloatLiteralsRoundTrip(float value, string expected)
 	{
 		await Assert.That(UsilOperand.FormatFloat(value)).IsEqualTo(expected);

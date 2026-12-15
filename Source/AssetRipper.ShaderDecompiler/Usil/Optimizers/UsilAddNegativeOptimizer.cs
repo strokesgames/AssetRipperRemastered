@@ -92,7 +92,8 @@ internal sealed class UsilAddNegativeOptimizer : IUsilOptimizer
 			{
 				for (int i = 0; i < operand.ImmInt.Length; i++)
 				{
-					operand.ImmInt[i] = -operand.ImmInt[i];
+					// Negating int.MinValue wraps to itself, which is the same bits in two's complement.
+					operand.ImmInt[i] = unchecked(-operand.ImmInt[i]);
 				}
 
 				break;

@@ -76,4 +76,21 @@ public sealed class StageReport
 	/// Whether the original program was kept, so the output can be compared with it.
 	/// </summary>
 	public bool HasOriginalProgram => OriginalProgram is not null;
+
+	/// <summary>
+	/// Copies the report, so that variants sharing a program each get their own.
+	/// </summary>
+	internal StageReport Clone()
+	{
+		StageReport copy = new(Stage, ProgramType, BlobIndex);
+		copy.Status = Status;
+		copy.Reasons.AddRange(Reasons);
+		copy.UnsupportedInstructions.AddRange(UnsupportedInstructions);
+		copy.UnhandledInstructions.AddRange(UnhandledInstructions);
+		copy.Profile = Profile;
+		copy.EntryPoint = EntryPoint;
+		copy.OriginalProgram = OriginalProgram;
+		copy.Parameters = Parameters;
+		return copy;
+	}
 }

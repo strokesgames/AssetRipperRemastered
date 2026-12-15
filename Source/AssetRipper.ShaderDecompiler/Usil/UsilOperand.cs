@@ -42,6 +42,9 @@ internal sealed class UsilOperand
 		}
 		Mask = [.. original.Mask];
 		DisplayMask = original.DisplayMask;
+		ValueKind = original.ValueKind;
+		IntegerStorage = original.IntegerStorage;
+		LaneStorage = original.LaneStorage is null ? null : [.. original.LaneStorage];
 	}
 
 	/// <summary>
@@ -52,6 +55,7 @@ internal sealed class UsilOperand
 		OperandType = UsilOperandType.ImmediateInt;
 		ImmInt = [value];
 		Mask = [0];
+		ValueKind = UsilValueKind.Int;
 	}
 
 	/// <summary>
@@ -150,6 +154,26 @@ internal sealed class UsilOperand
 	public bool DisplayMask { get; set; } = true;
 
 	/// <summary>
+	/// The type the operand's storage holds: float for registers, the declared type for constant buffer parameters.
+	/// </summary>
+	public UsilValueKind ValueKind { get; set; } = UsilValueKind.Float;
+
+	/// <summary>
+	/// Whether the register is kept in its <c>uint</c> variable (the register name with an <c>i</c> prefix).
+	/// </summary>
+	public bool IntegerStorage { get; set; }
+
+	/// <summary>
+	/// The storage of each selected component when some are kept as <c>uint</c> and some as float, otherwise null.
+	/// </summary>
+	public UsilValueKind[]? LaneStorage { get; set; }
+
+	/// <summary>
+	/// Whether the operand is an immediate.
+	/// </summary>
+	public bool IsImmediate => OperandType is UsilOperandType.ImmediateInt or UsilOperandType.ImmediateFloat;
+
+	/// <summary>
 	/// The number of components the operand produces.
 	/// </summary>
 	public int GetValueCount()
@@ -182,22 +206,30 @@ internal sealed class UsilOperand
 	/// Writes the operand as HLSL.
 	/// </summary>
 	/// <param name="forceHideMask">Omits the component selection.</param>
-	public string ToString(bool forceHideMask)
+	public string ToString(bool forceHideMask) => ToString(forceHideMask, true);
+
+	/// <summary>
+	/// Writes the operand as HLSL.
+	/// </summary>
+	/// <param name="forceHideMask">Omits the component selection.</param>
+	/// <param name="includeModifiers">Writes the negation and absolute value; when false the caller applies them after a type conversion.</param>
+	public string ToString(bool forceHideMask, bool includeModifiers)
 	{
 		string prefix = string.Empty;
 		string body = string.Empty;
 		string suffix = string.Empty;
 		bool displayMask = DisplayMask && !forceHideMask;
+		bool absolute = includeModifiers && AbsoluteValue;
 
 		if (!MetadataNameAssigned)
 		{
-			prefix = GetTypeShortForm(OperandType);
+			prefix = IntegerStorage ? $"i{GetTypeShortForm(OperandType)}" : GetTypeShortForm(OperandType);
 		}
-		if (AbsoluteValue)
+		if (absolute)
 		{
 			prefix = $"abs({prefix}";
 		}
-		if (Negative)
+		if (includeModifiers && Negative)
 		{
 			prefix = $"-{prefix}";
 		}
@@ -314,12 +346,38 @@ internal sealed class UsilOperand
 			}
 		}
 
-		if (AbsoluteValue)
+		if (absolute)
 		{
 			suffix = $"{suffix})";
 		}
 
 		return $"{prefix}{body}{suffix}";
+	}
+
+	/// <summary>
+	/// Writes the operand as an integer array index.
+	/// </summary>
+	/// <remarks>
+	/// Relative indices hold unsigned integer bits; a register is float storage, so its bits are reinterpreted with <c>asuint</c>.
+	/// Unsigned arithmetic also keeps divisions of the index cheap shifts, as in the original program.
+	/// </remarks>
+	public string ToIndexString()
+	{
+		if (OperandType == UsilOperandType.ImmediateInt && ImmInt.Length > 0)
+		{
+			return FormatInt(ImmInt[0]);
+		}
+		if (OperandType == UsilOperandType.ImmediateFloat && ImmFloat.Length > 0)
+		{
+			return FormatInt(BitConverter.SingleToInt32Bits(ImmFloat[0]));
+		}
+		string text = ToString();
+		return ValueKind switch
+		{
+			UsilValueKind.Float or UsilValueKind.Int => $"asuint({text})",
+			UsilValueKind.Bool => $"uint({text})",
+			_ => text,
+		};
 	}
 
 	private string FormatArrayIndex()
@@ -329,7 +387,7 @@ internal sealed class UsilOperand
 			return ArrayIndex.ToString(CultureInfo.InvariantCulture);
 		}
 
-		string relative = ArrayRelativeDivisor == 1 ? ArrayRelative.ToString() : $"{ArrayRelative} / {ArrayRelativeDivisor}";
+		string relative = ArrayRelativeDivisor == 1 ? ArrayRelative.ToIndexString() : $"{ArrayRelative.ToIndexString()} / {ArrayRelativeDivisor}";
 		return ArrayIndex == 0 ? relative : $"{relative} + {ArrayIndex.ToString(CultureInfo.InvariantCulture)}";
 	}
 
@@ -355,7 +413,11 @@ internal sealed class UsilOperand
 	{
 		if (!float.IsFinite(value) || float.IsSubnormal(value))
 		{
-			return $"asfloat(0x{unchecked((uint)BitConverter.SingleToInt32Bits(value)):X8})";
+			// Small integers stored in float registers are denormals; they read better as decimal bits.
+			uint bits = unchecked((uint)BitConverter.SingleToInt32Bits(value));
+			return bits <= 65536
+				? $"asfloat({bits.ToString(CultureInfo.InvariantCulture)}u)"
+				: $"asfloat(0x{bits:X8}u)";
 		}
 		string text = value.ToString("R", CultureInfo.InvariantCulture);
 		if (text.Contains('E', StringComparison.Ordinal))

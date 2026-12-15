@@ -207,7 +207,7 @@ internal class DxbcCompiledShaderTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(program.Instructions.Any(i => i.InstructionType == UsilInstructionType.LoadResourceRaw)).IsTrue();
-			await Assert.That(program.RawResourceRegisters).Contains(0);
+			await Assert.That(program.Resources[0].Type).IsEqualTo(UsilResourceType.ByteAddressBuffer);
 			await Assert.That(program.UnsupportedInstructions).IsEmpty();
 		}
 	}
@@ -225,10 +225,11 @@ internal class DxbcCompiledShaderTests
 			}
 			""", "ps_4_0");
 
+		// A 2D texture has no depth, so the query passes width, height and levels; the zeroed depth reads as 0.
 		using (Assert.Multiple())
 		{
-			await Assert.That(hlsl).Contains(".GetDimensions(0u, tmp0.x, tmp0.y, tmp0.w);");
-			await Assert.That(hlsl).Contains("tmp0.z = 0.0;");
+			await Assert.That(hlsl).Contains(".GetDimensions(0u, resinfo0.x, resinfo0.y, resinfo0.w);");
+			await Assert.That(hlsl).Contains("float4 resinfo0 = 0;");
 		}
 	}
 
@@ -253,6 +254,7 @@ internal class DxbcCompiledShaderTests
 
 	private static string ConvertToHlsl(string source, string profile, ShaderParameters? parameters = null)
 	{
-		return new UShaderFunctionToHlsl(Convert(source, profile, parameters), 0).WriteFunction();
+		HlslFunctionInterface functionInterface = new("fout main()", "fout", [], []);
+		return new UShaderFunctionToHlsl(Convert(source, profile, parameters), functionInterface, 0).WriteFunction();
 	}
 }

@@ -1,4 +1,5 @@
 using AssetRipper.ShaderDecompiler.Blobs;
+using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
 
 namespace AssetRipper.ShaderDecompiler.Usil.Metadders;
 
@@ -120,9 +121,24 @@ internal sealed class UsilCBufferMetadder : IUsilOptimizer
 		operand.Children = [.. children];
 	}
 
+	/// <summary>
+	/// The storage type of a constant buffer parameter.
+	/// </summary>
+	public static UsilValueKind GetValueKind(ShaderParamType type)
+	{
+		return type switch
+		{
+			ShaderParamType.Int or ShaderParamType.Short => UsilValueKind.Int,
+			ShaderParamType.UInt => UsilValueKind.UInt,
+			ShaderParamType.Bool => UsilValueKind.Bool,
+			_ => UsilValueKind.Float,
+		};
+	}
+
 	private static void ApplyParameter(UsilOperand operand, ConstantBufferParameter parameter, int[] components)
 	{
 		int parameterRegister = parameter.Index / 16;
+		operand.ValueKind = GetValueKind(parameter.Type);
 		int rowsPerElement = Math.Max(parameter.Rows, parameter.Columns);
 		operand.ArrayIndex -= parameterRegister;
 
@@ -140,8 +156,8 @@ internal sealed class UsilCBufferMetadder : IUsilOptimizer
 					operand.ArrayRelativeDivisor = rowsPerElement;
 					operand.ArrayIndex = row;
 					operand.MetadataName = constantElement == 0
-						? $"{parameter.Name}[{operand.ArrayRelative} / {rowsPerElement}]"
-						: $"{parameter.Name}[{operand.ArrayRelative} / {rowsPerElement} + {constantElement}]";
+						? $"{parameter.Name}[{operand.ArrayRelative.ToIndexString()} / {rowsPerElement}]"
+						: $"{parameter.Name}[{operand.ArrayRelative.ToIndexString()} / {rowsPerElement} + {constantElement}]";
 					operand.ArrayRelative = null;
 					operand.MetadataNameWithArray = false;
 				}
@@ -250,7 +266,7 @@ internal sealed class UsilCBufferMetadder : IUsilOptimizer
 			string element;
 			if (operand.ArrayRelative is not null)
 			{
-				string relative = strideRegisters == 1 ? operand.ArrayRelative.ToString() : $"{operand.ArrayRelative} / {strideRegisters}";
+				string relative = strideRegisters == 1 ? operand.ArrayRelative.ToIndexString() : $"{operand.ArrayRelative.ToIndexString()} / {strideRegisters}";
 				element = constantElement == 0 ? relative : $"{relative} + {constantElement}";
 			}
 			else
@@ -263,6 +279,7 @@ internal sealed class UsilCBufferMetadder : IUsilOptimizer
 			operand.MetadataNameWithArray = false;
 			operand.MetadataNameAssigned = true;
 			operand.Mask = [.. components];
+			operand.ValueKind = GetValueKind(member.Type);
 			if (member.IsMatrix)
 			{
 				operand.OperandType = UsilOperandType.Matrix;

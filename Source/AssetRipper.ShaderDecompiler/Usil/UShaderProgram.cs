@@ -1,7 +1,7 @@
 namespace AssetRipper.ShaderDecompiler.Usil;
 
 /// <summary>
-/// One shader function in USIL form: its locals, instructions and signature.
+/// One shader function in USIL form: its locals, instructions, signature and resource declarations.
 /// </summary>
 internal sealed class UShaderProgram
 {
@@ -31,14 +31,29 @@ internal sealed class UShaderProgram
 	public List<UsilInputOutput> Outputs { get; } = [];
 
 	/// <summary>
-	/// The resource registers declared as raw (byte address) buffers.
+	/// The read-only resources (textures and buffers) by register.
 	/// </summary>
-	public HashSet<int> RawResourceRegisters { get; } = [];
+	public Dictionary<int, UsilResource> Resources { get; } = [];
 
 	/// <summary>
-	/// The resource registers declared as structured buffers, with their stride in bytes.
+	/// The unordered access views by register.
 	/// </summary>
-	public Dictionary<int, int> StructuredResourceStrides { get; } = [];
+	public Dictionary<int, UsilResource> Uavs { get; } = [];
+
+	/// <summary>
+	/// The samplers by register; the value is true for comparison samplers.
+	/// </summary>
+	public Dictionary<int, bool> Samplers { get; } = [];
+
+	/// <summary>
+	/// The declared size of each constant buffer register, in 16-byte vectors.
+	/// </summary>
+	public Dictionary<int, int> ConstantBufferSizes { get; } = [];
+
+	/// <summary>
+	/// The HLSL interpolation modifier of each pixel shader input register, such as nointerpolation; registers without a modifier are absent.
+	/// </summary>
+	public Dictionary<int, string> InputInterpolation { get; } = [];
 
 	/// <summary>
 	/// The source instructions the converter could not translate, as disassembly text.

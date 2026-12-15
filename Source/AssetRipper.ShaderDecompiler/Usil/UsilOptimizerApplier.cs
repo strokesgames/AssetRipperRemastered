@@ -6,35 +6,37 @@ using AssetRipper.ShaderDecompiler.Usil.Optimizers;
 namespace AssetRipper.ShaderDecompiler.Usil;
 
 /// <summary>
-/// Runs the USIL passes in order: metadata first, then fixers, then optimizers.
+/// Runs the USIL passes in order: metadata first, then optimizers.
 /// </summary>
 /// <remarks>
-/// The for-loop, matrix multiply and AND optimizers are not run. The for-loop rebuild ignores the break polarity and
-/// can delete unrelated additions, so loops are written as <c>while (true)</c> with explicit breaks instead.
+/// Inputs and outputs keep their register form; the HLSL writer unpacks the signature into register variables, which
+/// handles elements packed into one register. <see cref="UsilRegisterStorageAnalyzer"/> decides which register components
+/// hold integers. The for-loop, matrix multiply and AND optimizers are not run. The for-loop
+/// rebuild ignores the break polarity and can delete unrelated additions, so loops are written as <c>while (true)</c>
+/// with explicit breaks instead.
 /// </remarks>
 internal static class UsilOptimizerApplier
 {
-	private static readonly IUsilOptimizer[] Optimizers =
-	[
-		new UsilCBufferMetadder(),
-		new UsilSamplerMetadder(),
-		new UsilInputOutputMetadder(),
-
-		new UsilSamplerTypeFixer(),
-		new UsilGetDimensionsFixer(),
-
-		new UsilCompareOrderOptimizer(),
-		new UsilAddNegativeOptimizer(),
-
-		new UsilObviousUIntFixer(),
-	];
-
 	/// <summary>
 	/// Applies every pass to <paramref name="shader"/>.
 	/// </summary>
+	/// <remarks>
+	/// The passes are created per call because some keep state while they run, and programs are converted in parallel.
+	/// </remarks>
 	public static void Apply(UShaderProgram shader, ShaderParameters shaderParameters)
 	{
-		foreach (IUsilOptimizer optimizer in Optimizers)
+		IUsilOptimizer[] optimizers =
+		[
+			// The resource names and types come first because the storage analysis needs the texel types, and the storage
+			// analysis comes before the constant buffer names because those embed the relative indices.
+			new UsilResourceMetadder(),
+			new UsilRegisterStorageAnalyzer(),
+			new UsilCBufferMetadder(),
+
+			new UsilCompareOrderOptimizer(),
+			new UsilAddNegativeOptimizer(),
+		];
+		foreach (IUsilOptimizer optimizer in optimizers)
 		{
 			optimizer.Run(shader, shaderParameters);
 		}

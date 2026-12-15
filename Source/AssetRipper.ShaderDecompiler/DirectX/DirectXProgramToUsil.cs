@@ -19,7 +19,6 @@ namespace AssetRipper.ShaderDecompiler.DirectX;
 /// <param name="container">The parsed DXBC container.</param>
 internal sealed class DirectXProgramToUsil(DxbcContainer container)
 {
-	private readonly Dictionary<int, ResourceDimension> resourceDimensions = [];
 
 	/// <summary>
 	/// The converted program.
@@ -49,7 +48,6 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 			DxbcProgramType.Pixel => UShaderFunctionType.Fragment,
 			_ => UShaderFunctionType.Unknown,
 		};
-		AddOutputLocal();
 		foreach (ShdrInstruction instruction in container.Program.Instructions)
 		{
 			ConvertInstruction(instruction);
@@ -68,7 +66,16 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				HlslNamingUtils.GetSemantic(element),
 				element.Register,
 				element.Mask,
-				isOutput);
+				isOutput,
+				element.ComponentType switch
+				{
+					1 => UsilValueKind.UInt,
+					2 => UsilValueKind.Int,
+					_ => UsilValueKind.Float,
+				},
+				element.SemanticName,
+				element.SemanticIndex,
+				element.SystemValue);
 			(isOutput ? Shader.Outputs : Shader.Inputs).Add(item);
 		}
 	}
@@ -308,9 +315,11 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				break;
 			case Opcode.gather4:
 				Sample(inst, UsilInstructionType.Gather, extraFloatOperands: 0, samplerType: false);
+				AddGatherChannel(inst);
 				break;
 			case Opcode.gather4_c:
 				Sample(inst, UsilInstructionType.GatherComparison, extraFloatOperands: 1, samplerType: false);
+				AddGatherChannel(inst);
 				break;
 			case Opcode.lod:
 				Sample(inst, UsilInstructionType.LevelOfDetail, extraFloatOperands: 0, samplerType: false);
@@ -332,7 +341,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				ResourceInfo(inst);
 				break;
 			case Opcode.sampleinfo:
-				Simple(inst, UsilInstructionType.SampleCountInfo, ImmediateKind.Int);
+				SampleInfo(inst);
 				break;
 			case Opcode.@if:
 				Instructions.Add(Condition(inst));
@@ -405,21 +414,31 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				}
 				break;
 			case Opcode.dcl_resource:
-				if (inst.Declaration!.Operand is { } resource)
-				{
-					resourceDimensions[resource.GetIndex(0)] = inst.Declaration.ResourceDimension;
-				}
-				break;
 			case Opcode.dcl_resource_raw:
-				if (inst.Declaration!.Operand is { } rawResource)
+			case Opcode.dcl_resource_structured:
+			case Opcode.dcl_uav_typed:
+			case Opcode.dcl_uav_raw:
+			case Opcode.dcl_uav_structured:
+				DeclareResource(inst);
+				break;
+			case Opcode.dcl_sampler:
+				if (inst.Declaration!.Operand is { } sampler)
 				{
-					Shader.RawResourceRegisters.Add(rawResource.GetIndex(0));
+					Shader.Samplers[sampler.GetIndex(0)] = inst.Declaration.SamplerMode == SamplerMode.Comparison;
 				}
 				break;
-			case Opcode.dcl_resource_structured:
-				if (inst.Declaration!.Operand is { } structuredResource)
+			case Opcode.dcl_constantbuffer:
+				if (inst.Declaration!.Operand is { } constantBuffer)
 				{
-					Shader.StructuredResourceStrides[structuredResource.GetIndex(0)] = inst.Declaration.Stride;
+					Shader.ConstantBufferSizes[constantBuffer.GetIndex(0)] = constantBuffer.GetIndex(1);
+				}
+				break;
+			case Opcode.dcl_input_ps:
+			case Opcode.dcl_input_ps_siv:
+			case Opcode.dcl_input_ps_sgv:
+				if (inst.Declaration!.Operand is { Type: Operand.Input } input && GetInterpolationModifier(inst.Declaration.Interpolation) is { Length: > 0 } modifier)
+				{
+					Shader.InputInterpolation[input.GetIndex(0)] = modifier;
 				}
 				break;
 			case Opcode.customdata:
@@ -435,6 +454,85 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				}
 				break;
 		}
+	}
+
+	private void DeclareResource(ShdrInstruction inst)
+	{
+		ShdrDeclaration declaration = inst.Declaration!;
+		if (declaration.Operand is not { } operand)
+		{
+			return;
+		}
+		int register = operand.GetIndex(0);
+		bool writable = inst.Opcode is Opcode.dcl_uav_typed or Opcode.dcl_uav_raw or Opcode.dcl_uav_structured;
+		UsilResourceType type = inst.Opcode switch
+		{
+			Opcode.dcl_resource_raw or Opcode.dcl_uav_raw => UsilResourceType.ByteAddressBuffer,
+			Opcode.dcl_resource_structured or Opcode.dcl_uav_structured => UsilResourceType.StructuredBuffer,
+			_ => declaration.ResourceDimension switch
+			{
+				ResourceDimension.buffer => UsilResourceType.Buffer,
+				ResourceDimension.texture1d => UsilResourceType.Texture1D,
+				ResourceDimension.texture1darray => UsilResourceType.Texture1DArray,
+				ResourceDimension.texture2darray => UsilResourceType.Texture2DArray,
+				ResourceDimension.texture2dms => UsilResourceType.Texture2DMS,
+				ResourceDimension.texture2dmsarray => UsilResourceType.Texture2DMSArray,
+				ResourceDimension.texture3d => UsilResourceType.Texture3D,
+				ResourceDimension.texturecube => UsilResourceType.TextureCube,
+				ResourceDimension.texturecubearray => UsilResourceType.TextureCubeArray,
+				_ => UsilResourceType.Texture2D,
+			},
+		};
+		ResourceReturnType returnType = declaration.ReturnTypes.Length > 0 ? declaration.ReturnTypes[0] : ResourceReturnType.Float;
+		(string elementType, UsilValueKind elementKind) = returnType switch
+		{
+			ResourceReturnType.UInt => ("uint4", UsilValueKind.UInt),
+			ResourceReturnType.SInt => ("int4", UsilValueKind.Int),
+			ResourceReturnType.UNorm => ("unorm float4", UsilValueKind.Float),
+			ResourceReturnType.SNorm => ("snorm float4", UsilValueKind.Float),
+			_ => ("float4", UsilValueKind.Float),
+		};
+		if (type is UsilResourceType.ByteAddressBuffer or UsilResourceType.StructuredBuffer)
+		{
+			(elementType, elementKind) = ("uint", UsilValueKind.UInt);
+		}
+		UsilResource resource = new(register, type, elementType, elementKind, declaration.SampleCount, declaration.Stride, writable);
+		(writable ? Shader.Uavs : Shader.Resources)[register] = resource;
+	}
+
+	private static string GetInterpolationModifier(InterpolationMode mode)
+	{
+		return mode switch
+		{
+			InterpolationMode.constant => "nointerpolation",
+			InterpolationMode.linear_centroi => "centroid",
+			InterpolationMode.linear_noperspective => "noperspective",
+			InterpolationMode.linear_noperspective_centroid => "noperspective centroid",
+			InterpolationMode.linear_sample => "sample",
+			InterpolationMode.linear_noperspective_sample => "noperspective sample",
+			_ => string.Empty,
+		};
+	}
+
+	private void AddGatherChannel(ShdrInstruction inst)
+	{
+		// The sampler operand's selected component picks the channel that is gathered.
+		ShdrOperand sampler = inst.Operands[3];
+		int channel = sampler.Swizzle.Length > 0 ? sampler.Swizzle[0] & 3 : 0;
+		Instructions[^1].SrcOperands.Add(new UsilOperand(channel));
+	}
+
+	private void SampleInfo(ShdrInstruction inst)
+	{
+		// sampleinfo dest, resource (or rasterizer); bit 11 selects an unsigned integer result instead of a float.
+		ShdrOperand dest = inst.Operands[0];
+		ShdrOperand source = inst.Operands[1];
+		UsilInstruction usilInst = new();
+		usilInst.InstructionType = UsilInstructionType.SampleCountInfo;
+		usilInst.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Float);
+		usilInst.SrcOperands.Add(source.Type == Operand.Resource ? Fill(source, MapMask(dest.Swizzle, source.Swizzle), ImmediateKind.Int) : NullOperand());
+		usilInst.IsIntUnsigned = (inst.Controls & 1) != 0;
+		Instructions.Add(usilInst);
 	}
 
 	private void Unsupported(ShdrInstruction inst)
@@ -597,18 +695,21 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		ShdrOperand address = inst.Operands[1];
 		ShdrOperand resource = inst.Operands[2];
 		ShdrOperand sampler = inst.Operands[3];
-		ResourceDimension dimension = resourceDimensions.GetValueOrDefault(resource.GetIndex(0), ResourceDimension.texture2d);
+		Shader.Resources.TryGetValue(resource.GetIndex(0), out UsilResource? declared);
+		int coordinates = declared?.SampleCoordinateCount ?? 2;
+		int gradientLanes = declared?.OffsetCount ?? 2;
 
 		UsilInstruction usilInst = new();
 		usilInst.InstructionType = type;
 		usilInst.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Float);
-		usilInst.SrcOperands.Add(Fill(address, MapMask(GetSampleLocationMask(dimension), address.Swizzle), ImmediateKind.Float));
+		usilInst.SrcOperands.Add(Fill(address, MapMask(FirstLanes(coordinates), address.Swizzle), ImmediateKind.Float));
 		usilInst.SrcOperands.Add(Fill(resource, MapMask(dest.Swizzle, resource.Swizzle), ImmediateKind.Float));
 		usilInst.SrcOperands.Add(Fill(sampler, UsilConstants.XyzwMask, ImmediateKind.Float));
 		for (int i = 0; i < extraFloatOperands; i++)
 		{
+			// Gradients have one component per texture dimension; bias, level and reference are scalars.
 			ShdrOperand extra = inst.Operands[4 + i];
-			usilInst.SrcOperands.Add(Fill(extra, extra.Swizzle, ImmediateKind.Float));
+			usilInst.SrcOperands.Add(Fill(extra, TakeLanes(extra.Swizzle, type == UsilInstructionType.SampleDerivative ? gradientLanes : 1), ImmediateKind.Float));
 		}
 		if (samplerType)
 		{
@@ -628,12 +729,12 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		ShdrOperand dest = inst.Operands[0];
 		ShdrOperand address = inst.Operands[1];
 		ShdrOperand resource = inst.Operands[2];
-		ResourceDimension dimension = resourceDimensions.GetValueOrDefault(resource.GetIndex(0), ResourceDimension.texture2d);
+		int coordinates = Shader.Resources.TryGetValue(resource.GetIndex(0), out UsilResource? declared) ? declared.LoadCoordinateCount : 3;
 
 		UsilInstruction usilInst = new();
 		usilInst.InstructionType = inst.Opcode == Opcode.ld ? UsilInstructionType.LoadResource : UsilInstructionType.LoadResourceMultisampled;
 		usilInst.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Typeless);
-		usilInst.SrcOperands.Add(Fill(address, MapMask(GetLoadLocationMask(dimension), address.Swizzle), ImmediateKind.Int));
+		usilInst.SrcOperands.Add(Fill(address, MapMask(FirstLanes(coordinates), address.Swizzle), ImmediateKind.Int));
 		usilInst.SrcOperands.Add(Fill(resource, MapMask(dest.Swizzle, resource.Swizzle), ImmediateKind.Int));
 		if (inst.Operands.Count > 3)
 		{
@@ -685,83 +786,19 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 
 	private void ResourceInfo(ShdrInstruction inst)
 	{
-		// resinfo dest, mipLevel, resource: each destination lane receives the resource component its swizzle selects.
+		// resinfo dest, mipLevel, resource: (width, height, depth or elements, levels) swizzled by the resource operand.
+		// The return type control selects float sizes, reciprocal float sizes or unsigned integers.
 		ShdrOperand dest = inst.Operands[0];
 		ShdrOperand mipLevel = inst.Operands[1];
 		ShdrOperand resource = inst.Operands[2];
 
-		UsilOperand?[] byComponent = new UsilOperand?[4];
-		List<(int DestLane, int SourceLane)> copies = [];
-		List<int> zeroLanes = [];
-		int sizeCount = GetSizeComponentCount(resourceDimensions.GetValueOrDefault(resource.GetIndex(0), ResourceDimension.texture2d));
-		foreach (int lane in dest.Swizzle)
-		{
-			int component = resource.Swizzle.Length == 4 ? resource.Swizzle[lane] : resource.Swizzle.Length > 0 ? resource.Swizzle[0] : lane;
-			if (component < 3 && component >= sizeCount)
-			{
-				// resinfo returns 0 for size components the resource does not have, and GetDimensions has no parameter for them.
-				zeroLanes.Add(lane);
-			}
-			else if (byComponent[component] is null)
-			{
-				byComponent[component] = Fill(dest, [lane], ImmediateKind.Float);
-			}
-			else
-			{
-				copies.Add((lane, byComponent[component]!.Mask[0]));
-			}
-		}
-
 		UsilInstruction usilInst = new();
 		usilInst.InstructionType = UsilInstructionType.ResourceDimensionInfo;
-		usilInst.SrcOperands.Add(Fill(resource, UsilConstants.XyzwMask, ImmediateKind.Int));
+		usilInst.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Float);
+		usilInst.SrcOperands.Add(Fill(resource, MapMask(dest.Swizzle, resource.Swizzle), ImmediateKind.Int));
 		usilInst.SrcOperands.Add(Fill(mipLevel, mipLevel.Swizzle, ImmediateKind.Int));
-		for (int component = 0; component < 4; component++)
-		{
-			usilInst.SrcOperands.Add(byComponent[component] ?? NullOperand());
-		}
+		usilInst.SrcOperands.Add(new UsilOperand(inst.ResInfoReturnType));
 		Instructions.Add(usilInst);
-
-		foreach (int lane in zeroLanes)
-		{
-			UsilInstruction zero = new();
-			zero.InstructionType = UsilInstructionType.Move;
-			zero.DestOperand = Fill(dest, [lane], ImmediateKind.Float);
-			zero.SrcOperands.Add(new UsilOperand(0f));
-			Instructions.Add(zero);
-		}
-
-		foreach ((int destLane, int sourceLane) in copies)
-		{
-			UsilInstruction copy = new();
-			copy.InstructionType = UsilInstructionType.Move;
-			copy.DestOperand = Fill(dest, [destLane], ImmediateKind.Float);
-			copy.SrcOperands.Add(Fill(dest, [sourceLane], ImmediateKind.Float));
-			Instructions.Add(copy);
-		}
-
-		if (inst.ResInfoReturnType == 1)
-		{
-			// resinfo_rcpFloat returns the reciprocal of the sizes.
-			UsilInstruction reciprocal = new();
-			reciprocal.InstructionType = UsilInstructionType.Reciprocal;
-			reciprocal.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Float);
-			reciprocal.SrcOperands.Add(Fill(dest, dest.Swizzle, ImmediateKind.Float));
-			Instructions.Add(reciprocal);
-		}
-	}
-
-	/// <summary>
-	/// The number of size components (width, height, depth or elements) GetDimensions returns for a resource.
-	/// </summary>
-	private static int GetSizeComponentCount(ResourceDimension dimension)
-	{
-		return dimension switch
-		{
-			ResourceDimension.buffer or ResourceDimension.texture1d => 1,
-			ResourceDimension.texture2darray or ResourceDimension.texture3d or ResourceDimension.texture2dmsarray or ResourceDimension.texturecubearray => 3,
-			_ => 2,
-		};
 	}
 
 	private UsilInstruction Condition(ShdrInstruction inst)
@@ -789,29 +826,19 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 
 	private void AddImmediateConstantBuffer(uint[] data)
 	{
-		UsilLocal local = new("float4", "icb", UsilLocalType.Vector4, true);
+		// The data is kept as raw bits; reads reinterpret them as the instruction needs.
+		UsilLocal local = new("uint4", "icb", UsilLocalType.Vector4, true);
 		for (int i = 0; i + 3 < data.Length; i += 4)
 		{
 			UsilOperand vector = new();
-			vector.OperandType = UsilOperandType.ImmediateFloat;
-			vector.ImmFloat = [ToTypelessFloat(data[i]), ToTypelessFloat(data[i + 1]), ToTypelessFloat(data[i + 2]), ToTypelessFloat(data[i + 3])];
+			vector.OperandType = UsilOperandType.ImmediateInt;
+			vector.ImmInt = [unchecked((int)data[i]), unchecked((int)data[i + 1]), unchecked((int)data[i + 2]), unchecked((int)data[i + 3])];
 			vector.Mask = UsilConstants.XyzwMask;
+			vector.ValueKind = UsilValueKind.UInt;
 			local.DefaultValues.Add(vector);
 		}
 		local.ArrayLength = local.DefaultValues.Count;
 		Shader.Locals.Add(local);
-	}
-
-	private void AddOutputLocal()
-	{
-		if (container.Program.ProgramType == DxbcProgramType.Pixel)
-		{
-			Shader.Locals.Add(new UsilLocal(UsilConstants.FragmentOutputStructName, UsilConstants.FragmentOutputLocalName, UsilLocalType.Vector4));
-		}
-		else
-		{
-			Shader.Locals.Add(new UsilLocal(UsilConstants.VertexToFragmentStructName, UsilConstants.VertexOutputLocalName, UsilLocalType.Vector4));
-		}
 	}
 
 	private static UsilOperand NullOperand()
@@ -853,6 +880,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				break;
 			case Operand.ImmediateConstantBuffer:
 				result.OperandType = UsilOperandType.ImmediateConstantBuffer;
+				result.ValueKind = UsilValueKind.UInt;
 				result.ArrayIndex = source.GetIndex(0);
 				if (source.GetRelative(0) is { } immediateRelative)
 				{
@@ -881,6 +909,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				break;
 			case Operand.InputCoverageMask:
 				result.OperandType = UsilOperandType.InputCoverageMask;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.InputThreadGroupID:
 				result.OperandType = UsilOperandType.InputThreadGroupID;
@@ -896,6 +925,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				break;
 			case Operand.InputPrimitiveID:
 				result.OperandType = UsilOperandType.InputPrimitiveID;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.InputForkInstanceID:
 				result.OperandType = UsilOperandType.InputForkInstanceID;
@@ -914,6 +944,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				break;
 			case Operand.OutputCoverageMask:
 				result.OperandType = UsilOperandType.OutputCoverageMask;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.OutputDepthGreaterEqual:
 				result.OperandType = UsilOperandType.OutputDepthGreaterEqual;
@@ -923,6 +954,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				break;
 			case Operand.StencilRef:
 				result.OperandType = UsilOperandType.StencilRef;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.Immediate32:
 				FillImmediate(result, source, mask, kind);
@@ -965,11 +997,13 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		{
 			result.OperandType = UsilOperandType.ImmediateInt;
 			result.ImmInt = lanes.Select(b => unchecked((int)b)).ToArray();
+			result.ValueKind = UsilValueKind.Int;
 		}
 		else
 		{
 			result.OperandType = UsilOperandType.ImmediateFloat;
 			result.ImmFloat = lanes.Select(b => BitConverter.Int32BitsToSingle(unchecked((int)b))).ToArray();
+			result.ValueKind = UsilValueKind.Float;
 		}
 		result.Mask = lanes.Length == 1 ? [0] : Enumerable.Range(0, lanes.Length).ToArray();
 	}
@@ -988,12 +1022,6 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		}
 		int exponent = (int)((bits >> 23) & 0xFF);
 		return exponent == 0 || exponent == 0xFF || Math.Abs(exponent - 127) > 64;
-	}
-
-	private static float ToTypelessFloat(uint bits)
-	{
-		// Integer data in the immediate constant buffer is kept as its numeric value, matching how integers flow through float registers.
-		return LooksLikeInteger(bits) ? unchecked((int)bits) : BitConverter.Int32BitsToSingle(unchecked((int)bits));
 	}
 
 	/// <summary>
@@ -1021,30 +1049,22 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 
 	private static int[] TakeLanes(int[] swizzle, int count)
 	{
+		// Immediates have no swizzle; their first lanes are the ones used.
+		if (swizzle.Length == 0)
+		{
+			return FirstLanes(count);
+		}
 		return swizzle.Length > count ? swizzle[..count] : swizzle;
 	}
 
-	private static int[] GetSampleLocationMask(ResourceDimension dimension)
+	private static int[] FirstLanes(int count)
 	{
-		return dimension switch
+		return count switch
 		{
-			ResourceDimension.texture1d => [0],
-			ResourceDimension.texture1darray or ResourceDimension.texture2d => [0, 1],
-			ResourceDimension.texture2darray or ResourceDimension.texture3d or ResourceDimension.texturecube => [0, 1, 2],
-			ResourceDimension.texturecubearray => [0, 1, 2, 3],
-			_ => [0, 1],
-		};
-	}
-
-	private static int[] GetLoadLocationMask(ResourceDimension dimension)
-	{
-		return dimension switch
-		{
-			ResourceDimension.buffer => [0],
-			ResourceDimension.texture1d or ResourceDimension.texture2dms => [0, 1],
-			ResourceDimension.texture1darray or ResourceDimension.texture2d or ResourceDimension.texture2dmsarray => [0, 1, 2],
-			ResourceDimension.texture2darray or ResourceDimension.texture3d => [0, 1, 2, 3],
-			_ => [0, 1],
+			1 => [0],
+			2 => [0, 1],
+			3 => [0, 1, 2],
+			_ => [0, 1, 2, 3],
 		};
 	}
 }

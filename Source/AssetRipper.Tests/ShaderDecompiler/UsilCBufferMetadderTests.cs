@@ -31,7 +31,7 @@ internal class UsilCBufferMetadderTests
 
 		string text = Run(read, parameters);
 
-		await Assert.That(text).IsEqualTo("unity_Builtins0Array[tmp0.x / 8].unity_WorldToObjectArray._m00_m10_m20_m30");
+		await Assert.That(text).IsEqualTo("unity_Builtins0Array[asuint(tmp0.x) / 8].unity_WorldToObjectArray._m00_m10_m20_m30");
 	}
 
 	[Test]
