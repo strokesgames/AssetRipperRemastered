@@ -776,6 +776,50 @@ internal class SpirvCoverageTests
 	}
 
 	[Test]
+	public async Task FragmentStageWithoutOutputsReturnsNothing()
+	{
+		// A pass that only counts pixels in a storage buffer declares no output variable.
+		ShaderParameters parameters = new();
+		parameters.Uavs.Add(new UavParameter("_Counts", VulkanTestPrograms.FragmentBinding(0, 1), 1));
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint input = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		// struct { uint value[1]; } _Counts_buf[]: HLSLcc's RWStructuredBuffer<uint>.
+		uint words = b.Array(b.UInt, 1, 4);
+		uint element = b.Struct(words);
+		b.MemberDecorate(element, 0, SpirvDecoration.Offset, 0);
+		uint array = RuntimeArray(b, element, 4);
+		uint buffer = StorageBuffer(b, array, 0, 1);
+		uint zero = b.IntConstant(0);
+		(uint main, _) = b.BeginFunction(b.Void);
+		uint value = b.Load(float4, input);
+		uint index = b.Op(SpirvOp.ConvertFToU, b.UInt, b.Op(SpirvOp.CompositeExtract, b.Float, value, 0));
+		uint counter = b.Chain(SpirvStorageClass.Uniform, b.UInt, buffer, zero, index, zero, zero);
+		b.Op(SpirvOp.AtomicIAdd, b.UInt, counter, b.UIntConstant(DeviceScope), b.UIntConstant(0), b.UIntConstant(1));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, input);
+
+		VulkanTestPrograms.Result result = Decompile(b.BuildBytes(), parameters);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("void frag(");
+			await Assert.That(result.Hlsl).DoesNotContain("SV_Target").Because("the original writes no color target");
+			await Assert.That(result.Hlsl).Contains("InterlockedAdd(_Counts[");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(result.FragmentReport.Reasons).IsEmpty();
+			await Assert.That(result.FragmentReport.Status).IsEqualTo(AssetRipper.ShaderDecompiler.Results.DecompilationStatus.Ok);
+		}
+		(_, DxbcContainer fragment) = VulkanTestPrograms.Compile(result);
+		using (Assert.Multiple())
+		{
+			await Assert.That(fragment.OutputSignature.Elements).IsEmpty();
+			await Assert.That(fragment.Program.Instructions.Select(i => i.Opcode)).Contains(o => o is Opcode.atomic_iadd or Opcode.imm_atomic_iadd);
+		}
+	}
+
+	[Test]
 	public async Task ReadOfASingleChannelStorageImageFillsTheMissingChannels()
 	{
 		ShaderParameters parameters = new();
