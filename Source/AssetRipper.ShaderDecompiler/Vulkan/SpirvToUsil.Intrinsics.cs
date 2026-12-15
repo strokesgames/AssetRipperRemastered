@@ -426,14 +426,19 @@ internal sealed partial class SpirvToUsil
 	}
 
 	/// <summary>
-	/// Converts a memory barrier outside a compute stage to the matching HLSL barrier function.
+	/// Converts a memory barrier of a fragment stage to the matching HLSL barrier function.
 	/// </summary>
 	/// <remarks>
 	/// Barriers with group synchronization only exist in compute stages; a memory barrier keeps the order of a fragment
-	/// stage's writes to buffers and images.
+	/// stage's writes to buffers and images. Direct3D's barrier functions are for pixel and compute shaders, so in a vertex
+	/// stage the barrier is left out, as before.
 	/// </remarks>
 	private bool TryConvertMemoryBarrier(SpirvInstruction instruction)
 	{
+		if (entryPoint.Model != SpirvExecutionModel.Fragment)
+		{
+			return true;
+		}
 		if (!module.TryGetConstantValue(instruction[1], out uint semantics))
 		{
 			return false;

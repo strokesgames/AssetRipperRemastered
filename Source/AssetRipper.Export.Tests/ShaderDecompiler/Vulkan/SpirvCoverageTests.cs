@@ -441,6 +441,35 @@ internal class SpirvCoverageTests
 	}
 
 	[Test]
+	public async Task MemoryBarrierInAVertexStageIsLeftOut()
+	{
+		// Direct3D's barrier functions are for pixel and compute shaders only.
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint position = b.Location(SpirvStorageClass.Input, float4, 0);
+		uint texcoord = b.Location(SpirvStorageClass.Input, float4, 1);
+		uint output = b.BuiltIn(SpirvStorageClass.Output, float4, SpirvBuiltIn.Position);
+		uint varying = b.Location(SpirvStorageClass.Output, float4, 0, "vs_TEXCOORD0");
+		(uint main, _) = b.BeginFunction(b.Void);
+		b.Do(SpirvOp.MemoryBarrier, b.UIntConstant(DeviceScope), b.UIntConstant(0x8 | 0x40));
+		b.Store(output, b.Load(float4, position));
+		b.Store(varying, b.Load(float4, texcoord));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Vertex, main, position, texcoord, output, varying);
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(b.BuildBytes(), Fragment((_, value, _) => value)), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, new ShaderParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).DoesNotContain("MemoryBarrier");
+			await Assert.That(result.Vertex.Program.UnsupportedInstructions).IsEmpty();
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
 	public async Task SpecializationConstantOperationsUseTheDefaultValues()
 	{
 		VulkanTestPrograms.Result result = Decompile(Fragment((b, _, _) =>
