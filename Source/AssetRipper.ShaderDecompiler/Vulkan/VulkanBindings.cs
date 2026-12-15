@@ -94,10 +94,14 @@ internal sealed partial class VulkanBindings
 	/// <summary>
 	/// Builds the mapping from Unity's parameters of a Vulkan sub-program.
 	/// </summary>
-	public static VulkanBindings Create(ShaderParameters source)
+	/// <param name="source">Unity's parameters.</param>
+	/// <param name="renderTargets">The number of render targets the fragment stage writes. Its u# registers start after them,
+	/// since a pixel shader's unordered access views share their slots with the render targets.</param>
+	public static VulkanBindings Create(ShaderParameters source, int renderTargets = FirstUavRegister)
 	{
 		ShaderParameters result = new();
 		VulkanBindings bindings = new(result);
+		bindings.nextUav = Math.Max(FirstUavRegister, renderTargets);
 		result.LooseParameters = source.LooseParameters;
 
 		// Globals first, in vertex, fragment, other order, so the vertex stage keeps its offsets.
