@@ -139,6 +139,37 @@ internal class DxilStageRoundTripTests
 	}
 
 	[Test]
+	public async Task GeometryProgramWithSeveralStreamsKeepsTheirStreams()
+	{
+		DxilStageChainRoundTrip.Result result = DxilStageChainRoundTrip.RunGeometry(GeometryDeclarations + """
+			struct g2f { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; };
+			struct capture { float3 normal : NORMAL; };
+			[maxvertexcount(3)]
+			void geom(point v2g input[1], inout PointStream<g2f> stream, inout PointStream<capture> captured)
+			{
+				g2f o;
+				o.positionCS = mul(unity_MatrixVP, float4(input[0].positionWS, 1.0));
+				o.uv = input[0].uv;
+				stream.Append(o);
+				capture c;
+				c.normal = input[0].normalWS;
+				captured.Append(c);
+				captured.RestartStrip();
+			}
+			float4 frag(g2f i) : SV_Target { return float4(i.uv, 0.0, 1.0); }
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Programs["geom"].StageInfo?.Streams).IsEquivalentTo(new[] { 0, 1 });
+			await Assert.That(result.Hlsl).Contains("inout PointStream<g2f_stream1> stream1");
+			await Assert.That(result.Hlsl).Contains("stream1.Append(o1);");
+			await Assert.That(result.Hlsl).Contains("stream1.RestartStrip();");
+			await DxilStageChainRoundTrip.AssertSameStage(result, "geom", 0.95, DxilOpCode.EmitStream, DxilOpCode.CutStream);
+		}
+	}
+
+	[Test]
 	public async Task TriangleTessellationWithAPatchConstantFunctionIsDecompiled()
 	{
 		DxilStageChainRoundTrip.Result result = DxilStageChainRoundTrip.RunTessellation(TessellationDeclarations + """
