@@ -343,6 +343,141 @@ internal class TessellationRoundTripTests
 	}
 
 	[Test]
+	public async Task ViewsThatOnlyAPatchConstantPhaseUsesAreDeclaredFromItsUses()
+	{
+		// The hull shader is written with the declarations of its control point program, which does not use the views.
+		StageChainRoundTrip.Result result = StageChainRoundTrip.RunTessellation(TriangleDeclarations + TriangleDomain + """
+			RWBuffer<uint> _PatchCounts : register(u1);
+			AppendStructuredBuffer<uint> _PatchIds : register(u2);
+			Factors patchConstants(InputPatch<ControlPoint, 3> patch, uint patchId : SV_PrimitiveID)
+			{
+				InterlockedAdd(_PatchCounts[patchId & 63u], 1u);
+				_PatchIds.Append(patchId);
+				Factors o;
+				o.edge[0] = _TessFactor; o.edge[1] = _TessFactor; o.edge[2] = _TessFactor; o.inside = _TessFactor;
+				return o;
+			}
+			[domain("tri")]
+			[outputcontrolpoints(3)]
+			[outputtopology("triangle_cw")]
+			[partitioning("integer")]
+			[patchconstantfunc("patchConstants")]
+			ControlPoint hull(InputPatch<ControlPoint, 3> patch, uint id : SV_OutputControlPointID) { return patch[id]; }
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Programs["hull"].StageInfo?.Phases.Count ?? 0).IsGreaterThan(0);
+			await Assert.That(result.Hlsl).Contains("RWBuffer<uint> _PatchCounts : register(u1);");
+			await Assert.That(result.Hlsl).Contains("AppendStructuredBuffer<_PatchIds_Element> _PatchIds : register(u2);");
+			await StageChainRoundTrip.AssertSamePrograms(result);
+		}
+	}
+
+	[Test]
+	public async Task AppendBufferOfSeveralHullProgramsIsAnAppendBufferInEach()
+	{
+		StageChainRoundTrip.Result result = StageChainRoundTrip.RunTessellation(TriangleDeclarations + TriangleDomain + """
+			AppendStructuredBuffer<uint> _Ids : register(u1);
+			Factors patchConstants(InputPatch<ControlPoint, 3> patch, uint patchId : SV_PrimitiveID)
+			{
+				_Ids.Append(patchId);
+				Factors o;
+				o.edge[0] = _TessFactor; o.edge[1] = _TessFactor; o.edge[2] = _TessFactor; o.inside = _TessFactor;
+				return o;
+			}
+			[domain("tri")]
+			[outputcontrolpoints(3)]
+			[outputtopology("triangle_cw")]
+			[partitioning("integer")]
+			[patchconstantfunc("patchConstants")]
+			ControlPoint hull(InputPatch<ControlPoint, 3> patch, uint id : SV_OutputControlPointID)
+			{
+				_Ids.Append(id + 1000u);
+				return patch[id];
+			}
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Programs["hull"].UnsupportedInstructions).IsEmpty();
+			await Assert.That(result.Hlsl).Contains("AppendStructuredBuffer<_Ids_Element> _Ids : register(u1);");
+			await Assert.That(result.Hlsl.Split("_Ids.Append(").Length - 1).IsEqualTo(2);
+			await StageChainRoundTrip.AssertSamePrograms(result);
+		}
+	}
+
+	[Test]
+	public async Task AppendBufferThatAnotherHullProgramQueriesIsWrittenAsACounterAndReported()
+	{
+		// The size query in the patch constant phase is an access outside the control point program's Append group; DXBC
+		// gives no other proof that the view is an append buffer, so it becomes a counter and the stage is partial.
+		StageChainRoundTrip.Result result = StageChainRoundTrip.RunTessellation(TriangleDeclarations + TriangleDomain + """
+			AppendStructuredBuffer<uint> _Ids : register(u1);
+			Factors patchConstants(InputPatch<ControlPoint, 3> patch)
+			{
+				uint count;
+				uint stride;
+				_Ids.GetDimensions(count, stride);
+				Factors o;
+				o.edge[0] = _TessFactor; o.edge[1] = _TessFactor; o.edge[2] = _TessFactor; o.inside = _TessFactor + count;
+				return o;
+			}
+			[domain("tri")]
+			[outputcontrolpoints(3)]
+			[outputtopology("triangle_cw")]
+			[partitioning("integer")]
+			[patchconstantfunc("patchConstants")]
+			ControlPoint hull(InputPatch<ControlPoint, 3> patch, uint id : SV_OutputControlPointID)
+			{
+				_Ids.Append(id + 1000u);
+				return patch[id];
+			}
+			""");
+
+		const string Reason = "imm_atomic_alloc u1: another phase of the hull shader uses the view other than as the same append or consume buffer";
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Programs["hull"].UnsupportedInstructions.Count(u => u.StartsWith(Reason, StringComparison.Ordinal))).IsEqualTo(1);
+			await Assert.That(result.Hlsl).Contains($"// ERROR: not decompiled exactly: {Reason}");
+			await Assert.That(result.Hlsl).Contains("RWStructuredBuffer<_Ids_Element> _Ids : register(u1);");
+			await Assert.That(result.Hlsl).Contains("_Ids.IncrementCounter()");
+		}
+	}
+
+	[Test]
+	public async Task SignedAtomicsOfTheControlPointProgramDeclareSignedElements()
+	{
+		StageChainRoundTrip.Result result = StageChainRoundTrip.RunTessellation(TriangleDeclarations + TriangleDomain + """
+			RWStructuredBuffer<int> _Lowest : register(u1);
+			Factors patchConstants(InputPatch<ControlPoint, 3> patch)
+			{
+				Factors o;
+				o.edge[0] = _TessFactor; o.edge[1] = _TessFactor; o.edge[2] = _TessFactor; o.inside = _TessFactor;
+				return o;
+			}
+			[domain("tri")]
+			[outputcontrolpoints(3)]
+			[outputtopology("triangle_cw")]
+			[partitioning("integer")]
+			[patchconstantfunc("patchConstants")]
+			ControlPoint hull(InputPatch<ControlPoint, 3> patch, uint id : SV_OutputControlPointID)
+			{
+				ControlPoint o = patch[id];
+				InterlockedMin(_Lowest[0], (int)(o.positionOS.y * 1000.0));
+				return o;
+			}
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Programs["hull"].StageInfo?.HasControlPointPhase).IsTrue();
+			await Assert.That(result.Hlsl).Contains("int data[1];");
+			await StageChainRoundTrip.AssertSamePrograms(result);
+		}
+	}
+
+	[Test]
 	public async Task TessellationFollowedByAGeometryShaderKeepsEveryStage()
 	{
 		StageChainRoundTrip.Result result = StageChainRoundTrip.RunTessellation(TriangleDeclarations + TriangleDomain + """

@@ -16,7 +16,8 @@ namespace AssetRipper.ShaderDecompiler.DirectX;
 /// <para>
 /// A hull shader is split at its phase markers: the declarations before the first phase are shared, the control point
 /// phase becomes this converter's program, and each fork or join phase becomes its own program in
-/// <see cref="UsilStageInfo.Phases"/>, because every phase has its own temporary registers.
+/// <see cref="UsilStageInfo.Phases"/>, because every phase has its own temporary registers. The phases share the
+/// declarations, so the declarations that only their uses show are recovered from all of them together.
 /// </para>
 /// </remarks>
 internal sealed partial class DirectXProgramToUsil
@@ -75,6 +76,7 @@ internal sealed partial class DirectXProgramToUsil
 		ConvertSignature(container.OutputSignature, true);
 		ConvertStageSignatures();
 
+		List<DirectXProgramToUsil> converters = [this];
 		foreach ((List<ShdrInstruction> instructions, bool isJoin) in phases)
 		{
 			DirectXProgramToUsil phase = new(container);
@@ -98,6 +100,13 @@ internal sealed partial class DirectXProgramToUsil
 				phase.ConvertInstruction(instruction);
 			}
 			info.Phases.Add(new UsilHullPhase(phase.Shader, isJoin, instanceCount));
+			converters.Add(phase);
+		}
+
+		// The phases are written with the control point program's declarations, so the uses in all of them decide the views.
+		ResolveMemoryAccessesTogether(converters);
+		foreach (DirectXProgramToUsil phase in converters.Skip(1))
+		{
 			Shader.UnsupportedInstructions.AddRange(phase.Shader.UnsupportedInstructions);
 		}
 	}

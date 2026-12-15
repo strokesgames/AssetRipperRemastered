@@ -276,9 +276,41 @@ internal sealed partial class DirectXProgramToUsil
 	/// </summary>
 	private void ResolveMemoryAccesses()
 	{
-		ResolveCounterBuffers();
-		ResolveTypedViewElements();
-		ResolveSignedElements();
+		ResolveMemoryAccessesTogether([this]);
+	}
+
+	/// <summary>
+	/// Recovers the buffer kinds and element types of programs that share one set of declarations from the uses in all of them.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The control point program of a hull shader and each of its fork and join phases are separate programs, but the hull
+	/// shader declares its resources once, and the declarations that are written are those of the control point program. So
+	/// the uses in every program decide each view, and every program gets the same declaration.
+	/// </para>
+	/// <para>
+	/// An append or consume buffer is proven by following the element index within one program, so a view that several of
+	/// the programs use is one only when it is one in each of them, see <see cref="FindViewsThatAreNotCounterBuffersEverywhere"/>.
+	/// </para>
+	/// </remarks>
+	private static void ResolveMemoryAccessesTogether(IReadOnlyList<DirectXProgramToUsil> programs)
+	{
+		HashSet<int> ungroupableViews = programs.Count > 1 ? FindViewsThatAreNotCounterBuffersEverywhere(programs) : [];
+		Dictionary<int, UsilViewComponents> evidence = [];
+		foreach (DirectXProgramToUsil program in programs)
+		{
+			program.ResolveCounterBuffers(ungroupableViews);
+			program.CollectTypedViewEvidence(evidence);
+		}
+		foreach (DirectXProgramToUsil program in programs)
+		{
+			program.ApplyTypedViewEvidence(evidence);
+			program.ResolveSignedElements();
+		}
+		if (programs.Count > 1)
+		{
+			ShareViewDeclarations(programs);
+		}
 	}
 
 	/// <summary>
@@ -299,55 +331,12 @@ internal sealed partial class DirectXProgramToUsil
 	/// for append and consume buffers it is listed as unsupported, because the declaration then differs.
 	/// </para>
 	/// </remarks>
-	private void ResolveCounterBuffers()
+	/// <param name="ungroupableViews">The views that other programs with the same declarations do not use as append or consume
+	/// buffers, which are never grouped.</param>
+	private void ResolveCounterBuffers(HashSet<int> ungroupableViews)
 	{
-		List<UsilInstruction> counters = Instructions.Where(i => i.InstructionType is UsilInstructionType.IncrementCounter or UsilInstructionType.DecrementCounter).ToList();
-		if (counters.Count == 0)
-		{
-			return;
-		}
-		UsilReachingDefinitions? definitions = UsilReachingDefinitions.Analyze(Instructions);
-		Dictionary<int, bool> groupable = [];
-		List<(UsilInstruction Counter, List<UsilInstruction> Members)> groups = [];
-		foreach (UsilInstruction counter in counters)
-		{
-			int register = counter.SrcOperands[0].RegisterIndex;
-			if (!Shader.Uavs.TryGetValue(register, out UsilResource? view) || view.Type != UsilResourceType.StructuredBuffer || view.HasCounter)
-			{
-				continue;
-			}
-			List<UsilInstruction>? members = definitions is null ? null : FindCounterGroup(counter, definitions);
-			groups.Add((counter, members ?? []));
-			groupable[register] = groupable.GetValueOrDefault(register, true) && members is { Count: > 0 };
-		}
-
-		// An append or consume buffer has no other accesses: every structured access of the view must belong to a group.
-		HashSet<UsilInstruction> grouped = [.. groups.SelectMany(g => g.Members)];
-		foreach (UsilInstruction instruction in Instructions)
-		{
-			if (instruction.InstructionType is UsilInstructionType.StoreStructured or UsilInstructionType.LoadResourceStructured or UsilInstructionType.AtomicOperation or UsilInstructionType.BufferInfo
-				&& !grouped.Contains(instruction))
-			{
-				foreach (UsilOperand operand in instruction.SrcOperands.Where(o => o.OperandType == UsilOperandType.UavRegister))
-				{
-					if (groupable.ContainsKey(operand.RegisterIndex))
-					{
-						groupable[operand.RegisterIndex] = false;
-					}
-				}
-			}
-		}
+		(List<(UsilInstruction Counter, List<UsilInstruction> Members)> groups, Dictionary<int, bool> groupable) = FindCounterGroups();
 		bool[] increments = [.. groups.Select(g => g.Counter.InstructionType == UsilInstructionType.IncrementCounter)];
-		foreach (int register in groupable.Keys)
-		{
-			// A view is either appended to or consumed from.
-			List<bool> kinds = groups.Where(g => g.Counter.SrcOperands[0].RegisterIndex == register).Select(g => g.Counter.InstructionType == UsilInstructionType.IncrementCounter).Distinct().ToList();
-			if (kinds.Count != 1)
-			{
-				groupable[register] = false;
-			}
-		}
-
 		int appendCount = 0;
 		int consumeCount = 0;
 		for (int g = 0; g < groups.Count; g++)
@@ -355,11 +344,14 @@ internal sealed partial class DirectXProgramToUsil
 			(UsilInstruction counter, List<UsilInstruction> members) = groups[g];
 			int register = counter.SrcOperands[0].RegisterIndex;
 			UsilResource view = Shader.Uavs[register];
-			if (!groupable.GetValueOrDefault(register))
+			if (!groupable.GetValueOrDefault(register) || ungroupableViews.Contains(register))
 			{
 				Shader.Uavs[register] = view with { HasCounter = true };
+				string reason = groupable.GetValueOrDefault(register)
+					? "another phase of the hull shader uses the view other than as the same append or consume buffer"
+					: $"the {(increments[g] ? "append" : "consume")} buffer's element index is used outside its own stores and loads";
 				string text = string.Create(CultureInfo.InvariantCulture,
-					$"{(increments[g] ? "imm_atomic_alloc" : "imm_atomic_consume")} u{register}: the {(increments[g] ? "append" : "consume")} buffer's element index is used outside its own stores and loads, so it is written as a RWStructuredBuffer counter");
+					$"{(increments[g] ? "imm_atomic_alloc" : "imm_atomic_consume")} u{register}: {reason}, so it is written as a RWStructuredBuffer counter");
 				Shader.UnsupportedInstructions.Add(text);
 				// The source says where the declaration differs from the original, like every untranslated instruction.
 				UsilInstruction comment = new();
@@ -392,6 +384,69 @@ internal sealed partial class DirectXProgramToUsil
 				Instructions.Insert(Instructions.IndexOf(members[^1]) + 1, appendCall);
 			}
 		}
+	}
+
+	/// <summary>
+	/// The counter instructions of a program, each with the stores or loads of its element, and whether each view's counter
+	/// instructions can all become Append or Consume calls as far as the program shows.
+	/// </summary>
+	/// <param name="Groups">Each counter instruction of a structured view without the order preserving counter flag, with the
+	/// members of its group, which are empty when it has none.</param>
+	/// <param name="Groupable">Whether the program uses each view of <paramref name="Groups"/> only as an append or only as a
+	/// consume buffer.</param>
+	private sealed record class CounterGroups(List<(UsilInstruction Counter, List<UsilInstruction> Members)> Groups, Dictionary<int, bool> Groupable);
+
+	/// <summary>
+	/// Groups the counter instructions of the program with the stores or loads of their element, without changing the program.
+	/// </summary>
+	private CounterGroups FindCounterGroups()
+	{
+		Dictionary<int, bool> groupable = [];
+		List<(UsilInstruction Counter, List<UsilInstruction> Members)> groups = [];
+		List<UsilInstruction> counters = Instructions.Where(i => i.InstructionType is UsilInstructionType.IncrementCounter or UsilInstructionType.DecrementCounter).ToList();
+		if (counters.Count == 0)
+		{
+			return new CounterGroups(groups, groupable);
+		}
+		UsilReachingDefinitions? definitions = UsilReachingDefinitions.Analyze(Instructions);
+		foreach (UsilInstruction counter in counters)
+		{
+			int register = counter.SrcOperands[0].RegisterIndex;
+			if (!Shader.Uavs.TryGetValue(register, out UsilResource? view) || view.Type != UsilResourceType.StructuredBuffer || view.HasCounter)
+			{
+				continue;
+			}
+			List<UsilInstruction>? members = definitions is null ? null : FindCounterGroup(counter, definitions);
+			groups.Add((counter, members ?? []));
+			groupable[register] = groupable.GetValueOrDefault(register, true) && members is { Count: > 0 };
+		}
+
+		// An append or consume buffer has no other accesses: every structured access of the view must belong to a group.
+		HashSet<UsilInstruction> grouped = [.. groups.SelectMany(g => g.Members)];
+		foreach (UsilInstruction instruction in Instructions)
+		{
+			if (instruction.InstructionType is UsilInstructionType.StoreStructured or UsilInstructionType.LoadResourceStructured or UsilInstructionType.AtomicOperation or UsilInstructionType.BufferInfo
+				&& !grouped.Contains(instruction))
+			{
+				foreach (UsilOperand operand in instruction.SrcOperands.Where(o => o.OperandType == UsilOperandType.UavRegister))
+				{
+					if (groupable.ContainsKey(operand.RegisterIndex))
+					{
+						groupable[operand.RegisterIndex] = false;
+					}
+				}
+			}
+		}
+		foreach (int register in groupable.Keys)
+		{
+			// A view is either appended to or consumed from.
+			List<bool> kinds = groups.Where(g => g.Counter.SrcOperands[0].RegisterIndex == register).Select(g => g.Counter.InstructionType == UsilInstructionType.IncrementCounter).Distinct().ToList();
+			if (kinds.Count != 1)
+			{
+				groupable[register] = false;
+			}
+		}
+		return new CounterGroups(groups, groupable);
 	}
 
 	/// <summary>
@@ -453,7 +508,8 @@ internal sealed partial class DirectXProgramToUsil
 	}
 
 	/// <summary>
-	/// Declares typed views with the component count their uses show, such as <c>RWTexture2D&lt;float&gt;</c> for one.
+	/// Collects what the uses of typed views show about their component count, which decides their declaration, such as
+	/// <c>RWTexture2D&lt;float&gt;</c> for one.
 	/// </summary>
 	/// <remarks>
 	/// <para>
@@ -468,10 +524,13 @@ internal sealed partial class DirectXProgramToUsil
 	/// compute kernel, only stores and atomics decide here: the compute shader writer decides the views that a kernel only
 	/// clears or loads from with the other kernels of the file, see <see cref="Compute.ComputeViewComponentConsensus"/>.
 	/// </para>
+	/// <para>
+	/// This part adds what the program's uses show to <paramref name="evidence"/>; <see cref="ApplyTypedViewEvidence"/>
+	/// declares the views once every program that shares the declarations has added its uses.
+	/// </para>
 	/// </remarks>
-	private void ResolveTypedViewElements()
+	private void CollectTypedViewEvidence(Dictionary<int, UsilViewComponents> evidence)
 	{
-		Dictionary<int, UsilViewComponents> evidence = [];
 		foreach (UsilInstruction instruction in Instructions)
 		{
 			switch (instruction.InstructionType)
@@ -491,6 +550,22 @@ internal sealed partial class DirectXProgramToUsil
 					break;
 			}
 		}
+
+		void Vote(UsilOperand view, UsilViewComponents vote)
+		{
+			if (view.OperandType == UsilOperandType.UavRegister)
+			{
+				evidence[view.RegisterIndex] = UsilViewComponents.Combine(evidence.GetValueOrDefault(view.RegisterIndex), vote);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Declares the typed views of the program with the component count that <paramref name="evidence"/> shows, see
+	/// <see cref="CollectTypedViewEvidence"/>.
+	/// </summary>
+	private void ApplyTypedViewEvidence(Dictionary<int, UsilViewComponents> evidence)
+	{
 		foreach (int register in Shader.Uavs.Keys.ToList())
 		{
 			UsilResource view = Shader.Uavs[register];
@@ -503,14 +578,6 @@ internal sealed partial class DirectXProgramToUsil
 			if (components.Evidence == UsilViewComponentEvidence.Stores || Shader.ShaderFunctionType != UShaderFunctionType.Compute)
 			{
 				UsilTypedViews.SetComponentCount(Shader, register, components.DeclaredCount);
-			}
-		}
-
-		void Vote(UsilOperand view, UsilViewComponents vote)
-		{
-			if (view.OperandType == UsilOperandType.UavRegister)
-			{
-				evidence[view.RegisterIndex] = UsilViewComponents.Combine(evidence.GetValueOrDefault(view.RegisterIndex), vote);
 			}
 		}
 	}
@@ -561,6 +628,98 @@ internal sealed partial class DirectXProgramToUsil
 			else if (target.OperandType == UsilOperandType.UavRegister && Shader.Uavs.TryGetValue(target.RegisterIndex, out UsilResource? view) && view.Type == UsilResourceType.StructuredBuffer)
 			{
 				Shader.Uavs[target.RegisterIndex] = view with { SignedElements = true };
+			}
+		}
+	}
+
+	/// <summary>
+	/// The views that more than one of <paramref name="programs"/> use and that cannot be the same append or consume buffer
+	/// in all of them.
+	/// </summary>
+	/// <remarks>
+	/// Such a view is an append or consume buffer only when every program that uses it does so through Append or Consume
+	/// groups alone (see <see cref="FindCounterGroups"/>), and all of them append or all of them consume.
+	/// </remarks>
+	private static HashSet<int> FindViewsThatAreNotCounterBuffersEverywhere(IReadOnlyList<DirectXProgramToUsil> programs)
+	{
+		List<HashSet<int>> usedViews = [.. programs.Select(p => p.FindUsedViews())];
+		Dictionary<int, int> programCounts = [];
+		foreach (int view in usedViews.SelectMany(v => v))
+		{
+			programCounts[view] = programCounts.GetValueOrDefault(view) + 1;
+		}
+
+		HashSet<int> result = [];
+		Dictionary<int, UsilInstructionType> kinds = [];
+		for (int i = 0; i < programs.Count; i++)
+		{
+			CounterGroups analysis = programs[i].FindCounterGroups();
+			foreach (int view in usedViews[i].Where(v => programCounts[v] > 1))
+			{
+				if (!analysis.Groupable.GetValueOrDefault(view))
+				{
+					result.Add(view);
+					continue;
+				}
+				UsilInstructionType kind = analysis.Groups.First(g => g.Counter.SrcOperands[0].RegisterIndex == view).Counter.InstructionType;
+				if (kinds.TryGetValue(view, out UsilInstructionType other) && other != kind)
+				{
+					result.Add(view);
+				}
+				kinds[view] = kind;
+			}
+		}
+		return result;
+	}
+
+	/// <summary>
+	/// The registers of the views that the program's instructions use.
+	/// </summary>
+	private HashSet<int> FindUsedViews()
+	{
+		HashSet<int> views = [];
+		foreach (UsilInstruction instruction in Instructions)
+		{
+			foreach (UsilOperand? operand in instruction.SrcOperands.Append(instruction.DestOperand))
+			{
+				if (operand is { OperandType: UsilOperandType.UavRegister })
+				{
+					views.Add(operand.RegisterIndex);
+				}
+			}
+		}
+		return views;
+	}
+
+	/// <summary>
+	/// Gives every program the same declaration of each view: the counter one of them resolved, and signed elements when any
+	/// of them changes the view with signed atomics.
+	/// </summary>
+	/// <remarks>
+	/// The component count of typed views needs no merging, because it was already decided from the uses in all programs.
+	/// </remarks>
+	private static void ShareViewDeclarations(IReadOnlyList<DirectXProgramToUsil> programs)
+	{
+		Dictionary<int, UsilResource> shared = [];
+		foreach (DirectXProgramToUsil program in programs)
+		{
+			foreach ((int register, UsilResource view) in program.Shader.Uavs)
+			{
+				shared[register] = shared.TryGetValue(register, out UsilResource? other)
+					? other with
+					{
+						HasCounter = other.HasCounter || view.HasCounter,
+						CounterBufferKind = other.CounterBufferKind != UsilCounterBufferKind.None ? other.CounterBufferKind : view.CounterBufferKind,
+						SignedElements = other.SignedElements || view.SignedElements,
+					}
+					: view;
+			}
+		}
+		foreach (DirectXProgramToUsil program in programs)
+		{
+			foreach (int register in program.Shader.Uavs.Keys.ToList())
+			{
+				program.Shader.Uavs[register] = shared[register];
 			}
 		}
 	}
