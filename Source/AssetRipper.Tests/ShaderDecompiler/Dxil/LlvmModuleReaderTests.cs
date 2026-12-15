@@ -1,0 +1,200 @@
+using AssetRipper.ShaderDecompiler.Dxil;
+using AssetRipper.ShaderDecompiler.Dxil.Llvm;
+
+namespace AssetRipper.Tests.ShaderDecompiler.Dxil;
+
+/// <summary>
+/// Tests for reading LLVM modules and DXIL containers built by <see cref="DxilModuleBuilder"/>.
+/// </summary>
+internal class LlvmModuleReaderTests
+{
+	[Test]
+	public async Task FunctionsAreNamedFromTheSymbolTable()
+	{
+		DxilModuleBuilder builder = new();
+		builder.DefineEntry("main");
+		builder.Operation("loadInput.f32", builder.Float, builder.Int32, builder.Int32, builder.Int8, builder.Int32);
+		builder.Return();
+
+		LlvmModule module = LlvmModuleReader.Read(builder.Build());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(module.Triple).IsEqualTo("dxil-ms-dx");
+			await Assert.That(module.Version).IsEqualTo(1);
+			await Assert.That(module.Functions.Select(f => f.Name)).IsEquivalentTo(new string[] { "main", "dx.op.loadInput.f32" });
+			await Assert.That(module.Functions[0].IsDeclaration).IsFalse();
+			await Assert.That(module.Functions[1].IsDeclaration).IsTrue();
+		}
+	}
+
+	[Test]
+	public async Task RelativeOperandsResolveToTheirValues()
+	{
+		DxilModuleBuilder builder = new();
+		builder.DefineEntry("main");
+		DxilModuleBuilder.Value three = builder.Constant(3f);
+		DxilModuleBuilder.Value sum = builder.Binary(0, three, three);
+		builder.Binary(2, sum, three);
+		builder.Return();
+
+		LlvmFunction main = LlvmModuleReader.Read(builder.Build()).Functions[0];
+		LlvmInstruction add = main.Blocks[0].Instructions[0];
+		LlvmInstruction multiply = main.Blocks[0].Instructions[1];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(add.Operands[0] is LlvmConstant { FloatValue: 3.0 }).IsTrue();
+			await Assert.That(multiply.Operands[0]).IsSameReferenceAs(add);
+			await Assert.That(multiply.Type.Kind).IsEqualTo(LlvmTypeKind.Float);
+			await Assert.That((LlvmBinaryOpcode)multiply.SubOpcode).IsEqualTo(LlvmBinaryOpcode.Mul);
+		}
+	}
+
+	[Test]
+	[Arguments(0L)]
+	[Arguments(5L)]
+	[Arguments(-5L)]
+	[Arguments(2147483647L)]
+	public async Task SignedIntegerConstantsAreDecoded(long value)
+	{
+		DxilModuleBuilder builder = new();
+		builder.DefineEntry("main");
+		DxilModuleBuilder.Value constant = builder.Int(value);
+		builder.Binary(0, constant, constant);
+		builder.Return();
+
+		LlvmFunction main = LlvmModuleReader.Read(builder.Build()).Functions[0];
+
+		await Assert.That(((LlvmConstant)main.Blocks[0].Instructions[0].Operands[0]).IntegerValue).IsEqualTo(value);
+	}
+
+	[Test]
+	public async Task PhiNodesMayReferToValuesDefinedLater()
+	{
+		DxilModuleBuilder builder = new();
+		builder.DefineEntry("main");
+		builder.SetBlockCount(3);
+		DxilModuleBuilder.Value zero = builder.Constant(0f);
+		DxilModuleBuilder.Value one = builder.Constant(1f);
+		DxilModuleBuilder.Value condition = builder.Int(1, builder.Int1);
+		builder.Branch(1);
+		DxilModuleBuilder.Value next = builder.Forward(builder.Float);
+		DxilModuleBuilder.Value phi = builder.Phi(builder.Float, (zero, 0), (next, 1));
+		DxilModuleBuilder.Bind(next, builder.Binary(0, phi, one));
+		builder.Branch(condition, 1, 2);
+		builder.Return();
+
+		LlvmFunction main = LlvmModuleReader.Read(builder.Build()).Functions[0];
+		LlvmInstruction readPhi = main.Blocks[1].Instructions[0];
+		LlvmInstruction add = main.Blocks[1].Instructions[1];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(readPhi.Opcode).IsEqualTo(LlvmOpcode.Phi);
+			await Assert.That(readPhi.Operands[1]).IsSameReferenceAs(add);
+			await Assert.That(readPhi.Targets.Select(t => t.Index)).IsEquivalentTo(new int[] { 0, 1 });
+			await Assert.That(main.Blocks[1].Successors.Select(s => s.Index)).IsEquivalentTo(new int[] { 1, 2 });
+			await Assert.That(main.Blocks[1].Predecessors.Select(p => p.Index)).IsEquivalentTo(new int[] { 0, 1 });
+		}
+	}
+
+	[Test]
+	public async Task NamedMetadataResolvesNodesStringsAndValues()
+	{
+		DxilModuleBuilder builder = new();
+		DxilModuleBuilder.Value main = builder.DefineEntry("main");
+		builder.Return();
+		int node = builder.MetadataNode(builder.MetadataValue(main), builder.MetadataString("main"), null, builder.MetadataInt(42));
+		builder.NamedMetadata("dx.entryPoints", node);
+
+		LlvmModule module = LlvmModuleReader.Read(builder.Build());
+		LlvmMetadataNode entry = (LlvmMetadataNode)module.GetNamedMetadata("dx.entryPoints").Single()!;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(entry.Get(0) is LlvmMetadataValue { Value: LlvmFunction { Name: "main" } }).IsTrue();
+			await Assert.That(entry.GetString(1)).IsEqualTo("main");
+			await Assert.That(entry.Get(2)).IsNull();
+			await Assert.That(entry.GetInteger(3)).IsEqualTo(42L);
+		}
+	}
+
+	[Test]
+	public async Task AnUnknownInstructionRecordIsRejected()
+	{
+		// The reader cannot know whether an unknown record has a value, so it must not skip it and misnumber the rest.
+		await Assert.That(() => LlvmModuleReader.Read(BuildWithRecord(99))).Throws<DxilException>().WithMessageContaining("99");
+	}
+
+	[Test]
+	public async Task DxilContainersAreRecognizedAndTheirBitcodeExtracted()
+	{
+		DxilTestShader shader = new(0);
+		shader.Module.Return();
+		byte[] bytes = shader.Build();
+
+		DxilContainer container = DxilContainer.Parse(bytes);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(DxilContainer.IsDxil(bytes)).IsTrue();
+			await Assert.That(DxilContainer.IsDxil(DxilTestShader.Parts(("SHEX", new byte[8]), ("DXIL", new byte[8])))).IsFalse();
+			await Assert.That(container.ShaderKind).IsEqualTo(DxilShaderKind.Pixel);
+			await Assert.That(container.MajorVersion).IsEqualTo(6);
+			await Assert.That(container.Bitcode[0]).IsEqualTo((byte)'B');
+		}
+	}
+
+	[Test]
+	public async Task EntrySignaturesAndResourcesAreReadFromMetadata()
+	{
+		DxilTestShader shader = new(0);
+		shader.AddInput("TEXCOORD", 3, 0, 0, 2, 1, 2);
+		shader.AddOutput("SV_Target", 0, 16, 64, 4, 0);
+		shader.AddTexture(2, 7);
+		shader.AddConstantBuffer(1, 48);
+		shader.AddSampler(4, true);
+		shader.Module.Return();
+		DxilContainer container = DxilContainer.Parse(shader.Build());
+
+		DxilModuleInfo info = DxilModuleInfo.Read(LlvmModuleReader.Read(container.Bitcode));
+		DxilSignatureElement input = info.Inputs.Single();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(info.EntryFunction.Name).IsEqualTo("main");
+			await Assert.That(info.ShaderModelKind).IsEqualTo("ps");
+			await Assert.That(input.SemanticName).IsEqualTo("TEXCOORD");
+			await Assert.That(input.SemanticIndices).IsEquivalentTo(new int[] { 3 });
+			await Assert.That(input.StartRow).IsEqualTo(1);
+			await Assert.That(input.StartColumn).IsEqualTo(2);
+			await Assert.That(input.Columns).IsEqualTo(2);
+			await Assert.That(info.Outputs.Single().SemanticKind).IsEqualTo(DxilSemanticKind.Target);
+			await Assert.That(info.FindResource(DxilResourceClass.ShaderResource, 0)!.Kind).IsEqualTo(DxilResourceKind.Texture2DArray);
+			await Assert.That(info.FindResource(DxilResourceClass.ShaderResource, 0)!.LowerBound).IsEqualTo(2);
+			await Assert.That(info.FindResource(DxilResourceClass.ConstantBuffer, 0)!.SizeInBytes).IsEqualTo(48);
+			await Assert.That(info.FindResource(DxilResourceClass.Sampler, 0)!.IsComparisonSampler).IsTrue();
+		}
+	}
+
+	private static byte[] BuildWithRecord(uint code)
+	{
+		BitcodeWriter writer = new();
+		writer.Magic();
+		writer.EnterBlock(8, 3);
+		writer.Record(1, 1);
+		writer.EnterBlock(17, 4);
+		writer.Record(1, 2);
+		writer.Record(2);
+		writer.Record(21, 0, 0);
+		writer.ExitBlock();
+		writer.Record(8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+		writer.EnterBlock(12, 4);
+		writer.Record(1, 1);
+		writer.Record(code, 0);
+		writer.ExitBlock();
+		writer.ExitBlock();
+		return writer.ToArray();
+	}
+}

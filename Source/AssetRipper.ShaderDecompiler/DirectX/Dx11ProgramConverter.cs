@@ -16,6 +16,10 @@ internal static class Dx11ProgramConverter
 	public static Dx11ConvertedProgram Convert(ShaderSubProgramData subProgram, ShaderParameters parameters, UnityVersion version)
 	{
 		ReadOnlySpan<byte> bytes = UnityDirectXProgram.GetContainer(subProgram.ProgramData, version, GPUPlatform.D3D11);
+		if (Dxil.DxilContainer.IsDxil(bytes))
+		{
+			return Dxil.DxilProgramConverter.Convert(bytes, parameters);
+		}
 		DxbcContainer container = DxbcContainer.Parse(bytes);
 		DirectXProgramToUsil converter = new(container);
 		converter.Convert();
