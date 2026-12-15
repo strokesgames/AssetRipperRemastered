@@ -1,3 +1,4 @@
+using AssetRipper.SourceGenerated.Subclasses.SerializedPass;
 using AssetRipper.SourceGenerated.Subclasses.SerializedShader;
 using AssetRipper.SourceGenerated.Subclasses.SerializedSubShader;
 
@@ -9,7 +10,8 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph;
 /// <remarks>
 /// From Shader Graph 12 (Unity 2021.2) every generated sub-shader carries the tags <c>"ShaderGraphShader"="true"</c> and
 /// <c>"ShaderGraphTargetId"="&lt;sub-target class&gt;"</c>, which survive in the build. Older graphs are recognized by the
-/// <c>Hidden/Shader Graph/FallbackError</c> fallback that every generated shader has, with the URP material type tag giving the target.
+/// <c>Hidden/Shader Graph/FallbackError</c> fallback that every generated shader has together with Shader Graph's pass names
+/// (other editors such as Amplify copy the fallback but name their passes differently), with the URP material type tag giving the target.
 /// </remarks>
 internal static class ShaderGraphDetector
 {
@@ -60,9 +62,10 @@ internal static class ShaderGraphDetector
 		{
 			return GraphTargetKind.None;
 		}
+		// Other shader editors copy the FallbackError fallback, so without the tags the pass names must be Shader Graph's too.
 		bool generated = tagged
-			|| string.Equals(shader.FallbackName.String, FallbackError, StringComparison.Ordinal)
-			|| shader.Name.String.StartsWith("Shader Graphs/", StringComparison.Ordinal);
+			|| shader.Name.String.StartsWith("Shader Graphs/", StringComparison.Ordinal)
+			|| (string.Equals(shader.FallbackName.String, FallbackError, StringComparison.Ordinal) && HasShaderGraphPassNames(shader));
 		if (!generated)
 		{
 			return GraphTargetKind.None;
@@ -92,5 +95,23 @@ internal static class ShaderGraphDetector
 			default:
 				return GraphTargetKind.Unsupported;
 		}
+	}
+
+	/// <summary>
+	/// Whether a pass has a name only Shader Graph's Universal targets use.
+	/// </summary>
+	private static bool HasShaderGraphPassNames(ISerializedShader shader)
+	{
+		foreach (ISerializedSubShader subShader in shader.SubShaders)
+		{
+			foreach (ISerializedPass pass in subShader.Passes)
+			{
+				if (pass.State.Name.String is "Universal Forward" or "Universal 2D")
+				{
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 }

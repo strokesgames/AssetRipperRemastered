@@ -49,6 +49,10 @@ internal class ShaderGraphMetadataTests
 		ISerializedShader decal = CreateShader("Shader Graphs/Decal", ("ShaderGraphShader", "true"), ("ShaderGraphTargetId", "UniversalDecalSubTarget"));
 		ISerializedShader untagged = CreateShader("Custom/Lit", ("RenderPipeline", "UniversalPipeline"), ("UniversalMaterialType", "Lit"));
 		untagged.FallbackName = "Hidden/Shader Graph/FallbackError";
+		untagged.SubShaders[0].Passes.AddNew().State.Name = "Universal Forward";
+		ISerializedShader otherEditor = CreateShader("Custom/Amplify", ("RenderPipeline", "UniversalPipeline"), ("UniversalMaterialType", "Unlit"));
+		otherEditor.FallbackName = "Hidden/Shader Graph/FallbackError";
+		otherEditor.SubShaders[0].Passes.AddNew().State.Name = "Forward";
 		ISerializedShader handWritten = CreateShader("Custom/Plain", ("RenderPipeline", "UniversalPipeline"));
 		ISerializedShader helper = CreateShader("Hidden/Shader Graph/FallbackError", ("ShaderGraphShader", "true"));
 
@@ -58,6 +62,7 @@ internal class ShaderGraphMetadataTests
 			await Assert.That(unlitId).IsEqualTo("UniversalUnlitSubTarget");
 			await Assert.That(ShaderGraphDetector.Detect(decal, out _)).IsEqualTo(GraphTargetKind.Unsupported);
 			await Assert.That(ShaderGraphDetector.Detect(untagged, out _)).IsEqualTo(GraphTargetKind.UniversalLit);
+			await Assert.That(ShaderGraphDetector.Detect(otherEditor, out _)).IsEqualTo(GraphTargetKind.None);
 			await Assert.That(ShaderGraphDetector.Detect(handWritten, out _)).IsEqualTo(GraphTargetKind.None);
 			await Assert.That(ShaderGraphDetector.Detect(helper, out _)).IsEqualTo(GraphTargetKind.None);
 		}
