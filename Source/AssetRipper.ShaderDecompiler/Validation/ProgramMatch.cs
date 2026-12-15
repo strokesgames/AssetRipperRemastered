@@ -14,6 +14,7 @@ namespace AssetRipper.ShaderDecompiler.Validation;
 /// <param name="Bindings">The number of Unity resource bindings (constant buffers, textures, samplers, buffers) that were checked.</param>
 /// <param name="BindingsMatched">How many of them are bound to the same register in the recompiled program.</param>
 /// <param name="Mismatches">Short descriptions of the differences, at most a few per category.</param>
+/// <param name="OpcodeDifferences">For each opcode whose count differs, the recompiled count minus the original count.</param>
 public sealed record class ProgramMatch(
 	bool InputSignatureMatches,
 	bool OutputSignatureMatches,
@@ -25,7 +26,8 @@ public sealed record class ProgramMatch(
 	bool ConstantBufferSizesMatch,
 	int Bindings,
 	int BindingsMatched,
-	IReadOnlyList<string> Mismatches)
+	IReadOnlyList<string> Mismatches,
+	IReadOnlyDictionary<string, int> OpcodeDifferences)
 {
 	/// <summary>
 	/// Whether the signatures, constant buffer layouts and bindings all match.

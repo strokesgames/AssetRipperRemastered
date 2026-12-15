@@ -56,9 +56,15 @@ public static class ProgramComparer
 		int originalCount = originalOpcodes.Values.Sum();
 		int recompiledCount = recompiledOpcodes.Values.Sum();
 		int difference = 0;
+		Dictionary<string, int> differences = new(StringComparer.Ordinal);
 		foreach (Opcode opcode in originalOpcodes.Keys.Union(recompiledOpcodes.Keys))
 		{
-			difference += Math.Abs(originalOpcodes.GetValueOrDefault(opcode) - recompiledOpcodes.GetValueOrDefault(opcode));
+			int delta = recompiledOpcodes.GetValueOrDefault(opcode) - originalOpcodes.GetValueOrDefault(opcode);
+			difference += Math.Abs(delta);
+			if (delta != 0)
+			{
+				differences.Add(opcode.ToString(), delta);
+			}
 		}
 		double similarity = originalCount + recompiledCount == 0 ? 1 : 1 - (double)difference / (originalCount + recompiledCount);
 
@@ -66,7 +72,7 @@ public static class ProgramComparer
 		(int variables, int variablesMatched, bool sizesMatch) = CompareConstantBuffers(parameters, resources, mismatches);
 		(int bindings, int bindingsMatched) = CompareBindings(parameters, resources, mismatches);
 
-		return new ProgramMatch(inputs, outputs, originalCount, recompiledCount, similarity, variables, variablesMatched, sizesMatch, bindings, bindingsMatched, mismatches);
+		return new ProgramMatch(inputs, outputs, originalCount, recompiledCount, similarity, variables, variablesMatched, sizesMatch, bindings, bindingsMatched, mismatches, differences);
 	}
 
 	private static bool SignaturesMatch(DxbcSignature original, DxbcSignature recompiled, string kind, List<string> mismatches)

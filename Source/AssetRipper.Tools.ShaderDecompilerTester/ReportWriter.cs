@@ -149,6 +149,12 @@ internal static class ReportWriter
 		writer.WriteNumber("bindings", match.Bindings);
 		writer.WriteNumber("bindingsMatched", match.BindingsMatched);
 		WriteStrings(writer, "mismatches", match.Mismatches);
+		writer.WriteStartObject("opcodeDifferences");
+		foreach ((string opcode, int delta) in match.OpcodeDifferences.OrderBy(p => p.Key, StringComparer.Ordinal))
+		{
+			writer.WriteNumber(opcode, delta);
+		}
+		writer.WriteEndObject();
 		writer.WriteEndObject();
 	}
 
@@ -401,6 +407,8 @@ internal static class ReportWriter
 		private long recompiledInstructions;
 		private double similarity;
 		private readonly Dictionary<string, int> mismatchKinds = new(StringComparer.Ordinal);
+		private readonly Dictionary<string, int> opcodesAdded = new(StringComparer.Ordinal);
+		private readonly Dictionary<string, int> opcodesRemoved = new(StringComparer.Ordinal);
 
 		private int Total => compared.Values.Sum();
 
@@ -426,6 +434,11 @@ internal static class ReportWriter
 			foreach (string mismatch in match.Mismatches)
 			{
 				Summary.Increment(mismatchKinds, Kind(mismatch));
+			}
+			foreach ((string opcode, int delta) in match.OpcodeDifferences)
+			{
+				Dictionary<string, int> target = delta > 0 ? opcodesAdded : opcodesRemoved;
+				target[opcode] = target.GetValueOrDefault(opcode) + Math.Abs(delta);
 			}
 		}
 
@@ -462,6 +475,8 @@ internal static class ReportWriter
 			writer.WriteNumber("recompiledInstructions", recompiledInstructions);
 			writer.WriteNumber("meanOpcodeSimilarity", Total == 0 ? 0 : Math.Round(similarity / Total, 4));
 			Summary.WriteCounts(writer, "mismatchKinds", mismatchKinds);
+			Summary.WriteCounts(writer, "opcodesAdded", opcodesAdded);
+			Summary.WriteCounts(writer, "opcodesRemoved", opcodesRemoved);
 			writer.WriteEndObject();
 		}
 
@@ -477,6 +492,8 @@ internal static class ReportWriter
 			builder.AppendLine(CultureInfo.InvariantCulture, $"  cbuffer offsets {variablesOk}/{variables} ({Summary.Percent(variablesOk, variables)}), cbuffer sizes {Summary.Percent(sizesOk, total)}, bindings {bindingsOk}/{bindings} ({Summary.Percent(bindingsOk, bindings)})");
 			builder.AppendLine(CultureInfo.InvariantCulture, $"  instructions: same count {Summary.Percent(sameInstructionCount, total)}, within 10% {Summary.Percent(within10Percent, total)}, total {recompiledInstructions}/{originalInstructions} ({(originalInstructions == 0 ? 0 : (double)recompiledInstructions / originalInstructions):0.000}x), mean opcode similarity {similarity / total:0.000}");
 			Summary.AppendTop(builder, "Interface mismatches", mismatchKinds, 25);
+			Summary.AppendTop(builder, "Opcodes the recompiled programs have more of", opcodesAdded, 15);
+			Summary.AppendTop(builder, "Opcodes the recompiled programs have fewer of", opcodesRemoved, 15);
 		}
 	}
 }

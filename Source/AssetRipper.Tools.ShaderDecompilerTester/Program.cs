@@ -13,6 +13,7 @@ internal static class Program
 		  --max-variants <n>    Variants written per pass (default 0: all)
 		  --filter <text>       Only shaders whose name contains the text
 		  --parallel <n>        Shaders processed in parallel (default: processor count)
+		  --compile-flags <hex> D3DCOMPILE flags for the check (default 1000, backwards compatibility)
 		  --no-compile          Skip the D3DCompile check
 		Writes one .shader file per shader to <folder>/shaders, plus report.json and summary.txt.
 		""";

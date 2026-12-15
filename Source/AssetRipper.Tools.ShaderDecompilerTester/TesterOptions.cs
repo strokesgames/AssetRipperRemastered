@@ -38,6 +38,11 @@ internal sealed class TesterOptions
 	public string? Filter { get; set; }
 
 	/// <summary>
+	/// The D3DCOMPILE flags for the compile check.
+	/// </summary>
+	public uint CompileFlags { get; set; } = AssetRipper.ShaderDecompiler.Validation.D3DShaderCompiler.EnableBackwardsCompatibility;
+
+	/// <summary>
 	/// The number of shaders processed in parallel.
 	/// </summary>
 	public int Parallelism { get; set; } = Environment.ProcessorCount;
@@ -73,6 +78,9 @@ internal sealed class TesterOptions
 					break;
 				case "--parallel" when i + 1 < args.Length:
 					options.Parallelism = Math.Max(1, int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture));
+					break;
+				case "--compile-flags" when i + 1 < args.Length:
+					options.CompileFlags = Convert.ToUInt32(args[++i], 16);
 					break;
 				case "--no-compile":
 					options.Compile = false;
