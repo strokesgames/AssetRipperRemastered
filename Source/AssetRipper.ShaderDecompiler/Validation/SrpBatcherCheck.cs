@@ -251,11 +251,11 @@ public static class SrpBatcherCheck
 			for (i++; i < lines.Length; i++)
 			{
 				string line = lines[i].Trim();
-				if (line == "};")
+				if (string.Equals(line, "};", StringComparison.Ordinal))
 				{
 					break;
 				}
-				if (line != "{")
+				if (!string.Equals(line, "{", StringComparison.Ordinal))
 				{
 					members.Add(line);
 				}

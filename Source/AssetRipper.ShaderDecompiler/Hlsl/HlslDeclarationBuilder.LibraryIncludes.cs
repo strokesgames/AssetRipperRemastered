@@ -173,7 +173,7 @@ internal sealed partial class HlslDeclarationBuilder
 			return null;
 		}
 		ConstantBufferLayout layout = GetVariantLayout(variant, name);
-		ShaderLibraryBuffer? buffer = included.Buffers.FirstOrDefault(b => b.Name == name);
+		ShaderLibraryBuffer? buffer = included.Buffers.FirstOrDefault(b => string.Equals(b.Name, name, StringComparison.Ordinal));
 		if (buffer is null)
 		{
 			remainingNames.Add(name);
@@ -248,7 +248,7 @@ internal sealed partial class HlslDeclarationBuilder
 		int colon = item.Key.IndexOf(':', StringComparison.Ordinal);
 		string name = item.Key[(colon + 1)..];
 		bool sampler = item.Group == 3;
-		ShaderLibraryResource? resource = included.Resources.FirstOrDefault(r => r.Name == name && r.IsSampler == sampler);
+		ShaderLibraryResource? resource = included.Resources.FirstOrDefault(r => string.Equals(r.Name, name, StringComparison.Ordinal) && r.IsSampler == sampler);
 		if (resource is null)
 		{
 			remainingNames.Add(name);
@@ -257,7 +257,7 @@ internal sealed partial class HlslDeclarationBuilder
 		string declaration = item.Lines[^1].Trim();
 		int nameStart = declaration.IndexOf($" {name}", StringComparison.Ordinal);
 		string type = nameStart < 0 ? string.Empty : NormalizeResourceType(declaration[..nameStart]);
-		if (item.Group == 4 || type != NormalizeResourceType(resource.Type) || declaration.Contains(": register(", StringComparison.Ordinal))
+		if (item.Group == 4 || !string.Equals(type, NormalizeResourceType(resource.Type), StringComparison.Ordinal) || declaration.Contains(": register(", StringComparison.Ordinal))
 		{
 			return $"{name} is not declared the same way in the library.";
 		}

@@ -39,7 +39,7 @@ internal sealed class ShaderLibrary
 				continue;
 			}
 			string[] parts = line.Split(' ', 3);
-			if (parts[0] == "cbuffer")
+			if (string.Equals(parts[0], "cbuffer", StringComparison.Ordinal))
 			{
 				buffers.Add((parts[1], int.Parse(parts[2], CultureInfo.InvariantCulture), []));
 			}
@@ -47,7 +47,7 @@ internal sealed class ShaderLibrary
 			{
 				string declaration = line[(parts[0].Length + 1)..];
 				int space = declaration.LastIndexOf(' ');
-				resources.Add(new ShaderLibraryResource(declaration[(space + 1)..], declaration[..space], parts[0] == "sampler"));
+				resources.Add(new ShaderLibraryResource(declaration[(space + 1)..], declaration[..space], string.Equals(parts[0], "sampler", StringComparison.Ordinal)));
 			}
 			else if (buffers.Count > 0)
 			{
@@ -56,8 +56,8 @@ internal sealed class ShaderLibrary
 			}
 		}
 		List<ShaderLibraryBuffer> all = buffers.Select(b => new ShaderLibraryBuffer(b.Name, b.Size, b.Members)).ToList();
-		Globals = all.FirstOrDefault(b => b.Name == GlobalsName) ?? new ShaderLibraryBuffer(GlobalsName, 0, []);
-		Buffers = all.Where(b => b.Name != GlobalsName).ToList();
+		Globals = all.FirstOrDefault(b => string.Equals(b.Name, GlobalsName, StringComparison.Ordinal)) ?? new ShaderLibraryBuffer(GlobalsName, 0, []);
+		Buffers = all.Where(b => !string.Equals(b.Name, GlobalsName, StringComparison.Ordinal)).ToList();
 		Resources = resources;
 		Names = new HashSet<string>(Globals.Members.Select(m => m.Name)
 			.Concat(Buffers.Select(b => b.Name))
@@ -120,7 +120,7 @@ internal sealed record class ShaderLibraryBuffer(string Name, int Size, IReadOnl
 	/// </summary>
 	public ShaderLibraryMember? Find(string name)
 	{
-		return Members.FirstOrDefault(m => m.Name == name);
+		return Members.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.Ordinal));
 	}
 }
 
