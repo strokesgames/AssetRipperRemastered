@@ -37,7 +37,7 @@ This covers the limitations of the three script recovery features as delivered: 
 
 | Limitation | Effect |
 |---|---|
-| A package can only be restored if a version with all of the game's used scripts is known: in the embedded index (58 packages, 384 versions, 44,831 scripts, plus the package manifests of 8 editor releases), the local Package Manager cache, or an installed editor | Unknown packages, and packages whose used scripts are in none of the known versions, are exported as before and listed with the unresolved scripts |
+| A package can only be restored if a version with all of the game's used scripts is known: in the embedded index (83 packages, 683 versions, 70,844 scripts, plus the package manifests of 15 editor releases), the local Package Manager cache, or an installed editor | Unknown packages, and packages whose used scripts are in none of the known versions, are exported as before and listed with the unresolved scripts |
 | Packages that are neither in the catalog nor in the index are not recognized, for example Unity 6's `com.unity.multiplayer.center` | Their assemblies are exported as before. In Decompiled mode with Just Make It Compile, that is the game's compiled DLL. |
 | Builds keep MonoScripts of assemblies that Unity leaves out of the player, such as `UnityEngine.TestRunner` | Nothing is exported for them. Their package is installed only as a dependency of a restored package, for example the Test Framework for Cinemachine 2.x. |
 | Scripts in precompiled DLLs inside packages (for example parts of `com.unity.analytics`) are not indexed | Such packages are only restored when the game uses none of those scripts |
