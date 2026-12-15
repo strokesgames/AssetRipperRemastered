@@ -335,7 +335,7 @@ internal class DecompiledShaderExporterTests
 				await Assert.That(entry.Output).IsEqualTo(ShaderExportOutput.Decompiled);
 				await Assert.That(entry.ShaderGraph!.Outcome).IsEqualTo(ShaderGraphOutcome.Failed);
 				await Assert.That(entry.ShaderGraph.FilePath).IsEmpty();
-				await Assert.That(entry.ShaderGraph.Reasons.Last()).StartsWith("The Shader Graph step failed: ");
+				await Assert.That(entry.ShaderGraph.Reasons[0]).StartsWith("The Shader Graph step failed: ");
 			}
 		}
 		finally

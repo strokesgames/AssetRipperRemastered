@@ -129,6 +129,12 @@ public sealed class ShaderGraphReconstructionResult(string shaderName)
 	public List<string> TargetSettings { get; } = [];
 
 	/// <summary>
+	/// The notes among <see cref="Properties"/> and <see cref="TargetSettings"/>: what the blackboard and the target settings
+	/// could not keep exactly or had to infer, such as a texture that must be assigned again.
+	/// </summary>
+	public List<string> SettingNotes { get; } = [];
+
+	/// <summary>
 	/// Other notes and the reasons for an unsupported or failed result.
 	/// </summary>
 	public List<string> Notes { get; } = [];

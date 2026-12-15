@@ -2,6 +2,7 @@ using AssetRipper.ShaderDecompiler.Reconstruction;
 using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.ShaderDecompiler.ShaderGraph;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
+using TUnit.Assertions.Enums;
 using GraphResult = AssetRipper.ShaderDecompiler.ShaderGraph.ShaderGraphReconstructionResult;
 using HookResult = AssetRipper.ShaderDecompiler.Reconstruction.ShaderGraphReconstructionResult;
 
@@ -66,6 +67,36 @@ internal class UniversalShaderGraphReconstructorTests
 			await Assert.That(result.Reasons).Contains("Occlusion: NotRecovered");
 			await Assert.That(result.Reasons).DoesNotContain("BaseColor: Nodes");
 		}
+	}
+
+	[Test]
+	public async Task ReasonsPutMissingBlocksFirstAndTheReminderThatTheGraphIsRebuiltLast()
+	{
+		GraphResult graph = new("Shader Graphs/Lit");
+		graph.Status = ShaderGraphReconstructionStatus.Partial;
+		graph.Text = "{}";
+		ShaderGraphBlockReport assumed = new(SurfaceBlockKind.VertexNormal, BlockReconstruction.Default, string.Empty);
+		assumed.Notes.Add("No transformed copy of the vertex direction was found; the mesh value is assumed.");
+		ShaderGraphBlockReport read = new(SurfaceBlockKind.VertexPosition, BlockReconstruction.Default, "DepthOnly vertex program");
+		read.Notes.Add("The vertex program transforms the mesh position unchanged.");
+		graph.Blocks.Add(read);
+		graph.Blocks.Add(assumed);
+		graph.Blocks.Add(new ShaderGraphBlockReport(SurfaceBlockKind.Emission, BlockReconstruction.CustomFunction, string.Empty));
+		graph.Blocks.Add(new ShaderGraphBlockReport(SurfaceBlockKind.Occlusion, BlockReconstruction.NotRecovered, string.Empty));
+		graph.Notes.Add("Pass Universal Forward: no Direct3D 11 variant.");
+		graph.SettingNotes.Add("_Mask was a texture set inside a node; it becomes a hidden property without a texture, so assign the texture again.");
+
+		HookResult result = UniversalShaderGraphReconstructor.Convert(graph);
+
+		await Assert.That(result.Reasons).IsEquivalentTo(
+		[
+			"Occlusion: NotRecovered",
+			"Emission: CustomFunction",
+			"VertexNormal: No transformed copy of the vertex direction was found; the mesh value is assumed.",
+			"Pass Universal Forward: no Direct3D 11 variant.",
+			"_Mask was a texture set inside a node; it becomes a hidden property without a texture, so assign the texture again.",
+			UniversalShaderGraphReconstructor.NotTheOriginalGraph,
+		], CollectionOrdering.Matching);
 	}
 
 	[Test]

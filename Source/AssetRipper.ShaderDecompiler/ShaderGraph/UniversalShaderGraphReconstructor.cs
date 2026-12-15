@@ -39,8 +39,18 @@ public sealed class UniversalShaderGraphReconstructor : IShaderGraphReconstructo
 	}
 
 	/// <summary>
+	/// The reason every written graph gets, because a rebuilt graph is never the original.
+	/// </summary>
+	internal const string NotTheOriginalGraph = "Rebuilt from the compiled shader; this is not the original graph.";
+
+	/// <summary>
 	/// Converts a reconstruction into the result the export hook reads.
 	/// </summary>
+	/// <remarks>
+	/// The reasons are ordered by how much they matter, because the Markdown report shows only the first: blocks that were not
+	/// recovered, blocks rebuilt as code, blocks whose default was assumed without evidence, the reconstruction's notes, the
+	/// caveats of the blackboard and target settings, and last the reminder that the graph is not the original.
+	/// </remarks>
 	internal static HookResult Convert(GraphResult graph)
 	{
 		HookResult result = new();
@@ -52,18 +62,25 @@ public sealed class UniversalShaderGraphReconstructor : IShaderGraphReconstructo
 			_ => DecompilationStatus.Failed,
 		};
 		result.GraphText = graph.HasGraph ? graph.Text : string.Empty;
-		if (graph.HasGraph)
+		foreach (ShaderGraphBlockReport block in graph.Blocks.Where(b => b.Method == BlockReconstruction.NotRecovered))
 		{
-			result.Reasons.Add("Rebuilt from the compiled shader; this is not the original graph.");
+			result.Reasons.Add($"{block.Block}: {block.Method}");
 		}
-		foreach (ShaderGraphBlockReport block in graph.Blocks)
+		foreach (ShaderGraphBlockReport block in graph.Blocks.Where(b => b.Method is BlockReconstruction.CustomFunction or BlockReconstruction.NodesAndCustomFunction))
 		{
-			if (block.Method is BlockReconstruction.NotRecovered or BlockReconstruction.CustomFunction or BlockReconstruction.NodesAndCustomFunction)
-			{
-				result.Reasons.Add($"{block.Block}: {block.Method}");
-			}
+			result.Reasons.Add($"{block.Block}: {block.Method}");
+		}
+		// A default without an origin was assumed because nothing in the programs showed the block, not read from them.
+		foreach (ShaderGraphBlockReport block in graph.Blocks.Where(b => b.Method == BlockReconstruction.Default && b.Origin.Length == 0))
+		{
+			result.Reasons.AddRange(block.Notes.Select(note => $"{block.Block}: {note}"));
 		}
 		result.Reasons.AddRange(graph.Notes);
+		result.Reasons.AddRange(graph.SettingNotes);
+		if (graph.HasGraph)
+		{
+			result.Reasons.Add(NotTheOriginalGraph);
+		}
 		return result;
 	}
 }

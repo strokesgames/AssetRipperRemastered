@@ -2,6 +2,8 @@ using AssetRipper.Export.Configuration;
 using AssetRipper.Export.UnityProjects.Shaders.Decompilation;
 using AssetRipper.Primitives;
 using AssetRipper.ShaderDecompiler.Results;
+using AssetRipper.ShaderDecompiler.ShaderGraph;
+using AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
 using System.Text.Json;
 
 namespace AssetRipper.Tests.ShaderRecovery;
@@ -112,6 +114,30 @@ internal class ShaderRecoveryReportWriterTests
 			await Assert.That(ShaderRecoveryReportWriter.CreateSummaryLine(report))
 				.IsEqualTo("Shader recovery (beta): 4 shaders, 2 decompiled (1 partial), 1 with nothing to decompile, 1 dummy fallbacks, 0 from source text");
 		}
+	}
+
+	[Test]
+	public async Task ShaderGraphRowShowsTheMostImportantReason()
+	{
+		ShaderRecoveryReport report = new(new UnityVersion(2022, 3, 62, UnityVersionType.Final, 1), ShaderExportMode.Dummy, true, "Universal Lit and Unlit (experimental)");
+		ShaderGraphReconstructionResult reconstruction = new("Shader Graphs/Lit");
+		reconstruction.Status = ShaderGraphReconstructionStatus.Partial;
+		reconstruction.Text = "{}";
+		reconstruction.Blocks.Add(new ShaderGraphBlockReport(SurfaceBlockKind.BaseColor, BlockReconstruction.Nodes, "Universal2D pass output"));
+		reconstruction.Blocks.Add(new ShaderGraphBlockReport(SurfaceBlockKind.Metallic, BlockReconstruction.NotRecovered, string.Empty));
+		ShaderRecoveryEntry entry = new("Shader Graphs/Lit", $"{ProjectRoot}\\Assets\\Shader\\Lit.shader");
+		entry.Fill(DecompiledShaderExporterTests.Result(DecompilationStatus.Ok, "text"));
+		entry.Output = ShaderExportOutput.Decompiled;
+		ShaderGraphRecoveryEntry graph = new();
+		graph.Evidence = "ShaderGraphShader tag";
+		graph.Outcome = ShaderGraphOutcome.Partial;
+		graph.Reasons.AddRange(UniversalShaderGraphReconstructor.Convert(reconstruction).Reasons);
+		entry.ShaderGraph = graph;
+		report.Add(entry);
+
+		string markdown = ShaderRecoveryReportWriter.CreateMarkdown(report, ProjectRoot);
+
+		await Assert.That(markdown).Contains("| Shader Graphs/Lit | ShaderGraphShader tag | Partial |  | Metallic: NotRecovered |");
 	}
 
 	[Test]

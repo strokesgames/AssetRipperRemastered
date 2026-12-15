@@ -166,6 +166,8 @@ public static class ShaderGraphReconstruction
 		result.Properties.AddRange(propertyNotes);
 		result.TargetSettings.AddRange(DescribeTarget(settings));
 		result.TargetSettings.AddRange(settings.Notes);
+		result.SettingNotes.AddRange(propertyNotes);
+		result.SettingNotes.AddRange(settings.Notes);
 		if (keywords.Count > 0)
 		{
 			result.Notes.Add("The surface was recovered from one keyword variant per pass (the one with the fewest keywords); code that only other keyword states run is not in the graph.");

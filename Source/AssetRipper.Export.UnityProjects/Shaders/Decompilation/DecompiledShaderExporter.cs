@@ -210,7 +210,8 @@ public sealed class DecompiledShaderExporter : ShaderExporterBase
 		{
 			graph.Outcome = ShaderGraphOutcome.Failed;
 			graph.FilePath = string.Empty;
-			graph.Reasons.Add($"The Shader Graph step failed: {ex.GetType().Name}: {ex.Message}");
+			// The failure is the most important reason, so it goes before what the reconstructor said.
+			graph.Reasons.Insert(0, $"The Shader Graph step failed: {ex.GetType().Name}: {ex.Message}");
 			if (writing)
 			{
 				DeletePartialFile(graphPath, fileSystem);

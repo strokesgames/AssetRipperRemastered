@@ -13,7 +13,7 @@ public sealed class ShaderGraphReconstructionResult
 	public DecompilationStatus Status { get; set; } = DecompilationStatus.Skipped;
 
 	/// <summary>
-	/// Why the graph is partial, failed or skipped.
+	/// Why the graph is partial, failed or skipped, most important first: the Markdown report shows only the first.
 	/// </summary>
 	public List<string> Reasons { get; } = [];
 
