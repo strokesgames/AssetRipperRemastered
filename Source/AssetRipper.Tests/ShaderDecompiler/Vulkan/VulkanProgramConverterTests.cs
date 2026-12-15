@@ -264,6 +264,22 @@ internal class VulkanProgramConverterTests
 	}
 
 	[Test]
+	[Arguments(31, "Opaque")]
+	[Arguments(5341, null)]
+	public async Task VertexStageIsConvertedWhenTheFragmentModuleHasATypeTheReaderDoesNotModel(int opcode, string? name)
+	{
+		// Both modules are read for each stage, so a type only the fragment module declares must not fail the vertex stage.
+		(byte[] vertex, _) = VulkanTestPrograms.UnlitTextured();
+		byte[] fragment = UnmodeledTypeFragment((SpirvOp)opcode, name is null ? [] : SpirvBuilder.Text(name));
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(vertex, fragment), PositionAndTexcoord);
+		StageReport report = new("Vertex", "SPIRV", 0);
+
+		VulkanProgramConverter.Convert(data, VulkanTestPrograms.UnlitParameters(), VulkanTestPrograms.Unity6, ShaderType.Vertex, report);
+
+		await Assert.That(report.Status).IsEqualTo(DecompilationStatus.Ok);
+	}
+
+	[Test]
 	public async Task NormalMapSamplesAreConvertedToTheRgbFormMobileProgramsRead()
 	{
 		// Android programs read normal maps as RGB (UNITY_NO_DXT5nm); a Windows editor stores them as DXT5nm or BC5.
@@ -920,6 +936,26 @@ internal class VulkanProgramConverterTests
 		b.Do(SpirvOp.Return);
 		b.EndFunction();
 		b.EntryPoint(SpirvExecutionModel.Fragment, main, target);
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A fragment stage that copies its input and declares a variable of a type the module reader does not model.
+	/// </summary>
+	private static byte[] UnmodeledTypeFragment(SpirvOp op, uint[] operands)
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint input = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		uint unmodeled = b.NewId();
+		b.RawType(op, unmodeled, operands);
+		b.Variable(SpirvStorageClass.UniformConstant, unmodeled);
+		(uint main, _) = b.BeginFunction(b.Void);
+		b.Store(target, b.Load(float4, input));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
 		return b.BuildBytes();
 	}
 

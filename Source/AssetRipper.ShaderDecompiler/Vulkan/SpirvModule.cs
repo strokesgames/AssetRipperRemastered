@@ -345,7 +345,7 @@ internal sealed class SpirvModule
 					}
 					if (TryReadType(instruction) is { } type)
 					{
-						CheckOperandTypes(type, forwardPointers);
+						CheckOperandTypes(instruction, type, forwardPointers);
 						types[type.Id] = type;
 					}
 					else if (block is not null)
@@ -358,16 +358,29 @@ internal sealed class SpirvModule
 	}
 
 	/// <summary>
-	/// Checks that the types a type declaration refers to are declared before it, as SPIR-V requires; only a pointer may be
-	/// announced earlier with OpTypeForwardPointer.
+	/// Checks that no type a type declaration refers to is defined at or after it, as SPIR-V requires; only a pointer may be
+	/// announced earlier with OpTypeForwardPointer, and an id announced that way must be declared as a pointer.
 	/// </summary>
 	/// <remarks>
+	/// <para>
 	/// The converter follows the parts of vectors, arrays and structs without a depth limit, so a type that contains itself
-	/// would make it loop forever or overflow the stack.
+	/// would make it loop forever or overflow the stack. With every other part defined earlier, a cycle always passes through a
+	/// pointer: the walk down to the scalar type of a vector or matrix ends there, and the recursive walks stop before the
+	/// stack runs out.
+	/// </para>
+	/// <para>
+	/// A part that is defined earlier but is not a type this reader models, such as OpTypeOpaque or a type of a later
+	/// extension, is accepted here and only fails the stage that uses it, through <see cref="GetType(uint)"/>.
+	/// </para>
 	/// </remarks>
-	/// <exception cref="SpirvException">A part is not a type declared earlier.</exception>
-	private void CheckOperandTypes(SpirvType type, HashSet<uint> forwardPointers)
+	/// <exception cref="SpirvException">A part is defined at or after the declaration, or a forward-declared id is not
+	/// declared as a pointer.</exception>
+	private void CheckOperandTypes(SpirvInstruction instruction, SpirvType type, HashSet<uint> forwardPointers)
 	{
+		if (type.Kind != SpirvTypeKind.Pointer && forwardPointers.Contains(type.Id))
+		{
+			throw new SpirvException($"%{type.Id} is announced with OpTypeForwardPointer but declared as a {type.Kind}, not a pointer.");
+		}
 		IEnumerable<uint> parts = type.Kind switch
 		{
 			SpirvTypeKind.Struct => type.Members,
@@ -378,7 +391,11 @@ internal sealed class SpirvModule
 		};
 		foreach (uint part in parts)
 		{
-			if (!types.ContainsKey(part) && !forwardPointers.Contains(part))
+			if (forwardPointers.Contains(part))
+			{
+				continue;
+			}
+			if (Definitions.TryGetValue(part, out SpirvInstruction? definition) && definition.Offset >= instruction.Offset)
 			{
 				throw new SpirvException($"Type %{type.Id} refers to %{part}, which is not a type declared before it.");
 			}

@@ -251,6 +251,43 @@ internal class SpirvReadingTests
 	}
 
 	[Test]
+	[Arguments(SpirvOp.TypeVector)]
+	[Arguments(SpirvOp.TypeMatrix)]
+	public async Task ForwardDeclaredIdThatIsNotAPointerIsRejected(SpirvOp op)
+	{
+		// Announced as a pointer, a vector or matrix of itself would pass the order check and make the converter's walk down
+		// to the scalar type loop forever.
+		SpirvBuilder b = new();
+		uint self = b.NewId();
+		const uint PhysicalStorageBuffer = 5349;
+		b.RawType(SpirvOp.TypeForwardPointer, self, PhysicalStorageBuffer);
+		b.RawType(op, self, self, 4);
+
+		await Assert.That(() => SpirvModule.Parse(b.Build())).Throws<SpirvException>().WithMessageContaining("not a pointer");
+	}
+
+	[Test]
+	[Arguments(31, "Opaque")]
+	[Arguments(4472, null)]
+	[Arguments(5341, null)]
+	public async Task PointerToAnEarlierTypeTheReaderDoesNotModelIsAccepted(int opcode, string? name)
+	{
+		// OpTypeOpaque, OpTypeRayQueryKHR and OpTypeAccelerationStructureKHR: only a stage that uses the type fails.
+		SpirvBuilder b = new();
+		uint unmodeled = b.NewId();
+		b.RawType((SpirvOp)opcode, unmodeled, name is null ? [] : SpirvBuilder.Text(name));
+		uint pointer = b.Pointer(SpirvStorageClass.UniformConstant, unmodeled);
+
+		SpirvModule module = SpirvModule.Parse(b.Build());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(module.GetType(pointer).ElementType).IsEqualTo(unmodeled);
+			await Assert.That(() => module.GetType(unmodeled)).Throws<SpirvException>().WithMessageContaining("is not a type");
+		}
+	}
+
+	[Test]
 	public async Task InvalidInstructionLengthThrows()
 	{
 		uint[] words = EncodingSample();
