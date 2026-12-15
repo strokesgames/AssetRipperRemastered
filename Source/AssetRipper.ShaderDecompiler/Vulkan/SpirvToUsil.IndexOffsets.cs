@@ -96,41 +96,97 @@ internal sealed partial class SpirvToUsil
 		{
 			return false;
 		}
-		foreach (SpirvBlock block in blocks.Values)
+		BuildUseIndex();
+		if (!definitionSites!.TryGetValue(user, out (SpirvBlock Block, int Index) site))
 		{
-			int start = block.Instructions.FindIndex(i => SpirvOpInfo.HasResultType(i.Op) && SpirvOpInfo.HasResult(i.Op) && i[1] == user);
-			if (start < 0)
+			return false;
+		}
+		SpirvBlock block = site.Block;
+		HashSet<uint> chains = [];
+		int last = -1;
+		for (int i = site.Index + 1; i < block.Instructions.Count; i++)
+		{
+			SpirvInstruction instruction = block.Instructions[i];
+			if (instruction.Op is SpirvOp.AccessChain or SpirvOp.InBoundsAccessChain && UsesId(instruction, index))
 			{
-				continue;
+				chains.Add(instruction[1]);
 			}
-			HashSet<uint> chains = [];
-			int last = -1;
-			for (int i = start + 1; i < block.Instructions.Count; i++)
+			else if (instruction.Op == SpirvOp.Load && chains.Contains(instruction[2]))
 			{
-				SpirvInstruction instruction = block.Instructions[i];
-				if (instruction.Op is SpirvOp.AccessChain or SpirvOp.InBoundsAccessChain && UsesId(instruction, index))
-				{
-					chains.Add(instruction[1]);
-				}
-				else if (instruction.Op == SpirvOp.Load && chains.Contains(instruction[2]))
-				{
-					last = i;
-				}
+				last = i;
 			}
-			if (last < 0 || CountChainUses(index) != chains.Count || chains.Any(c => CountUses(c) != CountLoadsInBlock(block, c)))
+		}
+		if (last < 0 || chainUseCounts!.GetValueOrDefault(index) != chains.Count || chains.Any(c => CountUses(c) != CountLoadsInBlock(block, c)))
+		{
+			return false;
+		}
+		for (int i = site.Index + 1; i < last; i++)
+		{
+			if (block.Instructions[i].Op is SpirvOp.Store or SpirvOp.CopyMemory or SpirvOp.FunctionCall)
 			{
 				return false;
 			}
-			for (int i = start + 1; i < last; i++)
+		}
+		return true;
+	}
+
+	/// <summary>
+	/// The number of instructions in function bodies that read each id, see <see cref="BuildUseIndex"/>.
+	/// </summary>
+	private Dictionary<uint, int>? useCounts;
+
+	/// <summary>
+	/// The number of access chains in function bodies that index with each id.
+	/// </summary>
+	private Dictionary<uint, int>? chainUseCounts;
+
+	/// <summary>
+	/// The block and position of the instruction that defines each id in a function body.
+	/// </summary>
+	private Dictionary<uint, (SpirvBlock Block, int Index)>? definitionSites;
+
+	/// <summary>
+	/// Counts the uses of every id and records where each is defined, once per conversion: the questions about uses come
+	/// once per uniform access of a program, which would otherwise scan the module each time.
+	/// </summary>
+	private void BuildUseIndex()
+	{
+		if (useCounts is not null)
+		{
+			return;
+		}
+		useCounts = [];
+		chainUseCounts = [];
+		definitionSites = [];
+		List<uint> seen = [];
+		foreach (SpirvBlock block in blocks.Values)
+		{
+			for (int position = 0; position < block.Instructions.Count; position++)
 			{
-				if (block.Instructions[i].Op is SpirvOp.Store or SpirvOp.CopyMemory or SpirvOp.FunctionCall)
+				SpirvInstruction instruction = block.Instructions[position];
+				if (SpirvOpInfo.HasResultType(instruction.Op) && SpirvOpInfo.HasResult(instruction.Op) && instruction.OperandCount > 1)
 				{
-					return false;
+					definitionSites[instruction[1]] = (block, position);
+				}
+				bool chain = instruction.Op is SpirvOp.AccessChain or SpirvOp.InBoundsAccessChain;
+				(int first, int end) = GetIdOperandRange(instruction);
+				seen.Clear();
+				for (int i = first; i < end; i++)
+				{
+					uint id = instruction[i];
+					if (seen.Contains(id))
+					{
+						continue;
+					}
+					seen.Add(id);
+					useCounts[id] = useCounts.GetValueOrDefault(id) + 1;
+					if (chain)
+					{
+						chainUseCounts[id] = chainUseCounts.GetValueOrDefault(id) + 1;
+					}
 				}
 			}
-			return true;
 		}
-		return false;
 	}
 
 	/// <summary>
@@ -138,15 +194,8 @@ internal sealed partial class SpirvToUsil
 	/// </summary>
 	private int CountUses(uint id)
 	{
-		return blocks.Values.Sum(block => block.Instructions.Count(instruction => UsesId(instruction, id)));
-	}
-
-	/// <summary>
-	/// The number of access chains in function bodies that index with <paramref name="id"/>.
-	/// </summary>
-	private int CountChainUses(uint id)
-	{
-		return blocks.Values.Sum(block => block.Instructions.Count(instruction => instruction.Op is SpirvOp.AccessChain or SpirvOp.InBoundsAccessChain && UsesId(instruction, id)));
+		BuildUseIndex();
+		return useCounts!.GetValueOrDefault(id);
 	}
 
 	private static int CountLoadsInBlock(SpirvBlock block, uint pointer)
