@@ -53,6 +53,16 @@ internal sealed class UsilInstruction
 	/// </summary>
 	public bool ConvertsNormalMapToRgb { get; set; }
 
+	/// <summary>
+	/// Whether an <see cref="UsilInstructionType.IfTrue"/> or <see cref="UsilInstructionType.IfFalse"/> stands for a conditional
+	/// break or continue (<c>breakc</c>, <c>continuec</c>) and is written with <c>[flatten]</c>.
+	/// </summary>
+	/// <remarks>
+	/// The compiler writes <c>if (c) { break; }</c> as <c>if</c>, <c>break</c> and <c>endif</c>, but with <c>[flatten]</c> as the
+	/// single conditional instruction of the original program.
+	/// </remarks>
+	public bool IsConditionalJump { get; set; }
+
 	/// <inheritdoc/>
 	public override string ToString()
 	{

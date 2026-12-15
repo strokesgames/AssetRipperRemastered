@@ -889,7 +889,9 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 
 	private void ConditionalBlock(ShdrInstruction inst, UsilInstructionType type)
 	{
-		Instructions.Add(Condition(inst));
+		UsilInstruction condition = Condition(inst);
+		condition.IsConditionalJump = type is UsilInstructionType.Break or UsilInstructionType.Continue;
+		Instructions.Add(condition);
 		AddControl(type);
 		AddControl(UsilInstructionType.EndIf);
 	}

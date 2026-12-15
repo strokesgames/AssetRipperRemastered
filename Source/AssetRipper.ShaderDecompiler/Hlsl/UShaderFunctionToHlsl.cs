@@ -369,11 +369,11 @@ internal sealed class UShaderFunctionToHlsl
 				AppendLine($"{CommentString(inst)}discard;");
 				break;
 			case UsilInstructionType.IfTrue:
-				AppendLine($"{CommentString(inst)}if ({Condition(s[0], true)}) {{");
+				AppendLine($"{CommentString(inst)}{(inst.IsConditionalJump ? "[flatten] " : string.Empty)}if ({Condition(s[0], true)}) {{");
 				indentLevel++;
 				break;
 			case UsilInstructionType.IfFalse:
-				AppendLine($"{CommentString(inst)}if ({Condition(s[0], false)}) {{");
+				AppendLine($"{CommentString(inst)}{(inst.IsConditionalJump ? "[flatten] " : string.Empty)}if ({Condition(s[0], false)}) {{");
 				indentLevel++;
 				break;
 			case UsilInstructionType.Else:
