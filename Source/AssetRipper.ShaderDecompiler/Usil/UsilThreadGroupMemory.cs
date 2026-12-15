@@ -26,9 +26,18 @@ internal sealed record class UsilThreadGroupMemory(int Register, int Stride, int
 	public int DwordsPerElement => Math.Max(Stride / 4, 1);
 
 	/// <summary>
-	/// Whether elements are single dwords, so that the array holds dwords instead of element structs.
+	/// Whether structured elements are single dwords, so that the array holds dwords instead of element structs.
 	/// </summary>
-	public bool IsDwordArray => IsRaw || DwordsPerElement == 1;
+	public bool IsDwordArray => !IsRaw && DwordsPerElement == 1;
+
+	/// <summary>
+	/// Whether raw memory is a single dword, declared as a plain <c>uint</c> variable.
+	/// </summary>
+	/// <remarks>
+	/// The compiler makes raw memory of a groupshared variable that is not an array, such as a counter; a struct of dwords
+	/// gives larger raw memory. An array is always structured.
+	/// </remarks>
+	public bool IsSingleDword => IsRaw && Count == 1;
 
 	/// <summary>
 	/// The variable name of thread group memory register <paramref name="register"/>.

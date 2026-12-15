@@ -79,6 +79,42 @@ internal class ComputeKernelRoundTripTests
 	}
 
 	[Test]
+	public async Task RawGroupSharedMemoryKeepsItsByteAddressing()
+	{
+		// A groupshared variable that is not an array is raw memory: a counter, or a struct of dwords.
+		ComputeRoundTrip.Result result = ComputeRoundTrip.Run("""
+			RWStructuredBuffer<uint> _Out;
+			struct Totals { uint data[3]; };
+			groupshared uint counter;
+			groupshared Totals totals;
+			[numthreads(8, 1, 1)]
+			void CSRaw(uint index : SV_GroupIndex)
+			{
+				if (index == 0)
+				{
+					counter = 0;
+				}
+				totals.data[index % 3] = index;
+				GroupMemoryBarrierWithGroupSync();
+				uint before;
+				InterlockedAdd(counter, 1, before);
+				InterlockedMax(counter, index);
+				InterlockedAdd(totals.data[1], before);
+				GroupMemoryBarrierWithGroupSync();
+				_Out[index] = counter + before + totals.data[(index + 1) % 3];
+			}
+			""", "CSRaw");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Source).Contains("groupshared uint groupShared0;");
+			await Assert.That(result.Source).Contains("groupshared groupShared1_Element groupShared1;");
+			await Assert.That(ComputeRoundTrip.Find(result.Recompiled[0], Opcode.dcl_tgsm_raw).Count).IsEqualTo(2);
+			await ComputeRoundTrip.AssertSameProgram(result.Kernels[0], result.Source);
+		}
+	}
+
+	[Test]
 	public async Task StructuredBufferAtomicsKeepTheirOperations()
 	{
 		ComputeRoundTrip.Result result = ComputeRoundTrip.Run("""

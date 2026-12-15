@@ -100,17 +100,29 @@ internal sealed class HlslComputeKernelWriter
 		string name = UsilThreadGroupMemory.GetName(memory.Register);
 		string dwordType = memory.SignedElements ? "int" : "uint";
 		string count = memory.Count.ToString(CultureInfo.InvariantCulture);
+		if (memory.IsSingleDword)
+		{
+			builder.Append(tabs).Append("groupshared ").Append(dwordType).Append(' ').Append(name).Append(";\n");
+			return;
+		}
 		if (memory.IsDwordArray)
 		{
 			builder.Append(tabs).Append("groupshared ").Append(dwordType).Append(' ').Append(name).Append('[').Append(count).Append("];\n");
 			return;
 		}
+		// Raw memory is one struct of dwords, structured memory an array of element structs.
 		string element = $"{name}_Element";
+		int dwords = memory.IsRaw ? memory.Count : memory.DwordsPerElement;
 		builder.Append(tabs).Append("struct ").Append(element).Append('\n');
 		builder.Append(tabs).Append("{\n");
-		builder.Append(tabs).Append('\t').Append(dwordType).Append(" data[").Append(memory.DwordsPerElement.ToString(CultureInfo.InvariantCulture)).Append("];\n");
+		builder.Append(tabs).Append('\t').Append(dwordType).Append(" data[").Append(dwords.ToString(CultureInfo.InvariantCulture)).Append("];\n");
 		builder.Append(tabs).Append("};\n");
-		builder.Append(tabs).Append("groupshared ").Append(element).Append(' ').Append(name).Append('[').Append(count).Append("];\n");
+		builder.Append(tabs).Append("groupshared ").Append(element).Append(' ').Append(name);
+		if (!memory.IsRaw)
+		{
+			builder.Append('[').Append(count).Append(']');
+		}
+		builder.Append(";\n");
 	}
 
 	private HashSet<UsilOperandType> GetUsedOperandTypes()

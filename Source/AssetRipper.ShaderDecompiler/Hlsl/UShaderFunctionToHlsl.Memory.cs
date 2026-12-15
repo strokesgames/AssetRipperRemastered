@@ -236,9 +236,13 @@ internal sealed partial class UShaderFunctionToHlsl
 	/// <summary>
 	/// The dword of raw thread group memory at a byte address plus <paramref name="component"/> dwords.
 	/// </summary>
-	private static string RawGroupDword(UsilOperand memory, UsilOperand byteAddress, int component)
+	private string RawGroupDword(UsilOperand memory, UsilOperand byteAddress, int component)
 	{
-		return $"{ResourceName(memory)}[{DwordIndex(byteAddress, component)}]";
+		if (FindThreadGroupMemory(memory) is { IsSingleDword: true })
+		{
+			return ResourceName(memory);
+		}
+		return $"{ResourceName(memory)}.data[{DwordIndex(byteAddress, component)}]";
 	}
 
 	/// <summary>
