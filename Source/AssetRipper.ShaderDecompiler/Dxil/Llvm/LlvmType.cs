@@ -12,6 +12,11 @@ namespace AssetRipper.ShaderDecompiler.Dxil.Llvm;
 internal sealed class LlvmType
 {
 	/// <summary>
+	/// The deepest nesting <see cref="ToString"/> writes out.
+	/// </summary>
+	private const int MaxFormatDepth = 16;
+
+	/// <summary>
 	/// What kind of type this is.
 	/// </summary>
 	public LlvmTypeKind Kind { get; set; } = LlvmTypeKind.Opaque;
@@ -87,6 +92,23 @@ internal sealed class LlvmType
 	/// <inheritdoc/>
 	public override string ToString()
 	{
+		return Format(0);
+	}
+
+	/// <summary>
+	/// The text of the type, with the parts nested deeper than <see cref="MaxFormatDepth"/> written as an ellipsis.
+	/// </summary>
+	/// <remarks>
+	/// A struct without a name is written with its members, and an identified struct may hold a pointer to itself, so
+	/// without the limit such a type would be written forever.
+	/// </remarks>
+	private string Format(int depth)
+	{
+		if (depth > MaxFormatDepth)
+		{
+			return "...";
+		}
+		int inner = depth + 1;
 		return Kind switch
 		{
 			LlvmTypeKind.Void => "void",
@@ -96,11 +118,11 @@ internal sealed class LlvmType
 			LlvmTypeKind.Label => "label",
 			LlvmTypeKind.Metadata => "metadata",
 			LlvmTypeKind.Integer => string.Create(CultureInfo.InvariantCulture, $"i{Width}"),
-			LlvmTypeKind.Pointer => $"{ElementType}*",
-			LlvmTypeKind.Array => string.Create(CultureInfo.InvariantCulture, $"[{Count} x {ElementType}]"),
-			LlvmTypeKind.Vector => string.Create(CultureInfo.InvariantCulture, $"<{Count} x {ElementType}>"),
-			LlvmTypeKind.Struct => Name.Length > 0 ? $"%{Name}" : $"{{ {string.Join(", ", Members)} }}",
-			LlvmTypeKind.Function => $"{ElementType} ({string.Join(", ", Members)})",
+			LlvmTypeKind.Pointer => $"{ElementType?.Format(inner)}*",
+			LlvmTypeKind.Array => string.Create(CultureInfo.InvariantCulture, $"[{Count} x {ElementType?.Format(inner)}]"),
+			LlvmTypeKind.Vector => string.Create(CultureInfo.InvariantCulture, $"<{Count} x {ElementType?.Format(inner)}>"),
+			LlvmTypeKind.Struct => Name.Length > 0 ? $"%{Name}" : $"{{ {string.Join(", ", Members.Select(m => m.Format(inner)))} }}",
+			LlvmTypeKind.Function => $"{ElementType?.Format(inner)} ({string.Join(", ", Members.Select(m => m.Format(inner)))})",
 			_ => Name.Length > 0 ? $"%{Name}" : "opaque",
 		};
 	}

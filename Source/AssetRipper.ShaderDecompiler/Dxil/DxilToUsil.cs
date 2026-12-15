@@ -30,6 +30,11 @@ namespace AssetRipper.ShaderDecompiler.Dxil;
 /// </remarks>
 internal sealed partial class DxilToUsil
 {
+	/// <summary>
+	/// The deepest nesting of array types and aggregate constants the converter follows; real programs stay far below it.
+	/// </summary>
+	private const int MaxNestingDepth = 64;
+
 	private readonly DxilContainer container;
 	private readonly DxilModuleInfo info;
 	private readonly Dictionary<LlvmValue, DxilValueSlot> slots = [];
@@ -645,18 +650,24 @@ internal sealed partial class DxilToUsil
 	}
 
 	/// <summary>
-	/// The number of scalars in a type built of arrays and scalars, or -1 for other types.
+	/// The number of scalars in a type built of arrays and scalars, or -1 for other types and for arrays nested deeper than
+	/// <see cref="MaxNestingDepth"/>.
 	/// </summary>
 	private static long GetScalarCount(LlvmType type)
 	{
-		if (type.IsFloatingPoint || type.IsInteger)
+		long count = 1;
+		for (int depth = 0; depth <= MaxNestingDepth; depth++)
 		{
-			return 1;
-		}
-		if (type.Kind == LlvmTypeKind.Array && type.ElementType is { } element)
-		{
-			long inner = GetScalarCount(element);
-			return inner < 0 ? -1 : inner * type.Count;
+			if (type.IsFloatingPoint || type.IsInteger)
+			{
+				return count;
+			}
+			if (type.Kind != LlvmTypeKind.Array || type.ElementType is not { } element)
+			{
+				return -1;
+			}
+			count *= type.Count;
+			type = element;
 		}
 		return -1;
 	}
@@ -713,8 +724,13 @@ internal sealed partial class DxilToUsil
 		return new DxilPointerSlot(array, 0, null);
 	}
 
-	private static void Flatten(LlvmConstant constant, List<LlvmConstant> scalars)
+	/// <exception cref="DxilException">The constant is nested deeper than <see cref="MaxNestingDepth"/>.</exception>
+	private static void Flatten(LlvmConstant constant, List<LlvmConstant> scalars, int depth = 0)
 	{
+		if (depth > MaxNestingDepth)
+		{
+			throw new DxilException("A global initializer is nested too deeply.");
+		}
 		switch (constant.Kind)
 		{
 			case LlvmConstantKind.Aggregate:
@@ -722,7 +738,7 @@ internal sealed partial class DxilToUsil
 				{
 					if (element is LlvmConstant elementConstant)
 					{
-						Flatten(elementConstant, scalars);
+						Flatten(elementConstant, scalars, depth + 1);
 					}
 				}
 				break;

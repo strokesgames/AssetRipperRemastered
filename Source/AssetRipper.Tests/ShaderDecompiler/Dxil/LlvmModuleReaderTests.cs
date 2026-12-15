@@ -70,6 +70,99 @@ internal class LlvmModuleReaderTests
 	}
 
 	[Test]
+	public async Task ArrayTypeOfItselfIsRejected()
+	{
+		DxilModuleBuilder builder = new();
+		int next = builder.EntryType + 1;
+		int array = builder.AddType(11, 4, (ulong)next);
+		builder.DefineEntry("main");
+		builder.Return();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(array).IsEqualTo(next);
+			await Assert.That(() => LlvmModuleReader.Read(builder.Build())).Throws<DxilException>().WithMessageContaining("referred to before it is defined");
+		}
+	}
+
+	[Test]
+	public async Task PointerToALaterArrayIsRejected()
+	{
+		DxilModuleBuilder builder = new();
+		int pointer = builder.AddType(8, (ulong)(builder.EntryType + 2), 0);
+		builder.ArrayType(4, pointer);
+		builder.DefineEntry("main");
+		builder.Return();
+
+		await Assert.That(() => LlvmModuleReader.Read(builder.Build())).Throws<DxilException>().WithMessageContaining("referred to before it is defined");
+	}
+
+	[Test]
+	public async Task NamedStructMayHoldAPointerToItself()
+	{
+		// LLVM writes the pointer before the struct it points to, so the pointer refers to a later entry.
+		DxilModuleBuilder builder = new();
+		int pointer = builder.AddType(8, (ulong)(builder.EntryType + 2), 0);
+		int node = builder.AddNamedStruct("struct.Node", builder.Float, pointer);
+		builder.DefineEntry("main");
+		builder.Return();
+
+		LlvmModule module = LlvmModuleReader.Read(builder.Build());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(node).IsEqualTo(pointer + 1);
+			await Assert.That(module.Functions[0].Name).IsEqualTo("main");
+		}
+	}
+
+	[Test]
+	public async Task StructWithoutANameThatHoldsAPointerToItselfIsWrittenWithAnEllipsis()
+	{
+		LlvmType node = new();
+		node.Kind = LlvmTypeKind.Struct;
+		LlvmType pointer = new();
+		pointer.Kind = LlvmTypeKind.Pointer;
+		pointer.ElementType = node;
+		node.Members.Add(pointer);
+
+		await Assert.That(node.ToString()).Contains("...");
+	}
+
+	[Test]
+	public async Task AggregateConstantThatContainsItselfIsRejected()
+	{
+		DxilModuleBuilder builder = new();
+		builder.DefineEntry("main");
+		int pair = builder.ArrayType(2, builder.Float);
+		DxilModuleBuilder.Value self = builder.Forward(pair);
+		DxilModuleBuilder.Value aggregate = builder.Aggregate(pair, builder.Constant(1f), self);
+		DxilModuleBuilder.Bind(self, aggregate);
+		builder.Return();
+
+		await Assert.That(() => LlvmModuleReader.Read(builder.Build())).Throws<DxilException>().WithMessageContaining("part of itself");
+	}
+
+	[Test]
+	public async Task AggregateConstantMayReferToALaterConstant()
+	{
+		// LLVM sorts constants by type, so an aggregate can come before its elements.
+		DxilModuleBuilder builder = new();
+		builder.DefineEntry("main");
+		int pair = builder.ArrayType(2, builder.Float);
+		DxilModuleBuilder.Value later = builder.Forward(builder.Float);
+		DxilModuleBuilder.Value aggregate = builder.Aggregate(pair, later, later);
+		DxilModuleBuilder.Bind(later, builder.Constant(2f));
+		builder.Global(pair, aggregate);
+		builder.Return();
+
+		LlvmModule module = LlvmModuleReader.Read(builder.Build());
+		LlvmConstant initializer = (LlvmConstant)module.Globals[0].Initializer!;
+
+		await Assert.That(initializer.Elements[1] is LlvmConstant { FloatValue: 2.0 }).IsTrue();
+	}
+
+	[Test]
 	public async Task PhiNodesMayReferToValuesDefinedLater()
 	{
 		DxilModuleBuilder builder = new();

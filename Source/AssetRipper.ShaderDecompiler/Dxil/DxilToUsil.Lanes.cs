@@ -94,19 +94,27 @@ internal sealed partial class DxilToUsil
 
 	private DxilResourceKind GetResourceKind(LlvmValue handle)
 	{
-		// The handle is created by createHandle(class, range id, ...), possibly wrapped by annotateHandle.
-		if (handle is LlvmInstruction { Opcode: LlvmOpcode.Call } call && call.Arguments.Length >= 3 && TryGetInteger(call.Arguments[0], out long number))
+		// The handle is created by createHandle(class, range id, ...), possibly wrapped by annotateHandle. Only malformed data
+		// wraps a handle more than once, possibly in itself, so the wrappers are followed a bounded number of times.
+		LlvmValue current = handle;
+		for (int depth = 0; depth <= MaxNestingDepth; depth++)
 		{
+			if (current is not LlvmInstruction { Opcode: LlvmOpcode.Call } call || call.Arguments.Length < 3 || !TryGetInteger(call.Arguments[0], out long number))
+			{
+				break;
+			}
 			ReadOnlySpan<LlvmValue> arguments = call.Arguments;
 			switch ((DxilOpCode)number)
 			{
 				case DxilOpCode.AnnotateHandle:
-					return GetResourceKind(arguments[1]);
+					current = arguments[1];
+					continue;
 				case DxilOpCode.CreateHandle when TryGetInteger(arguments[1], out long resourceClass) && TryGetInteger(arguments[2], out long rangeId):
 					return info.FindResource((DxilResourceClass)resourceClass, rangeId)?.Kind ?? DxilResourceKind.Texture2D;
 				case DxilOpCode.CreateHandleFromBinding when FindBoundResource(arguments[1]) is { } bound:
 					return bound.Kind;
 			}
+			break;
 		}
 		return DxilResourceKind.Texture2D;
 	}

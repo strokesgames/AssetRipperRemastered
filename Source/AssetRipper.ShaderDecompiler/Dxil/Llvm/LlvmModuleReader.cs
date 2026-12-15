@@ -136,6 +136,7 @@ internal sealed class LlvmModuleReader
 	{
 		string pendingName = string.Empty;
 		int index = 0;
+		HashSet<int> forwardReferences = [];
 		foreach (BitcodeRecord record in block.Records)
 		{
 			if (record.Code == 1)
@@ -174,7 +175,7 @@ internal sealed class LlvmModuleReader
 					break;
 				case 8:
 					type.Kind = LlvmTypeKind.Pointer;
-					type.ElementType = GetOrCreateType((int)record.Get(0));
+					type.ElementType = GetTypeOperand(record.Get(0), index, forwardReferences);
 					type.AddressSpace = (int)record.Get(1);
 					pointerTypes.TryAdd((type.ElementType, type.AddressSpace), type);
 					break;
@@ -182,10 +183,10 @@ internal sealed class LlvmModuleReader
 					// FUNCTION_OLD: [vararg, attrid, retty, paramty...]
 					type.Kind = LlvmTypeKind.Function;
 					type.IsVarArg = record.Get(0) != 0;
-					type.ElementType = GetOrCreateType((int)record.Get(2));
+					type.ElementType = GetTypeOperand(record.Get(2), index, forwardReferences);
 					for (int i = 3; i < record.Operands.Length; i++)
 					{
-						type.Members.Add(GetOrCreateType((int)record.Operands[i]));
+						type.Members.Add(GetTypeOperand(record.Operands[i], index, forwardReferences));
 					}
 					break;
 				case 10:
@@ -194,12 +195,12 @@ internal sealed class LlvmModuleReader
 				case 11:
 					type.Kind = LlvmTypeKind.Array;
 					type.Count = (long)record.Get(0);
-					type.ElementType = GetOrCreateType((int)record.Get(1));
+					type.ElementType = GetTypeOperand(record.Get(1), index, forwardReferences);
 					break;
 				case 12:
 					type.Kind = LlvmTypeKind.Vector;
 					type.Count = (long)record.Get(0);
-					type.ElementType = GetOrCreateType((int)record.Get(1));
+					type.ElementType = GetTypeOperand(record.Get(1), index, forwardReferences);
 					break;
 				case 16:
 					type.Kind = LlvmTypeKind.Metadata;
@@ -214,25 +215,45 @@ internal sealed class LlvmModuleReader
 					}
 					for (int i = 1; i < record.Operands.Length; i++)
 					{
-						type.Members.Add(GetOrCreateType((int)record.Operands[i]));
+						type.Members.Add(GetTypeOperand(record.Operands[i], index, forwardReferences));
 					}
 					break;
 				case 21:
 					// FUNCTION: [vararg, retty, paramty...]
 					type.Kind = LlvmTypeKind.Function;
 					type.IsVarArg = record.Get(0) != 0;
-					type.ElementType = GetOrCreateType((int)record.Get(1));
+					type.ElementType = GetTypeOperand(record.Get(1), index, forwardReferences);
 					for (int i = 2; i < record.Operands.Length; i++)
 					{
-						type.Members.Add(GetOrCreateType((int)record.Operands[i]));
+						type.Members.Add(GetTypeOperand(record.Operands[i], index, forwardReferences));
 					}
 					break;
 				default:
 					type.Kind = LlvmTypeKind.Other;
 					break;
 			}
+			// LLVM writes the parts of a type before it; only named and opaque structs may be referred to earlier, which is
+			// how a struct can hold a pointer to itself. Any other type that a type refers to ahead would let it contain itself.
+			if (forwardReferences.Contains(index) && record.Code is not (6 or 20))
+			{
+				throw new DxilException($"Type {index} is referred to before it is defined, which only named structs may be.");
+			}
 			index++;
 		}
+	}
+
+	/// <summary>
+	/// The type that operand <paramref name="operand"/> of type table entry <paramref name="index"/> refers to, recording a
+	/// reference to that entry or a later one.
+	/// </summary>
+	private LlvmType GetTypeOperand(ulong operand, int index, HashSet<int> forwardReferences)
+	{
+		int target = (int)operand;
+		if (target >= index)
+		{
+			forwardReferences.Add(target);
+		}
+		return GetOrCreateType(target);
 	}
 
 	private LlvmType GetOrCreateType(int index)
@@ -422,6 +443,53 @@ internal sealed class LlvmModuleReader
 			if (constant.ElementIds.Length > 0)
 			{
 				constant.Elements = constant.ElementIds.Select(id => GetValue(values, id)).ToArray();
+			}
+		}
+		CheckAcyclic(created);
+	}
+
+	/// <summary>
+	/// Checks that no constant is a part of itself.
+	/// </summary>
+	/// <remarks>
+	/// A constant may refer to one that comes later in the block, so the ids cannot be checked one by one. Without the check,
+	/// code that follows the parts of aggregates could recurse until the stack overflows, which no handler could catch. The
+	/// walk keeps its own stack for the same reason.
+	/// </remarks>
+	/// <exception cref="DxilException">A constant is a part of itself.</exception>
+	private static void CheckAcyclic(List<LlvmConstant> constants)
+	{
+		// False while the parts of a constant are being walked, true once they are all done.
+		Dictionary<LlvmConstant, bool> finished = [];
+		Stack<(LlvmConstant Constant, int Next)> stack = [];
+		foreach (LlvmConstant root in constants)
+		{
+			if (!finished.TryAdd(root, false))
+			{
+				continue;
+			}
+			stack.Push((root, 0));
+			while (stack.Count > 0)
+			{
+				(LlvmConstant constant, int next) = stack.Pop();
+				if (next == constant.Elements.Length)
+				{
+					finished[constant] = true;
+					continue;
+				}
+				stack.Push((constant, next + 1));
+				if (constant.Elements[next] is not LlvmConstant part)
+				{
+					continue;
+				}
+				if (finished.TryAdd(part, false))
+				{
+					stack.Push((part, 0));
+				}
+				else if (!finished[part])
+				{
+					throw new DxilException("A constant is a part of itself.");
+				}
 			}
 		}
 	}

@@ -378,6 +378,33 @@ internal class DxilProgramConverterTests
 	}
 
 	[Test]
+	public async Task AHandleThatAnnotatesItselfIsReportedAsUnsupported()
+	{
+		// Only malformed data wraps a handle in itself; the resource kind lookup must not follow the wrapper forever.
+		DxilTestShader shader = PixelShader();
+		shader.AddTexture(0);
+		shader.AddSampler(0);
+		DxilModuleBuilder m = shader.Module;
+		int properties = m.AddNamedStruct("dx.types.ResourceProperties", m.Int32, m.Int32);
+		Value annotate = m.Operation("annotateHandle", m.Handle, m.Handle, properties);
+		Value self = m.Forward(m.Handle);
+		Value texture = m.Call(annotate, 216, self, m.Aggregate(properties, m.Int(2), m.Int(0)))!;
+		DxilModuleBuilder.Bind(self, texture);
+		Value sampler = CreateHandle(shader, 3, 0, 0);
+		Value sample = m.Call(m.Operation("sample.f32", m.ResourceResult, m.Handle, m.Handle, m.Float, m.Float, m.Float, m.Float, m.Int32, m.Int32, m.Int32, m.Float),
+			60, texture, sampler, LoadInput(shader, 0, 0), LoadInput(shader, 0, 1), m.Undef(m.Float), m.Undef(m.Float), m.Int(0), m.Int(0), m.Undef(m.Int32), m.Undef(m.Float))!;
+		for (int i = 0; i < 4; i++)
+		{
+			StoreOutput(shader, i, m.Extract(sample, i, m.Float));
+		}
+		m.Return();
+
+		UShaderProgram program = Convert(shader);
+
+		await Assert.That(program.UnsupportedInstructions).Contains(u => u.Contains("annotateHandle", StringComparison.Ordinal));
+	}
+
+	[Test]
 	public async Task ADiscardTestsItsCondition()
 	{
 		DxilTestShader shader = PixelShader();
