@@ -38,6 +38,7 @@ internal static class ShaderVariantCollector
 		{
 			AddSubPrograms(subPrograms, shader, program, stage, platform, version, buildTarget, nameTable);
 		}
+		Vulkan.VulkanStageExpander.AddCombinedStages(subPrograms, platform, blob, version);
 
 		List<(ShaderSubProgramReference SubProgram, ShaderKeywordSet Keywords)> keyed = new(subPrograms.Count);
 		foreach (ShaderSubProgramReference subProgram in subPrograms)

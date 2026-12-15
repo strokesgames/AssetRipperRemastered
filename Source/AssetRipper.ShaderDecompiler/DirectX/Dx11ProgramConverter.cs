@@ -31,7 +31,7 @@ internal static class Dx11ProgramConverter
 /// <summary>
 /// The result of converting one Direct3D 11 sub-program.
 /// </summary>
-/// <param name="Container">The parsed DXBC container.</param>
+/// <param name="Container">The parsed DXBC container, or null for a program converted from another format.</param>
 /// <param name="Program">The USIL program.</param>
 /// <param name="Parameters">The parameters used to name registers.</param>
-internal sealed record class Dx11ConvertedProgram(DxbcContainer Container, UShaderProgram Program, ShaderParameters Parameters);
+internal sealed record class Dx11ConvertedProgram(DxbcContainer? Container, UShaderProgram Program, ShaderParameters Parameters);
