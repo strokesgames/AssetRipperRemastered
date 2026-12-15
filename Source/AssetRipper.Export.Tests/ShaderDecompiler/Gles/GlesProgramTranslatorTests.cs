@@ -416,14 +416,6 @@ internal class GlesProgramTranslatorTests
 	}
 
 	[Test]
-	public async Task ExternalTexturesAreRejectedWithAReason()
-	{
-		string program = GlesTestPrograms.Program("#version 100\n#extension GL_OES_EGL_image_external : require\nvoid main() { }", "#version 100\nvoid main() { }");
-
-		await Assert.That(() => GlesProgramTranslator.Translate(program)).Throws<GlslTranslationException>().WithMessageContaining("GL_OES_EGL_image_external", StringComparison.Ordinal);
-	}
-
-	[Test]
 	public async Task MultiviewUsesUnitysMultiviewDeclaration()
 	{
 		// UNITY_DECLARE_MULTIVIEW(2) declares this constant buffer, which HLSLcc turns into gl_ViewID_OVR and num_views.

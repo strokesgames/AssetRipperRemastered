@@ -59,11 +59,6 @@ internal static class GlesProgramTranslator
 		program.GlslVersion = vertexText.IsEs && vertexText.Version != 100
 			? string.Create(CultureInfo.InvariantCulture, $"{vertexText.Version} es")
 			: vertexText.Version.ToString(CultureInfo.InvariantCulture);
-		if (vertexText.Extensions.Contains("GL_OES_EGL_image_external", StringComparer.Ordinal) || fragmentText.Extensions.Contains("GL_OES_EGL_image_external", StringComparer.Ordinal))
-		{
-			throw new GlslTranslationException("External OES textures (GL_OES_EGL_image_external) have no Direct3D equivalent.");
-		}
-
 		GlslTranslationUnit vertexUnit = GlslParser.Parse(vertexText.Text);
 		GlslTranslationUnit fragmentUnit = GlslParser.Parse(fragmentText.Text);
 		GlslStageTranslator vertex = new(GlesShaderStage.Vertex, vertexUnit, null, options);
@@ -136,6 +131,7 @@ internal static class GlesProgramTranslator
 		int nextTexcoord = 0;
 		foreach (GlesInterfaceVariable input in vertex.Inputs)
 		{
+			RejectArray(input);
 			bool parsed = GlesSemantic.TryParse(input.Name, out GlesSemantic semantic);
 			if (!parsed || semantics.Contains(semantic.Text))
 			{
@@ -164,15 +160,23 @@ internal static class GlesProgramTranslator
 				// Declared by both stages: the vertex declaration already made the member for both.
 				continue;
 			}
-			if (!GlesSemantic.TryParse(variable.Name, out GlesSemantic semantic) || semantics.Contains(semantic.Text))
+			int count = Math.Max(variable.Type.ArrayLength, 1);
+			if (!GlesSemantic.TryParse(variable.Name, out GlesSemantic semantic) || !AreFree(semantics, semantic, count))
 			{
-				semantic = AllocateTexcoord(semantics, ref nextTexcoord);
+				semantic = AllocateTexcoord(semantics, ref nextTexcoord, count);
 			}
-			semantics.Add(semantic.Text);
+			for (int element = 0; element < count; element++)
+			{
+				semantics.Add((semantic with { Index = semantic.Index + element }).Text);
+			}
 			GlesInterfaceVariable? fragmentDeclaration = fragment.Inputs.FirstOrDefault(i => string.Equals(i.Name, variable.Name, StringComparison.Ordinal));
+			if (fragmentDeclaration is not null && fragmentDeclaration.Type.ArrayLength != variable.Type.ArrayLength)
+			{
+				throw new GlslTranslationException($"The stages declare the varying {variable.Name} as {variable.Type} and {fragmentDeclaration.Type}.");
+			}
 			string modifier = GetInterpolation((fragmentDeclaration ?? variable).Qualifiers, variable.Type);
 			string name = UniqueName(semantic.MemberName, result);
-			result.Add(new GlesStructMember(name, variable.Type.ToHlsl(), semantic.Text, modifier));
+			result.Add(new GlesStructMember(name, variable.Type.ToHlsl(), semantic.Text, modifier, variable.Type.IsArray ? variable.Type.ArrayLength : 0));
 			vertexMembers[variable.Name] = $"{GlesBuiltinVariables.Output}.{name}";
 			fragmentMembers[variable.Name] = $"{GlesBuiltinVariables.FragmentInput}.{name}";
 		}
@@ -185,6 +189,7 @@ internal static class GlesProgramTranslator
 		int nextTarget = 0;
 		foreach (GlesInterfaceVariable output in fragment.Outputs)
 		{
+			RejectArray(output);
 			GlesSemantic semantic;
 			if (GlesSemantic.TryParse(output.Name, out GlesSemantic parsed) && parsed.Name.StartsWith("SV_", StringComparison.Ordinal))
 			{
@@ -203,15 +208,41 @@ internal static class GlesProgramTranslator
 		return result;
 	}
 
-	private static GlesSemantic AllocateTexcoord(HashSet<string> semantics, ref int next)
+	private static GlesSemantic AllocateTexcoord(HashSet<string> semantics, ref int next, int count = 1)
 	{
-		while (semantics.Contains(string.Create(CultureInfo.InvariantCulture, $"TEXCOORD{next}")))
+		while (!AreFree(semantics, new GlesSemantic("TEXCOORD", next), count))
 		{
 			next++;
 		}
 		GlesSemantic semantic = new("TEXCOORD", next);
-		next++;
+		next += count;
 		return semantic;
+	}
+
+	/// <summary>
+	/// Whether <paramref name="count"/> consecutive indices of <paramref name="semantic"/>, from its own index, are unused.
+	/// </summary>
+	private static bool AreFree(HashSet<string> semantics, GlesSemantic semantic, int count)
+	{
+		for (int element = 0; element < count; element++)
+		{
+			if (semantics.Contains((semantic with { Index = semantic.Index + element }).Text))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/// <summary>
+	/// Vertex inputs and fragment outputs have no array form in the output structs.
+	/// </summary>
+	private static void RejectArray(GlesInterfaceVariable variable)
+	{
+		if (variable.Type.IsArray)
+		{
+			throw new GlslTranslationException($"The interface variable {variable.Name} of type {variable.Type} is not supported.");
+		}
 	}
 
 	private static string UniqueName(string name, List<GlesStructMember> members)

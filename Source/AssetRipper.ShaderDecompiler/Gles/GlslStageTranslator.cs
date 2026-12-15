@@ -302,7 +302,9 @@ internal sealed class GlslStageTranslator
 		foreach (GlslDeclarator declarator in declaration.Declarators)
 		{
 			GlslType type = ResolveDeclaratorType(baseType, declaration.Type, declarator);
-			if (type.IsArray || !type.IsNumeric)
+			// Sized arrays are allowed: a varying array (such as the gl_TexCoord array of GLSL programs) is an array member whose
+			// elements take consecutive semantic indices. The program rejects arrays where Direct3D has no such form.
+			if (type.ArrayLength < 0 || !type.IsNumeric)
 			{
 				throw new GlslTranslationException($"The interface variable {declarator.Name} of type {type} is not supported.");
 			}
