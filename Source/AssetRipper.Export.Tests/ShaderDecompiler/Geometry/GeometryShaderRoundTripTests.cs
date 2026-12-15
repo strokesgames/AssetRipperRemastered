@@ -146,4 +146,33 @@ internal class GeometryShaderRoundTripTests
 			await StageChainRoundTrip.AssertSamePrograms(result);
 		}
 	}
+
+	[Test]
+	public async Task PatchInputKeepsItsControlPointCount()
+	{
+		// A geometry shader can take a patch of control points instead of a primitive; the input has no primitive keyword then.
+		StageChainRoundTrip.Result result = StageChainRoundTrip.RunGeometry(Declarations + """
+			struct g2f { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; };
+			[maxvertexcount(4)]
+			void geom(InputPatch<v2g, 4> patch, inout TriangleStream<g2f> stream)
+			{
+				[unroll] for (int i = 0; i < 4; i++)
+				{
+					g2f o;
+					o.positionCS = mul(unity_MatrixVP, float4(patch[i ^ (i >> 1)].positionWS + patch[i].normalWS * _Extrude, 1.0));
+					o.uv = patch[i].uv;
+					stream.Append(o);
+				}
+			}
+			float4 frag(g2f i) : SV_Target { return float4(i.uv, 0.0, 1.0); }
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Programs["geom"].StageInfo?.InputPrimitive).IsEqualTo(string.Empty);
+			await Assert.That(result.Programs["geom"].StageInfo?.InputVertexCount).IsEqualTo(4);
+			await Assert.That(result.Hlsl).Contains("void geom(InputPatch<v2g, 4> i, inout TriangleStream<g2f> stream)");
+			await StageChainRoundTrip.AssertSamePrograms(result);
+		}
+	}
 }
