@@ -1,5 +1,6 @@
 using AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace AssetRipper.ShaderDecompiler.ShaderGraph.Graph;
@@ -17,6 +18,7 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Graph;
 internal sealed class Vectorizer(SgExpressionFactory factory)
 {
 	private readonly Dictionary<string, VectorExpression> interned = new(StringComparer.Ordinal);
+	private readonly Dictionary<SgExpression, VectorExpression> scalars = [];
 	private int nextId;
 
 	/// <summary>
@@ -24,6 +26,8 @@ internal sealed class Vectorizer(SgExpressionFactory factory)
 	/// </summary>
 	public VectorExpression Vectorize(IReadOnlyList<SgExpression> lanes)
 	{
+		// Deep expressions throw a catchable exception here instead of overflowing the stack, which would end the export.
+		RuntimeHelpers.EnsureSufficientExecutionStack();
 		if (lanes.Count == 1 || lanes.All(l => ReferenceEquals(l, lanes[0])))
 		{
 			return Scalar(lanes[0]);
@@ -72,7 +76,22 @@ internal sealed class Vectorizer(SgExpressionFactory factory)
 	/// <summary>
 	/// The one-component expression of <paramref name="expression"/>.
 	/// </summary>
+	/// <remarks>
+	/// Memoized per node: the lanes share subexpressions, and walking them as a tree takes time exponential in the sharing.
+	/// </remarks>
 	public VectorExpression Scalar(SgExpression expression)
+	{
+		if (scalars.TryGetValue(expression, out VectorExpression? known))
+		{
+			return known;
+		}
+		RuntimeHelpers.EnsureSufficientExecutionStack();
+		VectorExpression result = CreateScalar(expression);
+		scalars[expression] = result;
+		return result;
+	}
+
+	private VectorExpression CreateScalar(SgExpression expression)
 	{
 		switch (expression.Op)
 		{

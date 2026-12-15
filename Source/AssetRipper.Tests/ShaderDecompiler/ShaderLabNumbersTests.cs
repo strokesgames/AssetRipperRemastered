@@ -20,6 +20,16 @@ internal class ShaderLabNumbersTests
 	}
 
 	[Test]
+	[Arguments(6, 6)]
+	[Arguments(-1, -1)]
+	[Arguments(0, 0)]
+	[Arguments(1077936128, 3)]
+	public async Task IntegerDefaultsAreReadAsTheIntegerTheyHold(int bits, int expected)
+	{
+		await Assert.That(ShaderLabNumbers.ReadIntegerDefault(BitConverter.Int32BitsToSingle(bits))).IsEqualTo(expected);
+	}
+
+	[Test]
 	[Arguments(3f, "3")]
 	[Arguments(-2f, "-2")]
 	[Arguments(2.6f, "3")]

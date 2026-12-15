@@ -2,6 +2,7 @@ using AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Programs;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Target;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
 
@@ -61,15 +62,35 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		}
 
 		RemoveTargetSaturate(blocks);
-		if (!settings.AlphaClip)
+		if (settings.AllowMaterialOverride)
 		{
-			blocks.Remove(SurfaceBlockKind.AlphaClipThreshold);
+			// With Allow Material Override, Shader Graph keeps both blocks active, because materials can turn clipping and
+			// transparency on; a value that no variant shows is not recovered rather than left out.
+			NoteUnreadAlpha(blocks);
 		}
-		if (!settings.AlphaClip && settings.SurfaceType == 0)
+		else
 		{
-			blocks.Remove(SurfaceBlockKind.Alpha);
+			if (!settings.AlphaClip)
+			{
+				blocks.Remove(SurfaceBlockKind.AlphaClipThreshold);
+			}
+			if (!settings.AlphaClip && settings.SurfaceType == 0)
+			{
+				blocks.Remove(SurfaceBlockKind.Alpha);
+			}
 		}
 		return blocks;
+	}
+
+	private static void NoteUnreadAlpha(Dictionary<SurfaceBlockKind, SurfaceBlock> blocks)
+	{
+		foreach (SurfaceBlockKind kind in (ReadOnlySpan<SurfaceBlockKind>)[SurfaceBlockKind.Alpha, SurfaceBlockKind.AlphaClipThreshold])
+		{
+			if (blocks.TryGetValue(kind, out SurfaceBlock? block) && block.Status == SurfaceBlockStatus.NotRecovered)
+			{
+				block.Notes.Add("Allow Material Override keeps this block, but no variant in the build clips or blends with it, so its value could not be read.");
+			}
+		}
 	}
 
 	/// <summary>
@@ -174,15 +195,22 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		return found is not null;
 	}
 
+	/// <summary>
+	/// Reads the vertex normal or tangent block from the world space direction the DepthNormals or forward vertex program
+	/// outputs.
+	/// </summary>
+	/// <remarks>
+	/// The direction is usually a transform of the mesh attribute. A graph can also set the block to a value that does not
+	/// read the attribute, such as a constant up vector for foliage; the transform is then of that value. Only when no vertex
+	/// program outputs a transformed direction at all (an Unlit graph without a DepthNormals pass) is the block left at its
+	/// default, the mesh value; a transformed direction that cannot be read back leaves the block not recovered.
+	/// </remarks>
 	private void ExtractVertexDirection(GraphPassSet passes, SurfaceBlock block, string attribute, string matrix, bool vectorOnLeft, string defaultSemantic)
 	{
-		foreach (GraphPassProgram pass in new[] { passes.DepthNormals, passes.Forward }.OfType<GraphPassProgram>())
+		GraphPassProgram[] sources = [.. new[] { passes.DepthNormals, passes.Forward }.OfType<GraphPassProgram>().Where(p => p.Vertex is not null)];
+		foreach (GraphPassProgram pass in sources)
 		{
-			if (pass.Vertex is null)
-			{
-				continue;
-			}
-			foreach (SgExpression?[] lanes in pass.Vertex.Outputs.Values)
+			foreach (SgExpression?[] lanes in pass.Vertex!.Outputs.Values)
 			{
 				for (int start = 0; start + 2 < lanes.Length; start++)
 				{
@@ -191,7 +219,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 						continue;
 					}
 					SgExpression direction = SgExpressionQueries.StripNormalization(first, factory);
-					if (!SgExpressionQueries.TryDecomposeTransform(direction, matrix, 0, vectorOnLeft, factory, out SgExpression[]? local, out bool translated) || translated)
+					if (!SgExpressionQueries.TryDecomposeTransform(direction, matrix, 0, vectorOnLeft, factory, out SgExpression[]? local, out bool translated, true) || translated)
 					{
 						continue;
 					}
@@ -208,12 +236,67 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 				}
 			}
 		}
-		block.SetDefault(string.Empty, "No transformed copy of the vertex direction was found; the mesh value is assumed.");
+
+		foreach (GraphPassProgram pass in sources)
+		{
+			List<SgExpression[]> candidates = FindDirectionsNotFromTheMesh(pass.Vertex!, matrix, vectorOnLeft);
+			if (candidates.Count == 1)
+			{
+				block.SetRecovered([.. candidates[0].Select(ToGraphInputs)], $"{pass.Name} vertex program");
+				block.Notes.Add($"The vertex program transforms a direction that does not read the mesh {attribute}; the block is that direction.");
+				return;
+			}
+			if (candidates.Count > 1)
+			{
+				block.Notes.Add($"The {pass.Name} vertex program transforms {candidates.Count.ToString(CultureInfo.InvariantCulture)} directions that do not read the mesh {attribute}, so which one is the block is unknown.");
+				return;
+			}
+		}
+
+		if (sources.Length == 0)
+		{
+			block.Notes.Add("No DepthNormals or forward vertex program could be read, so the direction is unknown.");
+			return;
+		}
+		foreach (GraphPassProgram pass in sources)
+		{
+			if (pass.Vertex!.Outputs.Values.Any(lanes => lanes.Any(lane => lane is not null && SgExpressionQueries.IsTransformedDirection(lane, matrix, vectorOnLeft, factory))))
+			{
+				block.Notes.Add($"The {pass.Name} vertex program outputs a direction transformed by {matrix} that could not be read back.");
+				return;
+			}
+		}
+		block.SetDefault(string.Empty, "No vertex program outputs a transformed copy of the vertex direction; the mesh value is assumed.");
+	}
+
+	/// <summary>
+	/// The distinct directions <paramref name="vertex"/> outputs transformed by <paramref name="matrix"/> that read neither the
+	/// mesh normal nor the mesh tangent.
+	/// </summary>
+	private List<SgExpression[]> FindDirectionsNotFromTheMesh(ProgramEvaluation vertex, string matrix, bool vectorOnLeft)
+	{
+		List<SgExpression[]> found = [];
+		foreach (SgExpression?[] lanes in vertex.Outputs.Values)
+		{
+			for (int start = 0; start + 2 < lanes.Length; start++)
+			{
+				if (!SgExpressionQueries.TryDecomposeDirection(lanes, start, matrix, vectorOnLeft, factory, out SgExpression[]? local)
+					|| local.Any(c => SgExpressionQueries.Reads(c, SgSourceKind.Attribute, "NORMAL") || SgExpressionQueries.Reads(c, SgSourceKind.Attribute, "TANGENT")))
+				{
+					continue;
+				}
+				if (!found.Any(f => f.SequenceEqual(local)))
+				{
+					found.Add(local);
+				}
+			}
+		}
+		return found;
 	}
 
 	private void ExtractAlphaClip(GraphPassSet passes, Dictionary<SurfaceBlockKind, SurfaceBlock> blocks)
 	{
-		foreach (GraphPassProgram pass in new[] { passes.DepthOnly, passes.ShadowCaster, passes.Universal2D, passes.Forward }.OfType<GraphPassProgram>())
+		foreach (GraphPassProgram pass in new[] { passes.DepthOnly, passes.ShadowCaster, passes.Universal2D, passes.Forward, passes.AlphaClipVariant }.OfType<GraphPassProgram>())
 		{
 			if (pass.Fragment is null || pass.Fragment.Discards.Count == 0)
 			{
@@ -224,6 +307,14 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 			{
 				blocks[SurfaceBlockKind.Alpha].Notes.Add($"The {pass.Name} pass discards, but not as clip(alpha - threshold).");
 				continue;
+			}
+			if (ReferenceEquals(pass, passes.AlphaClipVariant))
+			{
+				// Materials turn clipping on with the keyword; the graph's own default stays off.
+				blocks[SurfaceBlockKind.Alpha].SetRecovered([alpha], $"{pass.Name} pass discard (_ALPHATEST_ON variant)");
+				blocks[SurfaceBlockKind.AlphaClipThreshold].SetRecovered([threshold], $"{pass.Name} pass discard (_ALPHATEST_ON variant)");
+				settings.Notes.Add($"Alpha Clipping stays off by default, but materials can turn it on: the _ALPHATEST_ON variant of the {pass.Name} pass discards with clip(alpha - threshold).");
+				return;
 			}
 			settings.AlphaClip = true;
 			blocks[SurfaceBlockKind.Alpha].SetRecovered([alpha], $"{pass.Name} pass discard");
@@ -791,6 +882,8 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		{
 			return known;
 		}
+		// Deep expressions throw a catchable exception here instead of overflowing the stack, which would end the export.
+		RuntimeHelpers.EnsureSufficientExecutionStack();
 		bool result = expression.Op switch
 		{
 			SgOp.Unknown => false,

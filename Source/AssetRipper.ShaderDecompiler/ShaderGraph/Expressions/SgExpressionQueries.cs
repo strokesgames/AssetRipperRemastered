@@ -218,8 +218,10 @@ internal static class SgExpressionQueries
 	/// <param name="factory">The factory.</param>
 	/// <param name="vector">The three components of the transformed vector.</param>
 	/// <param name="hasTranslation">Whether the lane adds the translation element, as a position transform does.</param>
+	/// <param name="allowMissing">Whether a component without a product is 0, as when the compiler folded a constant 0 away;
+	/// otherwise every component must have one.</param>
 	public static bool TryDecomposeTransform(SgExpression lane, string matrix, int index, bool vectorOnLeft, SgExpressionFactory factory,
-		[NotNullWhen(true)] out SgExpression[]? vector, out bool hasTranslation)
+		[NotNullWhen(true)] out SgExpression[]? vector, out bool hasTranslation, bool allowMissing = false)
 	{
 		vector = null;
 		hasTranslation = false;
@@ -270,12 +272,69 @@ internal static class SgExpressionQueries
 			}
 			found[other] = factory.Multiply(factors);
 		}
-		if (found.Any(f => f is null))
+		if (allowMissing ? found.All(f => f is null) : found.Any(f => f is null))
 		{
 			return false;
 		}
-		vector = [found[0]!, found[1]!, found[2]!];
+		vector = [.. found.Select(f => f ?? factory.Constant(0))];
 		return true;
+	}
+
+	/// <summary>
+	/// Reads the vector that lanes <paramref name="start"/> to <paramref name="start"/> + 2 transform, when the three lanes are
+	/// the normalized product of <paramref name="matrix"/> without translation and one vector, as a vertex program writes a
+	/// world space direction. Components the compiler folded to 0 are allowed.
+	/// </summary>
+	/// <param name="lanes">The lanes of an output.</param>
+	/// <param name="start">The lane of the x component.</param>
+	/// <param name="matrix">The matrix member name.</param>
+	/// <param name="vectorOnLeft">True for <c>mul(v, M)</c>.</param>
+	/// <param name="factory">The factory.</param>
+	/// <param name="vector">The transformed vector, the same for all three lanes.</param>
+	public static bool TryDecomposeDirection(IReadOnlyList<SgExpression?> lanes, int start, string matrix, bool vectorOnLeft, SgExpressionFactory factory,
+		[NotNullWhen(true)] out SgExpression[]? vector)
+	{
+		vector = null;
+		if (start < 0 || start + 2 >= lanes.Count)
+		{
+			return false;
+		}
+		for (int component = 0; component < 3; component++)
+		{
+			if (lanes[start + component] is not { } lane
+				|| !TryDecomposeTransform(StripNormalization(lane, factory), matrix, component, vectorOnLeft, factory, out SgExpression[]? local, out bool translated, true)
+				|| translated)
+			{
+				return false;
+			}
+			if (vector is null)
+			{
+				vector = local;
+			}
+			else if (!vector.SequenceEqual(local))
+			{
+				vector = null;
+				return false;
+			}
+		}
+		return vector is not null;
+	}
+
+	/// <summary>
+	/// Whether <paramref name="lane"/> is one component of a direction transformed by <paramref name="matrix"/>: a normalized
+	/// product with the matrix, without translation.
+	/// </summary>
+	public static bool IsTransformedDirection(SgExpression lane, string matrix, bool vectorOnLeft, SgExpressionFactory factory)
+	{
+		SgExpression direction = StripNormalization(lane, factory);
+		for (int component = 0; component < 3; component++)
+		{
+			if (TryDecomposeTransform(direction, matrix, component, vectorOnLeft, factory, out _, out bool translated, true) && !translated)
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/// <summary>

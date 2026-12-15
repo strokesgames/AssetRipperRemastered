@@ -43,6 +43,7 @@ public static class ShaderRecoveryReportWriter
 		json.WriteStartObject("totals");
 		json.WriteNumber("shaders", entries.Count);
 		json.WriteNumber("decompiled", totals.Decompiled);
+		json.WriteNumber("nothingToDecompile", totals.NothingToDecompile);
 		json.WriteNumber("dummyFallback", totals.DummyFallback);
 		json.WriteNumber("source", totals.Source);
 		json.WriteNumber("ok", totals.Ok);
@@ -66,6 +67,7 @@ public static class ShaderRecoveryReportWriter
 			json.WriteString("platform", platform.Platform);
 			json.WriteNumber("shaders", platform.Shaders);
 			json.WriteNumber("decompiled", platform.Decompiled);
+			json.WriteNumber("nothingToDecompile", platform.NothingToDecompile);
 			json.WriteNumber("dummyFallback", platform.DummyFallback);
 			json.WriteEndObject();
 		}
@@ -185,7 +187,8 @@ public static class ShaderRecoveryReportWriter
 
 		md.Append("| Measure | Count |\n|---|---|\n");
 		md.Append(CultureInfo.InvariantCulture, $"| Shaders | {entries.Count} |\n");
-		md.Append(CultureInfo.InvariantCulture, $"| Decompiled | {totals.Decompiled} (complete {totals.Ok}, partial {totals.Partial}, nothing to decompile {totals.Decompiled - totals.Ok - totals.Partial}) |\n");
+		md.Append(CultureInfo.InvariantCulture, $"| Decompiled | {totals.Decompiled} (complete {totals.Ok}, partial {totals.Partial}) |\n");
+		md.Append(CultureInfo.InvariantCulture, $"| Nothing to decompile (no passes, written without sub-shaders) | {totals.NothingToDecompile} |\n");
 		md.Append(CultureInfo.InvariantCulture, $"| Dummy shader fallbacks | {totals.DummyFallback} |\n");
 		md.Append(CultureInfo.InvariantCulture, $"| Exported from source text | {totals.Source} |\n");
 		md.Append(CultureInfo.InvariantCulture, $"| Passes | {totals.Passes} |\n");
@@ -197,10 +200,10 @@ public static class ShaderRecoveryReportWriter
 		}
 		md.Append(CultureInfo.InvariantCulture, $"| Decompilation time | {totals.DecompilationTime.TotalSeconds:0.0} s |\n\n");
 
-		md.Append("## Platforms\n\n| Platform | Shaders | Decompiled | Dummy fallback |\n|---|---|---|---|\n");
+		md.Append("## Platforms\n\n| Platform | Shaders | Decompiled | Nothing to decompile | Dummy fallback |\n|---|---|---|---|---|\n");
 		foreach (PlatformTotals platform in PlatformTotals.Compute(entries))
 		{
-			md.Append(CultureInfo.InvariantCulture, $"| {Cell(platform.Platform)} | {platform.Shaders} | {platform.Decompiled} | {platform.DummyFallback} |\n");
+			md.Append(CultureInfo.InvariantCulture, $"| {Cell(platform.Platform)} | {platform.Shaders} | {platform.Decompiled} | {platform.NothingToDecompile} | {platform.DummyFallback} |\n");
 		}
 		md.Append('\n');
 
@@ -243,13 +246,13 @@ public static class ShaderRecoveryReportWriter
 	}
 
 	/// <summary>
-	/// One line for the log: how many shaders were decompiled and how many fell back.
+	/// One line for the log: how many shaders were decompiled, how many had nothing to decompile and how many fell back.
 	/// </summary>
 	public static string CreateSummaryLine(ShaderRecoveryReport report)
 	{
 		IReadOnlyList<ShaderRecoveryEntry> entries = report.GetEntries();
 		Totals totals = Totals.Compute(entries);
-		return $"Shader recovery (beta): {entries.Count} shaders, {totals.Decompiled} decompiled ({totals.Partial} partial), {totals.DummyFallback} dummy fallbacks, {totals.Source} from source text";
+		return $"Shader recovery (beta): {entries.Count} shaders, {totals.Decompiled} decompiled ({totals.Partial} partial), {totals.NothingToDecompile} with nothing to decompile, {totals.DummyFallback} dummy fallbacks, {totals.Source} from source text";
 	}
 
 	/// <summary>
@@ -307,8 +310,29 @@ public static class ShaderRecoveryReportWriter
 		return single.Length > 200 ? string.Concat(single.AsSpan(0, 197), "...") : single;
 	}
 
+	/// <summary>
+	/// Whether the decompiled ShaderLab of <paramref name="entry"/> holds decompiled programs.
+	/// </summary>
+	/// <remarks>
+	/// A shader without passes is written as ShaderLab without sub-shaders, for which Unity substitutes its error shader; it is
+	/// counted on its own so that the decompiled count means shaders with real programs.
+	/// </remarks>
+	private static bool HasDecompiledPrograms(ShaderRecoveryEntry entry)
+	{
+		return entry.Output == ShaderExportOutput.Decompiled && entry.Status != DecompilationStatus.Skipped;
+	}
+
+	/// <summary>
+	/// Whether <paramref name="entry"/> was written as decompiled ShaderLab although it had no programs to decompile.
+	/// </summary>
+	private static bool HadNothingToDecompile(ShaderRecoveryEntry entry)
+	{
+		return entry.Output == ShaderExportOutput.Decompiled && entry.Status == DecompilationStatus.Skipped;
+	}
+
 	private sealed record class Totals(
 		int Decompiled,
+		int NothingToDecompile,
 		int DummyFallback,
 		int Source,
 		int Ok,
@@ -327,7 +351,8 @@ public static class ShaderRecoveryReportWriter
 		public static Totals Compute(IReadOnlyList<ShaderRecoveryEntry> entries)
 		{
 			return new Totals(
-				entries.Count(e => e.Output == ShaderExportOutput.Decompiled),
+				entries.Count(HasDecompiledPrograms),
+				entries.Count(HadNothingToDecompile),
 				entries.Count(e => e.Output == ShaderExportOutput.DummyFallback),
 				entries.Count(e => e.Output == ShaderExportOutput.Source),
 				entries.Count(e => e.Status == DecompilationStatus.Ok),
@@ -345,7 +370,7 @@ public static class ShaderRecoveryReportWriter
 		}
 	}
 
-	private sealed record class PlatformTotals(string Platform, int Shaders, int Decompiled, int DummyFallback)
+	private sealed record class PlatformTotals(string Platform, int Shaders, int Decompiled, int NothingToDecompile, int DummyFallback)
 	{
 		public static IEnumerable<PlatformTotals> Compute(IReadOnlyList<ShaderRecoveryEntry> entries)
 		{
@@ -357,7 +382,8 @@ public static class ShaderRecoveryReportWriter
 				.Select(g => new PlatformTotals(
 					g.Key,
 					g.Count(),
-					g.Count(e => e.Output == ShaderExportOutput.Decompiled),
+					g.Count(HasDecompiledPrograms),
+					g.Count(HadNothingToDecompile),
 					g.Count(e => e.Output == ShaderExportOutput.DummyFallback)));
 		}
 	}

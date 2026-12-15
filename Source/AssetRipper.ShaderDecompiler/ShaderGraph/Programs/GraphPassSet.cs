@@ -31,7 +31,13 @@ internal sealed class GraphPassSet
 	public GraphPassProgram? Universal2D { get; set; }
 
 	/// <summary>
+	/// The <c>_ALPHATEST_ON</c> variant of the DepthOnly or ShadowCaster pass, loaded when materials may turn alpha clipping on
+	/// although the graph's default is off, so the variants above do not clip.
+	/// </summary>
+	public GraphPassProgram? AlphaClipVariant { get; set; }
+
+	/// <summary>
 	/// All loaded passes.
 	/// </summary>
-	public IEnumerable<GraphPassProgram> All => new[] { Forward, DepthOnly, ShadowCaster, DepthNormals, Universal2D }.OfType<GraphPassProgram>();
+	public IEnumerable<GraphPassProgram> All => new[] { Forward, DepthOnly, ShadowCaster, DepthNormals, Universal2D, AlphaClipVariant }.OfType<GraphPassProgram>();
 }

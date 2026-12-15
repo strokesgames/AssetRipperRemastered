@@ -2,6 +2,8 @@ using AssetRipper.Export.Configuration;
 using AssetRipper.Export.UnityProjects.Shaders.Decompilation;
 using AssetRipper.Primitives;
 using AssetRipper.ShaderDecompiler.Results;
+using AssetRipper.ShaderDecompiler.ShaderGraph;
+using AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
 using System.Text.Json;
 
 namespace AssetRipper.Tests.ShaderRecovery;
@@ -80,7 +82,62 @@ internal class ShaderRecoveryReportWriterTests
 	public async Task SummaryLineCountsTheOutputs()
 	{
 		await Assert.That(ShaderRecoveryReportWriter.CreateSummaryLine(CreateReport()))
-			.IsEqualTo("Shader recovery (beta): 3 shaders, 2 decompiled (1 partial), 1 dummy fallbacks, 0 from source text");
+			.IsEqualTo("Shader recovery (beta): 3 shaders, 2 decompiled (1 partial), 0 with nothing to decompile, 1 dummy fallbacks, 0 from source text");
+	}
+
+	[Test]
+	public async Task ShaderWithNothingToDecompileIsNotCountedAsDecompiled()
+	{
+		ShaderRecoveryReport report = CreateReport();
+		ShaderDecompilationResult empty = DecompiledShaderExporterTests.Result(DecompilationStatus.Ok, "text");
+		empty.Passes.Clear();
+		ShaderRecoveryEntry stripped = new("Custom/Stripped", $"{ProjectRoot}\\Assets\\Shader\\Stripped.shader");
+		stripped.Fill(empty);
+		stripped.Status = DecompilationStatus.Skipped;
+		stripped.Output = ShaderExportOutput.Decompiled;
+		report.Add(stripped);
+
+		using JsonDocument json = WriteJson(report);
+		JsonElement totals = json.RootElement.GetProperty("totals");
+		JsonElement d3d11 = json.RootElement.GetProperty("platforms").EnumerateArray().Single(p => p.GetProperty("platform").GetString() == "D3D11");
+		string markdown = ShaderRecoveryReportWriter.CreateMarkdown(report, ProjectRoot);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(totals.GetProperty("decompiled").GetInt32()).IsEqualTo(2);
+			await Assert.That(totals.GetProperty("nothingToDecompile").GetInt32()).IsEqualTo(1);
+			await Assert.That(d3d11.GetProperty("decompiled").GetInt32()).IsEqualTo(2);
+			await Assert.That(d3d11.GetProperty("nothingToDecompile").GetInt32()).IsEqualTo(1);
+			await Assert.That(markdown).Contains("| Decompiled | 2 (complete 1, partial 1) |");
+			await Assert.That(markdown).Contains("| Nothing to decompile (no passes, written without sub-shaders) | 1 |");
+			await Assert.That(markdown).Contains("| D3D11 | 3 | 2 | 1 | 0 |");
+			await Assert.That(ShaderRecoveryReportWriter.CreateSummaryLine(report))
+				.IsEqualTo("Shader recovery (beta): 4 shaders, 2 decompiled (1 partial), 1 with nothing to decompile, 1 dummy fallbacks, 0 from source text");
+		}
+	}
+
+	[Test]
+	public async Task ShaderGraphRowShowsTheMostImportantReason()
+	{
+		ShaderRecoveryReport report = new(new UnityVersion(2022, 3, 62, UnityVersionType.Final, 1), ShaderExportMode.Dummy, true, "Universal Lit and Unlit (experimental)");
+		ShaderGraphReconstructionResult reconstruction = new("Shader Graphs/Lit");
+		reconstruction.Status = ShaderGraphReconstructionStatus.Partial;
+		reconstruction.Text = "{}";
+		reconstruction.Blocks.Add(new ShaderGraphBlockReport(SurfaceBlockKind.BaseColor, BlockReconstruction.Nodes, "Universal2D pass output"));
+		reconstruction.Blocks.Add(new ShaderGraphBlockReport(SurfaceBlockKind.Metallic, BlockReconstruction.NotRecovered, string.Empty));
+		ShaderRecoveryEntry entry = new("Shader Graphs/Lit", $"{ProjectRoot}\\Assets\\Shader\\Lit.shader");
+		entry.Fill(DecompiledShaderExporterTests.Result(DecompilationStatus.Ok, "text"));
+		entry.Output = ShaderExportOutput.Decompiled;
+		ShaderGraphRecoveryEntry graph = new();
+		graph.Evidence = "ShaderGraphShader tag";
+		graph.Outcome = ShaderGraphOutcome.Partial;
+		graph.Reasons.AddRange(UniversalShaderGraphReconstructor.Convert(reconstruction).Reasons);
+		entry.ShaderGraph = graph;
+		report.Add(entry);
+
+		string markdown = ShaderRecoveryReportWriter.CreateMarkdown(report, ProjectRoot);
+
+		await Assert.That(markdown).Contains("| Shader Graphs/Lit | ShaderGraphShader tag | Partial |  | Metallic: NotRecovered |");
 	}
 
 	[Test]

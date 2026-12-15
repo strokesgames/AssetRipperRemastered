@@ -43,19 +43,27 @@ internal static class ShaderLabNumbers
 	}
 
 	/// <summary>
+	/// Writes the default value of an Integer property, as <see cref="ReadIntegerDefault"/> reads it.
+	/// </summary>
+	public static string FormatIntegerDefault(float stored)
+	{
+		return ReadIntegerDefault(stored).ToString(CultureInfo.InvariantCulture);
+	}
+
+	/// <summary>
 	/// Reads the default value of an Integer property, which Unity stores as the bits of an int in a float field.
 	/// </summary>
 	/// <remarks>
 	/// The bits of every integer below 2^27 are denormal or tiny floats, and the bits of negative integers are NaNs, so those
-	/// are written as the integer the bits hold. A float field that holds an ordinary number (an older or hand-made asset) is
-	/// written as that number, rounded.
+	/// are read as the integer the bits hold. A float field that holds an ordinary number (an older or hand-made asset) is
+	/// read as that number, rounded.
 	/// </remarks>
-	public static string FormatIntegerDefault(float stored)
+	public static int ReadIntegerDefault(float stored)
 	{
 		if (float.IsFinite(stored) && (stored == 0 || (MathF.Abs(stored) >= SmallestOrdinaryFloat && MathF.Abs(stored) < IntegerLimit)))
 		{
-			return ((int)MathF.Round(stored)).ToString(CultureInfo.InvariantCulture);
+			return (int)MathF.Round(stored);
 		}
-		return BitConverter.SingleToInt32Bits(stored).ToString(CultureInfo.InvariantCulture);
+		return BitConverter.SingleToInt32Bits(stored);
 	}
 }

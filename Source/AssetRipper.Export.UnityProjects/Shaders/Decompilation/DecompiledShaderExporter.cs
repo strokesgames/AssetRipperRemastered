@@ -185,72 +185,139 @@ public sealed class DecompiledShaderExporter : ShaderExporterBase
 		writer.Write(text);
 	}
 
+	/// <summary>
+	/// Runs the Shader Graph step for one shader and records it in <paramref name="entry"/>.
+	/// </summary>
+	/// <remarks>
+	/// The step is optional, so it contains its own failures: whatever throws in it (detection, reconstruction or the graph
+	/// file write) is reported as a failed graph and logged, and the export goes on with the shader already written.
+	/// </remarks>
 	private void ReconstructShaderGraph(IShader shader, ShaderDecompilationResult? result, string path, FileSystem fileSystem, ShaderRecoveryEntry entry)
 	{
-		ShaderGraphOrigin? origin = ShaderGraphOrigin.Detect(shader);
 		ShaderGraphRecoveryEntry graph = new();
+		// Shader Graph names its shader after the file, so a distinct file name keeps the graph's shader from taking the name
+		// of the decompiled shader that materials reference.
+		string graphPath = $"{Path.ChangeExtension(path, null)}{ShaderGraphFileSuffix}";
+		bool writing = false;
+		try
+		{
+			if (Reconstruct(shader, result, graphPath, fileSystem, entry, graph, ref writing))
+			{
+				entry.ShaderGraph = graph;
+			}
+		}
+		catch (Exception ex)
+		{
+			graph.Outcome = ShaderGraphOutcome.Failed;
+			graph.FilePath = string.Empty;
+			// The failure is the most important reason, so it goes before what the reconstructor said.
+			graph.Reasons.Insert(0, $"The Shader Graph step failed: {ex.GetType().Name}: {ex.Message}");
+			if (writing)
+			{
+				DeletePartialFile(graphPath, fileSystem);
+			}
+			entry.ShaderGraph = graph;
+			Logger.Error(LogCategory.Export, $"The Shader Graph of '{entry.Name}' could not be reconstructed: {ex}");
+		}
+	}
+
+	/// <summary>
+	/// Detects, reconstructs and writes the graph of one shader.
+	/// </summary>
+	/// <param name="shader">The shader.</param>
+	/// <param name="result">The decompilation, or null when the shader was not decompiled.</param>
+	/// <param name="graphPath">Where the graph is written.</param>
+	/// <param name="fileSystem">The file system.</param>
+	/// <param name="entry">The shader's report entry.</param>
+	/// <param name="graph">Receives the outcome.</param>
+	/// <param name="writing">Set while the graph file is being written, so that a failed write can be cleaned up.</param>
+	/// <returns>Whether the shader belongs in the report's Shader Graph list.</returns>
+	private bool Reconstruct(IShader shader, ShaderDecompilationResult? result, string graphPath, FileSystem fileSystem, ShaderRecoveryEntry entry, ShaderGraphRecoveryEntry graph, ref bool writing)
+	{
+		ShaderGraphOrigin? origin = ShaderGraphOrigin.Detect(shader);
 		graph.Evidence = origin?.Evidence ?? string.Empty;
 		graph.TargetId = origin?.TargetId ?? string.Empty;
 
 		if (shaderGraphReconstructor is null)
 		{
-			if (origin is not null)
+			if (origin is null)
 			{
-				graph.Outcome = ShaderGraphOutcome.Unavailable;
-				graph.Reasons.Add("This build has no Shader Graph reconstructor.");
-				entry.ShaderGraph = graph;
+				return false;
 			}
-			return;
+			graph.Outcome = ShaderGraphOutcome.Unavailable;
+			graph.Reasons.Add("This build has no Shader Graph reconstructor.");
+			return true;
 		}
-		entry.ShaderGraph = graph;
-		if (result is null)
+		if (result is null && origin is null)
 		{
-			graph.Outcome = ShaderGraphOutcome.Failed;
-			graph.Reasons.Add("The shader was not decompiled.");
-			return;
+			// Most shaders are not Shader Graphs; a shader that was not decompiled and has no evidence has nothing to report.
+			return false;
 		}
 
 		ShaderGraphReconstructionResult reconstruction;
 		try
 		{
-			reconstruction = shaderGraphReconstructor.Reconstruct(shader, result, origin);
+			// The reconstructor accepts a decompilation in any state, so a shader that was not decompiled gets a failed one.
+			reconstruction = shaderGraphReconstructor.Reconstruct(shader, result ?? CreateFailedResult(entry), origin);
 		}
 		catch (Exception ex)
 		{
 			graph.Outcome = ShaderGraphOutcome.Failed;
 			graph.Reasons.Add($"The reconstructor failed: {ex.GetType().Name}: {ex.Message}");
 			Logger.Error(LogCategory.Export, $"The Shader Graph of '{entry.Name}' could not be reconstructed: {ex}");
-			return;
+			return true;
 		}
 		graph.Reasons.AddRange(reconstruction.Reasons);
 
 		switch (reconstruction.Status)
 		{
 			case DecompilationStatus.Ok or DecompilationStatus.Partial when reconstruction.GraphText.Length > 0:
-				{
-					// Shader Graph names its shader after the file, so a distinct file name keeps the graph's shader from
-					// taking the name of the decompiled shader that materials reference.
-					string graphPath = $"{Path.ChangeExtension(path, null)}{ShaderGraphFileSuffix}";
-					WriteText(graphPath, reconstruction.GraphText, fileSystem);
-					graph.FilePath = graphPath;
-					graph.Outcome = reconstruction.Status == DecompilationStatus.Ok ? ShaderGraphOutcome.Reconstructed : ShaderGraphOutcome.Partial;
-				}
-				break;
+				writing = true;
+				WriteText(graphPath, reconstruction.GraphText, fileSystem);
+				writing = false;
+				graph.FilePath = graphPath;
+				graph.Outcome = reconstruction.Status == DecompilationStatus.Ok ? ShaderGraphOutcome.Reconstructed : ShaderGraphOutcome.Partial;
+				return true;
 			case DecompilationStatus.Skipped:
 				graph.Outcome = ShaderGraphOutcome.Skipped;
-				if (origin is null)
-				{
-					// Most shaders are not Shader Graphs; listing them all would only bury the real results.
-					entry.ShaderGraph = null;
-				}
-				break;
+				// Most shaders are not Shader Graphs; listing them all would only bury the real results.
+				return origin is not null;
 			default:
 				graph.Outcome = ShaderGraphOutcome.Failed;
 				if (reconstruction.Reasons.Count == 0)
 				{
 					graph.Reasons.Add(reconstruction.Status == DecompilationStatus.Failed ? "The reconstructor produced no graph." : "The reconstructor returned an empty graph.");
 				}
-				break;
+				return true;
+		}
+	}
+
+	/// <summary>
+	/// The decompilation the reconstructor gets for a shader that was not decompiled.
+	/// </summary>
+	private static ShaderDecompilationResult CreateFailedResult(ShaderRecoveryEntry entry)
+	{
+		ShaderDecompilationResult failed = new(entry.Name);
+		failed.Status = DecompilationStatus.Failed;
+		failed.Reasons.AddRange(entry.Reasons);
+		return failed;
+	}
+
+	/// <summary>
+	/// Removes a file whose write failed, so that no truncated graph is left in the project.
+	/// </summary>
+	private static void DeletePartialFile(string path, FileSystem fileSystem)
+	{
+		try
+		{
+			if (fileSystem.File.Exists(path))
+			{
+				fileSystem.File.Delete(path);
+			}
+		}
+		catch (Exception ex)
+		{
+			Logger.Error(LogCategory.Export, $"The partly written file '{path}' could not be removed: {ex.Message}");
 		}
 	}
 }

@@ -8,6 +8,8 @@ using AssetRipper.SourceGenerated;
 using AssetRipper.SourceGenerated.Classes.ClassID_48;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Subclasses.SerializedSubShader;
+using ShaderGraphDetector = AssetRipper.ShaderDecompiler.ShaderGraph.ShaderGraphDetector;
+using UniversalShaderGraphReconstructor = AssetRipper.ShaderDecompiler.ShaderGraph.UniversalShaderGraphReconstructor;
 
 namespace AssetRipper.Tests.ShaderRecovery;
 
@@ -270,6 +272,106 @@ internal class DecompiledShaderExporterTests
 		{
 			await Assert.That(entry.ShaderGraph!.Outcome).IsEqualTo(ShaderGraphOutcome.Failed);
 			await Assert.That(fileSystem.File.Exists("/project/Assets/Shader/Example (Reconstructed).shadergraph")).IsFalse();
+		}
+	}
+
+	[Test]
+	public async Task ShaderFromAnotherEditorWithShaderGraphsMaterialEditorIsListedButNotReconstructed()
+	{
+		// Amplify Shader Editor's URP shaders copy Shader Graph's material editor and fallback but name their passes differently.
+		IShader shader = CreateShader();
+		shader.ParsedForm!.CustomEditorName = "UnityEditor.ShaderGraphUnlitGUI";
+		shader.ParsedForm.FallbackName = "Hidden/Shader Graph/FallbackError";
+		ISerializedSubShader subShader = shader.ParsedForm.SubShaders.AddNew();
+		subShader.Tags.Tags.Add("RenderPipeline", "UniversalPipeline");
+		subShader.Tags.Tags.Add("UniversalMaterialType", "Unlit");
+		foreach (string pass in (string[])["Forward", "DepthOnly", "DepthNormals", "ShadowCaster"])
+		{
+			subShader.Passes.AddNew().State.Name = pass;
+		}
+
+		(VirtualFileSystem fileSystem, ShaderRecoveryEntry entry, _) = Export(shader, _ => Result(DecompilationStatus.Ok, DecompiledText), reconstructShaderGraphs: true, reconstructor: new UniversalShaderGraphReconstructor());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(entry.ShaderGraph!.Outcome).IsEqualTo(ShaderGraphOutcome.Failed);
+			await Assert.That(entry.ShaderGraph.Evidence).IsEqualTo("material editor UnityEditor.ShaderGraphUnlitGUI");
+			await Assert.That(entry.ShaderGraph.TargetId).IsEmpty().Because("the Universal tags are not taken as the target of a graph nothing else confirms");
+			await Assert.That(entry.ShaderGraph.Reasons[0]).IsEqualTo(ShaderGraphDetector.UnconfirmedEditorReason);
+			await Assert.That(entry.ShaderGraph.FilePath).IsEmpty();
+			await Assert.That(fileSystem.File.Exists("/project/Assets/Shader/Example (Reconstructed).shadergraph")).IsFalse();
+			await Assert.That(fileSystem.File.ReadAllText(ShaderPath)).IsEqualTo(DecompiledText);
+		}
+	}
+
+	[Test]
+	public async Task OrdinaryShaderThatWasNotDecompiledGetsNoShaderGraphEntry()
+	{
+		FakeShaderGraphReconstructor reconstructor = new(() => FakeShaderGraphReconstructor.Graph(DecompilationStatus.Skipped, ""));
+
+		(_, ShaderRecoveryEntry failed, _) = Export(CreateShader(), _ => throw new InvalidDataException("broken blob"), reconstructShaderGraphs: true, reconstructor: reconstructor);
+		(_, ShaderRecoveryEntry tooOld, _) = Export(CreateShader(new UnityVersion(5, 5, 6)), _ => Result(DecompilationStatus.Ok, DecompiledText), new UnityVersion(5, 5, 6), reconstructShaderGraphs: true, reconstructor: reconstructor);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(failed.ShaderGraph).IsNull().Because("a shader without Shader Graph evidence is not a failed Shader Graph");
+			await Assert.That(tooOld.ShaderGraph).IsNull();
+			await Assert.That(reconstructor.Origins).IsEmpty();
+		}
+	}
+
+	[Test]
+	public async Task ShaderGraphOfAShaderThatWasNotDecompiledIsStillReconstructed()
+	{
+		IShader shader = CreateShader();
+		AddShaderGraphTags(shader);
+		FakeShaderGraphReconstructor reconstructor = new(() => FakeShaderGraphReconstructor.Graph(DecompilationStatus.Ok, "{ \"m_Type\": \"UnityEditor.ShaderGraph.GraphData\" }"));
+
+		(VirtualFileSystem fileSystem, ShaderRecoveryEntry entry, _) = Export(shader, _ => throw new InvalidDataException("broken blob"), reconstructShaderGraphs: true, reconstructor: reconstructor);
+		ShaderDecompilationResult given = reconstructor.Decompilations.Single();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(entry.Output).IsEqualTo(ShaderExportOutput.DummyFallback);
+			await Assert.That(entry.ShaderGraph!.Outcome).IsEqualTo(ShaderGraphOutcome.Reconstructed);
+			await Assert.That(fileSystem.File.Exists("/project/Assets/Shader/Example (Reconstructed).shadergraph")).IsTrue();
+			await Assert.That(given.Status).IsEqualTo(DecompilationStatus.Failed);
+			await Assert.That(given.Reasons).Contains("The decompiler failed: InvalidDataException: broken blob");
+		}
+	}
+
+	[Test]
+	public async Task GraphFileThatCannotBeWrittenIsReportedAsFailedAndTheExportGoesOn()
+	{
+		string folder = Path.Combine(Path.GetTempPath(), "AssetRipperTests", $"{nameof(GraphFileThatCannotBeWrittenIsReportedAsFailedAndTheExportGoesOn)}_{Guid.NewGuid():N}");
+		Directory.CreateDirectory(folder);
+		try
+		{
+			string shaderPath = Path.Combine(folder, "Example.shader");
+			// A folder that takes the graph's file name makes the graph write fail.
+			Directory.CreateDirectory(Path.Combine(folder, $"Example{DecompiledShaderExporter.ShaderGraphFileSuffix}"));
+			IShader shader = CreateShader();
+			AddShaderGraphTags(shader);
+			FakeShaderGraphReconstructor reconstructor = new(() => FakeShaderGraphReconstructor.Graph(DecompilationStatus.Ok, "{ \"m_Type\": \"UnityEditor.ShaderGraph.GraphData\" }"));
+			ShaderRecoveryReport report = new(Version, ShaderExportMode.Dummy, true, reconstructor.Name);
+			DecompiledShaderExporter exporter = new(report, true, reconstructor, _ => Result(DecompilationStatus.Ok, DecompiledText));
+
+			bool exported = exporter.Export(new TestExportContainer(shader.Collection, Version), shader, shaderPath, LocalFileSystem.Instance);
+			ShaderRecoveryEntry entry = report.GetEntries().Single();
+
+			using (Assert.Multiple())
+			{
+				await Assert.That(exported).IsTrue();
+				await Assert.That(File.ReadAllText(shaderPath)).IsEqualTo(DecompiledText);
+				await Assert.That(entry.Output).IsEqualTo(ShaderExportOutput.Decompiled);
+				await Assert.That(entry.ShaderGraph!.Outcome).IsEqualTo(ShaderGraphOutcome.Failed);
+				await Assert.That(entry.ShaderGraph.FilePath).IsEmpty();
+				await Assert.That(entry.ShaderGraph.Reasons[0]).StartsWith("The Shader Graph step failed: ");
+			}
+		}
+		finally
+		{
+			Directory.Delete(folder, true);
 		}
 	}
 

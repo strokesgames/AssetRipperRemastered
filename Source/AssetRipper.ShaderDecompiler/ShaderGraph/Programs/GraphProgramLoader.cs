@@ -54,7 +54,7 @@ internal sealed class GraphProgramLoader(ISerializedShader shader, ShaderPlatfor
 	/// </summary>
 	/// <param name="pass">The pass.</param>
 	/// <param name="preferred">Keywords the material state needs, such as <c>_ALPHATEST_ON</c> when alpha clipping is on;
-	/// variants that have all of them come first.</param>
+	/// variants that have more of them come first.</param>
 	/// <returns>The pass programs, or null when the pass has no Direct3D 11 variant.</returns>
 	public GraphPassProgram? Load(ISerializedPass pass, IReadOnlyCollection<string>? preferred = null)
 	{
@@ -72,12 +72,7 @@ internal sealed class GraphProgramLoader(ISerializedShader shader, ShaderPlatfor
 		{
 			Keywords.UnionWith(candidate.Keywords.Keywords);
 		}
-		ShaderPassVariant? variant = programs.Variants
-			.Where(v => v.GetStage(ShaderType.Fragment) is not null)
-			.OrderBy(v => preferred is null || preferred.All(v.Keywords.Contains) ? 0 : 1)
-			.ThenBy(v => Score(v.Keywords, preferred))
-			.ThenBy(v => v.Keywords.ToString(), StringComparer.Ordinal)
-			.FirstOrDefault();
+		ShaderPassVariant? variant = Choose(programs.Variants, preferred);
 		if (variant is null)
 		{
 			return null;
@@ -112,6 +107,20 @@ internal sealed class GraphProgramLoader(ISerializedShader shader, ShaderPlatfor
 		GraphPassProgram result = new(pass, pass.State.Name.String, lightMode, variant.Keywords, vertex, fragment);
 		result.Problems.AddRange(problems);
 		return result;
+	}
+
+	/// <summary>
+	/// The variant with a fragment program that has the most of the <paramref name="preferred"/> keywords and, among those, the
+	/// lowest <see cref="Score"/>.
+	/// </summary>
+	public static ShaderPassVariant? Choose(IEnumerable<ShaderPassVariant> variants, IReadOnlyCollection<string>? preferred)
+	{
+		return variants
+			.Where(v => v.GetStage(ShaderType.Fragment) is not null)
+			.OrderByDescending(v => preferred is null ? 0 : preferred.Count(v.Keywords.Contains))
+			.ThenBy(v => Score(v.Keywords, preferred))
+			.ThenBy(v => v.Keywords.ToString(), StringComparer.Ordinal)
+			.FirstOrDefault();
 	}
 
 	/// <summary>

@@ -14,7 +14,8 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Graph;
 /// <remarks>
 /// The layout follows the graphs Shader Graph 17 writes (graph version 3); Shader Graph 12 to 17 read it, filling in fields they
 /// lack and ignoring fields they do not know. Object ids are derived from the shader name and a counter, so the same shader
-/// always produces the same file.
+/// always produces the same file. JSON has no NaN or infinity, so a value that is not finite is written as 0 and noted; the
+/// reconstruction reports a graph with such a note as partial, because the 0 can change what the graph computes.
 /// </remarks>
 internal sealed class ShaderGraphJsonWriter
 {
@@ -22,6 +23,8 @@ internal sealed class ShaderGraphJsonWriter
 	private readonly List<string> objects = [];
 	private readonly Dictionary<GraphProperty, string> propertyIds = [];
 	private readonly Dictionary<GraphKeyword, string> keywordIds = [];
+	private readonly List<string> replacedNumbers = [];
+	private string currentObject = "graph";
 	private int counter;
 
 	private ShaderGraphJsonWriter(GraphDocument document)
@@ -32,9 +35,14 @@ internal sealed class ShaderGraphJsonWriter
 	/// <summary>
 	/// Writes <paramref name="document"/>.
 	/// </summary>
-	public static string Write(GraphDocument document)
+	/// <param name="document">The graph.</param>
+	/// <param name="notes">Receives a note for every value that was not finite and was written as 0.</param>
+	public static string Write(GraphDocument document, List<string>? notes = null)
 	{
-		return new ShaderGraphJsonWriter(document).WriteDocument();
+		ShaderGraphJsonWriter writer = new(document);
+		string text = writer.WriteDocument();
+		notes?.AddRange(writer.replacedNumbers);
+		return text;
 	}
 
 	private string WriteDocument()
@@ -94,7 +102,7 @@ internal sealed class ShaderGraphJsonWriter
 			{
 				GraphSlot slot = node.Slots[i];
 				string slotId = slotIds[i];
-				objects.Add(Json(writer => WriteSlot(writer, slot, slotId)));
+				objects.Add(Json(writer => WriteSlot(writer, node, slot, slotId)));
 			}
 		}
 		for (int i = 0; i < document.Notes.Count; i++)
@@ -272,6 +280,7 @@ internal sealed class ShaderGraphJsonWriter
 			GraphPropertyType.Cubemap => ("CubemapShaderProperty", 0),
 			_ => ("Texture2DShaderProperty", 0),
 		};
+		currentObject = $"property {property.ReferenceName}";
 		writer.WriteNumber("m_SGVersion", version);
 		writer.WriteString("m_Type", $"UnityEditor.ShaderGraph.Internal.{type}");
 		writer.WriteString("m_ObjectId", propertyIds[property]);
@@ -296,7 +305,7 @@ internal sealed class ShaderGraphJsonWriter
 			case GraphPropertyType.Float:
 			case GraphPropertyType.Slider:
 			case GraphPropertyType.Integer:
-				writer.WriteNumber("m_Value", property.Value[0]);
+				WriteNumber(writer, "m_Value", property.Value[0]);
 				writer.WriteNumber("m_FloatType", property.Type switch
 				{
 					GraphPropertyType.Slider => 1,
@@ -304,8 +313,8 @@ internal sealed class ShaderGraphJsonWriter
 					_ => 0,
 				});
 				writer.WriteStartObject("m_RangeValues");
-				writer.WriteNumber("x", property.RangeMin);
-				writer.WriteNumber("y", property.RangeMax);
+				WriteNumber(writer, "x", property.RangeMin);
+				WriteNumber(writer, "y", property.RangeMax);
 				writer.WriteEndObject();
 				break;
 			case GraphPropertyType.Boolean:
@@ -318,10 +327,10 @@ internal sealed class ShaderGraphJsonWriter
 				break;
 			case GraphPropertyType.Color:
 				writer.WriteStartObject("m_Value");
-				writer.WriteNumber("r", property.Value[0]);
-				writer.WriteNumber("g", property.Value[1]);
-				writer.WriteNumber("b", property.Value[2]);
-				writer.WriteNumber("a", property.Value[3]);
+				WriteNumber(writer, "r", property.Value[0]);
+				WriteNumber(writer, "g", property.Value[1]);
+				WriteNumber(writer, "b", property.Value[2]);
+				WriteNumber(writer, "a", property.Value[3]);
 				writer.WriteEndObject();
 				writer.WriteBoolean("isMainColor", property.IsMain);
 				writer.WriteNumber("m_ColorMode", property.Hdr ? 1 : 0);
@@ -383,6 +392,7 @@ internal sealed class ShaderGraphJsonWriter
 
 	private void WriteNode(Utf8JsonWriter writer, GraphNode node, List<string> slotIds)
 	{
+		currentObject = $"node {node.Name}";
 		writer.WriteNumber("m_SGVersion", node.Version);
 		writer.WriteString("m_Type", node.TypeName);
 		writer.WriteString("m_ObjectId", node.ObjectId);
@@ -428,7 +438,7 @@ internal sealed class ShaderGraphJsonWriter
 					writer.WriteNumber(name, number);
 					break;
 				case float number:
-					writer.WriteNumber(name, number);
+					WriteNumber(writer, name, number);
 					break;
 				case bool flag:
 					writer.WriteBoolean(name, flag);
@@ -440,8 +450,9 @@ internal sealed class ShaderGraphJsonWriter
 		}
 	}
 
-	private static void WriteSlot(Utf8JsonWriter writer, GraphSlot slot, string slotId)
+	private void WriteSlot(Utf8JsonWriter writer, GraphNode node, GraphSlot slot, string slotId)
 	{
+		currentObject = $"slot {slot.DisplayName} of node {node.Name}";
 		writer.WriteNumber("m_SGVersion", 0);
 		writer.WriteString("m_Type", $"UnityEditor.ShaderGraph.{GetSlotTypeName(slot.Type)}");
 		writer.WriteString("m_ObjectId", slotId);
@@ -454,8 +465,8 @@ internal sealed class ShaderGraphJsonWriter
 		switch (slot.Type)
 		{
 			case GraphSlotType.Vector1:
-				writer.WriteNumber("m_Value", slot.Value[0]);
-				writer.WriteNumber("m_DefaultValue", slot.Value[0]);
+				WriteNumber(writer, "m_Value", slot.Value[0]);
+				WriteNumber(writer, "m_DefaultValue", slot.Value[0]);
 				writer.WriteStartArray("m_Labels");
 				writer.WriteEndArray();
 				break;
@@ -487,9 +498,9 @@ internal sealed class ShaderGraphJsonWriter
 				{
 					writer.WriteNumber("m_ColorMode", slot.Space);
 					writer.WriteStartObject("m_DefaultColor");
-					writer.WriteNumber("r", slot.Value[0]);
-					writer.WriteNumber("g", slot.Value[1]);
-					writer.WriteNumber("b", slot.Value[2]);
+					WriteNumber(writer, "r", slot.Value[0]);
+					WriteNumber(writer, "g", slot.Value[1]);
+					WriteNumber(writer, "b", slot.Value[2]);
 					writer.WriteNumber("a", 1);
 					writer.WriteEndObject();
 				}
@@ -581,24 +592,24 @@ internal sealed class ShaderGraphJsonWriter
 		writer.WriteEndObject();
 	}
 
-	private static void WriteRect(Utf8JsonWriter writer, string name, float x, float y, float width, float height)
+	private void WriteRect(Utf8JsonWriter writer, string name, float x, float y, float width, float height)
 	{
 		writer.WriteStartObject(name);
 		writer.WriteString("serializedVersion", "2");
-		writer.WriteNumber("x", x);
-		writer.WriteNumber("y", y);
-		writer.WriteNumber("width", width);
-		writer.WriteNumber("height", height);
+		WriteNumber(writer, "x", x);
+		WriteNumber(writer, "y", y);
+		WriteNumber(writer, "width", width);
+		WriteNumber(writer, "height", height);
 		writer.WriteEndObject();
 	}
 
-	private static void WriteVector(Utf8JsonWriter writer, string name, float[] values, int count)
+	private void WriteVector(Utf8JsonWriter writer, string name, float[] values, int count)
 	{
 		writer.WriteStartObject(name);
 		ReadOnlySpan<string> axes = ["x", "y", "z", "w"];
 		for (int i = 0; i < count; i++)
 		{
-			writer.WriteNumber(axes[i], i < values.Length ? values[i] : 0);
+			WriteNumber(writer, axes[i], i < values.Length ? values[i] : 0);
 		}
 		writer.WriteEndObject();
 	}
@@ -606,7 +617,7 @@ internal sealed class ShaderGraphJsonWriter
 	/// <summary>
 	/// Writes a dynamic value slot's matrix. Shader Graph reads a vector from the first row, so every row holds the vector.
 	/// </summary>
-	private static void WriteMatrix(Utf8JsonWriter writer, string name, float[]? row)
+	private void WriteMatrix(Utf8JsonWriter writer, string name, float[]? row)
 	{
 		writer.WriteStartObject(name);
 		for (int r = 0; r < 4; r++)
@@ -614,10 +625,24 @@ internal sealed class ShaderGraphJsonWriter
 			for (int c = 0; c < 4; c++)
 			{
 				float value = row is null ? (r == c ? 1 : 0) : (c < row.Length ? row[c] : 0);
-				writer.WriteNumber($"e{r.ToString(CultureInfo.InvariantCulture)}{c.ToString(CultureInfo.InvariantCulture)}", value);
+				WriteNumber(writer, $"e{r.ToString(CultureInfo.InvariantCulture)}{c.ToString(CultureInfo.InvariantCulture)}", value);
 			}
 		}
 		writer.WriteEndObject();
+	}
+
+	/// <summary>
+	/// Writes <paramref name="value"/>, or 0 with a note when it is NaN or infinite, which JSON cannot hold.
+	/// </summary>
+	private void WriteNumber(Utf8JsonWriter writer, string name, float value)
+	{
+		if (float.IsFinite(value))
+		{
+			writer.WriteNumber(name, value);
+			return;
+		}
+		writer.WriteNumber(name, 0);
+		replacedNumbers.Add($"The {name} of {currentObject} was {value.ToString(CultureInfo.InvariantCulture)}, which a graph cannot hold; 0 was written.");
 	}
 
 	private static string Json(Action<Utf8JsonWriter> write)

@@ -29,7 +29,8 @@ public enum ShaderGraphReconstructionStatus
 	NodesAndCode,
 
 	/// <summary>
-	/// A graph was written, but some blocks could not be recovered and keep Shader Graph's defaults.
+	/// A graph was written, but some blocks could not be recovered and keep Shader Graph's defaults, a pass the blocks were
+	/// read from could not be followed completely, or a value the graph cannot hold (NaN or infinity) was written as 0.
 	/// </summary>
 	Partial,
 
@@ -127,6 +128,12 @@ public sealed class ShaderGraphReconstructionResult(string shaderName)
 	/// The target settings and how they were decided.
 	/// </summary>
 	public List<string> TargetSettings { get; } = [];
+
+	/// <summary>
+	/// The notes among <see cref="Properties"/> and <see cref="TargetSettings"/>: what the blackboard and the target settings
+	/// could not keep exactly or had to infer, such as a texture that must be assigned again.
+	/// </summary>
+	public List<string> SettingNotes { get; } = [];
 
 	/// <summary>
 	/// Other notes and the reasons for an unsupported or failed result.

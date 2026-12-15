@@ -1,6 +1,8 @@
+using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.ShaderDecompiler.ShaderGraph;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Graph;
+using AssetRipper.ShaderDecompiler.ShaderGraph.Programs;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Properties;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Target;
@@ -16,7 +18,7 @@ namespace AssetRipper.Tests.ShaderDecompiler.ShaderGraph;
 /// </summary>
 internal class ShaderGraphWriterTests
 {
-	private static List<JsonElement> Parse(string text)
+	internal static List<JsonElement> Parse(string text)
 	{
 		List<JsonElement> objects = [];
 		byte[] bytes = Encoding.UTF8.GetBytes(text);
@@ -148,6 +150,96 @@ internal class ShaderGraphWriterTests
 		source.Append($"RecoveredSurface_float({string.Join(", ", function.Slots.Where(s => !s.IsOutput).Select(s => s.Type == GraphSlotType.Texture2DInput ? "t" : "uv"))}, c); return float4(c, 1); }}\n");
 		D3DCompileResult compiled = D3DShaderCompiler.Compile(source.ToString(), "main", "ps_5_0", []);
 		await Assert.That(compiled.Success).IsTrue().Because(compiled.Messages + "\n" + source);
+	}
+
+	[Test]
+	public async Task ValuesThatAreNotFiniteAreWrittenAsZeroWithANote()
+	{
+		SgExpressionFactory factory = new();
+		GraphDocument document = CreateDocument(factory, ColorBlock([factory.Constant(float.NaN), factory.Constant(0.5f), factory.Constant(1)]), out _, out _);
+		GraphProperty broken = new("_Broken", "Broken", GraphPropertyType.Integer);
+		broken.Value = [float.NaN];
+		broken.RangeMax = float.PositiveInfinity;
+		document.Properties.Add(broken);
+
+		List<string> notes = [];
+		string text = ShaderGraphJsonWriter.Write(document, notes);
+		List<JsonElement> objects = Parse(text);
+		JsonElement property = objects.Single(o => o.TryGetProperty("m_OverrideReferenceName", out JsonElement name) && name.GetString() == "_Broken");
+		JsonElement slot = objects.Single(o => o.GetProperty("m_Type").GetString() == "UnityEditor.ShaderGraph.ColorRGBMaterialSlot");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(property.GetProperty("m_Value").GetSingle()).IsEqualTo(0f);
+			await Assert.That(property.GetProperty("m_RangeValues").GetProperty("y").GetSingle()).IsEqualTo(0f);
+			await Assert.That(slot.GetProperty("m_Value").GetProperty("x").GetSingle()).IsEqualTo(0f);
+			await Assert.That(slot.GetProperty("m_Value").GetProperty("y").GetSingle()).IsEqualTo(0.5f);
+			await Assert.That(notes).Contains("The m_Value of property _Broken was NaN, which a graph cannot hold; 0 was written.");
+			await Assert.That(notes.Count).IsEqualTo(4).Because("the property value and range and the slot value and its default color each held a value that is not finite");
+		}
+	}
+
+	[Test]
+	public async Task GraphWithAValueWrittenAsZeroIsPartial()
+	{
+		SgExpressionFactory factory = new();
+		ShaderGraphReconstructionResult infinite = BuildGraph(factory, factory.Constant(float.PositiveInfinity));
+		ShaderGraphReconstructionResult finite = BuildGraph(factory, factory.Constant(0.25f));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(infinite.HasGraph).IsTrue();
+			await Assert.That(infinite.Status).IsEqualTo(ShaderGraphReconstructionStatus.Partial)
+				.Because("the 0 written in place of infinity changes what the block computes");
+			await Assert.That(infinite.Notes.Any(n => n.Contains("which a graph cannot hold; 0 was written", StringComparison.Ordinal))).IsTrue();
+			await Assert.That(UniversalShaderGraphReconstructor.Convert(infinite).Status).IsEqualTo(DecompilationStatus.Partial);
+			await Assert.That(finite.Status).IsEqualTo(ShaderGraphReconstructionStatus.Nodes);
+		}
+
+		static ShaderGraphReconstructionResult BuildGraph(SgExpressionFactory factory, SgExpression red)
+		{
+			GraphTargetSettings settings = new();
+			settings.Kind = GraphTargetKind.UniversalUnlit;
+			GraphDocument document = new("Tests/NotFinite", "Tests", settings);
+			ShaderGraphReconstructionResult result = new("Tests/NotFinite");
+			ShaderGraphReconstruction.Build(document, factory, ColorBlock([red, factory.Constant(0.5f), factory.Constant(1)]), new GraphPassSet(), result);
+			return result;
+		}
+	}
+
+	[Test]
+	public async Task ValuesThatShareSubexpressionsAreAssembledWithoutWalkingEveryPath()
+	{
+		SgExpressionFactory factory = new();
+		// The texel size has no node, so the value takes the Custom Function path. Every level uses the one below twice, so a
+		// walk that does not remember the nodes it has seen takes 2^60 steps.
+		SgExpression value = factory.Source(new SgSource(SgSourceKind.Global, "_BaseMap_TexelSize", 0));
+		for (int i = 0; i < 60; i++)
+		{
+			value = factory.MinMax(true, value, factory.Multiply(value, factory.Constant(0.5f)));
+		}
+
+		CreateDocument(factory, ColorBlock([value, value, value]), out List<ShaderGraphBlockReport> reports, out GraphAssembler assembler);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(reports.Single().Method).IsEqualTo(BlockReconstruction.NodesAndCustomFunction);
+			await Assert.That(assembler.SurfaceCode).Contains("_BaseMap_TexelSize");
+		}
+	}
+
+	[Test]
+	public async Task ValueTooDeepForTheStackThrowsACatchableException()
+	{
+		SgExpressionFactory factory = new();
+		SgExpression value = factory.Source(new SgSource(SgSourceKind.Property, "_BaseColor", 0));
+		for (int i = 0; i < 200_000; i++)
+		{
+			value = factory.MinMax(i % 2 == 0, value, factory.Constant(i));
+		}
+
+		// The reconstruction turns this exception into a failed graph; a stack overflow would end the whole export.
+		await Assert.That(() => CreateDocument(factory, ColorBlock([value, value, value]), out _, out _)).Throws<InsufficientExecutionStackException>();
 	}
 
 	[Test]
