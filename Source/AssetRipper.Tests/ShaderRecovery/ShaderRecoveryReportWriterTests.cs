@@ -8,7 +8,7 @@ namespace AssetRipper.Tests.ShaderRecovery;
 
 internal class ShaderRecoveryReportWriterTests
 {
-	private const string ProjectRoot = "C:\\Export\\ExportedProject";
+	private const string ProjectRoot = "Export\\ExportedProject";
 
 	[Test]
 	public async Task JsonListsTotalsPlatformsAndEveryShaderWithItsPasses()
@@ -84,7 +84,7 @@ internal class ShaderRecoveryReportWriterTests
 	}
 
 	[Test]
-	[Arguments("C:\\Export\\ExportedProject\\Assets\\Shader\\A.shader", "C:\\Export\\ExportedProject", "Assets/Shader/A.shader")]
+	[Arguments("Export\\ExportedProject\\Assets\\Shader\\A.shader", "Export\\ExportedProject", "Assets/Shader/A.shader")]
 	[Arguments("/output/ExportedProject/Assets/A.shader", "/output/ExportedProject/", "Assets/A.shader")]
 	[Arguments("/elsewhere/A.shader", "/output/ExportedProject", "/elsewhere/A.shader")]
 	public async Task PathsAreRelativeToTheProject(string filePath, string projectRoot, string expected)
