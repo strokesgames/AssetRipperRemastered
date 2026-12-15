@@ -45,6 +45,7 @@ internal sealed class UsilOperand
 		ValueKind = original.ValueKind;
 		IntegerStorage = original.IntegerStorage;
 		LaneStorage = original.LaneStorage is null ? null : [.. original.LaneStorage];
+		Variable = original.Variable;
 	}
 
 	/// <summary>
@@ -169,6 +170,15 @@ internal sealed class UsilOperand
 	public UsilValueKind[]? LaneStorage { get; set; }
 
 	/// <summary>
+	/// The readable variable or member a register operand is written as, or null for the register name.
+	/// </summary>
+	/// <remarks>
+	/// Set only while the HLSL writer writes a function (see <c>HlslProgramNaming</c>); the register, mask and storage stay
+	/// as they are, so only the text changes.
+	/// </remarks>
+	public UsilVariableName? Variable { get; set; }
+
+	/// <summary>
 	/// Whether the operand is an immediate.
 	/// </summary>
 	public bool IsImmediate => OperandType is UsilOperandType.ImmediateInt or UsilOperandType.ImmediateFloat;
@@ -218,6 +228,10 @@ internal sealed class UsilOperand
 	/// <param name="includeModifiers">Writes the negation and absolute value; when false the caller applies them after a type conversion.</param>
 	public string ToString(bool forceHideMask, bool includeModifiers)
 	{
+		if (Variable is not null && !MetadataNameAssigned)
+		{
+			return ToVariableString(forceHideMask, includeModifiers);
+		}
 		string prefix = string.Empty;
 		string body = string.Empty;
 		string suffix = string.Empty;
@@ -361,6 +375,29 @@ internal sealed class UsilOperand
 		}
 
 		return $"{prefix}{body}{suffix}";
+	}
+
+	/// <summary>
+	/// Writes a register operand as the variable or member of <see cref="Variable"/>, with the selected components mapped
+	/// to the variable's own.
+	/// </summary>
+	private string ToVariableString(bool forceHideMask, bool includeModifiers)
+	{
+		UsilVariableName variable = Variable!;
+		string text = IntegerStorage ? variable.IntegerName : variable.FloatName;
+		if (DisplayMask && !forceHideMask)
+		{
+			text += variable.GetSwizzle(Mask);
+		}
+		if (includeModifiers && AbsoluteValue)
+		{
+			text = $"abs({text})";
+		}
+		if (includeModifiers && Negative)
+		{
+			text = $"-{text}";
+		}
+		return text;
 	}
 
 	/// <summary>

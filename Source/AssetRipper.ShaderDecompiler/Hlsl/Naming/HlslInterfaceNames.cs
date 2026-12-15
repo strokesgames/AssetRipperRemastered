@@ -1,0 +1,159 @@
+using AssetRipper.ShaderDecompiler.Usil;
+using System.Globalization;
+
+namespace AssetRipper.ShaderDecompiler.Hlsl.Naming;
+
+/// <summary>
+/// Names the members of the structs between stages the way Unity's shaders name them: vertex inputs after their semantic
+/// (<c>positionOS</c>, <c>normalOS</c>, <c>uv0</c>), interpolators after what the vertex program writes into them
+/// (<c>positionWS</c>, <c>normalWS</c>, <c>uv</c>, <c>fogFactor</c>), and fragment outputs <c>color</c>.
+/// </summary>
+/// <remarks>
+/// Names only change the text: the members keep their semantics, types and order, so the stages still link the same way.
+/// An interpolator whose value is not recognized is named after its semantic, such as <c>texcoord3</c>.
+/// </remarks>
+internal static class HlslInterfaceNames
+{
+	/// <summary>
+	/// The member name of a vertex input.
+	/// </summary>
+	public static string VertexInput(UsilInputOutput element)
+	{
+		string name = element.SemanticName.ToUpperInvariant() switch
+		{
+			"POSITION" or "SV_POSITION" => HlslNameRules.PositionOS,
+			"NORMAL" => HlslNameRules.NormalOS,
+			"TANGENT" => HlslNameRules.TangentOS,
+			"BINORMAL" => "bitangentOS",
+			"COLOR" => "color",
+			"TEXCOORD" when element.SemanticIndex is >= 0 and <= 7 => string.Create(CultureInfo.InvariantCulture, $"uv{element.SemanticIndex}"),
+			"BLENDWEIGHT" or "BLENDWEIGHTS" => "blendWeights",
+			"BLENDINDICES" => "blendIndices",
+			"PSIZE" => "pointSize",
+			"SV_VERTEXID" => "vertexID",
+			"SV_INSTANCEID" => "instanceID",
+			_ => string.Empty,
+		};
+		if (name.Length == 0)
+		{
+			return BySemantic(element);
+		}
+		return element.SemanticIndex > 0 && !HlslNameRules.IsTextureCoordinateInput(name)
+			? string.Create(CultureInfo.InvariantCulture, $"{name}{element.SemanticIndex}")
+			: name;
+	}
+
+	/// <summary>
+	/// The member name of a fragment output or another rasterizer value: <c>color</c>, <c>color1</c>, <c>depth</c>.
+	/// </summary>
+	public static string FragmentOutput(UsilInputOutput element)
+	{
+		return element.SemanticName.ToUpperInvariant() switch
+		{
+			"SV_TARGET" or "COLOR" => element.SemanticIndex > 0 ? string.Create(CultureInfo.InvariantCulture, $"color{element.SemanticIndex}") : "color",
+			_ => BySemantic(element),
+		};
+	}
+
+	/// <summary>
+	/// The name of a member after its semantic alone: system values in camel case (<c>positionCS</c>, <c>isFrontFace</c>),
+	/// other semantics in lower case with their index (<c>texcoord3</c>, <c>color1</c>).
+	/// </summary>
+	public static string BySemantic(UsilInputOutput element)
+	{
+		string upper = element.SemanticName.ToUpperInvariant();
+		string name = upper switch
+		{
+			"SV_POSITION" => "positionCS",
+			"SV_ISFRONTFACE" => "facing",
+			"SV_SAMPLEINDEX" => "sampleIndex",
+			"SV_PRIMITIVEID" => "primitiveID",
+			"SV_COVERAGE" => "coverage",
+			"SV_INNERCOVERAGE" => "innerCoverage",
+			"SV_RENDERTARGETARRAYINDEX" => "renderTargetArrayIndex",
+			"SV_VIEWPORTARRAYINDEX" => "viewportArrayIndex",
+			"SV_CLIPDISTANCE" => "clipDistance",
+			"SV_CULLDISTANCE" => "cullDistance",
+			"SV_DEPTH" => "depth",
+			"SV_VERTEXID" => "vertexID",
+			"SV_INSTANCEID" => "instanceID",
+			_ => string.Empty,
+		};
+		if (name.Length > 0)
+		{
+			return element.SemanticIndex > 0 ? string.Create(CultureInfo.InvariantCulture, $"{name}{element.SemanticIndex}") : name;
+		}
+		string semantic = upper.StartsWith("SV_", StringComparison.Ordinal) ? element.SemanticName[3..] : element.SemanticName;
+		string lower = semantic.ToLowerInvariant();
+		if (lower.Length == 0 || !char.IsAsciiLetter(lower[0]) || !lower.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+		{
+			lower = "value";
+		}
+		bool numbered = element.SemanticIndex > 0 || upper is "TEXCOORD";
+		return numbered ? string.Create(CultureInfo.InvariantCulture, $"{lower}{element.SemanticIndex}") : lower;
+	}
+
+	/// <summary>
+	/// Names the interpolators a vertex program writes after their values.
+	/// </summary>
+	/// <param name="vertex">The vertex program.</param>
+	/// <param name="inputNames">The member name of each input register component.</param>
+	/// <returns>The name of each output element whose value is recognized; the position output is always <c>positionCS</c>.</returns>
+	public static Dictionary<UsilInputOutput, string> ClassifyOutputs(UShaderProgram vertex, IReadOnlyDictionary<(int Register, int Component), string> inputNames)
+	{
+		Dictionary<UsilInputOutput, string> result = new(ReferenceEqualityComparer.Instance);
+		HlslValueTags? tags = HlslProgramNaming.ComputeTags(vertex, inputNames);
+		foreach (UsilInputOutput output in vertex.Outputs)
+		{
+			if (string.Equals(output.SemanticName, "SV_Position", StringComparison.OrdinalIgnoreCase))
+			{
+				result.Add(output, "positionCS");
+				continue;
+			}
+			if (tags is null || output.Register < 0)
+			{
+				continue;
+			}
+			HashSet<string> outputTags = tags.OfOutput(output.Register, output.FirstComponent, output.ComponentCount);
+			string? name = HlslNameRules.Classify(outputTags);
+			if (name is not null && (output.ComponentCount < HlslNameRules.MinimumWidth(name) || SubtractsOrigin(vertex, output, name)))
+			{
+				name = null;
+			}
+			if (name is null && outputTags.Count == 1 && inputNames.Values.Contains(outputTags.First(), StringComparer.Ordinal))
+			{
+				// A copy of a vertex input keeps the input's name.
+				name = outputTags.First();
+				name = name == "uv0" ? "uv" : name;
+			}
+			if (name is not null)
+			{
+				result.Add(output, name);
+			}
+		}
+		return result;
+	}
+
+	/// <summary>
+	/// Whether a write to an output subtracts the parameter a direction named <paramref name="name"/> starts from, so that
+	/// the value points the other way.
+	/// </summary>
+	private static bool SubtractsOrigin(UShaderProgram vertex, UsilInputOutput output, string name)
+	{
+		IReadOnlyList<string> origins = HlslNameRules.GetDirectionOrigins(name);
+		if (origins.Count == 0)
+		{
+			return false;
+		}
+		foreach (UsilInstruction instruction in vertex.Instructions)
+		{
+			if (instruction.DestOperand is { OperandType: UsilOperandType.OutputRegister } dest && dest.RegisterIndex == output.Register
+				&& instruction.SrcOperands.Where((o, i) => HlslNameRules.IsSubtracted(instruction, i)).Any(o => o.MetadataNameAssigned && o.MetadataName is { } parameter
+					&& origins.Contains(HlslValueTags.GetParameterTag(parameter), StringComparer.Ordinal)))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+}

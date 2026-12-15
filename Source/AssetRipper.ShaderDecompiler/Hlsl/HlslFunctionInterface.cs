@@ -1,3 +1,5 @@
+using AssetRipper.ShaderDecompiler.Hlsl.Naming;
+
 namespace AssetRipper.ShaderDecompiler.Hlsl;
 
 /// <summary>
@@ -12,6 +14,8 @@ namespace AssetRipper.ShaderDecompiler.Hlsl;
 /// <param name="InputAttributes">Where each input register component comes from, for the functions that take an input
 /// attribute itself (see <see cref="Usil.UsilIntrinsic.ReadsInputAttribute"/>): the member expression, the component of the
 /// member and the member's width. Null when the function has no such inputs.</param>
+/// <param name="Naming">The readable names of the function's variables (see <see cref="HlslFunctionNaming"/>), or null
+/// to write the program's own locals and register names.</param>
 /// <remarks>
 /// When <paramref name="ReturnType"/> is empty or <c>void</c>, the function has no result struct and <c>o</c> is not declared.
 /// </remarks>
@@ -22,7 +26,8 @@ internal sealed record class HlslFunctionInterface(
 	IReadOnlyList<string> Epilogue,
 	string ReturnStatement = "return o;",
 	IReadOnlyList<HlslStreamOutput>? Streams = null,
-	IReadOnlyDictionary<(int Register, int Component), (string Expression, int Component, int Width)>? InputAttributes = null);
+	IReadOnlyDictionary<(int Register, int Component), (string Expression, int Component, int Width)>? InputAttributes = null,
+	HlslFunctionNaming? Naming = null);
 
 /// <summary>
 /// How a geometry shader writes to one output stream.

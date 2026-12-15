@@ -64,7 +64,9 @@ internal sealed partial class UShaderFunctionToHlsl
 		indentLevel++;
 		if (!IsVoid && functionInterface.ReturnType.Length > 0)
 		{
-			AppendLine($"{functionInterface.ReturnType} o;");
+			// Outputs written to the members directly need the members zeroed, as the output registers were.
+			string result = functionInterface.ReturnType;
+			AppendLine(functionInterface.Naming?.InitializeResult == true ? $"{result} o = ({result})0;" : $"{result} o;");
 		}
 		foreach (string line in functionInterface.Prologue)
 		{
@@ -83,7 +85,7 @@ internal sealed partial class UShaderFunctionToHlsl
 
 	private void WriteLocals()
 	{
-		foreach (UsilLocal local in program.Locals)
+		foreach (UsilLocal local in functionInterface.Naming?.Locals ?? program.Locals)
 		{
 			if (local.IsArray && local.DefaultValues.Count > 0)
 			{
@@ -1129,7 +1131,7 @@ internal sealed partial class UShaderFunctionToHlsl
 			}
 			return;
 		}
-		AppendLine($"{CommentString(inst)}{dest.ToString(false, false)} = {Convert(value, kind, dest.ValueKind)};");
+		AppendLine($"{CommentString(inst)}{DeclarationPrefix(inst)}{dest.ToString(false, false)} = {Convert(value, kind, dest.ValueKind)};");
 	}
 
 	/// <summary>
@@ -1241,6 +1243,15 @@ internal sealed partial class UShaderFunctionToHlsl
 	private static string CommentString(UsilInstruction inst)
 	{
 		return inst.Commented ? "//" : string.Empty;
+	}
+
+	/// <summary>
+	/// The type and space that declare the destination where <paramref name="inst"/> first writes it, such as <c>float3 </c>,
+	/// or an empty string when the destination is declared with the other locals.
+	/// </summary>
+	private string DeclarationPrefix(UsilInstruction inst)
+	{
+		return functionInterface.Naming?.Declarations.TryGetValue(inst, out string? type) == true ? $"{type} " : string.Empty;
 	}
 
 	/// <summary>
