@@ -10,6 +10,12 @@ namespace AssetRipper.Export.Tests.ScriptRecovery;
 /// Run explicitly with the environment variable ASSETRIPPER_PACKAGE_INDEX_OUTPUT set to the path of
 /// Source/AssetRipper.Export.UnityProjects/ScriptRecovery/Packages/PackageScriptIndex.json.zst.
 /// A path ending in .zst is compressed with <see cref="PackageScriptIndexCompression"/>; any other path gets plain JSON.
+/// <para>
+/// The index covers the catalog's packages and every package they depend on (see <see cref="PackageIndexBuilder"/>).
+/// Package folders are found by <see cref="PackageLocations"/>; more folders, such as the Library/PackageCache folders of
+/// Unity projects, can be added with ASSETRIPPER_UNITY_PACKAGE_PATHS. The index at the output path, or else the embedded
+/// index, is read first, and the versions it has that this machine cannot read again are kept.
+/// </para>
 /// </remarks>
 internal class PackageIndexGenerator
 {
@@ -20,52 +26,27 @@ internal class PackageIndexGenerator
 		string? output = Environment.GetEnvironmentVariable("ASSETRIPPER_PACKAGE_INDEX_OUTPUT");
 		Skip.Unless(!string.IsNullOrEmpty(output), "Writes the embedded package index from local Unity packages. Set ASSETRIPPER_PACKAGE_INDEX_OUTPUT to the path to write.");
 
-		List<PackageScriptSet> sets = [];
-		foreach (string package in KnownPackageCatalog.AllPackageNames)
-		{
-			foreach (string folder in PackageLocations.FindPackageFolders(package))
-			{
-				PackageScriptSet? set = PackageFolderScanner.Scan(folder);
-				if (set is null || set.Name != package)
-				{
-					continue;
-				}
-				// Editors of different Unity versions bundle the same package version; keep each distinct content once,
-				// with every editor that bundles it.
-				PackageScriptSet? same = sets.FirstOrDefault(s => s.Name == set.Name && s.Version == set.Version && s.Unity == set.Unity && SameScripts(s, set));
-				if (same is not null)
-				{
-					if (set.Editors is not null)
-					{
-						same.Editors = (same.Editors ?? []).Union(set.Editors).Order(StringComparer.Ordinal).ToList();
-					}
-					continue;
-				}
-				set.Source = "";
-				sets.Add(set);
-			}
-		}
-		sets.Sort((a, b) =>
-		{
-			int comparison = string.CompareOrdinal(a.Name, b.Name);
-			if (comparison != 0)
-			{
-				return comparison;
-			}
-			comparison = PackageScriptIndex.ComparePackageVersions(a.Version, b.Version);
-			return comparison != 0 ? comparison : string.CompareOrdinal(a.Editors?.FirstOrDefault() ?? "", b.Editors?.FirstOrDefault() ?? "");
-		});
+		PackageScriptIndexFile? previous = ReadPrevious(output!);
+		List<PackageScriptSet> sets = PackageIndexBuilder.Scan(
+			KnownPackageCatalog.AllPackageNames,
+			PackageLocations.FindPackageFolders,
+			PackageFolderScanner.Scan,
+			out HashSet<(string Name, string Version)> registryVersions);
+		int scanned = sets.Count;
+		HashSet<string> installedEditors = new(PackageLocations.GetEditors().Select(e => e.Version), StringComparer.Ordinal);
+		int kept = PackageIndexBuilder.MergePrevious(sets, registryVersions, previous?.Packages ?? [], installedEditors);
 
-		Dictionary<string, Dictionary<string, EditorPackageInfo>> editorManifests = [];
-		foreach ((string editor, Dictionary<string, EditorPackageInfo> packages) in EditorPackageManifests.ReadInstalled(KnownPackageCatalog.AllPackageNames).OrderBy(p => p.Key, StringComparer.Ordinal))
-		{
-			editorManifests.Add(editor, packages.OrderBy(p => p.Key, StringComparer.Ordinal).ToDictionary());
-		}
+		HashSet<string> packageNames = new(sets.Select(s => s.Name), StringComparer.Ordinal);
+		Dictionary<string, Dictionary<string, EditorPackageInfo>> editorManifests = PackageIndexBuilder.MergeEditorManifests(
+			EditorPackageManifests.ReadInstalled(packageNames),
+			previous?.EditorManifests);
 
-		PackageScriptIndexFile file = new() { Packages = sets, EditorManifests = editorManifests };
+		PackageScriptIndexFile file = new();
+		file.Packages = sets;
+		file.EditorManifests = editorManifests;
 		using (FileStream stream = File.Create(output!))
 		{
-			if (output!.EndsWith(".zst", StringComparison.OrdinalIgnoreCase))
+			if (IsCompressed(output!))
 			{
 				using Stream compressed = PackageScriptIndexCompression.CreateCompressionStream(stream);
 				JsonSerializer.Serialize(compressed, file, PackageScriptIndexFileContext.Default.PackageScriptIndexFile);
@@ -75,14 +56,27 @@ internal class PackageIndexGenerator
 				JsonSerializer.Serialize(stream, file, PackageScriptIndexFileContext.Default.PackageScriptIndexFile);
 			}
 		}
-		TestContext.Current?.Output.WriteLine($"Wrote {sets.Count} package versions with {sets.Sum(s => s.Scripts.Count)} scripts to {output}");
+		TestContext.Current?.Output.WriteLine($"Wrote {packageNames.Count} packages in {sets.Count} versions with {sets.Sum(s => s.Scripts.Count)} scripts "
+			+ $"and {editorManifests.Count} editor manifests to {output}. {scanned} versions were read from this machine; "
+			+ $"{kept} of the previous index's {previous?.Packages.Count ?? 0} versions were kept because this machine does not have them.");
 	}
 
-	private static bool SameScripts(PackageScriptSet a, PackageScriptSet b)
+	/// <summary>
+	/// Reads the index that is about to be replaced, or the embedded index if there is no file yet.
+	/// </summary>
+	private static PackageScriptIndexFile? ReadPrevious(string output)
 	{
-		return a.Scripts.Count == b.Scripts.Count
-			&& a.Scripts.Zip(b.Scripts).All(pair => pair.First.SequenceEqual(pair.Second));
+		if (!File.Exists(output))
+		{
+			return PackageScriptIndexCompression.ReadEmbedded();
+		}
+		using FileStream stream = File.OpenRead(output);
+		return IsCompressed(output)
+			? PackageScriptIndexCompression.Read(stream)
+			: JsonSerializer.Deserialize(stream, PackageScriptIndexFileContext.Default.PackageScriptIndexFile);
 	}
+
+	private static bool IsCompressed(string path) => path.EndsWith(".zst", StringComparison.OrdinalIgnoreCase);
 }
 
 [System.Text.Json.Serialization.JsonSerializable(typeof(PackageScriptIndexFile))]
