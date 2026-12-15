@@ -61,12 +61,12 @@ internal static class NormalMapSamples
 	/// Whether programs built for <paramref name="buildTarget"/> read normal maps the way mobile platforms store them.
 	/// </summary>
 	/// <remarks>
-	/// Android, iOS, tvOS and visionOS store normal maps as RGB or ASTC. Desktop platforms store them as Direct3D does; WebGL counts
-	/// with them, since this code does not know its encoding.
+	/// Android (and Magic Leap, which runs Android), iOS, tvOS and visionOS store normal maps as RGB or ASTC. Desktop platforms
+	/// store them as Direct3D does; WebGL counts with them, since this code does not know its encoding.
 	/// </remarks>
 	public static bool IsMobile(BuildTarget buildTarget)
 	{
-		return buildTarget is BuildTarget.Android or BuildTarget.iOS or BuildTarget.tvOS or BuildTarget.VisionOS;
+		return buildTarget is BuildTarget.Android or BuildTarget.Lumin or BuildTarget.iOS or BuildTarget.tvOS or BuildTarget.VisionOS;
 	}
 
 	/// <summary>

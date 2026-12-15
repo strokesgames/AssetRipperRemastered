@@ -17,10 +17,9 @@ namespace AssetRipper.ShaderDecompiler.Hlsl;
 /// Direct3D code does (red times alpha, then green) and rebuilds z.
 /// </para>
 /// <para>
-/// The helper returns x in red and in alpha, y in green and z in blue, so both kinds of program read the same normal, and
-/// an RGB normal map keeps its x and y. It does not suit code that multiplies red by alpha itself, which only programs
-/// for desktop encodings contain. The GLES translator has a similar helper, see
-/// <see cref="Gles.GlesHelperFunctions.NormalMap"/>.
+/// The helper is <see cref="NormalMapSamples.Mobile"/>, the one the OpenGL and Metal translators use for mobile programs: it
+/// returns x in red and in alpha, y in green and z in blue, so both kinds of program read the same normal, and an RGB normal
+/// map keeps its x and y.
 /// </para>
 /// </remarks>
 internal static class NormalMapUnpacking
@@ -28,19 +27,12 @@ internal static class NormalMapUnpacking
 	/// <summary>
 	/// The name of the helper function.
 	/// </summary>
-	public const string FunctionName = "decompiled_normalMapAsRgb";
+	public const string FunctionName = NormalMapSamples.MobileName;
 
 	/// <summary>
 	/// The helper function.
 	/// </summary>
-	public const string Function = """
-		float4 decompiled_normalMapAsRgb(float4 packed)
-		{
-			packed.x *= packed.w;
-			float2 xy = packed.xy * 2.0 - 1.0;
-			return float4(packed.xy, sqrt(saturate(1.0 - dot(xy, xy))) * 0.5 + 0.5, packed.x);
-		}
-		""";
+	public const string Function = NormalMapSamples.Mobile;
 
 	/// <summary>
 	/// Whether <paramref name="program"/> samples a normal map through the helper.

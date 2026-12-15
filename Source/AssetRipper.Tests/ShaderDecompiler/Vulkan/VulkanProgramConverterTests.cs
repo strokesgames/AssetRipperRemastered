@@ -292,7 +292,7 @@ internal class VulkanProgramConverterTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(converted.Hlsl).Contains($"{NormalMapUnpacking.FunctionName}(_MainTex.Sample(sampler_MainTex, ");
-			await Assert.That(converted.Hlsl.Split("float4 decompiled_normalMapAsRgb(float4 packed)").Length).IsEqualTo(2).Because("the helper is declared once");
+			await Assert.That(converted.Hlsl.Split($"float4 {NormalMapUnpacking.FunctionName}(float4 packed)").Length).IsEqualTo(2).Because("the helper is declared once");
 			await Assert.That(converted.FragmentReport.Status).IsEqualTo(DecompilationStatus.Ok);
 			await Assert.That(plain.Hlsl).DoesNotContain(NormalMapUnpacking.FunctionName);
 		}

@@ -295,13 +295,14 @@ internal class ShaderGraphWriterTests
 	public async Task MetaNamesTheShaderGraphImporterAndMaterialsUseTheMainObjectId()
 	{
 		string meta = ShaderGraphReconstruction.CreateMeta("0123456789abcdef0123456789abcdef");
+		long mainObjectFileId = ShaderGraphReconstruction.MainObjectFileId;
 
 		using (Assert.Multiple())
 		{
 			await Assert.That(meta).Contains("guid: 0123456789abcdef0123456789abcdef");
 			await Assert.That(meta).Contains($"script: {{fileID: 11500000, guid: {ShaderGraphReconstruction.ImporterScriptGuid}, type: 3}}");
 			await Assert.That(meta).DoesNotContain("\r");
-			await Assert.That(ShaderGraphReconstruction.MainObjectFileId).IsEqualTo(-6465566751694194690);
+			await Assert.That(mainObjectFileId).IsEqualTo(-6465566751694194690);
 			await Assert.That(ShaderGraphReconstruction.SplitName("Shader Graphs/Water/Lake")).IsEqualTo(("Shader Graphs/Water", "Lake"));
 		}
 	}

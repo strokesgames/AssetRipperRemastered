@@ -5,7 +5,6 @@ using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.ShaderDecompiler.Usil;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
-using AssetRipper.SourceGenerated.Extensions.Enums.Shader.SerializedShader;
 using AssetRipper.SourceGenerated.Subclasses.SerializedShader;
 
 namespace AssetRipper.ShaderDecompiler.Vulkan;
@@ -33,14 +32,7 @@ internal static class VulkanProgramConverter
 	/// </remarks>
 	public static List<string> GetNormalMapTextures(ISerializedShader shader, BuildTarget buildTarget)
 	{
-		if (buildTarget is not (BuildTarget.Android or BuildTarget.Lumin))
-		{
-			return [];
-		}
-		return shader.PropInfo.Props
-			.Where(p => p.GetType_() == SerializedPropertyType.Texture && (p.GetFlags() & SerializedPropertyFlag.Normal) != 0)
-			.Select(p => p.Name.String)
-			.ToList();
+		return NormalMapSamples.IsMobile(buildTarget) ? NormalMapSamples.GetTextures(shader) : [];
 	}
 
 	/// <summary>
