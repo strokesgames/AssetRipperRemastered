@@ -42,6 +42,7 @@ internal sealed partial class DxilToUsil
 	private int nextLane = 4;
 	private int arrayCount;
 	private bool reportedDouble;
+	private bool reportedWideInteger;
 
 	/// <summary>
 	/// Creates a converter for the entry function of <paramref name="info"/>.
@@ -371,6 +372,11 @@ internal sealed partial class DxilToUsil
 			reportedDouble = true;
 			Shader.UnsupportedInstructions.Add("double precision values are computed in single precision");
 		}
+		if (!reportedWideInteger && (IsWideInteger(instruction.Type) || instruction.Operands.Any(o => IsWideInteger(o.Type))))
+		{
+			reportedWideInteger = true;
+			Shader.UnsupportedInstructions.Add("64-bit integer values are computed in 32 bits");
+		}
 		switch (instruction.Opcode)
 		{
 			case LlvmOpcode.Binary:
@@ -423,6 +429,8 @@ internal sealed partial class DxilToUsil
 		}
 	}
 
+	private static bool IsWideInteger(LlvmType type) => type.IsInteger && type.Width > 32;
+
 	private void ConvertBinary(LlvmInstruction instruction)
 	{
 		LlvmBinaryOpcode opcode = (LlvmBinaryOpcode)instruction.SubOpcode;
@@ -438,9 +446,14 @@ internal sealed partial class DxilToUsil
 				LlvmBinaryOpcode.SDiv => UsilInstructionType.Divide,
 				_ => null,
 			};
+			if (opcode == LlvmBinaryOpcode.SRem)
+			{
+				FloatRemainder(instruction);
+				return;
+			}
 			if (type is null)
 			{
-				Unsupported(instruction, opcode == LlvmBinaryOpcode.SRem ? "frem" : opcode.ToString());
+				Unsupported(instruction, opcode.ToString());
 				return;
 			}
 			Define(instruction, type.Value, left, right);
@@ -469,7 +482,7 @@ internal sealed partial class DxilToUsil
 		};
 		if (integerType == UsilInstructionType.Comment)
 		{
-			Unsupported(instruction, "srem");
+			SignedRemainder(instruction);
 			return;
 		}
 		UsilInstruction result = Define(instruction, integerType, left, right);

@@ -4,12 +4,12 @@ using AssetRipper.ShaderDecompiler.Usil;
 namespace AssetRipper.ShaderDecompiler.Dxil;
 
 /// <summary>
-/// Operations DXIL keeps as intrinsics but DXBC and USIL do not have: the inverse and hyperbolic trigonometric functions.
+/// Operations DXIL has but DXBC and USIL do not: the inverse and hyperbolic trigonometric functions and the remainders.
 /// </summary>
 /// <remarks>
 /// They are written as the instruction sequences FXC itself emits for <c>atan</c>, <c>asin</c>, <c>acos</c>, <c>cosh</c>,
-/// <c>sinh</c> and <c>tanh</c>, with the same polynomial coefficients, so the output compiles to what FXC would have
-/// produced from the original source.
+/// <c>sinh</c>, <c>tanh</c>, <c>fmod</c> and the signed <c>%</c>, with the same polynomial coefficients, so the output
+/// compiles to what FXC would have produced from the original source.
 /// </remarks>
 internal sealed partial class DxilToUsil
 {
@@ -103,6 +103,36 @@ internal sealed partial class DxilToUsil
 				}
 				break;
 		}
+	}
+
+	private void FloatRemainder(LlvmInstruction instruction)
+	{
+		// fmod: the fraction of |x / y| with the sign of the quotient, times y.
+		UsilOperand quotient = Compute(UsilInstructionType.Divide, Read(instruction.Operands[0]), Read(instruction.Operands[1]));
+		UsilOperand positive = Compute(UsilInstructionType.GreaterThanOrEqual, quotient, Negated(Copy(quotient)));
+		UsilOperand fraction = Compute(UsilInstructionType.Fractional, Absolute(Copy(quotient)));
+		UsilOperand signedFraction = Compute(UsilInstructionType.MoveConditional, positive, fraction, Negated(Copy(fraction)));
+		Define(instruction, UsilInstructionType.Multiply, signedFraction, Read(instruction.Operands[1]));
+	}
+
+	private void SignedRemainder(LlvmInstruction instruction)
+	{
+		// The remainder of the magnitudes, negated when the dividend is negative.
+		UsilOperand sign = Compute(UsilInstructionType.And, Read(instruction.Operands[0]), new UsilOperand(int.MinValue));
+		UsilOperand dividend = ComputeInteger(UsilInstructionType.Maximum, false, Read(instruction.Operands[0]), Negated(Read(instruction.Operands[0])));
+		UsilOperand divisor = ComputeInteger(UsilInstructionType.Maximum, false, Read(instruction.Operands[1]), Negated(Read(instruction.Operands[1])));
+		UsilOperand remainder = ComputeInteger(UsilInstructionType.Remainder, true, dividend, divisor);
+		UsilOperand negated = ComputeInteger(UsilInstructionType.Subtract, false, new UsilOperand(0), Copy(remainder));
+		Define(instruction, UsilInstructionType.MoveConditional, sign, negated, Copy(remainder));
+	}
+
+	private UsilOperand ComputeInteger(UsilInstructionType type, bool isUnsigned, params UsilOperand[] sources)
+	{
+		UsilOperand destination = AllocateLane();
+		UsilInstruction instruction = Emit(type, destination, sources);
+		instruction.IsIntVariant = true;
+		instruction.IsIntUnsigned = isUnsigned;
+		return Copy(destination);
 	}
 
 	/// <summary>

@@ -288,6 +288,38 @@ internal class DxilProgramConverterTests
 	}
 
 	[Test]
+	public async Task FloatRemainderCompilesToWhatFxcEmitsForFmod()
+	{
+		DxilTestShader shader = PixelShader();
+		DxilModuleBuilder m = shader.Module;
+		Value result = m.Binary(6, LoadInput(shader, 0, 0), LoadInput(shader, 0, 1));
+		for (int i = 0; i < 4; i++)
+		{
+			StoreOutput(shader, i, result);
+		}
+		m.Return();
+
+		await AssertSameProgram(WriteFragment(Convert(shader)), "float4 frag(float2 uv : TEXCOORD0) : SV_Target { return fmod(uv.x, uv.y); }");
+	}
+
+	[Test]
+	public async Task SignedRemainderCompilesToWhatFxcEmitsForTheModulusOperator()
+	{
+		DxilTestShader shader = PixelShader();
+		DxilModuleBuilder m = shader.Module;
+		Value x = m.Cast(4, LoadInput(shader, 0, 0), m.Int32);
+		Value y = m.Cast(4, LoadInput(shader, 0, 1), m.Int32);
+		Value result = m.Cast(6, m.Binary(6, x, y), m.Float);
+		for (int i = 0; i < 4; i++)
+		{
+			StoreOutput(shader, i, result);
+		}
+		m.Return();
+
+		await AssertSameProgram(WriteFragment(Convert(shader)), "float4 frag(float2 uv : TEXCOORD0) : SV_Target { return (float)((int)uv.x % (int)uv.y); }");
+	}
+
+	[Test]
 	public async Task AnUnsupportedOperationIsReportedAndTheOutputStillCompiles()
 	{
 		DxilTestShader shader = PixelShader();
