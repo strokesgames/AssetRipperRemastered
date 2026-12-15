@@ -27,7 +27,7 @@ internal partial class McpRegistrationTests
 		"server_info", "game_load", "android_check", "game_reset", "game_summary", "collection_list", "failed_files",
 		"asset_search", "asset_get", "asset_refs", "asset_save", "scene_hierarchy", "gameobject_components",
 		"script_list", "script_get", "guid_lookup", "export_start", "export_control", "export_report",
-		"job_status", "job_wait", "recovery_report", "log_summary", "settings_get", "settings_update",
+		"job_status", "job_wait", "recovery_report", "shader_report", "log_summary", "settings_get", "settings_update",
 	];
 
 	[Test]
@@ -148,7 +148,7 @@ internal partial class McpRegistrationTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(tools).IsEqualTo(RemasteredTools.Length);
-			await Assert.That(RemasteredMcpTools.ToolTypes.Count).IsEqualTo(12).Because("every tool type is checked here");
+			await Assert.That(RemasteredMcpTools.ToolTypes.Count).IsEqualTo(13).Because("every tool type is checked here");
 			await Assert.That(string.Join(", ", missing)).IsEqualTo("").Because("Native AOT needs source-generated metadata for every parameter type");
 		}
 	}
@@ -166,6 +166,7 @@ internal partial class McpRegistrationTests
 			.Concat(typeof(MCP.Tools.ExportTools).GetMethods(Flags))
 			.Concat(typeof(MCP.Tools.JobTools).GetMethods(Flags))
 			.Concat(typeof(MCP.Tools.RecoveryTools).GetMethods(Flags))
+			.Concat(typeof(MCP.Tools.ShaderTools).GetMethods(Flags))
 			.Concat(typeof(MCP.Tools.LogTools).GetMethods(Flags))
 			.Concat(typeof(MCP.Tools.SettingsTools).GetMethods(Flags))
 			.Where(m => m.GetCustomAttribute<McpServerToolAttribute>() is not null);
