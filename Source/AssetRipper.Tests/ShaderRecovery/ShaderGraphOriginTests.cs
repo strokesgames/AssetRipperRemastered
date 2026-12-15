@@ -7,6 +7,10 @@ using UniversalShaderGraphReconstructor = AssetRipper.ShaderDecompiler.ShaderGra
 
 namespace AssetRipper.Tests.ShaderRecovery;
 
+/// <summary>
+/// Which shaders <see cref="ShaderGraphOrigin"/> takes as made with Shader Graph, the evidence it records, and how the
+/// reconstructor handles evidence it cannot use.
+/// </summary>
 internal class ShaderGraphOriginTests
 {
 	[Test]

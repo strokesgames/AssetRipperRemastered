@@ -18,6 +18,11 @@ namespace AssetRipper.Tools.ShaderDecompilerTester;
 internal static class ShaderTestRunner
 {
 	/// <summary>
+	/// Guards writes to <see cref="ShaderTestResult.Compiles"/> from the parallel shader loop.
+	/// </summary>
+	private static readonly Lock CompilesLock = new();
+
+	/// <summary>
 	/// Runs the test and returns the results in a stable order.
 	/// </summary>
 	public static List<ShaderTestResult> Run(TesterOptions options)
@@ -121,7 +126,7 @@ internal static class ShaderTestRunner
 					CompileStage(pass, variant, "Vertex", pass.VertexEntryPoint, $"vs_{version}", flags),
 					CompileStage(pass, variant, "Fragment", pass.FragmentEntryPoint, $"ps_{version}", flags),
 				];
-				lock (testResult.Compiles)
+				lock (CompilesLock)
 				{
 					testResult.Compiles[variant] = compiles;
 				}

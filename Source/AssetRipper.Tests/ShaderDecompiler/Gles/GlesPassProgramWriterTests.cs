@@ -47,7 +47,7 @@ internal class GlesPassProgramWriterTests
 			await Assert.That(pass.HlslProgram).Contains("#pragma target 3.5");
 			await Assert.That(pass.HlslProgram).Contains("#if defined(FOG_LINEAR)\n");
 			await Assert.That(pass.HlslProgram).Contains("float4 _Color;");
-			await Assert.That(pass.Variants.SelectMany(v => v.Stages).Select(s => s.Profile).Distinct()).IsEquivalentTo(new string[] { "vs_4_0", "ps_4_0" });
+			await Assert.That(pass.Variants.SelectMany(v => v.Stages).Select(s => s.Profile).Distinct(StringComparer.Ordinal)).IsEquivalentTo(new string[] { "vs_4_0", "ps_4_0" });
 			// No branch declares _Color or unity_FogColor differently, so both are declared once before the branches.
 			await Assert.That(pass.HlslProgram.IndexOf("float4 _Color;", StringComparison.Ordinal)).IsLessThan(pass.HlslProgram.IndexOf("#if DECOMPILED_VARIANT == 0", StringComparison.Ordinal));
 			await Assert.That(pass.HlslProgram.IndexOf("float4 unity_FogColor;", StringComparison.Ordinal)).IsLessThan(pass.HlslProgram.IndexOf("#if DECOMPILED_VARIANT == 0", StringComparison.Ordinal));

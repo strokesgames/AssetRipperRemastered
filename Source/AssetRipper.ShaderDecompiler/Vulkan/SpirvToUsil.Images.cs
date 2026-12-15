@@ -28,7 +28,11 @@ internal sealed partial class SpirvToUsil
 		}
 		SpirvImageOperands mask = (SpirvImageOperands)instruction[maskIndex];
 		int next = maskIndex + 1;
-		uint Take(ref int position) => instruction[position++];
+		uint Take(ref int position)
+		{
+			return instruction[position++];
+		}
+
 		if (mask.HasFlag(SpirvImageOperands.Bias))
 		{
 			result.Bias = Take(ref next);

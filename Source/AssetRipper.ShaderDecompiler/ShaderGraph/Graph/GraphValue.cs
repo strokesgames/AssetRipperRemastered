@@ -13,10 +13,16 @@ internal readonly record struct GraphValue(GraphNode? Node, int Slot, int Width,
 	/// <summary>
 	/// A node output of <paramref name="width"/> components.
 	/// </summary>
-	public static GraphValue Output(GraphNode node, int slot, int width) => new(node, slot, width, width, null);
+	public static GraphValue Output(GraphNode node, int slot, int width)
+	{
+		return new(node, slot, width, width, null);
+	}
 
 	/// <summary>
 	/// A literal.
 	/// </summary>
-	public static GraphValue Constant(float[] values) => new(null, 0, values.Length, values.Length, values);
+	public static GraphValue Constant(float[] values)
+	{
+		return new(null, 0, values.Length, values.Length, values);
+	}
 }

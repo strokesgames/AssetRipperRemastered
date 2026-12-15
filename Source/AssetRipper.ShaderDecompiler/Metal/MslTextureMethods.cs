@@ -93,9 +93,15 @@ internal sealed class MslTextureMethods(MslStageContext context, MslExpressionTr
 		return MslEmitted.Value($"0 /* unsupported: {construct} */", MslType.Unknown, MslPrecedence.Primary);
 	}
 
-	private static bool IsArray(MslType texture) => texture.Name.Contains("_array", StringComparison.Ordinal);
+	private static bool IsArray(MslType texture)
+	{
+		return texture.Name.Contains("_array", StringComparison.Ordinal);
+	}
 
-	private static bool IsMultisampled(MslType texture) => texture.Name.Contains("_ms", StringComparison.Ordinal);
+	private static bool IsMultisampled(MslType texture)
+	{
+		return texture.Name.Contains("_ms", StringComparison.Ordinal);
+	}
 
 	private static int CoordinateSize(MslType texture)
 	{

@@ -78,7 +78,7 @@ internal static class MslLexer
 			throw new MslSyntaxException("An #if block is not closed.");
 		}
 
-		List<MslToken> expanded = macros.Count == 0 ? tokens : Expand(tokens, macros, 0, []);
+		List<MslToken> expanded = macros.Count == 0 ? tokens : Expand(tokens, macros, 0, new HashSet<string>(StringComparer.Ordinal));
 		expanded.Add(new MslToken(MslTokenKind.End, string.Empty, lines.Length));
 		return expanded;
 	}
@@ -163,7 +163,10 @@ internal static class MslLexer
 		return conditions.Pop();
 	}
 
-	private static bool IsPredefined(string name) => name is "__METAL_VERSION__" or "__METAL_MACOS__" or "__HAVE_MAD24__";
+	private static bool IsPredefined(string name)
+	{
+		return name is "__METAL_VERSION__" or "__METAL_MACOS__" or "__HAVE_MAD24__";
+	}
 
 	private static void Define(string text, int line, Dictionary<string, Macro> macros)
 	{
@@ -208,18 +211,24 @@ internal static class MslLexer
 	/// </summary>
 	private sealed class ConditionEvaluator(List<MslToken> tokens, Dictionary<string, Macro> macros)
 	{
-		public long Evaluate(ref int position) => Binary(ref position, 0);
-
-		private static int Precedence(string op) => op switch
+		public long Evaluate(ref int position)
 		{
-			"||" => 1,
-			"&&" => 2,
-			"==" or "!=" => 3,
-			"<" or ">" or "<=" or ">=" => 4,
-			"+" or "-" => 5,
-			"*" or "/" or "%" => 6,
-			_ => -1,
-		};
+			return Binary(ref position, 0);
+		}
+
+		private static int Precedence(string op)
+		{
+			return op switch
+			{
+				"||" => 1,
+				"&&" => 2,
+				"==" or "!=" => 3,
+				"<" or ">" or "<=" or ">=" => 4,
+				"+" or "-" => 5,
+				"*" or "/" or "%" => 6,
+				_ => -1,
+			};
+		}
 
 		private long Binary(ref int position, int minPrecedence)
 		{

@@ -97,7 +97,7 @@ internal class ShaderGraphWriterTests
 
 		string text = ShaderGraphJsonWriter.Write(document);
 		List<JsonElement> objects = Parse(text);
-		HashSet<string> ids = [.. objects.Select(o => o.GetProperty("m_ObjectId").GetString()!)];
+		HashSet<string> ids = new(objects.Select(o => o.GetProperty("m_ObjectId").GetString()!), StringComparer.Ordinal);
 		string[] unresolved = [.. objects.SelectMany(References).Where(r => r.Length > 0 && !ids.Contains(r))];
 		JsonElement property = objects.First(o => o.GetProperty("m_Type").GetString()!.EndsWith("ColorShaderProperty", StringComparison.Ordinal));
 

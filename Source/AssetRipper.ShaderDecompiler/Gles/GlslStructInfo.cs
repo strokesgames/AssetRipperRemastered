@@ -10,5 +10,8 @@ internal sealed record class GlslStructInfo(string Name, IReadOnlyList<GlslSymbo
 	/// <summary>
 	/// Finds a member by its GLSL name.
 	/// </summary>
-	public GlslSymbol? Find(string name) => Members.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.Ordinal));
+	public GlslSymbol? Find(string name)
+	{
+		return Members.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.Ordinal));
+	}
 }

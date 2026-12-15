@@ -70,12 +70,18 @@ internal sealed partial class VulkanBindings
 	/// <summary>
 	/// Decodes the descriptor set of a Unity Vulkan binding number.
 	/// </summary>
-	public static uint GetSet(int index) => unchecked((uint)index >> 16) & 0xFF;
+	public static uint GetSet(int index)
+	{
+		return unchecked((uint)index >> 16) & 0xFF;
+	}
 
 	/// <summary>
 	/// Decodes the binding of a Unity Vulkan binding number.
 	/// </summary>
-	public static uint GetBinding(int index) => unchecked((uint)index) & 0xFFFF;
+	public static uint GetBinding(int index)
+	{
+		return unchecked((uint)index) & 0xFFFF;
+	}
 
 	/// <summary>
 	/// Whether a buffer name is one of Unity's per-stage global buffers.

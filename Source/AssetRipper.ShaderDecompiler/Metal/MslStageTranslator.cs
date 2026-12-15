@@ -464,7 +464,7 @@ internal static partial class MslStageTranslator
 		{
 			textures.Add(new MetalDeclaration(MetalDeclarationKind.Texture, name, [$"{MslTextureMethods.GetHlslType(texture)} {name};"]));
 		}
-		foreach (MslSamplerBinding sampler in context.Samplers.Values.DistinctBy(s => s.Name))
+		foreach (MslSamplerBinding sampler in context.Samplers.Values.DistinctBy(s => s.Name, StringComparer.Ordinal))
 		{
 			if (sampler.IsComparison && sampler.IsSampling && !sampler.IsInline)
 			{

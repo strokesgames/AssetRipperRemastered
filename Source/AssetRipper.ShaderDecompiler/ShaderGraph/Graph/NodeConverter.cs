@@ -50,7 +50,10 @@ internal sealed class NodeConverter
 	/// <summary>
 	/// The property with reference name <paramref name="name"/>, or null.
 	/// </summary>
-	public GraphProperty? FindProperty(string name) => properties.GetValueOrDefault(name);
+	public GraphProperty? FindProperty(string name)
+	{
+		return properties.GetValueOrDefault(name);
+	}
 
 	/// <summary>
 	/// Whether every part of <paramref name="expression"/> has a node.

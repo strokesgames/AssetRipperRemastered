@@ -402,7 +402,10 @@ internal sealed partial class SpirvToUsil
 		return type;
 	}
 
-	private bool IsUnsignedResult(SpirvInstruction instruction) => GetKind(GetResultType(instruction)) == UsilValueKind.UInt;
+	private bool IsUnsignedResult(SpirvInstruction instruction)
+	{
+		return GetKind(GetResultType(instruction)) == UsilValueKind.UInt;
+	}
 
 	private void Unary(SpirvInstruction instruction, UsilInstructionType type)
 	{

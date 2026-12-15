@@ -24,5 +24,8 @@ internal static class GlesProgramSource
 	/// <summary>
 	/// Whether a program text contains the fragment stage.
 	/// </summary>
-	public static bool HasFragmentStage(string text) => text.Contains("FRAGMENT", StringComparison.Ordinal);
+	public static bool HasFragmentStage(string text)
+	{
+		return text.Contains("FRAGMENT", StringComparison.Ordinal);
+	}
 }

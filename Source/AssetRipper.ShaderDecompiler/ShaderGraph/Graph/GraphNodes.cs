@@ -449,7 +449,10 @@ internal static class GraphNodes
 	/// <summary>
 	/// A Normalize node.
 	/// </summary>
-	public static GraphNode Normalize() => Unary("NormalizeNode", "Normalize");
+	public static GraphNode Normalize()
+	{
+		return Unary("NormalizeNode", "Normalize");
+	}
 
 	/// <summary>
 	/// A Comparison node; inputs A, B, boolean output Out (2).

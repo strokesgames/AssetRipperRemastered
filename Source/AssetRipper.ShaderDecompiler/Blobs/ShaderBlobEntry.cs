@@ -11,7 +11,10 @@ internal readonly record struct ShaderBlobEntry(int Offset, int Length, int Segm
 	/// <summary>
 	/// Entries carry a segment index from Unity 2019.3 on.
 	/// </summary>
-	public static bool HasSegment(UnityVersion version) => version.GreaterThanOrEquals(2019, 3);
+	public static bool HasSegment(UnityVersion version)
+	{
+		return version.GreaterThanOrEquals(2019, 3);
+	}
 
 	/// <summary>
 	/// Reads one entry.

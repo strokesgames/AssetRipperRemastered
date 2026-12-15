@@ -61,7 +61,10 @@ internal sealed class GlesPassProgramWriter(ISerializedShader shader, ISerialize
 	/// <summary>
 	/// Whether this writer decompiles <paramref name="platform"/>.
 	/// </summary>
-	public static bool Handles(GPUPlatform platform) => platform is GPUPlatform.Gles3x or GPUPlatform.GlCore or GPUPlatform.Gles20;
+	public static bool Handles(GPUPlatform platform)
+	{
+		return platform is GPUPlatform.Gles3x or GPUPlatform.GlCore or GPUPlatform.Gles20;
+	}
 
 	/// <summary>
 	/// Writes the pass program, containing any failure in <paramref name="report"/>.

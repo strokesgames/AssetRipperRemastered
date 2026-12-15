@@ -57,5 +57,8 @@ internal sealed class ConstantBufferParameter
 	public int Index { get; }
 
 	/// <inheritdoc/>
-	public override string ToString() => $"{Name} @{Index}";
+	public override string ToString()
+	{
+		return $"{Name} @{Index}";
+	}
 }

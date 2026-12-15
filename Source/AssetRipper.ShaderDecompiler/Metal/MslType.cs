@@ -132,7 +132,10 @@ internal sealed record class MslType(MslTypeKind Kind, MslScalarType Scalar, int
 	/// <summary>
 	/// Creates a scalar type.
 	/// </summary>
-	public static MslType CreateScalar(MslScalarType scalar) => new(MslTypeKind.Scalar, scalar, 1, 1, string.Empty, null, 0, string.Empty);
+	public static MslType CreateScalar(MslScalarType scalar)
+	{
+		return new(MslTypeKind.Scalar, scalar, 1, 1, string.Empty, null, 0, string.Empty);
+	}
 
 	/// <summary>
 	/// Creates a vector type, or a scalar type when <paramref name="components"/> is 1.
@@ -145,22 +148,34 @@ internal sealed record class MslType(MslTypeKind Kind, MslScalarType Scalar, int
 	/// <summary>
 	/// Creates a matrix type of <paramref name="columns"/> column vectors with <paramref name="rows"/> components each.
 	/// </summary>
-	public static MslType CreateMatrix(MslScalarType scalar, int columns, int rows) => new(MslTypeKind.Matrix, scalar, columns, rows, string.Empty, null, 0, string.Empty);
+	public static MslType CreateMatrix(MslScalarType scalar, int columns, int rows)
+	{
+		return new(MslTypeKind.Matrix, scalar, columns, rows, string.Empty, null, 0, string.Empty);
+	}
 
 	/// <summary>
 	/// Creates a struct type.
 	/// </summary>
-	public static MslType CreateStruct(string name) => new(MslTypeKind.Struct, MslScalarType.Unknown, 0, 0, name, null, 0, string.Empty);
+	public static MslType CreateStruct(string name)
+	{
+		return new(MslTypeKind.Struct, MslScalarType.Unknown, 0, 0, name, null, 0, string.Empty);
+	}
 
 	/// <summary>
 	/// Creates an array type.
 	/// </summary>
-	public static MslType CreateArray(MslType element, int length) => new(MslTypeKind.Array, element.Scalar, 0, 0, string.Empty, element, length, string.Empty);
+	public static MslType CreateArray(MslType element, int length)
+	{
+		return new(MslTypeKind.Array, element.Scalar, 0, 0, string.Empty, element, length, string.Empty);
+	}
 
 	/// <summary>
 	/// Creates a texture type.
 	/// </summary>
-	public static MslType CreateTexture(string name, MslScalarType scalar, string access) => new(MslTypeKind.Texture, scalar, 4, 1, name, null, 0, access);
+	public static MslType CreateTexture(string name, MslScalarType scalar, string access)
+	{
+		return new(MslTypeKind.Texture, scalar, 4, 1, name, null, 0, access);
+	}
 
 	/// <summary>
 	/// Whether this is a scalar, vector or matrix.
@@ -190,19 +205,25 @@ internal sealed record class MslType(MslTypeKind Kind, MslScalarType Scalar, int
 	/// <summary>
 	/// The same shape with another component type.
 	/// </summary>
-	public MslType WithScalar(MslScalarType scalar) => this with { Scalar = scalar };
+	public MslType WithScalar(MslScalarType scalar)
+	{
+		return this with { Scalar = scalar };
+	}
 
 	/// <summary>
 	/// The HLSL name of a scalar component type.
 	/// </summary>
-	public static string GetHlslScalarName(MslScalarType scalar) => scalar switch
+	public static string GetHlslScalarName(MslScalarType scalar)
 	{
-		MslScalarType.Bool => "bool",
-		MslScalarType.Half => "half",
-		MslScalarType.Int => "int",
-		MslScalarType.UInt => "uint",
-		_ => "float",
-	};
+		return scalar switch
+		{
+			MslScalarType.Bool => "bool",
+			MslScalarType.Half => "half",
+			MslScalarType.Int => "int",
+			MslScalarType.UInt => "uint",
+			_ => "float",
+		};
+	}
 
 	/// <summary>
 	/// The HLSL name of a scalar, vector or matrix type, or the struct name.
@@ -223,12 +244,15 @@ internal sealed record class MslType(MslTypeKind Kind, MslScalarType Scalar, int
 	}
 
 	/// <inheritdoc/>
-	public override string ToString() => Kind switch
+	public override string ToString()
 	{
-		MslTypeKind.Scalar or MslTypeKind.Vector => GetHlslName(),
-		MslTypeKind.Matrix => $"{GetHlslScalarName(Scalar)}{Columns}x{Rows} (MSL)",
-		MslTypeKind.Array => $"{Element}[{ArrayLength}]",
-		MslTypeKind.Texture => $"{Name}<{GetHlslScalarName(Scalar)}, {Access}>",
-		_ => Name.Length > 0 ? Name : Kind.ToString(),
-	};
+		return Kind switch
+		{
+			MslTypeKind.Scalar or MslTypeKind.Vector => GetHlslName(),
+			MslTypeKind.Matrix => $"{GetHlslScalarName(Scalar)}{Columns}x{Rows} (MSL)",
+			MslTypeKind.Array => $"{Element}[{ArrayLength}]",
+			MslTypeKind.Texture => $"{Name}<{GetHlslScalarName(Scalar)}, {Access}>",
+			_ => Name.Length > 0 ? Name : Kind.ToString(),
+		};
+	}
 }

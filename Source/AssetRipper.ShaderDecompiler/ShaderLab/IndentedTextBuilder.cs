@@ -54,5 +54,8 @@ internal sealed class IndentedTextBuilder
 	}
 
 	/// <inheritdoc/>
-	public override string ToString() => builder.ToString();
+	public override string ToString()
+	{
+		return builder.ToString();
+	}
 }

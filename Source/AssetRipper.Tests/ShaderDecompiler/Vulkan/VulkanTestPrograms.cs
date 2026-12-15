@@ -18,12 +18,18 @@ internal static class VulkanTestPrograms
 	/// <summary>
 	/// The Unity binding number of a vertex stage resource.
 	/// </summary>
-	public static int VertexBinding(int set, int binding) => (0x04 << 24) | (set << 16) | binding;
+	public static int VertexBinding(int set, int binding)
+	{
+		return (0x04 << 24) | (set << 16) | binding;
+	}
 
 	/// <summary>
 	/// The Unity binding number of a fragment stage resource.
 	/// </summary>
-	public static int FragmentBinding(int set, int binding) => (0x08 << 24) | (set << 16) | binding;
+	public static int FragmentBinding(int set, int binding)
+	{
+		return (0x08 << 24) | (set << 16) | binding;
+	}
 
 	/// <summary>
 	/// The program data Unity stores: a header word, six stage slots and the stages, the fragment stage first as Unity

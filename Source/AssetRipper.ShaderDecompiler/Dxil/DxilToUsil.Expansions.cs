@@ -145,7 +145,10 @@ internal sealed partial class DxilToUsil
 		return Copy(destination);
 	}
 
-	private static UsilOperand Copy(UsilOperand operand) => new(operand);
+	private static UsilOperand Copy(UsilOperand operand)
+	{
+		return new(operand);
+	}
 
 	private static UsilOperand Absolute(UsilOperand operand)
 	{
@@ -161,7 +164,13 @@ internal sealed partial class DxilToUsil
 		return result;
 	}
 
-	private static UsilOperand Float(float value) => new(value);
+	private static UsilOperand Float(float value)
+	{
+		return new(value);
+	}
 
-	private static UsilOperand FloatBits(uint bits) => new(BitConverter.Int32BitsToSingle(unchecked((int)bits)));
+	private static UsilOperand FloatBits(uint bits)
+	{
+		return new(BitConverter.Int32BitsToSingle(unchecked((int)bits)));
+	}
 }

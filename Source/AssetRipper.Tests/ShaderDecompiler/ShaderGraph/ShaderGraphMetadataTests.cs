@@ -118,15 +118,15 @@ internal class ShaderGraphMetadataTests
 		AddProperty(shader, "USE_DETAIL", "Use Detail", SerializedPropertyType.Float, SerializedPropertyFlag.None, "Toggle");
 		AddProperty(shader, "_FLIP", "Flip", SerializedPropertyType.Float, SerializedPropertyFlag.None, "Toggle(_FLIP)");
 		AddProperty(shader, "_Enabled", "Enabled", SerializedPropertyType.Float, SerializedPropertyFlag.None, "ToggleUI");
-		Dictionary<string, int> widths = [];
+		Dictionary<string, int> widths = new(StringComparer.Ordinal);
 		widths.Add("_Tiling", 2);
 		widths.Add("_Amount", 1);
 		widths.Add("_Secret", 3);
 		widths.Add("_BaseMap_TexelSize", 4);
 
 		List<GraphKeyword> keywords = [];
-		List<GraphProperty> properties = GraphPropertyReader.Read(shader, widths, new HashSet<string>(["USE_DETAIL_ON"]), keywords, []);
-		Dictionary<string, GraphProperty> byName = properties.ToDictionary(p => p.ReferenceName);
+		List<GraphProperty> properties = GraphPropertyReader.Read(shader, widths, new HashSet<string>(["USE_DETAIL_ON"], StringComparer.Ordinal), keywords, []);
+		Dictionary<string, GraphProperty> byName = properties.ToDictionary(p => p.ReferenceName, StringComparer.Ordinal);
 
 		using (Assert.Multiple())
 		{
@@ -155,7 +155,7 @@ internal class ShaderGraphMetadataTests
 		AddProperty(shader, "_Count", "Count", SerializedPropertyType.Int).DefValue_0_ = BitConverter.Int32BitsToSingle(6);
 		AddProperty(shader, "_Offset", "Offset", SerializedPropertyType.Int).DefValue_0_ = BitConverter.Int32BitsToSingle(-1);
 
-		List<GraphProperty> properties = GraphPropertyReader.Read(shader, new Dictionary<string, int>(), new HashSet<string>(), [], []);
+		List<GraphProperty> properties = GraphPropertyReader.Read(shader, new Dictionary<string, int>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal), [], []);
 		GraphTargetSettings settings = new();
 		settings.Kind = GraphTargetKind.UniversalUnlit;
 		GraphDocument document = new("Shader Graphs/Integers", "Shader Graphs", settings);
@@ -163,7 +163,7 @@ internal class ShaderGraphMetadataTests
 		List<string> notes = [];
 		Dictionary<string, JsonElement> written = ShaderGraphWriterTests.Parse(ShaderGraphJsonWriter.Write(document, notes))
 			.Where(o => o.TryGetProperty("m_OverrideReferenceName", out _))
-			.ToDictionary(o => o.GetProperty("m_OverrideReferenceName").GetString()!);
+			.ToDictionary(o => o.GetProperty("m_OverrideReferenceName").GetString()!, StringComparer.Ordinal);
 
 		using (Assert.Multiple())
 		{

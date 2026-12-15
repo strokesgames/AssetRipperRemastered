@@ -51,14 +51,10 @@ internal sealed class HlslDeclarationBuilder
 	/// <param name="Register">The register the first program that uses it bound it to, or -1.</param>
 	/// <param name="Lines">The declaration text.</param>
 	/// <param name="Dependencies">The keys of the declarations this one needs, such as its struct type.</param>
-	private sealed record class Item(string Key, int Group, int Register, IReadOnlyList<string> Lines, IReadOnlyList<string> Dependencies)
+	/// <param name="Binding">The explicit register binding in the declaration, or null.</param>
+	private sealed record class Item(string Key, int Group, int Register, IReadOnlyList<string> Lines, IReadOnlyList<string> Dependencies, int? Binding = null)
 	{
 		public string Text => string.Join('\n', Lines);
-
-		/// <summary>
-		/// The explicit register binding in the declaration, or null.
-		/// </summary>
-		public int? Binding { get; init; }
 	}
 
 	/// <summary>
@@ -321,7 +317,7 @@ internal sealed class HlslDeclarationBuilder
 					"{",
 					$"\tfloat4 {name}[{Math.Max(size, 1).ToString(CultureInfo.InvariantCulture)}];",
 					"};",
-				], []) { Binding = register }, registers);
+				], [], register), registers);
 			}
 
 			foreach (UsilResource resource in program.Resources.Values)
@@ -557,7 +553,10 @@ internal sealed class HlslDeclarationBuilder
 		return mismatches;
 	}
 
-	private static bool IsGlobals(Item item) => string.Equals(item.Key, GlobalsKey, StringComparison.Ordinal);
+	private static bool IsGlobals(Item item)
+	{
+		return string.Equals(item.Key, GlobalsKey, StringComparison.Ordinal);
+	}
 
 	/// <summary>
 	/// The register of each declaration over the given programs, or null when they bind it to different registers.

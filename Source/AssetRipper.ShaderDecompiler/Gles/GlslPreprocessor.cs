@@ -75,7 +75,7 @@ internal sealed class GlslPreprocessor
 			}
 			if (active)
 			{
-				output.Append(string.Concat(Expand(Tokenize(line), []))).Append('\n');
+				output.Append(string.Concat(Expand(Tokenize(line), new HashSet<string>(StringComparer.Ordinal)))).Append('\n');
 			}
 			else
 			{
@@ -387,7 +387,7 @@ internal sealed class GlslPreprocessor
 			}
 			i = j;
 		}
-		List<string> expanded = Expand(resolved, []).Where(t => !string.IsNullOrWhiteSpace(t)).ToList();
+		List<string> expanded = Expand(resolved, new HashSet<string>(StringComparer.Ordinal)).Where(t => !string.IsNullOrWhiteSpace(t)).ToList();
 		int position = 0;
 		long value = GlslConstantExpression.Evaluate(expanded, ref position);
 		if (position != expanded.Count)

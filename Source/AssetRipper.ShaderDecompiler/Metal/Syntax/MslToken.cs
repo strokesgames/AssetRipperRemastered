@@ -34,13 +34,22 @@ internal readonly record struct MslToken(MslTokenKind Kind, string Text, int Lin
 	/// <summary>
 	/// Whether the token is the punctuator <paramref name="text"/>.
 	/// </summary>
-	public bool IsPunctuator(string text) => Kind == MslTokenKind.Punctuator && string.Equals(Text, text, StringComparison.Ordinal);
+	public bool IsPunctuator(string text)
+	{
+		return Kind == MslTokenKind.Punctuator && string.Equals(Text, text, StringComparison.Ordinal);
+	}
 
 	/// <summary>
 	/// Whether the token is the identifier or keyword <paramref name="text"/>.
 	/// </summary>
-	public bool IsIdentifier(string text) => Kind == MslTokenKind.Identifier && string.Equals(Text, text, StringComparison.Ordinal);
+	public bool IsIdentifier(string text)
+	{
+		return Kind == MslTokenKind.Identifier && string.Equals(Text, text, StringComparison.Ordinal);
+	}
 
 	/// <inheritdoc/>
-	public override string ToString() => Kind == MslTokenKind.End ? "end of input" : $"'{Text}' (line {Line})";
+	public override string ToString()
+	{
+		return Kind == MslTokenKind.End ? "end of input" : $"'{Text}' (line {Line})";
+	}
 }

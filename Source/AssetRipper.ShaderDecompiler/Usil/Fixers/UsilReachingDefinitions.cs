@@ -46,8 +46,14 @@ internal sealed class UsilReachingDefinitions
 	/// <summary>
 	/// The definition ID of a destination component.
 	/// </summary>
-	public static int GetDefinition(int instructionIndex, int component) => instructionIndex * 4 + (component & 3);
+	public static int GetDefinition(int instructionIndex, int component)
+	{
+		return instructionIndex * 4 + (component & 3);
+	}
 
+	/// <summary>
+	/// An enclosing loop or switch, with the states that leave it through break and continue.
+	/// </summary>
 	private sealed class Frame(bool isLoop, Dictionary<int, HashSet<int>>? entry)
 	{
 		public bool IsLoop { get; } = isLoop;
@@ -106,7 +112,10 @@ internal sealed class UsilReachingDefinitions
 		}
 		return open.Count == 0;
 
-		static bool IsIf(UsilInstructionType type) => type is UsilInstructionType.IfTrue or UsilInstructionType.IfFalse;
+		static bool IsIf(UsilInstructionType type)
+		{
+			return type is UsilInstructionType.IfTrue or UsilInstructionType.IfFalse;
+		}
 	}
 
 	/// <summary>
@@ -276,7 +285,10 @@ internal sealed class UsilReachingDefinitions
 		}
 	}
 
-	private static int Key(int register, int component) => register * 4 + (component & 3);
+	private static int Key(int register, int component)
+	{
+		return register * 4 + (component & 3);
+	}
 
 	private static Dictionary<int, HashSet<int>>? Copy(Dictionary<int, HashSet<int>>? state)
 	{

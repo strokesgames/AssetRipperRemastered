@@ -250,7 +250,7 @@ internal class VulkanProgramConverterTests
 		StageReport report = new("Fragment", "SPIRV", 0);
 
 		await Assert.That(() => VulkanProgramConverter.Convert(data, new ShaderParameters(), VulkanTestPrograms.Unity6, ShaderType.Fragment, report))
-			.Throws<SpirvException>().WithMessageContaining("nested too deeply");
+			.Throws<SpirvException>().WithMessageContaining("nested too deeply", StringComparison.Ordinal);
 	}
 
 	[Test]
@@ -260,7 +260,7 @@ internal class VulkanProgramConverterTests
 		StageReport report = new("Fragment", "SPIRV", 0);
 
 		await Assert.That(() => VulkanProgramConverter.Convert(data, new ShaderParameters(), VulkanTestPrograms.Unity6, ShaderType.Fragment, report))
-			.Throws<SpirvException>().WithMessageContaining("too deeply");
+			.Throws<SpirvException>().WithMessageContaining("too deeply", StringComparison.Ordinal);
 	}
 
 	[Test]

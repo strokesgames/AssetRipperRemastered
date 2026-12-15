@@ -330,6 +330,9 @@ public static class ShaderRecoveryReportWriter
 		return entry.Output == ShaderExportOutput.Decompiled && entry.Status == DecompilationStatus.Skipped;
 	}
 
+	/// <summary>
+	/// The report-wide counts shared by the JSON report, the Markdown summary and the log line.
+	/// </summary>
 	private sealed record class Totals(
 		int Decompiled,
 		int NothingToDecompile,
@@ -370,6 +373,9 @@ public static class ShaderRecoveryReportWriter
 		}
 	}
 
+	/// <summary>
+	/// The counts for one shader platform. Shaders exported from source text are left out.
+	/// </summary>
 	private sealed record class PlatformTotals(string Platform, int Shaders, int Decompiled, int NothingToDecompile, int DummyFallback)
 	{
 		public static IEnumerable<PlatformTotals> Compute(IReadOnlyList<ShaderRecoveryEntry> entries)

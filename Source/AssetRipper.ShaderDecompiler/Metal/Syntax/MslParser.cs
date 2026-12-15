@@ -118,7 +118,10 @@ internal sealed class MslParser
 
 	private MslToken Current => tokens[position];
 
-	private MslToken Peek(int offset) => tokens[Math.Min(position + offset, tokens.Count - 1)];
+	private MslToken Peek(int offset)
+	{
+		return tokens[Math.Min(position + offset, tokens.Count - 1)];
+	}
 
 	private bool AtEnd => Current.Kind == MslTokenKind.End;
 
@@ -169,7 +172,10 @@ internal sealed class MslParser
 		return Advance().Text;
 	}
 
-	private MslSyntaxException Error(string message) => new($"{message} at {Current}.");
+	private MslSyntaxException Error(string message)
+	{
+		return new($"{message} at {Current}.");
+	}
 
 	/// <summary>
 	/// Enters one level of nesting; the caller decrements <see cref="nesting"/> when it leaves.
@@ -877,7 +883,10 @@ internal sealed class MslParser
 	/// <summary>
 	/// Parses an expression without the comma operator.
 	/// </summary>
-	private MslExpression ParseExpression() => ParseAssignment();
+	private MslExpression ParseExpression()
+	{
+		return ParseAssignment();
+	}
 
 	private MslExpression ParseAssignment()
 	{

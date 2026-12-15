@@ -166,7 +166,10 @@ public static class ProgramComparer
 			return variable?.StartOffset ?? -1;
 		}
 
-		static int RoundUp(int size) => (size + 15) & ~15;
+		static int RoundUp(int size)
+		{
+			return (size + 15) & ~15;
+		}
 	}
 
 	private static (int Bindings, int Matched) CompareBindings(ShaderParameters parameters, DxbcResourceDefinitions? resources, List<string> mismatches)

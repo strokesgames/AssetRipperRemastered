@@ -102,7 +102,11 @@ internal class SgExpressionTests
 	{
 		SgExpressionFactory factory = new();
 		SgExpression[] position = [.. Enumerable.Range(0, 3).Select(c => factory.Source(new SgSource(SgSourceKind.Attribute, "POSITION", c)))];
-		SgExpression M(int row, int column) => factory.Source(new SgSource(SgSourceKind.Global, "unity_ObjectToWorld", row * 4 + column));
+		SgExpression M(int row, int column)
+		{
+			return factory.Source(new SgSource(SgSourceKind.Global, "unity_ObjectToWorld", row * 4 + column));
+		}
+
 		SgExpression lane = factory.Add(factory.Multiply(M(1, 0), position[0]), factory.Multiply(M(1, 1), position[1]), factory.Multiply(M(1, 2), position[2]), M(1, 3));
 
 		bool decomposed = SgExpressionQueries.TryDecomposeTransform(lane, "unity_ObjectToWorld", 1, false, factory, out SgExpression[]? vector, out bool translated);

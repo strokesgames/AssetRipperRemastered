@@ -12,5 +12,8 @@ internal sealed record class HlslDeclaration(HlslDeclarationKind Kind, string Na
 	/// <summary>
 	/// Whether <paramref name="other"/> declares the same thing in the same way.
 	/// </summary>
-	public bool IsSameAs(HlslDeclaration other) => Kind == other.Kind && string.Equals(Name, other.Name, StringComparison.Ordinal) && string.Equals(Text, other.Text, StringComparison.Ordinal);
+	public bool IsSameAs(HlslDeclaration other)
+	{
+		return Kind == other.Kind && string.Equals(Name, other.Name, StringComparison.Ordinal) && string.Equals(Text, other.Text, StringComparison.Ordinal);
+	}
 }

@@ -81,7 +81,7 @@ internal class LlvmModuleReaderTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(array).IsEqualTo(next);
-			await Assert.That(() => LlvmModuleReader.Read(builder.Build())).Throws<DxilException>().WithMessageContaining("referred to before it is defined");
+			await Assert.That(() => LlvmModuleReader.Read(builder.Build())).Throws<DxilException>().WithMessageContaining("referred to before it is defined", StringComparison.Ordinal);
 		}
 	}
 
@@ -94,7 +94,7 @@ internal class LlvmModuleReaderTests
 		builder.DefineEntry("main");
 		builder.Return();
 
-		await Assert.That(() => LlvmModuleReader.Read(builder.Build())).Throws<DxilException>().WithMessageContaining("referred to before it is defined");
+		await Assert.That(() => LlvmModuleReader.Read(builder.Build())).Throws<DxilException>().WithMessageContaining("referred to before it is defined", StringComparison.Ordinal);
 	}
 
 	[Test]
@@ -185,7 +185,7 @@ internal class LlvmModuleReaderTests
 		DxilModuleBuilder.Bind(self, aggregate);
 		builder.Return();
 
-		await Assert.That(() => LlvmModuleReader.Read(builder.Build())).Throws<DxilException>().WithMessageContaining("part of itself");
+		await Assert.That(() => LlvmModuleReader.Read(builder.Build())).Throws<DxilException>().WithMessageContaining("part of itself", StringComparison.Ordinal);
 	}
 
 	[Test]
@@ -262,7 +262,7 @@ internal class LlvmModuleReaderTests
 	public async Task AnUnknownInstructionRecordIsRejected()
 	{
 		// The reader cannot know whether an unknown record has a value, so it must not skip it and misnumber the rest.
-		await Assert.That(() => LlvmModuleReader.Read(BuildWithRecord(99))).Throws<DxilException>().WithMessageContaining("99");
+		await Assert.That(() => LlvmModuleReader.Read(BuildWithRecord(99))).Throws<DxilException>().WithMessageContaining("99", StringComparison.Ordinal);
 	}
 
 	[Test]

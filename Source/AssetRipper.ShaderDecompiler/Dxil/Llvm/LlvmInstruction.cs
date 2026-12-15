@@ -256,5 +256,8 @@ internal sealed class LlvmBasicBlock
 	public List<LlvmBasicBlock> Predecessors { get; } = [];
 
 	/// <inheritdoc/>
-	public override string ToString() => Name.Length > 0 ? Name : $"bb{Index}";
+	public override string ToString()
+	{
+		return Name.Length > 0 ? Name : $"bb{Index}";
+	}
 }

@@ -14,7 +14,10 @@ internal readonly record struct MslConstant(MslScalarType Scalar, long Integer, 
 	/// <summary>
 	/// Creates a bool constant.
 	/// </summary>
-	public static MslConstant FromBool(bool value) => new(MslScalarType.Bool, value ? 1 : 0, 0);
+	public static MslConstant FromBool(bool value)
+	{
+		return new(MslScalarType.Bool, value ? 1 : 0, 0);
+	}
 
 	/// <summary>
 	/// Whether the value is non-zero.
@@ -24,13 +27,16 @@ internal readonly record struct MslConstant(MslScalarType Scalar, long Integer, 
 	/// <summary>
 	/// The value as an HLSL literal.
 	/// </summary>
-	public string ToHlsl() => Scalar switch
+	public string ToHlsl()
 	{
-		MslScalarType.Bool => Integer != 0 ? "true" : "false",
-		MslScalarType.UInt => $"{unchecked((uint)Integer).ToString(CultureInfo.InvariantCulture)}u",
-		MslScalarType.Float or MslScalarType.Half => FormatReal(Real),
-		_ => Integer.ToString(CultureInfo.InvariantCulture),
-	};
+		return Scalar switch
+		{
+			MslScalarType.Bool => Integer != 0 ? "true" : "false",
+			MslScalarType.UInt => $"{unchecked((uint)Integer).ToString(CultureInfo.InvariantCulture)}u",
+			MslScalarType.Float or MslScalarType.Half => FormatReal(Real),
+			_ => Integer.ToString(CultureInfo.InvariantCulture),
+		};
+	}
 
 	private static string FormatReal(double value)
 	{
@@ -68,7 +74,10 @@ internal sealed class MslConstantFolder
 	/// <summary>
 	/// Whether <paramref name="name"/> is a known constant.
 	/// </summary>
-	public bool Contains(string name) => values.ContainsKey(name);
+	public bool Contains(string name)
+	{
+		return values.ContainsKey(name);
+	}
 
 	/// <summary>
 	/// Defines a function constant with the value Direct3D behavior implies.
@@ -96,7 +105,10 @@ internal sealed class MslConstantFolder
 	/// <summary>
 	/// Defines a named constant.
 	/// </summary>
-	public void Define(string name, MslConstant value) => values[name] = value;
+	public void Define(string name, MslConstant value)
+	{
+		values[name] = value;
+	}
 
 	/// <summary>
 	/// Evaluates <paramref name="expression"/>, or returns null when its value is not known.

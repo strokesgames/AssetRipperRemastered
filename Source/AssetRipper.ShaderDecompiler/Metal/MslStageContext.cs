@@ -278,17 +278,26 @@ internal sealed partial class MslStageContext
 	/// <summary>
 	/// Adds a translated helper function.
 	/// </summary>
-	public void AddFunction(MetalDeclaration declaration) => functionDeclarations.Add(declaration);
+	public void AddFunction(MetalDeclaration declaration)
+	{
+		functionDeclarations.Add(declaration);
+	}
 
 	/// <summary>
 	/// Opens a variable scope.
 	/// </summary>
-	public void PushScope() => scopes.Add(new Dictionary<string, MslLocal>(StringComparer.Ordinal));
+	public void PushScope()
+	{
+		scopes.Add(new Dictionary<string, MslLocal>(StringComparer.Ordinal));
+	}
 
 	/// <summary>
 	/// Closes the innermost variable scope.
 	/// </summary>
-	public void PopScope() => scopes.RemoveAt(scopes.Count - 1);
+	public void PopScope()
+	{
+		scopes.RemoveAt(scopes.Count - 1);
+	}
 
 	/// <summary>
 	/// Runs <paramref name="action"/> with a fresh set of scopes, as for a helper function body.
@@ -337,12 +346,18 @@ internal sealed partial class MslStageContext
 	/// <summary>
 	/// A name that is not reserved in HLSL.
 	/// </summary>
-	public static string GetSafeName(string name) => HlslReservedWords.Contains(name) ? name + "_" : name;
+	public static string GetSafeName(string name)
+	{
+		return HlslReservedWords.Contains(name) ? name + "_" : name;
+	}
 
 	/// <summary>
 	/// Resolves a written type.
 	/// </summary>
-	public MslType ResolveType(MslTypeReference reference) => MslTypeNames.Resolve(reference, StructNames, Aliases);
+	public MslType ResolveType(MslTypeReference reference)
+	{
+		return MslTypeNames.Resolve(reference, StructNames, Aliases);
+	}
 
 	/// <summary>
 	/// The HLSL name of <paramref name="type"/>; a struct is renamed or declared on first use.

@@ -195,7 +195,11 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 	private string EmitOperation(VectorExpression value, bool vertex)
 	{
 		VectorExpression[] children = value.Children;
-		string Child(int i) => Emit(children[i], vertex);
+		string Child(int i)
+		{
+			return Emit(children[i], vertex);
+		}
+
 		switch (value.Op)
 		{
 			case SgOp.Add:
@@ -298,7 +302,11 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 		string port = GetPort(new SgSource(SgSourceKind.Property, texture.Name, 0));
 		string coordinates = Emit(value.Children[0], vertex);
 		int extra = value.SampleExtraStart;
-		string Extra(int i) => Emit(value.Children[extra + i], vertex);
+		string Extra(int i)
+		{
+			return Emit(value.Children[extra + i], vertex);
+		}
+
 		string resource = $"{port}.tex, {port}.samplerstate";
 		string call;
 		if (texture.Dimension == 5)
@@ -391,7 +399,10 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 		return value.Kind == VectorKind.Operation && value.Op is SgOp.Compare or SgOp.And or SgOp.Or or SgOp.Not;
 	}
 
-	private static string Type(int width) => width == 1 ? "float" : $"float{width.ToString(CultureInfo.InvariantCulture)}";
+	private static string Type(int width)
+	{
+		return width == 1 ? "float" : $"float{width.ToString(CultureInfo.InvariantCulture)}";
+	}
 
 	private static string Widen(string expression, int width, int target)
 	{

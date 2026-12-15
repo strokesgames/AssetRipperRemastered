@@ -38,7 +38,10 @@ internal static class GlesTestPrograms
 	/// <summary>
 	/// Joins a vertex and a fragment stage into one program text.
 	/// </summary>
-	public static string Program(string vertex, string fragment) => $"#ifdef VERTEX\n{vertex}\n#endif\n#ifdef FRAGMENT\n{fragment}\n#endif\n";
+	public static string Program(string vertex, string fragment)
+	{
+		return $"#ifdef VERTEX\n{vertex}\n#endif\n#ifdef FRAGMENT\n{fragment}\n#endif\n";
+	}
 
 	/// <summary>
 	/// A program with <see cref="PassThroughVertex"/> and a fragment stage made of <paramref name="declarations"/> and the body of main.
@@ -51,7 +54,10 @@ internal static class GlesTestPrograms
 	/// <summary>
 	/// Translates a program from <see cref="Fragment"/>.
 	/// </summary>
-	public static GlesTranslatedProgram TranslateFragment(string declarations, string body) => GlesProgramTranslator.Translate(Fragment(declarations, body));
+	public static GlesTranslatedProgram TranslateFragment(string declarations, string body)
+	{
+		return GlesProgramTranslator.Translate(Fragment(declarations, body));
+	}
 
 	/// <summary>
 	/// The translated program as one HLSL source: declarations, then code.

@@ -23,7 +23,10 @@ internal sealed record class MslDeclarator(string Name, IReadOnlyList<MslExpress
 	/// <summary>
 	/// The attribute named <paramref name="name"/>, or null.
 	/// </summary>
-	public MslAttribute? GetAttribute(string name) => Attributes.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.Ordinal));
+	public MslAttribute? GetAttribute(string name)
+	{
+		return Attributes.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.Ordinal));
+	}
 }
 
 /// <summary>

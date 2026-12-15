@@ -43,13 +43,25 @@ internal sealed class SpirvBuilder
 
 	public uint UInt => Type("uint", SpirvOp.TypeInt, 32, 0);
 
-	public uint NewId() => next++;
+	public uint NewId()
+	{
+		return next++;
+	}
 
-	public uint Vector(uint component, int count) => Type($"vec{component}x{count}", SpirvOp.TypeVector, component, (uint)count);
+	public uint Vector(uint component, int count)
+	{
+		return Type($"vec{component}x{count}", SpirvOp.TypeVector, component, (uint)count);
+	}
 
-	public uint Matrix(uint column, int count) => Type($"mat{column}x{count}", SpirvOp.TypeMatrix, column, (uint)count);
+	public uint Matrix(uint column, int count)
+	{
+		return Type($"mat{column}x{count}", SpirvOp.TypeMatrix, column, (uint)count);
+	}
 
-	public uint Pointer(SpirvStorageClass storage, uint type) => Type($"ptr{storage}_{type}", SpirvOp.TypePointer, (uint)storage, type);
+	public uint Pointer(SpirvStorageClass storage, uint type)
+	{
+		return Type($"ptr{storage}_{type}", SpirvOp.TypePointer, (uint)storage, type);
+	}
 
 	/// <summary>
 	/// An array type; a stride decorates it for use in blocks.
@@ -87,15 +99,30 @@ internal sealed class SpirvBuilder
 		return Type($"image{sampledType}_{dim}_{depth}_{arrayed}_{multisampled}_{sampled}", SpirvOp.TypeImage, sampledType, (uint)dim, depth ? 1u : 0u, arrayed ? 1u : 0u, multisampled ? 1u : 0u, sampled, 0);
 	}
 
-	public uint SampledImage(uint image) => Type($"sampled{image}", SpirvOp.TypeSampledImage, image);
+	public uint SampledImage(uint image)
+	{
+		return Type($"sampled{image}", SpirvOp.TypeSampledImage, image);
+	}
 
-	public uint Sampler() => Type("sampler", SpirvOp.TypeSampler);
+	public uint Sampler()
+	{
+		return Type("sampler", SpirvOp.TypeSampler);
+	}
 
-	public uint FloatConstant(float value) => Constant(Float, unchecked((uint)BitConverter.SingleToInt32Bits(value)));
+	public uint FloatConstant(float value)
+	{
+		return Constant(Float, unchecked((uint)BitConverter.SingleToInt32Bits(value)));
+	}
 
-	public uint IntConstant(int value) => Constant(Int, unchecked((uint)value));
+	public uint IntConstant(int value)
+	{
+		return Constant(Int, unchecked((uint)value));
+	}
 
-	public uint UIntConstant(uint value) => Constant(UInt, value);
+	public uint UIntConstant(uint value)
+	{
+		return Constant(UInt, value);
+	}
 
 	public uint Constant(uint type, uint bits)
 	{
@@ -301,16 +328,25 @@ internal sealed class SpirvBuilder
 		Add(code, op, operands);
 	}
 
-	public uint Load(uint type, uint pointer) => Op(SpirvOp.Load, type, pointer);
+	public uint Load(uint type, uint pointer)
+	{
+		return Op(SpirvOp.Load, type, pointer);
+	}
 
-	public void Store(uint pointer, uint value) => Do(SpirvOp.Store, pointer, value);
+	public void Store(uint pointer, uint value)
+	{
+		Do(SpirvOp.Store, pointer, value);
+	}
 
 	public uint Chain(SpirvStorageClass storage, uint type, uint basePointer, params uint[] indices)
 	{
 		return Op(SpirvOp.AccessChain, Pointer(storage, type), [basePointer, .. indices]);
 	}
 
-	public void EndFunction() => Do(SpirvOp.FunctionEnd);
+	public void EndFunction()
+	{
+		Do(SpirvOp.FunctionEnd);
+	}
 
 	/// <summary>
 	/// The module words.

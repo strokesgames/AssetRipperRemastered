@@ -114,17 +114,26 @@ internal sealed class GlesTranslationContext
 	/// <summary>
 	/// Opens a block scope.
 	/// </summary>
-	public void PushScope() => scopes.Add(new Dictionary<string, GlslSymbol>(StringComparer.Ordinal));
+	public void PushScope()
+	{
+		scopes.Add(new Dictionary<string, GlslSymbol>(StringComparer.Ordinal));
+	}
 
 	/// <summary>
 	/// Closes the innermost block scope.
 	/// </summary>
-	public void PopScope() => scopes.RemoveAt(scopes.Count - 1);
+	public void PopScope()
+	{
+		scopes.RemoveAt(scopes.Count - 1);
+	}
 
 	/// <summary>
 	/// Declares a local variable or parameter in the innermost scope.
 	/// </summary>
-	public void DeclareLocal(GlslSymbol symbol) => scopes[^1][symbol.Name] = symbol;
+	public void DeclareLocal(GlslSymbol symbol)
+	{
+		scopes[^1][symbol.Name] = symbol;
+	}
 
 	/// <summary>
 	/// Finds a local or global symbol, or null.

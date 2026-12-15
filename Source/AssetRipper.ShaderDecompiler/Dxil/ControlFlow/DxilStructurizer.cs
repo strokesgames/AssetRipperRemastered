@@ -76,7 +76,10 @@ internal sealed class DxilStructurizer
 		};
 	}
 
-	private static bool EndsWithBreak(List<DxilStructuredNode> nodes) => nodes.Count > 0 && nodes[^1] is DxilJumpNode { Kind: DxilJumpKind.Break };
+	private static bool EndsWithBreak(List<DxilStructuredNode> nodes)
+	{
+		return nodes.Count > 0 && nodes[^1] is DxilJumpNode { Kind: DxilJumpKind.Break };
+	}
 
 	private static bool ContainsLoopBreak(List<DxilStructuredNode> nodes)
 	{

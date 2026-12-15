@@ -30,7 +30,10 @@ internal static class GlesProgramTranslator
 	/// Translates a program whose stages are both in <paramref name="source"/>, in #ifdef VERTEX and #ifdef FRAGMENT sections.
 	/// </summary>
 	/// <exception cref="GlslTranslationException">The program cannot be translated.</exception>
-	public static GlesTranslatedProgram Translate(string source) => Translate(source, source);
+	public static GlesTranslatedProgram Translate(string source)
+	{
+		return Translate(source, source);
+	}
 
 	/// <summary>
 	/// Translates a program whose vertex and fragment stages may come from separate texts.

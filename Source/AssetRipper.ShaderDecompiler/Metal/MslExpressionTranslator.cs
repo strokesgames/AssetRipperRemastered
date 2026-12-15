@@ -399,7 +399,10 @@ internal sealed class MslExpressionTranslator
 		return MslEmitted.Value($"{name}({string.Join(", ", arguments.Select(a => a.Wrap(MslPrecedence.Assignment)))})", MslType.Unknown, MslPrecedence.Primary);
 	}
 
-	private static string Join(MslEmitted first, MslEmitted second) => $"{first.Wrap(MslPrecedence.Assignment)}, {second.Wrap(MslPrecedence.Assignment)}";
+	private static string Join(MslEmitted first, MslEmitted second)
+	{
+		return $"{first.Wrap(MslPrecedence.Assignment)}, {second.Wrap(MslPrecedence.Assignment)}";
+	}
 
 	private MslEmitted TranslateConversion(string name, MslType type, MslExpression argument)
 	{

@@ -946,8 +946,14 @@ internal sealed partial class SpirvToUsil
 	/// </summary>
 	private readonly record struct PathIndex(uint Id, uint Constant, bool IsConstant)
 	{
-		public static PathIndex FromConstant(uint value) => new(0, value, true);
+		public static PathIndex FromConstant(uint value)
+		{
+			return new(0, value, true);
+		}
 
-		public static PathIndex FromId(uint id) => new(id, 0, false);
+		public static PathIndex FromId(uint id)
+		{
+			return new(id, 0, false);
+		}
 	}
 }

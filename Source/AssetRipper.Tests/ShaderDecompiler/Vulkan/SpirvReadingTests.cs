@@ -64,7 +64,7 @@ internal class SpirvReadingTests
 		byte[] encoded = SmolvEncoder.Encode(EncodingSample());
 		encoded[7] = 2;
 
-		await Assert.That(() => SmolvDecoder.Decode(encoded)).Throws<SpirvException>().WithMessageContaining("version 2");
+		await Assert.That(() => SmolvDecoder.Decode(encoded)).Throws<SpirvException>().WithMessageContaining("version 2", StringComparison.Ordinal);
 	}
 
 	[Test]
@@ -194,7 +194,7 @@ internal class SpirvReadingTests
 		uint vector = b.NewId();
 		b.RawType(SpirvOp.TypeVector, vector, vector, 4);
 
-		await Assert.That(() => SpirvModule.Parse(b.Build())).Throws<SpirvException>().WithMessageContaining("not a type declared before it");
+		await Assert.That(() => SpirvModule.Parse(b.Build())).Throws<SpirvException>().WithMessageContaining("not a type declared before it", StringComparison.Ordinal);
 	}
 
 	[Test]
@@ -204,7 +204,7 @@ internal class SpirvReadingTests
 		uint block = b.NewId();
 		b.RawType(SpirvOp.TypeStruct, block, b.Float, block);
 
-		await Assert.That(() => SpirvModule.Parse(b.Build())).Throws<SpirvException>().WithMessageContaining("not a type declared before it");
+		await Assert.That(() => SpirvModule.Parse(b.Build())).Throws<SpirvException>().WithMessageContaining("not a type declared before it", StringComparison.Ordinal);
 	}
 
 	[Test]
@@ -216,7 +216,7 @@ internal class SpirvReadingTests
 		// OpConstantComposite %float2 %constant %constant %constant
 		b.RawType(SpirvOp.ConstantComposite, float2, constant, constant, constant);
 
-		await Assert.That(() => SpirvModule.Parse(b.Build())).Throws<SpirvException>().WithMessageContaining("not defined before it");
+		await Assert.That(() => SpirvModule.Parse(b.Build())).Throws<SpirvException>().WithMessageContaining("not defined before it", StringComparison.Ordinal);
 	}
 
 	[Test]
@@ -228,7 +228,7 @@ internal class SpirvReadingTests
 		b.Vector(scalar, 4);
 		b.RawType(SpirvOp.TypeVector, scalar, scalar, 2);
 
-		await Assert.That(() => SpirvModule.Parse(b.Build())).Throws<SpirvException>().WithMessageContaining("defined twice");
+		await Assert.That(() => SpirvModule.Parse(b.Build())).Throws<SpirvException>().WithMessageContaining("defined twice", StringComparison.Ordinal);
 	}
 
 	[Test]
@@ -263,7 +263,7 @@ internal class SpirvReadingTests
 		b.RawType(SpirvOp.TypeForwardPointer, self, PhysicalStorageBuffer);
 		b.RawType(op, self, self, 4);
 
-		await Assert.That(() => SpirvModule.Parse(b.Build())).Throws<SpirvException>().WithMessageContaining("not a pointer");
+		await Assert.That(() => SpirvModule.Parse(b.Build())).Throws<SpirvException>().WithMessageContaining("not a pointer", StringComparison.Ordinal);
 	}
 
 	[Test]
@@ -283,7 +283,7 @@ internal class SpirvReadingTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(module.GetType(pointer).ElementType).IsEqualTo(unmodeled);
-			await Assert.That(() => module.GetType(unmodeled)).Throws<SpirvException>().WithMessageContaining("is not a type");
+			await Assert.That(() => module.GetType(unmodeled)).Throws<SpirvException>().WithMessageContaining("is not a type", StringComparison.Ordinal);
 		}
 	}
 

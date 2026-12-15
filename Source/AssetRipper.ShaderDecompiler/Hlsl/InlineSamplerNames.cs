@@ -30,7 +30,10 @@ internal static class InlineSamplerNames
 	/// <summary>
 	/// Whether the state describes a comparison sampler.
 	/// </summary>
-	public static bool IsComparison(uint state) => (state & CompareFlag) != 0;
+	public static bool IsComparison(uint state)
+	{
+		return (state & CompareFlag) != 0;
+	}
 
 	/// <summary>
 	/// The sampler name for <paramref name="state"/>.

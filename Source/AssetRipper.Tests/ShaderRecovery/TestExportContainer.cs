@@ -21,13 +21,28 @@ internal sealed class TestExportContainer : IExportContainer
 
 	public UnityVersion ExportVersion { get; }
 
-	public long GetExportID(IUnityObjectBase asset) => throw new NotSupportedException();
+	public long GetExportID(IUnityObjectBase asset)
+	{
+		throw new NotSupportedException();
+	}
 
-	public AssetType ToExportType(Type type) => throw new NotSupportedException();
+	public AssetType ToExportType(Type type)
+	{
+		throw new NotSupportedException();
+	}
 
-	public MetaPtr CreateExportPointer(IUnityObjectBase asset) => throw new NotSupportedException();
+	public MetaPtr CreateExportPointer(IUnityObjectBase asset)
+	{
+		throw new NotSupportedException();
+	}
 
-	public UnityGuid ScenePathToGUID(string name) => throw new NotSupportedException();
+	public UnityGuid ScenePathToGUID(string name)
+	{
+		throw new NotSupportedException();
+	}
 
-	public bool IsSceneDuplicate(int sceneID) => throw new NotSupportedException();
+	public bool IsSceneDuplicate(int sceneID)
+	{
+		throw new NotSupportedException();
+	}
 }

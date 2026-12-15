@@ -52,10 +52,16 @@ internal static class SpirvOpInfo
 	/// <summary>
 	/// Whether instructions with <paramref name="op"/> start with a result type id.
 	/// </summary>
-	public static bool HasResultType(SpirvOp op) => (GetSmolvFlags((int)op) & 2) != 0;
+	public static bool HasResultType(SpirvOp op)
+	{
+		return (GetSmolvFlags((int)op) & 2) != 0;
+	}
 
 	/// <summary>
 	/// Whether instructions with <paramref name="op"/> have a result id, which follows the result type when there is one.
 	/// </summary>
-	public static bool HasResult(SpirvOp op) => (GetSmolvFlags((int)op) & 1) != 0;
+	public static bool HasResult(SpirvOp op)
+	{
+		return (GetSmolvFlags((int)op) & 1) != 0;
+	}
 }

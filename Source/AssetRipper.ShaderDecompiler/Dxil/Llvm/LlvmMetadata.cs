@@ -26,7 +26,10 @@ internal sealed class LlvmMetadataString : LlvmMetadata
 	public string Value { get; }
 
 	/// <inheritdoc/>
-	public override string ToString() => $"!\"{Value}\"";
+	public override string ToString()
+	{
+		return $"!\"{Value}\"";
+	}
 }
 
 /// <summary>
@@ -53,7 +56,10 @@ internal sealed class LlvmMetadataValue : LlvmMetadata
 	public LlvmValue? Value { get; set; }
 
 	/// <inheritdoc/>
-	public override string ToString() => Value?.ToString() ?? "?";
+	public override string ToString()
+	{
+		return Value?.ToString() ?? "?";
+	}
 }
 
 /// <summary>
@@ -83,7 +89,10 @@ internal sealed class LlvmMetadataNode : LlvmMetadata
 	/// <summary>
 	/// The operand at <paramref name="index"/>, or null when it is missing.
 	/// </summary>
-	public LlvmMetadata? Get(int index) => index >= 0 && index < Operands.Length ? Operands[index] : null;
+	public LlvmMetadata? Get(int index)
+	{
+		return index >= 0 && index < Operands.Length ? Operands[index] : null;
+	}
 
 	/// <summary>
 	/// The integer constant at <paramref name="index"/>, or <paramref name="fallback"/>.
@@ -107,7 +116,10 @@ internal sealed class LlvmMetadataNode : LlvmMetadata
 	/// <summary>
 	/// The node at <paramref name="index"/>, or null.
 	/// </summary>
-	public LlvmMetadataNode? GetNode(int index) => Get(index) as LlvmMetadataNode;
+	public LlvmMetadataNode? GetNode(int index)
+	{
+		return Get(index) as LlvmMetadataNode;
+	}
 }
 
 /// <summary>

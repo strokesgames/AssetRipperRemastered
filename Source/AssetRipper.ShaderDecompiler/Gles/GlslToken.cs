@@ -11,5 +11,8 @@ internal readonly record struct GlslToken(GlslTokenKind Kind, string Text, int L
 	/// <summary>
 	/// Whether the token is the punctuator or identifier <paramref name="text"/>.
 	/// </summary>
-	public bool Is(string text) => Kind is GlslTokenKind.Punctuator or GlslTokenKind.Identifier && string.Equals(Text, text, StringComparison.Ordinal);
+	public bool Is(string text)
+	{
+		return Kind is GlslTokenKind.Punctuator or GlslTokenKind.Identifier && string.Equals(Text, text, StringComparison.Ordinal);
+	}
 }

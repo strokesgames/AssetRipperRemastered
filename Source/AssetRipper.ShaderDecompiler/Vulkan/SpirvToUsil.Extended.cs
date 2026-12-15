@@ -324,12 +324,18 @@ internal sealed partial class SpirvToUsil
 	/// <summary>
 	/// Argument <paramref name="index"/> of an extended instruction, resized to <paramref name="count"/> components.
 	/// </summary>
-	private UsilOperand Argument(SpirvInstruction instruction, int index, int count) => Read(instruction[4 + index], count);
+	private UsilOperand Argument(SpirvInstruction instruction, int index, int count)
+	{
+		return Read(instruction[4 + index], count);
+	}
 
 	/// <summary>
 	/// Argument <paramref name="index"/> of an extended instruction.
 	/// </summary>
-	private UsilOperand Argument(SpirvInstruction instruction, int index) => Read(instruction[4 + index]);
+	private UsilOperand Argument(SpirvInstruction instruction, int index)
+	{
+		return Read(instruction[4 + index]);
+	}
 
 	private void ExtendedUnary(SpirvInstruction instruction, UsilInstructionType type)
 	{
