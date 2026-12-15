@@ -290,6 +290,49 @@ internal class VulkanProgramConverterTests
 	}
 
 	[Test]
+	public async Task FragmentInputsMatchTheVertexOutputsRegisterForRegister()
+	{
+		// Direct3D links the stages by register: a fragment stage that skips the position or a varying would read the wrong
+		// registers, and Unity would draw nothing.
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), ConstantFragment()), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, new ShaderParameters());
+		(DxbcContainer vertex, DxbcContainer fragment) = VulkanTestPrograms.Compile(result);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("fout frag(v2f i)");
+			await Assert.That(result.Hlsl).DoesNotContain("v2f_fragment");
+			await Assert.That(fragment.InputSignature.Elements.Count).IsEqualTo(vertex.OutputSignature.Elements.Count);
+			await Assert.That(fragment.InputSignature.Elements[1].Register).IsEqualTo(vertex.OutputSignature.Elements[1].Register);
+		}
+	}
+
+	[Test]
+	public async Task SwitchOnAConstantIsALoopThatRunsOnce()
+	{
+		// DXC writes early returns of inlined functions as switch (0) { default: ... } with breaks inside ifs, which FXC
+		// compiles to a constant zero; the decompiled program must still compute the selected value.
+		const string Reference = """
+			struct v2f { float4 position : SV_POSITION; float4 texcoord : TEXCOORD; };
+			v2f vert(float4 vertex : POSITION, float4 texcoord : TEXCOORD1) { v2f o; o.position = vertex; o.texcoord = texcoord; return o; }
+			float4 frag(float4 position : SV_POSITION, float4 texcoord : TEXCOORD) : SV_Target { return texcoord.x < 0.5 ? texcoord * 2.0 : texcoord + 1.0; }
+			""";
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), ConstantSwitchFragment()), PositionAndTexcoord);
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, new ShaderParameters());
+
+		(DxbcContainer _, DxbcContainer decompiled) = VulkanTestPrograms.Compile(result);
+		DxbcContainer reference = ShaderRoundTrip.Compile(Reference, "frag", "ps_4_0");
+		ProgramMatch match = ProgramComparer.Compare(reference, decompiled, new ShaderParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).DoesNotContain("switch (");
+			await Assert.That(match.OpcodeDifferences).IsEmpty();
+		}
+	}
+
+	[Test]
 	public async Task VulkanStagesAreListedAsSeparateReferences()
 	{
 		ShaderPlatformBlob blob = new([ShaderBlobBuilder.Segment(true, SubProgramEntry())], VulkanTestPrograms.Unity6);
@@ -538,6 +581,64 @@ internal class VulkanProgramConverterTests
 		b.Do(SpirvOp.Return);
 		b.EndFunction();
 		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A fragment program with DXC's one-pass switch: <c>switch (0) { default: if (c) break; else break; }</c> joined by a phi.
+	/// </summary>
+	private static byte[] ConstantSwitchFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint input = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		uint zero = b.IntConstant(0);
+		uint two = b.FloatConstant(2.0f);
+		uint one = b.FloatConstant(1.0f);
+		uint caseBlock = b.NewId();
+		uint whenTrue = b.NewId();
+		uint whenFalse = b.NewId();
+		uint unreachable = b.NewId();
+		uint merge = b.NewId();
+		(uint main, _) = b.BeginFunction(b.Void);
+		uint value = b.Load(float4, input);
+		b.Do(SpirvOp.SelectionMerge, merge, 0);
+		b.Do(SpirvOp.Switch, zero, caseBlock);
+		b.Label(caseBlock);
+		uint below = b.Op(SpirvOp.FOrdLessThan, b.Bool, b.Op(SpirvOp.CompositeExtract, b.Float, value, 0), b.FloatConstant(0.5f));
+		b.Do(SpirvOp.SelectionMerge, unreachable, 0);
+		b.Do(SpirvOp.BranchConditional, below, whenTrue, whenFalse);
+		b.Label(whenTrue);
+		uint doubled = b.Op(SpirvOp.VectorTimesScalar, float4, value, two);
+		b.Do(SpirvOp.Branch, merge);
+		b.Label(whenFalse);
+		uint added = b.Op(SpirvOp.FAdd, float4, value, b.Composite(float4, one, one, one, one));
+		b.Do(SpirvOp.Branch, merge);
+		b.Label(unreachable);
+		b.Do(SpirvOp.Unreachable);
+		b.Label(merge);
+		b.Store(target, b.Op(SpirvOp.Phi, float4, doubled, whenTrue, added, whenFalse));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A fragment program that reads no input.
+	/// </summary>
+	private static byte[] ConstantFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		uint one = b.FloatConstant(1.0f);
+		(uint main, _) = b.BeginFunction(b.Void);
+		b.Store(target, b.Composite(float4, one, one, one, one));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, target);
 		return b.BuildBytes();
 	}
 

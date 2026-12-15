@@ -27,7 +27,8 @@ internal sealed partial class SpirvToUsil
 	/// <param name="Merge">The merge block of a loop or switch.</param>
 	/// <param name="Continue">The continue target of a loop.</param>
 	/// <param name="Result">The register that receives the return value of an inlined function, or null.</param>
-	/// <param name="Wrapped">Whether an inlined function is wrapped in a loop, so that a return is a break.</param>
+	/// <param name="Wrapped">Whether an inlined function is wrapped in a loop, so that a return is a break; for a switch, whether
+	/// it is written as a one-pass loop.</param>
 	private sealed record class Construct(ConstructKind Kind, uint Header, uint Merge, uint Continue, UsilOperand? Result = null, bool Wrapped = false);
 
 	/// <summary>
@@ -300,6 +301,11 @@ internal sealed partial class SpirvToUsil
 
 	private void EmitSwitch(SpirvBlock block, SpirvInstruction terminator, uint merge)
 	{
+		if (module.TryGetConstantValue(terminator[0], out uint selector))
+		{
+			EmitConstantSwitch(block, terminator, merge, selector);
+			return;
+		}
 		Emit(UsilInstructionType.Switch, null, Read(terminator[0], 1));
 		constructs.Add(new Construct(ConstructKind.Switch, block.Label, merge, 0));
 		uint defaultTarget = terminator[1];
@@ -331,6 +337,33 @@ internal sealed partial class SpirvToUsil
 		}
 		constructs.RemoveAt(constructs.Count - 1);
 		Emit(UsilInstructionType.EndSwitch, null);
+	}
+
+	/// <summary>
+	/// Emits a switch on a constant as a loop that runs once, around the one case the constant selects.
+	/// </summary>
+	/// <remarks>
+	/// DXC writes early returns of inlined functions as <c>switch (0) { default: ... }</c> with breaks. FXC folds a switch on a
+	/// literal and loses the writes before a break inside an if (it returned zero for such a block), while a loop that breaks
+	/// at its end compiles correctly.
+	/// </remarks>
+	private void EmitConstantSwitch(SpirvBlock block, SpirvInstruction terminator, uint merge, uint selector)
+	{
+		uint target = terminator[1];
+		for (int i = 2; i + 1 < terminator.OperandCount; i += 2)
+		{
+			if (terminator[i] == selector)
+			{
+				target = terminator[i + 1];
+				break;
+			}
+		}
+		Emit(UsilInstructionType.Loop, null);
+		constructs.Add(new Construct(ConstructKind.Switch, block.Label, merge, 0, null, true));
+		EmitEdgeRegion(block.Label, target, merge);
+		Emit(UsilInstructionType.Break, null);
+		constructs.RemoveAt(constructs.Count - 1);
+		Emit(UsilInstructionType.EndLoop, null);
 	}
 
 	/// <summary>
@@ -383,6 +416,10 @@ internal sealed partial class SpirvToUsil
 			}
 			if (construct.Kind == ConstructKind.Loop && (construct.Continue == target || construct.Header == target))
 			{
+				if (constructs.Skip(i + 1).Any(c => c.Wrapped))
+				{
+					throw new SpirvException($"A continue to %{target} crosses a block written as a one-pass loop.");
+				}
 				if (target != construct.Header)
 				{
 					EmitContinueConstruct(i);

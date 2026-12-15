@@ -41,6 +41,51 @@ internal sealed partial class SpirvToUsil
 				? DeclareInput(id, type, vertex)
 				: DeclareOutput(id, type, vertex);
 		}
+		if (!vertex && stageInterface.VertexOutputs.Count > 0)
+		{
+			AlignFragmentInputs();
+		}
+	}
+
+	/// <summary>
+	/// Makes the fragment inputs the vertex outputs, in the same order and with the same types, adding those the fragment
+	/// stage does not read.
+	/// </summary>
+	/// <remarks>
+	/// Direct3D links the stages by register: a pixel shader input must sit in the register the vertex shader writes it to.
+	/// The compiler assigns registers in declaration order, so the fragment input struct has to declare everything the
+	/// vertex output struct declares, starting with the position, even what the fragment program never reads. With the
+	/// same members the HLSL writer gives both functions the same struct.
+	/// </remarks>
+	private void AlignFragmentInputs()
+	{
+		List<UsilInputOutput> ordered = [];
+		UsilOperand position = GetFragmentPosition();
+		ordered.Add(Program.Inputs.First(i => i.Register == position.RegisterIndex));
+		foreach ((uint location, uint component, UsilValueKind valueKind, int count) in stageInterface.VertexOutputs)
+		{
+			(string name, int index) = stageInterface.Varyings.GetValueOrDefault((location, component), ("TEXCOORD", (int)location));
+			UsilInputOutput? existing = Program.Inputs.FirstOrDefault(i => string.Equals(i.SemanticName, name, StringComparison.Ordinal) && i.SemanticIndex == index);
+			if (existing is not null)
+			{
+				// Read with the vertex output's width, so that both structs declare the same type.
+				UsilValueKind kind = existing.Kind;
+				ordered.Add(existing with { Format = TypeName(kind, Math.Max(count, existing.ComponentCount)), Mask = (1 << Math.Max(count, existing.ComponentCount)) - 1 });
+				continue;
+			}
+			int register = inputRegisterCount++;
+			string semantic = index > 0 ? $"{name}{index.ToString(CultureInfo.InvariantCulture)}" : name;
+			ordered.Add(new UsilInputOutput(TypeName(valueKind, count), semantic.ToLowerInvariant(), semantic, register, (1 << count) - 1, false, valueKind, name, index, 0));
+		}
+		foreach (UsilInputOutput input in Program.Inputs)
+		{
+			if (!ordered.Any(o => o.Register == input.Register))
+			{
+				ordered.Add(input);
+			}
+		}
+		Program.Inputs.Clear();
+		Program.Inputs.AddRange(ordered);
 	}
 
 	/// <summary>

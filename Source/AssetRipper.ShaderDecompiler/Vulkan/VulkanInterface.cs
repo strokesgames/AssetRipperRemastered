@@ -1,4 +1,5 @@
 using AssetRipper.ShaderDecompiler.Blobs;
+using AssetRipper.ShaderDecompiler.Usil;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -39,6 +40,11 @@ internal sealed partial class VulkanInterface
 	public Dictionary<(uint Location, uint Component), (string Name, int Index)> Varyings { get; } = [];
 
 	/// <summary>
+	/// The values the vertex stage passes on, in location order, with their component type and count; vectors and scalars only.
+	/// </summary>
+	public List<(uint Location, uint Component, UsilValueKind Kind, int Count)> VertexOutputs { get; } = [];
+
+	/// <summary>
 	/// Builds the semantics from the bind channels and the modules of the vertex and fragment stages.
 	/// </summary>
 	/// <param name="channels">Unity's bind channels of the sub-program.</param>
@@ -57,6 +63,7 @@ internal sealed partial class VulkanInterface
 		if (vertex is not null)
 		{
 			AddLocations(vertex, SpirvStorageClass.Output, varyings);
+			result.AddVertexOutputs(vertex);
 		}
 		if (fragment is not null)
 		{
@@ -181,6 +188,34 @@ internal sealed partial class VulkanInterface
 			used.Add(("TEXCOORD", next));
 			VertexInputs[location] = ("TEXCOORD", next);
 		}
+	}
+
+	private void AddVertexOutputs(SpirvModule vertex)
+	{
+		SpirvEntryPoint? entryPoint = vertex.EntryPoints.FirstOrDefault(e => e.Model == SpirvExecutionModel.Vertex);
+		foreach (SpirvInstruction variable in vertex.GlobalVariables)
+		{
+			uint id = variable[1];
+			if ((SpirvStorageClass)variable[2] != SpirvStorageClass.Output || (entryPoint is not null && !entryPoint.Interface.Contains(id))
+				|| vertex.GetDecorationValue(id, SpirvDecoration.Location) is not { } location)
+			{
+				continue;
+			}
+			SpirvType type = vertex.GetType(vertex.GetType(variable[0]).ElementType);
+			int count = type.Kind == SpirvTypeKind.Vector ? type.Count : type.IsScalar ? 1 : 0;
+			SpirvType scalar = type.Kind == SpirvTypeKind.Vector ? vertex.GetType(type.ElementType) : type;
+			UsilValueKind kind = scalar.Kind switch
+			{
+				SpirvTypeKind.Float => UsilValueKind.Float,
+				SpirvTypeKind.Int when scalar.Signed => UsilValueKind.Int,
+				_ => UsilValueKind.UInt,
+			};
+			if (count > 0)
+			{
+				VertexOutputs.Add((location, vertex.GetDecorationValue(id, SpirvDecoration.Component) ?? 0, kind, count));
+			}
+		}
+		VertexOutputs.Sort((a, b) => a.Location != b.Location ? a.Location.CompareTo(b.Location) : a.Component.CompareTo(b.Component));
 	}
 
 	private static void AddLocations(SpirvModule module, SpirvStorageClass storage, SortedDictionary<(uint, uint), string?> locations)
