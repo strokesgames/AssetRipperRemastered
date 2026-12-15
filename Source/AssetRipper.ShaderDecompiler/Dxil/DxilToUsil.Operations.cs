@@ -884,7 +884,7 @@ internal sealed partial class DxilToUsil
 				break;
 			default:
 				load.InstructionType = UsilInstructionType.LoadResourceStructured;
-				load.SrcOperands.Add(Read(arguments[2]));
+				load.SrcOperands.Add(ReadElementIndex(load, arguments[2]));
 				load.SrcOperands.Add(Read(arguments[3]));
 				load.SrcOperands.Add(ResourceOperand(operandType, buffer.Register, [.. mask]));
 				break;

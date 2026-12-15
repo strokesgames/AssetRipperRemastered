@@ -6,7 +6,7 @@ namespace AssetRipper.ShaderDecompiler.Dxil;
 
 /// <summary>
 /// The memory operations of compute programs: thread group shared memory, its atomic operations, stores to raw and
-/// structured views and structured buffer counters.
+/// structured views, structured buffer counters and append and consume buffers.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -48,6 +48,14 @@ internal sealed partial class DxilToUsil
 	private readonly HashSet<int> unsignedGroupAtomics = [];
 
 	/// <summary>
+	/// The append and consume groups, by the counter operation whose result indexes their stores or loads.
+	/// </summary>
+	private readonly Dictionary<LlvmValue, CounterGroup> counterGroups = [];
+
+	private int appendCount;
+	private int consumeCount;
+
+	/// <summary>
 	/// The atomicrmw operation codes of the bitcode format.
 	/// </summary>
 	private enum AtomicRmwOperation
@@ -78,6 +86,17 @@ internal sealed partial class DxilToUsil
 		public int Index { get; } = index;
 
 		public UsilOperand? Relative { get; } = relative;
+	}
+
+	/// <summary>
+	/// The element of an Append or Consume call: the local that the stores fill or the loads read, and the number of stores
+	/// still to convert before the element is appended.
+	/// </summary>
+	private sealed class CounterGroup(string local, int remaining)
+	{
+		public string Local { get; } = local;
+
+		public int Remaining { get; set; } = remaining;
 	}
 
 	/// <summary>
@@ -450,13 +469,81 @@ internal sealed partial class DxilToUsil
 		UsilInstruction store = new();
 		store.InstructionType = structured ? UsilInstructionType.StoreStructured : UsilInstructionType.StoreRaw;
 		store.SrcOperands.Add(ResourceOperand(UsilOperandType.UavRegister, view.Register, [.. components]));
-		store.SrcOperands.Add(Read(arguments[2]));
+		CounterGroup? group = structured ? counterGroups.GetValueOrDefault(arguments[2]) : null;
+		store.SrcOperands.Add(ReadElementIndex(store, arguments[2]));
 		if (structured)
 		{
 			store.SrcOperands.Add(Read(arguments[3]));
 		}
 		store.SrcOperands.Add(Compose(values));
 		output.Add(store);
+		if (group is not null && --group.Remaining == 0)
+		{
+			UsilInstruction append = new();
+			append.InstructionType = UsilInstructionType.AppendStructured;
+			append.SrcOperands.Add(ResourceOperand(UsilOperandType.UavRegister, view.Register, [0]));
+			append.ElementLocal = group.Local;
+			output.Add(append);
+		}
+	}
+
+	/// <summary>
+	/// The element index of a structured store or load: the index value, or, for a member of an append or consume group,
+	/// a placeholder, because the instruction then addresses the group's local (see <see cref="UpdateCounter"/>).
+	/// </summary>
+	private UsilOperand ReadElementIndex(UsilInstruction access, LlvmValue index)
+	{
+		if (counterGroups.TryGetValue(index, out CounterGroup? group))
+		{
+			access.ElementLocal = group.Local;
+			return new UsilOperand(0);
+		}
+		return Read(index);
+	}
+
+	/// <summary>
+	/// The stores (append) or loads (consume) of the view in <paramref name="register"/> that the result of the counter
+	/// operation <paramref name="counter"/> indexes, or null when the result has any other use.
+	/// </summary>
+	/// <remarks>
+	/// <c>Append(value)</c> compiles to a counter increment whose result is the index of the stores that write the value,
+	/// and <c>Consume()</c> to a decrement whose result is the index of the loads that read it. HLSL cannot address those
+	/// elements, so the group is written as the call only when the index has no other use, in the counter's block.
+	/// </remarks>
+	private List<LlvmInstruction>? FindCounterGroupMembers(LlvmInstruction counter, int register, bool append)
+	{
+		List<LlvmInstruction> members = [];
+		foreach (LlvmInstruction user in users.GetValueOrDefault(counter) ?? [])
+		{
+			ReadOnlySpan<LlvmValue> arguments = user.Arguments;
+			if (user.Block != counter.Block || user.Callee is not { } callee || !callee.Name.StartsWith(OperationPrefix, StringComparison.Ordinal)
+				|| arguments.Length < 4 || !TryGetInteger(arguments[0], out long number))
+			{
+				return null;
+			}
+			bool member = (DxilOpCode)number switch
+			{
+				DxilOpCode.BufferStore or DxilOpCode.RawBufferStore => append,
+				DxilOpCode.BufferLoad or DxilOpCode.RawBufferLoad => !append,
+				_ => false,
+			};
+			if (!member || arguments[2] != counter || GetHandle(arguments[1], DxilResourceClass.UnorderedAccess)?.Register != register)
+			{
+				return null;
+			}
+			for (int i = 3; i < arguments.Length; i++)
+			{
+				if (arguments[i] == counter)
+				{
+					return null;
+				}
+			}
+			if (!members.Contains(user))
+			{
+				members.Add(user);
+			}
+		}
+		return members.Count == 0 ? null : members;
 	}
 
 	private bool UpdateCounter(LlvmInstruction instruction, ReadOnlySpan<LlvmValue> arguments)
@@ -467,12 +554,28 @@ internal sealed partial class DxilToUsil
 		{
 			return false;
 		}
+		// DXIL keeps the class names of resources, which tell append and consume buffers from views with a counter.
 		string typeName = view.Resource?.TypeName ?? string.Empty;
-		if (typeName.Contains("AppendStructuredBuffer", StringComparison.Ordinal) || typeName.Contains("ConsumeStructuredBuffer", StringComparison.Ordinal))
+		bool append = typeName.Contains("AppendStructuredBuffer", StringComparison.Ordinal);
+		bool consume = typeName.Contains("ConsumeStructuredBuffer", StringComparison.Ordinal);
+		if (append || consume)
 		{
-			// Append and Consume address no element; the stores and loads of the counter's index would have to be grouped
-			// into the call, as the DXBC converter does.
-			Unsupported(instruction, "the counter of an append or consume buffer");
+			List<LlvmInstruction>? members = (append ? increment > 0 : increment < 0) ? FindCounterGroupMembers(instruction, view.Register, append) : null;
+			if (members is null || !Shader.Uavs.TryGetValue(view.Register, out UsilResource? buffer))
+			{
+				Unsupported(instruction, $"the counter of an {(append ? "append" : "consume")} buffer whose element index is used outside its own {(append ? "stores" : "loads")}");
+				return true;
+			}
+			string local = append
+				? string.Create(CultureInfo.InvariantCulture, $"append{appendCount++}")
+				: string.Create(CultureInfo.InvariantCulture, $"consume{consumeCount++}");
+			Shader.Uavs[view.Register] = buffer with { CounterBufferKind = append ? UsilCounterBufferKind.Append : UsilCounterBufferKind.Consume };
+			UsilInstruction element = new();
+			element.InstructionType = append ? UsilInstructionType.AppendElement : UsilInstructionType.ConsumeStructured;
+			element.SrcOperands.Add(ResourceOperand(UsilOperandType.UavRegister, view.Register, [0]));
+			element.ElementLocal = local;
+			output.Add(element);
+			counterGroups.Add(instruction, new CounterGroup(local, append ? members.Count : 0));
 			return true;
 		}
 		UsilInstructionType type = increment > 0 ? UsilInstructionType.IncrementCounter : UsilInstructionType.DecrementCounter;

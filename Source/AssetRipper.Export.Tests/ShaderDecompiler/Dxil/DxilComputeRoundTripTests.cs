@@ -78,6 +78,25 @@ internal class DxilComputeRoundTripTests
 		}
 		""";
 
+	private const string AppendConsumeSource = """
+		AppendStructuredBuffer<float3> _Points : register(u0);
+		ConsumeStructuredBuffer<uint> _Free : register(u1);
+		RWStructuredBuffer<uint> _Taken : register(u2);
+		[numthreads(64, 1, 1)]
+		void CSAppend(uint3 id : SV_DispatchThreadID)
+		{
+			if ((id.x & 1u) == 0u)
+			{
+				_Points.Append(float3(id.x, 1.0, 2.0));
+			}
+			else
+			{
+				uint slot = _Free.Consume();
+				_Taken[id.x] = slot;
+			}
+		}
+		""";
+
 	private const string WaveSource = """
 		StructuredBuffer<float> _Values : register(t0);
 		RWStructuredBuffer<float> _Output : register(u0);
@@ -142,6 +161,25 @@ internal class DxilComputeRoundTripTests
 			await Assert.That(text).Matches(@"_Uav1\[\w+\.\w\]\.data\[0\] = ");
 			await Assert.That(text).Matches(@"_Uav1\[\w+\.\w\]\.data\[3\] = ");
 			// Elements are written dword by dword, which DXC compiles to one store per dword instead of one per element.
+			await AssertSameKernel(match, text, 0.75);
+			await Assert.That(match.OpcodeDifferences.ContainsKey(nameof(DxilOpCode.BufferUpdateCounter))).IsFalse().Because(string.Join(", ", match.OpcodeDifferences));
+		}
+	}
+
+	[Test]
+	public async Task AppendAndConsumeBuffersAreDecompiled()
+	{
+		// DXIL keeps the class names of resources, which tell append and consume buffers apart from views with counters.
+		(string text, ShaderDecompilationResult result, ProgramMatch match) = RunRoundTrip(AppendConsumeSource, "CSAppend", "cs_6_0");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Passes.Single().Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(text).Contains("AppendStructuredBuffer<_Uav0_Element> _Uav0");
+			await Assert.That(text).Contains("ConsumeStructuredBuffer<_Uav1_Element> _Uav1");
+			await Assert.That(text).Contains("_Uav0.Append(append0);");
+			await Assert.That(text).Contains("_Uav1_Element consume0 = _Uav1.Consume();");
+			await Assert.That(text).DoesNotContain("IncrementCounter");
 			await AssertSameKernel(match, text, 0.75);
 			await Assert.That(match.OpcodeDifferences.ContainsKey(nameof(DxilOpCode.BufferUpdateCounter))).IsFalse().Because(string.Join(", ", match.OpcodeDifferences));
 		}
