@@ -6,6 +6,7 @@ using AssetRipper.ShaderDecompiler.ShaderGraph.Programs;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Properties;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Target;
+using TUnit.Assertions.Enums;
 
 namespace AssetRipper.Tests.ShaderDecompiler.ShaderGraph;
 
@@ -187,6 +188,127 @@ internal class SurfaceExtractorTests
 			await Assert.That(blocks[SurfaceBlockKind.NormalTS].Status).IsEqualTo(SurfaceBlockStatus.Recovered);
 			await Assert.That(normal.Method).IsEqualTo(BlockReconstruction.Nodes);
 			await Assert.That(sample.Fields.Single(f => f.Key == "m_TextureType").Value).IsEqualTo(1);
+		}
+	}
+
+	/// <summary>
+	/// A forward vertex program whose world normal is <paramref name="normalOS"/> (an HLSL float3 expression of the
+	/// <c>normalOS</c> attribute) transformed as URP transforms normals, plus <paramref name="extra"/> output lines.
+	/// </summary>
+	private static ProgramEvaluation NormalVertexProgram(SgExpressionFactory factory, string normalOS, string extra = "")
+	{
+		return GraphTestPrograms.Evaluate($$"""
+			cbuffer UnityPerDraw
+			{
+				float4x4 unity_ObjectToWorld;
+				float4x4 unity_WorldToObject;
+			};
+			cbuffer UnityPerFrame
+			{
+				float4x4 unity_MatrixVP;
+			};
+			struct v2f
+			{
+				float4 position : SV_POSITION;
+				float3 normalWS : TEXCOORD0;
+				float3 extraWS : TEXCOORD1;
+			};
+			v2f vert(float3 positionOS : POSITION, float3 normalOS : NORMAL)
+			{
+				v2f o;
+				o.position = mul(unity_MatrixVP, mul(unity_ObjectToWorld, float4(positionOS, 1)));
+				o.normalWS = normalize(mul({{normalOS}}, (float3x3)unity_WorldToObject));
+				o.extraWS = 0;
+				{{extra}}
+				return o;
+			}
+			""", "vert", "vs_5_0", factory);
+	}
+
+	[Test]
+	public async Task ConstantVertexNormalIsReadFromItsTransformInsteadOfAssumed()
+	{
+		SgExpressionFactory factory = new();
+		GraphPassSet passes = new();
+		passes.Forward = Pass("Universal Forward", null, NormalVertexProgram(factory, "float3(0, 1, 0)"));
+
+		SurfaceBlock normal = new SurfaceExtractor(factory, Textures, new GraphTargetSettings()).Extract(GraphTargetKind.UniversalUnlit, passes)[SurfaceBlockKind.VertexNormal];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(normal.Status).IsEqualTo(SurfaceBlockStatus.Recovered);
+			await Assert.That(normal.Lanes!.Select(l => l.Op == SgOp.Constant ? l.Value : float.NaN)).IsEquivalentTo([0f, 1f, 0f], CollectionOrdering.Matching);
+		}
+	}
+
+	[Test]
+	public async Task MeshNormalWithAComponentFoldedToZeroIsStillRead()
+	{
+		SgExpressionFactory factory = new();
+		GraphPassSet passes = new();
+		passes.Forward = Pass("Universal Forward", null, NormalVertexProgram(factory, "float3(normalOS.x, 0, normalOS.z)"));
+
+		SurfaceBlock normal = new SurfaceExtractor(factory, Textures, new GraphTargetSettings()).Extract(GraphTargetKind.UniversalUnlit, passes)[SurfaceBlockKind.VertexNormal];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(normal.Status).IsEqualTo(SurfaceBlockStatus.Recovered);
+			await Assert.That(normal.Lanes![0].Source).IsEqualTo(new SgSource(SgSourceKind.Semantic, SgSource.NormalObject, 0));
+			await Assert.That(normal.Lanes[1].IsConstant(0)).IsTrue();
+		}
+	}
+
+	[Test]
+	public async Task TransformedDirectionThatCannotBeToldApartIsNotRecoveredInsteadOfAssumed()
+	{
+		SgExpressionFactory factory = new();
+		GraphPassSet passes = new();
+		passes.Forward = Pass("Universal Forward", null, NormalVertexProgram(factory, "float3(0, 1, 0)", "o.extraWS = normalize(mul(float3(1, 0, 0), (float3x3)unity_WorldToObject));"));
+
+		SurfaceBlock normal = new SurfaceExtractor(factory, Textures, new GraphTargetSettings()).Extract(GraphTargetKind.UniversalUnlit, passes)[SurfaceBlockKind.VertexNormal];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(normal.Status).IsEqualTo(SurfaceBlockStatus.NotRecovered);
+			await Assert.That(normal.Notes.Single()).Contains("transforms 2 directions that do not read the mesh NORMAL");
+		}
+	}
+
+	[Test]
+	public async Task VertexDirectionIsAssumedOnlyWhenNoProgramOutputsOne()
+	{
+		SgExpressionFactory factory = new();
+		ProgramEvaluation vertex = GraphTestPrograms.Evaluate("""
+			cbuffer UnityPerDraw
+			{
+				float4x4 unity_ObjectToWorld;
+			};
+			cbuffer UnityPerFrame
+			{
+				float4x4 unity_MatrixVP;
+			};
+			struct v2f
+			{
+				float4 position : SV_POSITION;
+				float4 uv : TEXCOORD0;
+			};
+			v2f vert(float3 positionOS : POSITION, float4 uv : TEXCOORD0)
+			{
+				v2f o;
+				o.position = mul(unity_MatrixVP, mul(unity_ObjectToWorld, float4(positionOS, 1)));
+				o.uv = uv;
+				return o;
+			}
+			""", "vert", "vs_5_0", factory);
+		GraphPassSet passes = new();
+		passes.Forward = Pass("Universal Forward", null, vertex);
+
+		Dictionary<SurfaceBlockKind, SurfaceBlock> blocks = new SurfaceExtractor(factory, Textures, new GraphTargetSettings()).Extract(GraphTargetKind.UniversalUnlit, passes);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(blocks[SurfaceBlockKind.VertexNormal].Status).IsEqualTo(SurfaceBlockStatus.Default);
+			await Assert.That(blocks[SurfaceBlockKind.VertexTangent].Status).IsEqualTo(SurfaceBlockStatus.Default);
 		}
 	}
 }

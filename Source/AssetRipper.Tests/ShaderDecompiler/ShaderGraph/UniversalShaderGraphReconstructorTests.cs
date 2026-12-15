@@ -76,7 +76,7 @@ internal class UniversalShaderGraphReconstructorTests
 		graph.Status = ShaderGraphReconstructionStatus.Partial;
 		graph.Text = "{}";
 		ShaderGraphBlockReport assumed = new(SurfaceBlockKind.VertexNormal, BlockReconstruction.Default, string.Empty);
-		assumed.Notes.Add("No transformed copy of the vertex direction was found; the mesh value is assumed.");
+		assumed.Notes.Add("No vertex program outputs a transformed copy of the vertex direction; the mesh value is assumed.");
 		ShaderGraphBlockReport read = new(SurfaceBlockKind.VertexPosition, BlockReconstruction.Default, "DepthOnly vertex program");
 		read.Notes.Add("The vertex program transforms the mesh position unchanged.");
 		graph.Blocks.Add(read);
@@ -92,7 +92,7 @@ internal class UniversalShaderGraphReconstructorTests
 		[
 			"Occlusion: NotRecovered",
 			"Emission: CustomFunction",
-			"VertexNormal: No transformed copy of the vertex direction was found; the mesh value is assumed.",
+			"VertexNormal: No vertex program outputs a transformed copy of the vertex direction; the mesh value is assumed.",
 			"Pass Universal Forward: no Direct3D 11 variant.",
 			"_Mask was a texture set inside a node; it becomes a hidden property without a texture, so assign the texture again.",
 			UniversalShaderGraphReconstructor.NotTheOriginalGraph,

@@ -174,15 +174,22 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		return found is not null;
 	}
 
+	/// <summary>
+	/// Reads the vertex normal or tangent block from the world space direction the DepthNormals or forward vertex program
+	/// outputs.
+	/// </summary>
+	/// <remarks>
+	/// The direction is usually a transform of the mesh attribute. A graph can also set the block to a value that does not
+	/// read the attribute, such as a constant up vector for foliage; the transform is then of that value. Only when no vertex
+	/// program outputs a transformed direction at all (an Unlit graph without a DepthNormals pass) is the block left at its
+	/// default, the mesh value; a transformed direction that cannot be read back leaves the block not recovered.
+	/// </remarks>
 	private void ExtractVertexDirection(GraphPassSet passes, SurfaceBlock block, string attribute, string matrix, bool vectorOnLeft, string defaultSemantic)
 	{
-		foreach (GraphPassProgram pass in new[] { passes.DepthNormals, passes.Forward }.OfType<GraphPassProgram>())
+		GraphPassProgram[] sources = [.. new[] { passes.DepthNormals, passes.Forward }.OfType<GraphPassProgram>().Where(p => p.Vertex is not null)];
+		foreach (GraphPassProgram pass in sources)
 		{
-			if (pass.Vertex is null)
-			{
-				continue;
-			}
-			foreach (SgExpression?[] lanes in pass.Vertex.Outputs.Values)
+			foreach (SgExpression?[] lanes in pass.Vertex!.Outputs.Values)
 			{
 				for (int start = 0; start + 2 < lanes.Length; start++)
 				{
@@ -191,7 +198,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 						continue;
 					}
 					SgExpression direction = SgExpressionQueries.StripNormalization(first, factory);
-					if (!SgExpressionQueries.TryDecomposeTransform(direction, matrix, 0, vectorOnLeft, factory, out SgExpression[]? local, out bool translated) || translated)
+					if (!SgExpressionQueries.TryDecomposeTransform(direction, matrix, 0, vectorOnLeft, factory, out SgExpression[]? local, out bool translated, true) || translated)
 					{
 						continue;
 					}
@@ -208,7 +215,62 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 				}
 			}
 		}
-		block.SetDefault(string.Empty, "No transformed copy of the vertex direction was found; the mesh value is assumed.");
+
+		foreach (GraphPassProgram pass in sources)
+		{
+			List<SgExpression[]> candidates = FindDirectionsNotFromTheMesh(pass.Vertex!, matrix, vectorOnLeft);
+			if (candidates.Count == 1)
+			{
+				block.SetRecovered([.. candidates[0].Select(ToGraphInputs)], $"{pass.Name} vertex program");
+				block.Notes.Add($"The vertex program transforms a direction that does not read the mesh {attribute}; the block is that direction.");
+				return;
+			}
+			if (candidates.Count > 1)
+			{
+				block.Notes.Add($"The {pass.Name} vertex program transforms {candidates.Count.ToString(CultureInfo.InvariantCulture)} directions that do not read the mesh {attribute}, so which one is the block is unknown.");
+				return;
+			}
+		}
+
+		if (sources.Length == 0)
+		{
+			block.Notes.Add("No DepthNormals or forward vertex program could be read, so the direction is unknown.");
+			return;
+		}
+		foreach (GraphPassProgram pass in sources)
+		{
+			if (pass.Vertex!.Outputs.Values.Any(lanes => lanes.Any(lane => lane is not null && SgExpressionQueries.IsTransformedDirection(lane, matrix, vectorOnLeft, factory))))
+			{
+				block.Notes.Add($"The {pass.Name} vertex program outputs a direction transformed by {matrix} that could not be read back.");
+				return;
+			}
+		}
+		block.SetDefault(string.Empty, "No vertex program outputs a transformed copy of the vertex direction; the mesh value is assumed.");
+	}
+
+	/// <summary>
+	/// The distinct directions <paramref name="vertex"/> outputs transformed by <paramref name="matrix"/> that read neither the
+	/// mesh normal nor the mesh tangent.
+	/// </summary>
+	private List<SgExpression[]> FindDirectionsNotFromTheMesh(ProgramEvaluation vertex, string matrix, bool vectorOnLeft)
+	{
+		List<SgExpression[]> found = [];
+		foreach (SgExpression?[] lanes in vertex.Outputs.Values)
+		{
+			for (int start = 0; start + 2 < lanes.Length; start++)
+			{
+				if (!SgExpressionQueries.TryDecomposeDirection(lanes, start, matrix, vectorOnLeft, factory, out SgExpression[]? local)
+					|| local.Any(c => SgExpressionQueries.Reads(c, SgSourceKind.Attribute, "NORMAL") || SgExpressionQueries.Reads(c, SgSourceKind.Attribute, "TANGENT")))
+				{
+					continue;
+				}
+				if (!found.Any(f => f.SequenceEqual(local)))
+				{
+					found.Add(local);
+				}
+			}
+		}
+		return found;
 	}
 
 	private void ExtractAlphaClip(GraphPassSet passes, Dictionary<SurfaceBlockKind, SurfaceBlock> blocks)
