@@ -54,6 +54,15 @@ internal static class GlesBuiltinVariables
 	}
 
 	/// <summary>
+	/// Whether a built-in variable that <see cref="TryTranslate"/> knows becomes part of the entry point: a member of its structs, one
+	/// of its parameters or a local it declares. Only the multiview index is a global.
+	/// </summary>
+	public static bool IsEntryScoped(string name)
+	{
+		return name is not ("gl_ViewID_OVR" or "gl_ViewIndex");
+	}
+
+	/// <summary>
 	/// Translates a built-in variable, or returns false when <paramref name="name"/> is not one.
 	/// </summary>
 	public static bool TryTranslate(string name, GlesTranslationContext context, out HlslExpression expression)

@@ -85,6 +85,27 @@ internal sealed class GlesTranslationContext
 	public string? CurrentFunction { get; set; }
 
 	/// <summary>
+	/// The interface variables, whose HLSL expressions are members of the entry point's input and output structs.
+	/// </summary>
+	public HashSet<string> EntryVariables { get; } = new(StringComparer.Ordinal);
+
+	/// <summary>
+	/// Fails when a function other than main uses <paramref name="name"/>, which becomes part of the entry point.
+	/// </summary>
+	/// <remarks>
+	/// The interface variables and built-in variables become members of the entry point's structs and parameters, or locals it
+	/// declares (framebuffer fetch, gl_FragCoord), which the HLSL of the other functions cannot see.
+	/// </remarks>
+	/// <exception cref="GlslTranslationException">The current function is not main.</exception>
+	public void RequireEntryScope(string name)
+	{
+		if (CurrentFunction is not null && CurrentFunction != "main")
+		{
+			throw new GlslTranslationException($"{name} is used in the function {CurrentFunction}, outside main, where the entry point's inputs and outputs are not in scope.");
+		}
+	}
+
+	/// <summary>
 	/// Whether the fragment stage asks for early depth and stencil tests (<c>layout(early_fragment_tests) in;</c>).
 	/// </summary>
 	public bool EarlyFragmentTests { get; set; }

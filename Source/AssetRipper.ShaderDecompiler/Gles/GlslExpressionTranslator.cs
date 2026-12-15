@@ -128,11 +128,19 @@ internal sealed class GlslExpressionTranslator
 		{
 			if (GlesBuiltinVariables.TryTranslate(name, context, out HlslExpression builtin))
 			{
+				if (GlesBuiltinVariables.IsEntryScoped(name))
+				{
+					context.RequireEntryScope(name);
+				}
 				return builtin;
 			}
 			throw new GlslTranslationException(name.StartsWith("gl_", StringComparison.Ordinal)
 				? $"The built-in variable {name} has no HLSL translation."
 				: $"Unknown identifier '{name}'.");
+		}
+		if (context.EntryVariables.Contains(name) && context.Globals.TryGetValue(name, out GlslSymbol? global) && ReferenceEquals(symbol, global))
+		{
+			context.RequireEntryScope(name);
 		}
 		if (symbol.MatrixColumns is not null)
 		{
@@ -290,6 +298,7 @@ internal sealed class GlslExpressionTranslator
 			{
 				throw new GlslTranslationException("gl_FragData needs a constant index in a fragment shader.");
 			}
+			context.RequireEntryScope("gl_FragData");
 			context.BuiltinsUsed.Add(string.Create(CultureInfo.InvariantCulture, $"gl_FragData{target}"));
 			string member = target == 0 ? "target" : string.Create(CultureInfo.InvariantCulture, $"target{target}");
 			return new HlslExpression($"{GlesBuiltinVariables.Output}.{member}", HlslPrecedence.Postfix, GlslType.Vector(GlslBaseType.Float, 4));
@@ -301,6 +310,7 @@ internal sealed class GlslExpressionTranslator
 			{
 				throw new GlslTranslationException("gl_LastFragData needs a constant index in a fragment shader.");
 			}
+			context.RequireEntryScope("gl_LastFragData");
 			context.FramebufferInputs[(int)input] = GlslBaseType.Float;
 			GlslType texel = GlslType.Vector(GlslBaseType.Float, 4);
 			return new HlslExpression(GlesFramebufferFetch.Load((int)input, texel), HlslPrecedence.Postfix, texel);

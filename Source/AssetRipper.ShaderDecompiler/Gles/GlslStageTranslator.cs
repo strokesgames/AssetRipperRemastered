@@ -469,6 +469,7 @@ internal sealed class GlslStageTranslator
 				throw new GlslTranslationException($"The interface variable {variable.Name} has no member.");
 			}
 			context.Globals[variable.Name] = new GlslSymbol(variable.Name, variable.Type, member, HlslPrecedence.Postfix);
+			context.EntryVariables.Add(variable.Name);
 		}
 
 		HashSet<string> usedByHelpers = new(StringComparer.Ordinal);
