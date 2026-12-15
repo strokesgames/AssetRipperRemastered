@@ -30,6 +30,11 @@ internal sealed partial class VulkanBindings
 	/// </summary>
 	public const string GlobalsName = "$Globals";
 
+	/// <summary>
+	/// The constant buffer Unity's shader library declares the multiview view index in.
+	/// </summary>
+	public const string MultiviewBufferName = "OVR_multiview";
+
 	private readonly Dictionary<(uint Set, uint Binding), BufferMapping> buffers = [];
 	private readonly Dictionary<(uint Set, uint Binding), int> textures = [];
 	private readonly Dictionary<(uint Set, uint Binding), int> samplers = [];
@@ -196,6 +201,22 @@ internal sealed partial class VulkanBindings
 			}
 		}
 		return true;
+	}
+
+	/// <summary>
+	/// Adds a constant buffer the program reads that Unity's parameters do not list, or finds the one with its name.
+	/// </summary>
+	/// <returns>Its b# register.</returns>
+	public int AddConstantBuffer(ConstantBuffer buffer)
+	{
+		if (Parameters.ConstantBufferBindings.FirstOrDefault(b => string.Equals(b.Name, buffer.Name, StringComparison.Ordinal)) is { } existing)
+		{
+			return existing.Index;
+		}
+		int register = nextBuffer++;
+		Parameters.ConstantBuffers.Add(buffer);
+		Parameters.ConstantBufferBindings.Add(new BufferBinding(buffer.Name, register, 0));
+		return register;
 	}
 
 	/// <summary>

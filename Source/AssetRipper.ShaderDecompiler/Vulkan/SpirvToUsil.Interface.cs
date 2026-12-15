@@ -1,4 +1,6 @@
+using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.Usil;
+using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
 using System.Globalization;
 
 namespace AssetRipper.ShaderDecompiler.Vulkan;
@@ -89,10 +91,13 @@ internal sealed partial class SpirvToUsil
 				Program.Inputs.Add(new UsilInputOutput(TypeName(info.Kind, info.Count), info.Semantic.ToLowerInvariant(), info.Semantic, register, (1 << info.Count) - 1, false, info.Kind, info.Semantic, 0, info.SystemValue));
 				return new Variable { Kind = VariableKind.Input, Register = register, Type = type, ValueKind = info.Kind, BuiltIn = builtIn };
 			}
-			if (builtIn is SpirvBuiltIn.BaseVertex or SpirvBuiltIn.BaseInstance or SpirvBuiltIn.DrawIndex or SpirvBuiltIn.ViewIndex)
+			if (builtIn == SpirvBuiltIn.ViewIndex)
 			{
-				// Direct3D 11 has no draw parameters and no view index: the vertex and instance ids it passes already leave
-				// out the base instance, and a multiview program reads view 0.
+				return new Variable { Kind = VariableKind.Constant, Type = type, ValueKind = UsilValueKind.UInt, ConstantValue = GetMultiviewViewId(), BuiltIn = builtIn };
+			}
+			if (builtIn is SpirvBuiltIn.BaseVertex or SpirvBuiltIn.BaseInstance or SpirvBuiltIn.DrawIndex)
+			{
+				// Direct3D 11 has no draw parameters: the vertex and instance ids it passes already leave out the base instance.
 				Notes.Add($"The {builtIn} built-in has no Direct3D 11 equivalent and reads as 0.");
 				return new Variable { Kind = VariableKind.Constant, Type = type, ValueKind = UsilValueKind.UInt, ConstantValue = Immediate([0], UsilValueKind.UInt), BuiltIn = builtIn };
 			}
@@ -124,6 +129,24 @@ internal sealed partial class SpirvToUsil
 			}
 		}
 		return new Variable { Kind = VariableKind.Input, Register = inputRegister, Type = type, ValueKind = kind };
+	}
+
+	/// <summary>
+	/// The view index of a multiview program, read the way Unity's shader library declares it: <c>gl_ViewID</c> in the
+	/// <c>OVR_multiview</c> constant buffer (UNITY_DECLARE_MULTIVIEW). Unity's compiler turns that back into the view index
+	/// on multiview platforms; elsewhere it is an ordinary constant.
+	/// </summary>
+	private SpirvValue GetMultiviewViewId()
+	{
+		ConstantBuffer buffer = new(VulkanBindings.MultiviewBufferName, 16, false,
+		[
+			new ConstantBufferParameter("gl_ViewID", ShaderParamType.UInt, 1, 1, false, 0, 0),
+			new ConstantBufferParameter("numViews_2", ShaderParamType.UInt, 1, 1, false, 0, 4),
+		], []);
+		int register = bindings.AddConstantBuffer(buffer);
+		Program.ConstantBufferSizes[register] = 1;
+		UsilOperand operand = RegisterOperand(UsilOperandType.ConstantBuffer, register, [0]);
+		return new SpirvValue { Operand = operand, Kind = UsilValueKind.UInt };
 	}
 
 	private string GetInterpolation(uint id)

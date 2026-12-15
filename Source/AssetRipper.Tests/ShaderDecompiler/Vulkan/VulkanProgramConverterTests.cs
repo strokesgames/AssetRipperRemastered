@@ -225,6 +225,23 @@ internal class VulkanProgramConverterTests
 	}
 
 	[Test]
+	public async Task MultiviewViewIndexIsReadFromTheOvrMultiviewBuffer()
+	{
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), ViewIndexFragment()), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, new ShaderParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("cbuffer OVR_multiview");
+			await Assert.That(result.Hlsl).Contains("uint gl_ViewID;");
+			await Assert.That(result.Hlsl).Contains("uint numViews_2;");
+			await Assert.That(result.FragmentReport.Status).IsEqualTo(DecompilationStatus.Ok);
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
 	public async Task VulkanStagesAreListedAsSeparateReferences()
 	{
 		ShaderPlatformBlob blob = new([ShaderBlobBuilder.Segment(true, SubProgramEntry())], VulkanTestPrograms.Unity6);
@@ -401,6 +418,25 @@ internal class VulkanProgramConverterTests
 		b.Do(SpirvOp.Return);
 		b.EndFunction();
 		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A fragment program that outputs the multiview view index.
+	/// </summary>
+	private static byte[] ViewIndexFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint view = b.BuiltIn(SpirvStorageClass.Input, b.UInt, SpirvBuiltIn.ViewIndex);
+		b.Decorate(view, SpirvDecoration.Flat);
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		(uint main, _) = b.BeginFunction(b.Void);
+		uint index = b.Op(SpirvOp.ConvertUToF, b.Float, b.Load(b.UInt, view));
+		b.Store(target, b.Op(SpirvOp.CompositeConstruct, float4, index, index, index, index));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, view, target);
 		return b.BuildBytes();
 	}
 
