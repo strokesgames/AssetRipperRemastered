@@ -91,7 +91,7 @@ internal static partial class MslStageTranslator
 		result.Declarations.AddRange(resources);
 		result.Declarations.AddRange(context.CodeDeclarations.Where(d => d.Kind != MetalDeclarationKind.Struct));
 		result.Unsupported.AddRange(context.Unsupported);
-		result.Notes.AddRange(context.Constants.Assumptions);
+		result.Assumptions.AddRange(context.Constants.Assumptions);
 		result.RequiresShaderModel5 |= context.RequiresShaderModel5;
 		return result;
 	}

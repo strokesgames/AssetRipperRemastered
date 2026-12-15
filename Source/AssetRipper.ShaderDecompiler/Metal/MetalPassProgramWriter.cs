@@ -197,8 +197,8 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 
 	private static IEnumerable<string> GetNotes(Block block)
 	{
-		IEnumerable<string> vertexNotes = block.Vertex?.Translation?.Notes ?? [];
-		IEnumerable<string> fragmentNotes = block.Fragment?.Translation?.Notes ?? [];
+		IEnumerable<string> vertexNotes = block.Vertex?.Translation is { } vertex ? vertex.Notes.Concat(vertex.Assumptions) : [];
+		IEnumerable<string> fragmentNotes = block.Fragment?.Translation is { } fragment ? fragment.Notes.Concat(fragment.Assumptions) : [];
 		return vertexNotes.Concat(fragmentNotes).Distinct(StringComparer.Ordinal);
 	}
 
@@ -391,6 +391,12 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 				stageReport.UnsupportedInstructions.AddRange(translation.Unsupported);
 				stageReport.Status = DecompilationStatus.Partial;
 				stageReport.Reasons.Add($"{translation.Unsupported.Count.ToString(CultureInfo.InvariantCulture)} MSL constructs could not be translated.");
+			}
+			if (translation.Assumptions.Count > 0)
+			{
+				// Code behind an unknown function constant was translated for one assumed value only.
+				stageReport.Status = DecompilationStatus.Partial;
+				stageReport.Reasons.AddRange(translation.Assumptions);
 			}
 		}
 		catch (Exception ex)

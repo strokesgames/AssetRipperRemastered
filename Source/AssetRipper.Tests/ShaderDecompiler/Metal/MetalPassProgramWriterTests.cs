@@ -111,6 +111,36 @@ internal class MetalPassProgramWriterTests
 		}
 	}
 
+	[Test]
+	public async Task UnknownFunctionConstantsMakeTheStagePartial()
+	{
+		string fragment = MetalTestShaders.Fragment(string.Empty, """
+			    output.SV_Target0 = float4(input.TEXCOORD0.xy, 0.0, 1.0);
+			    if (_CUSTOM_FEATURE)
+			    {
+			        output.SV_Target0 = output.SV_Target0.yxzw;
+			    }
+			""", "constant bool _CUSTOM_FEATURE [[ function_constant(7) ]];");
+		IShader shader = MetalTestShaders.CreateShader(BuildTarget.iOS,
+		[
+			(ShaderType.Vertex, MetalTestShaders.PassThroughVertex, []),
+			(ShaderType.Fragment, fragment, []),
+		]);
+
+		PassReport pass = ShaderDecompilation.Decompile(shader).Passes.Single();
+		VariantReport variant = pass.Variants.Single();
+		StageReport fragmentStage = variant.Stages.Single(s => s.Stage == nameof(ShaderType.Fragment));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fragmentStage.Status).IsEqualTo(DecompilationStatus.Partial);
+			await Assert.That(fragmentStage.Reasons).Contains("Function constant _CUSTOM_FEATURE is assumed to be false.");
+			await Assert.That(variant.Status).IsEqualTo(DecompilationStatus.Partial);
+			await Assert.That(variant.Stages.Single(s => s.Stage == nameof(ShaderType.Vertex)).Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(pass.HlslProgram).Contains("// Note: Function constant _CUSTOM_FEATURE is assumed to be false.");
+		}
+	}
+
 	private static PassReport DecompileNormalMapShader(BuildTarget buildTarget)
 	{
 		IShader shader = MetalTestShaders.CreateShader(buildTarget,

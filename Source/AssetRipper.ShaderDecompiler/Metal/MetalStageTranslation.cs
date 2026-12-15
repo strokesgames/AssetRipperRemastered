@@ -151,9 +151,15 @@ internal sealed class MetalStageTranslation
 	public List<string> Unsupported { get; } = [];
 
 	/// <summary>
-	/// Assumptions the translation made, for the report.
+	/// Remarks written as comments into the HLSL, such as how a system value maps to Direct3D. They do not change the behavior.
 	/// </summary>
 	public List<string> Notes { get; } = [];
+
+	/// <summary>
+	/// Values assumed for function constants the translation does not know. The code they guard may differ from the original, so
+	/// the stage is reported as partial with these as the reasons.
+	/// </summary>
+	public List<string> Assumptions { get; } = [];
 
 	/// <summary>
 	/// Whether the HLSL needs Shader Model 5.
