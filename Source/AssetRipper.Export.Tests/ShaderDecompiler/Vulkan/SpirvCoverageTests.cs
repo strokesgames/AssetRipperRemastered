@@ -402,6 +402,37 @@ internal class SpirvCoverageTests
 	}
 
 	[Test]
+	public async Task DxcStructuredBufferOfAnArrayOfVectorsIsReadByTheArrayStride()
+	{
+		ShaderParameters parameters = new();
+		parameters.Buffers.Add(new BufferBinding("_Pairs", VulkanTestPrograms.FragmentBinding(0, 1), 0));
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _) =>
+		{
+			// StructuredBuffer<struct { float4 values[2]; }>: element 1 of the array is 16 bytes into the element.
+			b.Generator = DxcGenerator;
+			uint float4 = b.Vector(b.Float, 4);
+			uint values = b.Array(float4, 2, 16);
+			uint element = b.Struct(values);
+			b.MemberDecorate(element, 0, SpirvDecoration.Offset, 0);
+			uint array = RuntimeArray(b, element, 32);
+			uint buffer = StorageBuffer(b, array, 0, 1);
+			b.Decorate(buffer, SpirvDecoration.NonWritable);
+			uint index = b.Op(SpirvOp.ConvertFToU, b.UInt, b.Op(SpirvOp.CompositeExtract, b.Float, value, 0));
+			uint second = b.Load(float4, b.Chain(SpirvStorageClass.Uniform, float4, buffer, b.IntConstant(0), index, b.IntConstant(0), b.IntConstant(1)));
+			return b.Op(SpirvOp.FMul, float4, second, value);
+		}), parameters);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("uint data[8];");
+			await Assert.That(result.Hlsl).Contains(".data[4]");
+			await Assert.That(result.Hlsl).Contains(".data[7]");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
 	public async Task AtomicOnASingleChannelStorageImageUsesAScalarView()
 	{
 		ShaderParameters parameters = new();

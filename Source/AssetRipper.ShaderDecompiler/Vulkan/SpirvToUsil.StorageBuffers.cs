@@ -126,7 +126,7 @@ internal sealed partial class SpirvToUsil
 			return resource;
 		}
 		UsilOperand elementIndex = IndexOperand(path.Indices[1]);
-		if (!IsDxcModule || (element.Kind == SpirvTypeKind.Struct && element.Members.Length == 1 && module.GetType(element.Members[0]).Kind == SpirvTypeKind.Array && path.Indices.Length == 4))
+		if (!IsDxcModule || (IsWordStruct(element) && path.Indices.Length == 4))
 		{
 			// HLSLcc: [0, element, 0, word], or a structured buffer of words: [0, element].
 			if (path.Indices.Length == 2 && element.IsScalar)
@@ -217,6 +217,15 @@ internal sealed partial class SpirvToUsil
 		}
 		address = new StorageAddress(elementIndex, byteOffset, count);
 		return resource;
+	}
+
+	/// <summary>
+	/// Whether a structured buffer element is HLSLcc's struct of one array of 32-bit words.
+	/// </summary>
+	private bool IsWordStruct(SpirvType element)
+	{
+		return element.Kind == SpirvTypeKind.Struct && element.Members.Length == 1 && module.GetType(element.Members[0]) is { Kind: SpirvTypeKind.Array } words
+			&& module.GetType(words.ElementType) is { IsScalar: true, Width: 32 };
 	}
 
 	private UsilOperand IndexOperand(PathIndex index)
