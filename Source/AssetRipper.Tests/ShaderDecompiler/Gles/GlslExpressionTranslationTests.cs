@@ -1,4 +1,5 @@
 using AssetRipper.ShaderDecompiler.Gles;
+using AssetRipper.ShaderDecompiler.Validation;
 
 namespace AssetRipper.Tests.ShaderDecompiler.Gles;
 
@@ -105,6 +106,46 @@ internal class GlslExpressionTranslationTests
 			await Assert.That(program.Code).Contains("u_xlat0 = glsl_mod(u_xlat0, (float3)2.0);");
 			await Assert.That(program.Code).Contains("float3 glsl_mod(float3 x, float3 y)");
 			await Assert.That(program.Code).Contains("return x - y * floor(x / y);");
+		}
+	}
+
+	[Test]
+	public async Task IntegerHelpersAndBitfieldBuiltinsTranslate()
+	{
+		// HLSLcc defines op_not for ES 3.0; ES 3.1 code calls the bitfield built-ins, which HLSL lacks.
+		GlesTranslatedProgram program = GlesTestPrograms.TranslateFragment("""
+			int op_not(int value) { return -value - 1; }
+			ivec2 op_not(ivec2 a) { a.x = op_not(a.x); a.y = op_not(a.y); return a; }
+			int u_xlati0;
+			ivec2 u_xlati1;
+			uint u_xlatu2;
+			""", """
+			u_xlati0 = int(vs_TEXCOORD0.x);
+			u_xlati1 = ivec2(vs_TEXCOORD0);
+			u_xlatu2 = uint(vs_TEXCOORD0.y);
+			u_xlati0 = op_not(u_xlati0);
+			u_xlati1 = op_not(u_xlati1);
+			u_xlati0 = bitfieldInsert(0, u_xlati0, 1 & int(0x1F), 3);
+			u_xlatu2 = bitfieldExtract(u_xlatu2, 13, 8);
+			u_xlatu2 = uint(bitCount(u_xlatu2)) + uint(findMSB(u_xlati0));
+			SV_Target0 = vec4(float(u_xlati0), float(u_xlatu2), vec2(u_xlati1));
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.Code).Contains("int op_not(int value)");
+			await Assert.That(program.Code).Contains("int2 op_not(int2 a)");
+			await Assert.That(program.Code).Contains("u_xlati1 = op_not(u_xlati1);");
+			await Assert.That(program.Code).Contains("u_xlati0 = glsl_bitfieldInsert(0, u_xlati0, 1 & 0x1F, 3);");
+			await Assert.That(program.Code).Contains("int glsl_bitfieldInsert(int base, int insert, int offset, int bits)");
+			await Assert.That(program.Code).Contains("uint glsl_bitfieldExtract(uint value, int offset, int bits)");
+			await Assert.That(program.Code).Contains("u_xlatu2 = uint(countbits(u_xlatu2)) + uint(firstbithigh(u_xlati0));");
+			await Assert.That(program.NeedsShaderModel5).IsTrue();
+			if (D3DShaderCompiler.IsAvailable)
+			{
+				D3DCompileResult compiled = D3DShaderCompiler.Compile(GlesTestPrograms.ToSource(program), "frag", "ps_5_0", []);
+				await Assert.That(compiled.Success).IsTrue().Because(compiled.Messages);
+			}
 		}
 	}
 
