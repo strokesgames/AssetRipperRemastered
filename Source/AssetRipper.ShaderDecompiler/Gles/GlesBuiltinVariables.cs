@@ -75,6 +75,7 @@ internal static class GlesBuiltinVariables
 			"gl_PrimitiveID" when !vertex => ("int(primitiveid)", GlslType.Int, HlslPrecedence.Primary),
 			"gl_Layer" when !vertex => ("int(rendertargetarrayindex)", GlslType.Int, HlslPrecedence.Primary),
 			"gl_ViewID_OVR" or "gl_ViewIndex" => (MultiviewViewId, GlslType.UInt, HlslPrecedence.Primary),
+			"gl_LastFragColorARM" when !vertex => (GlesFramebufferFetch.Load(0, GlslType.Vector(GlslBaseType.Float, 4)), GlslType.Vector(GlslBaseType.Float, 4), HlslPrecedence.Postfix),
 			_ => ((string?)null, (GlslType?)null, 0),
 		};
 		if (text is null || type is null)
@@ -83,6 +84,10 @@ internal static class GlesBuiltinVariables
 			return false;
 		}
 		context.BuiltinsUsed.Add(name);
+		if (name == "gl_LastFragColorARM")
+		{
+			context.FramebufferInputs[0] = GlslBaseType.Float;
+		}
 		if (name is "gl_SampleID" or "gl_Layer" or "gl_ViewportIndex")
 		{
 			context.NeedsShaderModel5 = true;

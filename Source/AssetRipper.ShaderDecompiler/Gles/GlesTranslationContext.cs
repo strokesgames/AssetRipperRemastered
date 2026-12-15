@@ -101,6 +101,12 @@ internal sealed class GlesTranslationContext
 	public int TemporaryCount { get; set; }
 
 	/// <summary>
+	/// The render pass inputs the stage reads through framebuffer fetch built-ins, by index, with their component type
+	/// (see <see cref="GlesFramebufferFetch"/>).
+	/// </summary>
+	public SortedDictionary<int, GlslBaseType> FramebufferInputs { get; } = [];
+
+	/// <summary>
 	/// The helper functions the translated code calls, in the order they were first needed.
 	/// </summary>
 	public IEnumerable<string> HelperTexts => helperOrder.Select(key => helpers[key]);

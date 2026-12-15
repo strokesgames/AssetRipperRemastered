@@ -38,6 +38,7 @@ internal sealed class GlslStageTranslator
 	private readonly Dictionary<string, string> textureTypes = new(StringComparer.Ordinal);
 	private readonly List<GlslFunctionDefinition> functions = [];
 	private readonly HashSet<string> identifiers = new(StringComparer.Ordinal);
+	private HashSet<string>? written;
 
 	/// <summary>
 	/// Collects the declarations of <paramref name="unit"/>.
@@ -80,6 +81,23 @@ internal sealed class GlslStageTranslator
 	public bool References(string name)
 	{
 		return identifiers.Contains(name);
+	}
+
+	/// <summary>
+	/// Whether the stage's code may write the global <paramref name="name"/>, see <see cref="GlslWriteCollector"/>.
+	/// </summary>
+	public bool Writes(string name)
+	{
+		if (written is null)
+		{
+			written = new HashSet<string>(StringComparer.Ordinal);
+			HashSet<string> userFunctions = new(functions.Where(f => f.Name != "main").Select(f => f.Name), StringComparer.Ordinal);
+			foreach (GlslFunctionDefinition function in functions)
+			{
+				GlslWriteCollector.Collect(function.Body, userFunctions, written);
+			}
+		}
+		return written.Contains(name);
 	}
 
 	private void Collect()
@@ -334,8 +352,12 @@ internal sealed class GlslStageTranslator
 			case "varying" when vertex:
 				AddInterface(outputs, declaration);
 				return;
+			case "inout" when !vertex:
+				// Framebuffer fetch: an output that starts with the render target's value, see GlesFramebufferFetch.
+				AddInterface(outputs, declaration);
+				return;
 			case "inout":
-				throw new GlslTranslationException("Framebuffer fetch (inout fragment outputs) has no Direct3D 11 equivalent.");
+				throw new GlslTranslationException("inout variables are only valid in fragment shaders.");
 			case "const" or "":
 				temporaries.Add(declaration);
 				return;
@@ -517,6 +539,10 @@ internal sealed class GlslStageTranslator
 		{
 			string sampler = GlslTextureCalls.GetSamplerName(texture);
 			output.Declarations.Add(new HlslDeclaration(HlslDeclarationKind.Sampler, sampler, $"SamplerState {sampler};", [sampler]));
+		}
+		foreach ((int index, GlslBaseType component) in context.FramebufferInputs)
+		{
+			output.Declarations.Add(GlesFramebufferFetch.Declaration(index, component));
 		}
 		if (context.ComparedTextures.Count > 0)
 		{

@@ -76,7 +76,8 @@ internal static class GlesProgramTranslator
 		Dictionary<string, string> fragmentMembers = new(StringComparer.Ordinal);
 		List<GlesStructMember> appData = BuildInputs(vertex, vertexMembers, program.VertexIssues);
 		List<GlesStructMember> varyings = BuildVaryings(vertex, fragment, vertexMembers, fragmentMembers);
-		List<GlesStructMember> fragmentOutputs = BuildOutputs(fragment, fragmentMembers);
+		List<(string Target, bool Declare, int Index, GlslType Type)> fetches = [];
+		List<GlesStructMember> fragmentOutputs = BuildOutputs(fragment, fragmentMembers, fetches);
 
 		bool fragmentWrites = fragmentOutputs.Count > 0 || fragment.References("gl_FragColor") || fragment.References("gl_FragData")
 			|| fragment.References("gl_FragDepth") || fragment.References("gl_FragDepthEXT");
@@ -93,6 +94,7 @@ internal static class GlesProgramTranslator
 
 		AddBuiltinMembers(vertexOutput, fragmentOutput, appData, varyings, fragmentOutputs, out List<GlesStructMember> fragmentParameters);
 		MergeDeclarations(program.Declarations, vertexOutput.Declarations.Concat(fragmentOutput.Declarations));
+		MergeDeclarations(program.Declarations, fetches.Select(f => GlesFramebufferFetch.Declaration(f.Index, f.Type.Base)));
 		GlesUavRegisters.Fit(program.Declarations, CountRenderTargets(fragmentOutputs));
 
 		StringBuilder code = new();
@@ -116,7 +118,7 @@ internal static class GlesProgramTranslator
 		}
 		WriteVertexEntry(code, appData.Count > 0, vertexOutput);
 		code.Append('\n');
-		WriteFragmentEntry(code, fragmentOutputs.Count > 0, fragmentParameters, varyings, fragmentOutput);
+		WriteFragmentEntry(code, fragmentOutputs.Count > 0, fragmentParameters, varyings, fetches, fragmentOutput);
 
 		program.Code = code.ToString();
 		program.VertexIssues.AddRange(vertexOutput.Issues);
@@ -184,7 +186,14 @@ internal static class GlesProgramTranslator
 		return result;
 	}
 
-	private static List<GlesStructMember> BuildOutputs(GlslStageTranslator fragment, Dictionary<string, string> members)
+	/// <summary>
+	/// Builds the fragment outputs. An inout output reads the framebuffer (see <see cref="GlesFramebufferFetch"/>): one the program
+	/// writes is an output that starts with the fetched value, one it only reads is a local that holds it.
+	/// </summary>
+	/// <param name="fragment">The fragment stage.</param>
+	/// <param name="members">Receives the HLSL expression of each output.</param>
+	/// <param name="fetches">Receives what the entry point fetches: the variable, whether it must be declared, the input index and type.</param>
+	private static List<GlesStructMember> BuildOutputs(GlslStageTranslator fragment, Dictionary<string, string> members, List<(string Target, bool Declare, int Index, GlslType Type)> fetches)
 	{
 		List<GlesStructMember> result = [];
 		int nextTarget = 0;
@@ -202,9 +211,25 @@ internal static class GlesProgramTranslator
 				semantic = new GlesSemantic("SV_Target", location);
 			}
 			nextTarget = semantic.Index + 1;
+			bool fetched = output.Qualifiers.Storage == "inout";
+			if (fetched && !semantic.Name.Equals("SV_Target", StringComparison.OrdinalIgnoreCase))
+			{
+				throw new GlslTranslationException($"The framebuffer input {output.Name} is not a render target.");
+			}
+			if (fetched && !fragment.Writes(output.Name))
+			{
+				string local = string.Create(CultureInfo.InvariantCulture, $"fbinput{semantic.Index}");
+				members[output.Name] = local;
+				fetches.Add((local, true, semantic.Index, output.Type));
+				continue;
+			}
 			string name = UniqueName(semantic.MemberName, result);
 			result.Add(new GlesStructMember(name, output.Type.ToHlsl(), semantic.Text, string.Empty));
 			members[output.Name] = $"{GlesBuiltinVariables.Output}.{name}";
+			if (fetched)
+			{
+				fetches.Add((members[output.Name], false, semantic.Index, output.Type));
+			}
 		}
 		return result;
 	}
@@ -421,7 +446,7 @@ internal static class GlesProgramTranslator
 		code.Append("}\n");
 	}
 
-	private static void WriteFragmentEntry(StringBuilder code, bool hasOutput, List<GlesStructMember> parameters, List<GlesStructMember> varyings, GlesStageOutput fragment)
+	private static void WriteFragmentEntry(StringBuilder code, bool hasOutput, List<GlesStructMember> parameters, List<GlesStructMember> varyings, List<(string Target, bool Declare, int Index, GlslType Type)> fetches, GlesStageOutput fragment)
 	{
 		List<string> parameterList = [$"{VertexToFragmentName} {GlesBuiltinVariables.FragmentInput}"];
 		parameterList.AddRange(parameters.Select(p => p.Parameter));
@@ -439,6 +464,10 @@ internal static class GlesProgramTranslator
 			// GLSL's gl_FragCoord.w is 1/w; Direct3D's SV_Position.w is w.
 			code.Append("\tfloat4 ").Append(GlesBuiltinVariables.FragCoordLocal).Append(" = float4(").Append(GlesBuiltinVariables.FragmentInput)
 				.Append(".position.xyz, 1.0 / ").Append(GlesBuiltinVariables.FragmentInput).Append(".position.w);\n");
+		}
+		foreach ((string target, bool declare, int index, GlslType type) in fetches)
+		{
+			code.Append('\t').Append(declare ? $"{type.ToHlsl()} " : string.Empty).Append(target).Append(" = ").Append(GlesFramebufferFetch.Load(index, type)).Append(";\n");
 		}
 		if (fragment.BuiltinsUsed.Contains("gl_Layer") && varyings.Any(m => m.Name == "rendertargetarrayindex"))
 		{

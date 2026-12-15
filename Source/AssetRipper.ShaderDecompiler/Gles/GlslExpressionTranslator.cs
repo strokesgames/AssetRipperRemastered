@@ -295,6 +295,17 @@ internal sealed class GlslExpressionTranslator
 			return new HlslExpression($"{GlesBuiltinVariables.Output}.{member}", HlslPrecedence.Postfix, GlslType.Vector(GlslBaseType.Float, 4));
 		}
 
+		if (index.Target is GlslIdentifierExpression { Name: "gl_LastFragData" } && context.Find("gl_LastFragData") is null)
+		{
+			if (context.Stage != GlesShaderStage.Fragment || !TryEvaluateConstant(index.Index, out long input) || input is < 0 or > 7)
+			{
+				throw new GlslTranslationException("gl_LastFragData needs a constant index in a fragment shader.");
+			}
+			context.FramebufferInputs[(int)input] = GlslBaseType.Float;
+			GlslType texel = GlslType.Vector(GlslBaseType.Float, 4);
+			return new HlslExpression(GlesFramebufferFetch.Load((int)input, texel), HlslPrecedence.Postfix, texel);
+		}
+
 		HlslExpression array = Translate(index.Target);
 		HlslExpression subscript = Translate(index.Index);
 		GlslType type;
