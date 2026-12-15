@@ -109,10 +109,11 @@ internal sealed partial class DxilToUsil
 				Unary(instruction, arguments, UsilInstructionType.FirstBitLow);
 				break;
 			case DxilOpCode.FirstbitHi:
-				Unary(instruction, arguments, UsilInstructionType.FirstBitHigh);
+				// DXIL counts from the most significant bit, HLSL's firstbithigh from the least significant one.
+				Unary(instruction, arguments, UsilInstructionType.FirstBitHighFromMsb);
 				break;
 			case DxilOpCode.FirstbitSHi:
-				Unary(instruction, arguments, UsilInstructionType.FirstBitHighSigned);
+				Unary(instruction, arguments, UsilInstructionType.FirstBitHighSignedFromMsb);
 				break;
 			case DxilOpCode.FMax:
 				Binary(instruction, arguments, UsilInstructionType.Maximum, false, false);

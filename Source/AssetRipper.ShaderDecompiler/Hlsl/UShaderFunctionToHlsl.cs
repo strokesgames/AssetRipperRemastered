@@ -274,6 +274,19 @@ internal sealed class UShaderFunctionToHlsl
 			case UsilInstructionType.FirstBitHighSigned:
 				Assign(inst, $"firstbithigh({Read(s[0], UsilValueKind.Int)})", UsilValueKind.Int);
 				break;
+			case UsilInstructionType.FirstBitHighFromMsb:
+				{
+					// firstbithigh counts from the least significant bit; -1 (no bit) stays -1.
+					string bit = $"firstbithigh({Read(s[0], UsilValueKind.UInt)})";
+					Assign(inst, $"{bit} == 0xFFFFFFFFu ? 0xFFFFFFFFu : 31u - {bit}", UsilValueKind.UInt);
+				}
+				break;
+			case UsilInstructionType.FirstBitHighSignedFromMsb:
+				{
+					string bit = $"firstbithigh({Read(s[0], UsilValueKind.Int)})";
+					Assign(inst, $"{bit} == -1 ? -1 : 31 - {bit}", UsilValueKind.Int);
+				}
+				break;
 			case UsilInstructionType.HalfToFloat:
 				Assign(inst, $"f16tof32({Read(s[0], UsilValueKind.UInt)})", UsilValueKind.Float);
 				break;

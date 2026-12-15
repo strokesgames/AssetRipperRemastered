@@ -75,8 +75,26 @@ internal enum UsilInstructionType
 	BitReverse,
 	CountBits,
 	FirstBitLow,
+	/// <summary>
+	/// The position of the highest set bit counted from the least significant bit, or -1 when no bit is set (HLSL
+	/// firstbithigh on a uint, GLSL findMSB).
+	/// </summary>
 	FirstBitHigh,
+	/// <summary>
+	/// The position of the highest bit that differs from the sign bit, counted from the least significant bit, or -1 for
+	/// 0 and -1 (HLSL firstbithigh on an int, GLSL findMSB).
+	/// </summary>
 	FirstBitHighSigned,
+	/// <summary>
+	/// The position of the highest set bit counted from the most significant bit, or -1 when no bit is set (DXBC
+	/// firstbit_hi, DXIL FirstbitHi). The compilers turn it into the HLSL result with a fix-up that follows it.
+	/// </summary>
+	FirstBitHighFromMsb,
+	/// <summary>
+	/// The position of the highest bit that differs from the sign bit, counted from the most significant bit, or -1 for
+	/// 0 and -1 (DXBC firstbit_shi, DXIL FirstbitSHi).
+	/// </summary>
+	FirstBitHighSignedFromMsb,
 	HalfToFloat,
 	FloatToHalf,
 

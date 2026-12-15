@@ -6,6 +6,7 @@ using AssetRipper.ShaderDecompiler.ShaderLab;
 using AssetRipper.ShaderDecompiler.Usil;
 using AssetRipper.ShaderDecompiler.Validation;
 using System.Text;
+using TUnit.Assertions.Enums;
 using Value = AssetRipper.Tests.ShaderDecompiler.Dxil.DxilModuleBuilder.Value;
 
 namespace AssetRipper.Tests.ShaderDecompiler.Dxil;
@@ -317,6 +318,39 @@ internal class DxilProgramConverterTests
 		m.Return();
 
 		await AssertSameProgram(WriteFragment(Convert(shader)), "float4 frag(float2 uv : TEXCOORD0) : SV_Target { return (float)((int)uv.x % (int)uv.y); }");
+	}
+
+	[Test]
+	[Arguments(33, 65536, 16)]
+	[Arguments(33, 1, 0)]
+	[Arguments(33, 0, -1)]
+	[Arguments(34, -65536, 15)]
+	[Arguments(34, 65536, 16)]
+	public async Task FirstBitHighCountsFromTheMostSignificantBitLikeTheDxilOperation(int opcode, int bits, int expected)
+	{
+		// DXC lowers firstbithigh(x) to "r = FirstbitHi(x); r == -1 ? -1 : 31 - r". With a constant operand the compiler folds
+		// the decompiled code, which shows the value it computes.
+		DxilTestShader shader = PixelShader();
+		DxilModuleBuilder m = shader.Module;
+		Value raw = m.Call(m.Operation("unaryBits.i32", m.Int32, m.Int32), opcode, m.Int(bits))!;
+		Value missing = m.Compare(32, raw, m.Int(-1));
+		Value fromBottom = m.Select(missing, m.Int(-1), m.Binary(1, m.Int(31), raw));
+		Value result = m.Cast(6, fromBottom, m.Float);
+		for (int i = 0; i < 4; i++)
+		{
+			StoreOutput(shader, i, result);
+		}
+		m.Return();
+
+		UShaderProgram program = Convert(shader);
+		string hlsl = WriteFragment(program);
+		float[] output = ShaderRoundTrip.GetConstantOutput(ShaderRoundTrip.Compile(hlsl, HlslVariantWriter.FragmentFunctionName, "ps_5_0"));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(output).IsEquivalentTo(new float[] { expected, expected, expected, expected }, CollectionOrdering.Matching).Because(hlsl);
+		}
 	}
 
 	[Test]
