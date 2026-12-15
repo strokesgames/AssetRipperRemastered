@@ -91,7 +91,8 @@ internal sealed class DxilHandleSlot(DxilResourceClass resourceClass, int regist
 /// <param name="count">The number of registers of the range.</param>
 /// <param name="resource">The resource range.</param>
 /// <param name="index">The register the handle binds, as an operand; every use gets a copy.</param>
-internal sealed class DxilDynamicHandleSlot(DxilResourceClass resourceClass, int lowerBound, int count, DxilResource resource, UsilOperand index) : DxilValueSlot
+/// <param name="nonUniform">Whether the index was marked with NonUniformResourceIndex.</param>
+internal sealed class DxilDynamicHandleSlot(DxilResourceClass resourceClass, int lowerBound, int count, DxilResource resource, UsilOperand index, bool nonUniform) : DxilValueSlot
 {
 	/// <summary>
 	/// The resource class.
@@ -117,6 +118,11 @@ internal sealed class DxilDynamicHandleSlot(DxilResourceClass resourceClass, int
 	/// The register the handle binds, as an operand; every use gets a copy.
 	/// </summary>
 	public UsilOperand Index { get; } = index;
+
+	/// <summary>
+	/// Whether the index was marked with NonUniformResourceIndex, so that lanes of one quad may pick different registers.
+	/// </summary>
+	public bool NonUniform { get; } = nonUniform;
 }
 
 /// <summary>
