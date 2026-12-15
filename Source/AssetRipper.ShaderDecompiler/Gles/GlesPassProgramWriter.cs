@@ -7,6 +7,7 @@ using AssetRipper.ShaderDecompiler.ShaderLab;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader.GpuProgramType;
+using AssetRipper.SourceGenerated.Extensions.Enums.Shader.SerializedShader;
 using AssetRipper.SourceGenerated.Subclasses.SerializedPass;
 using AssetRipper.SourceGenerated.Subclasses.SerializedShader;
 using System.Globalization;
@@ -37,6 +38,11 @@ namespace AssetRipper.ShaderDecompiler.Gles;
 internal sealed class GlesPassProgramWriter(ISerializedShader shader, ISerializedPass pass, ShaderPlatformBlob blob, GPUPlatform platform, UnityVersion version, BuildTarget buildTarget, ShaderDecompilerOptions options)
 {
 	private const int MaxListedKeywordSets = 8;
+
+	private readonly List<string> normalMaps = shader.PropInfo.Props
+		.Where(p => p.GetType_() == SerializedPropertyType.Texture && (p.GetFlags() & SerializedPropertyFlag.Normal) != 0)
+		.Select(p => p.Name.String)
+		.ToList();
 
 	/// <summary>
 	/// The programs of one branch.
@@ -238,7 +244,7 @@ internal sealed class GlesPassProgramWriter(ISerializedShader shader, ISerialize
 					fragmentText = text;
 				}
 			}
-			branch.Program = GlesProgramTranslator.Translate(vertexText, fragmentText, GetBufferNames(branch.Vertex));
+			branch.Program = GlesProgramTranslator.Translate(vertexText, fragmentText, new GlesTranslationOptions(GetBufferNames(branch.Vertex), normalMaps));
 		}
 		catch (Exception ex) when (ex is GlslTranslationException or ShaderBlobException)
 		{

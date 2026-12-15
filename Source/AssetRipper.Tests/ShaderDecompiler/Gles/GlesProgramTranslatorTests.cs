@@ -155,6 +155,34 @@ internal class GlesProgramTranslatorTests
 	}
 
 	[Test]
+	public async Task NormalMapSamplesAreConvertedToTheRgbFormGlslExpects()
+	{
+		// OpenGL ES programs read normal maps as RGB; on Direct3D, Unity stores them in two channels.
+		string program = GlesTestPrograms.Fragment("""
+			uniform mediump sampler2D _BumpMap;
+			uniform mediump sampler2D _MainTex;
+			vec3 u_xlat0;
+			""", """
+			u_xlat0 = texture(_BumpMap, vs_TEXCOORD0).xyz * vec3(2.0) + vec3(-1.0);
+			SV_Target0 = vec4(u_xlat0, 1.0) * texture(_MainTex, vs_TEXCOORD0);
+			""");
+
+		GlesTranslatedProgram translated = GlesProgramTranslator.Translate(program, program, new GlesTranslationOptions([], ["_BumpMap"]));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(translated.Code).Contains("u_xlat0 = glsl_normalMapAsRgb(_BumpMap.Sample(sampler_BumpMap, i.texcoord)).xyz * (float3)2.0 + (float3)-1.0;");
+			await Assert.That(translated.Code).Contains("_MainTex.Sample(sampler_MainTex, i.texcoord);");
+			await Assert.That(translated.Code).Contains("packed.x *= packed.w;");
+			if (D3DShaderCompiler.IsAvailable)
+			{
+				D3DCompileResult compiled = D3DShaderCompiler.Compile(GlesTestPrograms.ToSource(translated), "frag", "ps_4_0", []);
+				await Assert.That(compiled.Success).IsTrue().Because(compiled.Messages);
+			}
+		}
+	}
+
+	[Test]
 	public async Task VertexTextureReadsSampleMipZero()
 	{
 		string vertex = """

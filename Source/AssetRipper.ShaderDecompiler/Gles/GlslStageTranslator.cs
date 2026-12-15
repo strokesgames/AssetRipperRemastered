@@ -46,13 +46,14 @@ internal sealed class GlslStageTranslator
 	/// <param name="unit">The parsed stage.</param>
 	/// <param name="functionRenames">HLSL names for functions whose GLSL name the other stage defines differently.</param>
 	/// <exception cref="GlslTranslationException">A declaration has no HLSL translation.</exception>
-	/// <param name="bufferNames">The constant buffer names Unity's metadata records for the program, or null.</param>
-	public GlslStageTranslator(GlesShaderStage stage, GlslTranslationUnit unit, IReadOnlyDictionary<string, string>? functionRenames = null, IReadOnlyCollection<string>? bufferNames = null)
+	/// <param name="options">What Unity's metadata tells about the program, or null for nothing.</param>
+	public GlslStageTranslator(GlesShaderStage stage, GlslTranslationUnit unit, IReadOnlyDictionary<string, string>? functionRenames = null, GlesTranslationOptions? options = null)
 	{
 		this.unit = unit;
-		this.bufferNames = bufferNames ?? [];
+		bufferNames = (options ?? GlesTranslationOptions.None).BufferNames;
 		this.functionRenames = functionRenames ?? new Dictionary<string, string>(StringComparer.Ordinal);
 		context = new GlesTranslationContext(stage);
+		context.NormalMapTextures.UnionWith((options ?? GlesTranslationOptions.None).NormalMapTextures);
 		expressions = new GlslExpressionTranslator(context);
 		Collect();
 	}

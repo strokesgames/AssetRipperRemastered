@@ -38,9 +38,10 @@ internal static class GlesProgramTranslator
 	/// <exception cref="GlslTranslationException">The program cannot be translated.</exception>
 	/// <param name="vertexSource">The text holding the vertex stage.</param>
 	/// <param name="fragmentSource">The text holding the fragment stage.</param>
-	/// <param name="bufferNames">The constant buffer names Unity's metadata records for the program, or null.</param>
-	public static GlesTranslatedProgram Translate(string vertexSource, string fragmentSource, IReadOnlyCollection<string>? bufferNames = null)
+	/// <param name="options">What Unity's metadata tells about the program, or null for nothing.</param>
+	public static GlesTranslatedProgram Translate(string vertexSource, string fragmentSource, GlesTranslationOptions? options = null)
 	{
+		options ??= GlesTranslationOptions.None;
 		GlesTranslatedProgram program = new();
 		foreach (string stage in OtherStages)
 		{
@@ -62,8 +63,8 @@ internal static class GlesProgramTranslator
 
 		GlslTranslationUnit vertexUnit = GlslParser.Parse(vertexText.Text);
 		GlslTranslationUnit fragmentUnit = GlslParser.Parse(fragmentText.Text);
-		GlslStageTranslator vertex = new(GlesShaderStage.Vertex, vertexUnit, null, bufferNames);
-		GlslStageTranslator fragment = new(GlesShaderStage.Fragment, fragmentUnit, null, bufferNames);
+		GlslStageTranslator vertex = new(GlesShaderStage.Vertex, vertexUnit, null, options);
+		GlslStageTranslator fragment = new(GlesShaderStage.Fragment, fragmentUnit, null, options);
 		if (!vertex.HasMain)
 		{
 			throw new GlslTranslationException("The program has no vertex stage.");
@@ -88,7 +89,7 @@ internal static class GlesProgramTranslator
 		Dictionary<string, string> renames = FindConflictingFunctions(vertexOutput, fragmentOutput);
 		if (renames.Count > 0)
 		{
-			GlslStageTranslator renamed = new(GlesShaderStage.Fragment, fragmentUnit, renames, bufferNames);
+			GlslStageTranslator renamed = new(GlesShaderStage.Fragment, fragmentUnit, renames, options);
 			fragmentOutput = renamed.Translate(fragmentMembers, fragmentReturn);
 		}
 

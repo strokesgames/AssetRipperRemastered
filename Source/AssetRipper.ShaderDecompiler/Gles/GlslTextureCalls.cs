@@ -183,13 +183,13 @@ internal sealed class GlslTextureCalls
 			{
 				context.AddIssue("A texture bias in a vertex shader is ignored.");
 			}
-			return HlslExpression.Primary($"{texture}.SampleLevel({sampler}, {coordinate.At(HlslPrecedence.Assignment)}, 0{suffix})", type);
+			return Unpack(texture, $"{texture}.SampleLevel({sampler}, {coordinate.At(HlslPrecedence.Assignment)}, 0{suffix})", type);
 		}
 		if (bias is not null)
 		{
-			return HlslExpression.Primary($"{texture}.SampleBias({sampler}, {coordinate.At(HlslPrecedence.Assignment)}, {bias.Value.At(HlslPrecedence.Assignment)}{suffix})", type);
+			return Unpack(texture, $"{texture}.SampleBias({sampler}, {coordinate.At(HlslPrecedence.Assignment)}, {bias.Value.At(HlslPrecedence.Assignment)}{suffix})", type);
 		}
-		return HlslExpression.Primary($"{texture}.Sample({sampler}, {coordinate.At(HlslPrecedence.Assignment)}{suffix})", type);
+		return Unpack(texture, $"{texture}.Sample({sampler}, {coordinate.At(HlslPrecedence.Assignment)}{suffix})", type);
 	}
 
 	private HlslExpression SampleLevel(string texture, GlslSamplerInfo info, HlslExpression coordinate, HlslExpression level, GlslExpression levelSource, HlslExpression? offset, GlslType type)
@@ -205,7 +205,7 @@ internal sealed class GlslTextureCalls
 			(string uv, string reference) = SplitReference(info, coordinate, null);
 			return HlslExpression.Primary($"{texture}.SampleCmpLevelZero({UseComparison(texture)}, {uv}, {reference}{suffix})", type);
 		}
-		return HlslExpression.Primary($"{texture}.SampleLevel({UseSampler(texture)}, {coordinate.At(HlslPrecedence.Assignment)}, {level.At(HlslPrecedence.Assignment)}{suffix})", type);
+		return Unpack(texture, $"{texture}.SampleLevel({UseSampler(texture)}, {coordinate.At(HlslPrecedence.Assignment)}, {level.At(HlslPrecedence.Assignment)}{suffix})", type);
 	}
 
 	private HlslExpression SampleGrad(string texture, GlslSamplerInfo info, HlslExpression coordinate, HlslExpression ddx, HlslExpression ddy, HlslExpression? offset, GlslType type)
@@ -218,7 +218,7 @@ internal sealed class GlslTextureCalls
 			(string uv, string reference) = SplitReference(info, coordinate, null);
 			return HlslExpression.Primary($"{texture}.SampleCmpLevelZero({UseComparison(texture)}, {uv}, {reference}{suffix})", type);
 		}
-		return HlslExpression.Primary($"{texture}.SampleGrad({UseSampler(texture)}, {coordinate.At(HlslPrecedence.Assignment)}, {ddx.At(HlslPrecedence.Assignment)}, {ddy.At(HlslPrecedence.Assignment)}{suffix})", type);
+		return Unpack(texture, $"{texture}.SampleGrad({UseSampler(texture)}, {coordinate.At(HlslPrecedence.Assignment)}, {ddx.At(HlslPrecedence.Assignment)}, {ddy.At(HlslPrecedence.Assignment)}{suffix})", type);
 	}
 
 	private static HlslExpression Fetch(string texture, GlslSamplerInfo info, HlslExpression coordinate, HlslExpression? levelOrSample, HlslExpression? offset, GlslType type)
@@ -328,6 +328,19 @@ internal sealed class GlslTextureCalls
 	private static bool IsZero(GlslExpression expression)
 	{
 		return expression is GlslLiteralExpression literal && double.TryParse(literal.Text.TrimEnd('f', 'F', 'u', 'U'), NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && value == 0;
+	}
+
+	/// <summary>
+	/// A sample of a normal map goes through <see cref="GlesHelperFunctions.NormalMap"/>; other samples stay as they are.
+	/// </summary>
+	private HlslExpression Unpack(string texture, string sample, GlslType type)
+	{
+		if (!context.NormalMapTextures.Contains(texture))
+		{
+			return HlslExpression.Primary(sample, type);
+		}
+		context.RequireHelper(GlesHelperFunctions.NormalMapName, GlesHelperFunctions.NormalMap);
+		return HlslExpression.Primary($"{GlesHelperFunctions.NormalMapName}({sample})", type);
 	}
 
 	private string UseSampler(string texture)
