@@ -337,6 +337,29 @@ internal class SpirvCoverageTests
 	}
 
 	[Test]
+	public async Task StoreToAWritableStorageBufferIsReportedAsUntranslated()
+	{
+		ShaderParameters parameters = new();
+		parameters.Uavs.Add(new UavParameter("_Words", VulkanTestPrograms.FragmentBinding(0, 1), 1));
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _) =>
+		{
+			b.Generator = DxcGenerator;
+			uint array = RuntimeArray(b, b.UInt, 4);
+			uint buffer = StorageBuffer(b, array, 0, 1);
+			uint word = b.Chain(SpirvStorageClass.Uniform, b.UInt, buffer, b.IntConstant(0), b.UIntConstant(3));
+			b.Store(word, b.UIntConstant(9));
+			return value;
+		}), parameters);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).Contains(i => i.StartsWith("OpStore", StringComparison.Ordinal));
+			await Assert.That(result.Hlsl).Contains("// ERROR: unsupported SPIR-V instruction");
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
 	public async Task DxcStructuredBufferOfVectorsIsReadByMemberOffsets()
 	{
 		ShaderParameters parameters = new();
