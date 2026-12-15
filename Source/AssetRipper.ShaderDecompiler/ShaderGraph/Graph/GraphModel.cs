@@ -30,6 +30,8 @@ internal enum GraphSlotType
 	Cubemap,
 	CubemapInput,
 	SamplerState,
+	/// <summary>A screen position input, which uses the Screen Position node's Default mode when unconnected.</summary>
+	ScreenPosition,
 }
 
 /// <summary>
@@ -89,6 +91,11 @@ internal sealed record class GraphNode(string TypeName, string Name)
 	/// The property a property node reads.
 	/// </summary>
 	public GraphProperty? Property { get; set; }
+
+	/// <summary>
+	/// The keyword a Keyword node switches on.
+	/// </summary>
+	public GraphKeyword? Keyword { get; set; }
 
 	/// <summary>
 	/// The block descriptor of a block node, such as SurfaceDescription.BaseColor.

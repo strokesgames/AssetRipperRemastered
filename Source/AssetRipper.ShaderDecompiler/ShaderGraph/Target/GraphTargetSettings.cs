@@ -79,4 +79,26 @@ internal sealed class GraphTargetSettings
 	/// How each setting was decided, for the report.
 	/// </summary>
 	public List<string> Notes { get; } = [];
+
+	/// <summary>
+	/// A copy of the settings without the notes, for reading other variants without changing these settings.
+	/// </summary>
+	public GraphTargetSettings Copy()
+	{
+		GraphTargetSettings copy = new();
+		copy.Kind = Kind;
+		copy.AllowMaterialOverride = AllowMaterialOverride;
+		copy.SurfaceType = SurfaceType;
+		copy.AlphaMode = AlphaMode;
+		copy.RenderFace = RenderFace;
+		copy.ZTestMode = ZTestMode;
+		copy.ZWriteControl = ZWriteControl;
+		copy.AlphaClip = AlphaClip;
+		copy.CastShadows = CastShadows;
+		copy.ReceiveShadows = ReceiveShadows;
+		copy.WorkflowMode = WorkflowMode;
+		copy.NormalDropOffSpace = NormalDropOffSpace;
+		copy.BlendModePreserveSpecular = BlendModePreserveSpecular;
+		return copy;
+	}
 }

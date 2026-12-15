@@ -26,6 +26,11 @@ internal static class InterpolatorClassifier
 	public const string WorldToObject = "unity_WorldToObject";
 
 	/// <summary>
+	/// The name prefix of an interpolator that carries the ambient light (spherical harmonics) the vertex program evaluated.
+	/// </summary>
+	public const string VertexAmbientPrefix = "VertexSH:";
+
+	/// <summary>
 	/// Classifies lane <paramref name="component"/> of an interpolator whose vertex value is <paramref name="value"/>.
 	/// </summary>
 	/// <param name="value">The vertex program's value for the lane, or null when it does not write it.</param>
@@ -68,6 +73,11 @@ internal static class InterpolatorClassifier
 			{
 				return factory.Source(new SgSource(SgSourceKind.Semantic, SgSource.TangentWorld, component));
 			}
+		}
+		if (sources.Any(s => s.Kind == SgSourceKind.Global && s.Name.StartsWith("unity_SH", StringComparison.Ordinal)))
+		{
+			// Ambient light the vertex program evaluates (EVALUATE_SH_VERTEX); it stays an interpolator, but the name says what it holds.
+			return factory.Source(new SgSource(SgSourceKind.Interpolator, VertexAmbientPrefix + semantic, component));
 		}
 		return factory.Source(new SgSource(SgSourceKind.Interpolator, semantic, component));
 	}

@@ -108,7 +108,10 @@ internal sealed class GraphAssembler(GraphDocument document, SgExpressionFactory
 		if (!converter.CanConvertWithHoles(value, CanBeCode))
 		{
 			ShaderGraphBlockReport missing = new(kind, BlockReconstruction.NotRecovered, block.Origin);
-			missing.Notes.Add("The value reads inputs that a graph cannot provide (lighting, unrecognized interpolators or untracked code).");
+			string inputs = UnreadableInputs.Describe(lanes, function.CanProvide);
+			missing.Notes.Add(inputs.Length > 0
+				? $"The value reads inputs that a graph cannot provide (lighting, unrecognized interpolators or untracked code): {inputs}."
+				: "The value has conditions that neither nodes nor Custom Function outputs can express.");
 			return missing;
 		}
 		int parts = 0;
@@ -128,6 +131,15 @@ internal sealed class GraphAssembler(GraphDocument document, SgExpressionFactory
 			report.Notes.Add(parts == 0
 				? "Every part has a node; the parts were already computed by the Custom Function for another block."
 				: $"{parts.ToString(System.Globalization.CultureInfo.InvariantCulture)} part(s) without a node come from the Custom Function; the rest are nodes.");
+		}
+		string[] pipeline = [.. lanes.SelectMany(SgExpressionQueries.Sources)
+			.Where(s => s.Kind == SgSourceKind.Global && PipelineGlobals.IsKnown(s.Name))
+			.Select(s => s.Name)
+			.Distinct(StringComparer.Ordinal)
+			.Order(StringComparer.Ordinal)];
+		if (pipeline.Length > 0)
+		{
+			report.Notes.Add($"The Custom Function reads pipeline values by name ({string.Join(", ", pipeline)}); Shader Graph's previews use stand-ins for the ones they do not declare.");
 		}
 		return report;
 	}

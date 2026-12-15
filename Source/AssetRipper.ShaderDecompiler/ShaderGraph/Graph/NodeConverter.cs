@@ -56,6 +56,14 @@ internal sealed class NodeConverter
 	}
 
 	/// <summary>
+	/// The boolean keyword with reference name <paramref name="name"/>, or null.
+	/// </summary>
+	public GraphKeyword? FindKeyword(string name)
+	{
+		return document.Keywords.FirstOrDefault(k => string.Equals(k.ReferenceName, name, StringComparison.Ordinal));
+	}
+
+	/// <summary>
 	/// Whether every part of <paramref name="expression"/> has a node.
 	/// </summary>
 	public bool CanConvert(VectorExpression expression)
@@ -85,6 +93,7 @@ internal sealed class NodeConverter
 		{
 			SgSourceKind.Property => properties.TryGetValue(source.Name, out GraphProperty? property) && !property.IsTexture,
 			SgSourceKind.Semantic => source.Name is not (SgSource.TangentSign or SgSource.PixelPosition),
+			SgSourceKind.Keyword => FindKeyword(source.Name) is not null,
 			SgSourceKind.Global => expression.Components.All(c => GetTimeOutput(source.Name, c) is not null || (source.Name == "_WorldSpaceCameraPos" && c < 3))
 				|| (source.Name.EndsWith("_ST", StringComparison.Ordinal) && TextureOfTransform(source.Name) is not null),
 			_ => false,
@@ -282,6 +291,8 @@ internal sealed class NodeConverter
 				}
 			case SgSourceKind.Semantic:
 				return Swizzle(GetSemantic(source.Name), expression.Components);
+			case SgSourceKind.Keyword:
+				return KeywordNode(source.Name, GraphValue.Constant([1]), GraphValue.Constant([0]), 1);
 			default:
 				if (source.Name.EndsWith("_ST", StringComparison.Ordinal) && TextureOfTransform(source.Name) is { } texture)
 				{
@@ -470,6 +481,8 @@ internal sealed class NodeConverter
 					Connect(Convert(children[0]), node, 0);
 					return GraphValue.Output(node, 1, 1);
 				}
+			case SgOp.Select when children[0].Kind == VectorKind.Source && children[0].Source.Kind == SgSourceKind.Keyword:
+				return KeywordNode(children[0].Source.Name, Convert(children[1]), Convert(children[2]), width);
 			case SgOp.Select:
 				{
 					GraphNode node = GraphNodes.Branch();
@@ -641,6 +654,18 @@ internal sealed class NodeConverter
 		return factors.Length == 1 ? factors[0] : vectorizer.Operation(SgOp.Multiply, SgCompare.Equal, expression.Width, factors);
 	}
 
+	/// <summary>
+	/// A Keyword node that gives <paramref name="on"/> when the keyword is on and <paramref name="off"/> otherwise.
+	/// </summary>
+	private GraphValue KeywordNode(string keyword, GraphValue on, GraphValue off, int width)
+	{
+		GraphNode node = GraphNodes.Keyword(FindKeyword(keyword)!);
+		AddNode(node);
+		Connect(on, node, 1);
+		Connect(off, node, 2);
+		return new GraphValue(node, 0, width, Math.Max(on.SlotWidth, off.SlotWidth), null);
+	}
+
 	private GraphValue TilingAndOffset(VectorExpression uv, VectorExpression tiling, VectorExpression offset)
 	{
 		GraphNode node = GraphNodes.TilingAndOffset();
@@ -788,6 +813,11 @@ internal sealed class NodeConverter
 			SgSource.TangentObject => GraphValue.Output(GetInputNode(name, () => GraphNodes.Direction(true, 0)), 0, 3),
 			SgSource.VertexColor => GraphValue.Output(GetInputNode(name, GraphNodes.VertexColor), 0, 4),
 			SgSource.ViewDirectionWorld => GraphValue.Output(GetInputNode(name, GraphNodes.ViewDirection), 0, 3),
+			SgSource.ScreenPosition => GraphValue.Output(GetInputNode(name, () => GraphNodes.ScreenPosition(0)), 0, 4),
+			SgSource.ScreenPositionRaw => GraphValue.Output(GetInputNode(name, () => GraphNodes.ScreenPosition(1)), 0, 4),
+			SgSource.ScreenPixel => GraphValue.Output(GetInputNode(name, () => GraphNodes.ScreenPosition(4)), 0, 4),
+			SgSource.SceneDepth => GraphValue.Output(GetInputNode(name, GraphNodes.SceneDepth), 1, 1),
+			SgSource.SceneColor => GraphValue.Output(GetInputNode(name, GraphNodes.SceneColor), 1, 3),
 			_ => GraphValue.Output(GetInputNode(name, GraphNodes.IsFrontFace), 0, 1),
 		};
 	}

@@ -112,7 +112,7 @@ internal static class ShaderGraphCommand
 		HashSet<string> usedNames = new(StringComparer.OrdinalIgnoreCase);
 		foreach (IShader shader in shaders)
 		{
-			ShaderGraphReconstructionResult result = ShaderGraphReconstruction.Reconstruct(shader);
+			ShaderGraphReconstructionReport result = ShaderGraphReconstruction.Reconstruct(shader);
 			statuses[result.Status] = statuses.GetValueOrDefault(result.Status) + 1;
 			foreach (ShaderGraphBlockReport block in result.Blocks)
 			{

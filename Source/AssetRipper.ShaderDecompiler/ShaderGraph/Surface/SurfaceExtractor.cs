@@ -20,8 +20,8 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
 /// <para>
 /// Metallic and smoothness are folded into lighting constants when they are constant. Smoothness is recovered from the mip level
 /// of the reflection probe sample (<c>6 * r * (1.7 - 0.7 * r)</c> with <c>r = 1 - smoothness</c>), metallic from the diffuse
-/// factor <c>0.96 * (1 - metallic)</c> applied to the base color. Occlusion is not visible in a forward pass without screen space
-/// ambient occlusion and stays at its default, which the report says.
+/// factor <c>0.96 * (1 - metallic)</c> applied to the base color. A constant occlusion is solved from the share of the ambient
+/// light (see <see cref="TrySolveConstantOcclusion"/>); otherwise it stays at its default, which the report says.
 /// </para>
 /// </remarks>
 /// <param name="factory">The expression factory the passes were evaluated with.</param>
@@ -391,7 +391,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 	{
 		SurfaceBlock baseColor = blocks[SurfaceBlockKind.BaseColor];
 		GraphPassProgram? forward = passes.Forward;
-		SgExpression?[]? color = forward?.Fragment?.GetOutput("SV_Target", 0);
+		SgExpression?[]? color = ColorOutput(forward);
 		if (forward is null || color is null || color.Length < 3)
 		{
 			baseColor.Notes.Add("The forward pass has no readable color output.");
@@ -416,7 +416,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 	private void ExtractLitColor(GraphPassSet passes, Dictionary<SurfaceBlockKind, SurfaceBlock> blocks)
 	{
 		SurfaceBlock baseColor = blocks[SurfaceBlockKind.BaseColor];
-		SgExpression?[]? color = passes.Universal2D?.Fragment?.GetOutput("SV_Target", 0);
+		SgExpression?[]? color = ColorOutput(passes.Universal2D);
 		if (color is { Length: >= 3 } && color.Take(3).All(c => c is not null && IsSurface(c)))
 		{
 			SgExpression[] rgb = [.. color.Take(3).Select(c => c!)];
@@ -435,7 +435,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		}
 
 		// Without the 2D pass, find the albedo where the BRDF scales it by its diffuse share.
-		SgExpression?[]? forward = passes.Forward?.Fragment?.GetOutput("SV_Target", 0);
+		SgExpression?[]? forward = ColorOutput(passes.Forward);
 		if (forward is { Length: >= 3 } && forward.Take(3).All(c => c is not null))
 		{
 			SgExpression[] albedo = new SgExpression[3];
@@ -469,6 +469,17 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 				continue;
 			}
 			SgExpression[] constants = [.. node.Children.Where(c => c.Op == SgOp.Constant)];
+			if (constants.Length == 0 && node.Children.FirstOrDefault(IsVariableDiffuseShare) is { } variableShare)
+			{
+				// A metallic that is not constant: the share is 0.96 - 0.96 * metallic, a factor of its own.
+				SgExpression[] albedo = [.. node.Children.Where(c => !ReferenceEquals(c, variableShare) && IsSurface(c))];
+				if (albedo.Length > 0 && IsSurface(variableShare))
+				{
+					best = factory.Multiply(albedo);
+					bestDistance = 0;
+				}
+				continue;
+			}
 			if (constants.Length != 1 || constants[0].Value <= 0 || constants[0].Value > OneMinusDielectricSpecular + 1e-4f)
 			{
 				continue;
@@ -490,11 +501,21 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		return best;
 	}
 
+	/// <summary>
+	/// Whether <paramref name="factor"/> is the diffuse share of a metallic that is not constant: <c>0.96 - 0.96 * metallic</c>.
+	/// </summary>
+	private static bool IsVariableDiffuseShare(SgExpression factor)
+	{
+		return factor.Op == SgOp.Add && factor.Children.Length == 2
+			&& factor.Children.Any(c => MathF.Abs(c.Value - OneMinusDielectricSpecular) < 1e-4f && c.Op == SgOp.Constant)
+			&& factor.Children.Any(c => c.Op == SgOp.Multiply && c.Children.Any(f => f.Op == SgOp.Constant && MathF.Abs(f.Value + OneMinusDielectricSpecular) < 1e-4f));
+	}
+
 	private void ExtractNormal(GraphPassSet passes, SurfaceBlock block)
 	{
 		foreach (GraphPassProgram pass in new[] { passes.DepthNormals, passes.Forward }.OfType<GraphPassProgram>())
 		{
-			SgExpression?[]? output = pass.Fragment?.GetOutput("SV_Target", 0);
+			SgExpression?[]? output = ColorOutput(pass);
 			if (output is null)
 			{
 				continue;
@@ -634,7 +655,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 	private void ExtractEmission(GraphPassSet passes, SurfaceBlock block)
 	{
 		GraphPassProgram? forward = passes.Forward;
-		SgExpression?[]? color = forward?.Fragment?.GetOutput("SV_Target", 0);
+		SgExpression?[]? color = ColorOutput(forward);
 		if (forward is null || color is null || color.Length < 3 || color.Take(3).Any(c => c is null))
 		{
 			block.Notes.Add("The forward pass has no readable color output.");
@@ -659,14 +680,14 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 
 	private void ExtractSmoothness(GraphPassSet passes, SurfaceBlock block)
 	{
-		SgExpression?[]? color = passes.Forward?.Fragment?.GetOutput("SV_Target", 0);
+		SgExpression?[]? color = ColorOutput(passes.Forward);
 		if (color is null)
 		{
 			block.Notes.Add("The forward pass has no readable color output.");
 			return;
 		}
 		SgExpression? level = SgExpressionQueries.Nodes(color.OfType<SgExpression>())
-			.Where(n => n.Op == SgOp.Sample && n.Texture!.Kind == SgSampleKind.Level && n.Texture.Name.StartsWith("unity_SpecCube0", StringComparison.Ordinal))
+			.Where(n => n.Op == SgOp.Sample && n.Texture!.Kind == SgSampleKind.Level && IsReflectionProbe(n.Texture.Name))
 			.Select(n => n.Children[^1])
 			.FirstOrDefault();
 		if (level is null)
@@ -710,6 +731,16 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 	}
 
 	/// <summary>
+	/// Whether <paramref name="texture"/> is a reflection probe cube map that URP samples at the smoothness's mip level: the
+	/// object's probe, or the sky's (<c>_GlossyEnvironmentCubeMap</c>), which Forward+ with a reflection probe atlas samples
+	/// directly while the probes come from the atlas at interpolated mip levels.
+	/// </summary>
+	private static bool IsReflectionProbe(string texture)
+	{
+		return texture.StartsWith("unity_SpecCube0", StringComparison.Ordinal) || string.Equals(texture, "_GlossyEnvironmentCubeMap", StringComparison.Ordinal);
+	}
+
+	/// <summary>
 	/// URP's <c>PerceptualRoughnessToMipmapLevel</c>: <c>6 * r * (1.7 - 0.7 * r)</c>.
 	/// </summary>
 	private SgExpression MipLevel(SgExpression perceptualRoughness)
@@ -719,13 +750,14 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 
 	private void ExtractMetallic(GraphPassSet passes, SurfaceBlock block, SurfaceBlock baseColor)
 	{
-		SgExpression?[]? color = passes.Forward?.Fragment?.GetOutput("SV_Target", 0);
+		SgExpression?[]? color = ColorOutput(passes.Forward);
 		if (color is null || color[0] is null || baseColor.Lanes is null)
 		{
 			block.Notes.Add("Metallic is read from the diffuse share of the base color, which needs the base color and the forward pass.");
 			return;
 		}
-		List<SgExpression> albedoFactors = SgExpressionQueries.Factors(baseColor.Lanes[0], factory);
+		List<SgExpression> albedo = SgExpressionQueries.Factors(baseColor.Lanes[0], factory);
+		albedoFactors = albedo;
 		float bestShare = -1;
 		SgExpression? surfaceShare = null;
 		foreach (SgExpression node in SgExpressionQueries.Nodes([color[0]!]))
@@ -736,7 +768,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 			}
 			List<SgExpression> rest = [.. node.Children];
 			bool containsAlbedo = true;
-			foreach (SgExpression factor in albedoFactors)
+			foreach (SgExpression factor in albedo)
 			{
 				int index = rest.IndexOf(factor);
 				if (index < 0)
@@ -781,6 +813,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		}
 		if (bestShare > 0)
 		{
+			diffuseShare = bestShare;
 			float value = (float)Math.Round(1 - bestShare / OneMinusDielectricSpecular, 4);
 			block.SetRecovered([factory.Constant(Math.Clamp(value, 0, 1))], "forward pass diffuse share");
 			return;
@@ -794,7 +827,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 	/// </summary>
 	private void ExtractOcclusion(GraphPassSet passes, SurfaceBlock block)
 	{
-		SgExpression?[]? color = passes.Forward?.Fragment?.GetOutput("SV_Target", 0);
+		SgExpression?[]? color = ColorOutput(passes.Forward);
 		if (color is not null)
 		{
 			List<SgExpression> nodes = SgExpressionQueries.Nodes(color.OfType<SgExpression>());
@@ -814,8 +847,114 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 					return;
 				}
 			}
+			if (TrySolveConstantOcclusion(nodes, out float constant))
+			{
+				if (MathF.Abs(constant - 1) < 1e-4f)
+				{
+					block.SetDefault("forward pass ambient term", "The ambient light gets the same diffuse share as the direct light, so the occlusion is 1, the block's default.");
+				}
+				else
+				{
+					block.SetRecovered([factory.Constant(constant)], "forward pass ambient term");
+					block.Notes.Add($"Solved from the share of the ambient light ({constant.ToString(CultureInfo.InvariantCulture)} of the direct light's).");
+				}
+				return;
+			}
 		}
 		block.Notes.Add("A constant occlusion is folded into the lighting constants of the forward pass and cannot be read back; the block keeps the default of 1, which is right when the graph left it at 1.");
+	}
+
+	/// <summary>
+	/// The diffuse share <c>0.96 * (1 - metallic)</c> found by <see cref="ExtractMetallic"/> when metallic is constant, or 0.
+	/// </summary>
+	private float diffuseShare;
+
+	/// <summary>
+	/// The albedo factors of the base color, set by <see cref="ExtractMetallic"/>.
+	/// </summary>
+	private List<SgExpression>? albedoFactors;
+
+	/// <summary>
+	/// Solves a constant occlusion from the ambient term of the forward output.
+	/// </summary>
+	/// <remarks>
+	/// URP multiplies the ambient light (the spherical harmonics times the albedo's diffuse share, plus the reflection) by
+	/// <c>min(1, occlusion)</c>. With a constant occlusion the compiler folds it into the diffuse share of the ambient product, or
+	/// into a factor on the whole ambient sum, so the occlusion is the ambient product's constant divided by the direct light's
+	/// diffuse share, times that factor. Only a constant metallic gives a known diffuse share; a metallic of 1 leaves no diffuse
+	/// share at all.
+	/// </remarks>
+	/// <param name="nodes">The nodes of the forward output.</param>
+	/// <param name="occlusion">The occlusion.</param>
+	private bool TrySolveConstantOcclusion(List<SgExpression> nodes, out float occlusion)
+	{
+		occlusion = 0;
+		if (diffuseShare <= 0 || albedoFactors is null)
+		{
+			return false;
+		}
+		foreach (SgExpression node in nodes)
+		{
+			if (node.Op != SgOp.Multiply || !TryRemoveAll(node.Children, albedoFactors, out List<SgExpression>? rest))
+			{
+				continue;
+			}
+			SgExpression[] ambient = [.. rest.Where(f => f.Op != SgOp.Constant)];
+			if (ambient.Length != 1 || !ReadsSphericalHarmonics(ambient[0]))
+			{
+				continue;
+			}
+			float share = rest.Where(f => f.Op == SgOp.Constant).Aggregate(1f, (product, f) => product * f.Value);
+			// A factor on the whole ambient sum: (diffuse + reflection) * occlusion.
+			foreach (SgExpression scaled in nodes)
+			{
+				if (scaled.Op == SgOp.Multiply && scaled.Children.Length == 2 && scaled.Children.Any(c => c.Op == SgOp.Constant)
+					&& scaled.Children.FirstOrDefault(c => c.Op == SgOp.Add) is { } sum && sum.Children.Contains(node))
+				{
+					share *= scaled.Children.First(c => c.Op == SgOp.Constant).Value;
+					break;
+				}
+			}
+			float value = share / diffuseShare;
+			if (value <= 0 || value > 1 + 1e-4f)
+			{
+				return false;
+			}
+			occlusion = MathF.Min((float)Math.Round(value, 4), 1);
+			return true;
+		}
+		return false;
+	}
+
+	private static bool TryRemoveAll(SgExpression[] factors, List<SgExpression> remove, [NotNullWhen(true)] out List<SgExpression>? rest)
+	{
+		rest = [.. factors];
+		foreach (SgExpression factor in remove)
+		{
+			if (!rest.Remove(factor))
+			{
+				rest = null;
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/// <summary>
+	/// Whether <paramref name="expression"/> reads the ambient probe's spherical harmonics.
+	/// </summary>
+	private static bool ReadsSphericalHarmonics(SgExpression expression)
+	{
+		return SgExpressionQueries.Sources(expression).Any(IsSphericalHarmonics);
+	}
+
+	/// <summary>
+	/// Whether <paramref name="source"/> is the ambient probe's spherical harmonics, read directly or evaluated by the vertex program.
+	/// </summary>
+	private static bool IsSphericalHarmonics(SgSource source)
+	{
+		return (source.Kind == SgSourceKind.Global && source.Name.StartsWith("unity_SH", StringComparison.Ordinal))
+			|| (source.Kind == SgSourceKind.Interpolator && source.Name.StartsWith(InterpolatorClassifier.VertexAmbientPrefix, StringComparison.Ordinal));
 	}
 
 	/// <summary>
@@ -825,7 +964,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 	{
 		foreach (SgExpression node in SgExpressionQueries.Nodes([expression]))
 		{
-			if ((node.Op == SgOp.Source && node.Source.Kind == SgSourceKind.Global && node.Source.Name.StartsWith("unity_SH", StringComparison.Ordinal))
+			if ((node.Op == SgOp.Source && IsSphericalHarmonics(node.Source))
 				|| (node.Op == SgOp.Sample && node.Texture!.Name.StartsWith("unity_SpecCube", StringComparison.Ordinal)))
 			{
 				return true;
@@ -833,6 +972,36 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		}
 		return false;
 	}
+
+	/// <summary>
+	/// The color output (SV_Target) of <paramref name="pass"/>, without the clamp to the largest half value that mobile programs
+	/// apply last (<c>min(color, 65504)</c>), or null.
+	/// </summary>
+	/// <remarks>
+	/// The clamp only guards half precision against overflow; leaving it in would hide the terms of the sum below it, such as the
+	/// emission.
+	/// </remarks>
+	private static SgExpression?[]? ColorOutput(GraphPassProgram? pass)
+	{
+		SgExpression?[]? output = pass?.Fragment?.GetOutput("SV_Target", 0);
+		if (output is null)
+		{
+			return null;
+		}
+		SgExpression?[] lanes = new SgExpression?[output.Length];
+		for (int i = 0; i < lanes.Length; i++)
+		{
+			lanes[i] = output[i] is { Op: SgOp.Minimum } clamped && clamped.Children.FirstOrDefault(c => c.IsConstant(HalfMax)) is { } limit
+				? clamped.Children.First(c => !ReferenceEquals(c, limit))
+				: output[i];
+		}
+		return lanes;
+	}
+
+	/// <summary>
+	/// The largest finite half precision value.
+	/// </summary>
+	private const float HalfMax = 65504;
 
 	private static void NoteFog(GraphPassProgram pass, SurfaceBlock block)
 	{
@@ -850,7 +1019,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		}
 		else
 		{
-			block.Notes.Add($"The {origin} reads values that are not surface inputs (lighting, fog or unrecognized interpolators).");
+			block.Notes.Add($"The {origin} reads values that are not surface inputs (lighting, fog or unrecognized interpolators): {UnreadableInputs.Describe(lanes, IsSurfaceLeaf)}.");
 		}
 	}
 
@@ -884,18 +1053,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		}
 		// Deep expressions throw a catchable exception here instead of overflowing the stack, which would end the export.
 		RuntimeHelpers.EnsureSufficientExecutionStack();
-		bool result = expression.Op switch
-		{
-			SgOp.Unknown => false,
-			SgOp.Source => expression.Source.Kind switch
-			{
-				SgSourceKind.Interpolator or SgSourceKind.Attribute => false,
-				SgSourceKind.Global => SgExpressionQueries.IsSurfaceGlobal(expression.Source.Name),
-				_ => true,
-			},
-			SgOp.Sample when !textureNames.Contains(expression.Texture!.Name) => false,
-			_ => true,
-		};
+		bool result = IsSurfaceLeaf(expression);
 		if (result)
 		{
 			foreach (SgExpression child in expression.Children)
@@ -909,6 +1067,27 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		}
 		surface[expression] = result;
 		return result;
+	}
+
+	/// <summary>
+	/// The part of <see cref="IsSurface"/> that looks at <paramref name="expression"/> alone, without its operands: whether a
+	/// leaf is an input the surface may read, and whether a sample reads a texture property.
+	/// </summary>
+	private bool IsSurfaceLeaf(SgExpression expression)
+	{
+		return expression.Op switch
+		{
+			SgOp.Unknown => false,
+			SgOp.Source => expression.Source.Kind switch
+			{
+				SgSourceKind.Interpolator or SgSourceKind.Attribute => false,
+				SgSourceKind.Global => SgExpressionQueries.IsSurfaceGlobal(expression.Source.Name)
+					|| (settings.Kind == GraphTargetKind.UniversalUnlit && PipelineGlobals.IsKnown(expression.Source.Name)),
+				_ => true,
+			},
+			SgOp.Sample when !textureNames.Contains(expression.Texture!.Name) => false,
+			_ => true,
+		};
 	}
 
 	private static bool IsSemanticLeaf(SgExpression expression, string name, int component)
