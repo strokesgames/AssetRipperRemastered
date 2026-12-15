@@ -22,9 +22,20 @@ public sealed class UniversalShaderGraphReconstructor : IShaderGraphReconstructo
 	public string Name => "Universal Lit and Unlit (experimental)";
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// The decompilation is not used: the graph is rebuilt from the shader's own programs. <see cref="ShaderGraphOrigin.Detect"/>
+	/// uses the same detector as the reconstruction, so a shader with evidence is never skipped; evidence from elsewhere that
+	/// the detector does not confirm fails with the reason instead of being skipped silently.
+	/// </remarks>
 	public HookResult Reconstruct(IShader shader, ShaderDecompilationResult decompilation, ShaderGraphOrigin? origin)
 	{
-		return Convert(ShaderGraphReconstruction.Reconstruct(shader));
+		HookResult result = Convert(ShaderGraphReconstruction.Reconstruct(shader));
+		if (result.Status == DecompilationStatus.Skipped && origin is not null)
+		{
+			result.Status = DecompilationStatus.Failed;
+			result.Reasons.Add($"The shader has Shader Graph evidence ({origin.Evidence}), but it is not a graph this reconstructor recognizes.");
+		}
+		return result;
 	}
 
 	/// <summary>
