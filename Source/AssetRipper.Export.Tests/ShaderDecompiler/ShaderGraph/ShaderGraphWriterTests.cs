@@ -183,8 +183,8 @@ internal class ShaderGraphWriterTests
 	public async Task GraphWithAValueWrittenAsZeroIsPartial()
 	{
 		SgExpressionFactory factory = new();
-		ShaderGraphReconstructionResult infinite = BuildGraph(factory, factory.Constant(float.PositiveInfinity));
-		ShaderGraphReconstructionResult finite = BuildGraph(factory, factory.Constant(0.25f));
+		ShaderGraphReconstructionReport infinite = BuildGraph(factory, factory.Constant(float.PositiveInfinity));
+		ShaderGraphReconstructionReport finite = BuildGraph(factory, factory.Constant(0.25f));
 
 		using (Assert.Multiple())
 		{
@@ -196,12 +196,12 @@ internal class ShaderGraphWriterTests
 			await Assert.That(finite.Status).IsEqualTo(ShaderGraphReconstructionStatus.Nodes);
 		}
 
-		static ShaderGraphReconstructionResult BuildGraph(SgExpressionFactory factory, SgExpression red)
+		static ShaderGraphReconstructionReport BuildGraph(SgExpressionFactory factory, SgExpression red)
 		{
 			GraphTargetSettings settings = new();
 			settings.Kind = GraphTargetKind.UniversalUnlit;
 			GraphDocument document = new("Tests/NotFinite", "Tests", settings);
-			ShaderGraphReconstructionResult result = new("Tests/NotFinite");
+			ShaderGraphReconstructionReport result = new("Tests/NotFinite");
 			ShaderGraphReconstruction.Build(document, factory, ColorBlock([red, factory.Constant(0.5f), factory.Constant(1)]), new GraphPassSet(), result);
 			return result;
 		}

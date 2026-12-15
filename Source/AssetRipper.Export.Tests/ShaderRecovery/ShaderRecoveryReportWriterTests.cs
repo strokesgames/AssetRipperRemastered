@@ -123,7 +123,7 @@ internal class ShaderRecoveryReportWriterTests
 	public async Task ShaderGraphRowShowsTheMostImportantReason()
 	{
 		ShaderRecoveryReport report = new(new UnityVersion(2022, 3, 62, UnityVersionType.Final, 1), ShaderExportMode.Dummy, true, "Universal Lit and Unlit (experimental)");
-		ShaderGraphReconstructionResult reconstruction = new("Shader Graphs/Lit");
+		ShaderGraphReconstructionReport reconstruction = new("Shader Graphs/Lit");
 		reconstruction.Status = ShaderGraphReconstructionStatus.Partial;
 		reconstruction.Text = "{}";
 		reconstruction.Blocks.Add(new ShaderGraphBlockReport(SurfaceBlockKind.BaseColor, BlockReconstruction.Nodes, "Universal2D pass output"));

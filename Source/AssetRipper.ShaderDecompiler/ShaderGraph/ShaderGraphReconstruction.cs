@@ -88,10 +88,10 @@ public static class ShaderGraphReconstruction
 	/// <summary>
 	/// Reconstructs the graph of <paramref name="shader"/>. Never throws; failures are reported in the result.
 	/// </summary>
-	public static ShaderGraphReconstructionResult Reconstruct(IShader shader)
+	public static ShaderGraphReconstructionReport Reconstruct(IShader shader)
 	{
 		string name = shader.Has_ParsedForm() ? shader.ParsedForm.Name.String : shader.Name.String;
-		ShaderGraphReconstructionResult result = new(name);
+		ShaderGraphReconstructionReport result = new(name);
 		try
 		{
 			Reconstruct(shader, result);
@@ -106,7 +106,7 @@ public static class ShaderGraphReconstruction
 		return result;
 	}
 
-	private static void Reconstruct(IShader shader, ShaderGraphReconstructionResult result)
+	private static void Reconstruct(IShader shader, ShaderGraphReconstructionReport result)
 	{
 		if (!shader.Has_ParsedForm())
 		{
@@ -196,7 +196,7 @@ public static class ShaderGraphReconstruction
 	/// <param name="blocks">The recovered blocks.</param>
 	/// <param name="passes">The passes the blocks were read from.</param>
 	/// <param name="result">Receives the blocks, the code, the text, the notes and the status.</param>
-	internal static void Build(GraphDocument document, SgExpressionFactory factory, Dictionary<SurfaceBlockKind, SurfaceBlock> blocks, GraphPassSet passes, ShaderGraphReconstructionResult result)
+	internal static void Build(GraphDocument document, SgExpressionFactory factory, Dictionary<SurfaceBlockKind, SurfaceBlock> blocks, GraphPassSet passes, ShaderGraphReconstructionReport result)
 	{
 		GraphAssembler assembler = new(document, factory);
 		result.Blocks.AddRange(assembler.Assemble(blocks, result.Notes));
@@ -255,7 +255,7 @@ public static class ShaderGraphReconstruction
 	/// <summary>
 	/// The <c>_ALPHATEST_ON</c> variant of the DepthOnly or ShadowCaster pass, or null when neither pass has one.
 	/// </summary>
-	private static GraphPassProgram? LoadAlphaClipVariant(GraphProgramLoader loader, ISerializedShader parsed, ShaderGraphReconstructionResult result)
+	private static GraphPassProgram? LoadAlphaClipVariant(GraphProgramLoader loader, ISerializedShader parsed, ShaderGraphReconstructionReport result)
 	{
 		string[] lightModes = ["DepthOnly", "ShadowCaster"];
 		foreach (string lightMode in lightModes)
@@ -274,7 +274,7 @@ public static class ShaderGraphReconstruction
 		return null;
 	}
 
-	private static GraphPassProgram? Load(GraphProgramLoader loader, ISerializedPass? pass, string[] preferred, ShaderGraphReconstructionResult result)
+	private static GraphPassProgram? Load(GraphProgramLoader loader, ISerializedPass? pass, string[] preferred, ShaderGraphReconstructionReport result)
 	{
 		if (pass is null)
 		{
@@ -293,7 +293,7 @@ public static class ShaderGraphReconstruction
 	/// <summary>
 	/// Adds what could not be read from <paramref name="program"/> to the notes.
 	/// </summary>
-	private static void NoteProblems(GraphPassProgram program, ShaderGraphReconstructionResult result)
+	private static void NoteProblems(GraphPassProgram program, ShaderGraphReconstructionReport result)
 	{
 		foreach (string problem in program.Problems)
 		{
@@ -318,7 +318,7 @@ public static class ShaderGraphReconstruction
 		return slash < 0 ? (string.Empty, shaderName) : (shaderName[..slash], shaderName[(slash + 1)..]);
 	}
 
-	private static string BuildNoteText(ShaderGraphReconstructionResult result)
+	private static string BuildNoteText(ShaderGraphReconstructionReport result)
 	{
 		List<string> lines =
 		[

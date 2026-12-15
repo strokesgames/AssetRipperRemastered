@@ -82,7 +82,7 @@ public sealed record class ShaderGraphBlockReport(SurfaceBlockKind Block, BlockR
 /// groups and unused nodes are gone. The graph computes the same values from the same properties.
 /// </remarks>
 /// <param name="shaderName">The shader name.</param>
-public sealed class ShaderGraphReconstructionResult(string shaderName)
+public sealed class ShaderGraphReconstructionReport(string shaderName)
 {
 	/// <summary>
 	/// The shader name.

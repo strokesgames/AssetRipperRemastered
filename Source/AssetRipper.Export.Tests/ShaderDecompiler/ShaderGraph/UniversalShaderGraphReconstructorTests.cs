@@ -6,8 +6,6 @@ using AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Programs;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
 using TUnit.Assertions.Enums;
-using GraphResult = AssetRipper.ShaderDecompiler.ShaderGraph.ShaderGraphReconstructionResult;
-using HookResult = AssetRipper.ShaderDecompiler.Reconstruction.ShaderGraphReconstructionResult;
 
 namespace AssetRipper.Export.Tests.ShaderDecompiler.ShaderGraph;
 
@@ -25,7 +23,7 @@ internal class UniversalShaderGraphReconstructorTests
 	[Test]
 	public async Task ShaderThatIsNotAGraphIsSkippedWithoutText()
 	{
-		HookResult result = UniversalShaderGraphReconstructor.Convert(new GraphResult("Custom/Plain"));
+		ShaderGraphReconstructionResult result = UniversalShaderGraphReconstructor.Convert(new ShaderGraphReconstructionReport("Custom/Plain"));
 
 		using (Assert.Multiple())
 		{
@@ -38,12 +36,12 @@ internal class UniversalShaderGraphReconstructorTests
 	[Test]
 	public async Task GraphOfNodesIsOkAndSaysItIsNotTheOriginal()
 	{
-		GraphResult graph = new("Shader Graphs/Unlit");
+		ShaderGraphReconstructionReport graph = new("Shader Graphs/Unlit");
 		graph.Status = ShaderGraphReconstructionStatus.Nodes;
 		graph.Text = "{}";
 		graph.Blocks.Add(new ShaderGraphBlockReport(SurfaceBlockKind.BaseColor, BlockReconstruction.Nodes, string.Empty));
 
-		HookResult result = UniversalShaderGraphReconstructor.Convert(graph);
+		ShaderGraphReconstructionResult result = UniversalShaderGraphReconstructor.Convert(graph);
 
 		using (Assert.Multiple())
 		{
@@ -56,13 +54,13 @@ internal class UniversalShaderGraphReconstructorTests
 	[Test]
 	public async Task BlockThatWasNotRecoveredMakesTheGraphPartial()
 	{
-		GraphResult graph = new("Shader Graphs/Lit");
+		ShaderGraphReconstructionReport graph = new("Shader Graphs/Lit");
 		graph.Status = ShaderGraphReconstructionStatus.Partial;
 		graph.Text = "{}";
 		graph.Blocks.Add(new ShaderGraphBlockReport(SurfaceBlockKind.BaseColor, BlockReconstruction.Nodes, string.Empty));
 		graph.Blocks.Add(new ShaderGraphBlockReport(SurfaceBlockKind.Occlusion, BlockReconstruction.NotRecovered, string.Empty));
 
-		HookResult result = UniversalShaderGraphReconstructor.Convert(graph);
+		ShaderGraphReconstructionResult result = UniversalShaderGraphReconstructor.Convert(graph);
 
 		using (Assert.Multiple())
 		{
@@ -75,7 +73,7 @@ internal class UniversalShaderGraphReconstructorTests
 	[Test]
 	public async Task ReasonsPutMissingBlocksFirstAndTheReminderThatTheGraphIsRebuiltLast()
 	{
-		GraphResult graph = new("Shader Graphs/Lit");
+		ShaderGraphReconstructionReport graph = new("Shader Graphs/Lit");
 		graph.Status = ShaderGraphReconstructionStatus.Partial;
 		graph.Text = "{}";
 		ShaderGraphBlockReport assumed = new(SurfaceBlockKind.VertexNormal, BlockReconstruction.Default, string.Empty);
@@ -89,7 +87,7 @@ internal class UniversalShaderGraphReconstructorTests
 		graph.Notes.Add("Pass Universal Forward: no Direct3D 11 variant.");
 		graph.SettingNotes.Add("_Mask was a texture set inside a node; it becomes a hidden property without a texture, so assign the texture again.");
 
-		HookResult result = UniversalShaderGraphReconstructor.Convert(graph);
+		ShaderGraphReconstructionResult result = UniversalShaderGraphReconstructor.Convert(graph);
 
 		await Assert.That(result.Reasons).IsEquivalentTo(
 		[
@@ -129,11 +127,11 @@ internal class UniversalShaderGraphReconstructorTests
 	[Test]
 	public async Task UnsupportedTargetFailsWithItsReason()
 	{
-		GraphResult graph = new("Shader Graphs/Fullscreen");
+		ShaderGraphReconstructionReport graph = new("Shader Graphs/Fullscreen");
 		graph.Status = ShaderGraphReconstructionStatus.Unsupported;
 		graph.Notes.Add("The target is not supported yet.");
 
-		HookResult result = UniversalShaderGraphReconstructor.Convert(graph);
+		ShaderGraphReconstructionResult result = UniversalShaderGraphReconstructor.Convert(graph);
 
 		using (Assert.Multiple())
 		{
