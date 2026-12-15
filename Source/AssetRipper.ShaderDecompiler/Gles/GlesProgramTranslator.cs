@@ -56,6 +56,7 @@ internal static class GlesProgramTranslator
 
 		GlslPreprocessorResult vertexText = GlslPreprocessor.Process(vertexSource, ["VERTEX"]);
 		GlslPreprocessorResult fragmentText = GlslPreprocessor.Process(fragmentSource, ["FRAGMENT"]);
+		(vertexText, fragmentText) = GlslLegacyBuiltins.Apply(vertexText, fragmentText);
 		program.GlslVersion = vertexText.IsEs && vertexText.Version != 100
 			? string.Create(CultureInfo.InvariantCulture, $"{vertexText.Version} es")
 			: vertexText.Version.ToString(CultureInfo.InvariantCulture);
