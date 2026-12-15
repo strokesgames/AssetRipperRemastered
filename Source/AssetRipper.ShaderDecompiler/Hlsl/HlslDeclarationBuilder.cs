@@ -12,8 +12,8 @@ namespace AssetRipper.ShaderDecompiler.Hlsl;
 /// <para>
 /// A declaration that is the same in every variant is written once for the whole pass. Constant buffers are merged
 /// across variants, because each variant only records the members it uses; a buffer whose members cannot be merged
-/// (the same name at two offsets, overlapping members, or a named buffer with two sizes) is declared in each variant
-/// instead, with that variant's layout. Declarations that differ between variants, such as a texture that is a 2D array
+/// (the same name at two offsets, overlapping members, or two sizes) is declared in each variant instead, with that
+/// variant's layout. Declarations that differ between variants, such as a texture that is a 2D array
 /// only in stereo variants, are also written per variant, together with everything that depends on them.
 /// </para>
 /// <para>
@@ -160,8 +160,9 @@ internal sealed class HlslDeclarationBuilder
 	{
 		foreach (ConstantBuffer buffer in parameters.ConstantBuffers)
 		{
-			// $Globals grows with every global a variant declares, so only named buffers must keep one size.
-			GetOrAdd(buffers, buffer.Name).Add(buffer, !string.Equals(buffer.Name, GlobalsName, StringComparison.Ordinal));
+			// A buffer whose size differs between variants is declared per variant. For $Globals this happens when a variant
+			// declares more globals, and its layout is then that variant's own.
+			GetOrAdd(buffers, buffer.Name).Add(buffer, true);
 			foreach (StructParameter structParameter in buffer.Structs)
 			{
 				GetOrAdd(structs, ConstantBufferLayout.GetStructTypeName(structParameter)).Add(structParameter);

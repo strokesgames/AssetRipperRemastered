@@ -197,6 +197,24 @@ internal class HlslWriterTests
 	}
 
 	[Test]
+	public async Task GlobalsWithAnotherSizeAreDeclaredPerVariant()
+	{
+		// A variant that declares more globals has a larger $Globals; each variant keeps its own size.
+		HlslDeclarationBuilder.Stage small = CreateGlobalsStage(32);
+		HlslDeclarationBuilder.Stage large = CreateGlobalsStage(64);
+
+		HlslDeclarationBuilder builder = new([[small], [large]]);
+		builder.Build(0);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(builder.GlobalDeclarations).DoesNotContain("_Color");
+			await Assert.That(builder.VariantDeclarations[0]).IsEqualTo("float4 _GlobalsPadding0;\nfloat4 _Color;\n");
+			await Assert.That(builder.VariantDeclarations[1]).IsEqualTo("float4 _GlobalsPadding0;\nfloat4 _Color;\nfloat4 _GlobalsPadding32[2];\n");
+		}
+	}
+
+	[Test]
 	public async Task TexturesInDifferentOrdersGetExplicitRegisters()
 	{
 		HlslDeclarationBuilder.Stage first = CreateTextureStage(("_A", 0), ("_B", 1));
@@ -258,6 +276,14 @@ internal class HlslWriterTests
 		UShaderProgram program = new();
 		program.Resources[0] = new UsilResource(0, UsilResourceType.Texture2D, "float4", UsilValueKind.Float, 0, 0, false);
 		return new HlslDeclarationBuilder.Stage(program, parameters);
+	}
+
+	private static HlslDeclarationBuilder.Stage CreateGlobalsStage(int size)
+	{
+		ShaderParameters parameters = new();
+		parameters.ConstantBuffers.Add(new ConstantBuffer("$Globals", size, false, [new ConstantBufferParameter("_Color", ShaderParamType.Float, 1, 4, false, 0, 16)], []));
+		parameters.ConstantBufferBindings.Add(new BufferBinding("$Globals", 0, 0));
+		return new HlslDeclarationBuilder.Stage(new UShaderProgram(), parameters);
 	}
 
 	private static HlslDeclarationBuilder.Stage CreateTextureStage(params (string Name, int Register)[] textures)
