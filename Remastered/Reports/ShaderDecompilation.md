@@ -17,7 +17,7 @@ Shader Decompilation (Beta) brings decompilation back as an option, for Direct3D
 
 Both settings apply when the export runs, so a loaded game does not have to be loaded again after changing them.
 
-**Headless and saved settings.** The settings are stored in `AssetRipper.Settings.json` like every other setting (`"Export": { "ShaderExportMode": "Decompile", "EnableShaderGraphReconstruction": true }`). Settings files written before these options existed load with dummy shaders and reconstruction off.
+**Headless and saved settings.** The settings are stored in `AssetRipper.Settings.json` like every other setting (`"Export": { "ShaderExportMode": 2, "EnableShaderGraphReconstruction": true }`; the file stores the format as a number, and 2 is Decompilation). Settings files written before these options existed load with dummy shaders and reconstruction off.
 
 **MCP.** `settings_update` and the `settings` argument of `export_start` accept both (`ShaderExportMode` with the value `Decompile`). `shader_report` reads the report of the last MCP export or of a folder, and `export_report` has a `shaders` section with its totals (see [McpServer.md](McpServer.md)).
 
