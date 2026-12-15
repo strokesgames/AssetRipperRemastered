@@ -345,6 +345,20 @@ internal sealed class MslStatementTranslator(MslStageContext context, MslType re
 				}
 				continue;
 			}
+			if (declaration.Type.AddressSpace == "threadgroup" && declaration.Type.PointerDepth == 0 && !declaration.Type.IsReference && type.Kind != MslTypeKind.Unknown && context.IsKernel)
+			{
+				// Threadgroup memory is declared inside MSL kernels and at program scope in HLSL.
+				MslType shared = type;
+				string sharedDimensions = string.Empty;
+				while (shared.Kind == MslTypeKind.Array && shared.Element is not null)
+				{
+					sharedDimensions += $"[{shared.ArrayLength.ToString(CultureInfo.InvariantCulture)}]";
+					shared = shared.Element;
+				}
+				string sharedName = context.DeclareLocal(declarator.Name, type);
+				context.DeclareGroupShared(sharedName, $"groupshared {context.GetHlslTypeName(shared)} {sharedName}{sharedDimensions};");
+				continue;
+			}
 			if (type.Kind is MslTypeKind.Unknown or MslTypeKind.Texture || declaration.Type.PointerDepth > 0 || declaration.Type.IsReference)
 			{
 				context.ReportUnsupported($"local {declaration.Type} {declarator.Name}");

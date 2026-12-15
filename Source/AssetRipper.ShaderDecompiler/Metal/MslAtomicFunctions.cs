@@ -51,9 +51,9 @@ internal sealed class MslAtomicFunctions(MslStageContext context, MslExpressionT
 		public string Read => Address is null ? Target : $"{Target}.Load({Address})";
 
 		/// <summary>
-		/// The HLSL type of the value the operation returns: the memory's, or for a raw buffer the atomic's.
+		/// The HLSL type of the value the operation returns: the memory's, which for a raw buffer is a word.
 		/// </summary>
-		public MslScalarType ResultType => Address is null ? MemoryType : AtomicType;
+		public MslScalarType ResultType => MemoryType;
 	}
 
 	/// <summary>
@@ -83,6 +83,10 @@ internal sealed class MslAtomicFunctions(MslStageContext context, MslExpressionT
 	private MslEmitted Translate(string name, IReadOnlyList<MslExpression> arguments, bool resultUsed)
 	{
 		string operation = name["atomic_".Length..^"_explicit".Length];
+		if (arguments.Count > 0 && arguments[0] is MslIdentifierExpression counter && context.Counters.TryGetValue(counter.Name, out string? buffer))
+		{
+			return TranslateCounter(name, operation, buffer, arguments);
+		}
 		if (arguments.Count == 0 || ReadDestination(arguments[0]) is not { } destination)
 		{
 			return Unsupported($"{name} on memory that is not a buffer or texture element");
@@ -152,6 +156,22 @@ internal sealed class MslAtomicFunctions(MslStageContext context, MslExpressionT
 			return Unsupported($"{name} where its result cannot be read");
 		}
 		return MslEmitted.Value(Convert(previous, destination.ResultType, destination.AtomicType), MslType.CreateScalar(destination.AtomicType), MslPrecedence.Primary);
+	}
+
+	/// <summary>
+	/// An atomic on the hidden counter of a buffer: adding 1 is <c>IncrementCounter</c> (an append), subtracting 1
+	/// <c>DecrementCounter</c> (a consume), which returns the new count where MSL returns the previous one.
+	/// </summary>
+	private MslEmitted TranslateCounter(string name, string operation, string buffer, IReadOnlyList<MslExpression> arguments)
+	{
+		context.RequiresShaderModel5 = true;
+		bool one = arguments.Count > 1 && context.Constants.TryEvaluate(arguments[1]) is { Integer: 1 };
+		return (operation, one) switch
+		{
+			("fetch_add", true) => MslEmitted.Value($"{buffer}.IncrementCounter()", MslType.UInt, MslPrecedence.Postfix),
+			("fetch_sub", true) => MslEmitted.Value($"{buffer}.DecrementCounter() + 1u", MslType.UInt, MslPrecedence.Additive),
+			_ => Unsupported($"{name} on the counter of {buffer}"),
+		};
 	}
 
 	private MslEmitted CompareExchange(Destination destination, IReadOnlyList<MslExpression> arguments, bool resultUsed)

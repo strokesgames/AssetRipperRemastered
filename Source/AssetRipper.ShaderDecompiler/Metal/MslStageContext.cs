@@ -159,6 +159,17 @@ internal sealed partial class MslStageContext
 	public bool IsVertex => Stage == ShaderType.Vertex;
 
 	/// <summary>
+	/// Whether the entry function is a compute kernel. Its <see cref="Stage"/> is <see cref="ShaderType.None"/>, since Unity's
+	/// shader stages do not include compute.
+	/// </summary>
+	public bool IsKernel { get; set; }
+
+	/// <summary>
+	/// Whether the stage has implicit derivatives, which only fragment functions do.
+	/// </summary>
+	public bool HasDerivatives => Stage == ShaderType.Fragment;
+
+	/// <summary>
 	/// The structs by name.
 	/// </summary>
 	public Dictionary<string, MslStructDeclaration> Structs { get; } = new(StringComparer.Ordinal);
@@ -209,6 +220,11 @@ internal sealed partial class MslStageContext
 	/// The MSL name of the entry parameter that holds the stage input struct, or an empty string.
 	/// </summary>
 	public string StageInputName { get; set; } = string.Empty;
+
+	/// <summary>
+	/// The hidden counters of buffers, by the MSL name of the counter, with the HLSL name of the buffer they count.
+	/// </summary>
+	public Dictionary<string, string> Counters { get; } = new(StringComparer.Ordinal);
 
 	/// <summary>
 	/// The UAV registers requested for the read-write textures of a fragment program, by MSL name.
@@ -547,6 +563,19 @@ internal sealed partial class MslStageContext
 		lines.AddRange(members.Select(m => "\t" + m));
 		lines.Add("};");
 		structDeclarations.Add(new MetalDeclaration(MetalDeclarationKind.Struct, name, lines));
+	}
+
+	/// <summary>
+	/// Declares a <c>groupshared</c> variable for a <c>threadgroup</c> variable of a kernel, which HLSL declares at program scope.
+	/// </summary>
+	/// <param name="name">The HLSL name.</param>
+	/// <param name="line">The declaration.</param>
+	public void DeclareGroupShared(string name, string line)
+	{
+		if (emittedConstants.Add("groupshared:" + name))
+		{
+			constantDeclarations.Add(new MetalDeclaration(MetalDeclarationKind.GroupShared, name, [line]));
+		}
 	}
 
 	/// <summary>

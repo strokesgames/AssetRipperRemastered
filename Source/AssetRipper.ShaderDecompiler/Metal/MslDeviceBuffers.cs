@@ -28,6 +28,11 @@ namespace AssetRipper.ShaderDecompiler.Metal;
 internal static class MslDeviceBuffers
 {
 	/// <summary>
+	/// The suffix HLSLcc gives the counter of a buffer.
+	/// </summary>
+	public const string CounterSuffix = "_counter";
+
+	/// <summary>
 	/// Reads the device buffer <paramref name="parameter"/> into the buffers of <paramref name="context"/>, or reports it.
 	/// </summary>
 	public static void Read(MslStageContext context, MslParameter parameter)
@@ -39,6 +44,12 @@ internal static class MslDeviceBuffers
 		bool writable = !reference.IsConst;
 		int register = writable ? GetRegister(context, parameter.Declarator.GetAttribute("buffer")) : -1;
 		context.RequiresShaderModel5 = true;
+		if (reference.PointerDepth > 0 && reference.Name is "atomic_uint" or "atomic_int" && mslName.EndsWith(CounterSuffix, StringComparison.Ordinal))
+		{
+			// HLSLcc passes the hidden counter of an append, consume or counter buffer as its own atomic.
+			context.Counters[mslName] = MslStageContext.GetSafeName(mslName[..^CounterSuffix.Length]);
+			return;
+		}
 		if (reference.PointerDepth > 0)
 		{
 			if (type.Kind == MslTypeKind.Struct)

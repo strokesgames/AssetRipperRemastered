@@ -91,6 +91,15 @@ internal static partial class MslStageTranslator
 			context.ReportUnsupported($"entry function returning {entry.ReturnType}");
 		}
 
+		TranslateBody(context, result, entry, returnType);
+		return result;
+	}
+
+	/// <summary>
+	/// Translates the body of <paramref name="entry"/>, whose parameters are read, and collects the declarations and diagnostics.
+	/// </summary>
+	private static void TranslateBody(MslStageContext context, MetalStageTranslation result, MslFunctionDeclaration entry, MslType returnType)
+	{
 		context.InitializeLocals = MslStatementTranslator.RemovesBranches(entry.Body!.Statements, context.Constants);
 		MslStatementTranslator statements = new(context, returnType);
 		statements.TranslateStatements(entry.Body.Statements, result.Body, 0);
@@ -104,7 +113,6 @@ internal static partial class MslStageTranslator
 		result.Assumptions.AddRange(context.Constants.Assumptions);
 		result.RequiresShaderModel5 |= context.RequiresShaderModel5;
 		result.RequiresWaveOperations |= context.RequiresWaveOperations;
-		return result;
 	}
 
 	private static void DefineGlobals(MslStageContext context, MslProgram program)
@@ -275,6 +283,11 @@ internal static partial class MslStageTranslator
 				"position" => "SV_POSITION",
 				"base_vertex" or "base_instance" => string.Empty,
 				"thread_index_in_simdgroup" or "threads_per_simdgroup" or "thread_index_in_quadgroup" => "wave",
+				"thread_position_in_grid" when context.IsKernel => "SV_DispatchThreadID",
+				"threadgroup_position_in_grid" when context.IsKernel => "SV_GroupID",
+				"thread_position_in_threadgroup" when context.IsKernel => "SV_GroupThreadID",
+				"thread_index_in_threadgroup" when context.IsKernel => "SV_GroupIndex",
+				"threads_per_threadgroup" when context.IsKernel => "numthreads",
 				_ => null,
 			};
 		}
@@ -302,6 +315,10 @@ internal static partial class MslStageTranslator
 					result.Prologue.Add($"{hlslType} {name} = {lane};");
 					context.RequiresWaveOperations = true;
 				}
+				break;
+			case "numthreads":
+				// The threadgroup size is the kernel's [numthreads], which MetalKernelWriter declares as a constant.
+				result.Prologue.Add($"{hlslType} {name} = ({hlslType}){MetalKernelWriter.ThreadGroupSizeName};");
 				break;
 			case "SV_POSITION":
 				// Metal passes 1/w in the w component of the fragment position, Direct3D passes w.

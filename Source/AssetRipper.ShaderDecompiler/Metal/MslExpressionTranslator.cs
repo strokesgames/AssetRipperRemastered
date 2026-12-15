@@ -403,6 +403,10 @@ internal sealed class MslExpressionTranslator
 			return MslInterpolationFunctions.TranslateFunction(context, this, name, call.Arguments);
 		}
 
+		if (name is "threadgroup_barrier" or "simdgroup_barrier")
+		{
+			return MslLibraryFunctions.TranslateBarrier(context, call.Arguments);
+		}
 		List<MslEmitted> arguments = call.Arguments.Select(a => Translate(a)).ToList();
 		string plainName = MslBuiltinFunctions.StripMathNamespace(name);
 		switch (plainName)

@@ -13,8 +13,8 @@ namespace AssetRipper.ShaderDecompiler.Metal;
 /// A texel offset is the argument after the options in both.
 /// </para>
 /// <para>
-/// Vertex functions have no derivatives, so an MSL sample without a level reads level 0 there; HLSL requires SampleLevel in
-/// vertex shaders, so it is written explicitly.
+/// Vertex functions and kernels have no derivatives, so an MSL sample without a level reads level 0 there; HLSL requires
+/// SampleLevel in vertex and compute shaders, so it is written explicitly.
 /// </para>
 /// </remarks>
 internal sealed class MslTextureMethods(MslStageContext context, MslExpressionTranslator translator)
@@ -200,7 +200,7 @@ internal sealed class MslTextureMethods(MslStageContext context, MslExpressionTr
 		{
 			case "bias" when option.Arguments.Count == 1:
 				string bias = translator.Translate(option.Arguments[0]).Wrap(MslPrecedence.Assignment);
-				call = context.IsVertex
+				call = !context.HasDerivatives
 					? $"SampleLevel({sampler}, {coordinate}, {bias}{offset})"
 					: $"SampleBias({sampler}, {coordinate}, {bias}{offset})";
 				break;
@@ -211,7 +211,7 @@ internal sealed class MslTextureMethods(MslStageContext context, MslExpressionTr
 				call = $"SampleGrad({sampler}, {coordinate}, {translator.Translate(option.Arguments[0]).Wrap(MslPrecedence.Assignment)}, {translator.Translate(option.Arguments[1]).Wrap(MslPrecedence.Assignment)}{offset})";
 				break;
 			case null:
-				call = context.IsVertex
+				call = !context.HasDerivatives
 					? $"SampleLevel({sampler}, {coordinate}, 0{offset})"
 					: $"Sample({sampler}, {coordinate}{offset})";
 				break;
@@ -242,7 +242,7 @@ internal sealed class MslTextureMethods(MslStageContext context, MslExpressionTr
 		string reference = translator.Translate(rest[0]).Wrap(MslPrecedence.Assignment);
 		string offset = rest.Count > 1 ? ", " + translator.Translate(rest[1]).Wrap(MslPrecedence.Assignment) : string.Empty;
 
-		bool levelZero = context.IsVertex;
+		bool levelZero = !context.HasDerivatives;
 		foreach (MslCallExpression option in options)
 		{
 			if (option.FunctionName == "level" && option.Arguments.Count == 1 && context.Constants.TryEvaluate(option.Arguments[0]) is { } level && !level.IsTrue)
@@ -388,9 +388,9 @@ internal sealed class MslTextureMethods(MslStageContext context, MslExpressionTr
 		{
 			return Unsupported("level of detail query with too few arguments");
 		}
-		if (context.IsVertex)
+		if (!context.HasDerivatives)
 		{
-			return Unsupported("level of detail query in a vertex function");
+			return Unsupported($"level of detail query in a {(context.IsKernel ? "kernel" : "vertex function")}");
 		}
 		// CalculateLevelOfDetail needs Shader Model 4.1.
 		context.RequiresShaderModel5 = true;

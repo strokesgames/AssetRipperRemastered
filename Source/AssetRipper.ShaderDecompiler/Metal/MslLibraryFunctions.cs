@@ -60,6 +60,49 @@ internal sealed class MslLibraryFunctions(MslStageContext context)
 	}
 
 	/// <summary>
+	/// Translates <c>threadgroup_barrier(flags)</c> and <c>simdgroup_barrier(flags)</c> to the barrier that waits for the group
+	/// and orders the memory the flags name: threadgroup memory, device memory and textures, or both.
+	/// </summary>
+	/// <remarks>
+	/// HLSL has no barrier for a SIMD-group alone, so a SIMD-group barrier waits for the whole group, which is stronger.
+	/// </remarks>
+	public static MslEmitted TranslateBarrier(MslStageContext context, IReadOnlyList<MslExpression> arguments)
+	{
+		HashSet<string> flags = new(StringComparer.Ordinal);
+		foreach (MslExpression argument in arguments)
+		{
+			CollectNames(argument, flags);
+		}
+		bool group = flags.Contains("mem_flags::mem_threadgroup");
+		bool device = flags.Contains("mem_flags::mem_device") || flags.Contains("mem_flags::mem_texture");
+		if (!context.IsKernel)
+		{
+			context.ReportUnsupported("barrier outside a kernel");
+		}
+		string barrier = (group, device) switch
+		{
+			(true, true) => "AllMemoryBarrierWithGroupSync",
+			(false, true) => "DeviceMemoryBarrierWithGroupSync",
+			_ => "GroupMemoryBarrierWithGroupSync",
+		};
+		return MslEmitted.Value($"{barrier}()", MslType.Void, MslPrecedence.Primary);
+	}
+
+	private static void CollectNames(MslExpression expression, HashSet<string> names)
+	{
+		switch (expression)
+		{
+			case MslIdentifierExpression identifier:
+				names.Add(identifier.Name.StartsWith("metal::", StringComparison.Ordinal) ? identifier.Name["metal::".Length..] : identifier.Name);
+				break;
+			case MslBinaryExpression binary:
+				CollectNames(binary.Left, names);
+				CollectNames(binary.Right, names);
+				break;
+		}
+	}
+
+	/// <summary>
 	/// The type of an integer argument; an unknown type is taken as <c>uint</c>, the type HLSLcc uses for bit operations.
 	/// </summary>
 	private static MslType IntegerType(MslEmitted argument)

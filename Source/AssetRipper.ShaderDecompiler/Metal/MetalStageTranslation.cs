@@ -36,6 +36,10 @@ internal enum MetalDeclarationKind
 	/// </summary>
 	Constant,
 	/// <summary>
+	/// A <c>groupshared</c> variable of a compute kernel.
+	/// </summary>
+	GroupShared,
+	/// <summary>
 	/// A helper function.
 	/// </summary>
 	Function,
