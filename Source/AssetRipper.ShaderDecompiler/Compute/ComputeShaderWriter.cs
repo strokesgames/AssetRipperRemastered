@@ -89,6 +89,7 @@ internal sealed class ComputeShaderWriter
 	public string Write(ShaderDecompilationResult result)
 	{
 		List<Block> blocks = [];
+		List<ComputeKernelSource> stripped = [];
 		List<(ComputeKernelSource Kernel, PassReport Report, List<Block> Blocks)> written = [];
 		foreach (ComputeKernelSource kernel in kernels)
 		{
@@ -98,8 +99,10 @@ internal sealed class ComputeShaderWriter
 			result.Passes.Add(report);
 			if (kernel.Programs.Count == 0)
 			{
+				// Unity strips the programs of kernels that no build variant uses; the kernel stays so that kernel indices do not move.
 				report.Status = DecompilationStatus.Skipped;
-				report.Reasons.Add("The kernel has no programs.");
+				report.Reasons.Add("The kernel has no programs in the build; an empty kernel is written so that the kernel indices stay the same.");
+				stripped.Add(kernel);
 				continue;
 			}
 			List<ComputeKernelProgram> ordered = [.. kernel.Programs.OrderBy(p => p.DefaultKeywords.Count)];
@@ -138,7 +141,7 @@ internal sealed class ComputeShaderWriter
 		}
 
 		IndentedTextBuilder text = new();
-		text.AppendLine($"// Compute shader decompiled from its {rendererName} programs: {kernels.Count.ToString(CultureInfo.InvariantCulture)} kernels, {blocks.Count.ToString(CultureInfo.InvariantCulture)} programs written.");
+		text.AppendLine($"// Compute shader decompiled from its {rendererName} programs: {Count(kernels.Count, "kernel")}, {Count(blocks.Count, "program")} written.");
 		foreach (ComputeKernelSource kernel in kernels)
 		{
 			text.AppendLine($"#pragma kernel {kernel.Name} {GetKernelMacro(kernel)}");
@@ -173,6 +176,15 @@ internal sealed class ComputeShaderWriter
 		{
 			text.AppendLine("#endif");
 		}
+		foreach (ComputeKernelSource kernel in stripped)
+		{
+			StringBuilder stub = new();
+			HlslComputeKernelWriter.WriteStub(stub, 0, kernel.Name, []);
+			text.AppendLine($"#if defined({GetKernelMacro(kernel)})");
+			text.AppendLine($"// Kernel {kernel.Name} has no programs in the build.");
+			text.AppendRaw(stub.ToString());
+			text.AppendLine("#endif");
+		}
 
 		string source = ShaderDecompilation.NormalizeLineEndings(text.ToString());
 		foreach ((ComputeKernelSource _, PassReport report, List<Block> kernelBlocks) in written)
@@ -181,6 +193,11 @@ internal sealed class ComputeShaderWriter
 			report.Status = DecompilationStatusExtensions.Combine(report.Variants.Where(v => v.Emitted).Select(v => v.Status));
 		}
 		return source;
+	}
+
+	private static string Count(int count, string noun)
+	{
+		return $"{count.ToString(CultureInfo.InvariantCulture)} {noun}{(count == 1 ? string.Empty : "s")}";
 	}
 
 	/// <summary>

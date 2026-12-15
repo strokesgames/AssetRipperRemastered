@@ -97,6 +97,22 @@ internal class UavShaderRoundTripTests
 		}
 	}
 
+	[Test]
+	public async Task OneElementArraysAreIndexed()
+	{
+		ShaderRoundTrip.Result result = ShaderRoundTrip.Run(PassThroughVertex + """
+			cbuffer UnityPerMaterial { float4 _Params; float4 _Params1[1]; float4 _Params2[2]; };
+			float4 frag(v2f i) : SV_Target { return _Params * i.uv + _Params1[0].yxzw + _Params2[1]; }
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("float4 _Params1[1];");
+			await Assert.That(result.Hlsl).Contains("_Params1[0].yxzw");
+			await AssertSameProgram(result.Fragment, result.Hlsl);
+		}
+	}
+
 	private static async Task AssertSameProgram(ProgramMatch match, string hlsl)
 	{
 		await Assert.That(match.InterfaceMatches).IsTrue().Because($"{string.Join("; ", match.Mismatches)}\n{hlsl}");

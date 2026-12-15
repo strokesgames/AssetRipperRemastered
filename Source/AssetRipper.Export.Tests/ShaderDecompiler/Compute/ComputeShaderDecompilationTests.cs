@@ -72,6 +72,27 @@ internal class ComputeShaderDecompilationTests
 	}
 
 	[Test]
+	public async Task KernelsWithoutProgramsKeepTheirIndexWithAnEmptyKernel()
+	{
+		byte[] plain = ComputeRoundTrip.Compile(PatternSource, "CSPattern", []);
+		IComputeShader shader = ComputeTestShaders.Create(CreateCollection(), "Pattern", ComputeRenderer.Direct3D11,
+			("CSStripped", [], []),
+			("CSPattern", [new ComputeTestShaders.Program(plain, [""], PatternGlobals, PatternViews)], []));
+
+		ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(result.Text).Contains("#pragma kernel CSStripped DECOMPILED_KERNEL_0\n#pragma kernel CSPattern DECOMPILED_KERNEL_1");
+			await Assert.That(result.Passes[0].Status).IsEqualTo(DecompilationStatus.Skipped);
+			await Assert.That(result.Passes[1].Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(D3DShaderCompiler.Compile(result.Text, "CSStripped", "cs_5_0", ["DECOMPILED_KERNEL_0"]).Success).IsTrue();
+			await Assert.That(D3DShaderCompiler.Compile(result.Text, "CSPattern", "cs_5_0", ["DECOMPILED_KERNEL_1"]).Success).IsTrue();
+		}
+	}
+
+	[Test]
 	public async Task ShaderWithoutVariantsFails()
 	{
 		IComputeShader shader = CreateCollection().CreateComputeShader();
