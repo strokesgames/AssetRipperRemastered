@@ -61,15 +61,35 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		}
 
 		RemoveTargetSaturate(blocks);
-		if (!settings.AlphaClip)
+		if (settings.AllowMaterialOverride)
 		{
-			blocks.Remove(SurfaceBlockKind.AlphaClipThreshold);
+			// With Allow Material Override, Shader Graph keeps both blocks active, because materials can turn clipping and
+			// transparency on; a value that no variant shows is not recovered rather than left out.
+			NoteUnreadAlpha(blocks);
 		}
-		if (!settings.AlphaClip && settings.SurfaceType == 0)
+		else
 		{
-			blocks.Remove(SurfaceBlockKind.Alpha);
+			if (!settings.AlphaClip)
+			{
+				blocks.Remove(SurfaceBlockKind.AlphaClipThreshold);
+			}
+			if (!settings.AlphaClip && settings.SurfaceType == 0)
+			{
+				blocks.Remove(SurfaceBlockKind.Alpha);
+			}
 		}
 		return blocks;
+	}
+
+	private static void NoteUnreadAlpha(Dictionary<SurfaceBlockKind, SurfaceBlock> blocks)
+	{
+		foreach (SurfaceBlockKind kind in (ReadOnlySpan<SurfaceBlockKind>)[SurfaceBlockKind.Alpha, SurfaceBlockKind.AlphaClipThreshold])
+		{
+			if (blocks.TryGetValue(kind, out SurfaceBlock? block) && block.Status == SurfaceBlockStatus.NotRecovered)
+			{
+				block.Notes.Add("Allow Material Override keeps this block, but no variant in the build clips or blends with it, so its value could not be read.");
+			}
+		}
 	}
 
 	/// <summary>
@@ -275,7 +295,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 
 	private void ExtractAlphaClip(GraphPassSet passes, Dictionary<SurfaceBlockKind, SurfaceBlock> blocks)
 	{
-		foreach (GraphPassProgram pass in new[] { passes.DepthOnly, passes.ShadowCaster, passes.Universal2D, passes.Forward }.OfType<GraphPassProgram>())
+		foreach (GraphPassProgram pass in new[] { passes.DepthOnly, passes.ShadowCaster, passes.Universal2D, passes.Forward, passes.AlphaClipVariant }.OfType<GraphPassProgram>())
 		{
 			if (pass.Fragment is null || pass.Fragment.Discards.Count == 0)
 			{
@@ -286,6 +306,14 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 			{
 				blocks[SurfaceBlockKind.Alpha].Notes.Add($"The {pass.Name} pass discards, but not as clip(alpha - threshold).");
 				continue;
+			}
+			if (ReferenceEquals(pass, passes.AlphaClipVariant))
+			{
+				// Materials turn clipping on with the keyword; the graph's own default stays off.
+				blocks[SurfaceBlockKind.Alpha].SetRecovered([alpha], $"{pass.Name} pass discard (_ALPHATEST_ON variant)");
+				blocks[SurfaceBlockKind.AlphaClipThreshold].SetRecovered([threshold], $"{pass.Name} pass discard (_ALPHATEST_ON variant)");
+				settings.Notes.Add($"Alpha Clipping stays off by default, but materials can turn it on: the _ALPHATEST_ON variant of the {pass.Name} pass discards with clip(alpha - threshold).");
+				return;
 			}
 			settings.AlphaClip = true;
 			blocks[SurfaceBlockKind.Alpha].SetRecovered([alpha], $"{pass.Name} pass discard");
