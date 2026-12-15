@@ -79,6 +79,16 @@ internal static class DxilRoundTrip
 	}
 
 	/// <summary>
+	/// Asserts that the fragment function of <paramref name="hlsl"/> compiles with DXC for ps_6_0; skips without DXC.
+	/// </summary>
+	public static async Task AssertCompilesWithDxc(string hlsl)
+	{
+		Skip.Unless(DxcCompiler.IsAvailable, DxcCompiler.Requirement);
+		DxcCompiler.Result result = DxcCompiler.Compile(hlsl, HlslVariantWriter.FragmentFunctionName, "ps_6_0");
+		await Assert.That(result.Success).IsTrue().Because($"{result.Messages}\n{hlsl}");
+	}
+
+	/// <summary>
 	/// Counts the <c>dx.op</c> calls of a DXIL container by operation.
 	/// </summary>
 	public static Dictionary<DxilOpCode, int> CountOperations(byte[] container)

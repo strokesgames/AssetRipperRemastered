@@ -6,7 +6,8 @@ using Value = AssetRipper.Export.Tests.ShaderDecompiler.Dxil.DxilModuleBuilder.V
 namespace AssetRipper.Export.Tests.ShaderDecompiler.Dxil;
 
 /// <summary>
-/// Double precision values on synthetic programs: two uint words per double, computed with asdouble and asuint.
+/// 64-bit values on synthetic programs: two uint words per double or 64-bit integer, computed with asdouble and asuint or
+/// as uint64_t.
 /// </summary>
 internal class DxilDoubleTests
 {
@@ -80,9 +81,52 @@ internal class DxilDoubleTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.UnsupportedInstructions.Single()).Contains("double precision");
+			await Assert.That(program.UnsupportedInstructions.Single()).Contains("64-bit");
 			await Assert.That(hlsl).Contains("ERROR: unsupported DXIL instruction");
 			await DxilRoundTrip.AssertCompilesWithFxc(hlsl);
+		}
+	}
+
+	[Test]
+	public async Task SixtyFourBitIntegersAreComputedAsUInt64AndNeedDxc()
+	{
+		// uint64_t v = (uint64_t)(uint)x * 0x100000001; return (float)(uint)(v >> 32);
+		DxilTestShader shader = PixelShader();
+		DxilModuleBuilder m = shader.Module;
+		int int64 = m.AddType(7, 64);
+		Value x = m.Cast(1, m.Cast(3, LoadInput(shader, 0), m.Int32), int64);
+		Value product = m.Binary(2, x, m.Int(0x100000001, int64));
+		Value high = m.Cast(0, m.Binary(8, product, m.Int(32, int64)), m.Int32);
+		StoreOutputs(shader, m.Cast(5, high, m.Float));
+
+		UShaderProgram program = Convert(shader);
+		string hlsl = DxilRoundTrip.WriteFragment(program);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(program.RequiredFeatures).IsEquivalentTo(new string[] { "Int64" });
+			await Assert.That(hlsl).Contains("0x0000000100000001ull");
+			await DxilRoundTrip.AssertCompilesWithDxc(hlsl);
+		}
+	}
+
+	[Test]
+	public async Task ABitCastBetweenADoubleAndA64BitIntegerKeepsTheWords()
+	{
+		DxilTestShader shader = PixelShader();
+		DxilModuleBuilder m = shader.Module;
+		int doubleType = m.AddType(4);
+		int int64 = m.AddType(7, 64);
+		Value bits = m.Cast(11, m.Cast(8, LoadInput(shader, 0), doubleType), int64);
+		StoreOutputs(shader, m.Cast(5, m.Cast(0, bits, m.Int32), m.Float));
+
+		UShaderProgram program = Convert(shader);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.UnsupportedInstructions).IsEmpty();
+			await DxilRoundTrip.AssertCompilesWithDxc(DxilRoundTrip.WriteFragment(program));
 		}
 	}
 

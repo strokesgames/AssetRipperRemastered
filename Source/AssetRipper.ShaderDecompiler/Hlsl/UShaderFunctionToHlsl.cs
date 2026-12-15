@@ -635,7 +635,7 @@ internal sealed class UShaderFunctionToHlsl
 		for (int i = first; i < s.Count; i++)
 		{
 			arguments.Add(i == first && intrinsic.ReadsInputAttribute ? InputAttribute(s[i])
-				: intrinsic.IsDoubleArgument(i) ? DoubleArgument(s[i])
+				: intrinsic.GetWideArgument(i) is not UsilWideKind.None and UsilWideKind wide ? WideArgument(s[i], wide)
 				: Argument(s[i], IntrinsicArgumentKind(intrinsic, i)));
 		}
 		string call = intrinsic.Template is { } template
@@ -648,12 +648,20 @@ internal sealed class UShaderFunctionToHlsl
 			AppendLine($"{CommentString(inst)}{call};");
 			return;
 		}
-		if (intrinsic.ResultIsDouble)
+		if (intrinsic.WideResult != UsilWideKind.None)
 		{
 			// The words of the result go through a uint2, which the destination's storage then receives like any value.
 			string words = $"words{scratchCount++}";
-			AppendLine($"{CommentString(inst)}uint2 {words};");
-			AppendLine($"{CommentString(inst)}asuint({call}, {words}.x, {words}.y);");
+			if (intrinsic.WideResult == UsilWideKind.Double)
+			{
+				AppendLine($"{CommentString(inst)}uint2 {words};");
+				AppendLine($"{CommentString(inst)}asuint({call}, {words}.x, {words}.y);");
+			}
+			else
+			{
+				AppendLine($"{CommentString(inst)}uint64_t {words}Value = (uint64_t)({call});");
+				AppendLine($"{CommentString(inst)}uint2 {words} = uint2((uint){words}Value, (uint)({words}Value >> 32));");
+			}
 			Assign(inst, inst.DestOperand.Mask.Length == 2 ? words : $"{words}.x", UsilValueKind.UInt);
 			return;
 		}
@@ -678,25 +686,47 @@ internal sealed class UShaderFunctionToHlsl
 	}
 
 	/// <summary>
-	/// Reads a double precision argument from its low and high word.
+	/// Reads a 64-bit argument from its low and high word: a double, or an unsigned or signed 64-bit integer.
 	/// </summary>
-	private static string DoubleArgument(UsilOperand operand)
+	private static string WideArgument(UsilOperand operand, UsilWideKind kind)
 	{
+		string low;
+		string high;
 		if (operand.GetValueCount() < 2)
 		{
-			return $"asdouble({Read(operand, UsilValueKind.UInt)}, 0u)";
+			low = Read(operand, UsilValueKind.UInt);
+			high = "0u";
 		}
-		if (operand.OperandType == UsilOperandType.ImmediateInt && !operand.Negative && !operand.AbsoluteValue)
+		else if (operand.OperandType == UsilOperandType.ImmediateInt && !operand.Negative && !operand.AbsoluteValue)
 		{
-			// A constant is written as a double literal when it has one, such as 0.5L.
-			double value = BitConverter.Int64BitsToDouble(unchecked((long)(((ulong)(uint)operand.ImmInt[1] << 32) | (uint)operand.ImmInt[0])));
-			if (double.IsFinite(value))
+			ulong bits = unchecked(((ulong)(uint)operand.ImmInt[1] << 32) | (uint)operand.ImmInt[0]);
+			double value = BitConverter.Int64BitsToDouble(unchecked((long)bits));
+			if (kind == UsilWideKind.Double && double.IsFinite(value))
 			{
+				// A constant is written as a double literal when it has one, such as 0.5L.
 				string text = value.ToString("R", CultureInfo.InvariantCulture);
 				return text.Contains('.', StringComparison.Ordinal) || text.Contains('E', StringComparison.Ordinal) ? $"{text}L" : $"{text}.0L";
 			}
+			if (kind != UsilWideKind.Double)
+			{
+				// A 64-bit integer constant is written as one literal, such as 0x5851F42D4C957F2Dull.
+				return kind == UsilWideKind.Int64 ? $"(int64_t)0x{bits:X16}ull" : $"0x{bits:X16}ull";
+			}
+			low = $"0x{unchecked((uint)bits):X8}u";
+			high = $"0x{unchecked((uint)(bits >> 32)):X8}u";
 		}
-		return $"asdouble({Read(SelectLanes(operand, [0]), UsilValueKind.UInt)}, {Read(SelectLanes(operand, [1]), UsilValueKind.UInt)})";
+		else
+		{
+			low = Read(SelectLanes(operand, [0]), UsilValueKind.UInt);
+			high = Read(SelectLanes(operand, [1]), UsilValueKind.UInt);
+		}
+		string combined = $"((uint64_t)({high}) << 32 | (uint64_t)({low}))";
+		return kind switch
+		{
+			UsilWideKind.Double => $"asdouble({low}, {high})",
+			UsilWideKind.Int64 => $"(int64_t){combined}",
+			_ => combined,
+		};
 	}
 
 	/// <summary>

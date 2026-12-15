@@ -150,6 +150,22 @@ internal class DxilIntrinsicRoundTripTests
 		}
 		""";
 
+	private const string Int64Source = """
+		cbuffer Data : register(b0) { uint2 seedWords; uint count; uint padding; };
+		float4 frag(float4 position : SV_Position) : SV_Target
+		{
+			uint64_t seed = ((uint64_t)seedWords.y << 32) | seedWords.x;
+			int64_t offset = (int64_t)(int)position.x - 1000;
+			for (uint i = 0; i < count; i++)
+			{
+				seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+			}
+			uint64_t mixed = (seed >> 33) ^ (uint64_t)offset;
+			bool smaller = (int64_t)mixed < offset;
+			return float4((float)(uint)mixed, (float)(uint)(mixed >> 32), smaller ? 1.0 : 0.0, (float)(offset / 3));
+		}
+		""";
+
 	[Test]
 	public async Task WaveAndQuadOperationsCompileWithDxcToTheSameOperations()
 	{
@@ -275,6 +291,21 @@ internal class DxilIntrinsicRoundTripTests
 			await Assert.That(program.Instructions.Count(i => i.InstructionType == UsilInstructionType.Sample)).IsEqualTo(4);
 			await Assert.That(program.Instructions.Count(i => i.InstructionType == UsilInstructionType.LoadResource)).IsEqualTo(4);
 			await DxilRoundTrip.AssertCompilesWithFxc(hlsl);
+		}
+	}
+
+	[Test]
+	public async Task SixtyFourBitIntegerMathCompilesWithDxc()
+	{
+		byte[] original = DxilRoundTrip.CompileDxil(Int64Source, "frag", "ps_6_0");
+		UShaderProgram program = DxilRoundTrip.Decompile(original);
+		string hlsl = DxilRoundTrip.WriteFragment(program);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(program.RequiredFeatures).IsEquivalentTo(new string[] { "Int64" });
+			await DxilRoundTrip.AssertCompilesWithDxc(hlsl);
 		}
 	}
 

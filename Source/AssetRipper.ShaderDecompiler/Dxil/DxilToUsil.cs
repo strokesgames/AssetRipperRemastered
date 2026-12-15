@@ -57,7 +57,6 @@ internal sealed partial class DxilToUsil
 	private int laneRegister = -1;
 	private int nextLane = 4;
 	private int arrayCount;
-	private bool reportedWideInteger;
 	private UsilOperand? jumpFlag;
 
 	/// <summary>
@@ -111,7 +110,7 @@ internal sealed partial class DxilToUsil
 				}
 				if (instruction.Opcode == LlvmOpcode.Phi)
 				{
-					slots[instruction] = new DxilOperandSlot(IsDouble(instruction.Type) ? AllocatePair() : AllocateLane());
+					slots[instruction] = new DxilOperandSlot(IsWide(instruction.Type) ? AllocatePair() : AllocateLane());
 				}
 			}
 		}
@@ -451,18 +450,13 @@ internal sealed partial class DxilToUsil
 
 	private void ConvertInstruction(LlvmInstruction instruction)
 	{
-		if (InvolvesDouble(instruction))
+		if (InvolvesWideValue(instruction))
 		{
-			if (!TryConvertDouble(instruction))
+			if (!TryConvertWideValue(instruction))
 			{
-				Unsupported(instruction, $"double precision {instruction}");
+				Unsupported(instruction, $"64-bit {instruction}");
 			}
 			return;
-		}
-		if (!reportedWideInteger && (IsWideInteger(instruction.Type) || instruction.Operands.Any(o => IsWideInteger(o.Type))))
-		{
-			reportedWideInteger = true;
-			Shader.UnsupportedInstructions.Add("64-bit integer values are computed in 32 bits");
 		}
 		switch (instruction.Opcode)
 		{
@@ -523,11 +517,6 @@ internal sealed partial class DxilToUsil
 				Unsupported(instruction, instruction.Opcode.ToString());
 				break;
 		}
-	}
-
-	private static bool IsWideInteger(LlvmType type)
-	{
-		return type.IsInteger && type.Width > 32;
 	}
 
 	private void ConvertBinary(LlvmInstruction instruction)
@@ -989,7 +978,7 @@ internal sealed partial class DxilToUsil
 	{
 		if (value is LlvmConstant constant)
 		{
-			return IsDouble(constant.Type) ? DoubleImmediate(constant) : Immediate(constant);
+			return IsWide(constant.Type) ? WideImmediate(constant) : Immediate(constant);
 		}
 		if (slots.TryGetValue(value, out DxilValueSlot? slot) && slot is DxilOperandSlot operandSlot)
 		{

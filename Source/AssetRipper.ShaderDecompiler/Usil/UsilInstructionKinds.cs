@@ -40,7 +40,7 @@ internal static class UsilInstructionKinds
 				? UsilValueKind.UInt
 				: UsilValueKind.Float,
 			UsilInstructionType.SampleCountInfo => inst.IsIntUnsigned ? UsilValueKind.UInt : UsilValueKind.Float,
-			UsilInstructionType.Intrinsic or UsilInstructionType.UavAtomic => inst.Intrinsic?.ResultIsDouble == true
+			UsilInstructionType.Intrinsic or UsilInstructionType.UavAtomic => inst.Intrinsic is { WideResult: not UsilWideKind.None }
 				? UsilValueKind.UInt
 				: Storage(inst.Intrinsic?.ResultKind ?? UsilValueKind.Float),
 			_ => UsilValueKind.Float,
@@ -69,9 +69,9 @@ internal static class UsilInstructionKinds
 			}
 			index -= 2;
 		}
-		if (inst.Intrinsic?.IsDoubleArgument(index) == true)
+		if (inst.Intrinsic is { } intrinsic && intrinsic.GetWideArgument(index) != UsilWideKind.None)
 		{
-			// The words of a double are integers.
+			// The words of a 64-bit value are integers.
 			return UsilValueKind.UInt;
 		}
 		IReadOnlyList<UsilValueKind> kinds = inst.Intrinsic?.ArgumentKinds ?? [];

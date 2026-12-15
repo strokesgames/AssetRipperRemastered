@@ -76,23 +76,23 @@ internal sealed class UsilIntrinsic
 	public string? Template { get; set; }
 
 	/// <summary>
-	/// The sources that are double precision values: each is two uint components, the low and the high word, read as
-	/// <c>asdouble(low, high)</c>. Null when there are none.
+	/// Which sources are 64-bit values: each is two uint components, the low and the high word, read as
+	/// <c>asdouble(low, high)</c> for a double and combined into a <c>uint64_t</c> or <c>int64_t</c> for an integer. Null
+	/// when there are none.
 	/// </summary>
-	public IReadOnlyList<bool>? DoubleArguments { get; set; }
+	public IReadOnlyList<UsilWideKind>? WideArguments { get; set; }
 
 	/// <summary>
-	/// Whether the result is a double precision value, stored as its low and high word in the two destination components
-	/// with <c>asuint(value, low, high)</c>.
+	/// Whether the result is a 64-bit value, stored as its low and high word in the two destination components.
 	/// </summary>
-	public bool ResultIsDouble { get; set; }
+	public UsilWideKind WideResult { get; set; }
 
 	/// <summary>
-	/// Whether source <paramref name="index"/> is a double precision value, see <see cref="DoubleArguments"/>.
+	/// The form of source <paramref name="index"/>, see <see cref="WideArguments"/>.
 	/// </summary>
-	public bool IsDoubleArgument(int index)
+	public UsilWideKind GetWideArgument(int index)
 	{
-		return DoubleArguments is { } doubles && index < doubles.Count && doubles[index];
+		return WideArguments is { } wides && index < wides.Count ? wides[index] : UsilWideKind.None;
 	}
 
 	/// <inheritdoc/>
@@ -100,4 +100,27 @@ internal sealed class UsilIntrinsic
 	{
 		return Name;
 	}
+}
+
+/// <summary>
+/// The 64-bit forms of an <see cref="UsilIntrinsic"/> argument or result, which take two uint components.
+/// </summary>
+internal enum UsilWideKind
+{
+	/// <summary>
+	/// A 32-bit value in one component.
+	/// </summary>
+	None,
+	/// <summary>
+	/// A double.
+	/// </summary>
+	Double,
+	/// <summary>
+	/// An unsigned 64-bit integer.
+	/// </summary>
+	UInt64,
+	/// <summary>
+	/// A signed 64-bit integer.
+	/// </summary>
+	Int64,
 }
