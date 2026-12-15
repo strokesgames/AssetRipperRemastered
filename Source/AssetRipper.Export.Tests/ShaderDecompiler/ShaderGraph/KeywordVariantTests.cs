@@ -33,6 +33,15 @@ internal class KeywordVariantTests
 		return blocks;
 	}
 
+	private static Dictionary<SurfaceBlockKind, SurfaceBlock> ColorAndAlpha(SgExpression[] color, SgExpression alpha)
+	{
+		Dictionary<SurfaceBlockKind, SurfaceBlock> blocks = Blocks(SurfaceBlockKind.BaseColor, color);
+		SurfaceBlock block = new(SurfaceBlockKind.Alpha);
+		block.SetRecovered([alpha], "test");
+		blocks.Add(SurfaceBlockKind.Alpha, block);
+		return blocks;
+	}
+
 	private static GraphPassProgram Pass(params string[] keywords)
 	{
 		return new GraphPassProgram(null!, "Universal Forward", "UniversalForward", new ShaderKeywordSet(keywords), null, null);
@@ -58,7 +67,7 @@ internal class KeywordVariantTests
 		SgExpression[] on = [Property(factory, "_TintColor", 0), Property(factory, "_BaseColor", 1), factory.Constant(0)];
 		Dictionary<SurfaceBlockKind, SurfaceBlock> blocks = Blocks(SurfaceBlockKind.BaseColor, off);
 
-		List<SurfaceBlockKind> changed = new KeywordVariantMerger(factory).Merge(blocks, Blocks(SurfaceBlockKind.BaseColor, on), Keyword);
+		List<SurfaceBlockKind> changed = new KeywordVariantMerger(factory, blocks).Merge(Blocks(SurfaceBlockKind.BaseColor, on), Keyword);
 		SgExpression[] merged = blocks[SurfaceBlockKind.BaseColor].Lanes!;
 
 		using (Assert.Multiple())
@@ -78,12 +87,67 @@ internal class KeywordVariantTests
 		SgExpression[] lanes = [Property(factory, "_BaseColor", 0), Property(factory, "_BaseColor", 1), Property(factory, "_BaseColor", 2)];
 		Dictionary<SurfaceBlockKind, SurfaceBlock> blocks = Blocks(SurfaceBlockKind.BaseColor, lanes);
 
-		List<SurfaceBlockKind> changed = new KeywordVariantMerger(factory).Merge(blocks, Blocks(SurfaceBlockKind.BaseColor, lanes), Keyword);
+		List<SurfaceBlockKind> changed = new KeywordVariantMerger(factory, blocks).Merge(Blocks(SurfaceBlockKind.BaseColor, lanes), Keyword);
 
 		using (Assert.Multiple())
 		{
 			await Assert.That(changed).IsEmpty();
 			await Assert.That(blocks[SurfaceBlockKind.BaseColor].Notes).IsEmpty();
+		}
+	}
+
+	[Test]
+	public async Task EachKeywordWrapsOnlyTheLanesItsOwnVariantChanges()
+	{
+		SgExpressionFactory factory = new();
+		SgExpression keywordA = factory.Source(new SgSource(SgSourceKind.Keyword, "_A", 0));
+		SgExpression[] color = [Property(factory, "_BaseColor", 0), Property(factory, "_BaseColor", 1), Property(factory, "_BaseColor", 2)];
+		SgExpression[] tinted = [Property(factory, "_TintColor", 0), color[1], color[2]];
+		SgExpression alpha = Property(factory, "_Alpha", 0);
+		SgExpression alphaB = Property(factory, "_AlphaB", 0);
+		Dictionary<SurfaceBlockKind, SurfaceBlock> blocks = ColorAndAlpha(color, alpha);
+		KeywordVariantMerger merger = new(factory, blocks);
+
+		List<SurfaceBlockKind> changedA = merger.Merge(ColorAndAlpha(tinted, alpha), "_A");
+		List<SurfaceBlockKind> changedB = merger.Merge(ColorAndAlpha(color, alphaB), "_B");
+		List<SurfaceBlockKind> changedC = merger.Merge(ColorAndAlpha(color, alpha), "_C");
+		SgExpression[] mergedColor = blocks[SurfaceBlockKind.BaseColor].Lanes!;
+		SgExpression mergedAlpha = blocks[SurfaceBlockKind.Alpha].Lanes!.Single();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(changedA).IsEquivalentTo([SurfaceBlockKind.BaseColor]);
+			await Assert.That(changedB).IsEquivalentTo([SurfaceBlockKind.Alpha]).Because("the second keyword is compared with the lanes without any keyword, not with the first keyword's selects");
+			await Assert.That(changedC).IsEmpty();
+			await Assert.That(mergedColor[0]).IsSameReferenceAs(factory.Select(keywordA, tinted[0], color[0])).Because("turning on another keyword must not cancel the first one");
+			await Assert.That(mergedColor[1]).IsSameReferenceAs(color[1]);
+			await Assert.That(mergedAlpha).IsSameReferenceAs(factory.Select(factory.Source(new SgSource(SgSourceKind.Keyword, "_B", 0)), alphaB, alpha));
+			await Assert.That(blocks[SurfaceBlockKind.BaseColor].Notes.Count).IsEqualTo(1);
+			await Assert.That(blocks[SurfaceBlockKind.BaseColor].Notes.Single()).Contains("_A");
+			await Assert.That(blocks[SurfaceBlockKind.Alpha].Notes.Single()).Contains("_B");
+		}
+	}
+
+	[Test]
+	public async Task KeywordMergedLastWinsALaneBothKeywordsChange()
+	{
+		SgExpressionFactory factory = new();
+		SgExpression keywordA = factory.Source(new SgSource(SgSourceKind.Keyword, "_A", 0));
+		SgExpression keywordB = factory.Source(new SgSource(SgSourceKind.Keyword, "_B", 0));
+		SgExpression[] off = [Property(factory, "_BaseColor", 0), Property(factory, "_BaseColor", 1), Property(factory, "_BaseColor", 2)];
+		SgExpression[] onA = [Property(factory, "_TintColor", 0), off[1], off[2]];
+		SgExpression[] onB = [Property(factory, "_OtherColor", 0), off[1], off[2]];
+		Dictionary<SurfaceBlockKind, SurfaceBlock> blocks = Blocks(SurfaceBlockKind.BaseColor, off);
+		KeywordVariantMerger merger = new(factory, blocks);
+
+		merger.Merge(Blocks(SurfaceBlockKind.BaseColor, onA), "_A");
+		List<SurfaceBlockKind> changedB = merger.Merge(Blocks(SurfaceBlockKind.BaseColor, onB), "_B");
+		SgExpression lane = blocks[SurfaceBlockKind.BaseColor].Lanes![0];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(changedB).IsEquivalentTo([SurfaceBlockKind.BaseColor]);
+			await Assert.That(lane).IsSameReferenceAs(factory.Select(keywordB, onB[0], factory.Select(keywordA, onA[0], off[0])));
 		}
 	}
 

@@ -34,7 +34,8 @@ internal static class KeywordVariants
 	public static void Merge(GraphProgramLoader loader, GraphTargetKind kind, GraphTargetSettings settings, SgExpressionFactory factory, IReadOnlySet<string> textureNames,
 		IReadOnlyList<GraphKeyword> keywords, IReadOnlyList<string> preferred, GraphPassSet passes, Dictionary<SurfaceBlockKind, SurfaceBlock> blocks, List<string> notes)
 	{
-		KeywordVariantMerger merger = new(factory);
+		// The merger keeps the lanes without any keyword, so each keyword is compared with them and not with the keywords merged before it.
+		KeywordVariantMerger merger = new(factory, blocks);
 		int read = 0;
 		foreach (GraphKeyword keyword in keywords)
 		{
@@ -73,7 +74,7 @@ internal static class KeywordVariants
 			}
 
 			Dictionary<SurfaceBlockKind, SurfaceBlock> withKeyword = new SurfaceExtractor(factory, textureNames, settings.Copy()).Extract(kind, variant);
-			List<SurfaceBlockKind> changed = merger.Merge(blocks, withKeyword, name);
+			List<SurfaceBlockKind> changed = merger.Merge(withKeyword, name);
 			notes.Add(changed.Count > 0
 				? $"Keyword {name} changes {string.Join(", ", changed)}, which became Keyword nodes over the variants with and without it."
 				: $"Keyword {name} changes no block that both of its variants show.");

@@ -14,13 +14,37 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
 /// <c>keyword ? on : off</c>, which the graph writes as a Keyword node, and lanes that are equal stay as they are.
 /// </para>
 /// <para>
-/// Each keyword is merged against the variants without any of them, so with two keywords on, the graph computes the value of
-/// the first keyword's variant alone. A block that only one of the variants recovers keeps the value without the keyword.
+/// Every keyword is compared with the lanes the blocks had before any keyword was merged, which the merger keeps from its
+/// construction, so a keyword only wraps the lanes its own variant changes. Lanes that different keywords change therefore
+/// combine. When two keywords change the same lane and both are on, the keyword merged last wins: its select is the outer one,
+/// and it gives the value of that keyword's variant alone, because no variant with both keywords is read. A block that only
+/// one of the variants recovers keeps the value without the keyword.
 /// </para>
 /// </remarks>
-/// <param name="factory">The factory of both sets of blocks.</param>
-internal sealed class KeywordVariantMerger(SgExpressionFactory factory)
+internal sealed class KeywordVariantMerger
 {
+	private readonly SgExpressionFactory factory;
+	private readonly Dictionary<SurfaceBlockKind, SurfaceBlock> blocks;
+	private readonly Dictionary<SurfaceBlockKind, SgExpression[]> without = [];
+
+	/// <summary>
+	/// Creates a merger for <paramref name="blocks"/> and keeps their current lanes as the lanes without any keyword.
+	/// </summary>
+	/// <param name="factory">The factory of the blocks and of the variants' blocks.</param>
+	/// <param name="blocks">The blocks recovered from the variants without the graph's keywords; changed in place by <see cref="Merge"/>.</param>
+	public KeywordVariantMerger(SgExpressionFactory factory, Dictionary<SurfaceBlockKind, SurfaceBlock> blocks)
+	{
+		this.factory = factory;
+		this.blocks = blocks;
+		foreach ((SurfaceBlockKind kind, SurfaceBlock block) in blocks)
+		{
+			if (GetLanes(block) is { } lanes)
+			{
+				without.Add(kind, lanes);
+			}
+		}
+	}
+
 	/// <summary>
 	/// Whether <paramref name="withKeyword"/> is the variant of <paramref name="without"/> with <paramref name="keyword"/> added
 	/// and no other keyword changed, which is what makes the difference between the two the keyword's own.
@@ -37,19 +61,21 @@ internal sealed class KeywordVariantMerger(SgExpressionFactory factory)
 	}
 
 	/// <summary>
-	/// Merges <paramref name="withKeyword"/> into <paramref name="blocks"/>.
+	/// Merges <paramref name="withKeyword"/> into the blocks.
 	/// </summary>
-	/// <param name="blocks">The blocks without the keyword; changed in place.</param>
-	/// <param name="withKeyword">The blocks recovered with the keyword on.</param>
+	/// <param name="withKeyword">The blocks recovered with the keyword on and the graph's other keywords off.</param>
 	/// <param name="keyword">The keyword.</param>
 	/// <returns>The blocks the keyword changes.</returns>
-	public List<SurfaceBlockKind> Merge(Dictionary<SurfaceBlockKind, SurfaceBlock> blocks, Dictionary<SurfaceBlockKind, SurfaceBlock> withKeyword, string keyword)
+	public List<SurfaceBlockKind> Merge(Dictionary<SurfaceBlockKind, SurfaceBlock> withKeyword, string keyword)
 	{
 		List<SurfaceBlockKind> changed = [];
 		SgExpression condition = factory.Source(new SgSource(SgSourceKind.Keyword, keyword, 0));
 		foreach ((SurfaceBlockKind kind, SurfaceBlock block) in blocks)
 		{
-			if (!withKeyword.TryGetValue(kind, out SurfaceBlock? other) || GetLanes(block) is not { } off || GetLanes(other) is not { } on || on.Length != off.Length)
+			if (!without.TryGetValue(kind, out SgExpression[]? off)
+				|| !withKeyword.TryGetValue(kind, out SurfaceBlock? other)
+				|| GetLanes(other) is not { } on || on.Length != off.Length
+				|| GetLanes(block) is not { } current || current.Length != off.Length)
 			{
 				continue;
 			}
@@ -57,8 +83,16 @@ internal sealed class KeywordVariantMerger(SgExpressionFactory factory)
 			bool differs = false;
 			for (int i = 0; i < merged.Length; i++)
 			{
-				merged[i] = factory.Select(condition, on[i], off[i]);
-				differs |= !ReferenceEquals(on[i], off[i]);
+				if (ReferenceEquals(on[i], off[i]))
+				{
+					// The keyword leaves this lane alone, so the selects of the keywords merged before stay as they are.
+					merged[i] = current[i];
+				}
+				else
+				{
+					merged[i] = factory.Select(condition, on[i], current[i]);
+					differs = true;
+				}
 			}
 			if (!differs)
 			{

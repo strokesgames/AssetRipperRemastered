@@ -192,7 +192,7 @@ public static class ShaderGraphReconstruction
 		result.SettingNotes.AddRange(settings.Notes);
 		if (keywords.Count > 0)
 		{
-			result.Notes.Add("The surface was recovered from the variants without the graph's keywords, with the variants of each keyword alone merged in as Keyword nodes; combinations of keywords use the variant of one of them, and code that only other keyword states run is not in the graph.");
+			result.Notes.Add("The surface was recovered from the variants without the graph's keywords, with the variants of each keyword alone merged in as Keyword nodes; the changes of different keywords combine, a value two keywords change takes the variant of the later keyword when both are on, and code that only other keyword states run is not in the graph.");
 			result.Notes.AddRange(keywordNotes);
 		}
 	}
