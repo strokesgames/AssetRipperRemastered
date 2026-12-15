@@ -122,7 +122,12 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 		}
 		program.AppendLine($"// Translated from Metal. {programs.Variants.Count.ToString(CultureInfo.InvariantCulture)} variants found, {written.Count.ToString(CultureInfo.InvariantCulture)} written in {blocks.Count.ToString(CultureInfo.InvariantCulture)} branches.");
 
-		List<MetalDeclaration> shared = SplitSharedDeclarations(blocks);
+		List<List<MetalDeclaration>> branchDeclarations = blocks.Select(_ => new List<MetalDeclaration>()).ToList();
+		List<MetalDeclaration> shared = MetalSharedDeclarations.Split(blocks.Select(b => (IReadOnlyList<MetalDeclaration>)(b.Writer?.Declarations ?? [])).ToList(), branchDeclarations);
+		for (int i = 0; i < blocks.Count; i++)
+		{
+			blocks[i].Declarations.AddRange(branchDeclarations[i]);
+		}
 		AppendDeclarations(program, shared);
 
 		List<string> passKeywords = written.SelectMany(v => v.Keywords.Keywords).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
@@ -188,70 +193,6 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 				program.AppendLine(line);
 			}
 		}
-	}
-
-	/// <summary>
-	/// Moves the resource declarations every branch makes the same way to the shared part and leaves the rest in the branches.
-	/// </summary>
-	private static List<MetalDeclaration> SplitSharedDeclarations(List<Block> blocks)
-	{
-		List<MetalDeclaration> shared = [];
-		Dictionary<(MetalDeclarationKind, string), List<MetalDeclaration>> byName = [];
-		foreach (Block block in blocks)
-		{
-			foreach (MetalDeclaration declaration in block.Writer?.Declarations ?? [])
-			{
-				if (!byName.TryGetValue((declaration.Kind, declaration.Name), out List<MetalDeclaration>? list))
-				{
-					list = [];
-					byName.Add((declaration.Kind, declaration.Name), list);
-				}
-				list.Add(declaration);
-			}
-		}
-
-		HashSet<(MetalDeclarationKind, string)> sharedKeys = [];
-		foreach (((MetalDeclarationKind kind, string name), List<MetalDeclaration> list) in byName)
-		{
-			if (kind is MetalDeclarationKind.Constant or MetalDeclarationKind.Function)
-			{
-				continue;
-			}
-			if (list.All(d => d.SameAs(list[0])))
-			{
-				sharedKeys.Add((kind, name));
-			}
-		}
-
-		// A loose uniform cannot be shared when a branch declares a constant buffer member of the same name.
-		HashSet<string> bufferMembers = new(StringComparer.Ordinal);
-		foreach (List<MetalDeclaration> list in byName.Where(p => p.Key.Item1 == MetalDeclarationKind.ConstantBuffer).Select(p => p.Value))
-		{
-			foreach (MetalDeclaration buffer in list)
-			{
-				bufferMembers.UnionWith(MetalVariantWriter.GetMemberNames(buffer));
-			}
-		}
-		sharedKeys.RemoveWhere(k => k.Item1 == MetalDeclarationKind.Global && bufferMembers.Contains(k.Item2));
-
-		foreach (Block block in blocks)
-		{
-			foreach (MetalDeclaration declaration in block.Writer?.Declarations ?? [])
-			{
-				if (sharedKeys.Contains((declaration.Kind, declaration.Name)))
-				{
-					if (!shared.Any(d => d.Kind == declaration.Kind && string.Equals(d.Name, declaration.Name, StringComparison.Ordinal)))
-					{
-						shared.Add(declaration);
-					}
-				}
-				else
-				{
-					block.Declarations.Add(declaration);
-				}
-			}
-		}
-		return shared.OrderBy(d => (int)d.Kind).ToList();
 	}
 
 	/// <summary>

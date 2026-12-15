@@ -144,6 +144,13 @@ internal sealed partial class MetalVariantWriter
 			bufferMembers.UnionWith(GetMemberNames(buffer));
 		}
 		merged.RemoveAll(d => d.Kind == MetalDeclarationKind.Global && bufferMembers.Contains(d.Name));
+		foreach (IGrouping<string, string> member in merged.Where(d => d.Kind == MetalDeclarationKind.ConstantBuffer)
+			.SelectMany(d => GetMemberNames(d).Select(m => (Member: m, Buffer: d.Name)))
+			.GroupBy(p => p.Member, p => p.Buffer, StringComparer.Ordinal)
+			.Where(g => g.Count() > 1))
+		{
+			Conflicts.Add($"The constant buffers {string.Join(" and ", member)} both declare {member.Key}.");
+		}
 		Declarations.AddRange(merged.OrderBy(d => (int)d.Kind));
 	}
 
