@@ -4,9 +4,24 @@ namespace AssetRipper.ShaderDecompiler.Vulkan;
 
 internal sealed partial class SpirvToUsil
 {
+	/// <summary>
+	/// The <c>#pragma require</c> feature of WaveActiveAnyTrue, WaveActiveAllTrue and WaveActiveAllEqual.
+	/// </summary>
 	private const string WaveVoteFeature = "WaveVote";
+
+	/// <summary>
+	/// The <c>#pragma require</c> feature of the ballot functions and their bit counts.
+	/// </summary>
 	private const string WaveBallotFeature = "WaveBallot";
+
+	/// <summary>
+	/// The <c>#pragma require</c> feature of the wave reductions and prefix operations.
+	/// </summary>
 	private const string WaveMathFeature = "WaveMath";
+
+	/// <summary>
+	/// The <c>#pragma require</c> feature of the quad read functions.
+	/// </summary>
 	private const string QuadShuffleFeature = "QuadShuffle";
 
 	/// <summary>
@@ -15,10 +30,18 @@ internal sealed partial class SpirvToUsil
 	private const uint SubgroupScope = 3;
 
 	/// <summary>
-	/// The group operations of OpGroupNonUniform arithmetic.
+	/// The group operation of OpGroupNonUniform arithmetic over the whole wave.
 	/// </summary>
 	private const uint ReduceOperation = 0;
+
+	/// <summary>
+	/// The group operation of OpGroupNonUniform arithmetic over the lanes up to and including this one.
+	/// </summary>
 	private const uint InclusiveScanOperation = 1;
+
+	/// <summary>
+	/// The group operation of OpGroupNonUniform arithmetic over the lanes before this one.
+	/// </summary>
 	private const uint ExclusiveScanOperation = 2;
 
 	/// <summary>
