@@ -8,7 +8,6 @@ using AssetRipper.SourceGenerated;
 using AssetRipper.SourceGenerated.Classes.ClassID_48;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Subclasses.SerializedSubShader;
-using ShaderGraphDetector = AssetRipper.ShaderDecompiler.ShaderGraph.ShaderGraphDetector;
 using UniversalShaderGraphReconstructor = AssetRipper.ShaderDecompiler.ShaderGraph.UniversalShaderGraphReconstructor;
 
 namespace AssetRipper.Tests.ShaderRecovery;
@@ -276,7 +275,7 @@ internal class DecompiledShaderExporterTests
 	}
 
 	[Test]
-	public async Task ShaderFromAnotherEditorWithShaderGraphsMaterialEditorIsListedButNotReconstructed()
+	public async Task ShaderFromAnotherEditorWithShaderGraphsMaterialEditorIsNotTakenForAGraph()
 	{
 		// Amplify Shader Editor's URP shaders copy Shader Graph's material editor and fallback but name their passes differently.
 		IShader shader = CreateShader();
@@ -294,11 +293,7 @@ internal class DecompiledShaderExporterTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(entry.ShaderGraph!.Outcome).IsEqualTo(ShaderGraphOutcome.Failed);
-			await Assert.That(entry.ShaderGraph.Evidence).IsEqualTo("material editor UnityEditor.ShaderGraphUnlitGUI");
-			await Assert.That(entry.ShaderGraph.TargetId).IsEmpty().Because("the Universal tags are not taken as the target of a graph nothing else confirms");
-			await Assert.That(entry.ShaderGraph.Reasons[0]).IsEqualTo(ShaderGraphDetector.UnconfirmedEditorReason);
-			await Assert.That(entry.ShaderGraph.FilePath).IsEmpty();
+			await Assert.That(entry.ShaderGraph).IsNull().Because("a shader nothing but a copied material editor marks is not a Shader Graph candidate");
 			await Assert.That(fileSystem.File.Exists("/project/Assets/Shader/Example (Reconstructed).shadergraph")).IsFalse();
 			await Assert.That(fileSystem.File.ReadAllText(ShaderPath)).IsEqualTo(DecompiledText);
 		}

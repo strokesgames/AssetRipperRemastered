@@ -19,8 +19,8 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph;
 /// </para>
 /// <para>
 /// Other shader editors, such as Amplify Shader Editor, copy the fallback and Shader Graph's URP material editors but name their
-/// passes differently. A material editor without Shader Graph's pass names is still reported as evidence, so the shader is listed
-/// with its reason, but it is <see cref="GraphTargetKind.Unsupported"/> and never rebuilt as a Universal graph.
+/// passes differently. A Universal shader whose only mark is such a material editor is not taken for a Shader Graph
+/// (<see cref="GraphTargetKind.None"/>): it is neither rebuilt nor listed as a failed graph.
 /// </para>
 /// <para>
 /// This is the only detector: the export's <see cref="Reconstruction.ShaderGraphOrigin"/> and the reconstruction both use it,
@@ -34,12 +34,6 @@ internal static class ShaderGraphDetector
 	/// The fallback every generated Shader Graph shader declares.
 	/// </summary>
 	public const string FallbackError = "Hidden/Shader Graph/FallbackError";
-
-	/// <summary>
-	/// Why a shader whose only mark of Shader Graph is its material editor is not rebuilt.
-	/// </summary>
-	internal const string UnconfirmedEditorReason = "Only the material editor names Shader Graph; the pass names are not Shader Graph's, as in "
-		+ "shaders other editors write with its material editor, so the shader is not rebuilt as a graph.";
 
 	private const string ShaderGraphTag = "ShaderGraphShader";
 	private const string TargetIdTag = "ShaderGraphTargetId";
@@ -126,14 +120,14 @@ internal static class ShaderGraphDetector
 			return GraphTargetKind.None;
 		}
 
-		string declaredTargetId = targetId;
 		GraphTargetKind kind = GetTarget(ref targetId, pipeline, materialType);
 		if (!confirmed && kind is GraphTargetKind.UniversalLit or GraphTargetKind.UniversalUnlit)
 		{
-			// The Universal tags would make it a graph the reconstruction rebuilds, but nothing else confirms that Shader Graph wrote it.
-			targetId = declaredTargetId;
-			reason = UnconfirmedEditorReason;
-			return GraphTargetKind.Unsupported;
+			// The Universal tags would make it a graph the reconstruction rebuilds, but nothing else confirms that Shader Graph wrote
+			// it, and other shader editors use Shader Graph's material editors, so it is not taken for a graph at all.
+			targetId = string.Empty;
+			evidence = string.Empty;
+			return GraphTargetKind.None;
 		}
 		if (kind == GraphTargetKind.Unsupported)
 		{

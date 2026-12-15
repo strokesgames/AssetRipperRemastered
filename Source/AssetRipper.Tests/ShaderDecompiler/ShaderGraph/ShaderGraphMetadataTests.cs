@@ -91,10 +91,10 @@ internal class ShaderGraphMetadataTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(otherKind).IsEqualTo(GraphTargetKind.Unsupported);
+			await Assert.That(otherKind).IsEqualTo(GraphTargetKind.None).Because("other shader editors use Shader Graph's material editors");
 			await Assert.That(otherId).IsEmpty();
-			await Assert.That(otherEvidence).IsEqualTo("material editor UnityEditor.ShaderGraphUnlitGUI");
-			await Assert.That(otherReason).IsEqualTo(ShaderGraphDetector.UnconfirmedEditorReason);
+			await Assert.That(otherEvidence).IsEmpty();
+			await Assert.That(otherReason).IsEmpty();
 			await Assert.That(graphKind).IsEqualTo(GraphTargetKind.UniversalUnlit).Because("Shader Graph's pass names confirm the material editor");
 			await Assert.That(graphId).IsEqualTo("UniversalUnlitSubTarget");
 			await Assert.That(graphEvidence).IsEqualTo("material editor UnityEditor.ShaderGraphUnlitGUI");
