@@ -30,6 +30,7 @@ internal sealed class UShaderFunctionToHlsl
 	private readonly string baseIndent;
 	private int indentLevel;
 	private int scratchCount;
+	private int switchDepth;
 
 	/// <summary>
 	/// Creates a writer for <paramref name="shader"/>.
@@ -56,6 +57,7 @@ internal sealed class UShaderFunctionToHlsl
 	{
 		stringBuilder.Clear();
 		UnhandledInstructions.Clear();
+		switchDepth = 0;
 
 		AppendLine(functionInterface.Declaration);
 		AppendLine("{");
@@ -384,6 +386,10 @@ internal sealed class UShaderFunctionToHlsl
 			case UsilInstructionType.EndIf:
 			case UsilInstructionType.EndLoop:
 			case UsilInstructionType.EndSwitch:
+				if (inst.InstructionType == UsilInstructionType.EndSwitch && switchDepth > 0)
+				{
+					switchDepth--;
+				}
 				indentLevel--;
 				AppendLine($"{CommentString(inst)}}}");
 				break;
@@ -400,6 +406,7 @@ internal sealed class UShaderFunctionToHlsl
 			case UsilInstructionType.Switch:
 				AppendLine($"{CommentString(inst)}switch ({Read(s[0], UsilValueKind.Int)}) {{");
 				indentLevel++;
+				switchDepth++;
 				break;
 			case UsilInstructionType.Case:
 				AppendLine($"{CommentString(inst)}case {Read(s[0], UsilValueKind.Int)}:");
@@ -590,7 +597,7 @@ internal sealed class UShaderFunctionToHlsl
 		{
 			arguments.Add($"{scratch}.w");
 		}
-		AppendLine($"{type}4 {scratch} = 0;");
+		DeclareScratch(string.Empty, $"{type}4", scratch, "0");
 		AppendLine($"{ResourceName(s[0])}.GetDimensions({string.Join(", ", arguments)});");
 
 		string value = $"{scratch}{ResultSwizzle(s[0], true)}";
@@ -616,7 +623,7 @@ internal sealed class UShaderFunctionToHlsl
 		if (s.Count > 0 && s[0].OperandType == UsilOperandType.ResourceRegister)
 		{
 			string scratch = $"sampleinfo{scratchCount++}";
-			AppendLine($"uint3 {scratch} = 0;");
+			DeclareScratch(string.Empty, "uint3", scratch, "0");
 			AppendLine($"{ResourceName(s[0])}.GetDimensions({scratch}.x, {scratch}.y, {scratch}.z);");
 			count = $"{scratch}.z";
 		}
@@ -659,8 +666,8 @@ internal sealed class UShaderFunctionToHlsl
 			}
 			else
 			{
-				AppendLine($"{CommentString(inst)}uint64_t {words}Value = (uint64_t)({call});");
-				AppendLine($"{CommentString(inst)}uint2 {words} = uint2((uint){words}Value, (uint)({words}Value >> 32));");
+				DeclareScratch(CommentString(inst), "uint64_t", $"{words}Value", $"(uint64_t)({call})");
+				DeclareScratch(CommentString(inst), "uint2", words, $"uint2((uint){words}Value, (uint)({words}Value >> 32))");
 			}
 			Assign(inst, inst.DestOperand.Mask.Length == 2 ? words : $"{words}.x", UsilValueKind.UInt);
 			return;
@@ -829,7 +836,7 @@ internal sealed class UShaderFunctionToHlsl
 		string original = $"atomic{scratchCount++}";
 		string function = intrinsic.Name == "InterlockedMin" ? "min" : "max";
 		string comment = CommentString(inst);
-		AppendLine($"{comment}uint {previous} = {target};");
+		DeclareScratch(comment, "uint", previous, target);
 		AppendLine($"{comment}[allow_uav_condition] while (true) {{");
 		indentLevel++;
 		AppendLine($"{comment}uint {original};");
@@ -1084,7 +1091,7 @@ internal sealed class UShaderFunctionToHlsl
 		{
 			// Some components live in the uint variable and some in the float one: compute once, then store each part.
 			string scratch = $"split{scratchCount++}";
-			AppendLine($"{CommentString(inst)}{TypeName(kind)}{(storage.Length > 1 ? storage.Length.ToString(CultureInfo.InvariantCulture) : string.Empty)} {scratch} = {value};");
+			DeclareScratch(CommentString(inst), $"{TypeName(kind)}{(storage.Length > 1 ? storage.Length.ToString(CultureInfo.InvariantCulture) : string.Empty)}", scratch, value);
 			foreach ((UsilOperand part, int[] positions) in SplitByStorage(dest))
 			{
 				string lanes = storage.Length > 1 ? $".{string.Concat(positions.Select(p => UsilConstants.MaskChars[p]))}" : string.Empty;
@@ -1204,6 +1211,31 @@ internal sealed class UShaderFunctionToHlsl
 	private static string CommentString(UsilInstruction inst)
 	{
 		return inst.Commented ? "//" : string.Empty;
+	}
+
+	/// <summary>
+	/// Declares a scratch variable with its first value.
+	/// </summary>
+	/// <remarks>
+	/// Case labels share the scope of their switch, and DXC, like C++, rejects a jump to a later case label that skips an
+	/// initialized declaration; FXC accepts it. Inside a switch the declaration and the assignment are therefore two
+	/// statements. Outside one the declaration keeps its initializer.
+	/// </remarks>
+	/// <param name="prefix">The comment prefix of the instruction, or an empty string.</param>
+	/// <param name="type">The HLSL type, such as <c>uint4</c>.</param>
+	/// <param name="name">The variable name.</param>
+	/// <param name="value">The first value.</param>
+	private void DeclareScratch(string prefix, string type, string name, string value)
+	{
+		if (switchDepth > 0)
+		{
+			AppendLine($"{prefix}{type} {name};");
+			AppendLine($"{prefix}{name} = {value};");
+		}
+		else
+		{
+			AppendLine($"{prefix}{type} {name} = {value};");
+		}
 	}
 
 	private void AppendLine(string line)
