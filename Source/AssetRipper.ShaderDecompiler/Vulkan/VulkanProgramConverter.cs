@@ -56,7 +56,9 @@ internal static class VulkanProgramConverter
 		}
 		if (stage == ShaderType.Vertex && !converter.RemovedPositionFlip && WritesPosition(converter.Program))
 		{
+			// The flip stays in the code, which Direct3D then applies a second time.
 			report.Reasons.Add("Unity's clip-space Y flip was not found at the end of the vertex program; the output may be upside down.");
+			report.Status = DecompilationStatus.Partial;
 		}
 		return new Dx11ConvertedProgram(null, converter.Program, bindings.Parameters);
 	}

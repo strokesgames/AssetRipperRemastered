@@ -60,6 +60,21 @@ internal class VulkanProgramConverterTests
 	}
 
 	[Test]
+	public async Task VertexStageWithoutTheYFlipIsPartial()
+	{
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), null), PositionAndTexcoord);
+		StageReport report = new("Vertex", "SPIRV", 0);
+
+		VulkanProgramConverter.Convert(data, new ShaderParameters(), VulkanTestPrograms.Unity6, ShaderType.Vertex, report);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(report.Status).IsEqualTo(DecompilationStatus.Partial).Because("the position may be upside down");
+			await Assert.That(report.Reasons).Contains(r => r.Contains("upside down", StringComparison.Ordinal));
+		}
+	}
+
+	[Test]
 	public async Task UnlitProgramCompilesLikeTheEquivalentHlsl()
 	{
 		// The same computation written by hand; FXC compiles equivalent code to the same instructions.
