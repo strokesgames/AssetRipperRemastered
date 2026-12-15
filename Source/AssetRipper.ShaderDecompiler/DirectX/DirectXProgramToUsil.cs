@@ -692,10 +692,17 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 
 		UsilOperand?[] byComponent = new UsilOperand?[4];
 		List<(int DestLane, int SourceLane)> copies = [];
+		List<int> zeroLanes = [];
+		int sizeCount = GetSizeComponentCount(resourceDimensions.GetValueOrDefault(resource.GetIndex(0), ResourceDimension.texture2d));
 		foreach (int lane in dest.Swizzle)
 		{
 			int component = resource.Swizzle.Length == 4 ? resource.Swizzle[lane] : resource.Swizzle.Length > 0 ? resource.Swizzle[0] : lane;
-			if (byComponent[component] is null)
+			if (component < 3 && component >= sizeCount)
+			{
+				// resinfo returns 0 for size components the resource does not have, and GetDimensions has no parameter for them.
+				zeroLanes.Add(lane);
+			}
+			else if (byComponent[component] is null)
 			{
 				byComponent[component] = Fill(dest, [lane], ImmediateKind.Float);
 			}
@@ -715,6 +722,15 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		}
 		Instructions.Add(usilInst);
 
+		foreach (int lane in zeroLanes)
+		{
+			UsilInstruction zero = new();
+			zero.InstructionType = UsilInstructionType.Move;
+			zero.DestOperand = Fill(dest, [lane], ImmediateKind.Float);
+			zero.SrcOperands.Add(new UsilOperand(0f));
+			Instructions.Add(zero);
+		}
+
 		foreach ((int destLane, int sourceLane) in copies)
 		{
 			UsilInstruction copy = new();
@@ -733,6 +749,19 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 			reciprocal.SrcOperands.Add(Fill(dest, dest.Swizzle, ImmediateKind.Float));
 			Instructions.Add(reciprocal);
 		}
+	}
+
+	/// <summary>
+	/// The number of size components (width, height, depth or elements) GetDimensions returns for a resource.
+	/// </summary>
+	private static int GetSizeComponentCount(ResourceDimension dimension)
+	{
+		return dimension switch
+		{
+			ResourceDimension.buffer or ResourceDimension.texture1d => 1,
+			ResourceDimension.texture2darray or ResourceDimension.texture3d or ResourceDimension.texture2dmsarray or ResourceDimension.texturecubearray => 3,
+			_ => 2,
+		};
 	}
 
 	private UsilInstruction Condition(ShdrInstruction inst)
