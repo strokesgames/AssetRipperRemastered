@@ -31,11 +31,11 @@ For every shader asset:
 | Nothing could be decompiled: no supported graphics API, every program unsupported, a decompiler error, or a project for Unity before 5.6 | The dummy shader, exactly as without the option | `DummyFallback` |
 | The shader asset holds its own source text (some old or editor-built shaders) | That text, as AssetRipper already does | `Source` |
 
-A shader is decompiled from one graphics API: Direct3D 11 when the game has it, otherwise the first of Vulkan, Metal, OpenGL ES 3, OpenGL Core and OpenGL ES 2 that it has. Whatever the source API, the output is HLSL in Direct3D's conventions, so the exported shaders work in a Windows editor and Unity compiles them for every platform. A shader that is only partly decompiled (for example one pass uses a geometry program, or a few variants fail) is still exported decompiled, because the rest of it is real; the report lists what is missing.
+A shader is decompiled from one graphics API: Direct3D 11 when the game has it, otherwise the first of Vulkan, Metal, OpenGL ES 3, OpenGL Core and OpenGL ES 2 that it has. Whatever the source API, the output is HLSL in Direct3D's conventions, so the exported shaders work in a Windows editor and Unity compiles them for every platform. A shader that is only partly decompiled (for example one pass uses a geometry program on an API whose geometry programs are not converted, or a few variants fail) is still exported decompiled, because the rest of it is real; the report lists what is missing.
 
 The decompiled ShaderLab keeps the properties with their attributes and defaults, the sub-shader and pass tags, LOD, every render state (blending per render target, depth, culling, stencil with property references, color mask, offset, conservative rasterization), `UsePass`, `GrabPass`, `Fallback`, `CustomEditor`, `CustomEditorForRenderPipeline` and `Dependency`. Each pass has one `HLSLPROGRAM` with:
 
-- `#pragma vertex`, `#pragma fragment` and the shader model of the original programs;
+- `#pragma vertex`, `#pragma fragment` and the shader model of the original programs, and for passes with geometry, hull and domain programs also `#pragma geometry`, `#pragma hull`, `#pragma domain` and `#pragma require geometry` or `#pragma require tessellation tessHW` (see [Geometry and tessellation](#geometry-and-tessellation));
 - `multi_compile` and `shader_feature_local` lines rebuilt from the keyword variants the build contains (`multi_compile_instancing` when an instanced variant exists), so Unity compiles the same variants;
 - the constant buffers, textures, samplers and buffers of all variants, shared where they are identical, with members at the offsets Unity's metadata records;
 - one branch per distinct program pair, selected by the keywords of its variant.
@@ -46,14 +46,14 @@ Unsupported instructions are never silently dropped: an instruction the decompil
 
 | Graphics API | Programs | Status in this beta |
 |---|---|---|
-| Direct3D 11 / 12 | DXBC (Shader Model 4.0 and 5.0) | Decompiled: vertex and fragment programs |
+| Direct3D 11 / 12 | DXBC (Shader Model 4.0 and 5.0) | Decompiled: vertex, fragment, geometry, hull and domain programs |
 | Direct3D 11 / 12 | DXIL (Shader Model 6, `#pragma use_dxc`) | Decompiled: vertex and fragment programs, written for Shader Model 5 |
 | Vulkan | SPIR-V (SMOL-V compressed) | Decompiled: vertex and fragment programs |
 | OpenGL ES 3, OpenGL Core, OpenGL ES 2 | GLSL | Decompiled: vertex and fragment programs |
 | Metal | MSL | Decompiled: vertex and fragment programs |
 | Direct3D 9, Direct3D 11 feature level 9 | | Not decompiled; dummy fallback |
 
-On every API, geometry, hull and domain programs (and Metal tessellation, mesh and object functions) are not converted: the pass keeps its vertex and fragment programs and is reported as partial. Compute shaders are a different asset type and are exported as before.
+Geometry, hull and domain programs are converted from DXBC. On the other APIs (DXIL, Vulkan, OpenGL) they, and Metal tessellation, mesh and object functions, are not converted yet: the pass keeps its vertex and fragment programs and is reported as partial. Compute shaders are a different asset type and are exported as before.
 
 How each converter works and what it does not cover yet:
 
@@ -66,6 +66,19 @@ How each converter works and what it does not cover yet:
 Normal maps differ between platforms: Android and other mobile builds sample them as RGB, while Direct3D and desktop builds store two channels (DXT5nm or BC5). The OpenGL, Vulkan and Metal converters rewrite the samples of textures that the shader's properties mark `[Normal]` for programs from mobile build targets (Android, Magic Leap, iOS, tvOS and visionOS), so they read correctly in an editor with either mobile encoding (RGB or DXT5nm-style). Desktop Vulkan and macOS Metal programs already read normal maps the way an editor stores them; OpenGL programs from other targets get a helper for the RGB form.
 
 Windows games of Unity 2019 and later usually contain only Direct3D 11 programs, which Direct3D 12 players also use. Android games usually have Vulkan and OpenGL ES 3 programs (Vulkan is preferred), and macOS and iOS games Metal programs.
+
+### Geometry and tessellation
+
+A pass whose Direct3D 11 variants have geometry programs, or hull and domain programs, is written with all of its stages:
+
+- **Pragmas.** `#pragma geometry geom`, `#pragma hull hull` and `#pragma domain domain` next to the vertex and fragment pragmas, `#pragma require geometry` or `#pragma require tessellation tessHW`, and the shader model of the original programs (hull and domain programs are Shader Model 5, so such a pass gets `#pragma target 5.0`). Unity compiles the pass with the same stages on every API that has them; with the `require` lines, Unity does not use the sub-shader on hardware without them (geometry programs on Metal, both on OpenGL ES without tessellation and geometry support), as for the original shader.
+- **Interfaces.** Each interface between two stages is a struct written from the signatures: `v2h` (vertex to hull), `h2d` (hull control points to domain), `patchconstants`, `v2g` or `d2g` (to geometry), `v2f`, `d2f` or `g2f` (to fragment). A consumer whose input signature differs from the producer's output gets its own struct, so every stage keeps exactly its original signatures, patch constants included, and the fragment program's interpolation modifiers stay on the struct it reads.
+- **Geometry programs.** The attributes `[maxvertexcount(n)]` and `[instance(n)]`, the input primitive (`point`, `line`, `triangle`, `lineadj`, `triangleadj` or an `InputPatch`), the primitive and instance IDs as parameters, and one stream parameter per stream (`PointStream`, `LineStream` or `TriangleStream`). Each emit copies the output registers into the stream's struct and appends it; cut becomes `RestartStrip()`.
+- **Hull programs.** The control point function carries `[domain]`, `[partitioning]`, `[outputtopology]`, `[outputcontrolpoints]`, `[patchconstantfunc]` and `[maxtessfactor]`; a program without a control point phase returns its input control point. Each fork and join phase becomes a function that writes the patch constants into an array, and the patch constant function calls them in program order, the ones with several instances in an unrolled loop, so the compiler builds the same phases again.
+- **Domain programs.** `[domain]`, the patch constant struct, the `OutputPatch` and the domain location (`float3` for triangles, `float2` for quads and isolines).
+- **Indexed inputs.** Vertices and control points are read through one accessor macro per input register, such as `geom_icp0(i, k)`, which keeps reads with a computed vertex index as indexed input reads instead of copies.
+
+The stages are written only when every written variant of the pass has the same set of them and all of them were converted. Otherwise, for example when a geometry program is DXIL or cannot be read, the pass is written with its vertex and fragment programs only, the stages are listed as unsupported and the reason is reported. A geometry, domain or control point program that indexes its outputs with a computed register fails, because the output registers are separate variables.
 
 ## The shader recovery report
 
@@ -123,6 +136,16 @@ The counts leave out the shaders without passes, for which Unity substitutes its
 - Metal: 16 of 20 images are pixel-identical and 4 differ by at most one level in a few pixels.
 - Shader Graph: with the two rebuilt corpus graphs in place of the originals, both render pixel-identically to the originals (measured before the final review fixes).
 
+**Geometry and tessellation** (Direct3D 11 DXBC, test tool with every written variant compiled with the Direct3D compiler and compared with the original programs):
+
+| Source | Stages | Compile | Original interface | Instructions (recompiled/original) | Opcode similarity |
+|---|---|---|---|---|---|
+| Second test corpus: geometry with strips and the primitive ID, instanced geometry with lines, triangle and quad tessellation | 2 geometry, 2 hull, 2 domain | 6 of 6 | 6 of 6 | geometry 133/131, hull 30/30, domain 63/63 | 0.966, 1.000, 1.000 |
+| Lethal Company, the HDRP tessellated Shader Graph, all 264 variants of 6 passes | 264 hull, 264 domain | 528 of 528 | hull 264 of 264, domain 252 of 264 | hull 38,333/41,237, domain 23,402/22,216 | 0.956, 0.934 |
+| Unity's `Hidden/VR/BlitFromTex2DToTexArraySlice` (Lethal Company, Gorilla Tag), Valve's VR silhouette (Gorilla Tag), Among Us' mesh shadow caster | 7 geometry | 7 of 7 | 7 of 7 | 517/517 | 0.999 |
+
+In those passes the vertex and fragment programs compile too, and the second corpus's geometry and tessellation shaders, which were reported as partial before, are complete. The two extra geometry instructions come from a loop exit written as `if` and `break` instead of one conditional break, and the hull programs of the HDRP shader are 7% shorter because the compiler folds parts of the decompiled patch constant code further; the 12 domain programs that differ in their interface are the debug display pass, whose atomic counter writes are not translated yet. The second corpus's DXIL twins (`#pragma use_dxc`) keep the previous output: their geometry, hull and domain programs are DXIL, which is not converted for these stages.
+
 Content Warning's decompiled shaders were also compared with the game's store screenshots in matched views, before the merge. Most matched colors (grass, house walls, corridor brightness) agree closely; bushes and the upper sky come out more saturated than in the screenshots. No difference could be traced to a decompiled shader; the likely but unconfirmed cause is bloom and the game's runtime post-processing.
 
 **Release build.** The Native AOT publish has the same three trim and AOT warnings as before (SwaggerThemes and SharpGLTF) and no new ones. The released Windows x64 executable is 145.7 MB, 4.1 MB (2.9%) more than 2.0.0-remastered.1's. Its exports of the three corpus builds write the same shader files as the Debug build.
@@ -151,7 +174,7 @@ For other reconstructors: the export calls the `IShaderGraphReconstructor` insta
 
 ## Limitations
 
-- Geometry, hull and domain programs, Metal tessellation, mesh and object functions, and compute programs are not converted.
+- Geometry, hull and domain programs are converted from DXBC only; DXIL, Vulkan and OpenGL geometry, hull and domain programs, Metal tessellation, mesh and object functions, and compute programs are not converted. Geometry and tessellation output has been compiled with the Direct3D compiler, not yet imported into Unity.
 - Each converter has instructions it does not translate yet (listed under [Platforms](#platforms)); they are marked `// ERROR:` in the HLSL or fail the variant, and the report always says so.
 - Normal maps: samples are converted only for textures that the shader's properties mark `[Normal]`. A mobile shader that samples a normal map through a texture without that flag reads it in the wrong encoding in an editor. The Metal conversion for iOS has unit tests only (there is no iOS build in the corpus).
 - OpenGL programs keep OpenGL's conventions (reversed depth off, texture origin at the bottom, mobile quality paths), and mobile programs (OpenGL ES, Metal) keep only the uniforms and inputs they use, so their constant buffer layouts can differ from the Direct3D original. Unity binds by name, so this does not stop them from working.
@@ -171,8 +194,9 @@ For other reconstructors: the export calls the `IShaderGraphReconstructor` insta
 - `Source/AssetRipper.Export.UnityProjects/Shaders/Decompilation`: `DecompiledShaderExporter` (decompiles each shader, writes the text or the dummy fallback, calls the Shader Graph reconstructor), `ShaderRecoveryExport` (adds the exporter when the settings ask for it and keeps the report of the game's last export), `ShaderRecoveryReportPostExporter` and `ShaderRecoveryReportWriter` (the report).
 - Upstream files: `ExportHandler.cs` gets a using, one line that attaches the exporter and one line for the report post-exporter; `ExportSettings.cs` gets `EnableShaderGraphReconstruction` and its log line; `ShaderExportModeDropDownSetting.cs` labels the Decompile option "Decompilation (Beta)" with its description in the free edition, instead of "not available"; `SettingsPage.cs` gets two calls that open and close the tabs and loses upstream's disabled Static Mesh Separation checkbox (the fork's own checkbox and the Additional Features tab are in `SettingsPage.AdditionalFeatures.cs`); `Localizations/en_US.json` gets the new texts. `ProjectExporter.Overrides.cs` is unchanged: `ShaderRecoveryExport` replaces the shader exporter only when the format is Decompile, so Dummy Shader and Yaml Asset work as before.
 - The decompiler writes no files and starts no processes. The Direct3D compiler wrapper in the decompiler project is used only by the test tool and the tests, not by the export.
-- Tests: `Source/AssetRipper.Export.Tests/ShaderRecovery` (the exporter with its fallbacks, the report, the Shader Graph hook, whole exports through `ExportHandler`), `Source/AssetRipper.Export.Tests/ShaderDecompiler` (the decompiler, with round trips through the Direct3D compiler on Windows), `Source/AssetRipper.GUI.Web.Tests` (the settings page tabs, a save that posts what a browser posts, saved settings, the MCP settings and `shader_report`).
-- Test tool: `Source/AssetRipper.Tools.ShaderDecompilerTester` loads a game, decompiles every shader, compiles every written variant with the Direct3D shader compiler, compares the result with the original programs and checks Unity's sampler naming rules.
+- Geometry and tessellation: `DirectX/DirectXProgramToUsil.Stages.cs` (declarations, vertex and control point operands, the hull phase split), `Usil/UsilStageInfo.cs` (what these stages declare), `Hlsl/HlslStageChainWriter*.cs` and `Hlsl/HlslStageStructs.cs` (the structs and entry functions), `ShaderLab/PassProgramWriter.Stages.cs` (pragmas and the fallback). Another converter can feed the same writer by producing USIL programs with a `UsilStageInfo`: a hull program's patch constant code goes into `UsilStageInfo.Phases` and writes `PatchConstantRegister` operands.
+- Tests: `Source/AssetRipper.Export.Tests/ShaderRecovery` (the exporter with its fallbacks, the report, the Shader Graph hook, whole exports through `ExportHandler`), `Source/AssetRipper.Export.Tests/ShaderDecompiler` (the decompiler, with round trips through the Direct3D compiler on Windows; `Geometry` has the geometry and tessellation round trips), `Source/AssetRipper.GUI.Web.Tests` (the settings page tabs, a save that posts what a browser posts, saved settings, the MCP settings and `shader_report`).
+- Test tool: `Source/AssetRipper.Tools.ShaderDecompilerTester` loads a game, decompiles every shader, compiles every written variant (geometry, hull and domain stages included) with the Direct3D shader compiler, compares the result with the original programs (signatures, patch constant signature included, constant buffers, bindings and instructions) and checks Unity's sampler naming rules. `--dump-programs` writes the original and recompiled container of each compiled stage for disassembly.
 
 ## Credits
 
