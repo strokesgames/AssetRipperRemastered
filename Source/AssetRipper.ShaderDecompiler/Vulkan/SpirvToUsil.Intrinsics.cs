@@ -117,6 +117,8 @@ internal sealed partial class SpirvToUsil
 					Emit(UsilInstructionType.Multiply, dest, Argument(instruction, 0, count), Copy(scale));
 				}
 				return true;
+			case GlslStd450.Determinant:
+				return ConvertDeterminant(instruction);
 			case GlslStd450.Modf:
 				return ConvertModf(instruction);
 			case GlslStd450.ModfStruct:
@@ -151,6 +153,94 @@ internal sealed partial class SpirvToUsil
 	private void EmitFloatCall(UsilOperand dest, string name, UsilOperand source)
 	{
 		Emit(UsilInstructionType.Intrinsic, dest, source).Intrinsic = new UsilIntrinsic(name, UsilValueKind.Float, UsilValueKind.Float);
+	}
+
+	/// <summary>
+	/// The determinant of a 2x2, 3x3 or 4x4 matrix, from its vectors (the determinant of the transpose is the same).
+	/// </summary>
+	/// <remarks>
+	/// 2x2: <c>a.x * b.y - b.x * a.y</c>. 3x3: <c>dot(a, cross(b, c))</c>. 4x4: the six 2x2 minors of the first two
+	/// vectors times the complementary minors of the last two, as two dot products.
+	/// </remarks>
+	private bool ConvertDeterminant(SpirvInstruction instruction)
+	{
+		SpirvValue matrix = GetValue(instruction[4]);
+		if (matrix.Elements is not { } vectors || vectors.Any(v => v.Operand is null || v.Count != vectors.Length) || vectors.Length is < 2 or > 4)
+		{
+			return false;
+		}
+		UsilOperand[] v = vectors.Select(e => Copy(e.Operand!)).ToArray();
+		UsilOperand dest = DefineResult(instruction);
+		switch (v.Length)
+		{
+			case 2:
+				{
+					UsilOperand product = NewTemporary(1);
+					Emit(UsilInstructionType.Multiply, product, Select(v[1], [0]), Select(v[0], [1]));
+					UsilOperand negated = Copy(product);
+					negated.Negative = true;
+					Emit(UsilInstructionType.MultiplyAdd, dest, Select(v[0], [0]), Select(v[1], [1]), negated);
+				}
+				break;
+			case 3:
+				{
+					// cross(b, c) = b.yzx * c.zxy - b.zxy * c.yzx.
+					UsilOperand product = NewTemporary(3);
+					Emit(UsilInstructionType.Multiply, product, Select(v[1], [2, 0, 1]), Select(v[2], [1, 2, 0]));
+					UsilOperand negated = Copy(product);
+					negated.Negative = true;
+					UsilOperand cross = NewTemporary(3);
+					Emit(UsilInstructionType.MultiplyAdd, cross, Select(v[1], [1, 2, 0]), Select(v[2], [2, 0, 1]), negated);
+					Emit(UsilInstructionType.DotProduct3, dest, v[0], Copy(cross));
+				}
+				break;
+			default:
+				{
+					UsilOperand front = Minors(v[0], v[1], out UsilOperand frontRest);
+					UsilOperand back = Minors(v[2], v[3], out UsilOperand backRest);
+					// (c5, -c4, c3, c2) and (-c1, c0) pair with (s0, s1, s2, s3) and (s4, s5).
+					UsilOperand pairedFront = NewTemporary(4);
+					EmitMove(RegisterOperand(UsilOperandType.TempRegister, pairedFront.RegisterIndex, [0]), Select(Copy(backRest), [1]));
+					UsilOperand negatedC4 = Select(Copy(backRest), [0]);
+					negatedC4.Negative = true;
+					EmitMove(RegisterOperand(UsilOperandType.TempRegister, pairedFront.RegisterIndex, [1]), negatedC4);
+					EmitMove(RegisterOperand(UsilOperandType.TempRegister, pairedFront.RegisterIndex, [2, 3]), Select(Copy(back), [3, 2]));
+					UsilOperand pairedRest = NewTemporary(2);
+					UsilOperand negatedC1 = Select(Copy(back), [1]);
+					negatedC1.Negative = true;
+					EmitMove(RegisterOperand(UsilOperandType.TempRegister, pairedRest.RegisterIndex, [0]), negatedC1);
+					EmitMove(RegisterOperand(UsilOperandType.TempRegister, pairedRest.RegisterIndex, [1]), Select(Copy(back), [0]));
+					UsilOperand sum = NewTemporary(1);
+					Emit(UsilInstructionType.DotProduct4, sum, Copy(front), Copy(pairedFront));
+					UsilOperand rest = NewTemporary(1);
+					Emit(UsilInstructionType.DotProduct2, rest, Copy(frontRest), Copy(pairedRest));
+					Emit(UsilInstructionType.Add, dest, Copy(sum), Copy(rest));
+				}
+				break;
+		}
+		return true;
+	}
+
+	/// <summary>
+	/// The six 2x2 minors of two 4-vectors <c>a</c> and <c>b</c>: (xy, xz, xw, yz) and, in <paramref name="rest"/>, (yw, zw),
+	/// each <c>a.i * b.j - b.i * a.j</c>.
+	/// </summary>
+	private UsilOperand Minors(UsilOperand a, UsilOperand b, out UsilOperand rest)
+	{
+		UsilOperand product = NewTemporary(4);
+		Emit(UsilInstructionType.Multiply, product, Select(b, [0, 0, 0, 1]), Select(a, [1, 2, 3, 2]));
+		UsilOperand negated = Copy(product);
+		negated.Negative = true;
+		UsilOperand minors = NewTemporary(4);
+		Emit(UsilInstructionType.MultiplyAdd, minors, Select(a, [0, 0, 0, 1]), Select(b, [1, 2, 3, 2]), negated);
+		UsilOperand restProduct = NewTemporary(2);
+		Emit(UsilInstructionType.Multiply, restProduct, Select(b, [1, 2]), Select(a, [3, 3]));
+		UsilOperand restNegated = Copy(restProduct);
+		restNegated.Negative = true;
+		UsilOperand restMinors = NewTemporary(2);
+		Emit(UsilInstructionType.MultiplyAdd, restMinors, Select(a, [1, 2]), Select(b, [3, 3]), restNegated);
+		rest = Copy(restMinors);
+		return Copy(minors);
 	}
 
 	/// <summary>

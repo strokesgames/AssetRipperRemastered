@@ -46,6 +46,34 @@ internal class SpirvCoverageTests
 	}
 
 	[Test]
+	public async Task DeterminantsOfTwoThreeAndFourComponentMatricesAreComputed()
+	{
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, _, _) =>
+		{
+			uint float4 = b.Vector(b.Float, 4);
+			uint two = Determinant(b, [[3, 1], [2, 5]]);
+			uint three = Determinant(b, [[2, 1, 0], [1, 3, 1], [0, 1, 4]]);
+			uint four = Determinant(b, [[1, 2, 3, 4], [0, 1, 2, 3], [2, 0, 1, 0], [1, 1, 0, 1]]);
+			return b.Op(SpirvOp.CompositeConstruct, float4, two, three, four, b.FloatConstant(1.0f));
+		}));
+
+		await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		(_, DxbcContainer fragment) = VulkanTestPrograms.Compile(result);
+		await Assert.That(ShaderRoundTrip.GetConstantOutput(fragment)).IsEquivalentTo(new float[] { 13, 18, 4, 1 });
+	}
+
+	/// <summary>
+	/// The determinant of a constant matrix given by its columns.
+	/// </summary>
+	private static uint Determinant(SpirvBuilder b, float[][] columns)
+	{
+		uint column = b.Vector(b.Float, columns.Length);
+		uint matrix = b.Matrix(column, columns.Length);
+		uint[] parts = columns.Select(c => b.Composite(column, c.Select(b.FloatConstant).ToArray())).ToArray();
+		return b.Ext(GlslStd450.Determinant, b.Float, b.Composite(matrix, parts));
+	}
+
+	[Test]
 	public async Task ModfStructSplitsIntoTheFractionAndTheWholePart()
 	{
 		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _) =>
