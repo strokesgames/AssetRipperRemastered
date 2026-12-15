@@ -391,7 +391,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 	{
 		SurfaceBlock baseColor = blocks[SurfaceBlockKind.BaseColor];
 		GraphPassProgram? forward = passes.Forward;
-		SgExpression?[]? color = forward?.Fragment?.GetOutput("SV_Target", 0);
+		SgExpression?[]? color = ColorOutput(forward);
 		if (forward is null || color is null || color.Length < 3)
 		{
 			baseColor.Notes.Add("The forward pass has no readable color output.");
@@ -416,7 +416,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 	private void ExtractLitColor(GraphPassSet passes, Dictionary<SurfaceBlockKind, SurfaceBlock> blocks)
 	{
 		SurfaceBlock baseColor = blocks[SurfaceBlockKind.BaseColor];
-		SgExpression?[]? color = passes.Universal2D?.Fragment?.GetOutput("SV_Target", 0);
+		SgExpression?[]? color = ColorOutput(passes.Universal2D);
 		if (color is { Length: >= 3 } && color.Take(3).All(c => c is not null && IsSurface(c)))
 		{
 			SgExpression[] rgb = [.. color.Take(3).Select(c => c!)];
@@ -435,7 +435,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		}
 
 		// Without the 2D pass, find the albedo where the BRDF scales it by its diffuse share.
-		SgExpression?[]? forward = passes.Forward?.Fragment?.GetOutput("SV_Target", 0);
+		SgExpression?[]? forward = ColorOutput(passes.Forward);
 		if (forward is { Length: >= 3 } && forward.Take(3).All(c => c is not null))
 		{
 			SgExpression[] albedo = new SgExpression[3];
@@ -494,7 +494,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 	{
 		foreach (GraphPassProgram pass in new[] { passes.DepthNormals, passes.Forward }.OfType<GraphPassProgram>())
 		{
-			SgExpression?[]? output = pass.Fragment?.GetOutput("SV_Target", 0);
+			SgExpression?[]? output = ColorOutput(pass);
 			if (output is null)
 			{
 				continue;
@@ -634,7 +634,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 	private void ExtractEmission(GraphPassSet passes, SurfaceBlock block)
 	{
 		GraphPassProgram? forward = passes.Forward;
-		SgExpression?[]? color = forward?.Fragment?.GetOutput("SV_Target", 0);
+		SgExpression?[]? color = ColorOutput(forward);
 		if (forward is null || color is null || color.Length < 3 || color.Take(3).Any(c => c is null))
 		{
 			block.Notes.Add("The forward pass has no readable color output.");
@@ -659,7 +659,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 
 	private void ExtractSmoothness(GraphPassSet passes, SurfaceBlock block)
 	{
-		SgExpression?[]? color = passes.Forward?.Fragment?.GetOutput("SV_Target", 0);
+		SgExpression?[]? color = ColorOutput(passes.Forward);
 		if (color is null)
 		{
 			block.Notes.Add("The forward pass has no readable color output.");
@@ -719,7 +719,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 
 	private void ExtractMetallic(GraphPassSet passes, SurfaceBlock block, SurfaceBlock baseColor)
 	{
-		SgExpression?[]? color = passes.Forward?.Fragment?.GetOutput("SV_Target", 0);
+		SgExpression?[]? color = ColorOutput(passes.Forward);
 		if (color is null || color[0] is null || baseColor.Lanes is null)
 		{
 			block.Notes.Add("Metallic is read from the diffuse share of the base color, which needs the base color and the forward pass.");
@@ -796,7 +796,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 	/// </summary>
 	private void ExtractOcclusion(GraphPassSet passes, SurfaceBlock block)
 	{
-		SgExpression?[]? color = passes.Forward?.Fragment?.GetOutput("SV_Target", 0);
+		SgExpression?[]? color = ColorOutput(passes.Forward);
 		if (color is not null)
 		{
 			List<SgExpression> nodes = SgExpressionQueries.Nodes(color.OfType<SgExpression>());
@@ -914,7 +914,16 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 	/// </summary>
 	private static bool ReadsSphericalHarmonics(SgExpression expression)
 	{
-		return SgExpressionQueries.Sources(expression).Any(s => s.Kind == SgSourceKind.Global && s.Name.StartsWith("unity_SH", StringComparison.Ordinal));
+		return SgExpressionQueries.Sources(expression).Any(IsSphericalHarmonics);
+	}
+
+	/// <summary>
+	/// Whether <paramref name="source"/> is the ambient probe's spherical harmonics, read directly or evaluated by the vertex program.
+	/// </summary>
+	private static bool IsSphericalHarmonics(SgSource source)
+	{
+		return (source.Kind == SgSourceKind.Global && source.Name.StartsWith("unity_SH", StringComparison.Ordinal))
+			|| (source.Kind == SgSourceKind.Interpolator && source.Name.StartsWith(InterpolatorClassifier.VertexAmbientPrefix, StringComparison.Ordinal));
 	}
 
 	/// <summary>
@@ -924,7 +933,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 	{
 		foreach (SgExpression node in SgExpressionQueries.Nodes([expression]))
 		{
-			if ((node.Op == SgOp.Source && node.Source.Kind == SgSourceKind.Global && node.Source.Name.StartsWith("unity_SH", StringComparison.Ordinal))
+			if ((node.Op == SgOp.Source && IsSphericalHarmonics(node.Source))
 				|| (node.Op == SgOp.Sample && node.Texture!.Name.StartsWith("unity_SpecCube", StringComparison.Ordinal)))
 			{
 				return true;
@@ -932,6 +941,36 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		}
 		return false;
 	}
+
+	/// <summary>
+	/// The color output (SV_Target) of <paramref name="pass"/>, without the clamp to the largest half value that mobile programs
+	/// apply last (<c>min(color, 65504)</c>), or null.
+	/// </summary>
+	/// <remarks>
+	/// The clamp only guards half precision against overflow; leaving it in would hide the terms of the sum below it, such as the
+	/// emission.
+	/// </remarks>
+	private static SgExpression?[]? ColorOutput(GraphPassProgram? pass)
+	{
+		SgExpression?[]? output = pass?.Fragment?.GetOutput("SV_Target", 0);
+		if (output is null)
+		{
+			return null;
+		}
+		SgExpression?[] lanes = new SgExpression?[output.Length];
+		for (int i = 0; i < lanes.Length; i++)
+		{
+			lanes[i] = output[i] is { Op: SgOp.Minimum } clamped && clamped.Children.FirstOrDefault(c => c.IsConstant(HalfMax)) is { } limit
+				? clamped.Children.First(c => !ReferenceEquals(c, limit))
+				: output[i];
+		}
+		return lanes;
+	}
+
+	/// <summary>
+	/// The largest finite half precision value.
+	/// </summary>
+	private const float HalfMax = 65504;
 
 	private static void NoteFog(GraphPassProgram pass, SurfaceBlock block)
 	{

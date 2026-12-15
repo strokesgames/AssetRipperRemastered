@@ -14,16 +14,17 @@ using AssetRipper.SourceGenerated.Subclasses.SerializedShader;
 namespace AssetRipper.ShaderDecompiler.ShaderGraph.Programs;
 
 /// <summary>
-/// Reads the Direct3D 11 programs of a pass and evaluates them symbolically, with the fragment inputs classified through the
-/// vertex program (see <see cref="InterpolatorClassifier"/>).
+/// Reads the Direct3D 11 or Vulkan programs of a pass and evaluates them symbolically, with the fragment inputs classified through
+/// the vertex program (see <see cref="InterpolatorClassifier"/>).
 /// </summary>
 /// <param name="shader">The parsed shader.</param>
-/// <param name="blob">The Direct3D 11 blob.</param>
+/// <param name="blob">The blob of <paramref name="platform"/>.</param>
+/// <param name="platform">The graphics API whose programs are read: <see cref="GPUPlatform.D3D11"/> or <see cref="GPUPlatform.Vulkan"/>.</param>
 /// <param name="version">The Unity version.</param>
 /// <param name="buildTarget">The build target.</param>
 /// <param name="factory">The expression factory shared by all passes, so equal values from different passes are the same node.</param>
 /// <param name="propertyNames">The material property names.</param>
-internal sealed class GraphProgramLoader(ISerializedShader shader, ShaderPlatformBlob blob, UnityVersion version, BuildTarget buildTarget, SgExpressionFactory factory, IReadOnlySet<string> propertyNames)
+internal sealed class GraphProgramLoader(ISerializedShader shader, ShaderPlatformBlob blob, GPUPlatform platform, UnityVersion version, BuildTarget buildTarget, SgExpressionFactory factory, IReadOnlySet<string> propertyNames)
 {
 	/// <summary>
 	/// Keywords that select pipeline features rather than surface behavior; a variant without them shows the surface most directly.
@@ -55,13 +56,13 @@ internal sealed class GraphProgramLoader(ISerializedShader shader, ShaderPlatfor
 	/// <param name="pass">The pass.</param>
 	/// <param name="preferred">Keywords the material state needs, such as <c>_ALPHATEST_ON</c> when alpha clipping is on;
 	/// variants that have more of them come first.</param>
-	/// <returns>The pass programs, or null when the pass has no Direct3D 11 variant.</returns>
+	/// <returns>The pass programs, or null when the pass has no variant for the platform.</returns>
 	public GraphPassProgram? Load(ISerializedPass pass, IReadOnlyCollection<string>? preferred = null)
 	{
 		ShaderPassPrograms programs;
 		try
 		{
-			programs = ShaderVariantCollector.Collect(shader, pass, GPUPlatform.D3D11, version, buildTarget, blob);
+			programs = ShaderVariantCollector.Collect(shader, pass, platform, version, buildTarget, blob);
 		}
 		catch (Exception ex)
 		{
@@ -89,8 +90,9 @@ internal sealed class GraphProgramLoader(ISerializedShader shader, ShaderPlatfor
 
 		List<string> problems = [];
 		Dictionary<int, string> nameTable = ShaderNameTable.Create(pass);
-		(UShaderProgram Program, ShaderParameters Parameters)? vertexProgram = Convert(variant.GetStage(ShaderType.Vertex), pass.ProgVertex, nameTable, problems);
-		(UShaderProgram Program, ShaderParameters Parameters)? fragmentProgram = Convert(variant.GetStage(ShaderType.Fragment), pass.ProgFragment, nameTable, problems);
+		(UShaderProgram Program, ShaderParameters Parameters)? vertexProgram = Convert(variant.GetStage(ShaderType.Vertex), ShaderType.Vertex, pass.ProgVertex, nameTable, problems);
+		// A Vulkan sub-program holds both stages, with the parameters of the vertex program.
+		(UShaderProgram Program, ShaderParameters Parameters)? fragmentProgram = Convert(variant.GetStage(ShaderType.Fragment), ShaderType.Fragment, platform == GPUPlatform.Vulkan ? pass.ProgVertex : pass.ProgFragment, nameTable, problems);
 
 		ProgramEvaluation? vertex = null;
 		if (vertexProgram is { } vs)
@@ -140,7 +142,7 @@ internal sealed class GraphProgramLoader(ISerializedShader shader, ShaderPlatfor
 		return score;
 	}
 
-	private (UShaderProgram, ShaderParameters)? Convert(ShaderSubProgramReference? subProgram, ISerializedProgram program, Dictionary<int, string> nameTable, List<string> problems)
+	private (UShaderProgram, ShaderParameters)? Convert(ShaderSubProgramReference? subProgram, ShaderType stage, ISerializedProgram program, Dictionary<int, string> nameTable, List<string> problems)
 	{
 		if (subProgram is null)
 		{
@@ -153,13 +155,13 @@ internal sealed class GraphProgramLoader(ISerializedShader shader, ShaderPlatfor
 				? blob.GetParameterEntry(parameterIndex)
 				: data.EmbeddedParameters ?? new ShaderParameters();
 			parameters = CommonParameterMerger.Merge(parameters, program.Has_CommonParameters() ? program.CommonParameters : null, nameTable);
-			if (parameters.FindConstantBuffer(ProgramInterpreter.PerMaterialBuffer) is { } perMaterial)
+			if (platform == GPUPlatform.Vulkan)
 			{
-				foreach (ConstantBufferParameter parameter in perMaterial.Parameters)
-				{
-					PerMaterialWidths[parameter.Name] = parameter.IsMatrix ? 16 : parameter.Columns == 1 ? parameter.Rows : parameter.Columns;
-				}
+				(UShaderProgram vulkanProgram, ShaderParameters vulkanParameters) = VulkanGraphPrograms.Convert(data, parameters, version, stage);
+				RecordPerMaterialWidths(vulkanParameters);
+				return (vulkanProgram, vulkanParameters);
 			}
+			RecordPerMaterialWidths(parameters);
 			DxbcContainer container = DxbcContainer.Parse(UnityDirectXProgram.GetContainer(data.ProgramData, version, GPUPlatform.D3D11));
 			DirectXProgramToUsil converter = new(container);
 			converter.Convert();
@@ -170,6 +172,20 @@ internal sealed class GraphProgramLoader(ISerializedShader shader, ShaderPlatfor
 		{
 			problems.Add($"{subProgram.Stage} program {subProgram.BlobIndex}: {ex.Message}");
 			return null;
+		}
+	}
+
+	/// <summary>
+	/// Records the component count of every <c>UnityPerMaterial</c> member of <paramref name="parameters"/>.
+	/// </summary>
+	private void RecordPerMaterialWidths(ShaderParameters parameters)
+	{
+		if (parameters.FindConstantBuffer(ProgramInterpreter.PerMaterialBuffer) is { } perMaterial)
+		{
+			foreach (ConstantBufferParameter parameter in perMaterial.Parameters)
+			{
+				PerMaterialWidths[parameter.Name] = parameter.IsMatrix ? 16 : parameter.Columns == 1 ? parameter.Rows : parameter.Columns;
+			}
 		}
 	}
 

@@ -83,6 +83,44 @@ internal class ConstantOcclusionTests
 	}
 
 	[Test]
+	public async Task AmbientLightTheVertexProgramEvaluatesStillGivesTheOcclusion()
+	{
+		SgExpressionFactory factory = new();
+		// EVALUATE_SH_VERTEX: the vertex program evaluates the spherical harmonics and passes them on.
+		SgExpression vertexValue = factory.Multiply(factory.Source(new SgSource(SgSourceKind.Global, "unity_SHAr", 0)), factory.Source(new SgSource(SgSourceKind.Attribute, "NORMAL", 0)));
+		SgExpression vertexLight = InterpolatorClassifier.Classify(vertexValue, 0, "TEXCOORD5", factory);
+
+		SurfaceBlock occlusion = Extract(factory, albedo => factory.Multiply(vertexLight, albedo, factory.Constant(0.96f * 0.5f)))[SurfaceBlockKind.Occlusion];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(vertexLight.Source.Kind).IsEqualTo(SgSourceKind.Interpolator);
+			await Assert.That(occlusion.Lanes![0].Value).IsEqualTo(0.5f).Within(1e-4f);
+		}
+	}
+
+	[Test]
+	public async Task HalfPrecisionClampOnTheForwardOutputDoesNotHideTheEmission()
+	{
+		SgExpressionFactory factory = new();
+		SgExpression light = factory.Source(new SgSource(SgSourceKind.Global, "_MainLightColor", 0));
+		// Mobile programs end with min(color, 65504).
+		SgExpression[] color = [.. Enumerable.Range(0, 3).Select(c => factory.MinMax(false,
+			factory.Add(light, factory.Source(new SgSource(SgSourceKind.Property, "_EmissionColor", c))),
+			factory.Constant(65504))), factory.Constant(1)];
+		GraphPassSet passes = new();
+		passes.Forward = Pass("Universal Forward", GraphTestPrograms.Synthetic(color));
+
+		SurfaceBlock emission = new SurfaceExtractor(factory, new HashSet<string>(StringComparer.Ordinal), new GraphTargetSettings()).Extract(GraphTargetKind.UniversalLit, passes)[SurfaceBlockKind.Emission];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(emission.Status).IsEqualTo(SurfaceBlockStatus.Recovered);
+			await Assert.That(emission.Lanes![1].Source).IsEqualTo(new SgSource(SgSourceKind.Property, "_EmissionColor", 1));
+		}
+	}
+
+	[Test]
 	public async Task AmbientLightFromAnInterpolatorLeavesTheOcclusionNotRecovered()
 	{
 		SgExpressionFactory factory = new();

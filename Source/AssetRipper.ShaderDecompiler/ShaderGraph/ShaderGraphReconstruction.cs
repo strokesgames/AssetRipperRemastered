@@ -22,13 +22,14 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph;
 /// <para>
 /// The blackboard comes back exactly (reference names, display names, types and defaults), so materials keep their values,
 /// and the Universal target settings are read from the passes' render state. The surface is recovered from the Direct3D 11
-/// programs by evaluating them symbolically and reading each block where the generated code exposes it (see
+/// programs, or the Vulkan programs of builds without them, by evaluating them symbolically and reading each block where the generated code exposes it (see
 /// <see cref="SurfaceExtractor"/>). Values whose parts all have nodes become nodes; common shapes become their usual nodes
 /// (Sample Texture 2D, Tiling And Offset, Lerp, Multiply, Normal map unpacking); everything else is written as code in a Custom
 /// Function node. The result is never the original graph, and the report says which parts are which.
 /// </para>
 /// <para>
-/// Supported: Universal Lit and Unlit targets with Direct3D 11 programs. Other targets and platforms are reported as unsupported.
+/// Supported: Universal Lit and Unlit targets with Direct3D 11 or Vulkan programs. Other targets and platforms are reported as
+/// unsupported.
 /// </para>
 /// </remarks>
 public static class ShaderGraphReconstruction
@@ -129,17 +130,23 @@ public static class ShaderGraphReconstruction
 		}
 
 		IReadOnlyList<GPUPlatform> platforms = ShaderPlatformSelector.GetPlatforms(shader);
-		if (!ShaderPlatformSelector.TrySelect(platforms, GPUPlatform.D3D11, out _, out int platformIndex))
+		GPUPlatform platform = GPUPlatform.D3D11;
+		if (!ShaderPlatformSelector.TrySelect(platforms, platform, out _, out int platformIndex))
 		{
-			result.Status = ShaderGraphReconstructionStatus.Unsupported;
-			result.Notes.Add($"The reconstruction reads Direct3D 11 programs; this shader has {string.Join(", ", platforms)}.");
-			return;
+			platform = GPUPlatform.Vulkan;
+			if (!ShaderPlatformSelector.TrySelect(platforms, platform, out _, out platformIndex))
+			{
+				result.Status = ShaderGraphReconstructionStatus.Unsupported;
+				result.Notes.Add($"The reconstruction reads Direct3D 11 or Vulkan programs; this shader has {string.Join(", ", platforms)}.");
+				return;
+			}
 		}
 		ShaderPlatformBlob blob = ShaderPlatformBlob.Decompress(shader, platformIndex);
+		result.Platform = platform;
 
 		HashSet<string> propertyNames = new(parsed.PropInfo.Props.Select(p => p.Name.String), StringComparer.Ordinal);
 		SgExpressionFactory factory = new();
-		GraphProgramLoader loader = new(parsed, blob, shader.Collection.Version, shader.Collection.Platform, factory, propertyNames);
+		GraphProgramLoader loader = new(parsed, blob, platform, shader.Collection.Version, shader.Collection.Platform, factory, propertyNames);
 
 		GraphTargetSettings settings = GraphTargetReader.Read(parsed, kind);
 		string[] preferred = GetPreferredKeywords(settings);
@@ -283,7 +290,7 @@ public static class ShaderGraphReconstruction
 		GraphPassProgram? program = loader.Load(pass, preferred);
 		if (program is null)
 		{
-			result.Notes.Add($"Pass {pass.State.Name}: no Direct3D 11 variant.");
+			result.Notes.Add($"Pass {pass.State.Name}: no {(result.Platform == GPUPlatform.Vulkan ? "Vulkan" : "Direct3D 11")} variant.");
 			return null;
 		}
 		NoteProblems(program, result);
