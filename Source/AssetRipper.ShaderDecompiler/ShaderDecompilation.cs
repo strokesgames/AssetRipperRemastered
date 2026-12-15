@@ -64,7 +64,7 @@ public static class ShaderDecompilation
 		try
 		{
 			ShaderLabWriter writer = new(shader.ParsedForm, blob, result.Platform, shader.Collection.Version, shader.Collection.Platform, options);
-			result.Text = writer.Write(result);
+			result.Text = NormalizeLineEndings(writer.Write(result));
 		}
 		catch (Exception ex)
 		{
@@ -84,5 +84,18 @@ public static class ShaderDecompilation
 			result.Status = DecompilationStatus.Failed;
 		}
 		return result;
+	}
+
+	/// <summary>
+	/// Writes every line ending of <paramref name="text"/> as a line feed.
+	/// </summary>
+	/// <remarks>
+	/// The writers end lines with line feeds, but the helper functions they copy in are raw string literals, which take the
+	/// line endings of the source file. A build from a checkout with CRLF line endings would otherwise write those lines with
+	/// CRLF, so the output would depend on how the build machine checked out the source.
+	/// </remarks>
+	internal static string NormalizeLineEndings(string text)
+	{
+		return text.Replace("\r\n", "\n", StringComparison.Ordinal);
 	}
 }
