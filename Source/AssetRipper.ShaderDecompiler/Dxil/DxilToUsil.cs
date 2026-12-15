@@ -528,8 +528,8 @@ internal sealed partial class DxilToUsil
 			case LlvmOpcode.ElementPointer:
 				ConvertElementPointer(instruction);
 				break;
-			case LlvmOpcode.Load when TryConvertGroupMemoryAccess(instruction):
-			case LlvmOpcode.Store when TryConvertGroupMemoryAccess(instruction):
+			case LlvmOpcode.Load or LlvmOpcode.Store when GetGroupPointer(instruction.Operands[0]) is { } groupAccess:
+				ConvertGroupMemoryAccess(instruction, groupAccess);
 				break;
 			case LlvmOpcode.AtomicReadModifyWrite:
 			case LlvmOpcode.CompareExchange:

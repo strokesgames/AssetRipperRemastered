@@ -81,10 +81,19 @@ internal sealed partial class DxilToUsil
 	/// <param name="relative">The dynamic part of the scalar index, or null.</param>
 	private sealed class DxilGroupPointerSlot(int register, int index, UsilOperand? relative) : DxilValueSlot
 	{
+		/// <summary>
+		/// The thread group memory register.
+		/// </summary>
 		public int Register { get; } = register;
 
+		/// <summary>
+		/// The constant part of the scalar index.
+		/// </summary>
 		public int Index { get; } = index;
 
+		/// <summary>
+		/// The dynamic part of the scalar index, or null.
+		/// </summary>
 		public UsilOperand? Relative { get; } = relative;
 	}
 
@@ -94,8 +103,14 @@ internal sealed partial class DxilToUsil
 	/// </summary>
 	private sealed class CounterGroup(string local, int remaining)
 	{
+		/// <summary>
+		/// The name of the element local.
+		/// </summary>
 		public string Local { get; } = local;
 
+		/// <summary>
+		/// The stores still to convert; the last one appends the element.
+		/// </summary>
 		public int Remaining { get; set; } = remaining;
 	}
 
@@ -223,19 +238,15 @@ internal sealed partial class DxilToUsil
 	}
 
 	/// <summary>
-	/// Converts a load or store of thread group memory; returns false for other pointers.
+	/// Converts a load or store of the thread group memory <paramref name="pointer"/> points to.
 	/// </summary>
-	private bool TryConvertGroupMemoryAccess(LlvmInstruction instruction)
+	private void ConvertGroupMemoryAccess(LlvmInstruction instruction, DxilGroupPointerSlot pointer)
 	{
-		if (GetGroupPointer(instruction.Operands[0]) is not { } pointer)
-		{
-			return false;
-		}
 		LlvmType valueType = instruction.Opcode == LlvmOpcode.Load ? instruction.Type : instruction.Operands[1].Type;
 		if (!(valueType.Kind == LlvmTypeKind.Float || (valueType.IsInteger && valueType.Width == 32)))
 		{
 			Unsupported(instruction, $"{instruction.Opcode.ToString().ToLowerInvariant()} of {valueType} in thread group memory");
-			return true;
+			return;
 		}
 		UsilOperand memory = GroupMemoryOperand(pointer.Register);
 		if (instruction.Opcode == LlvmOpcode.Load)
@@ -254,7 +265,6 @@ internal sealed partial class DxilToUsil
 			store.SrcOperands.Add(Read(instruction.Operands[1]));
 			output.Add(store);
 		}
-		return true;
 	}
 
 	/// <summary>
