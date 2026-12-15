@@ -119,6 +119,10 @@ internal sealed class PassProgramWriter(ISerializedShader shader, ISerializedPas
 		program.AppendLine($"#pragma vertex {report.VertexEntryPoint}");
 		program.AppendLine($"#pragma fragment {report.FragmentEntryPoint}");
 		program.AppendLine($"#pragma target {report.Target}");
+		foreach (string line in ShaderModel6Pragmas.Build(blocks.SelectMany(b => new[] { b.Vertex?.Converted?.Program, b.Fragment?.Converted?.Program })))
+		{
+			program.AppendLine(line);
+		}
 		ShaderKeywordInfo keywordInfo = ShaderKeywordInfo.Create(shader, pass, programs, blob);
 		foreach (string line in KeywordPragmaBuilder.Build(written.Select(v => v.Keywords).ToList(), keywordInfo.GetOrder, keywordInfo.IsLocal))
 		{

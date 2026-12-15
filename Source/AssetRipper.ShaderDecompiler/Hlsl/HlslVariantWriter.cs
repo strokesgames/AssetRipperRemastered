@@ -326,9 +326,10 @@ internal sealed class HlslVariantWriter
 		}
 
 		List<string> prologue = [];
+		Dictionary<(int Register, int Component), (string Expression, int Component, int Width)> attributes = [];
 		AddInputRegisters(prologue, fragment, input => IsRasterizerGenerated(input)
 			? FindSource(fragmentParameters, input, null)
-			: FindSource(fragmentInput, input, FragmentInput));
+			: FindSource(fragmentInput, input, FragmentInput), attributes);
 		AddOutputRegisters(prologue, fragment);
 		List<string> epilogue = [];
 		foreach (Member member in fragmentOutput)
@@ -338,7 +339,7 @@ internal sealed class HlslVariantWriter
 				: $"o.{member.Name} = {ReadOutput(member.Source, member)};");
 		}
 
-		HlslFunctionInterface functionInterface = new(declaration, FragmentOutputName, prologue, epilogue);
+		HlslFunctionInterface functionInterface = new(declaration, FragmentOutputName, prologue, epilogue, attributes);
 		UShaderFunctionToHlsl writer = new(fragment, functionInterface, indent);
 		string text = writer.WriteFunction();
 		FragmentUnhandled.AddRange(writer.UnhandledInstructions);
@@ -366,7 +367,8 @@ internal sealed class HlslVariantWriter
 		return null;
 	}
 
-	private static void AddInputRegisters(List<string> prologue, UShaderProgram program, Func<UsilInputOutput, (string Expression, Member Member)?> findSource)
+	private static void AddInputRegisters(List<string> prologue, UShaderProgram program, Func<UsilInputOutput, (string Expression, Member Member)?> findSource,
+		Dictionary<(int Register, int Component), (string Expression, int Component, int Width)>? attributes = null)
 	{
 		foreach (IGrouping<int, UsilInputOutput> register in program.Inputs.Where(i => i.Register >= 0).GroupBy(i => i.Register).OrderBy(g => g.Key))
 		{
@@ -383,6 +385,10 @@ internal sealed class HlslVariantWriter
 					if (lane < 4)
 					{
 						lanes[lane] = k < source.Member.Width ? new LaneSource(source.Expression, k, source.Member) : null;
+						if (attributes is not null && k < source.Member.Width)
+						{
+							attributes[(register.Key, lane)] = (source.Expression, k, source.Member.Width);
+						}
 					}
 				}
 			}

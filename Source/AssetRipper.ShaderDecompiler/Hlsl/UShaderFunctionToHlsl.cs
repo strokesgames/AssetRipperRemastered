@@ -417,6 +417,12 @@ internal sealed class UShaderFunctionToHlsl
 			case UsilInstructionType.Comment:
 				AppendLine($"//{inst.DestOperand?.Comment}");
 				break;
+			case UsilInstructionType.Intrinsic when inst.Intrinsic is not null:
+				WriteIntrinsic(inst, inst.Intrinsic);
+				break;
+			case UsilInstructionType.UavAtomic when inst.Intrinsic is not null:
+				WriteUavAtomic(inst, inst.Intrinsic);
+				break;
 			default:
 				UnhandledInstructions.Add(inst.ToString());
 				AppendLine($"// ERROR: no HLSL for this instruction: {inst}");
@@ -619,6 +625,162 @@ internal sealed class UShaderFunctionToHlsl
 			count = "GetRenderTargetSampleCount()";
 		}
 		Assign(inst, inst.IsIntUnsigned ? count : $"float({count})", inst.IsIntUnsigned ? UsilValueKind.UInt : UsilValueKind.Float);
+	}
+
+	private void WriteIntrinsic(UsilInstruction inst, UsilIntrinsic intrinsic)
+	{
+		List<UsilOperand> s = inst.SrcOperands;
+		int first = intrinsic.IsResourceMethod ? 1 : 0;
+		List<string> arguments = [];
+		for (int i = first; i < s.Count; i++)
+		{
+			arguments.Add(i == first && intrinsic.ReadsInputAttribute ? InputAttribute(s[i]) : Argument(s[i], IntrinsicArgumentKind(intrinsic, i)));
+		}
+		string call = intrinsic.IsResourceMethod
+			? $"{ResourceName(s[0])}.{intrinsic.Name}({string.Join(", ", arguments)})"
+			: $"{intrinsic.Name}({string.Join(", ", arguments)})";
+		if (intrinsic.ResultKind is not { } resultKind || inst.DestOperand is null || inst.DestOperand.OperandType == UsilOperandType.Null)
+		{
+			AppendLine($"{CommentString(inst)}{call};");
+			return;
+		}
+		if (intrinsic.ResultComponents > 1)
+		{
+			// Component i of the result belongs in the destination lane that names component i.
+			call += $".{string.Concat(inst.DestOperand.Mask.Select(c => UsilConstants.MaskChars[c & 3]))}";
+		}
+		if (resultKind == UsilValueKind.Bool)
+		{
+			Assign(inst, $"({call}) ? {TrueMask} : 0u", UsilValueKind.UInt);
+		}
+		else
+		{
+			Assign(inst, call, resultKind);
+		}
+	}
+
+	private static UsilValueKind IntrinsicArgumentKind(UsilIntrinsic intrinsic, int index)
+	{
+		return index < intrinsic.ArgumentKinds.Count ? intrinsic.ArgumentKinds[index] : UsilValueKind.Float;
+	}
+
+	/// <summary>
+	/// Reads an intrinsic argument; a bool argument tests the bits for zero.
+	/// </summary>
+	private static string Argument(UsilOperand operand, UsilValueKind kind)
+	{
+		return kind == UsilValueKind.Bool ? $"{Parenthesize(Read(operand, UsilValueKind.UInt))} != 0u" : Read(operand, kind);
+	}
+
+	/// <summary>
+	/// The input attribute an input register operand was copied from, such as <c>i.texcoord1.x</c>, for the functions
+	/// that evaluate an attribute at another position.
+	/// </summary>
+	private string InputAttribute(UsilOperand operand)
+	{
+		if (operand.OperandType == UsilOperandType.InputRegister && functionInterface.InputAttributes is { } attributes && operand.Mask.Length > 0)
+		{
+			List<(string Expression, int Component, int Width)> lanes = [];
+			foreach (int component in operand.Mask)
+			{
+				if (!attributes.TryGetValue((operand.RegisterIndex, component), out (string Expression, int Component, int Width) lane))
+				{
+					lanes.Clear();
+					break;
+				}
+				lanes.Add(lane);
+			}
+			if (lanes.Count > 0 && lanes.All(l => string.Equals(l.Expression, lanes[0].Expression, StringComparison.Ordinal)))
+			{
+				bool whole = lanes[0].Width == lanes.Count && lanes.Select((l, i) => l.Component == i).All(b => b);
+				return whole ? lanes[0].Expression : $"{lanes[0].Expression}.{string.Concat(lanes.Select(l => UsilConstants.MaskChars[l.Component & 3]))}";
+			}
+		}
+		return Read(operand, UsilValueKind.Float);
+	}
+
+	private void WriteUavAtomic(UsilInstruction inst, UsilIntrinsic intrinsic)
+	{
+		// Source order: view, address, then the values (the comparison value first for a compare and exchange).
+		List<UsilOperand> s = inst.SrcOperands;
+		UsilResource? view = program.Uavs.GetValueOrDefault(s[0].RegisterIndex);
+		string name = ResourceName(s[0]);
+		List<string> values = [];
+		for (int i = 2; i < s.Count; i++)
+		{
+			values.Add(Read(s[i], IntrinsicArgumentKind(intrinsic, i - 2)));
+		}
+		bool hasResult = intrinsic.ResultKind is not null && inst.DestOperand is { OperandType: not UsilOperandType.Null };
+		UsilValueKind resultKind = intrinsic.ResultKind ?? UsilValueKind.UInt;
+		string target = view?.Type switch
+		{
+			UsilResourceType.ByteAddressBuffer => string.Empty,
+			UsilResourceType.StructuredBuffer => $"{name}[{Read(SelectLanes(s[1], [0]), UsilValueKind.UInt)}].data[{StructuredDword(s[1])}]",
+			_ => $"{name}[{Read(s[1], UsilValueKind.UInt)}]",
+		};
+		bool signed = values.Count > 0 && IntrinsicArgumentKind(intrinsic, 0) == UsilValueKind.Int;
+		if (view?.Type == UsilResourceType.StructuredBuffer && signed && intrinsic.Name is "InterlockedMin" or "InterlockedMax")
+		{
+			WriteSignedStructuredMinMax(inst, intrinsic, target, values[0], hasResult);
+			return;
+		}
+		string? scratch = hasResult ? $"atomic{scratchCount++}" : null;
+		if (scratch is not null)
+		{
+			AppendLine($"{CommentString(inst)}{TypeName(resultKind)} {scratch};");
+			values.Add(scratch);
+		}
+		AppendLine(view?.Type == UsilResourceType.ByteAddressBuffer
+			? $"{CommentString(inst)}{name}.{intrinsic.Name}({Read(SelectLanes(s[1], [0]), UsilValueKind.UInt)}, {string.Join(", ", values)});"
+			: $"{CommentString(inst)}{intrinsic.Name}({target}, {string.Join(", ", values)});");
+		if (scratch is not null)
+		{
+			Assign(inst, scratch, resultKind);
+		}
+	}
+
+	/// <summary>
+	/// The dword of a structured element that a byte offset in lane 1 of <paramref name="address"/> selects.
+	/// </summary>
+	private static string StructuredDword(UsilOperand address)
+	{
+		if (address.GetValueCount() < 2)
+		{
+			return "0";
+		}
+		UsilOperand offset = SelectLanes(address, [1]);
+		return offset.IsImmediate
+			? (ImmediateBits(offset, 0) / 4).ToString(CultureInfo.InvariantCulture)
+			: $"{Parenthesize(Read(offset, UsilValueKind.UInt))} >> 2";
+	}
+
+	/// <summary>
+	/// A signed minimum or maximum on a structured buffer, whose elements are declared as uint: with a uint destination,
+	/// InterlockedMin and InterlockedMax compare unsigned, so the signed comparison is written as a compare-exchange loop.
+	/// </summary>
+	private void WriteSignedStructuredMinMax(UsilInstruction inst, UsilIntrinsic intrinsic, string target, string value, bool hasResult)
+	{
+		string previous = $"atomic{scratchCount++}";
+		string original = $"atomic{scratchCount++}";
+		string function = intrinsic.Name == "InterlockedMin" ? "min" : "max";
+		string comment = CommentString(inst);
+		AppendLine($"{comment}uint {previous} = {target};");
+		AppendLine($"{comment}[allow_uav_condition] while (true) {{");
+		indentLevel++;
+		AppendLine($"{comment}uint {original};");
+		AppendLine($"{comment}InterlockedCompareExchange({target}, {previous}, asuint({function}(asint({previous}), {value})), {original});");
+		AppendLine($"{comment}if ({original} == {previous}) {{");
+		indentLevel++;
+		AppendLine($"{comment}break;");
+		indentLevel--;
+		AppendLine($"{comment}}}");
+		AppendLine($"{comment}{previous} = {original};");
+		indentLevel--;
+		AppendLine($"{comment}}}");
+		if (hasResult)
+		{
+			Assign(inst, $"asint({previous})", UsilValueKind.Int);
+		}
 	}
 
 	private static void AddOffset(UsilInstruction inst, List<string> arguments, int count)
