@@ -27,15 +27,18 @@ internal sealed partial class SpirvToUsil
 	/// first one; this is how cascaded shadow coordinates (<c>_MainLightWorldToShadow[cascadeIndex]</c>) came out wrong.
 	/// </para>
 	/// <para>
-	/// Only a dynamic part that cannot change before the access is used: a value computed once, an input or a constant buffer
-	/// read. A load that reads a variable in place could see a later store.
+	/// The dynamic part <c>i</c> is read directly when it cannot change before the access: a value computed once, an input or
+	/// a constant buffer read. HLSLcc usually keeps <c>i</c> in a variable, which a later store could change, so then the
+	/// index itself is read and the constant subtracted from it again where the access is.
 	/// </para>
 	/// </remarks>
 	/// <param name="index">The id of the dynamic index.</param>
-	/// <returns>The id of the dynamic part, and the constant, which is 0 when nothing was split off.</returns>
-	private (uint Index, int Constant) SplitIndexOffset(uint index)
+	/// <returns>The id to read, the constant for the static offset (0 when nothing was split off), and the constant to subtract
+	/// from the value read.</returns>
+	private (uint Index, int Constant, int Subtracted) SplitIndexOffset(uint index)
 	{
 		uint current = index;
+		uint user = index;
 		int constant = 0;
 		for (int depth = 0; depth < MaxFoldedIndexDepth; depth++)
 		{
@@ -63,14 +66,106 @@ internal sealed partial class SpirvToUsil
 			{
 				break;
 			}
-			if (addend < 0 || constant > MaxFoldedIndexOffset - addend || !IsStableIndex(next))
+			if (constant > MaxFoldedIndexOffset - addend)
 			{
 				break;
 			}
 			constant += addend;
+			user = current;
 			current = next;
 		}
-		return constant == 0 ? (index, 0) : (current, constant);
+		if (constant == 0)
+		{
+			return (index, 0, 0);
+		}
+		return IsStableIndex(current) || IsUnchangedUntilAccess(current, user, index) ? (current, constant, 0) : (index, constant, constant);
+	}
+
+	/// <summary>
+	/// Whether the in-place read <paramref name="value"/> still holds at every load that <paramref name="index"/> indexes:
+	/// <paramref name="user"/>, the instruction that reads it, every access chain with the index and every load through those
+	/// chains are in one block, and nothing in between stores to memory.
+	/// </summary>
+	/// <remarks>
+	/// The read is valid at <paramref name="user"/> (see <see cref="FindAliasLoads"/>), so it is valid at the loads when no
+	/// store comes between. That is HLSLcc's <c>m[u_xlati0.x + 1]</c>, written in one expression.
+	/// </remarks>
+	private bool IsUnchangedUntilAccess(uint value, uint user, uint index)
+	{
+		if (!aliasLoads.Contains(value) && !(module.Definitions.TryGetValue(value, out SpirvInstruction? extract) && extract.Op == SpirvOp.CompositeExtract))
+		{
+			return false;
+		}
+		foreach (SpirvBlock block in blocks.Values)
+		{
+			int start = block.Instructions.FindIndex(i => SpirvOpInfo.HasResultType(i.Op) && SpirvOpInfo.HasResult(i.Op) && i[1] == user);
+			if (start < 0)
+			{
+				continue;
+			}
+			HashSet<uint> chains = [];
+			int last = -1;
+			for (int i = start + 1; i < block.Instructions.Count; i++)
+			{
+				SpirvInstruction instruction = block.Instructions[i];
+				if (instruction.Op is SpirvOp.AccessChain or SpirvOp.InBoundsAccessChain && UsesId(instruction, index))
+				{
+					chains.Add(instruction[1]);
+				}
+				else if (instruction.Op == SpirvOp.Load && chains.Contains(instruction[2]))
+				{
+					last = i;
+				}
+			}
+			if (last < 0 || CountChainUses(index) != chains.Count || chains.Any(c => CountUses(c) != CountLoadsInBlock(block, c)))
+			{
+				return false;
+			}
+			for (int i = start + 1; i < last; i++)
+			{
+				if (block.Instructions[i].Op is SpirvOp.Store or SpirvOp.CopyMemory or SpirvOp.FunctionCall)
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+		return false;
+	}
+
+	/// <summary>
+	/// The number of instructions in function bodies that read <paramref name="id"/>.
+	/// </summary>
+	private int CountUses(uint id)
+	{
+		return blocks.Values.Sum(block => block.Instructions.Count(instruction => UsesId(instruction, id)));
+	}
+
+	/// <summary>
+	/// The number of access chains in function bodies that index with <paramref name="id"/>.
+	/// </summary>
+	private int CountChainUses(uint id)
+	{
+		return blocks.Values.Sum(block => block.Instructions.Count(instruction => instruction.Op is SpirvOp.AccessChain or SpirvOp.InBoundsAccessChain && UsesId(instruction, id)));
+	}
+
+	private static int CountLoadsInBlock(SpirvBlock block, uint pointer)
+	{
+		return block.Instructions.Count(i => i.Op == SpirvOp.Load && i[2] == pointer);
+	}
+
+	/// <summary>
+	/// The index <paramref name="value"/> minus <paramref name="subtracted"/>, computed in a new temporary when that is not 0.
+	/// </summary>
+	private UsilOperand SubtractIndexOffset(UsilOperand value, int subtracted)
+	{
+		if (subtracted == 0)
+		{
+			return value;
+		}
+		UsilOperand result = NewTemporary(1);
+		EmitInteger(UsilInstructionType.Subtract, false, result, value, IntImmediate(subtracted));
+		return Copy(result);
 	}
 
 	/// <summary>

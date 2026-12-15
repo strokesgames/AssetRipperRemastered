@@ -149,7 +149,7 @@ internal sealed partial class SpirvToUsil
 		}
 
 		public int Offset { get; set; }
-		public List<(uint Index, int RowStride)> Dynamic { get; } = [];
+		public List<(uint Index, int RowStride, int Subtracted)> Dynamic { get; } = [];
 		public SpirvType Type { get; set; }
 		public uint Parent { get; set; }
 		public int Member { get; set; }
@@ -194,9 +194,9 @@ internal sealed partial class SpirvToUsil
 						}
 						else if (stride % 16 == 0)
 						{
-							(uint dynamicIndex, int constantIndex) = SplitIndexOffset(index.Id);
+							(uint dynamicIndex, int constantIndex, int subtracted) = SplitIndexOffset(index.Id);
 							place.Offset += constantIndex * stride;
-							place.Dynamic.Add((dynamicIndex, stride / 16));
+							place.Dynamic.Add((dynamicIndex, stride / 16, subtracted));
 						}
 						else
 						{
@@ -357,12 +357,12 @@ internal sealed partial class SpirvToUsil
 	/// <summary>
 	/// Combines dynamic array indices into one relative row index, multiplying each by its rows per element.
 	/// </summary>
-	private UsilOperand BuildRowIndex(List<(uint Index, int RowStride)> dynamic)
+	private UsilOperand BuildRowIndex(List<(uint Index, int RowStride, int Subtracted)> dynamic)
 	{
 		UsilOperand? sum = null;
-		foreach ((uint index, int rowStride) in dynamic)
+		foreach ((uint index, int rowStride, int subtracted) in dynamic)
 		{
-			UsilOperand term = Read(index, 1);
+			UsilOperand term = SubtractIndexOffset(Read(index, 1), subtracted);
 			if (rowStride == 1 && sum is null)
 			{
 				sum = term;

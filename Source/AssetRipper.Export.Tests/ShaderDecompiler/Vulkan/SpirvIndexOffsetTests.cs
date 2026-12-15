@@ -37,6 +37,34 @@ internal class SpirvIndexOffsetTests
 	}
 
 	[Test]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task RowsOfAMatrixArrayIndexedThroughAVariableReadTheirOwnColumns(bool storeBeforeAccess)
+	{
+		// HLSLcc keeps cascade * 4 in a variable (u_xlati0 = int(u_xlatu0) << 2) and adds the row where it reads the matrix.
+		// When the variable is written between the addition and the read, the row is subtracted from the sum again.
+		ShaderParameters parameters = new();
+		parameters.ConstantBuffers.Add(new ConstantBuffer("LightShadows", 320, false,
+		[
+			new ConstantBufferParameter("_MainLightWorldToShadow", ShaderParamType.Float, 4, 4, true, 5, 0),
+		], []));
+		parameters.ConstantBufferBindings.Add(new BufferBinding("LightShadows", VulkanTestPrograms.FragmentBinding(0, 0), 0));
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), MatrixRowsFragment(throughVariable: true, storeBeforeAccess)), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, parameters);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("_m00_m10_m20_m30");
+			await Assert.That(result.Hlsl).Contains("_m01_m11_m21_m31");
+			await Assert.That(result.Hlsl).Contains("_m03_m13_m23_m33");
+			await Assert.That(result.Hlsl.Contains(") - 1)", StringComparison.Ordinal)).IsEqualTo(storeBeforeAccess);
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
 	public async Task ConstantPartOfAVectorArrayIndexStaysInTheIndex()
 	{
 		ShaderParameters parameters = new();
@@ -59,9 +87,11 @@ internal class SpirvIndexOffsetTests
 	}
 
 	/// <summary>
-	/// Reads rows 0, 1 and 3 of matrix <c>int(input.x)</c> of a vec4 array that holds five matrices, at <c>i * 4 + row</c>.
+	/// Reads rows 0, 1 and 3 of matrix <c>int(input.x)</c> of a vec4 array that holds five matrices, at <c>i * 4 + row</c>,
+	/// with <c>i * 4</c> kept in a function variable that is written again afterwards when <paramref name="throughVariable"/>,
+	/// before rows 1 and 3 are read when <paramref name="storeBeforeAccess"/>.
 	/// </summary>
-	private static byte[] MatrixRowsFragment()
+	private static byte[] MatrixRowsFragment(bool throughVariable = false, bool storeBeforeAccess = false)
 	{
 		SpirvBuilder b = new();
 		uint float4 = b.Vector(b.Float, 4);
@@ -72,15 +102,29 @@ internal class SpirvIndexOffsetTests
 		uint zero = b.IntConstant(0);
 
 		(uint main, _) = b.BeginFunction(b.Void);
+		uint variable = throughVariable ? b.LocalVariable(b.Int) : 0;
 		uint value = b.Load(float4, input);
 		uint x = b.Op(SpirvOp.CompositeExtract, b.Float, value, 0);
 		uint cascade = b.Op(SpirvOp.ConvertFToS, b.Int, x);
 		uint first = b.Op(SpirvOp.ShiftLeftLogical, b.Int, cascade, b.IntConstant(2));
+		if (throughVariable)
+		{
+			b.Store(variable, first);
+			first = b.Load(b.Int, variable);
+		}
+		uint row0 = b.Load(float4, b.Chain(SpirvStorageClass.Uniform, float4, shadows, zero, first));
 		uint second = b.Op(SpirvOp.IAdd, b.Int, first, b.IntConstant(1));
 		uint fourth = b.Op(SpirvOp.IAdd, b.Int, first, b.IntConstant(3));
-		uint row0 = b.Load(float4, b.Chain(SpirvStorageClass.Uniform, float4, shadows, zero, first));
+		if (storeBeforeAccess)
+		{
+			b.Store(variable, cascade);
+		}
 		uint row1 = b.Load(float4, b.Chain(SpirvStorageClass.Uniform, float4, shadows, zero, second));
 		uint row3 = b.Load(float4, b.Chain(SpirvStorageClass.Uniform, float4, shadows, zero, fourth));
+		if (throughVariable)
+		{
+			b.Store(variable, second);
+		}
 		uint sum = b.Op(SpirvOp.FAdd, float4, b.Op(SpirvOp.FMul, float4, row1, value), row3);
 		b.Store(target, b.Op(SpirvOp.FAdd, float4, sum, row0));
 		b.Do(SpirvOp.Return);
