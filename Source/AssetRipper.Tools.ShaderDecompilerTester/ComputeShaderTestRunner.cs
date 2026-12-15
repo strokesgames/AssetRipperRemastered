@@ -1,0 +1,107 @@
+using AssetRipper.Import.Logging;
+using AssetRipper.Import.Structure;
+using AssetRipper.ShaderDecompiler;
+using AssetRipper.ShaderDecompiler.Results;
+using AssetRipper.ShaderDecompiler.Validation;
+using AssetRipper.SourceGenerated.Classes.ClassID_72;
+using System.Diagnostics;
+using System.Text;
+
+namespace AssetRipper.Tools.ShaderDecompilerTester;
+
+/// <summary>
+/// Decompiles every compute shader of a loaded game, compiles each kernel variant with D3DCompile and compares it with the
+/// original program.
+/// </summary>
+/// <remarks>
+/// Each kernel variant is compiled from the whole <c>.compute</c> source with its keywords and its kernel macro defined, as
+/// Unity compiles it, for the original program's profile.
+/// </remarks>
+internal static class ComputeShaderTestRunner
+{
+	/// <summary>
+	/// The stage name of kernels in the compile results.
+	/// </summary>
+	public const string StageName = "compute";
+
+	private static readonly Lock CompilesLock = new();
+
+	/// <summary>
+	/// Runs the test and returns the results in a stable order.
+	/// </summary>
+	public static List<ShaderTestResult> Run(TesterOptions options, GameStructure gameStructure)
+	{
+		List<IComputeShader> shaders = gameStructure.FileCollection.FetchAssets().OfType<IComputeShader>()
+			.Where(s => options.Filter is null || s.Name.String.Contains(options.Filter, StringComparison.OrdinalIgnoreCase))
+			.ToList();
+		Logger.Info(LogCategory.General, $"Found {shaders.Count} compute shaders");
+
+		string shaderFolder = Path.Combine(options.Output, "shaders");
+		Directory.CreateDirectory(shaderFolder);
+
+		ShaderDecompilerOptions decompilerOptions = new();
+		decompilerOptions.MaxVariantsPerPass = options.MaxVariants;
+		decompilerOptions.KeepOriginalPrograms = options.Compile;
+		bool compile = options.Compile && D3DShaderCompiler.IsAvailable;
+
+		HashSet<string> usedNames = new(StringComparer.OrdinalIgnoreCase);
+		string[] fileNames = new string[shaders.Count];
+		for (int i = 0; i < shaders.Count; i++)
+		{
+			string baseName = ShaderTestRunner.SanitizeFileName(shaders[i].Name.String);
+			string fileName = $"{baseName}.compute";
+			for (int n = 1; !usedNames.Add(fileName); n++)
+			{
+				fileName = $"{baseName}_{n}.compute";
+			}
+			fileNames[i] = fileName;
+		}
+
+		ShaderTestResult[] results = new ShaderTestResult[shaders.Count];
+		ParallelOptions parallelOptions = new();
+		parallelOptions.MaxDegreeOfParallelism = options.Parallelism;
+		Parallel.For(0, shaders.Count, parallelOptions, i =>
+		{
+			IComputeShader shader = shaders[i];
+			Stopwatch stopwatch = Stopwatch.StartNew();
+			ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader, decompilerOptions);
+			stopwatch.Stop();
+			File.WriteAllText(Path.Combine(shaderFolder, fileNames[i]), result.Text, new UTF8Encoding(false));
+			ShaderTestResult testResult = new(result, shader.Collection.Name, shader.PathID, $"shaders/{fileNames[i]}", stopwatch.Elapsed.TotalSeconds);
+			ShaderTestRunner.CheckSamplerNames(testResult);
+			if (compile && result.Status != DecompilationStatus.Failed)
+			{
+				CompileKernels(testResult, options.CompileFlags);
+			}
+			results[i] = testResult;
+		});
+		return [.. results];
+	}
+
+	private static void CompileKernels(ShaderTestResult testResult, uint flags)
+	{
+		foreach (PassReport kernel in testResult.Result.Passes)
+		{
+			if (kernel.HlslProgram.Length == 0)
+			{
+				continue;
+			}
+			foreach (VariantReport variant in kernel.Variants)
+			{
+				if (!variant.Emitted)
+				{
+					continue;
+				}
+				StageReport? stage = variant.Stages.FirstOrDefault();
+				string profile = stage is { Profile.Length: > 0 } ? stage.Profile : "cs_5_0";
+				D3DCompileResult result = D3DShaderCompiler.Compile(kernel.HlslProgram, kernel.Name, profile, variant.Defines, flags);
+				ProgramMatch? match = result.Success && stage is not null ? ProgramComparer.Compare(stage, result.Bytecode) : null;
+				CompileResult compile = new(StageName, profile, result.Success, result.Messages, match);
+				lock (CompilesLock)
+				{
+					testResult.Compiles[variant] = [compile];
+				}
+			}
+		}
+	}
+}

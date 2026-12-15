@@ -319,7 +319,8 @@ internal sealed class HlslVariantWriter
 		{
 			parameters.Add($"{parameter.Type} {parameter.Name} : {parameter.Semantic}");
 		}
-		string declaration = $"{FragmentOutputName} {FragmentFunctionName}({string.Join(", ", parameters)})";
+		string attributes = fragment?.ForceEarlyDepthStencil == true ? "[earlydepthstencil] " : string.Empty;
+		string declaration = $"{attributes}{FragmentOutputName} {FragmentFunctionName}({string.Join(", ", parameters)})";
 		if (fragment is null)
 		{
 			return WriteStub(indent, declaration, FragmentOutputName);

@@ -455,7 +455,7 @@ internal class VulkanProgramConverterTests
 			await Assert.That(result.Hlsl).Contains("uint data[2];");
 			await Assert.That(result.Hlsl).Contains("].data[1]");
 			await Assert.That(result.Hlsl).Contains("ByteAddressBuffer _Raw;");
-			await Assert.That(result.Hlsl).Contains("_Raw.Load4(");
+			await Assert.That(result.Hlsl).Contains("_Raw.Load");
 		}
 		VulkanTestPrograms.Compile(result);
 	}

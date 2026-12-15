@@ -308,7 +308,7 @@ internal sealed class UsilOperand
 		if (OperandType != UsilOperandType.ImmediateFloat &&
 			OperandType != UsilOperandType.ImmediateInt &&
 			OperandType != UsilOperandType.Multiple &&
-			!HlslNamingUtils.HasSpecialInputOutputName(OperandType) &&
+			(!HlslNamingUtils.HasSpecialInputOutputName(OperandType) || HlslNamingUtils.HasComponentSelection(OperandType)) &&
 			displayMask)
 		{
 			StringBuilder maskBuilder = new();

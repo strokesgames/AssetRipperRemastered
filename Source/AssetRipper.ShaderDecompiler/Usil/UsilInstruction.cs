@@ -53,6 +53,12 @@ internal sealed class UsilInstruction
 	/// </summary>
 	public bool ConvertsNormalMapToRgb { get; set; }
 
+	/// <summary>
+	/// The local variable that holds the element of an append or consume buffer, for the instructions of an append or
+	/// consume group, or null. The stores and loads of the group access this local instead of the buffer.
+	/// </summary>
+	public string? ElementLocal { get; set; }
+
 	/// <inheritdoc/>
 	public override string ToString()
 	{

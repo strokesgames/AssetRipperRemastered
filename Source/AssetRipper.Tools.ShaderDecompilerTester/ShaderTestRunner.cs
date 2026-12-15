@@ -29,6 +29,10 @@ internal static class ShaderTestRunner
 	{
 		Logger.Info(LogCategory.General, $"Loading {string.Join(", ", options.Inputs)}");
 		using GameStructure gameStructure = GameStructure.Load(options.Inputs, LocalFileSystem.Instance, new CoreConfiguration());
+		if (options.Compute)
+		{
+			return ComputeShaderTestRunner.Run(options, gameStructure);
+		}
 		List<IShader> shaders = gameStructure.FileCollection.FetchAssets().OfType<IShader>()
 			.Where(s => options.Filter is null || GetName(s).Contains(options.Filter, StringComparison.OrdinalIgnoreCase))
 			.ToList();
@@ -95,7 +99,7 @@ internal static class ShaderTestRunner
 	/// Records the sampler names Unity would reject in each pass. D3DCompile accepts any sampler name, so the compile check
 	/// alone does not find them.
 	/// </summary>
-	private static void CheckSamplerNames(ShaderTestResult testResult)
+	public static void CheckSamplerNames(ShaderTestResult testResult)
 	{
 		foreach (PassReport pass in testResult.Result.Passes)
 		{

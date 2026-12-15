@@ -40,8 +40,27 @@ internal static class UsilInstructionKinds
 				? UsilValueKind.UInt
 				: UsilValueKind.Float,
 			UsilInstructionType.SampleCountInfo => inst.IsIntUnsigned ? UsilValueKind.UInt : UsilValueKind.Float,
+			UsilInstructionType.AtomicOperation => IsSignedAtomic(inst) ? UsilValueKind.Int : UsilValueKind.UInt,
+			UsilInstructionType.IncrementCounter or UsilInstructionType.DecrementCounter or UsilInstructionType.BufferInfo => UsilValueKind.UInt,
 			_ => UsilValueKind.Float,
 		};
+	}
+
+	/// <summary>
+	/// The operation of an <see cref="UsilInstructionType.AtomicOperation"/>, from its last source operand.
+	/// </summary>
+	public static UsilAtomicOperation GetAtomicOperation(UsilInstruction inst)
+	{
+		UsilOperand? operation = inst.SrcOperands.Count > 0 ? inst.SrcOperands[^1] : null;
+		return operation is { OperandType: UsilOperandType.ImmediateInt, ImmInt.Length: > 0 } ? (UsilAtomicOperation)operation.ImmInt[0] : UsilAtomicOperation.Add;
+	}
+
+	/// <summary>
+	/// Whether an atomic operation compares signed integers (InterlockedMax and InterlockedMin on int).
+	/// </summary>
+	public static bool IsSignedAtomic(UsilInstruction inst)
+	{
+		return GetAtomicOperation(inst) is UsilAtomicOperation.MaxSigned or UsilAtomicOperation.MinSigned;
 	}
 
 	/// <summary>
@@ -114,6 +133,16 @@ internal static class UsilInstructionKinds
 				};
 			case UsilInstructionType.ResourceDimensionInfo:
 				return index == 1 ? UsilValueKind.UInt : UsilValueKind.Float;
+			case UsilInstructionType.StoreRaw:
+			case UsilInstructionType.StoreStructured:
+				return index == 0 ? UsilValueKind.Float : UsilValueKind.UInt;
+			case UsilInstructionType.AtomicOperation:
+				return index switch
+				{
+					0 => UsilValueKind.Float,
+					1 => UsilValueKind.UInt,
+					_ => IsSignedAtomic(inst) ? UsilValueKind.Int : UsilValueKind.UInt,
+				};
 			default:
 				return UsilValueKind.Float;
 		}

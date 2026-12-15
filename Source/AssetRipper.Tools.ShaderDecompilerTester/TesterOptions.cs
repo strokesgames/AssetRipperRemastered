@@ -51,6 +51,11 @@ internal sealed class TesterOptions
 	/// Parses the arguments.
 	/// </summary>
 	/// <returns>The options, or null when the arguments are invalid.</returns>
+	/// <summary>
+	/// Whether compute shaders are tested instead of shaders.
+	/// </summary>
+	public bool Compute { get; set; }
+
 	public static TesterOptions? Parse(string[] args)
 	{
 		TesterOptions options = new();
@@ -84,6 +89,9 @@ internal sealed class TesterOptions
 					break;
 				case "--no-compile":
 					options.Compile = false;
+					break;
+				case "--compute":
+					options.Compute = true;
 					break;
 				default:
 					if (arg.StartsWith("--", StringComparison.Ordinal))

@@ -17,7 +17,7 @@ namespace AssetRipper.ShaderDecompiler.DirectX;
 /// </para>
 /// </remarks>
 /// <param name="container">The parsed DXBC container.</param>
-internal sealed class DirectXProgramToUsil(DxbcContainer container)
+internal sealed partial class DirectXProgramToUsil(DxbcContainer container)
 {
 
 	/// <summary>
@@ -46,6 +46,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		{
 			DxbcProgramType.Vertex => UShaderFunctionType.Vertex,
 			DxbcProgramType.Pixel => UShaderFunctionType.Fragment,
+			DxbcProgramType.Compute => UShaderFunctionType.Compute,
 			_ => UShaderFunctionType.Unknown,
 		};
 		foreach (ShdrInstruction instruction in container.Program.Instructions)
@@ -54,6 +55,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		}
 		ConvertSignature(container.InputSignature, false);
 		ConvertSignature(container.OutputSignature, true);
+		ResolveMemoryAccesses();
 	}
 
 	private void ConvertSignature(DxbcSignature signature, bool isOutput)
@@ -454,8 +456,11 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 					AddImmediateConstantBuffer(inst.Declaration.CustomData);
 				}
 				break;
+			case Opcode.dcl_globalFlags:
+				Shader.ForceEarlyDepthStencil = (inst.Declaration!.GlobalFlags & ForceEarlyDepthStencilFlag) != 0;
+				break;
 			default:
-				if (!inst.IsDeclaration)
+				if (!ConvertMemoryInstruction(inst) && !inst.IsDeclaration)
 				{
 					Unsupported(inst);
 				}
@@ -491,6 +496,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 			},
 		};
 		ResourceReturnType returnType = declaration.ReturnTypes.Length > 0 ? declaration.ReturnTypes[0] : ResourceReturnType.Float;
+		UavFlags flags = writable ? GetUavFlags(inst) : default;
 		(string elementType, UsilValueKind elementKind) = returnType switch
 		{
 			ResourceReturnType.UInt => ("uint4", UsilValueKind.UInt),
@@ -503,7 +509,12 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		{
 			(elementType, elementKind) = ("uint", UsilValueKind.UInt);
 		}
-		UsilResource resource = new(register, type, elementType, elementKind, declaration.SampleCount, declaration.Stride, writable);
+		UsilResource resource = new(register, type, elementType, elementKind, declaration.SampleCount, declaration.Stride, writable)
+		{
+			GloballyCoherent = flags.GloballyCoherent,
+			RasterizerOrdered = flags.RasterizerOrdered,
+			HasCounter = flags.HasCounter,
+		};
 		(writable ? Shader.Uavs : Shader.Resources)[register] = resource;
 	}
 
@@ -756,9 +767,9 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 
 	private void LoadStructured(ShdrInstruction inst)
 	{
-		// ld_structured dest, index, byteOffset, resource
+		// ld_structured dest, index, byteOffset, resource: the resource swizzle picks the dword of each destination lane.
 		ShdrOperand resource = inst.Operands[3];
-		if (resource.Type != Operand.Resource)
+		if (!IsMemoryOperand(resource))
 		{
 			Unsupported(inst);
 			return;
@@ -769,7 +780,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		usilInst.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Typeless);
 		usilInst.SrcOperands.Add(Fill(inst.Operands[1], inst.Operands[1].Swizzle, ImmediateKind.Int));
 		usilInst.SrcOperands.Add(Fill(inst.Operands[2], inst.Operands[2].Swizzle, ImmediateKind.Int));
-		usilInst.SrcOperands.Add(Fill(resource, resource.Swizzle, ImmediateKind.Int));
+		usilInst.SrcOperands.Add(Fill(resource, MapMask(dest.Swizzle, resource.Swizzle), ImmediateKind.Int));
 		Instructions.Add(usilInst);
 	}
 
@@ -777,7 +788,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 	{
 		// ld_raw dest, byteOffset, resource: reads consecutive dwords starting at the byte offset, then applies the resource swizzle.
 		ShdrOperand resource = inst.Operands[2];
-		if (resource.Type != Operand.Resource)
+		if (!IsMemoryOperand(resource))
 		{
 			Unsupported(inst);
 			return;
@@ -966,15 +977,26 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				break;
 			case Operand.InputThreadGroupID:
 				result.OperandType = UsilOperandType.InputThreadGroupID;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.InputThreadID:
 				result.OperandType = UsilOperandType.InputThreadID;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.InputThreadIDInGroup:
 				result.OperandType = UsilOperandType.InputThreadIDInGroup;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.InputThreadIDInGroupFlattened:
 				result.OperandType = UsilOperandType.InputThreadIDInGroupFlattened;
+				result.ValueKind = UsilValueKind.UInt;
+				break;
+			case Operand.ThreadGroupSharedMemory:
+				result.OperandType = UsilOperandType.ThreadGroupMemory;
+				result.RegisterIndex = source.GetIndex(0);
+				result.MetadataName = UsilThreadGroupMemory.GetName(result.RegisterIndex);
+				result.MetadataNameAssigned = true;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.InputPrimitiveID:
 				result.OperandType = UsilOperandType.InputPrimitiveID;
