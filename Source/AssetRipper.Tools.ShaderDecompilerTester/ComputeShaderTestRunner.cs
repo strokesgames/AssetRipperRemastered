@@ -62,7 +62,7 @@ internal static class ComputeShaderTestRunner
 		parallelOptions.MaxDegreeOfParallelism = options.Parallelism;
 		Parallel.For(0, shaders.Count, parallelOptions, i =>
 		{
-			ShaderTestResult testResult = Test(shaders[i], $"shaders/{fileNames[i]}", decompilerOptions, compile, options.CompileFlags);
+			ShaderTestResult testResult = Test(shaders[i], $"shaders/{fileNames[i]}", decompilerOptions, compile, options.CompileFlags, options.Dxc);
 			File.WriteAllText(Path.Combine(shaderFolder, fileNames[i]), testResult.Result.Text, new UTF8Encoding(false));
 			results[i] = testResult;
 		});
@@ -78,7 +78,8 @@ internal static class ComputeShaderTestRunner
 	/// <param name="decompilerOptions">The decompiler options; the comparison needs <see cref="ShaderDecompilerOptions.KeepOriginalPrograms"/>.</param>
 	/// <param name="compile">Whether to compile the kernel variants.</param>
 	/// <param name="flags">The D3DCOMPILE flags.</param>
-	public static ShaderTestResult Test(IComputeShader shader, string file, ShaderDecompilerOptions decompilerOptions, bool compile, uint flags)
+	/// <param name="dxc">Whether kernels decompiled from DXIL programs are compiled with DXC, see <see cref="DxcStageCompiler"/>.</param>
+	public static ShaderTestResult Test(IComputeShader shader, string file, ShaderDecompilerOptions decompilerOptions, bool compile, uint flags, bool dxc = false)
 	{
 		Stopwatch stopwatch = Stopwatch.StartNew();
 		ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader, decompilerOptions);
@@ -87,12 +88,12 @@ internal static class ComputeShaderTestRunner
 		ShaderTestRunner.CheckSamplerNames(testResult);
 		if (compile && result.Status != DecompilationStatus.Failed)
 		{
-			CompileKernels(testResult, flags);
+			CompileKernels(testResult, flags, dxc);
 		}
 		return testResult;
 	}
 
-	private static void CompileKernels(ShaderTestResult testResult, uint flags)
+	private static void CompileKernels(ShaderTestResult testResult, uint flags, bool dxc)
 	{
 		foreach (PassReport kernel in testResult.Result.Passes)
 		{
@@ -107,10 +108,18 @@ internal static class ComputeShaderTestRunner
 					continue;
 				}
 				StageReport? stage = variant.Stages.FirstOrDefault();
-				string profile = stage is { Profile.Length: > 0 } ? stage.Profile : "cs_5_0";
-				D3DCompileResult result = D3DShaderCompiler.Compile(kernel.HlslProgram, kernel.Name, profile, variant.Defines, flags);
-				ProgramMatch? match = result.Success && stage is not null ? ProgramComparer.Compare(stage, result.Bytecode) : null;
-				CompileResult compile = new(StageName, profile, result.Success, result.Messages, match);
+				CompileResult compile;
+				if (dxc && DxcStageCompiler.Applies(stage))
+				{
+					compile = DxcStageCompiler.Compile(kernel.HlslProgram, stage!, StageName, kernel.Name, variant.Defines);
+				}
+				else
+				{
+					string profile = stage is { Profile.Length: > 0 } ? stage.Profile : "cs_5_0";
+					D3DCompileResult result = D3DShaderCompiler.Compile(kernel.HlslProgram, kernel.Name, profile, variant.Defines, flags);
+					ProgramMatch? match = result.Success && stage is not null ? ProgramComparer.Compare(stage, result.Bytecode) : null;
+					compile = new(StageName, profile, result.Success, result.Messages, match);
+				}
 				lock (CompilesLock)
 				{
 					testResult.Compiles[variant] = [compile];

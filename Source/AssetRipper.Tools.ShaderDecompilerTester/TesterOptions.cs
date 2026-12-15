@@ -58,6 +58,12 @@ internal sealed class TesterOptions
 	public bool Compute { get; set; }
 
 	/// <summary>
+	/// Whether stages whose original program is DXIL are compiled with DXC and compared with the original DXIL, see
+	/// <see cref="DxcStageCompiler"/>.
+	/// </summary>
+	public bool Dxc { get; set; }
+
+	/// <summary>
 	/// Parses the arguments.
 	/// </summary>
 	/// <returns>The options, or null when the arguments are invalid.</returns>
@@ -100,6 +106,9 @@ internal sealed class TesterOptions
 					break;
 				case "--dump-programs":
 					options.DumpPrograms = true;
+					break;
+				case "--dxc":
+					options.Dxc = true;
 					break;
 				default:
 					if (arg.StartsWith("--", StringComparison.Ordinal))

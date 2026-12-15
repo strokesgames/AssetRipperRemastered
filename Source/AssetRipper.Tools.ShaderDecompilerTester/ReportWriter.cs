@@ -113,6 +113,7 @@ internal static class ReportWriter
 						writer.WriteStartObject();
 						writer.WriteString("stage", compile.Stage);
 						writer.WriteString("profile", compile.Profile);
+						writer.WriteString("compiler", compile.Compiler);
 						writer.WriteBoolean("success", compile.Success);
 						WriteStrings(writer, "errorCodes", compile.ErrorCodes);
 						if (!compile.Success)
@@ -208,6 +209,8 @@ internal static class ReportWriter
 		public int FragmentOk { get; private set; }
 		public int ComputeCompiled { get; private set; }
 		public int ComputeOk { get; private set; }
+		public int DxcCompiled { get; private set; }
+		public int DxcOk { get; private set; }
 		public Dictionary<string, int> OtherStagesCompiled { get; } = new(StringComparer.Ordinal);
 		public Dictionary<string, int> OtherStagesOk { get; } = new(StringComparer.Ordinal);
 		public int VariantsCompiled { get; private set; }
@@ -294,6 +297,11 @@ internal static class ReportWriter
 										break;
 								}
 								allOk &= compile.Success;
+								if (string.Equals(compile.Compiler, DxcStageCompiler.CompilerName, StringComparison.Ordinal))
+								{
+									summary.DxcCompiled++;
+									summary.DxcOk += compile.Success ? 1 : 0;
+								}
 								if (compile.Match is { } match)
 								{
 									summary.Match.Add(compile.Stage, match);
@@ -366,6 +374,8 @@ internal static class ReportWriter
 			writer.WriteNumber("fragmentOk", FragmentOk);
 			writer.WriteNumber("computeCompiled", ComputeCompiled);
 			writer.WriteNumber("computeOk", ComputeOk);
+			writer.WriteNumber("dxcCompiled", DxcCompiled);
+			writer.WriteNumber("dxcOk", DxcOk);
 			WriteCounts(writer, "otherStagesCompiled", OtherStagesCompiled);
 			WriteCounts(writer, "otherStagesOk", OtherStagesOk);
 			WriteCounts(writer, "errorCodes", CompileErrors);
@@ -411,6 +421,10 @@ internal static class ReportWriter
 			if (ComputeCompiled > 0)
 			{
 				builder.AppendLine(CultureInfo.InvariantCulture, $"D3DCompile kernels: {ComputeOk}/{ComputeCompiled} ({Percent(ComputeOk, ComputeCompiled)})");
+			}
+			if (DxcCompiled > 0)
+			{
+				builder.AppendLine(CultureInfo.InvariantCulture, $"Compiled with DXC (stages from DXIL programs, included above): {DxcOk}/{DxcCompiled} ({Percent(DxcOk, DxcCompiled)})");
 			}
 			builder.AppendLine(CultureInfo.InvariantCulture, $"Unity sampler names: rejected in {SamplerPassesRejected}/{SamplerPassesChecked} passes ({SamplerShadersRejected} shaders)");
 			Match.AppendText(builder);
