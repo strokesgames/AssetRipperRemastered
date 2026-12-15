@@ -251,21 +251,31 @@ internal sealed partial class SpirvToUsil
 	/// Converts an atomic operation on a storage buffer word or a storage image texel to the Interlocked function it was
 	/// compiled from.
 	/// </summary>
+	/// <remarks>
+	/// InterlockedExchange and InterlockedCompareExchange need their <c>original_value</c> argument even when nothing reads
+	/// it, so an exchange or a store whose result is unused still writes it to a scratch register. A compare-exchange whose
+	/// result is unused is InterlockedCompareStore, which DXBC's <c>atomic_cmp_store</c> was compiled from. A float atomic
+	/// (a load, store or exchange) on a buffer moves the bits through the buffer's uint word; storage images keep their
+	/// typed view, on which Direct3D has no float atomics, so a float atomic on an image is not converted.
+	/// </remarks>
 	/// <returns>Whether the operation was converted.</returns>
 	private bool TryConvertAtomic(SpirvInstruction instruction)
 	{
 		bool hasResult = instruction.Op != SpirvOp.AtomicStore;
 		uint pointer = hasResult ? instruction[2] : instruction[0];
+		UsilValueKind kind = hasResult ? GetKind(GetResultType(instruction)) : GetValue(instruction[3]).Kind;
+		if (kind == UsilValueKind.Float && (IsImageTexel(pointer) || instruction.Op is not (SpirvOp.AtomicExchange or SpirvOp.AtomicLoad or SpirvOp.AtomicStore)))
+		{
+			return false;
+		}
 		(UsilOperand View, UsilOperand Address)? target = GetAtomicTarget(pointer);
 		if (target is not { } place)
 		{
 			return false;
 		}
-		UsilValueKind kind = hasResult ? GetKind(GetResultType(instruction)) : GetValue(instruction[3]).Kind;
-		if (kind == UsilValueKind.Float && instruction.Op != SpirvOp.AtomicExchange && instruction.Op != SpirvOp.AtomicLoad && instruction.Op != SpirvOp.AtomicStore)
-		{
-			return false;
-		}
+		bool signed = instruction.Op is SpirvOp.AtomicSMin or SpirvOp.AtomicSMax;
+		UsilValueKind valueKind = signed ? UsilValueKind.Int : kind == UsilValueKind.Float ? UsilValueKind.UInt : kind;
+		bool used = hasResult && IsUsed(instruction[1]);
 		(string Name, UsilOperand[] Values)? call = instruction.Op switch
 		{
 			SpirvOp.AtomicIAdd => ("InterlockedAdd", [Read(instruction[5], 1)]),
@@ -278,8 +288,9 @@ internal sealed partial class SpirvToUsil
 			SpirvOp.AtomicOr => ("InterlockedOr", [Read(instruction[5], 1)]),
 			SpirvOp.AtomicXor => ("InterlockedXor", [Read(instruction[5], 1)]),
 			SpirvOp.AtomicExchange => ("InterlockedExchange", [Read(instruction[5], 1)]),
+			SpirvOp.AtomicCompareExchange or SpirvOp.AtomicCompareExchangeWeak when !used => ("InterlockedCompareStore", [Read(instruction[7], 1), Read(instruction[6], 1)]),
 			SpirvOp.AtomicCompareExchange or SpirvOp.AtomicCompareExchangeWeak => ("InterlockedCompareExchange", [Read(instruction[7], 1), Read(instruction[6], 1)]),
-			SpirvOp.AtomicLoad => ("InterlockedAdd", [IntImmediate(0, 1, kind)]),
+			SpirvOp.AtomicLoad => ("InterlockedAdd", [IntImmediate(0, 1, valueKind)]),
 			SpirvOp.AtomicStore => ("InterlockedExchange", [Read(instruction[3], 1)]),
 			_ => null,
 		};
@@ -287,12 +298,10 @@ internal sealed partial class SpirvToUsil
 		{
 			return false;
 		}
-		bool signed = instruction.Op is SpirvOp.AtomicSMin or SpirvOp.AtomicSMax;
-		UsilValueKind valueKind = signed ? UsilValueKind.Int : kind == UsilValueKind.Float ? UsilValueKind.Float : kind;
-		bool used = hasResult && IsUsed(instruction[1]);
+		bool needsOriginal = operation.Name is "InterlockedExchange" or "InterlockedCompareExchange";
 		UsilValueKind[] argumentKinds = Enumerable.Repeat(valueKind, operation.Values.Length).ToArray();
-		UsilIntrinsic intrinsic = new(operation.Name, used ? valueKind : null, argumentKinds);
-		UsilOperand? dest = used ? DefineResult(instruction) : null;
+		UsilIntrinsic intrinsic = new(operation.Name, used || needsOriginal ? valueKind : null, argumentKinds);
+		UsilOperand? dest = used ? DefineResult(instruction) : needsOriginal ? NewTemporary(1) : null;
 		if (hasResult && !used)
 		{
 			values[instruction[1]] = CreateZero(GetResultType(instruction));
@@ -314,6 +323,14 @@ internal sealed partial class SpirvToUsil
 		UsilOperand result = Copy(operand);
 		result.Negative = !result.Negative;
 		return result;
+	}
+
+	/// <summary>
+	/// Whether an atomic operation's pointer points to the texel of a storage image.
+	/// </summary>
+	private bool IsImageTexel(uint pointer)
+	{
+		return module.Definitions.TryGetValue(pointer, out SpirvInstruction? definition) && definition.Op == SpirvOp.ImageTexelPointer;
 	}
 
 	/// <summary>

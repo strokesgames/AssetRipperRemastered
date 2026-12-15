@@ -286,8 +286,9 @@ internal sealed partial class SpirvToUsil
 	/// </summary>
 	/// <remarks>
 	/// HLSL evaluates at an offset on the 16 by 16 grid of the pixel, in 1/16 pixel units, from -8 to 7; SPIR-V takes the
-	/// offset in pixels. DXC divides the HLSL offset by 16, so it is multiplied back. HLSLcc passes DXBC's grid offset as it
-	/// is, which Vulkan clamps to half a pixel; the decompiled program evaluates where the original Direct3D program did.
+	/// offset in pixels. Neither compiler converts between the two: DXC converts the HLSL grid offset to float as it is, and
+	/// HLSLcc passes DXBC's grid offset as it is, which Vulkan clamps to its offset range. The offset is therefore the grid
+	/// offset of the original program, and the decompiled program evaluates where the original Direct3D program did.
 	/// </remarks>
 	private bool ConvertInterpolateAt(SpirvInstruction instruction, GlslStd450 function)
 	{
@@ -326,19 +327,17 @@ internal sealed partial class SpirvToUsil
 	/// </summary>
 	private UsilOperand SnapOffset(UsilOperand offset)
 	{
-		float scale = IsDxcModule ? 16.0f : 1.0f;
 		if (offset.OperandType == UsilOperandType.ImmediateFloat)
 		{
-			UsilOperand grid = IntImmediate(0, 2);
-			grid.ImmInt = offset.ImmFloat.Select(f => float.IsFinite(f) ? (int)Math.Clamp(MathF.Round(f * scale), -8.0f, 7.0f) : 0).ToArray();
-			return grid;
+			UsilOperand constant = IntImmediate(0, 2);
+			constant.ImmInt = offset.ImmFloat.Select(f => float.IsFinite(f) ? (int)Math.Clamp(MathF.Round(f), -8.0f, 7.0f) : 0).ToArray();
+			return constant;
 		}
-		UsilOperand scaled = NewTemporary(2);
-		Emit(UsilInstructionType.Multiply, scaled, offset, FloatImmediate(scale, 2));
-		Emit(UsilInstructionType.FloatToInt, Copy(scaled), Copy(scaled));
-		EmitInteger(UsilInstructionType.Maximum, false, Copy(scaled), Copy(scaled), IntImmediate(-8, 2));
-		EmitInteger(UsilInstructionType.Minimum, false, Copy(scaled), Copy(scaled), IntImmediate(7, 2));
-		return Copy(scaled);
+		UsilOperand grid = NewTemporary(2);
+		Emit(UsilInstructionType.FloatToInt, grid, offset);
+		EmitInteger(UsilInstructionType.Maximum, false, Copy(grid), Copy(grid), IntImmediate(-8, 2));
+		EmitInteger(UsilInstructionType.Minimum, false, Copy(grid), Copy(grid), IntImmediate(7, 2));
+		return Copy(grid);
 	}
 
 	/// <summary>
@@ -543,8 +542,11 @@ internal sealed partial class SpirvToUsil
 	/// </summary>
 	/// <remarks>
 	/// Barriers with group synchronization only exist in compute stages; a memory barrier keeps the order of a fragment
-	/// stage's writes to buffers and images. Direct3D's barrier functions are for pixel and compute shaders, so in a vertex
-	/// stage the barrier is left out, as before.
+	/// stage's writes to buffers and images. A pixel shader has no group shared memory, and Shader Model 5 only allows
+	/// DeviceMemoryBarrier in one (GroupMemoryBarrier and AllMemoryBarrier fail with X3664), which is what a DXBC
+	/// <c>sync_uglobal</c> was compiled from. glslang's <c>memoryBarrier()</c>, which HLSLcc writes for it, also sets the
+	/// workgroup memory bit, so every barrier on any memory becomes DeviceMemoryBarrier. Direct3D's barrier functions are for
+	/// pixel and compute shaders, so in a vertex stage the barrier is left out, as before.
 	/// </remarks>
 	private bool TryConvertMemoryBarrier(SpirvInstruction instruction)
 	{
@@ -556,18 +558,15 @@ internal sealed partial class SpirvToUsil
 		{
 			return false;
 		}
-		const uint WorkgroupMemory = 0x100;
-		const uint DeviceMemory = 0x40 | 0x800;
-		bool workgroup = (semantics & WorkgroupMemory) != 0;
-		bool device = (semantics & DeviceMemory) != 0;
-		if (!workgroup && !device)
+		// Uniform, workgroup, cross-workgroup, atomic counter and image memory.
+		const uint AnyMemory = 0x40 | 0x100 | 0x200 | 0x400 | 0x800;
+		if ((semantics & AnyMemory) == 0)
 		{
 			return true;
 		}
-		string name = workgroup && device ? "AllMemoryBarrier" : device ? "DeviceMemoryBarrier" : "GroupMemoryBarrier";
 		UsilInstruction call = new();
 		call.InstructionType = UsilInstructionType.Intrinsic;
-		call.Intrinsic = new UsilIntrinsic(name, null);
+		call.Intrinsic = new UsilIntrinsic("DeviceMemoryBarrier", null);
 		Program.Instructions.Add(call);
 		NeedsShaderModel5 = true;
 		return true;
