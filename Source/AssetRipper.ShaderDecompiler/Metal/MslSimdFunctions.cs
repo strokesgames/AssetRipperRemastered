@@ -22,7 +22,7 @@ internal sealed class MslSimdFunctions(MslStageContext context, MslHelperFunctio
 	private const string CountFunction = "mtl_CountBallot";
 	private const string CountBelowFunction = "mtl_CountBallotBelow";
 
-	private static readonly Dictionary<string, string> Reductions = new(StringComparer.Ordinal)
+	private static readonly Dictionary<string, string> Intrinsics = new(StringComparer.Ordinal)
 	{
 		["simd_sum"] = "WaveActiveSum",
 		["simd_product"] = "WaveActiveProduct",
@@ -59,7 +59,7 @@ internal sealed class MslSimdFunctions(MslStageContext context, MslHelperFunctio
 
 	private MslEmitted? Translate(string name, IReadOnlyList<MslExpression> expressions, IReadOnlyList<MslEmitted> arguments)
 	{
-		if (Reductions.TryGetValue(name, out string? intrinsic) && arguments.Count >= 1)
+		if (Intrinsics.TryGetValue(name, out string? intrinsic) && arguments.Count >= 1)
 		{
 			string list = string.Join(", ", arguments.Select(a => a.Wrap(MslPrecedence.Assignment)));
 			return MslEmitted.Value($"{intrinsic}({list})", arguments[0].Type, MslPrecedence.Primary);
