@@ -148,7 +148,14 @@ public sealed class DecompiledShaderExporter : ShaderExporterBase
 		{
 			if (entry.Reasons.Count == 0)
 			{
-				entry.AddReason("No pass could be decompiled.");
+				// The specific reasons are on the passes; name the most common one so the shader's row says why.
+				ReasonCounter counter = new();
+				foreach (ReasonCount reason in entry.Passes.SelectMany(p => p.Reasons))
+				{
+					counter.Add(reason.Reason, reason.Count);
+				}
+				List<ReasonCount> reasons = counter.ToList();
+				entry.AddReason(reasons.Count > 0 ? $"No pass could be decompiled. Most common reason: {reasons[0].Reason}" : "No pass could be decompiled.");
 			}
 			return false;
 		}

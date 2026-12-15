@@ -59,6 +59,26 @@ internal class DecompiledShaderExporterTests
 	}
 
 	[Test]
+	public async Task FailedShaderNamesTheMostCommonPassReason()
+	{
+		ShaderDecompilationResult failed = Result(DecompilationStatus.Failed, DecompiledText);
+		PassReport pass = failed.Passes[0];
+		pass.Status = DecompilationStatus.Failed;
+		foreach (VariantReport variant in pass.Variants)
+		{
+			variant.Status = DecompilationStatus.Failed;
+			StageReport stage = new("Vertex", "DX11VertexSM50", 0);
+			stage.Status = DecompilationStatus.Failed;
+			stage.Reasons.Add("DxbcException: The container holds a DXIL (Shader Model 6) program, which is not supported.");
+			variant.Stages.Add(stage);
+		}
+
+		(_, ShaderRecoveryEntry entry, _) = Export(CreateShader(), _ => failed);
+
+		await Assert.That(entry.Reasons.Single()).IsEqualTo("No pass could be decompiled. Most common reason: Vertex: DxbcException: The container holds a DXIL (Shader Model 6) program, which is not supported.");
+	}
+
+	[Test]
 	public async Task DecompilerExceptionFallsBackToTheDummyShader()
 	{
 		(VirtualFileSystem fileSystem, ShaderRecoveryEntry entry, bool exported) = Export(CreateShader(), _ => throw new InvalidDataException("broken blob"));
