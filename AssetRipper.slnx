@@ -86,6 +86,7 @@
   <Project Path="Source/AssetRipper.Processing/AssetRipper.Processing.csproj" />
   <Project Path="Source/AssetRipper.SerializationLogic.Tests/AssetRipper.SerializationLogic.Tests.csproj" />
   <Project Path="Source/AssetRipper.SerializationLogic/AssetRipper.SerializationLogic.csproj" />
+  <Project Path="Source/AssetRipper.ShaderDecompiler/AssetRipper.ShaderDecompiler.csproj" />
   <Project Path="Source/AssetRipper.SourceGenerated.Extensions.SourceGenerator/AssetRipper.SourceGenerated.Extensions.SourceGenerator.csproj" />
   <Project Path="Source/AssetRipper.SourceGenerated.Extensions/AssetRipper.SourceGenerated.Extensions.csproj" />
   <Project Path="Source/AssetRipper.Tests/AssetRipper.Tests.csproj" />
