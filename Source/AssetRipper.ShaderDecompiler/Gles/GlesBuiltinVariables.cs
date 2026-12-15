@@ -1,0 +1,83 @@
+namespace AssetRipper.ShaderDecompiler.Gles;
+
+/// <summary>
+/// Translates GLSL built-in variables (gl_Position, gl_FragCoord and so on) to entry point members and parameters.
+/// </summary>
+/// <remarks>
+/// The member and parameter names follow the semantic naming of the Direct3D output (<c>position</c>, <c>vertexid</c>, <c>facing</c>).
+/// GLSL declares gl_VertexID, gl_InstanceID and gl_SampleID as int, while the HLSL system values are uint, so reads convert.
+/// gl_FragCoord.w is 1/w in GLSL and w in Direct3D; the fragment entry builds a GLSL-style value once (<see cref="FragCoordLocal"/>).
+/// </remarks>
+internal static class GlesBuiltinVariables
+{
+	/// <summary>
+	/// The name of the vertex input struct parameter.
+	/// </summary>
+	public const string VertexInput = "v";
+
+	/// <summary>
+	/// The name of the output struct variable in both entry points.
+	/// </summary>
+	public const string Output = "o";
+
+	/// <summary>
+	/// The name of the fragment input struct parameter.
+	/// </summary>
+	public const string FragmentInput = "i";
+
+	/// <summary>
+	/// The local holding gl_FragCoord in GLSL convention.
+	/// </summary>
+	public const string FragCoordLocal = "fragCoord";
+
+	/// <summary>
+	/// The local standing in for gl_PointSize, which Direct3D 11 does not have.
+	/// </summary>
+	public const string PointSizeLocal = "pointSize";
+
+	/// <summary>
+	/// Translates a built-in variable, or returns false when <paramref name="name"/> is not one.
+	/// </summary>
+	public static bool TryTranslate(string name, GlesTranslationContext context, out HlslExpression expression)
+	{
+		bool vertex = context.Stage == GlesShaderStage.Vertex;
+		(string? text, GlslType? type, int precedence) = name switch
+		{
+			"gl_Position" when vertex => ($"{Output}.position", GlslType.Vector(GlslBaseType.Float, 4), HlslPrecedence.Postfix),
+			"gl_PointSize" when vertex => (PointSizeLocal, GlslType.Float, HlslPrecedence.Primary),
+			"gl_VertexID" or "gl_VertexIndex" when vertex => ($"int({VertexInput}.vertexid)", GlslType.Int, HlslPrecedence.Primary),
+			"gl_InstanceID" or "gl_InstanceIndex" when vertex => ($"int({VertexInput}.instanceid)", GlslType.Int, HlslPrecedence.Primary),
+			"gl_Layer" when vertex => ($"{Output}.rendertargetarrayindex", GlslType.Int, HlslPrecedence.Postfix),
+			"gl_ViewportIndex" when vertex => ($"{Output}.viewportarrayindex", GlslType.Int, HlslPrecedence.Postfix),
+			"gl_FragCoord" when !vertex => (FragCoordLocal, GlslType.Vector(GlslBaseType.Float, 4), HlslPrecedence.Primary),
+			"gl_FrontFacing" when !vertex => ("facing", GlslType.Bool, HlslPrecedence.Primary),
+			"gl_FragDepth" or "gl_FragDepthEXT" when !vertex => ($"{Output}.depth", GlslType.Float, HlslPrecedence.Postfix),
+			"gl_FragColor" when !vertex => ($"{Output}.target", GlslType.Vector(GlslBaseType.Float, 4), HlslPrecedence.Postfix),
+			"gl_SampleID" when !vertex => ("int(sampleindex)", GlslType.Int, HlslPrecedence.Primary),
+			"gl_PrimitiveID" when !vertex => ("int(primitiveid)", GlslType.Int, HlslPrecedence.Primary),
+			"gl_Layer" when !vertex => ("int(rendertargetarrayindex)", GlslType.Int, HlslPrecedence.Primary),
+			"gl_ViewID_OVR" or "gl_ViewIndex" => ("0u", GlslType.UInt, HlslPrecedence.Primary),
+			_ => ((string?)null, (GlslType?)null, 0),
+		};
+		if (text is null || type is null)
+		{
+			expression = default;
+			return false;
+		}
+		context.BuiltinsUsed.Add(name);
+		if (name is "gl_SampleID" or "gl_Layer" or "gl_ViewportIndex")
+		{
+			context.NeedsShaderModel5 = true;
+		}
+		if (name is "gl_ViewID_OVR" or "gl_ViewIndex")
+		{
+			context.AddIssue("Multiview (gl_ViewID_OVR) has no Direct3D 11 equivalent; view 0 is assumed.");
+		}
+		else if (name == "gl_PointSize")
+		{
+			context.AddIssue("gl_PointSize has no Direct3D 11 equivalent and is ignored.");
+		}
+		expression = new HlslExpression(text, precedence, type);
+		return true;
+	}
+}
