@@ -1,7 +1,9 @@
 using AsmResolver.DotNet;
 using AssetRipper.Export.UnityProjects;
 using AssetRipper.Import.Structure.Assembly.Serializable;
+using AssetRipper.Import.Structure.Assembly.TypeTrees;
 using AssetRipper.IO.Endian;
+using AssetRipper.IO.Files.SerializedFiles;
 using AssetRipper.Primitives;
 using AssetRipper.SerializationLogic;
 using AssetRipper.SourceGenerated.Classes.ClassID_114;
@@ -88,6 +90,23 @@ internal class RenderingLayerMaskYamlTests
 	}
 
 	[Test]
+	public async Task LightDataFromATypeTreeIsWrittenLikeUnityWritesIt()
+	{
+		UnityVersion version = new(6000, 3, 30);
+		SerializableStructure structure = SerializableTreeType.FromRootNode(CreateLightTypeTree(), true).CreateSerializableStructure();
+		byte[] data = Convert.FromHexString(StandardSceneLightHex);
+		EndianSpanReader reader = new(data, EndianType.LittleEndian);
+		structure.Read(ref reader, version, default, ITypeResolver.Null);
+		await Assert.That(reader.Position).IsEqualTo(data.Length);
+
+		MonoBehaviour_2019_1_0_b4 monoBehaviour = AssetCreator.CreateUnsafe<MonoBehaviour_2019_1_0_b4>();
+		monoBehaviour.Structure = structure;
+		string yaml = GenerateYaml(monoBehaviour);
+		await Assert.That(yaml).EndsWith("  m_EditorClassIdentifier:\n" + StandardSceneLightYaml)
+			.Because("an asset bundle stores the type tree of the light, which names the struct after its native class and gives it version 0");
+	}
+
+	[Test]
 	[Arguments(0u, "0")]
 	[Arguments(0x80000001u, "2147483649")]
 	[Arguments(uint.MaxValue, "4294967295")]
@@ -116,6 +135,65 @@ internal class RenderingLayerMaskYamlTests
 			throw new InvalidOperationException(failureReason);
 		}
 		return serializableType.CreateSerializableStructure();
+	}
+
+	/// <summary>
+	/// The type tree an asset bundle stores for <see cref="UniversalAdditionalLightDataLayout"/>, after the MonoBehaviour header.
+	/// </summary>
+	private static TypeTreeNodeStruct CreateLightTypeTree()
+	{
+		return CreateNode("MonoBehaviour", "Base", 1, TransferMetaFlags.NoTransferFlags,
+		[
+			CreateStringNode("m_Name"),
+			CreateStringNode("m_EditorClassIdentifier"),
+			CreateNode("bool", "m_UsePipelineSettings", 1, TransferMetaFlags.AlignBytes, []),
+			CreateNode("int", "m_AdditionalLightsShadowResolutionTier", 1, TransferMetaFlags.NoTransferFlags, []),
+			CreateNode("bool", "m_CustomShadowLayers", 1, TransferMetaFlags.AlignBytes, []),
+			CreateVector2Node("m_LightCookieSize"),
+			CreateVector2Node("m_LightCookieOffset"),
+			CreateNode("int", "m_SoftShadowQuality", 1, TransferMetaFlags.NoTransferFlags, []),
+			CreateRenderingLayerMaskNode("m_RenderingLayersMask"),
+			CreateRenderingLayerMaskNode("m_ShadowRenderingLayersMask"),
+			CreateNode("int", "m_Version", 1, TransferMetaFlags.NoTransferFlags, []),
+			CreateNode("int", "m_LightLayerMask", 1, TransferMetaFlags.NoTransferFlags, []),
+			CreateNode("int", "m_ShadowLayerMask", 1, TransferMetaFlags.NoTransferFlags, []),
+			CreateNode("unsigned int", "m_RenderingLayers", 1, TransferMetaFlags.NoTransferFlags, []),
+			CreateNode("unsigned int", "m_ShadowRenderingLayers", 1, TransferMetaFlags.NoTransferFlags, []),
+		]);
+	}
+
+	private static TypeTreeNodeStruct CreateRenderingLayerMaskNode(string name)
+	{
+		return CreateNode("RenderingLayerMask", name, 0, TransferMetaFlags.NoTransferFlags,
+		[
+			CreateNode("unsigned int", "m_Bits", 1, TransferMetaFlags.NoTransferFlags, []),
+		]);
+	}
+
+	private static TypeTreeNodeStruct CreateVector2Node(string name)
+	{
+		return CreateNode("Vector2f", name, 1, TransferMetaFlags.TransferUsingFlowMappingStyle,
+		[
+			CreateNode("float", "x", 1, TransferMetaFlags.NoTransferFlags, []),
+			CreateNode("float", "y", 1, TransferMetaFlags.NoTransferFlags, []),
+		]);
+	}
+
+	private static TypeTreeNodeStruct CreateStringNode(string name)
+	{
+		return CreateNode("string", name, 1, TransferMetaFlags.AlignBytes,
+		[
+			CreateNode("Array", "Array", 1, TransferMetaFlags.NoTransferFlags,
+			[
+				CreateNode("int", "size", 1, TransferMetaFlags.NoTransferFlags, []),
+				CreateNode("char", "data", 1, TransferMetaFlags.NoTransferFlags, []),
+			]),
+		]);
+	}
+
+	private static TypeTreeNodeStruct CreateNode(string typeName, string name, int version, TransferMetaFlags metaFlags, TypeTreeNodeStruct[] subNodes)
+	{
+		return new TypeTreeNodeStruct(typeName, name, version, metaFlags, subNodes);
 	}
 
 	private static string GenerateYaml(MonoBehaviour_2019_1_0_b4 monoBehaviour)
