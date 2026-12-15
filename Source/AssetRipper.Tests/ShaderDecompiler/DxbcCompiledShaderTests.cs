@@ -233,6 +233,21 @@ internal class DxbcCompiledShaderTests
 		}
 	}
 
+	[Test]
+	public async Task UnsupportedInstructionsAreReportedAndMarkedAsErrors()
+	{
+		string hlsl = ConvertToHlsl("""
+			RWByteAddressBuffer _Counter : register(u1);
+			float4 main(float4 v : TEXCOORD0) : SV_Target
+			{
+				_Counter.InterlockedAdd(0, 1);
+				return v;
+			}
+			""", "ps_5_0");
+
+		await Assert.That(hlsl).Contains("// ERROR: unsupported DXBC instruction, not decompiled: atomic_iadd");
+	}
+
 	private static DxbcContainer Compile(string source, string profile)
 	{
 		Skip.Unless(D3DShaderCompiler.IsAvailable, Requirement);

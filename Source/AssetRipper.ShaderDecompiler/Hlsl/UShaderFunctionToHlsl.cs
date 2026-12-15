@@ -406,7 +406,7 @@ internal sealed class UShaderFunctionToHlsl
 				break;
 			default:
 				UnhandledInstructions.Add(inst.ToString());
-				AppendLine($"// Unhandled: {inst}");
+				AppendLine($"// ERROR: no HLSL for this instruction: {inst}");
 				break;
 		}
 	}
@@ -570,7 +570,6 @@ internal sealed class UShaderFunctionToHlsl
 		if (returnType == 1)
 		{
 			// resinfo_rcpFloat returns the reciprocal of the sizes, but not of the level count.
-			StringBuilder lanes = new();
 			int[] components = s[0].Mask;
 			List<string> parts = [];
 			foreach (int component in components)

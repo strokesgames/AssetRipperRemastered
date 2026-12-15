@@ -549,7 +549,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		comment.InstructionType = UsilInstructionType.Comment;
 		UsilOperand commentOperand = new();
 		commentOperand.OperandType = UsilOperandType.Comment;
-		commentOperand.Comment = $" Unsupported: {text}";
+		commentOperand.Comment = $" ERROR: unsupported DXBC instruction, not decompiled: {text}";
 		comment.DestOperand = commentOperand;
 		Instructions.Add(comment);
 	}
