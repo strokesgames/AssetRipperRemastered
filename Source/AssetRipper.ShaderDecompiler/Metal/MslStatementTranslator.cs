@@ -242,10 +242,32 @@ internal sealed class MslStatementTranslator(MslStageContext context, MslType re
 	/// <c>do { expected = value; } while (!atomic_compare_exchange_weak_explicit(p, &amp;expected, ...) &amp;&amp; expected == value);</c>,
 	/// or null when <paramref name="loop"/> is another loop.
 	/// </summary>
+	/// <remarks>
+	/// Only that exact shape repeats nothing but the exchange. Any other loop around a compare and exchange, such as a
+	/// compare-and-swap loop that computes the desired value from the expected one, is translated as a loop, which reports the
+	/// exchange in its condition.
+	/// </remarks>
 	private static MslCallExpression? GetStrongCompareExchange(MslDoWhileStatement loop)
 	{
-		MslExpression condition = loop.Condition is MslBinaryExpression { Operator: "&&" } both ? both.Left : loop.Condition;
-		return condition is MslUnaryExpression { Operator: "!", Operand: MslCallExpression { FunctionName: "atomic_compare_exchange_weak_explicit" } call } ? call : null;
+		if (loop.Condition is not MslBinaryExpression
+			{
+				Operator: "&&",
+				Left: MslUnaryExpression { Operator: "!", Operand: MslCallExpression { FunctionName: "atomic_compare_exchange_weak_explicit", Arguments.Count: >= 3 } call },
+				Right: MslBinaryExpression { Operator: "==", Left: MslIdentifierExpression expected, Right: { } comparator },
+			})
+		{
+			return null;
+		}
+		if (call.Arguments[1] is not MslUnaryExpression { Operator: "&", Operand: MslIdentifierExpression exchanged } || !string.Equals(exchanged.Name, expected.Name, StringComparison.Ordinal))
+		{
+			return null;
+		}
+		MslStatement body = loop.Body is MslBlockStatement { Statements.Count: 1 } block ? block.Statements[0] : loop.Body;
+		return body is MslExpressionStatement { Expression: MslAssignmentExpression { Operator: "=", Target: MslIdentifierExpression assigned, Value: { } value } }
+			&& string.Equals(assigned.Name, expected.Name, StringComparison.Ordinal)
+			&& MslExpressionEquality.AreEqual(value, comparator)
+			? call
+			: null;
 	}
 
 	private void TranslateIf(MslIfStatement ifStatement, List<string> output, int indent, string prefix)

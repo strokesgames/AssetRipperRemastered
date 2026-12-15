@@ -342,4 +342,33 @@ internal class MetalKernelTests
 
 		await Assert.That(translation.Unsupported).Contains("entry parameter uint3 groups [[threadgroups_per_grid]]");
 	}
+
+	[Test]
+	public async Task UntranslatedKernelConstructsAreMarkedAsErrors()
+	{
+		MetalStageTranslation translation = MslStageTranslator.TranslateKernel(MslParser.Parse(MetalTranslation.Header + """
+			kernel void computeMain(device uint *_Raw [[ buffer(0) ]], uint3 mtl_Grid [[ threads_per_grid ]], uint3 mtl_ThreadID [[ thread_position_in_grid ]])
+			{
+			    _Raw[mtl_ThreadID.x] = mtl_Grid.x;
+			    return;
+			}
+			"""), UnityMetalKernel.EntryPoint, null);
+		List<string> lines = MetalKernelWriter.Write(translation, "CSGrid", [64]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(translation.Unsupported).Contains("entry parameter uint3 mtl_Grid [[threads_per_grid]]");
+			await Assert.That(lines[0]).IsEqualTo("// ERROR: the kernel's entry parameter uint3 mtl_Grid [[threads_per_grid]] is not translated.");
+			await Assert.That(lines.Count(l => l.StartsWith("// ERROR:", StringComparison.Ordinal))).IsEqualTo(translation.Unsupported.Count);
+		}
+	}
+
+	[Test]
+	public async Task TranslatedKernelsHaveNoErrorLines()
+	{
+		MetalStageTranslation translation = MslStageTranslator.TranslateKernel(MslParser.Parse(ReduceHlslcc), UnityMetalKernel.EntryPoint, null);
+		List<string> lines = MetalKernelWriter.Write(translation, "CSReduce", [64, 1, 1]);
+
+		await Assert.That(lines.Any(l => l.Contains("ERROR", StringComparison.Ordinal))).IsFalse();
+	}
 }

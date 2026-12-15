@@ -16,7 +16,9 @@ namespace AssetRipper.ShaderDecompiler.Metal;
 /// MSL returns the previous value, HLSL writes it to an out parameter. A call whose value is unused becomes a statement;
 /// otherwise the call is placed before the statement that reads it, writing into a new local (see
 /// <see cref="MslStageContext.HoistedStatements"/>). HLSL chooses signed or unsigned minimum and maximum from the type of the
-/// memory, so a signed operation on unsigned memory cannot be written and is reported.
+/// memory, so a signed operation on unsigned memory cannot be written and is reported. An atomic in an operand MSL evaluates only
+/// conditionally (a branch of <c>?:</c>, the right operand of <c>&amp;&amp;</c> or <c>||</c>) is reported as well, since HLSL
+/// evaluates every operand.
 /// </para>
 /// <para>
 /// MSL's compare and exchange writes the current value to its expected value when the values differ and returns whether they
@@ -83,6 +85,11 @@ internal sealed class MslAtomicFunctions(MslStageContext context, MslExpressionT
 	private MslEmitted Translate(string name, IReadOnlyList<MslExpression> arguments, bool resultUsed)
 	{
 		string operation = name["atomic_".Length..^"_explicit".Length];
+		if (context.ConditionalOperandDepth > 0 && operation != "load")
+		{
+			// MSL skips the operation when the operand is not evaluated; HLSL would always perform it.
+			return Unsupported($"{name} in an operand that is evaluated only conditionally");
+		}
 		if (arguments.Count > 0 && arguments[0] is MslIdentifierExpression counter && context.Counters.TryGetValue(counter.Name, out string? buffer))
 		{
 			return TranslateCounter(name, operation, buffer, arguments);

@@ -9,8 +9,14 @@ namespace AssetRipper.ShaderDecompiler.Metal;
 /// with its declarations, for a compute shader's source.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Metal sets the threadgroup size when a kernel is dispatched, so the size comes from Unity's kernel data
 /// (see <see cref="UnityMetalKernel"/>) and becomes the function's <c>[numthreads]</c>.
+/// </para>
+/// <para>
+/// Each construct the translation lists in <see cref="MetalStageTranslation.Unsupported"/> is written as an <c>// ERROR:</c>
+/// line before the declarations; a kernel with any of them is only partially decompiled.
+/// </para>
 /// </remarks>
 internal static class MetalKernelWriter
 {
@@ -42,7 +48,7 @@ internal static class MetalKernelWriter
 	/// <param name="kernel">The translated kernel.</param>
 	/// <param name="functionName">The HLSL function name, which is the kernel name of the compute shader.</param>
 	/// <param name="threadGroupSize">The threadgroup size: up to three dimensions, missing ones are 1.</param>
-	/// <returns>The declarations and the function, one line each.</returns>
+	/// <returns>The <c>// ERROR:</c> lines of the untranslated constructs, the declarations and the function, one line each.</returns>
 	/// <exception cref="MetalProgramException">The translation is not of a kernel.</exception>
 	public static List<string> Write(MetalStageTranslation kernel, string functionName, IReadOnlyList<int> threadGroupSize)
 	{
@@ -52,6 +58,10 @@ internal static class MetalKernelWriter
 		}
 		string size = string.Join(", ", Enumerable.Range(0, 3).Select(i => (i < threadGroupSize.Count ? Math.Max(threadGroupSize[i], 1) : 1).ToString(CultureInfo.InvariantCulture)));
 		List<string> lines = [];
+		foreach (string construct in kernel.Unsupported)
+		{
+			lines.Add($"// ERROR: the kernel's {construct.ReplaceLineEndings(" ")} is not translated.");
+		}
 		foreach (MetalDeclaration declaration in kernel.Declarations.OrderBy(d => (int)d.Kind))
 		{
 			lines.AddRange(declaration.Lines);

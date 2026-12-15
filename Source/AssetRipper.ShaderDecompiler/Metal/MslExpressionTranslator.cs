@@ -574,7 +574,7 @@ internal sealed class MslExpressionTranslator
 	private MslEmitted TranslateBinary(MslBinaryExpression binary)
 	{
 		MslEmitted left = Translate(binary.Left);
-		MslEmitted right = Translate(binary.Right);
+		MslEmitted right = binary.Operator is "&&" or "||" ? TranslateConditionalOperand(binary.Right) : Translate(binary.Right);
 		if (binary.Operator == "*" && IsMatrixProduct(left.Type, right.Type))
 		{
 			return TranslateMatrixProduct(left, right);
@@ -708,13 +708,29 @@ internal sealed class MslExpressionTranslator
 	private MslEmitted TranslateConditional(MslConditionalExpression conditional)
 	{
 		MslEmitted condition = Translate(conditional.Condition);
-		MslEmitted whenTrue = Translate(conditional.WhenTrue);
-		MslEmitted whenFalse = Translate(conditional.WhenFalse);
+		MslEmitted whenTrue = TranslateConditionalOperand(conditional.WhenTrue);
+		MslEmitted whenFalse = TranslateConditionalOperand(conditional.WhenFalse);
 		MslType type = whenTrue.Type.Kind != MslTypeKind.Unknown ? Combine(whenTrue.Type, whenFalse.Type) : whenFalse.Type;
 		return MslEmitted.Value(
 			$"{condition.Wrap(MslPrecedence.LogicalOr)} ? {whenTrue.Wrap(MslPrecedence.Assignment)} : {whenFalse.Wrap(MslPrecedence.Conditional)}",
 			type,
 			MslPrecedence.Conditional);
+	}
+
+	/// <summary>
+	/// Translates an operand MSL evaluates only conditionally (see <see cref="MslStageContext.ConditionalOperandDepth"/>).
+	/// </summary>
+	private MslEmitted TranslateConditionalOperand(MslExpression operand)
+	{
+		context.ConditionalOperandDepth++;
+		try
+		{
+			return Translate(operand);
+		}
+		finally
+		{
+			context.ConditionalOperandDepth--;
+		}
 	}
 
 	private MslEmitted TranslateCast(MslCastExpression cast)

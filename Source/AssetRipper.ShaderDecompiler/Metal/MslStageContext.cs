@@ -273,6 +273,16 @@ internal sealed partial class MslStageContext
 	/// </summary>
 	public List<string>? HoistedStatements { get; set; }
 
+	/// <summary>
+	/// How many operands that MSL evaluates only conditionally enclose the expression being translated: the branches of
+	/// <c>?:</c> and the right operands of <c>&amp;&amp;</c> and <c>||</c>.
+	/// </summary>
+	/// <remarks>
+	/// HLSL evaluates every operand of these operators, and an operation placed before the statement always runs, so an
+	/// operation with side effects, such as an atomic, cannot be translated there.
+	/// </remarks>
+	public int ConditionalOperandDepth { get; set; }
+
 	private int temporaryCount;
 
 	/// <summary>

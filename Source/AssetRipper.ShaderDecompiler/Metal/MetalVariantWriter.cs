@@ -15,8 +15,8 @@ namespace AssetRipper.ShaderDecompiler.Metal;
 /// </para>
 /// <para>
 /// Declarations both stages make are written once. A constant buffer one stage declares shorter is replaced by the longer
-/// declaration when it is a prefix of it. Helper functions and constants that differ under one name are renamed in the
-/// fragment stage.
+/// declaration when it is a prefix of it. A read-write resource keeps the UAV register the fragment stage declares it with.
+/// Helper functions and constants that differ under one name are renamed in the fragment stage.
 /// </para>
 /// </remarks>
 internal sealed partial class MetalVariantWriter
@@ -129,6 +129,9 @@ internal sealed partial class MetalVariantWriter
 						break;
 					case MetalDeclarationKind.ConstantBuffer when IsPrefix(declaration.Lines, existing.Lines):
 						break;
+					case MetalDeclarationKind.Buffer or MetalDeclarationKind.Texture when GetDeclarationWithRegister(existing, declaration) is { } withRegister:
+						merged[existingIndex] = withRegister;
+						break;
 					case MetalDeclarationKind.Struct or MetalDeclarationKind.Constant or MetalDeclarationKind.Function:
 						{
 							string identifier = GetIdentifier(declaration);
@@ -191,6 +194,35 @@ internal sealed partial class MetalVariantWriter
 			}
 		}
 		return true;
+	}
+
+	/// <summary>
+	/// The declaration of a read-write resource that one stage declares with a UAV register and the other without it, or null
+	/// when the two declarations differ in more than that.
+	/// </summary>
+	/// <remarks>
+	/// Only fragment programs give their read-write resources a register (see <see cref="MslDeviceBuffers.GetRegister"/>).
+	/// The original source declares the resource once for both stages, so the register applies to the vertex stage as well.
+	/// </remarks>
+	private static MetalDeclaration? GetDeclarationWithRegister(MetalDeclaration first, MetalDeclaration second)
+	{
+		if (first.Lines.Count != 1 || second.Lines.Count != 1)
+		{
+			return null;
+		}
+		bool firstHasRegister = UavRegister().IsMatch(first.Lines[0]);
+		bool secondHasRegister = UavRegister().IsMatch(second.Lines[0]);
+		if (firstHasRegister == secondHasRegister)
+		{
+			return null;
+		}
+		string firstWithout = UavRegister().Replace(first.Lines[0], ";");
+		string secondWithout = UavRegister().Replace(second.Lines[0], ";");
+		if (!string.Equals(firstWithout, secondWithout, StringComparison.Ordinal))
+		{
+			return null;
+		}
+		return firstHasRegister ? first : second;
 	}
 
 	private static string GetIdentifier(MetalDeclaration declaration)
@@ -399,6 +431,9 @@ internal sealed partial class MetalVariantWriter
 
 	[GeneratedRegex(@"^\t+\w+\s+(\w+)(\[\d+\])*;$")]
 	private static partial Regex MemberName();
+
+	[GeneratedRegex(@" : register\(u\d+\);$")]
+	private static partial Regex UavRegister();
 
 	[GeneratedRegex(@"(EvaluateAttribute(?:Centroid|AtSample|Snapped)\()(\w+\.\w+)")]
 	private static partial Regex EvaluatedInput();

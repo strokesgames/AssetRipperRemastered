@@ -100,7 +100,7 @@ internal class MslDeviceBufferTests
 	/// <summary>
 	/// A SPIRV-Cross fragment function with a structured buffer, a raw buffer and a read-write texture.
 	/// </summary>
-	private static string SpirvCrossFragment(string declarations, string parameters, string body)
+	internal static string SpirvCrossFragment(string declarations, string parameters, string body)
 	{
 		return """
 			#pragma clang diagnostic ignored "-Wunused-variable"
@@ -304,6 +304,67 @@ internal class MslDeviceBufferTests
 			await Assert.That(translation.Unsupported).Contains("atomic_fetch_add_explicit where its result cannot be read");
 			// HLSL takes the signedness of a maximum from the memory, which is unsigned here.
 			await Assert.That(translation.Unsupported).Contains("atomic_fetch_max_explicit on memory of the other signedness");
+		}
+	}
+
+	[Test]
+	public async Task ReadWriteResourcesOfBothStagesKeepTheFragmentRegisters()
+	{
+		// The vertex program declares the same resources, but only fragment programs give them their registers.
+		MetalStageTranslation vertex = MetalTranslation.Translate(MetalTranslation.Header + """
+			struct _Buf_Type
+			{
+			    uint value[1];
+			};
+			struct Mtl_VertexIn
+			{
+			    float4 POSITION0 [[ attribute(0) ]] ;
+			};
+			struct Mtl_VertexOut
+			{
+			    float4 mtl_Position [[ position ]];
+			    float2 TEXCOORD0 [[ user(TEXCOORD0) ]];
+			};
+			vertex Mtl_VertexOut xlatMtlMain(
+			    device _Buf_Type *_Buf [[ buffer(1) ]],
+			    texture2d<float, access::write > _Log [[ texture(2) ]] ,
+			    Mtl_VertexIn input [[ stage_in ]])
+			{
+			    Mtl_VertexOut output;
+			    output.mtl_Position = input.POSITION0;
+			    output.TEXCOORD0.xy = float2(as_type<float>(_Buf[int(0x0)].value[(0x0 >> 2) + 0]), 0.0);
+			    _Log.write(input.POSITION0, uint2(0x0u, 0x0u));
+			    return output;
+			}
+			""", ShaderType.Vertex);
+		MetalStageTranslation fragment = MetalTranslation.Translate(MetalTestShaders.Fragment("""
+			    device _Buf_Type *_Buf [[ buffer(1) ]],
+			    texture2d<float, access::write > _Log [[ texture(2) ]] ,
+			""", """
+			    _Buf[int(0x1)].value[(0x0 >> 2)] = as_type<uint>(input.TEXCOORD0.x);
+			    _Log.write(float4(input.TEXCOORD0.xy, 0.0, 1.0), uint2(0x1u, 0x0u));
+			    output.SV_Target0 = float4(1.0);
+			""", """
+			struct _Buf_Type
+			{
+			    uint value[1];
+			};
+			"""), ShaderType.Fragment);
+		MetalVariantWriter writer = new(vertex, fragment);
+		string hlsl = MetalTranslation.Write(vertex, fragment);
+
+		ShaderRoundTrip.Compile(hlsl, "vert", "vs_5_0");
+		ShaderRoundTrip.Compile(hlsl, "frag", "ps_5_0");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(vertex.Unsupported).IsEmpty();
+			await Assert.That(fragment.Unsupported).IsEmpty();
+			await Assert.That(writer.Conflicts).IsEmpty();
+			await Assert.That(writer.Declarations.Count(d => d.Name == "_Buf")).IsEqualTo(1);
+			await Assert.That(writer.Declarations.Count(d => d.Name == "_Log")).IsEqualTo(1);
+			await Assert.That(hlsl).Contains("RWStructuredBuffer<_Buf_Type> _Buf : register(u1);");
+			await Assert.That(hlsl).Contains("RWTexture2D<float4> _Log : register(u2);");
 		}
 	}
 
