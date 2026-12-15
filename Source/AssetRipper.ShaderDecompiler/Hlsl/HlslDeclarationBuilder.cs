@@ -346,7 +346,8 @@ internal sealed class HlslDeclarationBuilder
 		{
 			string elementName = $"{name}_Element";
 			int dwords = Math.Max(resource.Stride / 4, 1);
-			AddItem(items, new Item($"struct:{elementName}", 0, -1, [$"struct {elementName}", "{", $"\tuint data[{dwords.ToString(CultureInfo.InvariantCulture)}];", "};"], []));
+			string dwordType = resource.SignedElements ? "int" : "uint";
+			AddItem(items, new Item($"struct:{elementName}", 0, -1, [$"struct {elementName}", "{", $"\t{dwordType} data[{dwords.ToString(CultureInfo.InvariantCulture)}];", "};"], []));
 			AddItem(items, new Item($"resource:{name}", group, resource.Register, [$"{resource.GetHlslType()}<{elementName}> {name}{binding};"], [$"struct:{elementName}"]), registers);
 		}
 		else

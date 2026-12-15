@@ -122,3 +122,33 @@ internal enum DxilJumpKind
 	Continue,
 	Return,
 }
+
+/// <summary>
+/// Sets the jump flag, which carries a break or continue out of the constructs between the jump and its loop.
+/// </summary>
+/// <param name="value">The value to set: the id of a pending jump, or zero once the jump is taken.</param>
+internal sealed class DxilFlagNode(int value) : DxilStructuredNode
+{
+	/// <summary>
+	/// The value to set: the id of a pending jump, or zero once the jump is taken.
+	/// </summary>
+	public int Value { get; } = value;
+}
+
+/// <summary>
+/// Runs <see cref="Body"/> when the jump flag holds <see cref="Id"/>: placed after a switch or loop that a pending jump
+/// left with a break, it takes the jump or passes it on to the next enclosing construct.
+/// </summary>
+/// <param name="id">The id of the pending jump.</param>
+internal sealed class DxilFlagCheckNode(int id) : DxilStructuredNode
+{
+	/// <summary>
+	/// The id of the pending jump.
+	/// </summary>
+	public int Id { get; } = id;
+
+	/// <summary>
+	/// The statements that take or pass on the jump.
+	/// </summary>
+	public List<DxilStructuredNode> Body { get; } = [];
+}

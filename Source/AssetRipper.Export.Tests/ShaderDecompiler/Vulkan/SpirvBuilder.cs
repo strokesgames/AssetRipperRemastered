@@ -33,6 +33,11 @@ internal sealed class SpirvBuilder
 	/// </summary>
 	public uint Glsl { get; }
 
+	/// <summary>
+	/// The generator word of the module header: 0 by default, <c>14 &lt;&lt; 16</c> for DXC.
+	/// </summary>
+	public uint Generator { get; set; }
+
 	public uint Void => Type("void", SpirvOp.TypeVoid);
 
 	public uint Bool => Type("bool", SpirvOp.TypeBool);
@@ -214,11 +219,11 @@ internal sealed class SpirvBuilder
 	}
 
 	/// <summary>
-	/// A texture, sampler or combined image sampler in a descriptor set and binding.
+	/// A texture, sampler or combined image sampler in a descriptor set and binding, or a buffer of another storage class.
 	/// </summary>
-	public uint Resource(uint type, uint set, uint binding)
+	public uint Resource(uint type, uint set, uint binding, SpirvStorageClass storage = SpirvStorageClass.UniformConstant)
 	{
-		uint variable = Variable(SpirvStorageClass.UniformConstant, type);
+		uint variable = Variable(storage, type);
 		Decorate(variable, SpirvDecoration.DescriptorSet, set);
 		Decorate(variable, SpirvDecoration.Binding, binding);
 		return variable;
@@ -237,6 +242,14 @@ internal sealed class SpirvBuilder
 	public void Name(uint id, string name)
 	{
 		Add(debug, SpirvOp.Name, [id, .. Text(name)]);
+	}
+
+	/// <summary>
+	/// An execution mode of an entry point, after the ones <see cref="EntryPoint"/> declares.
+	/// </summary>
+	public void ExecutionMode(uint function, uint mode)
+	{
+		Add(preamble, SpirvOp.ExecutionMode, function, mode);
 	}
 
 	public void EntryPoint(SpirvExecutionModel model, uint function, params uint[] interfaceIds)
@@ -353,7 +366,7 @@ internal sealed class SpirvBuilder
 	/// </summary>
 	public uint[] Build()
 	{
-		return [0x07230203, 0x00010000, 0, next, 0, .. preamble, .. debug, .. annotations, .. globals, .. code];
+		return [0x07230203, 0x00010000, Generator, next, 0, .. preamble, .. debug, .. annotations, .. globals, .. code];
 	}
 
 	/// <summary>

@@ -38,7 +38,7 @@ namespace AssetRipper.ShaderDecompiler.ShaderLab;
 /// <param name="version">The Unity version.</param>
 /// <param name="buildTarget">The build target.</param>
 /// <param name="options">The options.</param>
-internal sealed class PassProgramWriter(ISerializedShader shader, ISerializedPass pass, ShaderPlatformBlob blob, GPUPlatform platform, UnityVersion version, BuildTarget buildTarget, ShaderDecompilerOptions options)
+internal sealed partial class PassProgramWriter(ISerializedShader shader, ISerializedPass pass, ShaderPlatformBlob blob, GPUPlatform platform, UnityVersion version, BuildTarget buildTarget, ShaderDecompilerOptions options)
 {
 	/// <summary>
 	/// The macro the keyword selection defines to the number of the variant branch.
@@ -69,7 +69,8 @@ internal sealed class PassProgramWriter(ISerializedShader shader, ISerializedPas
 	/// <param name="Number">The branch number.</param>
 	/// <param name="Vertex">The vertex program, or null.</param>
 	/// <param name="Fragment">The fragment program, or null.</param>
-	private sealed record class Block(int Number, ConvertedStage? Vertex, ConvertedStage? Fragment)
+	/// <param name="Chain">The geometry, hull and domain programs, or null when the variants have none.</param>
+	private sealed record class Block(int Number, ConvertedStage? Vertex, ConvertedStage? Fragment, StageChain? Chain = null)
 	{
 		public List<(ShaderPassVariant Variant, VariantReport Report)> Variants { get; } = [];
 	}
@@ -85,7 +86,7 @@ internal sealed class PassProgramWriter(ISerializedShader shader, ISerializedPas
 
 		foreach (ShaderSubProgramReference subProgram in programs.SubPrograms)
 		{
-			if (subProgram.Stage is not (ShaderType.Vertex or ShaderType.Fragment))
+			if (subProgram.Stage is not (ShaderType.Vertex or ShaderType.Fragment) && !ConvertsStage(subProgram.Stage))
 			{
 				string stage = subProgram.Stage.ToString();
 				if (!report.UnsupportedStages.Contains(stage))
@@ -118,7 +119,12 @@ internal sealed class PassProgramWriter(ISerializedShader shader, ISerializedPas
 		program.Indent = writer.Indent;
 		program.AppendLine($"#pragma vertex {report.VertexEntryPoint}");
 		program.AppendLine($"#pragma fragment {report.FragmentEntryPoint}");
+		AppendStagePragmas(program, blocks);
 		program.AppendLine($"#pragma target {report.Target}");
+		foreach (string line in ShaderModel6Pragmas.Build(blocks.SelectMany(b => new[] { b.Vertex?.Converted?.Program, b.Fragment?.Converted?.Program })))
+		{
+			program.AppendLine(line);
+		}
 		ShaderKeywordInfo keywordInfo = ShaderKeywordInfo.Create(shader, pass, programs, blob);
 		foreach (string line in KeywordPragmaBuilder.Build(written.Select(v => v.Keywords).ToList(), keywordInfo.GetOrder, keywordInfo.IsLocal))
 		{
@@ -143,7 +149,8 @@ internal sealed class PassProgramWriter(ISerializedShader shader, ISerializedPas
 				program.AppendLine($"// and {(block.Variants.Count - MaxListedKeywordSets).ToString(CultureInfo.InvariantCulture)} more keyword sets");
 			}
 			program.AppendRaw(declarations.VariantDeclarations[block.Number]);
-			program.AppendRaw(WriteBlock(block, program.Indent));
+			program.AppendRaw(block.Chain is not null && writeStageChains ? WriteChainBlock(block, program.Indent) : WriteBlock(block, program.Indent));
+			ReportUnwrittenChain(block);
 		}
 		program.AppendLine("#endif");
 
@@ -196,7 +203,7 @@ internal sealed class PassProgramWriter(ISerializedShader shader, ISerializedPas
 	private List<Block> BuildBlocks(List<ShaderPassVariant> variants, PassReport report)
 	{
 		List<Block> blocks = [];
-		Dictionary<(ConvertedStage?, ConvertedStage?), Block> byPrograms = [];
+		Dictionary<(ConvertedStage?, ConvertedStage?, StageChain?), Block> byPrograms = [];
 		foreach (ShaderPassVariant variant in variants)
 		{
 			VariantReport variantReport = new(variant.Keywords.Keywords);
@@ -206,24 +213,27 @@ internal sealed class PassProgramWriter(ISerializedShader shader, ISerializedPas
 
 			ConvertedStage? vertex = ConvertStage(variant, ShaderType.Vertex);
 			ConvertedStage? fragment = ConvertStage(variant, ShaderType.Fragment);
-			if (!byPrograms.TryGetValue((vertex, fragment), out Block? block))
+			StageChain? chain = ConvertChain(variant);
+			if (!byPrograms.TryGetValue((vertex, fragment, chain), out Block? block))
 			{
-				block = new Block(blocks.Count, vertex, fragment);
+				block = new Block(blocks.Count, vertex, fragment, chain);
 				blocks.Add(block);
-				byPrograms.Add((vertex, fragment), block);
+				byPrograms.Add((vertex, fragment, chain), block);
 			}
 			block.Variants.Add((variant, variantReport));
 		}
+		ResolveStageChains(blocks, report);
 		return blocks;
 	}
 
-	private static IReadOnlyList<HlslDeclarationBuilder.Stage> GetStages(Block block)
+	private IReadOnlyList<HlslDeclarationBuilder.Stage> GetStages(Block block)
 	{
 		List<HlslDeclarationBuilder.Stage> stages = [];
 		if (block.Vertex?.Converted is { } vertex)
 		{
 			stages.Add(new HlslDeclarationBuilder.Stage(vertex.Program, vertex.Parameters));
 		}
+		AddChainStages(stages, block);
 		if (block.Fragment?.Converted is { } fragment)
 		{
 			stages.Add(new HlslDeclarationBuilder.Stage(fragment.Program, fragment.Parameters));
@@ -383,11 +393,11 @@ internal sealed class PassProgramWriter(ISerializedShader shader, ISerializedPas
 			ShaderParameters parameters = subProgram.ParameterBlobIndex is { } parameterIndex
 				? blob.GetParameterEntry(parameterIndex)
 				: data.EmbeddedParameters ?? new ShaderParameters();
-			ISerializedProgram program = stage == ShaderType.Vertex || platform == GPUPlatform.Vulkan ? pass.ProgVertex : pass.ProgFragment;
+			ISerializedProgram program = GetSerializedProgram(stage);
 			parameters = CommonParameterMerger.Merge(parameters, program.Has_CommonParameters() ? program.CommonParameters : null, nameTable);
 			converted = platform == GPUPlatform.Vulkan ? Vulkan.VulkanProgramConverter.Convert(data, parameters, version, stage, stageReport, normalMaps) : Dx11ProgramConverter.Convert(data, parameters, version);
 			stageReport.Profile = converted.Container is null ? stageReport.Profile : GetProfile(converted.Container.Program);
-			stageReport.EntryPoint = stage == ShaderType.Vertex ? HlslVariantWriter.VertexFunctionName : HlslVariantWriter.FragmentFunctionName;
+			stageReport.EntryPoint = GetEntryPoint(stage);
 			if (options.KeepOriginalPrograms && converted.Container is not null)
 			{
 				stageReport.OriginalProgram = UnityDirectXProgram.GetContainer(data.ProgramData, version, GPUPlatform.D3D11).ToArray();

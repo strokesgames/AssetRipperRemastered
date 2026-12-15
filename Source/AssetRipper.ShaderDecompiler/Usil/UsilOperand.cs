@@ -265,9 +265,12 @@ internal sealed class UsilOperand
 				case UsilOperandType.ConstantBuffer:
 				case UsilOperandType.Matrix:
 				case UsilOperandType.IndexableTempRegister:
+				case UsilOperandType.InputControlPointRegister:
+				case UsilOperandType.OutputControlPointRegister:
 					body = RegisterIndex.ToString(CultureInfo.InvariantCulture);
 					break;
 				case UsilOperandType.ImmediateConstantBuffer:
+				case UsilOperandType.PatchConstantRegister:
 					body = string.Empty;
 					break;
 				case UsilOperandType.ImmediateInt:
@@ -300,6 +303,9 @@ internal sealed class UsilOperand
 				case UsilOperandType.Matrix:
 				case UsilOperandType.IndexableTempRegister:
 				case UsilOperandType.ImmediateConstantBuffer:
+				case UsilOperandType.InputControlPointRegister:
+				case UsilOperandType.OutputControlPointRegister:
+				case UsilOperandType.PatchConstantRegister:
 					body += $"[{FormatArrayIndex()}]";
 					break;
 			}
@@ -308,7 +314,7 @@ internal sealed class UsilOperand
 		if (OperandType != UsilOperandType.ImmediateFloat &&
 			OperandType != UsilOperandType.ImmediateInt &&
 			OperandType != UsilOperandType.Multiple &&
-			!HlslNamingUtils.HasSpecialInputOutputName(OperandType) &&
+			(!HlslNamingUtils.HasSpecialInputOutputName(OperandType) || HlslNamingUtils.HasComponentSelection(OperandType)) &&
 			displayMask)
 		{
 			StringBuilder maskBuilder = new();
@@ -446,6 +452,10 @@ internal sealed class UsilOperand
 			UsilOperandType.SamplerRegister => "smp",
 			UsilOperandType.ConstantBuffer => "cb",
 			UsilOperandType.ImmediateConstantBuffer => "icb",
+			UsilOperandType.InputControlPointRegister => "icp",
+			UsilOperandType.OutputControlPointRegister => "ocp",
+			UsilOperandType.PatchConstantRegister => "pc",
+			UsilOperandType.InputDomainPoint => "vDomain",
 			_ => string.Empty,
 		};
 	}

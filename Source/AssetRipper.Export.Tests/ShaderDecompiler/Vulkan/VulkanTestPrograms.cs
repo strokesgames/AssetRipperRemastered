@@ -249,4 +249,33 @@ internal static class VulkanTestPrograms
 		b.EntryPoint(SpirvExecutionModel.Vertex, main, position, texcoord, output, varying);
 		return b.BuildBytes();
 	}
+
+	/// <summary>
+	/// A fragment stage that writes the varying to two render targets and to a storage image at set 0, binding 1.
+	/// </summary>
+	/// <remarks>
+	/// A pixel shader's unordered access views share their slots with the render targets, so u0 and u1 are taken.
+	/// </remarks>
+	public static byte[] TwoTargetsAndAStorageImageFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint int2 = b.Vector(b.Int, 2);
+		uint input = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint first = b.Location(SpirvStorageClass.Output, float4, 0);
+		uint second = b.Location(SpirvStorageClass.Output, float4, 1);
+		uint imageType = b.NewId();
+		b.RawType(SpirvOp.TypeImage, imageType, b.Float, (uint)SpirvDim.Dim2D, 0, 0, 0, 2, 1);
+		uint image = b.Resource(imageType, 0, 1);
+		(uint main, _) = b.BeginFunction(b.Void);
+		uint value = b.Load(float4, input);
+		uint coordinates = b.Op(SpirvOp.ConvertFToS, int2, b.Op(SpirvOp.VectorShuffle, b.Vector(b.Float, 2), value, value, 0, 1));
+		b.Do(SpirvOp.ImageWrite, b.Load(imageType, image), coordinates, value);
+		b.Store(first, value);
+		b.Store(second, value);
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, first, second);
+		return b.BuildBytes();
+	}
 }

@@ -9,6 +9,7 @@ public sealed class ShaderRecoveryReport
 {
 	private readonly Lock gate = new();
 	private readonly List<ShaderRecoveryEntry> entries = [];
+	private readonly List<ShaderRecoveryEntry> computeShaderEntries = [];
 
 	/// <summary>
 	/// Creates an empty report.
@@ -53,6 +54,31 @@ public sealed class ShaderRecoveryReport
 		lock (gate)
 		{
 			entries.Add(entry);
+		}
+	}
+
+	/// <summary>
+	/// Adds the entry of a compute shader.
+	/// </summary>
+	public void AddComputeShader(ShaderRecoveryEntry entry)
+	{
+		lock (gate)
+		{
+			computeShaderEntries.Add(entry);
+		}
+	}
+
+	/// <summary>
+	/// The compute shader entries, ordered by name and path.
+	/// </summary>
+	public IReadOnlyList<ShaderRecoveryEntry> GetComputeShaderEntries()
+	{
+		lock (gate)
+		{
+			return computeShaderEntries
+				.OrderBy(e => e.Name, StringComparer.Ordinal)
+				.ThenBy(e => e.FilePath, StringComparer.Ordinal)
+				.ToArray();
 		}
 	}
 

@@ -37,7 +37,12 @@ internal sealed class GraphPassSet
 	public GraphPassProgram? AlphaClipVariant { get; set; }
 
 	/// <summary>
+	/// The variants with one of the graph's boolean keywords on, whose blocks were merged into the graph.
+	/// </summary>
+	public List<GraphPassProgram> KeywordVariants { get; } = [];
+
+	/// <summary>
 	/// All loaded passes.
 	/// </summary>
-	public IEnumerable<GraphPassProgram> All => new[] { Forward, DepthOnly, ShadowCaster, DepthNormals, Universal2D, AlphaClipVariant }.OfType<GraphPassProgram>();
+	public IEnumerable<GraphPassProgram> All => new[] { Forward, DepthOnly, ShadowCaster, DepthNormals, Universal2D, AlphaClipVariant }.OfType<GraphPassProgram>().Concat(KeywordVariants);
 }

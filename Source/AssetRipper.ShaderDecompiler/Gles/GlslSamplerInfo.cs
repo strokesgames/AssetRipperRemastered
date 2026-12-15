@@ -66,6 +66,9 @@ internal sealed record class GlslSamplerInfo(string HlslTexture, GlslBaseType Re
 			"samplerCubeShadow" when floatOnly => new("TextureCube", result, 3, 0, 2, true, false, false),
 			"samplerCubeArrayShadow" when floatOnly => new("TextureCubeArray", result, 4, 0, 3, true, false, false),
 			"sampler1DShadow" when floatOnly => new("Texture1D", result, 1, 1, 1, true, false, false),
+			// An external OES texture (video decoding on Android) is sampled like a 2D texture; the conversion to RGB happens in the
+			// sampler, and on Direct3D the same texture is a regular RGB Texture2D.
+			"samplerExternalOES" when floatOnly => new("Texture2D", result, 2, 2, 2, false, false, false),
 			_ => null,
 		};
 		return info is not null;

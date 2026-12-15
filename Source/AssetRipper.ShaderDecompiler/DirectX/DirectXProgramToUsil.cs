@@ -17,7 +17,7 @@ namespace AssetRipper.ShaderDecompiler.DirectX;
 /// </para>
 /// </remarks>
 /// <param name="container">The parsed DXBC container.</param>
-internal sealed class DirectXProgramToUsil(DxbcContainer container)
+internal sealed partial class DirectXProgramToUsil(DxbcContainer container)
 {
 
 	/// <summary>
@@ -26,6 +26,16 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 	public UShaderProgram Shader { get; } = new();
 
 	private List<UsilInstruction> Instructions => Shader.Instructions;
+
+	/// <summary>
+	/// The type the immediate constant buffer is declared with, see <see cref="AddImmediateConstantBuffer"/>.
+	/// </summary>
+	private UsilValueKind immediateConstantBufferKind = UsilValueKind.UInt;
+
+	/// <summary>
+	/// The bits of -0.0, which are also the sign mask of integer code.
+	/// </summary>
+	private const uint NegativeZeroBits = 0x80000000;
 
 	/// <summary>
 	/// How the immediates of an operand are typed.
@@ -46,38 +56,56 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		{
 			DxbcProgramType.Vertex => UShaderFunctionType.Vertex,
 			DxbcProgramType.Pixel => UShaderFunctionType.Fragment,
+			DxbcProgramType.Compute => UShaderFunctionType.Compute,
+			DxbcProgramType.Geometry => UShaderFunctionType.Geometry,
+			DxbcProgramType.Hull => UShaderFunctionType.Hull,
+			DxbcProgramType.Domain => UShaderFunctionType.Domain,
 			_ => UShaderFunctionType.Unknown,
 		};
+		if (Shader.ShaderFunctionType == UShaderFunctionType.Hull)
+		{
+			ConvertHull();
+			return;
+		}
 		foreach (ShdrInstruction instruction in container.Program.Instructions)
 		{
 			ConvertInstruction(instruction);
 		}
 		ConvertSignature(container.InputSignature, false);
 		ConvertSignature(container.OutputSignature, true);
+		ResolveMemoryAccesses();
+		ConvertStageSignatures();
 	}
 
 	private void ConvertSignature(DxbcSignature signature, bool isOutput)
 	{
 		foreach (DxbcSignatureElement element in signature.Elements)
 		{
-			UsilInputOutput item = new(
-				HlslNamingUtils.GetFormatName(element),
-				isOutput ? HlslNamingUtils.GetOutputName(element) : HlslNamingUtils.GetInputName(element),
-				HlslNamingUtils.GetSemantic(element),
-				element.Register,
-				element.Mask,
-				isOutput,
-				element.ComponentType switch
-				{
-					1 => UsilValueKind.UInt,
-					2 => UsilValueKind.Int,
-					_ => UsilValueKind.Float,
-				},
-				element.SemanticName,
-				element.SemanticIndex,
-				element.SystemValue);
-			(isOutput ? Shader.Outputs : Shader.Inputs).Add(item);
+			(isOutput ? Shader.Outputs : Shader.Inputs).Add(CreateInputOutput(element, isOutput));
 		}
+	}
+
+	/// <summary>
+	/// Creates the USIL input or output of a signature element.
+	/// </summary>
+	private static UsilInputOutput CreateInputOutput(DxbcSignatureElement element, bool isOutput)
+	{
+		return new UsilInputOutput(
+			HlslNamingUtils.GetFormatName(element),
+			isOutput ? HlslNamingUtils.GetOutputName(element) : HlslNamingUtils.GetInputName(element),
+			HlslNamingUtils.GetSemantic(element),
+			element.Register,
+			element.Mask,
+			isOutput,
+			element.ComponentType switch
+			{
+				1 => UsilValueKind.UInt,
+				2 => UsilValueKind.Int,
+				_ => UsilValueKind.Float,
+			},
+			element.SemanticName,
+			element.SemanticIndex,
+			element.SystemValue);
 	}
 
 	private void ConvertInstruction(ShdrInstruction inst)
@@ -350,8 +378,24 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 			case Opcode.sampleinfo:
 				SampleInfo(inst);
 				break;
+			case Opcode.samplepos:
+				SamplePosition(inst);
+				break;
+			case Opcode.eval_centroid:
+				EvaluateAttribute(inst, UsilInstructionType.EvaluateAttributeCentroid);
+				break;
+			case Opcode.eval_sample_index:
+				EvaluateAttribute(inst, UsilInstructionType.EvaluateAttributeAtSample);
+				break;
+			case Opcode.eval_snapped:
+				EvaluateAttribute(inst, UsilInstructionType.EvaluateAttributeSnapped);
+				break;
 			case Opcode.@if:
-				Instructions.Add(Condition(inst));
+				{
+					UsilInstruction condition = Condition(inst);
+					condition.IsBranch = true;
+					Instructions.Add(condition);
+				}
 				break;
 			case Opcode.@else:
 				AddControl(UsilInstructionType.Else);
@@ -405,6 +449,31 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 			case Opcode.endswitch:
 				AddControl(UsilInstructionType.EndSwitch);
 				break;
+			case Opcode.emit:
+			case Opcode.emit_stream:
+				StreamInstruction(inst, UsilInstructionType.EmitVertex);
+				break;
+			case Opcode.cut:
+			case Opcode.cut_stream:
+				StreamInstruction(inst, UsilInstructionType.CutPrimitive);
+				break;
+			case Opcode.emit_then_cut:
+			case Opcode.emit_then_cut_stream:
+				StreamInstruction(inst, UsilInstructionType.EmitVertexThenCut);
+				break;
+			case Opcode.dcl_inputprimitive:
+			case Opcode.dcl_outputtopology:
+			case Opcode.dcl_maxout:
+			case Opcode.dcl_gsinstances:
+			case Opcode.dcl_stream:
+			case Opcode.dcl_input_control_point_count:
+			case Opcode.dcl_output_control_point_count:
+			case Opcode.dcl_tessellator_domain:
+			case Opcode.dcl_tessellator_paritioning:
+			case Opcode.dcl_tessellator_output_primitive:
+			case Opcode.dcl_hs_max_tessfactor:
+				DeclareStage(inst);
+				break;
 			case Opcode.nop:
 				break;
 			case Opcode.dcl_temps:
@@ -454,8 +523,11 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 					AddImmediateConstantBuffer(inst.Declaration.CustomData);
 				}
 				break;
+			case Opcode.dcl_globalFlags:
+				Shader.ForceEarlyDepthStencil = (inst.Declaration!.GlobalFlags & ForceEarlyDepthStencilFlag) != 0;
+				break;
 			default:
-				if (!inst.IsDeclaration)
+				if (!ConvertMemoryInstruction(inst) && !inst.IsDeclaration)
 				{
 					Unsupported(inst);
 				}
@@ -491,6 +563,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 			},
 		};
 		ResourceReturnType returnType = declaration.ReturnTypes.Length > 0 ? declaration.ReturnTypes[0] : ResourceReturnType.Float;
+		UavFlags flags = writable ? GetUavFlags(inst) : default;
 		(string elementType, UsilValueKind elementKind) = returnType switch
 		{
 			ResourceReturnType.UInt => ("uint4", UsilValueKind.UInt),
@@ -503,7 +576,12 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		{
 			(elementType, elementKind) = ("uint", UsilValueKind.UInt);
 		}
-		UsilResource resource = new(register, type, elementType, elementKind, declaration.SampleCount, declaration.Stride, writable);
+		UsilResource resource = new UsilResource(register, type, elementType, elementKind, declaration.SampleCount, declaration.Stride, writable) with
+		{
+			GloballyCoherent = flags.GloballyCoherent,
+			RasterizerOrdered = flags.RasterizerOrdered,
+			HasCounter = flags.HasCounter,
+		};
 		(writable ? Shader.Uavs : Shader.Resources)[register] = resource;
 	}
 
@@ -542,6 +620,41 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		Instructions.Add(usilInst);
 	}
 
+	private void SamplePosition(ShdrInstruction inst)
+	{
+		// samplepos dest, resource (or rasterizer), sample index: the source swizzle selects from (x, y, 0, 0) per destination lane.
+		ShdrOperand dest = inst.Operands[0];
+		ShdrOperand source = inst.Operands[1];
+		ShdrOperand index = inst.Operands[2];
+		int[] mask = MapMask(dest.Swizzle, source.Swizzle);
+		UsilInstruction usilInst = new();
+		usilInst.InstructionType = UsilInstructionType.SamplePosition;
+		usilInst.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Float);
+		UsilOperand position = source.Type == Operand.Resource ? Fill(source, mask, ImmediateKind.Int) : NullOperand();
+		position.Mask = mask;
+		usilInst.SrcOperands.Add(position);
+		usilInst.SrcOperands.Add(Fill(index, TakeLanes(index.Swizzle, 1), ImmediateKind.Int));
+		Instructions.Add(usilInst);
+	}
+
+	private void EvaluateAttribute(ShdrInstruction inst, UsilInstructionType type)
+	{
+		// eval_* dest, input[, sample index or offset]: the input's swizzle maps onto the destination lanes; the offset is an int2.
+		ShdrOperand dest = inst.Operands[0];
+		ShdrOperand input = inst.Operands[1];
+		UsilInstruction usilInst = new();
+		usilInst.InstructionType = type;
+		usilInst.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Float);
+		usilInst.SrcOperands.Add(Fill(input, MapMask(dest.Swizzle, input.Swizzle), ImmediateKind.Float));
+		if (inst.Operands.Count > 2)
+		{
+			ShdrOperand argument = inst.Operands[2];
+			int lanes = type == UsilInstructionType.EvaluateAttributeSnapped ? 2 : 1;
+			usilInst.SrcOperands.Add(Fill(argument, TakeLanes(argument.Swizzle, lanes), ImmediateKind.Int));
+		}
+		Instructions.Add(usilInst);
+	}
+
 	private void Unsupported(ShdrInstruction inst)
 	{
 		string text = inst.ToString();
@@ -553,6 +666,29 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		commentOperand.Comment = $" ERROR: unsupported DXBC instruction, not decompiled: {text}";
 		comment.DestOperand = commentOperand;
 		Instructions.Add(comment);
+		ZeroUnsupportedDestination(inst);
+	}
+
+	/// <summary>
+	/// Sets the temporary register that an untranslated instruction writes to zero.
+	/// </summary>
+	/// <remarks>
+	/// Without a value, later reads of the register use an uninitialized variable, which the compiler rejects (X4000), so one
+	/// untranslated instruction would stop the whole variant from compiling. The comment before it and the partial status of
+	/// the stage still report the instruction.
+	/// </remarks>
+	private void ZeroUnsupportedDestination(ShdrInstruction inst)
+	{
+		if (inst.Operands.Count == 0 || inst.Operands[0].Type != Operand.Temp || inst.Operands[0].Swizzle.Length == 0)
+		{
+			return;
+		}
+		ShdrOperand dest = inst.Operands[0];
+		UsilInstruction zero = new();
+		zero.InstructionType = UsilInstructionType.Move;
+		zero.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Typeless);
+		zero.SrcOperands.Add(new UsilOperand(0));
+		Instructions.Add(zero);
 	}
 
 	private void Simple(ShdrInstruction inst, UsilInstructionType type, ImmediateKind kind, bool isInt = false, bool isUnsigned = false)
@@ -588,6 +724,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 	private void SwapConditional(ShdrInstruction inst)
 	{
 		// swapc dest0, dest1, cond, src0, src1: dest0 = cond ? src1 : src0, dest1 = cond ? src0 : src1.
+		List<UsilInstruction> parts = new(2);
 		for (int destIndex = 0; destIndex < 2; destIndex++)
 		{
 			ShdrOperand dest = inst.Operands[destIndex];
@@ -603,8 +740,9 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 			usilInst.SrcOperands.Add(Fill(inst.Operands[2], MapMask(dest.Swizzle, inst.Operands[2].Swizzle), ImmediateKind.Int));
 			usilInst.SrcOperands.Add(Fill(first, MapMask(dest.Swizzle, first.Swizzle), ImmediateKind.Typeless));
 			usilInst.SrcOperands.Add(Fill(second, MapMask(dest.Swizzle, second.Swizzle), ImmediateKind.Typeless));
-			Instructions.Add(usilInst);
+			parts.Add(usilInst);
 		}
+		AddParts(parts);
 	}
 
 	private void WideMultiply(ShdrInstruction inst)
@@ -633,6 +771,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 	private void UnsignedDivide(ShdrInstruction inst)
 	{
 		// udiv destQuotient, destRemainder, src0, src1.
+		List<UsilInstruction> parts = new(2);
 		for (int destIndex = 0; destIndex < 2; destIndex++)
 		{
 			ShdrOperand dest = inst.Operands[destIndex];
@@ -647,8 +786,9 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 			usilInst.SrcOperands.Add(Fill(inst.Operands[3], MapMask(dest.Swizzle, inst.Operands[3].Swizzle), ImmediateKind.Int));
 			usilInst.IsIntVariant = true;
 			usilInst.IsIntUnsigned = true;
-			Instructions.Add(usilInst);
+			parts.Add(usilInst);
 		}
+		AddParts(parts);
 	}
 
 	private void IntegerNegate(ShdrInstruction inst)
@@ -667,6 +807,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 	private void SinCos(ShdrInstruction inst)
 	{
 		ShdrOperand source = inst.Operands[2];
+		List<UsilInstruction> parts = new(2);
 		for (int destIndex = 0; destIndex < 2; destIndex++)
 		{
 			ShdrOperand dest = inst.Operands[destIndex];
@@ -679,8 +820,105 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 			usilInst.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Float);
 			usilInst.SrcOperands.Add(Fill(source, MapMask(dest.Swizzle, source.Swizzle), ImmediateKind.Float));
 			usilInst.Saturate = inst.Saturate;
-			Instructions.Add(usilInst);
+			parts.Add(usilInst);
 		}
+		AddParts(parts);
+	}
+
+	/// <summary>
+	/// Adds the parts of an instruction with two destinations (sincos, swapc, udiv) so that the second part does not read a
+	/// register component the first part already overwrote.
+	/// </summary>
+	/// <remarks>
+	/// DXBC reads every source before it writes either destination, and the compiler often reuses a source register as a
+	/// destination (<c>sincos r0.x, r1.x, r0.x</c>). The parts are swapped when that avoids the overlap; when both parts read
+	/// what the other writes, as in a swap, the sources of the second part are copied to a new register first.
+	/// </remarks>
+	private void AddParts(List<UsilInstruction> parts)
+	{
+		if (parts.Count == 2 && Overwrites(parts[0], parts[1]))
+		{
+			if (!Overwrites(parts[1], parts[0]))
+			{
+				parts.Reverse();
+			}
+			else
+			{
+				CopyOverwrittenSources(parts[1], parts[0].DestOperand!);
+			}
+		}
+		Instructions.AddRange(parts);
+	}
+
+	/// <summary>
+	/// Whether <paramref name="first"/> writes a temporary register component that <paramref name="second"/> reads.
+	/// </summary>
+	private static bool Overwrites(UsilInstruction first, UsilInstruction second)
+	{
+		UsilOperand? dest = first.DestOperand;
+		if (dest is null || dest.OperandType != UsilOperandType.TempRegister)
+		{
+			return false;
+		}
+		return second.SrcOperands.Any(source => Reads(source, dest));
+	}
+
+	private static bool Reads(UsilOperand source, UsilOperand dest)
+	{
+		if (source.ArrayRelative is not null && Reads(source.ArrayRelative, dest))
+		{
+			return true;
+		}
+		return source.OperandType == UsilOperandType.TempRegister && source.RegisterIndex == dest.RegisterIndex && source.Mask.Any(dest.Mask.Contains);
+	}
+
+	/// <summary>
+	/// Copies the components of the sources of <paramref name="part"/> that <paramref name="dest"/> overwrites to a new
+	/// temporary register, and makes the part read the copy.
+	/// </summary>
+	private void CopyOverwrittenSources(UsilInstruction part, UsilOperand dest)
+	{
+		foreach (UsilOperand source in part.SrcOperands)
+		{
+			CopyIfOverwritten(source, dest);
+		}
+	}
+
+	/// <summary>
+	/// Copies <paramref name="source"/> to a new temporary register when it is a temporary register that
+	/// <paramref name="dest"/> overwrites, and makes it read the copy.
+	/// </summary>
+	/// <remarks>
+	/// The relative index of a source, as in <c>cb0[r0.x + 2]</c>, is checked too: the part must index with the value the
+	/// register had before the other part wrote it.
+	/// </remarks>
+	private void CopyIfOverwritten(UsilOperand source, UsilOperand dest)
+	{
+		if (source.ArrayRelative is not null)
+		{
+			CopyIfOverwritten(source.ArrayRelative, dest);
+		}
+		if (source.OperandType != UsilOperandType.TempRegister || !Reads(source, dest))
+		{
+			return;
+		}
+		int scratch = Shader.Locals.Count(l => !l.IsArray && l.Name.StartsWith(UsilOperand.GetTypeShortForm(UsilOperandType.TempRegister), StringComparison.Ordinal));
+		Shader.Locals.Add(new UsilLocal("float4", UsilOperand.GetTypeShortForm(UsilOperandType.TempRegister) + scratch, UsilLocalType.Vector4));
+		int[] lanes = [.. source.Mask.Distinct().Order()];
+		UsilInstruction copy = new();
+		copy.InstructionType = UsilInstructionType.Move;
+		copy.DestOperand = new UsilOperand(source);
+		copy.DestOperand.RegisterIndex = scratch;
+		copy.DestOperand.Mask = lanes;
+		copy.DestOperand.Negative = false;
+		copy.DestOperand.AbsoluteValue = false;
+		UsilOperand original = new(source);
+		original.Mask = lanes;
+		original.Negative = false;
+		original.AbsoluteValue = false;
+		copy.SrcOperands.Add(original);
+		Instructions.Add(copy);
+		source.RegisterIndex = scratch;
 	}
 
 	private void DotProduct(ShdrInstruction inst, UsilInstructionType type, int size)
@@ -756,9 +994,9 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 
 	private void LoadStructured(ShdrInstruction inst)
 	{
-		// ld_structured dest, index, byteOffset, resource
+		// ld_structured dest, index, byteOffset, resource: the resource swizzle picks the dword of each destination lane.
 		ShdrOperand resource = inst.Operands[3];
-		if (resource.Type != Operand.Resource)
+		if (!IsMemoryOperand(resource))
 		{
 			Unsupported(inst);
 			return;
@@ -769,7 +1007,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 		usilInst.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Typeless);
 		usilInst.SrcOperands.Add(Fill(inst.Operands[1], inst.Operands[1].Swizzle, ImmediateKind.Int));
 		usilInst.SrcOperands.Add(Fill(inst.Operands[2], inst.Operands[2].Swizzle, ImmediateKind.Int));
-		usilInst.SrcOperands.Add(Fill(resource, resource.Swizzle, ImmediateKind.Int));
+		usilInst.SrcOperands.Add(Fill(resource, MapMask(dest.Swizzle, resource.Swizzle), ImmediateKind.Int));
 		Instructions.Add(usilInst);
 	}
 
@@ -777,7 +1015,7 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 	{
 		// ld_raw dest, byteOffset, resource: reads consecutive dwords starting at the byte offset, then applies the resource swizzle.
 		ShdrOperand resource = inst.Operands[2];
-		if (resource.Type != Operand.Resource)
+		if (!IsMemoryOperand(resource))
 		{
 			Unsupported(inst);
 			return;
@@ -861,7 +1099,9 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 
 	private void ConditionalBlock(ShdrInstruction inst, UsilInstructionType type)
 	{
-		Instructions.Add(Condition(inst));
+		UsilInstruction condition = Condition(inst);
+		condition.IsConditionalJump = type is UsilInstructionType.Break or UsilInstructionType.Continue;
+		Instructions.Add(condition);
 		AddControl(type);
 		AddControl(UsilInstructionType.EndIf);
 	}
@@ -875,15 +1115,20 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 
 	private void AddImmediateConstantBuffer(uint[] data)
 	{
-		// The data is kept as raw bits; reads reinterpret them as the instruction needs.
-		UsilLocal local = new("uint4", "icb", UsilLocalType.Vector4, true);
+		// The data is kept as raw bits; reads reinterpret them as the instruction needs. Data that holds only floats is
+		// declared as floats: the compiler turns dynamic reads of an integer array that are reinterpreted as floats into
+		// comparisons and arithmetic (ult, udiv, movc) instead of keeping the table. A negative zero keeps the table as
+		// integers: the compiler stores -0.0 in a float initializer as +0.0, which would drop the sign bit of masks such as
+		// 0x80000000, and it never writes -0.0 itself into a table that was declared as floats.
+		immediateConstantBufferKind = data.Any(bits => bits == NegativeZeroBits || LooksLikeInteger(bits)) ? UsilValueKind.UInt : UsilValueKind.Float;
+		UsilLocal local = new(immediateConstantBufferKind == UsilValueKind.Float ? "float4" : "uint4", "icb", UsilLocalType.Vector4, true);
 		for (int i = 0; i + 3 < data.Length; i += 4)
 		{
 			UsilOperand vector = new();
 			vector.OperandType = UsilOperandType.ImmediateInt;
 			vector.ImmInt = [unchecked((int)data[i]), unchecked((int)data[i + 1]), unchecked((int)data[i + 2]), unchecked((int)data[i + 3])];
 			vector.Mask = UsilConstants.XyzwMask;
-			vector.ValueKind = UsilValueKind.UInt;
+			vector.ValueKind = immediateConstantBufferKind;
 			local.DefaultValues.Add(vector);
 		}
 		local.ArrayLength = local.DefaultValues.Count;
@@ -929,20 +1174,42 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				break;
 			case Operand.ImmediateConstantBuffer:
 				result.OperandType = UsilOperandType.ImmediateConstantBuffer;
-				result.ValueKind = UsilValueKind.UInt;
+				result.ValueKind = immediateConstantBufferKind;
 				result.ArrayIndex = source.GetIndex(0);
 				if (source.GetRelative(0) is { } immediateRelative)
 				{
 					result.ArrayRelative = Fill(immediateRelative, immediateRelative.Swizzle, ImmediateKind.Int);
 				}
 				break;
+			case Operand.Input when source.IndexDimension > 1:
+				// Geometry shader vertices and hull shader control points: v[vertex][register].
+				FillControlPoint(result, source, UsilOperandType.InputControlPointRegister);
+				break;
 			case Operand.Input:
 				result.OperandType = UsilOperandType.InputRegister;
-				result.RegisterIndex = source.GetIndex(source.IndexDimension > 1 ? 1 : 0);
+				result.RegisterIndex = source.GetIndex(0);
 				break;
+			case Operand.Output when outputsArePatchConstants:
+				FillPatchConstant(result, source);
+				break;
+			case Operand.Output when source.GetRelative(0) is not null && IsGeometryOrTessellationStage:
+				throw new DxbcException("A relative output register index is not supported.");
 			case Operand.Output:
 				result.OperandType = UsilOperandType.OutputRegister;
 				result.RegisterIndex = source.GetIndex(0);
+				break;
+			case Operand.InputControlPoint:
+				FillControlPoint(result, source, UsilOperandType.InputControlPointRegister);
+				break;
+			case Operand.OutputControlPoint:
+				FillControlPoint(result, source, UsilOperandType.OutputControlPointRegister);
+				break;
+			case Operand.InputPatchConstant:
+				FillPatchConstant(result, source);
+				break;
+			case Operand.InputJoinInstanceID:
+				result.OperandType = UsilOperandType.InputJoinInstanceID;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.Temp:
 				result.OperandType = UsilOperandType.TempRegister;
@@ -966,15 +1233,26 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				break;
 			case Operand.InputThreadGroupID:
 				result.OperandType = UsilOperandType.InputThreadGroupID;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.InputThreadID:
 				result.OperandType = UsilOperandType.InputThreadID;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.InputThreadIDInGroup:
 				result.OperandType = UsilOperandType.InputThreadIDInGroup;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.InputThreadIDInGroupFlattened:
 				result.OperandType = UsilOperandType.InputThreadIDInGroupFlattened;
+				result.ValueKind = UsilValueKind.UInt;
+				break;
+			case Operand.ThreadGroupSharedMemory:
+				result.OperandType = UsilOperandType.ThreadGroupMemory;
+				result.RegisterIndex = source.GetIndex(0);
+				result.MetadataName = UsilThreadGroupMemory.GetName(result.RegisterIndex);
+				result.MetadataNameAssigned = true;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.InputPrimitiveID:
 				result.OperandType = UsilOperandType.InputPrimitiveID;
@@ -982,15 +1260,18 @@ internal sealed class DirectXProgramToUsil(DxbcContainer container)
 				break;
 			case Operand.InputForkInstanceID:
 				result.OperandType = UsilOperandType.InputForkInstanceID;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.InputGSInstanceID:
 				result.OperandType = UsilOperandType.InputGSInstanceID;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.InputDomainPoint:
 				result.OperandType = UsilOperandType.InputDomainPoint;
 				break;
 			case Operand.OutputControlPointID:
 				result.OperandType = UsilOperandType.OutputControlPointID;
+				result.ValueKind = UsilValueKind.UInt;
 				break;
 			case Operand.OutputDepth:
 				result.OperandType = UsilOperandType.OutputDepth;

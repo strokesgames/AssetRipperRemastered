@@ -56,14 +56,10 @@ internal static class GlesProgramTranslator
 
 		GlslPreprocessorResult vertexText = GlslPreprocessor.Process(vertexSource, ["VERTEX"]);
 		GlslPreprocessorResult fragmentText = GlslPreprocessor.Process(fragmentSource, ["FRAGMENT"]);
+		(vertexText, fragmentText) = GlslLegacyBuiltins.Apply(vertexText, fragmentText);
 		program.GlslVersion = vertexText.IsEs && vertexText.Version != 100
 			? string.Create(CultureInfo.InvariantCulture, $"{vertexText.Version} es")
 			: vertexText.Version.ToString(CultureInfo.InvariantCulture);
-		if (vertexText.Extensions.Contains("GL_OES_EGL_image_external", StringComparer.Ordinal) || fragmentText.Extensions.Contains("GL_OES_EGL_image_external", StringComparer.Ordinal))
-		{
-			throw new GlslTranslationException("External OES textures (GL_OES_EGL_image_external) have no Direct3D equivalent.");
-		}
-
 		GlslTranslationUnit vertexUnit = GlslParser.Parse(vertexText.Text);
 		GlslTranslationUnit fragmentUnit = GlslParser.Parse(fragmentText.Text);
 		GlslStageTranslator vertex = new(GlesShaderStage.Vertex, vertexUnit, null, options);
@@ -81,13 +77,18 @@ internal static class GlesProgramTranslator
 		Dictionary<string, string> fragmentMembers = new(StringComparer.Ordinal);
 		List<GlesStructMember> appData = BuildInputs(vertex, vertexMembers, program.VertexIssues);
 		List<GlesStructMember> varyings = BuildVaryings(vertex, fragment, vertexMembers, fragmentMembers);
-		List<GlesStructMember> fragmentOutputs = BuildOutputs(fragment, fragmentMembers);
+		List<(string Target, bool Declare, int Index, GlslType Type)> fetches = [];
+		List<GlesStructMember> fragmentOutputs = BuildOutputs(fragment, fragmentMembers, fetches);
 
 		bool fragmentWrites = fragmentOutputs.Count > 0 || fragment.References("gl_FragColor") || fragment.References("gl_FragData")
 			|| fragment.References("gl_FragDepth") || fragment.References("gl_FragDepthEXT");
 		string fragmentReturn = fragmentWrites ? $"return {GlesBuiltinVariables.Output};" : "return;";
 
-		GlesStageOutput vertexOutput = vertex.Translate(vertexMembers, $"return {GlesBuiltinVariables.Output};");
+		GlesClipSpace.Conversion clipSpace = GlesClipSpace.Analyze(vertexUnit, vertex.Inputs.Count > 0, vertex.References("gl_VertexID") || vertex.References("gl_VertexIndex"), options.CullsNothing);
+		string vertexReturn = clipSpace == GlesClipSpace.Conversion.None
+			? $"return {GlesBuiltinVariables.Output};"
+			: $"return {GlesClipSpace.HelperName}({GlesBuiltinVariables.Output});";
+		GlesStageOutput vertexOutput = vertex.Translate(vertexMembers, vertexReturn);
 		GlesStageOutput fragmentOutput = fragment.Translate(fragmentMembers, fragmentReturn);
 		Dictionary<string, string> renames = FindConflictingFunctions(vertexOutput, fragmentOutput);
 		if (renames.Count > 0)
@@ -98,11 +99,17 @@ internal static class GlesProgramTranslator
 
 		AddBuiltinMembers(vertexOutput, fragmentOutput, appData, varyings, fragmentOutputs, out List<GlesStructMember> fragmentParameters);
 		MergeDeclarations(program.Declarations, vertexOutput.Declarations.Concat(fragmentOutput.Declarations));
+		MergeDeclarations(program.Declarations, fetches.Select(f => GlesFramebufferFetch.Declaration(f.Index, f.Type.Base)));
+		GlesUavRegisters.Fit(program.Declarations, CountRenderTargets(fragmentOutputs));
 
 		StringBuilder code = new();
 		WriteStruct(code, AppDataName, appData);
 		WriteStruct(code, VertexToFragmentName, varyings);
 		WriteStruct(code, FragmentOutputName, fragmentOutputs);
+		if (clipSpace != GlesClipSpace.Conversion.None)
+		{
+			code.Append(GlesClipSpace.Helper(clipSpace, VertexToFragmentName, "position")).Append("\n\n");
+		}
 		HashSet<string> written = new(StringComparer.Ordinal);
 		foreach (string helper in vertexOutput.Helpers.Concat(fragmentOutput.Helpers))
 		{
@@ -118,9 +125,9 @@ internal static class GlesProgramTranslator
 				code.Append(text).Append("\n\n");
 			}
 		}
-		WriteVertexEntry(code, appData.Count > 0, vertexOutput);
+		WriteVertexEntry(code, appData.Count > 0, vertexOutput, vertexReturn);
 		code.Append('\n');
-		WriteFragmentEntry(code, fragmentOutputs.Count > 0, fragmentParameters, varyings, fragmentOutput);
+		WriteFragmentEntry(code, fragmentOutputs.Count > 0, fragmentParameters, varyings, fetches, fragmentOutput);
 
 		program.Code = code.ToString();
 		program.VertexIssues.AddRange(vertexOutput.Issues);
@@ -136,6 +143,7 @@ internal static class GlesProgramTranslator
 		int nextTexcoord = 0;
 		foreach (GlesInterfaceVariable input in vertex.Inputs)
 		{
+			RejectArray(input);
 			bool parsed = GlesSemantic.TryParse(input.Name, out GlesSemantic semantic);
 			if (!parsed || semantics.Contains(semantic.Text))
 			{
@@ -164,27 +172,43 @@ internal static class GlesProgramTranslator
 				// Declared by both stages: the vertex declaration already made the member for both.
 				continue;
 			}
-			if (!GlesSemantic.TryParse(variable.Name, out GlesSemantic semantic) || semantics.Contains(semantic.Text))
+			int count = Math.Max(variable.Type.ArrayLength, 1);
+			if (!GlesSemantic.TryParse(variable.Name, out GlesSemantic semantic) || !AreFree(semantics, semantic, count))
 			{
-				semantic = AllocateTexcoord(semantics, ref nextTexcoord);
+				semantic = AllocateTexcoord(semantics, ref nextTexcoord, count);
 			}
-			semantics.Add(semantic.Text);
+			for (int element = 0; element < count; element++)
+			{
+				semantics.Add((semantic with { Index = semantic.Index + element }).Text);
+			}
 			GlesInterfaceVariable? fragmentDeclaration = fragment.Inputs.FirstOrDefault(i => string.Equals(i.Name, variable.Name, StringComparison.Ordinal));
+			if (fragmentDeclaration is not null && fragmentDeclaration.Type.ArrayLength != variable.Type.ArrayLength)
+			{
+				throw new GlslTranslationException($"The stages declare the varying {variable.Name} as {variable.Type} and {fragmentDeclaration.Type}.");
+			}
 			string modifier = GetInterpolation((fragmentDeclaration ?? variable).Qualifiers, variable.Type);
 			string name = UniqueName(semantic.MemberName, result);
-			result.Add(new GlesStructMember(name, variable.Type.ToHlsl(), semantic.Text, modifier));
+			result.Add(new GlesStructMember(name, variable.Type.ToHlsl(), semantic.Text, modifier, variable.Type.IsArray ? variable.Type.ArrayLength : 0));
 			vertexMembers[variable.Name] = $"{GlesBuiltinVariables.Output}.{name}";
 			fragmentMembers[variable.Name] = $"{GlesBuiltinVariables.FragmentInput}.{name}";
 		}
 		return result;
 	}
 
-	private static List<GlesStructMember> BuildOutputs(GlslStageTranslator fragment, Dictionary<string, string> members)
+	/// <summary>
+	/// Builds the fragment outputs. An inout output reads the framebuffer (see <see cref="GlesFramebufferFetch"/>): one the program
+	/// writes is an output that starts with the fetched value, one it only reads is a local that holds it.
+	/// </summary>
+	/// <param name="fragment">The fragment stage.</param>
+	/// <param name="members">Receives the HLSL expression of each output.</param>
+	/// <param name="fetches">Receives what the entry point fetches: the variable, whether it must be declared, the input index and type.</param>
+	private static List<GlesStructMember> BuildOutputs(GlslStageTranslator fragment, Dictionary<string, string> members, List<(string Target, bool Declare, int Index, GlslType Type)> fetches)
 	{
 		List<GlesStructMember> result = [];
 		int nextTarget = 0;
 		foreach (GlesInterfaceVariable output in fragment.Outputs)
 		{
+			RejectArray(output);
 			GlesSemantic semantic;
 			if (GlesSemantic.TryParse(output.Name, out GlesSemantic parsed) && parsed.Name.StartsWith("SV_", StringComparison.Ordinal))
 			{
@@ -196,22 +220,81 @@ internal static class GlesProgramTranslator
 				semantic = new GlesSemantic("SV_Target", location);
 			}
 			nextTarget = semantic.Index + 1;
+			bool fetched = output.Qualifiers.Storage == "inout";
+			if (fetched && !semantic.Name.Equals("SV_Target", StringComparison.OrdinalIgnoreCase))
+			{
+				throw new GlslTranslationException($"The framebuffer input {output.Name} is not a render target.");
+			}
+			if (fetched && !fragment.Writes(output.Name))
+			{
+				string local = string.Create(CultureInfo.InvariantCulture, $"fbinput{semantic.Index}");
+				members[output.Name] = local;
+				fetches.Add((local, true, semantic.Index, output.Type));
+				continue;
+			}
 			string name = UniqueName(semantic.MemberName, result);
 			result.Add(new GlesStructMember(name, output.Type.ToHlsl(), semantic.Text, string.Empty));
 			members[output.Name] = $"{GlesBuiltinVariables.Output}.{name}";
+			if (fetched)
+			{
+				fetches.Add((members[output.Name], false, semantic.Index, output.Type));
+			}
 		}
 		return result;
 	}
 
-	private static GlesSemantic AllocateTexcoord(HashSet<string> semantics, ref int next)
+	/// <summary>
+	/// The number of render target registers the fragment outputs take: the highest SV_Target index plus one.
+	/// </summary>
+	private static int CountRenderTargets(List<GlesStructMember> fragmentOutputs)
 	{
-		while (semantics.Contains(string.Create(CultureInfo.InvariantCulture, $"TEXCOORD{next}")))
+		int count = 0;
+		foreach (GlesStructMember output in fragmentOutputs)
+		{
+			if (output.Semantic.StartsWith("SV_Target", StringComparison.OrdinalIgnoreCase)
+				&& int.TryParse(output.Semantic.AsSpan("SV_Target".Length), NumberStyles.None, CultureInfo.InvariantCulture, out int index))
+			{
+				count = Math.Max(count, index + 1);
+			}
+		}
+		return count;
+	}
+
+	private static GlesSemantic AllocateTexcoord(HashSet<string> semantics, ref int next, int count = 1)
+	{
+		while (!AreFree(semantics, new GlesSemantic("TEXCOORD", next), count))
 		{
 			next++;
 		}
 		GlesSemantic semantic = new("TEXCOORD", next);
-		next++;
+		next += count;
 		return semantic;
+	}
+
+	/// <summary>
+	/// Whether <paramref name="count"/> consecutive indices of <paramref name="semantic"/>, from its own index, are unused.
+	/// </summary>
+	private static bool AreFree(HashSet<string> semantics, GlesSemantic semantic, int count)
+	{
+		for (int element = 0; element < count; element++)
+		{
+			if (semantics.Contains((semantic with { Index = semantic.Index + element }).Text))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/// <summary>
+	/// Vertex inputs and fragment outputs have no array form in the output structs.
+	/// </summary>
+	private static void RejectArray(GlesInterfaceVariable variable)
+	{
+		if (variable.Type.IsArray)
+		{
+			throw new GlslTranslationException($"The interface variable {variable.Name} of type {variable.Type} is not supported.");
+		}
 	}
 
 	private static string UniqueName(string name, List<GlesStructMember> members)
@@ -352,7 +435,7 @@ internal static class GlesProgramTranslator
 		code.Append("};\n\n");
 	}
 
-	private static void WriteVertexEntry(StringBuilder code, bool hasInput, GlesStageOutput vertex)
+	private static void WriteVertexEntry(StringBuilder code, bool hasInput, GlesStageOutput vertex, string returnStatement)
 	{
 		string parameter = hasInput ? $"{AppDataName} {GlesBuiltinVariables.VertexInput}" : string.Empty;
 		code.Append(VertexToFragmentName).Append(' ').Append(HlslVariantWriter.VertexFunctionName).Append('(').Append(parameter).Append(")\n{\n");
@@ -367,15 +450,19 @@ internal static class GlesProgramTranslator
 		}
 		if (!vertex.EndsWithReturn)
 		{
-			code.Append("\treturn ").Append(GlesBuiltinVariables.Output).Append(";\n");
+			code.Append('\t').Append(returnStatement).Append('\n');
 		}
 		code.Append("}\n");
 	}
 
-	private static void WriteFragmentEntry(StringBuilder code, bool hasOutput, List<GlesStructMember> parameters, List<GlesStructMember> varyings, GlesStageOutput fragment)
+	private static void WriteFragmentEntry(StringBuilder code, bool hasOutput, List<GlesStructMember> parameters, List<GlesStructMember> varyings, List<(string Target, bool Declare, int Index, GlslType Type)> fetches, GlesStageOutput fragment)
 	{
 		List<string> parameterList = [$"{VertexToFragmentName} {GlesBuiltinVariables.FragmentInput}"];
 		parameterList.AddRange(parameters.Select(p => p.Parameter));
+		if (fragment.EarlyFragmentTests)
+		{
+			code.Append("[earlydepthstencil]\n");
+		}
 		code.Append(hasOutput ? FragmentOutputName : "void").Append(' ').Append(HlslVariantWriter.FragmentFunctionName).Append('(').Append(string.Join(", ", parameterList)).Append(")\n{\n");
 		if (hasOutput)
 		{
@@ -386,6 +473,10 @@ internal static class GlesProgramTranslator
 			// GLSL's gl_FragCoord.w is 1/w; Direct3D's SV_Position.w is w.
 			code.Append("\tfloat4 ").Append(GlesBuiltinVariables.FragCoordLocal).Append(" = float4(").Append(GlesBuiltinVariables.FragmentInput)
 				.Append(".position.xyz, 1.0 / ").Append(GlesBuiltinVariables.FragmentInput).Append(".position.w);\n");
+		}
+		foreach ((string target, bool declare, int index, GlslType type) in fetches)
+		{
+			code.Append('\t').Append(declare ? $"{type.ToHlsl()} " : string.Empty).Append(target).Append(" = ").Append(GlesFramebufferFetch.Load(index, type)).Append(";\n");
 		}
 		if (fragment.BuiltinsUsed.Contains("gl_Layer") && varyings.Any(m => m.Name == "rendertargetarrayindex"))
 		{

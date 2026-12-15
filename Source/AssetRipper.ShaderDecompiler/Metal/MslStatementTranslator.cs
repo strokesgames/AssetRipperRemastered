@@ -106,6 +106,32 @@ internal sealed class MslStatementTranslator(MslStageContext context, MslType re
 		context.LeaveNesting();
 	}
 
+	/// <summary>
+	/// Translates an expression of a statement, writing the statements it needs first (see
+	/// <see cref="MslStageContext.HoistedStatements"/>) to <paramref name="output"/>.
+	/// </summary>
+	private MslEmitted TranslateHoisted(MslExpression expression, List<string> output, string prefix, MslType? expected = null)
+	{
+		return TranslateHoisted(() => expressions.Translate(expression, expected), output, prefix);
+	}
+
+	/// <summary>
+	/// Translates an expression where no statement can be placed before it, such as a loop condition.
+	/// </summary>
+	private MslEmitted TranslateInPlace(MslExpression expression)
+	{
+		List<string>? saved = context.HoistedStatements;
+		context.HoistedStatements = null;
+		try
+		{
+			return expressions.Translate(expression);
+		}
+		finally
+		{
+			context.HoistedStatements = saved;
+		}
+	}
+
 	private void TranslateNestedStatement(MslStatement statement, List<string> output, int indent)
 	{
 		string prefix = Indent(indent);
@@ -115,28 +141,55 @@ internal sealed class MslStatementTranslator(MslStageContext context, MslType re
 				TranslateBraced(statement, output, indent);
 				break;
 			case MslDeclarationStatement declaration:
-				foreach (string line in TranslateDeclaration(declaration))
 				{
-					output.Add(prefix + line);
+					List<string>? saved = context.HoistedStatements;
+					List<string> hoisted = [];
+					context.HoistedStatements = hoisted;
+					try
+					{
+						List<string> lines = TranslateDeclaration(declaration);
+						output.AddRange(hoisted.Concat(lines).Select(line => prefix + line));
+					}
+					finally
+					{
+						context.HoistedStatements = saved;
+					}
 				}
 				break;
 			case MslExpressionStatement { Expression: MslCallExpression { FunctionName: "discard_fragment" } }:
 				output.Add(prefix + "discard;");
 				break;
+			case MslExpressionStatement { Expression: MslCallExpression { FunctionName: { } atomic } call } when MslAtomicFunctions.IsAtomicFunction(MslBuiltinFunctions.StripMathNamespace(atomic)):
+				{
+					// The previous value of an atomic function used as a statement is not needed.
+					List<string> lines = [];
+					string text = TranslateHoisted(() => expressions.Atomics.TranslateStatement(MslBuiltinFunctions.StripMathNamespace(atomic), call.Arguments), lines, prefix);
+					output.AddRange(lines);
+					output.Add(prefix + text + ";");
+				}
+				break;
 			case MslExpressionStatement expressionStatement:
-				output.Add(prefix + expressions.Translate(expressionStatement.Expression).Text + ";");
+				{
+					string text = TranslateHoisted(expressionStatement.Expression, output, prefix).Text;
+					output.Add(prefix + text + ";");
+				}
 				break;
 			case MslIfStatement ifStatement:
 				TranslateIf(ifStatement, output, indent, prefix);
 				break;
 			case MslWhileStatement whileStatement:
-				output.Add($"{prefix}while ({expressions.Translate(whileStatement.Condition).Text})");
+				output.Add($"{prefix}while ({TranslateInPlace(whileStatement.Condition).Text})");
 				TranslateBraced(whileStatement.Body, output, indent);
+				break;
+			case MslDoWhileStatement doWhile when GetStrongCompareExchange(doWhile) is { } exchange:
+				// SPIRV-Cross repeats a weak compare and exchange until it succeeds or the value differs; HLSL's is strong.
+				TranslateStatement(doWhile.Body, output, indent);
+				TranslateStatement(new MslExpressionStatement(exchange), output, indent);
 				break;
 			case MslDoWhileStatement doWhile:
 				output.Add(prefix + "do");
 				TranslateBraced(doWhile.Body, output, indent);
-				output.Add($"{prefix}while ({expressions.Translate(doWhile.Condition).Text});");
+				output.Add($"{prefix}while ({TranslateInPlace(doWhile.Condition).Text});");
 				break;
 			case MslForStatement forStatement:
 				TranslateFor(forStatement, output, indent, prefix);
@@ -153,12 +206,68 @@ internal sealed class MslStatementTranslator(MslStageContext context, MslType re
 				output.Add(prefix + "return;");
 				break;
 			case MslReturnStatement returnStatement:
-				output.Add($"{prefix}return {expressions.Translate(returnStatement.Value, returnType).Text};");
+				{
+					string text = TranslateHoisted(returnStatement.Value, output, prefix, returnType).Text;
+					output.Add($"{prefix}return {text};");
+				}
 				break;
 			default:
 				context.ReportUnsupported(statement.GetType().Name);
 				break;
 		}
+	}
+
+	/// <summary>
+	/// Runs <paramref name="translate"/> and writes the statements it hoisted to <paramref name="output"/>, before the caller's line.
+	/// </summary>
+	private T TranslateHoisted<T>(Func<T> translate, List<string> output, string prefix)
+	{
+		List<string>? saved = context.HoistedStatements;
+		List<string> hoisted = [];
+		context.HoistedStatements = hoisted;
+		try
+		{
+			T result = translate();
+			output.AddRange(hoisted.Select(line => prefix + line));
+			return result;
+		}
+		finally
+		{
+			context.HoistedStatements = saved;
+		}
+	}
+
+	/// <summary>
+	/// The compare and exchange of SPIRV-Cross's strong exchange loop,
+	/// <c>do { expected = value; } while (!atomic_compare_exchange_weak_explicit(p, &amp;expected, ...) &amp;&amp; expected == value);</c>,
+	/// or null when <paramref name="loop"/> is another loop.
+	/// </summary>
+	/// <remarks>
+	/// Only that exact shape repeats nothing but the exchange. Any other loop around a compare and exchange, such as a
+	/// compare-and-swap loop that computes the desired value from the expected one, is translated as a loop, which reports the
+	/// exchange in its condition.
+	/// </remarks>
+	private static MslCallExpression? GetStrongCompareExchange(MslDoWhileStatement loop)
+	{
+		if (loop.Condition is not MslBinaryExpression
+			{
+				Operator: "&&",
+				Left: MslUnaryExpression { Operator: "!", Operand: MslCallExpression { FunctionName: "atomic_compare_exchange_weak_explicit", Arguments.Count: >= 3 } call },
+				Right: MslBinaryExpression { Operator: "==", Left: MslIdentifierExpression expected, Right: { } comparator },
+			})
+		{
+			return null;
+		}
+		if (call.Arguments[1] is not MslUnaryExpression { Operator: "&", Operand: MslIdentifierExpression exchanged } || !string.Equals(exchanged.Name, expected.Name, StringComparison.Ordinal))
+		{
+			return null;
+		}
+		MslStatement body = loop.Body is MslBlockStatement { Statements.Count: 1 } block ? block.Statements[0] : loop.Body;
+		return body is MslExpressionStatement { Expression: MslAssignmentExpression { Operator: "=", Target: MslIdentifierExpression assigned, Value: { } value } }
+			&& string.Equals(assigned.Name, expected.Name, StringComparison.Ordinal)
+			&& MslExpressionEquality.AreEqual(value, comparator)
+			? call
+			: null;
 	}
 
 	private void TranslateIf(MslIfStatement ifStatement, List<string> output, int indent, string prefix)
@@ -178,12 +287,13 @@ internal sealed class MslStatementTranslator(MslStageContext context, MslType re
 			return;
 		}
 
-		output.Add($"{prefix}if ({expressions.Translate(ifStatement.Condition).Text})");
+		string test = TranslateHoisted(ifStatement.Condition, output, prefix).Text;
+		output.Add($"{prefix}if ({test})");
 		TranslateBraced(ifStatement.Then, output, indent);
 		MslStatement? otherwise = ifStatement.Else;
 		while (otherwise is MslIfStatement elseIf && context.Constants.TryEvaluate(elseIf.Condition) is null)
 		{
-			output.Add($"{prefix}else if ({expressions.Translate(elseIf.Condition).Text})");
+			output.Add($"{prefix}else if ({TranslateInPlace(elseIf.Condition).Text})");
 			TranslateBraced(elseIf.Then, output, indent);
 			otherwise = elseIf.Else;
 		}
@@ -197,6 +307,8 @@ internal sealed class MslStatementTranslator(MslStageContext context, MslType re
 	private void TranslateFor(MslForStatement forStatement, List<string> output, int indent, string prefix)
 	{
 		context.PushScope();
+		List<string>? saved = context.HoistedStatements;
+		context.HoistedStatements = null;
 		string initializer = forStatement.Initializer switch
 		{
 			null => string.Empty,
@@ -204,8 +316,9 @@ internal sealed class MslStatementTranslator(MslStageContext context, MslType re
 			MslExpressionStatement expression => expressions.Translate(expression.Expression).Text,
 			_ => string.Empty,
 		};
-		string condition = forStatement.Condition is null ? string.Empty : expressions.Translate(forStatement.Condition).Text;
-		string increment = forStatement.Increment is null ? string.Empty : expressions.Translate(forStatement.Increment).Text;
+		context.HoistedStatements = saved;
+		string condition = forStatement.Condition is null ? string.Empty : TranslateInPlace(forStatement.Condition).Text;
+		string increment = forStatement.Increment is null ? string.Empty : TranslateInPlace(forStatement.Increment).Text;
 		output.Add($"{prefix}for ({initializer}; {condition}; {increment})");
 		TranslateBraced(forStatement.Body, output, indent);
 		context.PopScope();
@@ -213,7 +326,8 @@ internal sealed class MslStatementTranslator(MslStageContext context, MslType re
 
 	private void TranslateSwitch(MslSwitchStatement switchStatement, List<string> output, int indent, string prefix)
 	{
-		output.Add($"{prefix}switch ({expressions.Translate(switchStatement.Value).Text})");
+		string value = TranslateHoisted(switchStatement.Value, output, prefix).Text;
+		output.Add($"{prefix}switch ({value})");
 		output.Add(prefix + "{");
 		context.PushScope();
 		foreach (MslSwitchSection section in switchStatement.Sections)
@@ -251,6 +365,20 @@ internal sealed class MslStatementTranslator(MslStageContext context, MslType re
 				{
 					context.ReportUnsupported("local sampler variable");
 				}
+				continue;
+			}
+			if (declaration.Type.AddressSpace == "threadgroup" && declaration.Type.PointerDepth == 0 && !declaration.Type.IsReference && type.Kind != MslTypeKind.Unknown && context.IsKernel)
+			{
+				// Threadgroup memory is declared inside MSL kernels and at program scope in HLSL.
+				MslType shared = type;
+				string sharedDimensions = string.Empty;
+				while (shared.Kind == MslTypeKind.Array && shared.Element is not null)
+				{
+					sharedDimensions += $"[{shared.ArrayLength.ToString(CultureInfo.InvariantCulture)}]";
+					shared = shared.Element;
+				}
+				string sharedName = context.DeclareLocal(declarator.Name, type);
+				context.DeclareGroupShared(sharedName, $"groupshared {context.GetHlslTypeName(shared)} {sharedName}{sharedDimensions};");
 				continue;
 			}
 			if (type.Kind is MslTypeKind.Unknown or MslTypeKind.Texture || declaration.Type.PointerDepth > 0 || declaration.Type.IsReference)

@@ -12,7 +12,7 @@ internal static class Dx11ProgramConverter
 	/// <summary>
 	/// Parses the DXBC of <paramref name="subProgram"/>, converts it to USIL and runs the USIL passes.
 	/// </summary>
-	/// <exception cref="DxbcException">The program cannot be parsed or is not a vertex or fragment program.</exception>
+	/// <exception cref="DxbcException">The program cannot be parsed or is a compute program.</exception>
 	public static Dx11ConvertedProgram Convert(ShaderSubProgramData subProgram, ShaderParameters parameters, UnityVersion version)
 	{
 		ReadOnlySpan<byte> bytes = UnityDirectXProgram.GetContainer(subProgram.ProgramData, version, GPUPlatform.D3D11);
@@ -28,6 +28,10 @@ internal static class Dx11ProgramConverter
 			throw new DxbcException($"{container.Program.ProgramType} programs are not supported.");
 		}
 		UsilOptimizerApplier.Apply(converter.Shader, parameters);
+		foreach (UsilHullPhase phase in converter.Shader.StageInfo?.Phases ?? [])
+		{
+			UsilOptimizerApplier.Apply(phase.Program, parameters);
+		}
 		return new Dx11ConvertedProgram(container, converter.Shader, parameters);
 	}
 }

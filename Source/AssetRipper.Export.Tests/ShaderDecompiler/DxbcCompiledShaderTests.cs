@@ -272,15 +272,14 @@ internal class DxbcCompiledShaderTests
 	public async Task UnsupportedInstructionsAreReportedAndMarkedAsErrors()
 	{
 		string hlsl = ConvertToHlsl("""
-			RWByteAddressBuffer _Counter : register(u1);
 			float4 main(float4 v : TEXCOORD0) : SV_Target
 			{
-				_Counter.InterlockedAdd(0, 1);
-				return v;
+				double d = (double)v.x * (double)v.y;
+				return float4((float)d, v.yzw);
 			}
 			""", "ps_5_0");
 
-		await Assert.That(hlsl).Contains("// ERROR: unsupported DXBC instruction, not decompiled: atomic_iadd");
+		await Assert.That(hlsl).Contains("// ERROR: unsupported DXBC instruction, not decompiled: dmul");
 	}
 
 	private const string FirstBitHighSource = """

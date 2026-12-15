@@ -210,14 +210,14 @@ internal class VulkanProgramConverterTests
 	[Test]
 	public async Task UnsupportedInstructionsAreReportedAndMarked()
 	{
-		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), ArcTangentFragment()), PositionAndTexcoord);
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), PackFragment()), PositionAndTexcoord);
 
 		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, new ShaderParameters());
 
 		using (Assert.Multiple())
 		{
 			await Assert.That(result.Fragment.Program.UnsupportedInstructions.Count).IsEqualTo(1);
-			await Assert.That(result.Fragment.Program.UnsupportedInstructions[0]).StartsWith("OpGLSL.std.450.Atan2");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions[0]).StartsWith("OpGLSL.std.450.PackSnorm4x8");
 			await Assert.That(result.Hlsl).Contains("ERROR: unsupported SPIR-V instruction");
 		}
 		VulkanTestPrograms.Compile(result);
@@ -455,7 +455,7 @@ internal class VulkanProgramConverterTests
 			await Assert.That(result.Hlsl).Contains("uint data[2];");
 			await Assert.That(result.Hlsl).Contains("].data[1]");
 			await Assert.That(result.Hlsl).Contains("ByteAddressBuffer _Raw;");
-			await Assert.That(result.Hlsl).Contains("_Raw.Load4(");
+			await Assert.That(result.Hlsl).Contains("_Raw.Load");
 		}
 		VulkanTestPrograms.Compile(result);
 	}
@@ -887,7 +887,7 @@ internal class VulkanProgramConverterTests
 	/// <summary>
 	/// A fragment program with an extended instruction the converter has no translation for.
 	/// </summary>
-	private static byte[] ArcTangentFragment()
+	private static byte[] PackFragment()
 	{
 		SpirvBuilder b = new();
 		uint float4 = b.Vector(b.Float, 4);
@@ -895,7 +895,8 @@ internal class VulkanProgramConverterTests
 		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
 		(uint main, _) = b.BeginFunction(b.Void);
 		uint value = b.Load(float4, input);
-		b.Store(target, b.Ext(GlslStd450.Atan2, float4, value, value));
+		uint packed = b.Ext(GlslStd450.PackSnorm4x8, b.UInt, value);
+		b.Store(target, b.Op(SpirvOp.VectorTimesScalar, float4, value, b.Op(SpirvOp.ConvertUToF, b.Float, packed)));
 		b.Do(SpirvOp.Return);
 		b.EndFunction();
 		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);

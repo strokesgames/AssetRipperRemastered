@@ -309,9 +309,52 @@ internal sealed partial class SpirvToUsil
 			values[instruction[1]] = CreateZero(GetResultType(instruction));
 			return;
 		}
-		UsilOperand dest = DefineResult(instruction);
 		int coordinates = resource.IsBuffer ? 1 : resource.SampleCoordinateCount;
-		Emit(UsilInstructionType.LoadUavTyped, dest, Read(instruction[3], coordinates), ResourceOperand(register, dest.Mask.Length, true));
+		int components = ElementComponents(resource);
+		UsilOperand dest = DefineResult(instruction);
+		if (components >= dest.Mask.Length)
+		{
+			Emit(UsilInstructionType.LoadUavTyped, dest, Read(instruction[3], coordinates), ResourceOperand(register, dest.Mask.Length, true));
+			return;
+		}
+		// The channels the format does not have read as 0, and alpha as 1.
+		UsilOperand texel = NewTemporary(components);
+		Emit(UsilInstructionType.LoadUavTyped, texel, Read(instruction[3], coordinates), ResourceOperand(register, components, true));
+		UsilValueKind kind = GetKind(GetResultType(instruction));
+		for (int lane = 0; lane < dest.Mask.Length; lane++)
+		{
+			UsilOperand source = lane < components ? Select(Copy(texel), [lane])
+				: lane == 3 ? (kind == UsilValueKind.Float ? FloatImmediate(1.0f) : IntImmediate(1, 1, kind))
+				: IntImmediate(0, 1, kind);
+			EmitMove(RegisterOperand(dest.OperandType, dest.RegisterIndex, [dest.Mask[lane]]), source);
+		}
+	}
+
+	/// <summary>
+	/// The number of components of a view's element type.
+	/// </summary>
+	private static int ElementComponents(UsilResource resource)
+	{
+		char last = resource.ElementType[^1];
+		return last is >= '1' and <= '4' ? last - '0' : 1;
+	}
+
+	/// <summary>
+	/// The number of channels of a storage image's format, or 4 when the format is unknown.
+	/// </summary>
+	private int GetStorageImageComponents(SpirvType image)
+	{
+		if (!module.Definitions.TryGetValue(image.Id, out SpirvInstruction? declaration) || declaration.OperandCount < 8)
+		{
+			return 4;
+		}
+		return declaration[7] switch
+		{
+			3 or 9 or 14 or 15 or 19 or 20 or 24 or 28 or 29 or 33 or 38 or 39 => 1,
+			6 or 7 or 12 or 13 or 17 or 18 or 25 or 26 or 27 or 35 or 36 or 37 => 2,
+			8 => 3,
+			_ => 4,
+		};
 	}
 
 	/// <summary>
@@ -376,6 +419,7 @@ internal sealed partial class SpirvToUsil
 			return;
 		}
 		int coordinates = resource.IsBuffer ? 1 : resource.SampleCoordinateCount;
-		Emit(UsilInstructionType.StoreUavTyped, null, ResourceOperand(register, 4, true), Read(instruction[1], coordinates), Read(instruction[2], 4));
+		int components = ElementComponents(resource);
+		Emit(UsilInstructionType.StoreUavTyped, null, ResourceOperand(register, components, true), Read(instruction[1], coordinates), Read(instruction[2], components));
 	}
 }

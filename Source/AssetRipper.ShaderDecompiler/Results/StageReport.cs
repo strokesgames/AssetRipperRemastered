@@ -78,6 +78,14 @@ public sealed class StageReport
 	public bool HasOriginalProgram => OriginalProgram is not null;
 
 	/// <summary>
+	/// A copy of the original program container, or null when it was not kept.
+	/// </summary>
+	public byte[]? GetOriginalProgram()
+	{
+		return OriginalProgram is null ? null : [.. OriginalProgram];
+	}
+
+	/// <summary>
 	/// Copies the report, so that variants sharing a program each get their own.
 	/// </summary>
 	internal StageReport Clone()

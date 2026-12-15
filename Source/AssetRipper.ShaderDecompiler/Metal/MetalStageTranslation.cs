@@ -36,6 +36,10 @@ internal enum MetalDeclarationKind
 	/// </summary>
 	Constant,
 	/// <summary>
+	/// A <c>groupshared</c> variable of a compute kernel.
+	/// </summary>
+	GroupShared,
+	/// <summary>
 	/// A helper function.
 	/// </summary>
 	Function,
@@ -139,6 +143,11 @@ internal sealed class MetalStageTranslation
 	public List<MetalEntryParameter> SpecialParameters { get; } = [];
 
 	/// <summary>
+	/// HLSL attributes written before the entry function, such as <c>[earlydepthstencil]</c>.
+	/// </summary>
+	public List<string> FunctionAttributes { get; } = [];
+
+	/// <summary>
 	/// Lines that run before the body, such as converting the fragment position to Metal's convention.
 	/// </summary>
 	public List<string> Prologue { get; } = [];
@@ -168,4 +177,9 @@ internal sealed class MetalStageTranslation
 	/// Whether the HLSL needs Shader Model 5.
 	/// </summary>
 	public bool RequiresShaderModel5 { get; set; }
+
+	/// <summary>
+	/// Whether the HLSL uses wave or quad intrinsics, which need Shader Model 6 and DXC.
+	/// </summary>
+	public bool RequiresWaveOperations { get; set; }
 }

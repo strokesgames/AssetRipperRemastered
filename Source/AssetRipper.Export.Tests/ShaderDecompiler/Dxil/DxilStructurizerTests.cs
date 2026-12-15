@@ -123,9 +123,10 @@ internal class DxilStructurizerTests
 	}
 
 	[Test]
-	public async Task AJumpOutOfTwoLoopsIsRejected()
+	public async Task AJumpOutOfTwoLoopsGoesThroughTheJumpFlag()
 	{
-		// Block 3 leaves the inner loop {2, 3} and continues the outer loop {1, 2, 3, 4} directly.
+		// The inner loop {2, 3} breaks to 5, which also follows the outer loop {1, 2, 3, 4}; its exit 3 -> 4 reaches the
+		// outer header from inside the inner loop, which takes a flag, a break and a continue after the inner loop.
 		ControlFlow cfg = new(6);
 		cfg.Jump(0, 1);
 		cfg.Branch(1, 2, 5);
@@ -134,7 +135,55 @@ internal class DxilStructurizerTests
 		cfg.Jump(4, 1);
 		cfg.Return(5);
 
-		await Assert.That(() => cfg.Structure()).Throws<DxilException>();
+		await Assert.That(cfg.Structure()).IsEqualTo("b0 loop{b1 if!{break} loop{b2 if!{break} b3 if{continue} b4 flag=1 break} if(flag==1){flag=0 continue} break} b5 return");
+	}
+
+	[Test]
+	public async Task ABreakOfThreeLoopsIsPassedOnByEachLoop()
+	{
+		// Loops {1..6}, {2..5} and {3, 4}: block 4 leaves all three at once to 7.
+		ControlFlow cfg = new(8);
+		cfg.Jump(0, 1);
+		cfg.Branch(1, 2, 7);
+		cfg.Branch(2, 3, 6);
+		cfg.Branch(3, 4, 5);
+		cfg.Branch(4, 3, 7);
+		cfg.Jump(5, 2);
+		cfg.Jump(6, 1);
+		cfg.Return(7);
+
+		await Assert.That(cfg.Structure()).IsEqualTo("b0 loop{b1 if!{break} loop{b2 if!{break} loop{b3 if!{break} b4 if{continue} flag=1 break} if(flag==1){break} b5 continue} if(flag==1){flag=0 break} b6 continue} b7 return");
+	}
+
+	[Test]
+	public async Task ALoopBreakFromInsideASwitchGoesThroughTheJumpFlag()
+	{
+		// Case 1 and the default case leave the loop {1, 2, 4}; inside the switch a break would only leave the switch, and
+		// FXC rejects a continue there, so case 0 continues the loop through the flag too.
+		ControlFlow cfg = new(6);
+		cfg.Jump(0, 1);
+		cfg.Switch(1, 4, (0, 2), (1, 5));
+		cfg.Jump(2, 1);
+		cfg.Branch(4, 1, 5);
+		cfg.Return(5);
+
+		await Assert.That(cfg.Structure()).IsEqualTo("b0 loop{b1 switch{case 0:{b2 flag=1 break} case 1:{flag=2 break} default:{b4 if{flag=1 break} flag=2 break}} if(flag==1){flag=0 continue} flag=0 break} b5 return");
+	}
+
+	[Test]
+	public async Task LoopExitsFromSeveralCasesShareOneFlagValue()
+	{
+		// Case 0 leaves the loop {1, 2, 3, 4} or goes on to 4, which the default case also reaches; 4 then repeats or leaves
+		// the loop. The cases do not merge inside the loop, so each case gets its own copy of 4.
+		ControlFlow cfg = new(6);
+		cfg.Jump(0, 1);
+		cfg.Switch(1, 3, (0, 2));
+		cfg.Branch(2, 5, 4);
+		cfg.Jump(3, 4);
+		cfg.Branch(4, 1, 5);
+		cfg.Return(5);
+
+		await Assert.That(cfg.Structure()).IsEqualTo("b0 loop{b1 switch{case 0:{b2 if{flag=1 break} else{b4 if{flag=2 break} flag=1 break}} default:{b3 b4 if{flag=2 break} flag=1 break}} if(flag==1){flag=0 break} flag=0 continue} b5 return");
 	}
 
 	[Test]
@@ -265,6 +314,8 @@ internal class DxilStructurizerTests
 				DxilLoopNode loop => $"loop{{{Describe(loop.Body)}}}",
 				DxilSwitchNode switchNode => $"switch{{{string.Join(" ", switchNode.Cases.Select(c => $"{(c.IsDefault && c.Values.Count == 0 ? "default" : $"case {string.Join(" ", c.Values.Select(v => ((LlvmConstant)v).IntegerValue))}")}:{{{Describe(c.Body)}}}"))}}}",
 				DxilJumpNode jump => jump.Kind.ToString().ToLowerInvariant(),
+				DxilFlagNode flag => $"flag={flag.Value}",
+				DxilFlagCheckNode check => $"if(flag=={check.Id}){{{Describe(check.Body)}}}",
 				_ => "?",
 			});
 		}

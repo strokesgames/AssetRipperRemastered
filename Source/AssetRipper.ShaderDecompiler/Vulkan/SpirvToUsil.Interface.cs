@@ -132,9 +132,15 @@ internal sealed partial class SpirvToUsil
 			};
 			if (system is { } info)
 			{
+				// Per-sample shading needs Shader Model 4.1, which the decompiler writes as 5.0.
+				NeedsShaderModel5 |= builtIn == SpirvBuiltIn.SampleId;
 				int register = inputRegisterCount++;
 				Program.Inputs.Add(new UsilInputOutput(TypeName(info.Kind, info.Count), info.Semantic.ToLowerInvariant(), info.Semantic, register, (1 << info.Count) - 1, false, info.Kind, info.Semantic, 0, info.SystemValue));
 				return Variable.Input(register, type, info.Kind, builtIn);
+			}
+			if (DeclareSpecialInput(builtIn, type) is { } special)
+			{
+				return special;
 			}
 			if (builtIn == SpirvBuiltIn.ViewIndex)
 			{
@@ -212,6 +218,7 @@ internal sealed partial class SpirvToUsil
 		if (module.HasDecoration(id, SpirvDecoration.Sample))
 		{
 			parts.Add("sample");
+			NeedsShaderModel5 = true;
 		}
 		return string.Join(' ', parts);
 	}
@@ -268,6 +275,10 @@ internal sealed partial class SpirvToUsil
 
 	private Variable DeclareBuiltInOutput(SpirvBuiltIn builtIn, SpirvType type, bool blockMember)
 	{
+		if (DeclareSpecialOutput(builtIn, type) is { } special)
+		{
+			return special;
+		}
 		switch (builtIn)
 		{
 			case SpirvBuiltIn.Position:
@@ -276,9 +287,6 @@ internal sealed partial class SpirvToUsil
 					Program.Outputs.Add(new UsilInputOutput("float4", "position", "SV_POSITION", register, 0xF, true, UsilValueKind.Float, "SV_POSITION", 0, 1));
 					return Variable.Output(register, type, UsilValueKind.Float, builtIn);
 				}
-			case SpirvBuiltIn.FragDepth:
-				Program.Outputs.Add(new UsilInputOutput("float", "oDepth", "SV_Depth", -1, 1, true, UsilValueKind.Float, "SV_Depth", 0, 65));
-				return Variable.SpecialOutput(UsilOperandType.OutputDepth, type, builtIn);
 			case SpirvBuiltIn.Layer:
 			case SpirvBuiltIn.ViewportIndex:
 				{
@@ -511,9 +519,9 @@ internal sealed partial class SpirvToUsil
 	{
 		bool readOnly = type.Kind == SpirvTypeKind.Struct && type.Members.Length == 1 && (module.HasMemberDecoration(type.Id, 0, SpirvDecoration.NonWritable) || module.HasDecoration(id, SpirvDecoration.NonWritable));
 		SpirvType? array = type.Kind == SpirvTypeKind.Struct && type.Members.Length == 1 ? module.GetType(type.Members[0]) : null;
-		if (!readOnly || array is not { Kind: SpirvTypeKind.RuntimeArray })
+		if (array is not { Kind: SpirvTypeKind.RuntimeArray })
 		{
-			Notes.Add($"Storage buffer %{id} is writable or has a layout that is not supported.");
+			Notes.Add($"Storage buffer %{id} has a layout that is not supported.");
 			return Variable.Unsupported(type);
 		}
 		SpirvType element = module.GetType(array.ElementType);
@@ -521,11 +529,16 @@ internal sealed partial class SpirvToUsil
 		UsilResourceType resourceType;
 		if (element.IsScalar && element.Width == 32)
 		{
-			resourceType = UsilResourceType.ByteAddressBuffer;
+			resourceType = IsByteAddressBuffer(id) ? UsilResourceType.ByteAddressBuffer : UsilResourceType.StructuredBuffer;
 		}
 		else if (element.Kind == SpirvTypeKind.Struct && element.Members.Length == 1 && module.GetType(element.Members[0]) is { Kind: SpirvTypeKind.Array } words
 			&& module.GetType(words.ElementType) is { IsScalar: true, Width: 32 })
 		{
+			resourceType = UsilResourceType.StructuredBuffer;
+		}
+		else if (IsDxcModule && stride % 4 == 0 && GetStorageElementSize(element) is > 0)
+		{
+			// DXC keeps the element type of a structured buffer, read by member offsets.
 			resourceType = UsilResourceType.StructuredBuffer;
 		}
 		else
@@ -535,8 +548,17 @@ internal sealed partial class SpirvToUsil
 		}
 		uint set = module.GetDecorationValue(id, SpirvDecoration.DescriptorSet) ?? 0;
 		uint binding = module.GetDecorationValue(id, SpirvDecoration.Binding) ?? 0;
+		int structuredStride = resourceType == UsilResourceType.StructuredBuffer ? stride : 0;
+		if (!readOnly)
+		{
+			// A writable buffer is an unordered access view.
+			int uav = bindings.GetUavRegister(set, binding);
+			Program.Uavs[uav] = new UsilResource(uav, resourceType, "uint", UsilValueKind.UInt, 0, structuredStride, true);
+			NeedsShaderModel5 = true;
+			return Variable.StorageBuffer(uav, type, (set, binding), true);
+		}
 		int register = bindings.GetTextureRegister(set, binding);
-		Program.Resources[register] = new UsilResource(register, resourceType, "uint", UsilValueKind.UInt, 0, resourceType == UsilResourceType.StructuredBuffer ? stride : 0, false);
+		Program.Resources[register] = new UsilResource(register, resourceType, "uint", UsilValueKind.UInt, 0, structuredStride, false);
 		return Variable.StorageBuffer(register, type, (set, binding));
 	}
 
@@ -663,6 +685,11 @@ internal sealed partial class SpirvToUsil
 			subpassImages.Add(register);
 		}
 		bool writable = image.Sampled == 2 && !subpass;
+		if (writable && GetStorageImageComponents(image) is int components and < 4)
+		{
+			// A single-channel image is declared with a scalar element, which atomic operations need.
+			elementType = TypeName(kind, components);
+		}
 		UsilResource resource = new(register, resourceType, elementType, kind, 0, 0, writable);
 		(writable ? Program.Uavs : Program.Resources)[register] = resource;
 		if (resourceType is UsilResourceType.TextureCubeArray or UsilResourceType.Texture2DMS or UsilResourceType.Texture2DMSArray || writable)

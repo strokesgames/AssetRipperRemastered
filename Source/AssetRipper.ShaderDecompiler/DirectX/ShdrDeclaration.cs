@@ -106,9 +106,40 @@ internal sealed class ShdrDeclaration
 	public int Stride { get; set; }
 
 	/// <summary>
-	/// The element or byte count of thread group memory and index ranges.
+	/// The element or byte count of thread group memory and index ranges; also the count of dcl_maxout, dcl_gsinstances,
+	/// the control point count declarations and the hull shader phase instance counts.
 	/// </summary>
 	public int Count { get; set; }
+
+	/// <summary>
+	/// The input primitive of a geometry shader (dcl_inputprimitive).
+	/// </summary>
+	public Primitive InputPrimitive { get; set; }
+
+	/// <summary>
+	/// The output topology of a geometry shader (dcl_outputtopology).
+	/// </summary>
+	public PrimitiveTopology OutputTopology { get; set; }
+
+	/// <summary>
+	/// The tessellator domain (dcl_tessellator_domain).
+	/// </summary>
+	public TessDomain TessellatorDomain { get; set; }
+
+	/// <summary>
+	/// The tessellator partitioning (dcl_tessellator_partitioning).
+	/// </summary>
+	public TessPartitioning TessellatorPartitioning { get; set; }
+
+	/// <summary>
+	/// The tessellator output primitive (dcl_tessellator_output_primitive).
+	/// </summary>
+	public TessOutputPrimitive TessellatorOutputPrimitive { get; set; }
+
+	/// <summary>
+	/// The maximum tessellation factor of a hull shader (dcl_hs_max_tessfactor).
+	/// </summary>
+	public float MaxTessFactor { get; set; }
 
 	/// <summary>
 	/// The global flags (dcl_globalFlags).
@@ -219,6 +250,38 @@ internal sealed class ShdrDeclaration
 				result.Operand = ShdrOperand.Read(reader);
 				result.Stride = (int)reader.Read();
 				result.Count = (int)reader.Read();
+				break;
+			// Geometry, hull and domain shader declarations: most keep their value in the opcode token.
+			case Opcode.dcl_inputprimitive:
+				result.InputPrimitive = (Primitive)((token >> 11) & 0x3F);
+				break;
+			case Opcode.dcl_outputtopology:
+				result.OutputTopology = (PrimitiveTopology)((token >> 11) & 0x3F);
+				break;
+			case Opcode.dcl_input_control_point_count:
+			case Opcode.dcl_output_control_point_count:
+				result.Count = (int)((token >> 11) & 0x3F);
+				break;
+			case Opcode.dcl_tessellator_domain:
+				result.TessellatorDomain = (TessDomain)((token >> 11) & 0x3);
+				break;
+			case Opcode.dcl_tessellator_paritioning:
+				result.TessellatorPartitioning = (TessPartitioning)((token >> 11) & 0x7);
+				break;
+			case Opcode.dcl_tessellator_output_primitive:
+				result.TessellatorOutputPrimitive = (TessOutputPrimitive)((token >> 11) & 0x7);
+				break;
+			case Opcode.dcl_maxout:
+			case Opcode.dcl_gsinstances:
+			case Opcode.dcl_hs_fork_phase_instance_count:
+			case Opcode.dcl_hs_join_phase_instance_count:
+				result.Count = (int)reader.Read();
+				break;
+			case Opcode.dcl_hs_max_tessfactor:
+				result.MaxTessFactor = BitConverter.UInt32BitsToSingle(reader.Read());
+				break;
+			case Opcode.dcl_stream:
+				result.Operand = ShdrOperand.Read(reader);
 				break;
 		}
 		return result;

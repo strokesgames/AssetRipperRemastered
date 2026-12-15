@@ -22,13 +22,14 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph;
 /// <para>
 /// The blackboard comes back exactly (reference names, display names, types and defaults), so materials keep their values,
 /// and the Universal target settings are read from the passes' render state. The surface is recovered from the Direct3D 11
-/// programs by evaluating them symbolically and reading each block where the generated code exposes it (see
+/// programs, or the Vulkan programs of builds without them, by evaluating them symbolically and reading each block where the generated code exposes it (see
 /// <see cref="SurfaceExtractor"/>). Values whose parts all have nodes become nodes; common shapes become their usual nodes
 /// (Sample Texture 2D, Tiling And Offset, Lerp, Multiply, Normal map unpacking); everything else is written as code in a Custom
 /// Function node. The result is never the original graph, and the report says which parts are which.
 /// </para>
 /// <para>
-/// Supported: Universal Lit and Unlit targets with Direct3D 11 programs. Other targets and platforms are reported as unsupported.
+/// Supported: Universal Lit and Unlit targets with Direct3D 11 or Vulkan programs. Other targets and platforms are reported as
+/// unsupported.
 /// </para>
 /// </remarks>
 public static class ShaderGraphReconstruction
@@ -88,10 +89,10 @@ public static class ShaderGraphReconstruction
 	/// <summary>
 	/// Reconstructs the graph of <paramref name="shader"/>. Never throws; failures are reported in the result.
 	/// </summary>
-	public static ShaderGraphReconstructionResult Reconstruct(IShader shader)
+	public static ShaderGraphReconstructionReport Reconstruct(IShader shader)
 	{
 		string name = shader.Has_ParsedForm() ? shader.ParsedForm.Name.String : shader.Name.String;
-		ShaderGraphReconstructionResult result = new(name);
+		ShaderGraphReconstructionReport result = new(name);
 		try
 		{
 			Reconstruct(shader, result);
@@ -106,7 +107,7 @@ public static class ShaderGraphReconstruction
 		return result;
 	}
 
-	private static void Reconstruct(IShader shader, ShaderGraphReconstructionResult result)
+	private static void Reconstruct(IShader shader, ShaderGraphReconstructionReport result)
 	{
 		if (!shader.Has_ParsedForm())
 		{
@@ -129,17 +130,23 @@ public static class ShaderGraphReconstruction
 		}
 
 		IReadOnlyList<GPUPlatform> platforms = ShaderPlatformSelector.GetPlatforms(shader);
-		if (!ShaderPlatformSelector.TrySelect(platforms, GPUPlatform.D3D11, out _, out int platformIndex))
+		GPUPlatform platform = GPUPlatform.D3D11;
+		if (!ShaderPlatformSelector.TrySelect(platforms, platform, out _, out int platformIndex))
 		{
-			result.Status = ShaderGraphReconstructionStatus.Unsupported;
-			result.Notes.Add($"The reconstruction reads Direct3D 11 programs; this shader has {string.Join(", ", platforms)}.");
-			return;
+			platform = GPUPlatform.Vulkan;
+			if (!ShaderPlatformSelector.TrySelect(platforms, platform, out _, out platformIndex))
+			{
+				result.Status = ShaderGraphReconstructionStatus.Unsupported;
+				result.Notes.Add($"The reconstruction reads Direct3D 11 or Vulkan programs; this shader has {string.Join(", ", platforms)}.");
+				return;
+			}
 		}
 		ShaderPlatformBlob blob = ShaderPlatformBlob.Decompress(shader, platformIndex);
+		result.Platform = platform;
 
 		HashSet<string> propertyNames = new(parsed.PropInfo.Props.Select(p => p.Name.String), StringComparer.Ordinal);
 		SgExpressionFactory factory = new();
-		GraphProgramLoader loader = new(parsed, blob, shader.Collection.Version, shader.Collection.Platform, factory, propertyNames);
+		GraphProgramLoader loader = new(parsed, blob, platform, shader.Collection.Version, shader.Collection.Platform, factory, propertyNames);
 
 		GraphTargetSettings settings = GraphTargetReader.Read(parsed, kind);
 		string[] preferred = GetPreferredKeywords(settings);
@@ -167,6 +174,8 @@ public static class ShaderGraphReconstruction
 
 		SurfaceExtractor extractor = new(factory, textureNames, settings);
 		Dictionary<SurfaceBlockKind, SurfaceBlock> blocks = extractor.Extract(kind, passes);
+		List<string> keywordNotes = [];
+		KeywordVariants.Merge(loader, kind, settings, factory, textureNames, keywords, preferred, passes, blocks, keywordNotes);
 
 		(string path, string assetName) = SplitName(parsed.Name.String);
 		result.AssetName = assetName;
@@ -183,7 +192,8 @@ public static class ShaderGraphReconstruction
 		result.SettingNotes.AddRange(settings.Notes);
 		if (keywords.Count > 0)
 		{
-			result.Notes.Add("The surface was recovered from one keyword variant per pass (the one with the fewest keywords); code that only other keyword states run is not in the graph.");
+			result.Notes.Add("The surface was recovered from the variants without the graph's keywords, with the variants of each keyword alone merged in as Keyword nodes; the changes of different keywords combine, a value two keywords change takes the variant of the later keyword when both are on, and code that only other keyword states run is not in the graph.");
+			result.Notes.AddRange(keywordNotes);
 		}
 	}
 
@@ -196,7 +206,7 @@ public static class ShaderGraphReconstruction
 	/// <param name="blocks">The recovered blocks.</param>
 	/// <param name="passes">The passes the blocks were read from.</param>
 	/// <param name="result">Receives the blocks, the code, the text, the notes and the status.</param>
-	internal static void Build(GraphDocument document, SgExpressionFactory factory, Dictionary<SurfaceBlockKind, SurfaceBlock> blocks, GraphPassSet passes, ShaderGraphReconstructionResult result)
+	internal static void Build(GraphDocument document, SgExpressionFactory factory, Dictionary<SurfaceBlockKind, SurfaceBlock> blocks, GraphPassSet passes, ShaderGraphReconstructionReport result)
 	{
 		GraphAssembler assembler = new(document, factory);
 		result.Blocks.AddRange(assembler.Assemble(blocks, result.Notes));
@@ -255,7 +265,7 @@ public static class ShaderGraphReconstruction
 	/// <summary>
 	/// The <c>_ALPHATEST_ON</c> variant of the DepthOnly or ShadowCaster pass, or null when neither pass has one.
 	/// </summary>
-	private static GraphPassProgram? LoadAlphaClipVariant(GraphProgramLoader loader, ISerializedShader parsed, ShaderGraphReconstructionResult result)
+	private static GraphPassProgram? LoadAlphaClipVariant(GraphProgramLoader loader, ISerializedShader parsed, ShaderGraphReconstructionReport result)
 	{
 		string[] lightModes = ["DepthOnly", "ShadowCaster"];
 		foreach (string lightMode in lightModes)
@@ -274,7 +284,7 @@ public static class ShaderGraphReconstruction
 		return null;
 	}
 
-	private static GraphPassProgram? Load(GraphProgramLoader loader, ISerializedPass? pass, string[] preferred, ShaderGraphReconstructionResult result)
+	private static GraphPassProgram? Load(GraphProgramLoader loader, ISerializedPass? pass, string[] preferred, ShaderGraphReconstructionReport result)
 	{
 		if (pass is null)
 		{
@@ -283,7 +293,7 @@ public static class ShaderGraphReconstruction
 		GraphPassProgram? program = loader.Load(pass, preferred);
 		if (program is null)
 		{
-			result.Notes.Add($"Pass {pass.State.Name}: no Direct3D 11 variant.");
+			result.Notes.Add($"Pass {pass.State.Name}: no {(result.Platform == GPUPlatform.Vulkan ? "Vulkan" : "Direct3D 11")} variant.");
 			return null;
 		}
 		NoteProblems(program, result);
@@ -293,7 +303,7 @@ public static class ShaderGraphReconstruction
 	/// <summary>
 	/// Adds what could not be read from <paramref name="program"/> to the notes.
 	/// </summary>
-	private static void NoteProblems(GraphPassProgram program, ShaderGraphReconstructionResult result)
+	private static void NoteProblems(GraphPassProgram program, ShaderGraphReconstructionReport result)
 	{
 		foreach (string problem in program.Problems)
 		{
@@ -318,7 +328,7 @@ public static class ShaderGraphReconstruction
 		return slash < 0 ? (string.Empty, shaderName) : (shaderName[..slash], shaderName[(slash + 1)..]);
 	}
 
-	private static string BuildNoteText(ShaderGraphReconstructionResult result)
+	private static string BuildNoteText(ShaderGraphReconstructionReport result)
 	{
 		List<string> lines =
 		[

@@ -20,7 +20,7 @@ namespace AssetRipper.ShaderDecompiler.Hlsl;
 /// Instructions without a writer are emitted as comments and listed in <see cref="UnhandledInstructions"/>.
 /// </para>
 /// </remarks>
-internal sealed class UShaderFunctionToHlsl
+internal sealed partial class UShaderFunctionToHlsl
 {
 	private const string TrueMask = "0xFFFFFFFFu";
 
@@ -30,6 +30,7 @@ internal sealed class UShaderFunctionToHlsl
 	private readonly string baseIndent;
 	private int indentLevel;
 	private int scratchCount;
+	private int switchDepth;
 
 	/// <summary>
 	/// Creates a writer for <paramref name="shader"/>.
@@ -56,11 +57,15 @@ internal sealed class UShaderFunctionToHlsl
 	{
 		stringBuilder.Clear();
 		UnhandledInstructions.Clear();
+		switchDepth = 0;
 
 		AppendLine(functionInterface.Declaration);
 		AppendLine("{");
 		indentLevel++;
-		AppendLine($"{functionInterface.ReturnType} o;");
+		if (!IsVoid && functionInterface.ReturnType.Length > 0)
+		{
+			AppendLine($"{functionInterface.ReturnType} o;");
+		}
 		foreach (string line in functionInterface.Prologue)
 		{
 			AppendLine(line);
@@ -348,7 +353,7 @@ internal sealed class UShaderFunctionToHlsl
 				WriteLoad(inst);
 				break;
 			case UsilInstructionType.LoadResourceRaw:
-				Assign(inst, $"{ResourceName(s[1])}.Load4({Read(s[0], UsilValueKind.UInt)}){ResultSwizzle(s[1])}", UsilValueKind.UInt);
+				WriteLoadRaw(inst);
 				break;
 			case UsilInstructionType.LoadResourceStructured:
 				WriteLoadStructured(inst);
@@ -365,15 +370,27 @@ internal sealed class UShaderFunctionToHlsl
 			case UsilInstructionType.SampleCountInfo:
 				WriteSampleCountInfo(inst);
 				break;
+			case UsilInstructionType.SamplePosition:
+				WriteSamplePosition(inst);
+				break;
+			case UsilInstructionType.EvaluateAttributeCentroid:
+				Assign(inst, $"EvaluateAttributeCentroid({Read(s[0], UsilValueKind.Float)})", UsilValueKind.Float);
+				break;
+			case UsilInstructionType.EvaluateAttributeAtSample:
+				Assign(inst, $"EvaluateAttributeAtSample({Read(s[0], UsilValueKind.Float)}, {Read(s[1], UsilValueKind.UInt)})", UsilValueKind.Float);
+				break;
+			case UsilInstructionType.EvaluateAttributeSnapped:
+				Assign(inst, $"EvaluateAttributeSnapped({Read(s[0], UsilValueKind.Float)}, {Read(s[1], UsilValueKind.Int)})", UsilValueKind.Float);
+				break;
 			case UsilInstructionType.Discard:
 				AppendLine($"{CommentString(inst)}discard;");
 				break;
 			case UsilInstructionType.IfTrue:
-				AppendLine($"{CommentString(inst)}if ({Condition(s[0], true)}) {{");
+				AppendLine($"{CommentString(inst)}{IfAttribute(inst)}if ({Condition(s[0], true)}) {{");
 				indentLevel++;
 				break;
 			case UsilInstructionType.IfFalse:
-				AppendLine($"{CommentString(inst)}if ({Condition(s[0], false)}) {{");
+				AppendLine($"{CommentString(inst)}{IfAttribute(inst)}if ({Condition(s[0], false)}) {{");
 				indentLevel++;
 				break;
 			case UsilInstructionType.Else:
@@ -384,11 +401,15 @@ internal sealed class UShaderFunctionToHlsl
 			case UsilInstructionType.EndIf:
 			case UsilInstructionType.EndLoop:
 			case UsilInstructionType.EndSwitch:
+				if (inst.InstructionType == UsilInstructionType.EndSwitch && switchDepth > 0)
+				{
+					switchDepth--;
+				}
 				indentLevel--;
 				AppendLine($"{CommentString(inst)}}}");
 				break;
 			case UsilInstructionType.Loop:
-				AppendLine($"{CommentString(inst)}while (true) {{");
+				AppendLine($"{CommentString(inst)}{GetBlockAttribute(inst)}while (true) {{");
 				indentLevel++;
 				break;
 			case UsilInstructionType.Break:
@@ -400,6 +421,7 @@ internal sealed class UShaderFunctionToHlsl
 			case UsilInstructionType.Switch:
 				AppendLine($"{CommentString(inst)}switch ({Read(s[0], UsilValueKind.Int)}) {{");
 				indentLevel++;
+				switchDepth++;
 				break;
 			case UsilInstructionType.Case:
 				AppendLine($"{CommentString(inst)}case {Read(s[0], UsilValueKind.Int)}:");
@@ -412,12 +434,27 @@ internal sealed class UShaderFunctionToHlsl
 				{
 					AppendLine(line);
 				}
-				AppendLine($"{CommentString(inst)}return o;");
+				AppendLine($"{CommentString(inst)}{(IsVoid ? "return;" : functionInterface.ReturnStatement)}");
+				break;
+			case UsilInstructionType.EmitVertex:
+			case UsilInstructionType.CutPrimitive:
+			case UsilInstructionType.EmitVertexThenCut:
+				WriteStreamInstruction(inst);
 				break;
 			case UsilInstructionType.Comment:
 				AppendLine($"//{inst.DestOperand?.Comment}");
 				break;
+			case UsilInstructionType.Intrinsic when inst.Intrinsic is not null:
+				WriteIntrinsic(inst, inst.Intrinsic);
+				break;
+			case UsilInstructionType.UavAtomic when inst.Intrinsic is not null:
+				WriteUavAtomic(inst, inst.Intrinsic);
+				break;
 			default:
+				if (WriteMemoryInstruction(inst))
+				{
+					break;
+				}
 				UnhandledInstructions.Add(inst.ToString());
 				AppendLine($"// ERROR: no HLSL for this instruction: {inst}");
 				break;
@@ -525,36 +562,6 @@ internal sealed class UShaderFunctionToHlsl
 		Assign(inst, $"{ResourceName(s[1])}.Load({string.Join(", ", arguments)}){ResultSwizzle(s[1])}", ResourceKind(s[1]));
 	}
 
-	private void WriteLoadStructured(UsilInstruction inst)
-	{
-		// Source order: element index, byte offset, resource. Each destination lane reads the dword its swizzle selects.
-		List<UsilOperand> s = inst.SrcOperands;
-		string element = $"{ResourceName(s[2])}[{Read(s[0], UsilValueKind.UInt)}].data";
-		string dwordBase;
-		bool constantOffset = s[1].IsImmediate;
-		if (constantOffset)
-		{
-			dwordBase = string.Empty;
-		}
-		else
-		{
-			dwordBase = $"({Parenthesize(Read(s[1], UsilValueKind.UInt))} >> 2) + ";
-		}
-		int constantDword = constantOffset ? ImmediateBits(s[1], 0) / 4 : 0;
-		List<string> lanes = [];
-		int[] swizzle = s[2].Mask.Length > 0 ? s[2].Mask : UsilConstants.XyzwMask;
-		int laneCount = inst.DestOperand?.Mask.Length ?? swizzle.Length;
-		for (int i = 0; i < laneCount; i++)
-		{
-			int component = swizzle[Math.Min(i, swizzle.Length - 1)];
-			lanes.Add(constantOffset
-				? $"{element}[{(constantDword + component).ToString(CultureInfo.InvariantCulture)}]"
-				: $"{element}[{dwordBase}{component.ToString(CultureInfo.InvariantCulture)}]");
-		}
-		string value = lanes.Count == 1 ? lanes[0] : $"uint{lanes.Count}({string.Join(", ", lanes)})";
-		Assign(inst, value, UsilValueKind.UInt);
-	}
-
 	private void WriteResourceDimensionInfo(UsilInstruction inst)
 	{
 		// Source order: resource (its mask selects width, height, depth or elements, and levels per destination lane), mip level, return type.
@@ -569,7 +576,7 @@ internal sealed class UShaderFunctionToHlsl
 		string scratch = $"resinfo{scratchCount++}";
 		string type = unsigned ? "uint" : "float";
 		int sizes = resource?.SizeComponentCount ?? 2;
-		bool hasLevels = resource is null || (!resource.IsMultisampled && !resource.IsBuffer);
+		bool hasLevels = resource is null || (!resource.IsMultisampled && !resource.IsBuffer && !resource.IsWritable);
 
 		List<string> arguments = [];
 		if (hasLevels)
@@ -584,7 +591,7 @@ internal sealed class UShaderFunctionToHlsl
 		{
 			arguments.Add($"{scratch}.w");
 		}
-		AppendLine($"{type}4 {scratch} = 0;");
+		DeclareScratch(string.Empty, $"{type}4", scratch, "0");
 		AppendLine($"{ResourceName(s[0])}.GetDimensions({string.Join(", ", arguments)});");
 
 		string value = $"{scratch}{ResultSwizzle(s[0], true)}";
@@ -610,15 +617,270 @@ internal sealed class UShaderFunctionToHlsl
 		if (s.Count > 0 && s[0].OperandType == UsilOperandType.ResourceRegister)
 		{
 			string scratch = $"sampleinfo{scratchCount++}";
-			AppendLine($"uint3 {scratch} = 0;");
-			AppendLine($"{ResourceName(s[0])}.GetDimensions({scratch}.x, {scratch}.y, {scratch}.z);");
-			count = $"{scratch}.z";
+			// A multisampled array also returns its element count, so the sample count is the fourth value.
+			if (FindResource(s[0])?.Type == UsilResourceType.Texture2DMSArray)
+			{
+				DeclareScratch(string.Empty, "uint4", scratch, "0");
+				AppendLine($"{ResourceName(s[0])}.GetDimensions({scratch}.x, {scratch}.y, {scratch}.z, {scratch}.w);");
+				count = $"{scratch}.w";
+			}
+			else
+			{
+				DeclareScratch(string.Empty, "uint3", scratch, "0");
+				AppendLine($"{ResourceName(s[0])}.GetDimensions({scratch}.x, {scratch}.y, {scratch}.z);");
+				count = $"{scratch}.z";
+			}
 		}
 		else
 		{
 			count = "GetRenderTargetSampleCount()";
 		}
 		Assign(inst, inst.IsIntUnsigned ? count : $"float({count})", inst.IsIntUnsigned ? UsilValueKind.UInt : UsilValueKind.Float);
+	}
+
+	private void WriteIntrinsic(UsilInstruction inst, UsilIntrinsic intrinsic)
+	{
+		List<UsilOperand> s = inst.SrcOperands;
+		int first = intrinsic.IsResourceMethod ? 1 : 0;
+		List<string> arguments = [];
+		for (int i = first; i < s.Count; i++)
+		{
+			arguments.Add(i == first && intrinsic.ReadsInputAttribute ? InputAttribute(s[i])
+				: intrinsic.GetWideArgument(i) is not UsilWideKind.None and UsilWideKind wide ? WideArgument(s[i], wide)
+				: Argument(s[i], IntrinsicArgumentKind(intrinsic, i)));
+		}
+		string call = intrinsic.Template is { } template
+			? string.Format(CultureInfo.InvariantCulture, template, [.. arguments])
+			: intrinsic.IsResourceMethod
+				? $"{ResourceName(s[0])}.{intrinsic.Name}({string.Join(", ", arguments)})"
+				: $"{intrinsic.Name}({string.Join(", ", arguments)})";
+		if (intrinsic.ResultKind is not { } resultKind || inst.DestOperand is null || inst.DestOperand.OperandType == UsilOperandType.Null)
+		{
+			AppendLine($"{CommentString(inst)}{call};");
+			return;
+		}
+		if (intrinsic.WideResult != UsilWideKind.None)
+		{
+			// The words of the result go through a uint2, which the destination's storage then receives like any value.
+			string words = $"words{scratchCount++}";
+			if (intrinsic.WideResult == UsilWideKind.Double)
+			{
+				AppendLine($"{CommentString(inst)}uint2 {words};");
+				AppendLine($"{CommentString(inst)}asuint({call}, {words}.x, {words}.y);");
+			}
+			else
+			{
+				DeclareScratch(CommentString(inst), "uint64_t", $"{words}Value", $"(uint64_t)({call})");
+				DeclareScratch(CommentString(inst), "uint2", words, $"uint2((uint){words}Value, (uint)({words}Value >> 32))");
+			}
+			Assign(inst, inst.DestOperand.Mask.Length == 2 ? words : $"{words}.x", UsilValueKind.UInt);
+			return;
+		}
+		if (intrinsic.ResultComponents > 1)
+		{
+			// Component i of the result belongs in the destination lane that names component i.
+			call += $".{string.Concat(inst.DestOperand.Mask.Select(c => UsilConstants.MaskChars[c & 3]))}";
+		}
+		if (resultKind == UsilValueKind.Bool)
+		{
+			Assign(inst, $"({call}) ? {TrueMask} : 0u", UsilValueKind.UInt);
+		}
+		else
+		{
+			Assign(inst, call, resultKind);
+		}
+	}
+
+	private static UsilValueKind IntrinsicArgumentKind(UsilIntrinsic intrinsic, int index)
+	{
+		return index < intrinsic.ArgumentKinds.Count ? intrinsic.ArgumentKinds[index] : UsilValueKind.Float;
+	}
+
+	/// <summary>
+	/// Reads a 64-bit argument from its low and high word: a double, or an unsigned or signed 64-bit integer.
+	/// </summary>
+	private static string WideArgument(UsilOperand operand, UsilWideKind kind)
+	{
+		string low;
+		string high;
+		if (operand.GetValueCount() < 2)
+		{
+			low = Read(operand, UsilValueKind.UInt);
+			high = "0u";
+		}
+		else if (operand.OperandType == UsilOperandType.ImmediateInt && !operand.Negative && !operand.AbsoluteValue)
+		{
+			ulong bits = unchecked(((ulong)(uint)operand.ImmInt[1] << 32) | (uint)operand.ImmInt[0]);
+			double value = BitConverter.Int64BitsToDouble(unchecked((long)bits));
+			if (kind == UsilWideKind.Double && double.IsFinite(value))
+			{
+				// A constant is written as a double literal when it has one, such as 0.5L.
+				string text = value.ToString("R", CultureInfo.InvariantCulture);
+				return text.Contains('.', StringComparison.Ordinal) || text.Contains('E', StringComparison.Ordinal) ? $"{text}L" : $"{text}.0L";
+			}
+			if (kind != UsilWideKind.Double)
+			{
+				// A 64-bit integer constant is written as one literal, such as 0x5851F42D4C957F2Dull.
+				return kind == UsilWideKind.Int64 ? $"(int64_t)0x{bits:X16}ull" : $"0x{bits:X16}ull";
+			}
+			low = $"0x{unchecked((uint)bits):X8}u";
+			high = $"0x{unchecked((uint)(bits >> 32)):X8}u";
+		}
+		else
+		{
+			low = Read(SelectLanes(operand, [0]), UsilValueKind.UInt);
+			high = Read(SelectLanes(operand, [1]), UsilValueKind.UInt);
+		}
+		string combined = $"((uint64_t)({high}) << 32 | (uint64_t)({low}))";
+		return kind switch
+		{
+			UsilWideKind.Double => $"asdouble({low}, {high})",
+			UsilWideKind.Int64 => $"(int64_t){combined}",
+			_ => combined,
+		};
+	}
+
+	/// <summary>
+	/// Reads an intrinsic argument; a bool argument tests the bits for zero.
+	/// </summary>
+	private static string Argument(UsilOperand operand, UsilValueKind kind)
+	{
+		return kind == UsilValueKind.Bool ? $"{Parenthesize(Read(operand, UsilValueKind.UInt))} != 0u" : Read(operand, kind);
+	}
+
+	/// <summary>
+	/// The input attribute an input register operand was copied from, such as <c>i.texcoord1.x</c>, for the functions
+	/// that evaluate an attribute at another position.
+	/// </summary>
+	private string InputAttribute(UsilOperand operand)
+	{
+		if (operand.OperandType == UsilOperandType.InputRegister && functionInterface.InputAttributes is { } attributes && operand.Mask.Length > 0)
+		{
+			List<(string Expression, int Component, int Width)> lanes = [];
+			foreach (int component in operand.Mask)
+			{
+				if (!attributes.TryGetValue((operand.RegisterIndex, component), out (string Expression, int Component, int Width) lane))
+				{
+					lanes.Clear();
+					break;
+				}
+				lanes.Add(lane);
+			}
+			if (lanes.Count > 0 && lanes.All(l => string.Equals(l.Expression, lanes[0].Expression, StringComparison.Ordinal)))
+			{
+				bool whole = lanes[0].Width == lanes.Count && lanes.Select((l, i) => l.Component == i).All(b => b);
+				return whole ? lanes[0].Expression : $"{lanes[0].Expression}.{string.Concat(lanes.Select(l => UsilConstants.MaskChars[l.Component & 3]))}";
+			}
+		}
+		return Read(operand, UsilValueKind.Float);
+	}
+
+	private void WriteUavAtomic(UsilInstruction inst, UsilIntrinsic intrinsic)
+	{
+		// Source order: view, address, then the values (the comparison value first for a compare and exchange).
+		List<UsilOperand> s = inst.SrcOperands;
+		UsilResource? view = program.Uavs.GetValueOrDefault(s[0].RegisterIndex);
+		string name = ResourceName(s[0]);
+		List<string> values = [];
+		for (int i = 2; i < s.Count; i++)
+		{
+			values.Add(Read(s[i], IntrinsicArgumentKind(intrinsic, i - 2)));
+		}
+		bool hasResult = intrinsic.ResultKind is not null && inst.DestOperand is { OperandType: not UsilOperandType.Null };
+		UsilValueKind resultKind = intrinsic.ResultKind ?? UsilValueKind.UInt;
+		string target = view?.Type switch
+		{
+			UsilResourceType.ByteAddressBuffer => string.Empty,
+			UsilResourceType.StructuredBuffer => $"{name}[{Read(SelectLanes(s[1], [0]), UsilValueKind.UInt)}].data[{StructuredDword(s[1])}]",
+			_ => $"{name}[{Read(s[1], UsilValueKind.UInt)}]",
+		};
+		bool signed = values.Count > 0 && IntrinsicArgumentKind(intrinsic, 0) == UsilValueKind.Int;
+		if (view?.Type == UsilResourceType.StructuredBuffer && signed && intrinsic.Name is "InterlockedMin" or "InterlockedMax")
+		{
+			WriteSignedStructuredMinMax(inst, intrinsic, target, values[0], hasResult);
+			return;
+		}
+		string? scratch = hasResult ? $"atomic{scratchCount++}" : null;
+		if (scratch is not null)
+		{
+			AppendLine($"{CommentString(inst)}{TypeName(resultKind)} {scratch};");
+			values.Add(scratch);
+		}
+		AppendLine(view?.Type == UsilResourceType.ByteAddressBuffer
+			? $"{CommentString(inst)}{name}.{intrinsic.Name}({Read(SelectLanes(s[1], [0]), UsilValueKind.UInt)}, {string.Join(", ", values)});"
+			: $"{CommentString(inst)}{intrinsic.Name}({target}, {string.Join(", ", values)});");
+		if (scratch is not null)
+		{
+			Assign(inst, scratch, resultKind);
+		}
+	}
+
+	/// <summary>
+	/// The dword of a structured element that a byte offset in lane 1 of <paramref name="address"/> selects.
+	/// </summary>
+	private static string StructuredDword(UsilOperand address)
+	{
+		if (address.GetValueCount() < 2)
+		{
+			return "0";
+		}
+		UsilOperand offset = SelectLanes(address, [1]);
+		return offset.IsImmediate
+			? (ImmediateBits(offset, 0) / 4).ToString(CultureInfo.InvariantCulture)
+			: $"{Parenthesize(Read(offset, UsilValueKind.UInt))} >> 2";
+	}
+
+	/// <summary>
+	/// A signed minimum or maximum on a structured buffer, whose elements are declared as uint: with a uint destination,
+	/// InterlockedMin and InterlockedMax compare unsigned, so the signed comparison is written as a compare-exchange loop.
+	/// </summary>
+	private void WriteSignedStructuredMinMax(UsilInstruction inst, UsilIntrinsic intrinsic, string target, string value, bool hasResult)
+	{
+		string previous = $"atomic{scratchCount++}";
+		string original = $"atomic{scratchCount++}";
+		string function = intrinsic.Name == "InterlockedMin" ? "min" : "max";
+		string comment = CommentString(inst);
+		DeclareScratch(comment, "uint", previous, target);
+		AppendLine($"{comment}[allow_uav_condition] while (true) {{");
+		indentLevel++;
+		AppendLine($"{comment}uint {original};");
+		AppendLine($"{comment}InterlockedCompareExchange({target}, {previous}, asuint({function}(asint({previous}), {value})), {original});");
+		AppendLine($"{comment}if ({original} == {previous}) {{");
+		indentLevel++;
+		AppendLine($"{comment}break;");
+		indentLevel--;
+		AppendLine($"{comment}}}");
+		AppendLine($"{comment}{previous} = {original};");
+		indentLevel--;
+		AppendLine($"{comment}}}");
+		if (hasResult)
+		{
+			Assign(inst, $"asint({previous})", UsilValueKind.Int);
+		}
+	}
+
+	/// <summary>
+	/// The attribute that makes the compiler keep the original form of an <c>if</c>: a conditional jump, a branch, or a
+	/// condition whose body writes memory (see <see cref="GetBlockAttribute"/>).
+	/// </summary>
+	private string IfAttribute(UsilInstruction inst)
+	{
+		return inst.IsConditionalJump ? "[flatten] " : inst.IsBranch ? "[branch] " : GetBlockAttribute(inst);
+	}
+
+	private void WriteSamplePosition(UsilInstruction inst)
+	{
+		// The position is a float2; lanes past it read zero, as samplepos returns (x, y, 0, 0).
+		List<UsilOperand> s = inst.SrcOperands;
+		string index = Read(s[1], UsilValueKind.UInt);
+		string position = s[0].OperandType == UsilOperandType.ResourceRegister
+			? $"{ResourceName(s[0])}.GetSamplePosition({index})"
+			: $"GetRenderTargetSamplePosition({index})";
+		string swizzle = ResultSwizzle(s[0]);
+		string value = s[0].Mask.All(c => c is 0 or 1)
+			? $"{position}{(swizzle is ".xy" ? string.Empty : swizzle)}"
+			: $"float4({position}, 0.0, 0.0){swizzle}";
+		Assign(inst, value, UsilValueKind.Float);
 	}
 
 	private static void AddOffset(UsilInstruction inst, List<string> arguments, int count)
@@ -634,7 +896,9 @@ internal sealed class UShaderFunctionToHlsl
 
 	private UsilResource? FindResource(UsilOperand resource)
 	{
-		return program.Resources.GetValueOrDefault(resource.RegisterIndex);
+		return resource.OperandType == UsilOperandType.UavRegister
+			? program.Uavs.GetValueOrDefault(resource.RegisterIndex)
+			: program.Resources.GetValueOrDefault(resource.RegisterIndex);
 	}
 
 	private static UsilValueKind ResourceKind(UsilOperand resource)
@@ -857,7 +1121,7 @@ internal sealed class UShaderFunctionToHlsl
 		{
 			// Some components live in the uint variable and some in the float one: compute once, then store each part.
 			string scratch = $"split{scratchCount++}";
-			AppendLine($"{CommentString(inst)}{TypeName(kind)}{(storage.Length > 1 ? storage.Length.ToString(CultureInfo.InvariantCulture) : string.Empty)} {scratch} = {value};");
+			DeclareScratch(CommentString(inst), $"{TypeName(kind)}{(storage.Length > 1 ? storage.Length.ToString(CultureInfo.InvariantCulture) : string.Empty)}", scratch, value);
 			foreach ((UsilOperand part, int[] positions) in SplitByStorage(dest))
 			{
 				string lanes = storage.Length > 1 ? $".{string.Concat(positions.Select(p => UsilConstants.MaskChars[p]))}" : string.Empty;
@@ -977,6 +1241,31 @@ internal sealed class UShaderFunctionToHlsl
 	private static string CommentString(UsilInstruction inst)
 	{
 		return inst.Commented ? "//" : string.Empty;
+	}
+
+	/// <summary>
+	/// Declares a scratch variable with its first value.
+	/// </summary>
+	/// <remarks>
+	/// Case labels share the scope of their switch, and DXC, like C++, rejects a jump to a later case label that skips an
+	/// initialized declaration; FXC accepts it. Inside a switch the declaration and the assignment are therefore two
+	/// statements. Outside one the declaration keeps its initializer.
+	/// </remarks>
+	/// <param name="prefix">The comment prefix of the instruction, or an empty string.</param>
+	/// <param name="type">The HLSL type, such as <c>uint4</c>.</param>
+	/// <param name="name">The variable name.</param>
+	/// <param name="value">The first value.</param>
+	private void DeclareScratch(string prefix, string type, string name, string value)
+	{
+		if (switchDepth > 0)
+		{
+			AppendLine($"{prefix}{type} {name};");
+			AppendLine($"{prefix}{name} = {value};");
+		}
+		else
+		{
+			AppendLine($"{prefix}{type} {name} = {value};");
+		}
 	}
 
 	private void AppendLine(string line)

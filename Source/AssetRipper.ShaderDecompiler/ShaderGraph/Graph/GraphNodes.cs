@@ -434,6 +434,57 @@ internal static class GraphNodes
 	}
 
 	/// <summary>
+	/// A Screen Position node in <paramref name="mode"/> (0 Default, 1 Raw, 4 Pixel); output Out (0, four components).
+	/// </summary>
+	public static GraphNode ScreenPosition(int mode)
+	{
+		GraphNode node = new(Prefix + "ScreenPositionNode", "Screen Position");
+		node.Slots.Add(new GraphSlot(0, "Out", "Out", true, GraphSlotType.Vector4));
+		node.Fields.Add(new("m_ScreenSpaceType", mode));
+		return node;
+	}
+
+	/// <summary>
+	/// A Scene Depth node in Raw mode: UV (0, the default screen position when unconnected), Out (1).
+	/// </summary>
+	public static GraphNode SceneDepth()
+	{
+		GraphNode node = new(Prefix + "SceneDepthNode", "Scene Depth");
+		node.Slots.Add(new GraphSlot(0, "UV", "UV", false, GraphSlotType.ScreenPosition));
+		GraphSlot output = new(1, "Out", "Out", true, GraphSlotType.Vector1);
+		output.Stage = 2;
+		node.Slots.Add(output);
+		node.Fields.Add(new("m_DepthSamplingMode", 1));
+		return node;
+	}
+
+	/// <summary>
+	/// A Scene Color node: UV (0, the default screen position when unconnected), Out (1, three components).
+	/// </summary>
+	public static GraphNode SceneColor()
+	{
+		GraphNode node = new(Prefix + "SceneColorNode", "Scene Color");
+		node.Slots.Add(new GraphSlot(0, "UV", "UV", false, GraphSlotType.ScreenPosition));
+		GraphSlot output = new(1, "Out", "Out", true, GraphSlotType.Vector3);
+		output.Stage = 2;
+		node.Slots.Add(output);
+		return node;
+	}
+
+	/// <summary>
+	/// A Keyword node for a boolean keyword: Out (0), On (1), Off (2).
+	/// </summary>
+	public static GraphNode Keyword(GraphKeyword keyword)
+	{
+		GraphNode node = new(Prefix + "KeywordNode", keyword.DisplayName);
+		node.Keyword = keyword;
+		node.Slots.Add(new GraphSlot(0, "Out", "Out", true, GraphSlotType.DynamicVector));
+		node.Slots.Add(new GraphSlot(1, "On", "On", false, GraphSlotType.DynamicVector));
+		node.Slots.Add(new GraphSlot(2, "Off", "Off", false, GraphSlotType.DynamicVector));
+		return node;
+	}
+
+	/// <summary>
 	/// An Is Front Face node; output Out (0, boolean).
 	/// </summary>
 	public static GraphNode IsFrontFace()

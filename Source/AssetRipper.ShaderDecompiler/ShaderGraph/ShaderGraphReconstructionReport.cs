@@ -1,4 +1,5 @@
 using AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
+using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
 using System.Text;
 
 namespace AssetRipper.ShaderDecompiler.ShaderGraph;
@@ -82,7 +83,7 @@ public sealed record class ShaderGraphBlockReport(SurfaceBlockKind Block, BlockR
 /// groups and unused nodes are gone. The graph computes the same values from the same properties.
 /// </remarks>
 /// <param name="shaderName">The shader name.</param>
-public sealed class ShaderGraphReconstructionResult(string shaderName)
+public sealed class ShaderGraphReconstructionReport(string shaderName)
 {
 	/// <summary>
 	/// The shader name.
@@ -103,6 +104,11 @@ public sealed class ShaderGraphReconstructionResult(string shaderName)
 	/// The sub-target id from the shader's tags, such as UniversalLitSubTarget.
 	/// </summary>
 	public string TargetId { get; set; } = string.Empty;
+
+	/// <summary>
+	/// The graphics API whose programs the graph was read from, or null when none was read.
+	/// </summary>
+	public GPUPlatform? Platform { get; set; }
 
 	/// <summary>
 	/// The asset name: the last segment of the shader name.
@@ -164,6 +170,10 @@ public sealed class ShaderGraphReconstructionResult(string shaderName)
 		builder.Append($"Shader: {ShaderName}\n");
 		builder.Append($"Status: {Status}\n");
 		builder.Append($"Target: {Target}{(TargetId.Length > 0 ? $" ({TargetId})" : string.Empty)}\n");
+		if (Platform is { } platform)
+		{
+			builder.Append($"Programs: {platform}\n");
+		}
 		if (HasGraph)
 		{
 			builder.Append("This graph is a reconstruction from compiled code, not the original graph. Values below say which blocks are real nodes and which are Custom Function code.\n");

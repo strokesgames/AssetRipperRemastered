@@ -100,6 +100,24 @@ internal enum UsilInstructionType
 
 	ResourceDimensionInfo,
 	SampleCountInfo,
+	/// <summary>
+	/// The position of a sample relative to the pixel center (DXBC samplepos): sources are the multisampled texture, or a
+	/// null operand for the render target, and the sample index.
+	/// </summary>
+	SamplePosition,
+	/// <summary>
+	/// A pixel shader input evaluated at the centroid (DXBC eval_centroid).
+	/// </summary>
+	EvaluateAttributeCentroid,
+	/// <summary>
+	/// A pixel shader input evaluated at a sample (DXBC eval_sample_index): sources are the input and the sample index.
+	/// </summary>
+	EvaluateAttributeAtSample,
+	/// <summary>
+	/// A pixel shader input evaluated at an offset on the 16 by 16 grid of the pixel (DXBC eval_snapped): sources are the
+	/// input and the integer offset.
+	/// </summary>
+	EvaluateAttributeSnapped,
 
 	DerivativeRenderTargetX,
 	DerivativeRenderTargetY,
@@ -164,14 +182,81 @@ internal enum UsilInstructionType
 	/// Typed unordered access view store (DXBC store_uav_typed): view, address, value.
 	/// </summary>
 	StoreUavTyped,
+	/// <summary>
+	/// Raw buffer or raw thread group memory store (DXBC store_raw): buffer (its mask holds the written dwords), byte address, value.
+	/// </summary>
+	StoreRaw,
+	/// <summary>
+	/// Structured buffer or structured thread group memory store (DXBC store_structured): buffer (its mask holds the
+	/// written dwords), element index, byte offset, value.
+	/// </summary>
+	StoreStructured,
+	/// <summary>
+	/// Atomic read-modify-write (DXBC atomic_* and imm_atomic_*): buffer, address, value, [new value,] operation
+	/// (<see cref="UsilAtomicOperation"/>). The destination, when there is one, receives the original value.
+	/// </summary>
+	AtomicOperation,
+	/// <summary>
+	/// Increments the hidden counter of a structured view (DXBC imm_atomic_alloc): buffer. The destination receives the old count.
+	/// </summary>
+	IncrementCounter,
+	/// <summary>
+	/// Decrements the hidden counter of a structured view (DXBC imm_atomic_consume): buffer. The destination receives the new count.
+	/// </summary>
+	DecrementCounter,
+	/// <summary>
+	/// Declares the element an append group fills (the imm_atomic_alloc of an append buffer): buffer.
+	/// </summary>
+	AppendElement,
+	/// <summary>
+	/// Appends the element its group filled: buffer.
+	/// </summary>
+	AppendStructured,
+	/// <summary>
+	/// Takes an element from a consume buffer into its group's local (the imm_atomic_consume of a consume buffer): buffer.
+	/// </summary>
+	ConsumeStructured,
+	/// <summary>
+	/// A memory barrier (DXBC sync): the sync flags as an immediate.
+	/// </summary>
+	Barrier,
+	/// <summary>
+	/// The element count of a buffer (DXBC bufinfo): resource.
+	/// </summary>
+	BufferInfo,
 
 	GetDimensions,
 
 	MultiplyMatrixByVector,
 
+	/// <summary>
+	/// Emits the current outputs as a vertex of a geometry shader stream (DXBC emit and emit_stream); the optional source is the stream index.
+	/// </summary>
+	EmitVertex,
+	/// <summary>
+	/// Ends the current strip of a geometry shader stream (DXBC cut and cut_stream); the optional source is the stream index.
+	/// </summary>
+	CutPrimitive,
+	/// <summary>
+	/// Emits a vertex and then ends the strip (DXBC emit_then_cut and emit_then_cut_stream); the optional source is the stream index.
+	/// </summary>
+	EmitVertexThenCut,
+
 	UnityObjectToClipPos,
 	UnityObjectToWorldNormal,
 	WorldSpaceViewDir,
+
+	/// <summary>
+	/// A call of the HLSL function in <see cref="UsilInstruction.Intrinsic"/>: sources as its arguments, the destination
+	/// receives its result.
+	/// </summary>
+	Intrinsic,
+	/// <summary>
+	/// An atomic operation on an unordered access view, the Interlocked function in <see cref="UsilInstruction.Intrinsic"/>:
+	/// view, address (coordinates, element index and byte offset, or byte address), then the values; the destination, if
+	/// any, receives the original value.
+	/// </summary>
+	UavAtomic,
 
 	Comment,
 }

@@ -32,7 +32,8 @@ internal static class KeywordPragmaBuilder
 	/// <param name="sets">The keyword sets of the recovered variants.</param>
 	/// <param name="getOrder">The position of a keyword in the shader's keyword list; keywords without one sort last by name.</param>
 	/// <param name="isLocal">Whether a keyword is local.</param>
-	public static List<string> Build(IReadOnlyList<ShaderKeywordSet> sets, Func<string, int> getOrder, Func<string, bool> isLocal)
+	/// <param name="localDirective">The pragma of local keywords; compute shaders have no shader_feature and use multi_compile_local.</param>
+	public static List<string> Build(IReadOnlyList<ShaderKeywordSet> sets, Func<string, int> getOrder, Func<string, bool> isLocal, string localDirective = "shader_feature_local")
 	{
 		List<string> lines = [];
 		List<string> keywords = sets.SelectMany(s => s.Keywords).Distinct(StringComparer.Ordinal)
@@ -46,7 +47,7 @@ internal static class KeywordPragmaBuilder
 		foreach (bool local in scopes)
 		{
 			List<string> scoped = keywords.Where(k => isLocal(k) == local).ToList();
-			string directive = local ? "shader_feature_local" : "multi_compile";
+			string directive = local ? localDirective : "multi_compile";
 			foreach (List<string> line in GroupExclusive(scoped, sets))
 			{
 				bool needsEmpty = sets.Any(s => !line.Any(s.Contains));

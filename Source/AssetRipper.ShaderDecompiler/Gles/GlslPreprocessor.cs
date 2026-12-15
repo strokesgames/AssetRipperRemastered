@@ -53,6 +53,14 @@ internal sealed class GlslPreprocessor
 		{
 			preprocessor.macros[define] = new GlslMacro(define, null, ["1"]);
 		}
+		foreach (string extension in GlesFramebufferFetch.ExtensionMacros)
+		{
+			// A program that names a framebuffer fetch extension was compiled to use it; see GlesFramebufferFetch.
+			if (source.Contains(extension, StringComparison.Ordinal))
+			{
+				preprocessor.macros[extension] = new GlslMacro(extension, null, ["1"]);
+			}
+		}
 		string text = preprocessor.Run(source);
 		return new GlslPreprocessorResult(text, preprocessor.version, preprocessor.isEs, preprocessor.extensions);
 	}

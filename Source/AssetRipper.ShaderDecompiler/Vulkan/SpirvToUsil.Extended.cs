@@ -315,8 +315,11 @@ internal sealed partial class SpirvToUsil
 				}
 				break;
 			default:
-				Unsupported(instruction);
-				values[instruction[1]] = CreateZero(GetResultType(instruction));
+				if (!TryConvertExtendedIntrinsic(instruction, function))
+				{
+					Unsupported(instruction);
+					values[instruction[1]] = CreateZero(GetResultType(instruction));
+				}
 				break;
 		}
 	}

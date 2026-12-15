@@ -8,4 +8,8 @@ internal enum UShaderFunctionType
 	Unknown,
 	Vertex,
 	Fragment,
+	Compute,
+	Geometry,
+	Hull,
+	Domain,
 }

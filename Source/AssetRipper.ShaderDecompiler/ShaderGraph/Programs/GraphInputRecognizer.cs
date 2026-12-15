@@ -4,7 +4,8 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Programs;
 
 /// <summary>
 /// Replaces the code Shader Graph generates for its inputs with the input leaves: the normalized view direction becomes a
-/// <see cref="SgSource.ViewDirectionWorld"/> leaf, and the per-pixel renormalization of the world normal and tangent is dropped.
+/// <see cref="SgSource.ViewDirectionWorld"/> leaf, the per-pixel renormalization of the world normal and tangent is dropped, and
+/// the screen position, scene depth and scene color become their input leaves (see <see cref="ScreenInputRecognizer"/>).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -27,13 +28,14 @@ internal static class GraphInputRecognizer
 	public static void Apply(ProgramEvaluation evaluation, SgExpressionFactory factory)
 	{
 		Dictionary<SgExpression, SgExpression> cache = [];
+		ScreenInputRecognizer screen = new(factory);
 		foreach (SgExpression?[] lanes in evaluation.Outputs.Values)
 		{
 			for (int i = 0; i < lanes.Length; i++)
 			{
 				if (lanes[i] is { } lane)
 				{
-					lanes[i] = factory.Rewrite(lane, e => Match(e, factory), cache);
+					lanes[i] = factory.Rewrite(lane, e => Match(e, factory, screen), cache);
 				}
 			}
 		}
@@ -41,14 +43,18 @@ internal static class GraphInputRecognizer
 		{
 			if (evaluation.Discards[i] is { } condition)
 			{
-				evaluation.Discards[i] = factory.Rewrite(condition, e => Match(e, factory), cache);
+				evaluation.Discards[i] = factory.Rewrite(condition, e => Match(e, factory, screen), cache);
 			}
 		}
 	}
 
-	private static SgExpression? Match(SgExpression expression, SgExpressionFactory factory)
+	private static SgExpression? Match(SgExpression expression, SgExpressionFactory factory, ScreenInputRecognizer screen)
 	{
-		if (expression.Op == SgOp.Multiply && TryDropRenormalization(expression, factory) is { } renormalized)
+		if (screen.Match(expression) is { } screenInput)
+		{
+			return screenInput;
+		}
+		if (expression.Op == SgOp.Multiply && TryDropRenormalization(expression, factory, screen) is { } renormalized)
 		{
 			return renormalized;
 		}
@@ -82,7 +88,7 @@ internal static class GraphInputRecognizer
 	/// <summary>
 	/// Removes <c>rsqrt(dot(v, v))</c> from a product that has exactly one component of <c>v</c>, for the world normal and tangent.
 	/// </summary>
-	private static SgExpression? TryDropRenormalization(SgExpression product, SgExpressionFactory factory)
+	private static SgExpression? TryDropRenormalization(SgExpression product, SgExpressionFactory factory, ScreenInputRecognizer screen)
 	{
 		foreach (SgExpression factor in product.Children)
 		{
@@ -95,7 +101,7 @@ internal static class GraphInputRecognizer
 			{
 				List<SgExpression> rest = [.. product.Children];
 				rest.Remove(factor);
-				return factory.Rewrite(factory.Multiply(rest), e => Match(e, factory));
+				return factory.Rewrite(factory.Multiply(rest), e => Match(e, factory, screen));
 			}
 		}
 		return null;

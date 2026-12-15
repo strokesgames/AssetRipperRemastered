@@ -77,7 +77,7 @@ internal class GlesPassProgramWriterTests
 	public async Task UntranslatableProgramFailsItsVariantWithAStub()
 	{
 		string plain = GlesTestPrograms.Fragment("uniform mediump vec4 _Color;", "SV_Target0 = _Color;");
-		string external = GlesTestPrograms.Program("#version 100\n#extension GL_OES_EGL_image_external : require\nvoid main() { }", "#version 100\nvoid main() { }");
+		string external = GlesTestPrograms.Program("#version 300 es\nlayout(std140) uniform Data { vec4 value; } data[2];\nvoid main() { gl_Position = data[0].value; }", "#version 300 es\nvoid main() { }");
 		IShader shader = CreateShader([(plain, []), (external, ["_EXTERNAL"])]);
 
 		ShaderDecompilationResult result = ShaderDecompilation.Decompile(shader);
@@ -89,7 +89,7 @@ internal class GlesPassProgramWriterTests
 			await Assert.That(pass.Status).IsEqualTo(DecompilationStatus.Partial);
 			await Assert.That(failed.Status).IsEqualTo(DecompilationStatus.Failed);
 			await Assert.That(failed.Stages.All(s => s.Status == DecompilationStatus.Failed)).IsTrue();
-			await Assert.That(failed.Stages[0].Reasons[0]).Contains("GL_OES_EGL_image_external");
+			await Assert.That(failed.Stages[0].Reasons[0]).Contains("Arrays of uniform blocks");
 			await Assert.That(pass.HlslProgram).Contains("// The GLSL program could not be translated:");
 		}
 	}
@@ -153,6 +153,24 @@ internal class GlesPassProgramWriterTests
 			await Assert.That(variant.Stages.All(s => s.Status == DecompilationStatus.Failed)).IsTrue();
 			await Assert.That(variant.Stages[1].Reasons[0]).Contains("more than 128 levels deep");
 			await Assert.That(pass.HlslProgram).Contains("// The GLSL program could not be translated:");
+		}
+	}
+
+	[Test]
+	[Arguments(CullMode.Off, true)]
+	[Arguments(CullMode.Back, false)]
+	public async Task FullscreenTrianglesAreFlippedOnlyInPassesThatCullNothing(CullMode cull, bool flipped)
+	{
+		IShader shader = CreateShader([(GlesTestPrograms.Program(GlesClipSpaceTests.BlitVertex, GlesClipSpaceTests.BlitFragment), [])]);
+		shader.ParsedForm!.SubShaders[0].Passes[0].State.Culling.Value = (float)cull;
+
+		PassReport pass = ShaderDecompilation.Decompile(shader).Passes.Single();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(pass.Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(pass.HlslProgram).Contains("return glsl_toApiClipSpace(o);");
+			await Assert.That(pass.HlslProgram.Contains("o.position.y = -o.position.y;", StringComparison.Ordinal)).IsEqualTo(flipped);
 		}
 	}
 

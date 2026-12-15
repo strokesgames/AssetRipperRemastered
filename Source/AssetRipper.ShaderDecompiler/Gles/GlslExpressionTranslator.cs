@@ -40,12 +40,22 @@ internal sealed class GlslExpressionTranslator
 			GlslBinaryExpression binary => TranslateBinary(binary),
 			GlslAssignmentExpression assignment => TranslateAssignment(assignment),
 			GlslConditionalExpression conditional => TranslateConditional(conditional),
-			GlslCallExpression call => TranslateCall(call),
+			GlslCallExpression call => TranslateCall(call, true),
 			GlslIndexExpression index => TranslateIndex(index),
 			GlslMemberExpression member => TranslateMember(member),
 			GlslSequenceExpression sequence => TranslateSequence(sequence),
 			_ => throw new GlslTranslationException($"Unsupported expression {expression.GetType().Name}."),
 		};
+	}
+
+	/// <summary>
+	/// Translates an expression whose value is not used, such as an expression statement. An atomic call then needs no temporary for
+	/// its original value (see <see cref="GlslAtomicCalls"/>).
+	/// </summary>
+	/// <exception cref="GlslTranslationException">The expression uses something without an HLSL translation.</exception>
+	public HlslExpression TranslateDiscarded(GlslExpression expression)
+	{
+		return expression is GlslCallExpression call ? TranslateCall(call, false) : Translate(expression);
 	}
 
 	/// <summary>
@@ -118,11 +128,19 @@ internal sealed class GlslExpressionTranslator
 		{
 			if (GlesBuiltinVariables.TryTranslate(name, context, out HlslExpression builtin))
 			{
+				if (GlesBuiltinVariables.IsEntryScoped(name))
+				{
+					context.RequireEntryScope(name);
+				}
 				return builtin;
 			}
 			throw new GlslTranslationException(name.StartsWith("gl_", StringComparison.Ordinal)
 				? $"The built-in variable {name} has no HLSL translation."
 				: $"Unknown identifier '{name}'.");
+		}
+		if (context.EntryVariables.Contains(name) && context.Globals.TryGetValue(name, out GlslSymbol? global) && ReferenceEquals(symbol, global))
+		{
+			context.RequireEntryScope(name);
 		}
 		if (symbol.MatrixColumns is not null)
 		{
@@ -155,8 +173,22 @@ internal sealed class GlslExpressionTranslator
 	private HlslExpression TranslateBinary(GlslBinaryExpression binary)
 	{
 		HlslExpression left = Translate(binary.Left);
-		HlslExpression right = Translate(binary.Right);
+		HlslExpression right = binary.Operator is "&&" or "||" ? TranslateConditionalOperand(binary.Right) : Translate(binary.Right);
 		return Combine(binary.Operator, left, right);
+	}
+
+	/// <summary>
+	/// Translates an operand that runs only under a condition. Statements it needs first cannot be moved before the whole statement.
+	/// </summary>
+	private HlslExpression TranslateConditionalOperand(GlslExpression operand)
+	{
+		int pending = context.PendingStatements.Count;
+		HlslExpression result = Translate(operand);
+		if (context.PendingStatements.Count != pending)
+		{
+			throw new GlslTranslationException("An atomic operation that runs only under a condition inside an expression is not supported.");
+		}
+		return result;
 	}
 
 	/// <summary>
@@ -234,8 +266,8 @@ internal sealed class GlslExpressionTranslator
 	private HlslExpression TranslateConditional(GlslConditionalExpression conditional)
 	{
 		HlslExpression condition = Translate(conditional.Condition);
-		HlslExpression whenTrue = Translate(conditional.WhenTrue);
-		HlslExpression whenFalse = Translate(conditional.WhenFalse);
+		HlslExpression whenTrue = TranslateConditionalOperand(conditional.WhenTrue);
+		HlslExpression whenFalse = TranslateConditionalOperand(conditional.WhenFalse);
 		GlslType type = whenTrue.Type.IsScalar && !whenFalse.Type.IsScalar ? whenFalse.Type : whenTrue.Type;
 		string text = $"{condition.At(HlslPrecedence.LogicalOr)} ? {whenTrue.At(HlslPrecedence.Conditional + 1)} : {whenFalse.At(HlslPrecedence.Conditional)}";
 		return new HlslExpression(text, HlslPrecedence.Conditional, type);
@@ -266,9 +298,22 @@ internal sealed class GlslExpressionTranslator
 			{
 				throw new GlslTranslationException("gl_FragData needs a constant index in a fragment shader.");
 			}
+			context.RequireEntryScope("gl_FragData");
 			context.BuiltinsUsed.Add(string.Create(CultureInfo.InvariantCulture, $"gl_FragData{target}"));
 			string member = target == 0 ? "target" : string.Create(CultureInfo.InvariantCulture, $"target{target}");
 			return new HlslExpression($"{GlesBuiltinVariables.Output}.{member}", HlslPrecedence.Postfix, GlslType.Vector(GlslBaseType.Float, 4));
+		}
+
+		if (index.Target is GlslIdentifierExpression { Name: "gl_LastFragData" } && context.Find("gl_LastFragData") is null)
+		{
+			if (context.Stage != GlesShaderStage.Fragment || !TryEvaluateConstant(index.Index, out long input) || input is < 0 or > 7)
+			{
+				throw new GlslTranslationException("gl_LastFragData needs a constant index in a fragment shader.");
+			}
+			context.RequireEntryScope("gl_LastFragData");
+			context.FramebufferInputs[(int)input] = GlslBaseType.Float;
+			GlslType texel = GlslType.Vector(GlslBaseType.Float, 4);
+			return new HlslExpression(GlesFramebufferFetch.Load((int)input, texel), HlslPrecedence.Postfix, texel);
 		}
 
 		HlslExpression array = Translate(index.Target);
@@ -386,7 +431,7 @@ internal sealed class GlslExpressionTranslator
 		return builder.ToString();
 	}
 
-	private HlslExpression TranslateCall(GlslCallExpression call)
+	private HlslExpression TranslateCall(GlslCallExpression call, bool resultUsed)
 	{
 		if (call.IsArrayConstructor)
 		{
@@ -412,16 +457,69 @@ internal sealed class GlslExpressionTranslator
 		}
 		if (GlslTextureCalls.IsTextureFunction(call.Callee))
 		{
-			if (call.Arguments.Count == 0 || call.Arguments[0] is not GlslIdentifierExpression samplerName)
+			return TranslateTextureCall(call);
+		}
+		if (GlslImageCalls.IsImageFunction(call.Callee))
+		{
+			if (call.Arguments.Count == 0 || call.Arguments[0] is not GlslIdentifierExpression imageName)
 			{
-				throw new GlslTranslationException($"{call.Callee} needs a sampler variable as its first argument.");
+				throw new GlslTranslationException($"{call.Callee} needs an image variable as its first argument.");
 			}
-			GlslSymbol sampler = context.Find(samplerName.Name) ?? throw new GlslTranslationException($"Unknown sampler '{samplerName.Name}'.");
-			List<HlslExpression> textureArguments = call.Arguments.Skip(1).Select(Translate).ToList();
-			return textureCalls.Translate(call.Callee, sampler, textureArguments, call.Arguments.Skip(1).ToList());
+			GlslSymbol image = context.Find(imageName.Name) ?? throw new GlslTranslationException($"Unknown image '{imageName.Name}'.");
+			return GlslImageCalls.Translate(call.Callee, image, call.Arguments.Skip(1).Select(Translate).ToList(), context, resultUsed);
 		}
 		List<HlslExpression> arguments = call.Arguments.Select(Translate).ToList();
+		if (GlslAtomicCalls.IsAtomicFunction(call.Callee))
+		{
+			if (arguments.Count < 2)
+			{
+				throw new GlslTranslationException($"{call.Callee} needs a memory location and a value.");
+			}
+			return GlslAtomicCalls.Translate(call.Callee, arguments[0], arguments.Skip(1).ToList(), context, resultUsed);
+		}
 		return GlslBuiltinCalls.Translate(call.Callee, arguments, context);
+	}
+
+	/// <summary>
+	/// Translates a texture function. Its sampler is a variable or an element of a sampler array: Direct3D 11 indexes texture arrays only
+	/// with literals, so an element at a computed index is selected from the samples of all elements.
+	/// </summary>
+	private HlslExpression TranslateTextureCall(GlslCallExpression call)
+	{
+		(GlslIdentifierExpression? samplerName, GlslExpression? element) = call.Arguments.Count == 0 ? (null, null) : call.Arguments[0] switch
+		{
+			GlslIdentifierExpression identifier => (identifier, null),
+			GlslIndexExpression { Target: GlslIdentifierExpression identifier } indexed => (identifier, indexed.Index),
+			_ => ((GlslIdentifierExpression?)null, (GlslExpression?)null),
+		};
+		if (samplerName is null)
+		{
+			throw new GlslTranslationException($"{call.Callee} needs a sampler variable as its first argument.");
+		}
+		GlslSymbol sampler = context.Find(samplerName.Name) ?? throw new GlslTranslationException($"Unknown sampler '{samplerName.Name}'.");
+		List<HlslExpression> textureArguments = call.Arguments.Skip(1).Select(Translate).ToList();
+		List<GlslExpression> sources = call.Arguments.Skip(1).ToList();
+		if (element is null)
+		{
+			return textureCalls.Translate(call.Callee, sampler, textureArguments, sources);
+		}
+		if (TryEvaluateConstant(element, out long constant))
+		{
+			if (constant < 0 || constant >= sampler.Type.ArrayLength)
+			{
+				throw new GlslTranslationException($"The index {constant} is outside the sampler array {samplerName.Name}.");
+			}
+			return textureCalls.Translate(call.Callee, sampler, textureArguments, sources, constant.ToString(CultureInfo.InvariantCulture));
+		}
+		HlslExpression index = Translate(element);
+		HlslExpression result = textureCalls.Translate(call.Callee, sampler, textureArguments, sources, (sampler.Type.ArrayLength - 1).ToString(CultureInfo.InvariantCulture));
+		for (int i = sampler.Type.ArrayLength - 2; i >= 0; i--)
+		{
+			HlslExpression sample = textureCalls.Translate(call.Callee, sampler, textureArguments, sources, i.ToString(CultureInfo.InvariantCulture));
+			string text = string.Create(CultureInfo.InvariantCulture, $"{index.At(HlslPrecedence.Relational)} == {i} ? {sample.At(HlslPrecedence.Conditional + 1)} : {result.At(HlslPrecedence.Conditional)}");
+			result = new HlslExpression(text, HlslPrecedence.Conditional, sample.Type);
+		}
+		return result;
 	}
 
 	private static GlslFunctionInfo SelectOverload(List<GlslFunctionInfo> overloads, List<HlslExpression> arguments)

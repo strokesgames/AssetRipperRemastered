@@ -85,6 +85,49 @@ internal sealed class GlesTranslationContext
 	public string? CurrentFunction { get; set; }
 
 	/// <summary>
+	/// The interface variables, whose HLSL expressions are members of the entry point's input and output structs.
+	/// </summary>
+	public HashSet<string> EntryVariables { get; } = new(StringComparer.Ordinal);
+
+	/// <summary>
+	/// Fails when a function other than main uses <paramref name="name"/>, which becomes part of the entry point.
+	/// </summary>
+	/// <remarks>
+	/// The interface variables and built-in variables become members of the entry point's structs and parameters, or locals it
+	/// declares (framebuffer fetch, gl_FragCoord), which the HLSL of the other functions cannot see.
+	/// </remarks>
+	/// <exception cref="GlslTranslationException">The current function is not main.</exception>
+	public void RequireEntryScope(string name)
+	{
+		if (CurrentFunction is not null && CurrentFunction != "main")
+		{
+			throw new GlslTranslationException($"{name} is used in the function {CurrentFunction}, outside main, where the entry point's inputs and outputs are not in scope.");
+		}
+	}
+
+	/// <summary>
+	/// Whether the fragment stage asks for early depth and stencil tests (<c>layout(early_fragment_tests) in;</c>).
+	/// </summary>
+	public bool EarlyFragmentTests { get; set; }
+
+	/// <summary>
+	/// Statements that must run before the statement being translated, without indentation: HLSL atomics return their original value
+	/// through an out argument, so an atomic used as a value is written as a statement first (see <see cref="GlslAtomicCalls"/>).
+	/// </summary>
+	public List<string> PendingStatements { get; } = [];
+
+	/// <summary>
+	/// The number of temporaries made for <see cref="PendingStatements"/>, which keeps their names unique in the stage.
+	/// </summary>
+	public int TemporaryCount { get; set; }
+
+	/// <summary>
+	/// The render pass inputs the stage reads through framebuffer fetch built-ins, by index, with their component type
+	/// (see <see cref="GlesFramebufferFetch"/>).
+	/// </summary>
+	public SortedDictionary<int, GlslBaseType> FramebufferInputs { get; } = [];
+
+	/// <summary>
 	/// The helper functions the translated code calls, in the order they were first needed.
 	/// </summary>
 	public IEnumerable<string> HelperTexts => helperOrder.Select(key => helpers[key]);

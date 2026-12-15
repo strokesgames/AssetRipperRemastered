@@ -24,6 +24,7 @@ internal sealed class MslExpressionTranslator
 {
 	private readonly MslStageContext context;
 	private readonly MslTextureMethods textureMethods;
+	private readonly MslLibraryFunctions libraryFunctions;
 
 	/// <summary>
 	/// Creates a translator for the stage of <paramref name="context"/>.
@@ -32,7 +33,14 @@ internal sealed class MslExpressionTranslator
 	{
 		this.context = context;
 		textureMethods = new MslTextureMethods(context, this);
+		libraryFunctions = new MslLibraryFunctions(context);
+		Atomics = new MslAtomicFunctions(context, this);
 	}
+
+	/// <summary>
+	/// The translator of atomic functions.
+	/// </summary>
+	public MslAtomicFunctions Atomics { get; }
 
 	/// <summary>
 	/// Translates an expression to an HLSL value.
@@ -96,7 +104,10 @@ internal sealed class MslExpressionTranslator
 			return buffer.Kind switch
 			{
 				MslBufferKind.StructArray => MslEmitted.Special(MslValueKind.StructArrayBuffer, buffer.ArrayName, structType),
+				MslBufferKind.StructuredBuffer or MslBufferKind.RawBuffer when buffer.ArrayName.Length > 0
+					=> new MslEmitted(buffer.Name, structType, MslPrecedence.Primary, MslValueKind.RuntimeArrayBuffer, string.Empty, 0, -1, string.Empty, buffer.ArrayName),
 				MslBufferKind.StructuredBuffer => MslEmitted.Value(buffer.Name, MslType.CreateArray(structType, 0), MslPrecedence.Primary),
+				MslBufferKind.RawBuffer => MslEmitted.Special(MslValueKind.RawBuffer, buffer.Name, buffer.Element ?? MslType.UInt),
 				_ => MslEmitted.Special(MslValueKind.ConstantBuffer, buffer.Name, structType),
 			};
 		}
@@ -144,6 +155,8 @@ internal sealed class MslExpressionTranslator
 		{
 			case MslValueKind.ConstantBuffer:
 				return TranslateStructMember(target, member.Member, string.Empty);
+			case MslValueKind.RuntimeArrayBuffer when string.Equals(member.Member, target.Method, StringComparison.Ordinal):
+				return TranslateRuntimeArray(target);
 			case MslValueKind.Texture:
 				return new MslEmitted(target.Text, target.Type, MslPrecedence.Primary, MslValueKind.Method, string.Empty, 0, -1, string.Empty, member.Member);
 			case MslValueKind.MatrixColumn:
@@ -178,6 +191,22 @@ internal sealed class MslExpressionTranslator
 			default:
 				return Unsupported($"member {member.Member} of {target.Kind}");
 		}
+	}
+
+	/// <summary>
+	/// Translates <c>_Buffer._m0</c>, the runtime array of a device buffer SPIRV-Cross wraps in a struct: the buffer itself.
+	/// </summary>
+	private MslEmitted TranslateRuntimeArray(MslEmitted target)
+	{
+		MslBufferBinding? buffer = context.Buffers.Values.FirstOrDefault(b => string.Equals(b.Name, target.Text, StringComparison.Ordinal));
+		if (buffer is null)
+		{
+			return Unsupported($"member {target.Method} of {target.Text}");
+		}
+		MslType element = buffer.Element ?? MslType.Unknown;
+		return buffer.Kind == MslBufferKind.RawBuffer
+			? MslEmitted.Special(MslValueKind.RawBuffer, buffer.Name, element)
+			: MslEmitted.Value(buffer.Name, MslType.CreateArray(element, 0), MslPrecedence.Primary);
 	}
 
 	private MslEmitted TranslateStructMember(MslEmitted target, string member, string prefix)
@@ -237,6 +266,12 @@ internal sealed class MslExpressionTranslator
 				return TranslateSplitMatrixColumn(target, index.Index);
 			case MslValueKind.StructArrayBuffer:
 				return MslEmitted.Value($"{target.Text}[{Translate(index.Index).Text}]", target.Type, MslPrecedence.Postfix);
+			case MslValueKind.RawBuffer:
+				{
+					// Raw buffers are indexed by word in MSL and addressed by byte in HLSL.
+					string address = $"{Translate(index.Index).Wrap(MslPrecedence.Multiplicative)} * 4";
+					return new MslEmitted(string.Empty, target.Type, MslPrecedence.Postfix, MslValueKind.RawBufferElement, target.Text, 0, -1, address, string.Empty);
+				}
 			case MslValueKind.MatrixColumn:
 				{
 					// M[column][row] in MSL is M[row][column] in HLSL.
@@ -325,6 +360,10 @@ internal sealed class MslExpressionTranslator
 	{
 		if (call.Callee is MslMemberExpression memberCallee)
 		{
+			if (MslInterpolationFunctions.IsMethod(memberCallee.Member))
+			{
+				return MslInterpolationFunctions.TranslateMethod(context, this, memberCallee, call.Arguments);
+			}
 			MslEmitted target = TranslateSpecial(memberCallee);
 			if (target.Kind == MslValueKind.Method)
 			{
@@ -349,7 +388,25 @@ internal sealed class MslExpressionTranslator
 		{
 			return TranslateConstructor(constructed, call.Arguments);
 		}
+		if (name is "spvUnsafeArray" or "array" && call.Arguments.Count == 1 && call.Arguments[0] is MslInitializerListExpression elements)
+		{
+			// SPIRV-Cross builds array values as spvUnsafeArray<T, N>({ ... }); HLSL takes the initializer list itself.
+			MslType arrayType = call.TemplateArguments.Count == 2 ? context.ResolveType(new MslTypeReference(name, call.TemplateArguments, string.Empty, false, 0, false)) : MslType.Unknown;
+			return TranslateInitializerList(elements, arrayType);
+		}
+		if (MslAtomicFunctions.IsAtomicFunction(MslBuiltinFunctions.StripMathNamespace(name)))
+		{
+			return Atomics.Translate(MslBuiltinFunctions.StripMathNamespace(name), call.Arguments);
+		}
+		if (MslInterpolationFunctions.IsFunction(name))
+		{
+			return MslInterpolationFunctions.TranslateFunction(context, this, name, call.Arguments);
+		}
 
+		if (name is "threadgroup_barrier" or "simdgroup_barrier")
+		{
+			return MslLibraryFunctions.TranslateBarrier(context, call.Arguments);
+		}
 		List<MslEmitted> arguments = call.Arguments.Select(a => Translate(a)).ToList();
 		string plainName = MslBuiltinFunctions.StripMathNamespace(name);
 		switch (plainName)
@@ -377,6 +434,10 @@ internal sealed class MslExpressionTranslator
 				return MslEmitted.Value($"abs({arguments[0].Text}) * sign({arguments[1].Text})", arguments[0].Type, MslPrecedence.Multiplicative);
 			case "discard_fragment":
 				return Unsupported("discard_fragment inside an expression");
+		}
+		if (libraryFunctions.TryTranslate(plainName, call.Arguments, arguments, out MslEmitted? library))
+		{
+			return library;
 		}
 		if (MslBuiltinFunctions.TryGet(name, out MslBuiltinFunction? builtin))
 		{
@@ -410,6 +471,10 @@ internal sealed class MslExpressionTranslator
 		if (!type.IsNumeric)
 		{
 			return Unsupported($"{name}<{type}>");
+		}
+		if (name == "as_type" && libraryFunctions.TryTranslateHalfConversion(type, value) is { } halves)
+		{
+			return halves;
 		}
 		string hlslType = type.GetHlslName();
 		if (name != "as_type")
@@ -509,7 +574,7 @@ internal sealed class MslExpressionTranslator
 	private MslEmitted TranslateBinary(MslBinaryExpression binary)
 	{
 		MslEmitted left = Translate(binary.Left);
-		MslEmitted right = Translate(binary.Right);
+		MslEmitted right = binary.Operator is "&&" or "||" ? TranslateConditionalOperand(binary.Right) : Translate(binary.Right);
 		if (binary.Operator == "*" && IsMatrixProduct(left.Type, right.Type))
 		{
 			return TranslateMatrixProduct(left, right);
@@ -606,7 +671,12 @@ internal sealed class MslExpressionTranslator
 
 	private MslEmitted TranslateAssignment(MslAssignmentExpression assignment)
 	{
-		MslEmitted target = Translate(assignment.Target);
+		MslEmitted special = TranslateSpecial(assignment.Target);
+		if (special.Kind == MslValueKind.RawBufferElement)
+		{
+			return TranslateRawStore(special, assignment);
+		}
+		MslEmitted target = special.AsValue();
 		MslEmitted value = Translate(assignment.Value, target.Type);
 		if (assignment.Operator == "*=" && IsMatrixProduct(target.Type, value.Type))
 		{
@@ -616,16 +686,51 @@ internal sealed class MslExpressionTranslator
 		return MslEmitted.Value($"{target.Wrap(MslPrecedence.Unary)} {assignment.Operator} {value.Wrap(MslPrecedence.Assignment)}", target.Type, MslPrecedence.Assignment);
 	}
 
+	/// <summary>
+	/// Translates an assignment to a word of a raw buffer into a <c>Store</c>.
+	/// </summary>
+	private MslEmitted TranslateRawStore(MslEmitted target, MslAssignmentExpression assignment)
+	{
+		MslEmitted value = Translate(assignment.Value, target.Type);
+		string stored = value.Wrap(MslPrecedence.Assignment);
+		if (assignment.Operator != "=")
+		{
+			string op = assignment.Operator[..^1];
+			stored = $"{target.AsValue().Wrap(MslPrecedence.OfBinary(op))} {op} {value.Wrap(MslPrecedence.OfBinary(op) + 1)}";
+		}
+		if (value.Type.Scalar is MslScalarType.Float or MslScalarType.Half || target.Type.Scalar == MslScalarType.Float)
+		{
+			stored = $"asuint({stored})";
+		}
+		return MslEmitted.Value($"{target.MatrixText}.Store({target.ColumnText}, {stored})", MslType.Void, MslPrecedence.Postfix);
+	}
+
 	private MslEmitted TranslateConditional(MslConditionalExpression conditional)
 	{
 		MslEmitted condition = Translate(conditional.Condition);
-		MslEmitted whenTrue = Translate(conditional.WhenTrue);
-		MslEmitted whenFalse = Translate(conditional.WhenFalse);
+		MslEmitted whenTrue = TranslateConditionalOperand(conditional.WhenTrue);
+		MslEmitted whenFalse = TranslateConditionalOperand(conditional.WhenFalse);
 		MslType type = whenTrue.Type.Kind != MslTypeKind.Unknown ? Combine(whenTrue.Type, whenFalse.Type) : whenFalse.Type;
 		return MslEmitted.Value(
 			$"{condition.Wrap(MslPrecedence.LogicalOr)} ? {whenTrue.Wrap(MslPrecedence.Assignment)} : {whenFalse.Wrap(MslPrecedence.Conditional)}",
 			type,
 			MslPrecedence.Conditional);
+	}
+
+	/// <summary>
+	/// Translates an operand MSL evaluates only conditionally (see <see cref="MslStageContext.ConditionalOperandDepth"/>).
+	/// </summary>
+	private MslEmitted TranslateConditionalOperand(MslExpression operand)
+	{
+		context.ConditionalOperandDepth++;
+		try
+		{
+			return Translate(operand);
+		}
+		finally
+		{
+			context.ConditionalOperandDepth--;
+		}
 	}
 
 	private MslEmitted TranslateCast(MslCastExpression cast)

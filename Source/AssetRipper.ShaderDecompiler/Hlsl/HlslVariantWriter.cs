@@ -91,7 +91,10 @@ internal sealed class HlslVariantWriter
 		{
 			WriteStruct(builder, indent, FragmentInputName, fragmentInput);
 		}
-		WriteStruct(builder, indent, FragmentOutputName, fragmentOutput);
+		if (!HasNoOutputs)
+		{
+			WriteStruct(builder, indent, FragmentOutputName, fragmentOutput);
+		}
 		if (NormalMapUnpacking.IsUsedBy(vertex) || NormalMapUnpacking.IsUsedBy(fragment))
 		{
 			NormalMapUnpacking.Write(builder, indent);
@@ -166,7 +169,9 @@ internal sealed class HlslVariantWriter
 				fragmentOutput.Add(CreateMember(output, names, string.Empty));
 			}
 		}
-		if (fragmentOutput.Count == 0)
+		// A fragment program without outputs (depth-only, stencil-only or side-effect passes) gets no output struct and
+		// returns nothing (see HasNoOutputs), so that it does not write a color target the original left untouched.
+		if (fragmentOutput.Count == 0 && fragment is null)
 		{
 			fragmentOutput.Add(new Member("float4", "target", "SV_Target", string.Empty, UsilValueKind.Float, 4, null));
 		}
@@ -179,12 +184,31 @@ internal sealed class HlslVariantWriter
 			? fragment?.Inputs.FirstOrDefault(i => i.HasSameSemantic(element))
 			: element;
 		string modifier = input is not null && fragment is not null ? fragment.InputInterpolation.GetValueOrDefault(input.Register, string.Empty) : string.Empty;
-		if (modifier.Length == 0 && element.Kind != UsilValueKind.Float)
+		if (modifier.Length == 0 && (element.Kind != UsilValueKind.Float || SharesRegisterWithInteger(element)))
 		{
 			modifier = "nointerpolation";
 		}
 		return modifier;
 	}
+
+	/// <summary>
+	/// Whether another element of the same signature register holds integers.
+	/// </summary>
+	/// <remarks>
+	/// Integers are never interpolated, and the compiler packs only elements with the same interpolation mode into one
+	/// register, so a float element next to an integer one was declared <c>nointerpolation</c>. The fragment program declares
+	/// no mode for a register it does not read, and without the modifier the float would be packed elsewhere.
+	/// </remarks>
+	private bool SharesRegisterWithInteger(UsilInputOutput element)
+	{
+		IEnumerable<UsilInputOutput> signature = element.IsOutput ? vertex?.Outputs ?? [] : fragment?.Inputs ?? [];
+		return element.Register >= 0 && signature.Any(other => other.Register == element.Register && other.Kind != UsilValueKind.Float);
+	}
+
+	/// <summary>
+	/// Whether the fragment program writes no outputs, so that the fragment function returns nothing.
+	/// </summary>
+	private bool HasNoOutputs => fragment is not null && fragmentOutput.Count == 0;
 
 	/// <summary>
 	/// The struct the fragment function takes, or null when it has no interpolated inputs.
@@ -319,16 +343,20 @@ internal sealed class HlslVariantWriter
 		{
 			parameters.Add($"{parameter.Type} {parameter.Name} : {parameter.Semantic}");
 		}
-		string declaration = $"{FragmentOutputName} {FragmentFunctionName}({string.Join(", ", parameters)})";
+		string functionAttributes = fragment?.ForceEarlyDepthStencil == true ? "[earlydepthstencil] " : string.Empty;
+		// A fragment program without outputs, such as a depth-only pass or one that only writes views, returns nothing.
+		string returnType = HasNoOutputs ? "void" : FragmentOutputName;
+		string declaration = $"{functionAttributes}{returnType} {FragmentFunctionName}({string.Join(", ", parameters)})";
 		if (fragment is null)
 		{
 			return WriteStub(indent, declaration, FragmentOutputName);
 		}
 
 		List<string> prologue = [];
+		Dictionary<(int Register, int Component), (string Expression, int Component, int Width)> attributes = [];
 		AddInputRegisters(prologue, fragment, input => IsRasterizerGenerated(input)
 			? FindSource(fragmentParameters, input, null)
-			: FindSource(fragmentInput, input, FragmentInput));
+			: FindSource(fragmentInput, input, FragmentInput), attributes);
 		AddOutputRegisters(prologue, fragment);
 		List<string> epilogue = [];
 		foreach (Member member in fragmentOutput)
@@ -338,7 +366,7 @@ internal sealed class HlslVariantWriter
 				: $"o.{member.Name} = {ReadOutput(member.Source, member)};");
 		}
 
-		HlslFunctionInterface functionInterface = new(declaration, FragmentOutputName, prologue, epilogue);
+		HlslFunctionInterface functionInterface = new(declaration, returnType, prologue, epilogue, InputAttributes: attributes);
 		UShaderFunctionToHlsl writer = new(fragment, functionInterface, indent);
 		string text = writer.WriteFunction();
 		FragmentUnhandled.AddRange(writer.UnhandledInstructions);
@@ -366,7 +394,8 @@ internal sealed class HlslVariantWriter
 		return null;
 	}
 
-	private static void AddInputRegisters(List<string> prologue, UShaderProgram program, Func<UsilInputOutput, (string Expression, Member Member)?> findSource)
+	private static void AddInputRegisters(List<string> prologue, UShaderProgram program, Func<UsilInputOutput, (string Expression, Member Member)?> findSource,
+		Dictionary<(int Register, int Component), (string Expression, int Component, int Width)>? attributes = null)
 	{
 		foreach (IGrouping<int, UsilInputOutput> register in program.Inputs.Where(i => i.Register >= 0).GroupBy(i => i.Register).OrderBy(g => g.Key))
 		{
@@ -383,6 +412,10 @@ internal sealed class HlslVariantWriter
 					if (lane < 4)
 					{
 						lanes[lane] = k < source.Member.Width ? new LaneSource(source.Expression, k, source.Member) : null;
+						if (attributes is not null && k < source.Member.Width)
+						{
+							attributes[(register.Key, lane)] = (source.Expression, k, source.Member.Width);
+						}
 					}
 				}
 			}

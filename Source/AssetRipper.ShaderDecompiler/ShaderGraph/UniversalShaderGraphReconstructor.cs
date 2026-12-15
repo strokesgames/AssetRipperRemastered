@@ -1,8 +1,6 @@
 using AssetRipper.ShaderDecompiler.Reconstruction;
 using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.SourceGenerated.Classes.ClassID_48;
-using GraphResult = AssetRipper.ShaderDecompiler.ShaderGraph.ShaderGraphReconstructionResult;
-using HookResult = AssetRipper.ShaderDecompiler.Reconstruction.ShaderGraphReconstructionResult;
 
 namespace AssetRipper.ShaderDecompiler.ShaderGraph;
 
@@ -28,9 +26,9 @@ public sealed class UniversalShaderGraphReconstructor : IShaderGraphReconstructo
 	/// uses the same detector as the reconstruction, so a shader with evidence is never skipped; evidence from elsewhere that
 	/// the detector does not confirm fails with the reason instead of being skipped silently.
 	/// </remarks>
-	public HookResult Reconstruct(IShader shader, ShaderDecompilationResult decompilation, ShaderGraphOrigin? origin)
+	public ShaderGraphReconstructionResult Reconstruct(IShader shader, ShaderDecompilationResult decompilation, ShaderGraphOrigin? origin)
 	{
-		HookResult result = Convert(ShaderGraphReconstruction.Reconstruct(shader));
+		ShaderGraphReconstructionResult result = Convert(ShaderGraphReconstruction.Reconstruct(shader));
 		if (result.Status == DecompilationStatus.Skipped && origin is not null)
 		{
 			result.Status = DecompilationStatus.Failed;
@@ -52,9 +50,9 @@ public sealed class UniversalShaderGraphReconstructor : IShaderGraphReconstructo
 	/// recovered, blocks rebuilt as code, blocks whose default was assumed without evidence, the reconstruction's notes, the
 	/// caveats of the blackboard and target settings, and last the reminder that the graph is not the original.
 	/// </remarks>
-	internal static HookResult Convert(GraphResult graph)
+	internal static ShaderGraphReconstructionResult Convert(ShaderGraphReconstructionReport graph)
 	{
-		HookResult result = new();
+		ShaderGraphReconstructionResult result = new();
 		result.Status = graph.Status switch
 		{
 			ShaderGraphReconstructionStatus.NotShaderGraph => DecompilationStatus.Skipped,

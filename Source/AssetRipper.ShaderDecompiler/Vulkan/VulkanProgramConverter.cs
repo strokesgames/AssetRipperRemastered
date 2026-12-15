@@ -66,7 +66,7 @@ internal static class VulkanProgramConverter
 		SpirvEntryPoint entryPoint = module.EntryPoints.FirstOrDefault(e => e.Model == model)
 			?? throw new SpirvException($"The {stage} module has no {model} entry point.");
 
-		VulkanBindings bindings = VulkanBindings.Create(parameters);
+		VulkanBindings bindings = VulkanBindings.Create(parameters, CountRenderTargets(fragment));
 		VulkanInterface stageInterface = VulkanInterface.Create(subProgram.BindChannels, vertex, fragment);
 		SpirvToUsil converter = new(module, entryPoint, bindings, stageInterface);
 		if (normalMapTextures is not null)
@@ -100,6 +100,34 @@ internal static class VulkanProgramConverter
 			report.Status = DecompilationStatus.Partial;
 		}
 		return new Dx11ConvertedProgram(null, converter.Program, bindings.Parameters);
+	}
+
+	/// <summary>
+	/// The number of render target slots the fragment stage writes: one past its highest output location, at least 1.
+	/// </summary>
+	/// <remarks>
+	/// <see cref="VulkanBindings.Create"/> numbers the unordered access views after these slots. The Shader Graph reader
+	/// (<see cref="ShaderGraph.Programs.VulkanGraphPrograms"/>) uses it too, so both give a view the same register.
+	/// </remarks>
+	internal static int CountRenderTargets(SpirvModule? fragment)
+	{
+		int count = 1;
+		SpirvEntryPoint? entryPoint = fragment?.EntryPoints.FirstOrDefault(e => e.Model == SpirvExecutionModel.Fragment);
+		if (fragment is null || entryPoint is null)
+		{
+			return count;
+		}
+		foreach (uint id in entryPoint.Interface)
+		{
+			if (fragment.Definitions.TryGetValue(id, out SpirvInstruction? variable) && variable.Op == SpirvOp.Variable
+				&& (SpirvStorageClass)variable[2] == SpirvStorageClass.Output && fragment.GetDecorationValue(id, SpirvDecoration.Location) is { } location)
+			{
+				SpirvType type = fragment.GetType(fragment.GetType(variable[0]).ElementType);
+				int slots = type.Kind == SpirvTypeKind.Array ? Math.Max(type.Count, 1) : 1;
+				count = Math.Max(count, (int)Math.Min(location, 64) + slots);
+			}
+		}
+		return count;
 	}
 
 	private static bool WritesPosition(UShaderProgram program)
