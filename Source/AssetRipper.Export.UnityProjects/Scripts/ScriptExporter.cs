@@ -30,6 +30,7 @@ public class ScriptExporter : IAssetExporter
 			FullyQualifiedTypeNames = configuration.ExportSettings.ScriptTypesFullyQualified,
 			ShelledAssemblies = shelledAssemblies ?? new HashSet<string>(),
 		};
+		Decompiler.IsDecompiledAssembly = name => GetExportType(name) is AssemblyExportType.Decompile;
 		ExportMode = configuration.ExportSettings.ScriptExportMode;
 		ReferenceAssemblyDictionary = ReferenceAssemblies.GetReferenceAssemblies(AssemblyManager, configuration.Version);
 		if (packagePlan is not null && AssemblyManager.IsSet && ReferenceAssemblyDictionary.TryGetValue("UnityEngine", out UnityGuid engineGuid))

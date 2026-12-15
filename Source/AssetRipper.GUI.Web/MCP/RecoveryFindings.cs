@@ -60,7 +60,7 @@ internal static class RecoveryFindings
 		if (evidence.NetcodeAssemblies.Count > 0 && export.ScriptExportMode == ScriptExportMode.Decompiled && !export.JustMakeItCompile)
 		{
 			findings.Add(new Finding("warning", "PostProcessedNetworking",
-				$"{string.Join(", ", evidence.NetcodeAssemblies)} rely on IL post-processing; decompiled code often fails with CS0507.",
+				$"{string.Join(", ", evidence.NetcodeAssemblies)} rely on IL post-processing; decompiled code that uses them often does not compile, such as Netcode's RPC handlers (CS1540).",
 				evidence.NetcodeAssemblies.Count, evidence.NetcodeAssemblies, Settings(("JustMakeItCompile", true)), true, "Or set ScriptExportMode to Hybrid."));
 		}
 		if (evidence.Backend == "IL2Cpp" && import.ScriptContentLevel < ScriptContentLevel.Level3)
