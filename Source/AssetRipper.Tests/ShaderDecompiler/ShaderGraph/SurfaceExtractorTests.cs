@@ -1,0 +1,192 @@
+using AssetRipper.ShaderDecompiler.Programs;
+using AssetRipper.ShaderDecompiler.ShaderGraph;
+using AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
+using AssetRipper.ShaderDecompiler.ShaderGraph.Graph;
+using AssetRipper.ShaderDecompiler.ShaderGraph.Programs;
+using AssetRipper.ShaderDecompiler.ShaderGraph.Properties;
+using AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
+using AssetRipper.ShaderDecompiler.ShaderGraph.Target;
+
+namespace AssetRipper.Tests.ShaderDecompiler.ShaderGraph;
+
+/// <summary>
+/// Tests for reading the graph blocks out of the passes of a Universal graph.
+/// </summary>
+internal class SurfaceExtractorTests
+{
+	private static readonly HashSet<string> Textures = ["_BaseMap", "_NormalMap"];
+
+	private static GraphPassProgram Pass(string name, ProgramEvaluation? fragment, ProgramEvaluation? vertex = null)
+	{
+		return new GraphPassProgram(null!, name, name, ShaderKeywordSet.Empty, vertex, fragment);
+	}
+
+	[Test]
+	public async Task ClipInTheDepthPassGivesAlphaThresholdAndTurnsAlphaClippingOn()
+	{
+		SgExpressionFactory factory = new();
+		ProgramEvaluation depth = GraphTestPrograms.Evaluate("""
+			cbuffer UnityPerMaterial
+			{
+				float4 _BaseColor;
+				float _Cutoff;
+			};
+			Texture2D _BaseMap;
+			SamplerState sampler_BaseMap;
+			float4 frag(float4 position : SV_POSITION, float4 uv : TEXCOORD0) : SV_Target
+			{
+				clip(_BaseMap.Sample(sampler_BaseMap, uv.xy).a * _BaseColor.a - _Cutoff);
+				return 0;
+			}
+			""", "frag", "ps_5_0", factory);
+		GraphTargetSettings settings = new();
+		GraphPassSet passes = new();
+		passes.DepthOnly = Pass("DepthOnly", depth);
+
+		Dictionary<SurfaceBlockKind, SurfaceBlock> blocks = new SurfaceExtractor(factory, Textures, settings).Extract(GraphTargetKind.UniversalUnlit, passes);
+		SurfaceBlock alpha = blocks[SurfaceBlockKind.Alpha];
+		SurfaceBlock threshold = blocks[SurfaceBlockKind.AlphaClipThreshold];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(settings.AlphaClip).IsTrue();
+			await Assert.That(alpha.Status).IsEqualTo(SurfaceBlockStatus.Recovered);
+			await Assert.That(SgExpressionQueries.Reads(alpha.Lanes![0], SgSourceKind.Property, "_BaseColor")).IsTrue();
+			await Assert.That(threshold.Lanes![0].Op).IsEqualTo(SgOp.Source);
+			await Assert.That(threshold.Lanes[0].Source.Name).IsEqualTo("_Cutoff");
+		}
+	}
+
+	[Test]
+	public async Task ConstantSmoothnessAndMetallicAreSolvedFromFoldedLightingConstants()
+	{
+		SgExpressionFactory factory = new();
+		SgExpression[] baseColor = [.. Enumerable.Range(0, 3).Select(c => factory.Source(new SgSource(SgSourceKind.Property, "_BaseColor", c)))];
+		SgTexture probe = new("unity_SpecCube0", "samplerunity_SpecCube0", SgSampleKind.Level, 3, 4);
+		SgExpression light = factory.Source(new SgSource(SgSourceKind.Global, "_MainLightColor", 0));
+		SgExpression[] direction = [.. Enumerable.Range(0, 3).Select(c => factory.Source(new SgSource(SgSourceKind.Semantic, SgSource.NormalWorld, c)))];
+		// Smoothness 0.55: perceptual roughness 0.45, mip 6 * 0.45 * (1.7 - 0.7 * 0.45) = 3.7395. Metallic 0: diffuse share 0.96.
+		SgExpression reflection = factory.Sample(probe, 0, [.. direction, factory.Constant(3.7395f)]);
+		SgExpression[] color = [.. baseColor.Select(c => factory.Add(factory.Multiply(c, factory.Constant(0.96f), light), reflection)), factory.Constant(1)];
+		GraphPassSet passes = new();
+		passes.Forward = Pass("Universal Forward", GraphTestPrograms.Synthetic(color));
+		passes.Universal2D = Pass("Universal 2D", GraphTestPrograms.Synthetic([.. baseColor, factory.Constant(1)]));
+
+		Dictionary<SurfaceBlockKind, SurfaceBlock> blocks = new SurfaceExtractor(factory, Textures, new GraphTargetSettings()).Extract(GraphTargetKind.UniversalLit, passes);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(blocks[SurfaceBlockKind.Smoothness].Lanes![0].Value).IsEqualTo(0.55f).Within(1e-3f);
+			await Assert.That(blocks[SurfaceBlockKind.Metallic].Lanes![0].Value).IsEqualTo(0f).Within(1e-4f);
+			await Assert.That(blocks[SurfaceBlockKind.Emission].Status).IsEqualTo(SurfaceBlockStatus.Default);
+			await Assert.That(blocks[SurfaceBlockKind.Occlusion].Status).IsEqualTo(SurfaceBlockStatus.NotRecovered);
+		}
+	}
+
+	[Test]
+	public async Task WithoutAUniversal2DPassTheBaseColorIsTheAlbedoOfTheDiffuseTerm()
+	{
+		SgExpressionFactory factory = new();
+		SgTexture texture = new("_BaseMap", "sampler_BaseMap", SgSampleKind.Sample, 2, 2);
+		SgExpression[] uv = [factory.Source(new SgSource(SgSourceKind.Semantic, SgSource.Uv0, 0)), factory.Source(new SgSource(SgSourceKind.Semantic, SgSource.Uv0, 1))];
+		SgExpression ambient = factory.Source(new SgSource(SgSourceKind.Global, "unity_SHAr", 0));
+		SgExpression light = factory.Source(new SgSource(SgSourceKind.Global, "_MainLightColor", 0));
+		SgExpression[] albedo = [.. Enumerable.Range(0, 3).Select(c => factory.Multiply(factory.Sample(texture, c, uv), factory.Source(new SgSource(SgSourceKind.Property, "_BaseColor", c))))];
+		// The products are flattened, so the albedo factors sit next to the lighting factors and the diffuse share.
+		SgExpression[] color = [.. albedo.Select(a => factory.Add(factory.Multiply(ambient, a, factory.Constant(0.96f)), factory.Multiply(light, a, factory.Constant(0.96f)))), factory.Constant(1)];
+		GraphPassSet passes = new();
+		passes.Forward = Pass("Universal Forward", GraphTestPrograms.Synthetic(color));
+
+		Dictionary<SurfaceBlockKind, SurfaceBlock> blocks = new SurfaceExtractor(factory, Textures, new GraphTargetSettings()).Extract(GraphTargetKind.UniversalLit, passes);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(blocks[SurfaceBlockKind.BaseColor].Lanes![1]).IsSameReferenceAs(albedo[1]);
+			await Assert.That(blocks[SurfaceBlockKind.Metallic].Lanes![0].Value).IsEqualTo(0f).Within(1e-4f);
+		}
+	}
+
+	[Test]
+	public async Task TermsWithoutLightingInTheForwardOutputAreEmission()
+	{
+		SgExpressionFactory factory = new();
+		SgExpression light = factory.Source(new SgSource(SgSourceKind.Global, "_MainLightColor", 0));
+		SgExpression[] color = [.. Enumerable.Range(0, 3).Select(c => factory.Add(light, factory.Source(new SgSource(SgSourceKind.Property, "_EmissionColor", c)))), factory.Constant(1)];
+		GraphPassSet passes = new();
+		passes.Forward = Pass("Universal Forward", GraphTestPrograms.Synthetic(color));
+
+		SurfaceBlock emission = new SurfaceExtractor(factory, Textures, new GraphTargetSettings()).Extract(GraphTargetKind.UniversalLit, passes)[SurfaceBlockKind.Emission];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(emission.Status).IsEqualTo(SurfaceBlockStatus.Recovered);
+			await Assert.That(emission.Lanes![2].Source).IsEqualTo(new SgSource(SgSourceKind.Property, "_EmissionColor", 2));
+		}
+	}
+
+	[Test]
+	public async Task OcclusionIsTheClampThatScalesTheAmbientLightNotAnyClamp()
+	{
+		SgExpressionFactory factory = new();
+		SgExpression occlusion = factory.Source(new SgSource(SgSourceKind.Property, "_Occlusion", 0));
+		SgExpression ambient = factory.Source(new SgSource(SgSourceKind.Global, "unity_SHAr", 0));
+		SgExpression other = factory.Source(new SgSource(SgSourceKind.Property, "_Other", 0));
+		SgExpression light = factory.Source(new SgSource(SgSourceKind.Global, "_MainLightColor", 0));
+		// min(other, 1) scales direct light only, like the clamp in a normal map unpack; min(occlusion, 1) scales the ambient light.
+		SgExpression lane = factory.Add(
+			factory.Multiply(light, factory.MinMax(false, other, factory.Constant(1))),
+			factory.Multiply(ambient, factory.MinMax(false, occlusion, factory.Constant(1))));
+		GraphPassSet passes = new();
+		passes.Forward = Pass("Universal Forward", GraphTestPrograms.Synthetic([lane, lane, lane, factory.Constant(1)]));
+
+		SurfaceBlock block = new SurfaceExtractor(factory, Textures, new GraphTargetSettings()).Extract(GraphTargetKind.UniversalLit, passes)[SurfaceBlockKind.Occlusion];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(block.Status).IsEqualTo(SurfaceBlockStatus.Recovered);
+			await Assert.That(block.Lanes![0]).IsSameReferenceAs(occlusion);
+		}
+	}
+
+	[Test]
+	public async Task NormalMapInTheTangentFrameBecomesANormalModeSampleNode()
+	{
+		SgExpressionFactory factory = new();
+		Dictionary<string, string> semantics = [];
+		semantics.Add("TEXCOORD0", SgSource.TangentWorld);
+		semantics.Add("TEXCOORD1", SgSource.NormalWorld);
+		semantics.Add("TEXCOORD2", SgSource.Uv0);
+		ProgramEvaluation depthNormals = GraphTestPrograms.Evaluate("""
+			Texture2D _NormalMap;
+			SamplerState sampler_NormalMap;
+			float4 frag(float4 position : SV_POSITION, float4 tangentWS : TEXCOORD0, float3 normalWS : TEXCOORD1, float4 uv : TEXCOORD2) : SV_Target
+			{
+				float4 packed = _NormalMap.Sample(sampler_NormalMap, uv.xy);
+				packed.x *= packed.w;
+				float2 xy = packed.xy * 2 - 1;
+				float z = max(sqrt(1 - saturate(dot(xy, xy))), 1e-16);
+				float handedness = tangentWS.w > 0 ? 1 : -1;
+				float3 bitangent = handedness * cross(normalWS, tangentWS.xyz);
+				return float4(normalize(tangentWS.xyz * xy.x + bitangent * xy.y + normalWS * z), 0);
+			}
+			""", "frag", "ps_5_0", factory, semantics);
+		GraphPassSet passes = new();
+		passes.DepthNormals = Pass("DepthNormals", depthNormals);
+		GraphTargetSettings settings = new();
+		settings.Kind = GraphTargetKind.UniversalLit;
+		Dictionary<SurfaceBlockKind, SurfaceBlock> blocks = new SurfaceExtractor(factory, Textures, settings).Extract(GraphTargetKind.UniversalLit, passes);
+
+		GraphDocument document = new("Test/Normal", "Test", settings);
+		document.Properties.Add(new GraphProperty("_NormalMap", "Normal Map", GraphPropertyType.Texture2D));
+		List<ShaderGraphBlockReport> reports = new GraphAssembler(document, factory).Assemble(blocks, []);
+		ShaderGraphBlockReport normal = reports.Single(r => r.Block == SurfaceBlockKind.NormalTS);
+		GraphNode sample = document.Nodes.Single(n => n.TypeName.EndsWith("SampleTexture2DNode", StringComparison.Ordinal));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(blocks[SurfaceBlockKind.NormalTS].Status).IsEqualTo(SurfaceBlockStatus.Recovered);
+			await Assert.That(normal.Method).IsEqualTo(BlockReconstruction.Nodes);
+			await Assert.That(sample.Fields.Single(f => f.Key == "m_TextureType").Value).IsEqualTo(1);
+		}
+	}
+}
