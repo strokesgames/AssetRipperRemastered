@@ -15,12 +15,15 @@ namespace AssetRipper.ShaderDecompiler.Dxil;
 /// <para>
 /// Unity stores DXIL programs in the d3d11 platform blob next to DXBC ones. The converted program is described by a
 /// stand-in DXBC container that keeps the original signature parts and declares a Shader Model 5.0 program of the same
-/// stage, so that the pass writer targets 5.0 and the output compiles with FXC for both D3D11 and D3D12.
+/// stage, so that the pass writer targets 5.0 and the output compiles with FXC for both D3D11 and D3D12. A program that
+/// uses Shader Model 6 functions, such as wave operations, declares Shader Model 6.0 instead: it can only be compiled with
+/// DXC, as its pass then is.
 /// </para>
 /// </remarks>
 internal static class DxilProgramConverter
 {
 	private const int ProgramMajorVersion = 5;
+	private const int ShaderModel6MajorVersion = 6;
 	private const int ProgramMinorVersion = 0;
 
 	/// <summary>
@@ -36,7 +39,8 @@ internal static class DxilProgramConverter
 			throw new DxilException($"DXIL {container.ShaderKind} programs are not supported.");
 		}
 		UsilOptimizerApplier.Apply(program, parameters);
-		return new Dx11ConvertedProgram(DxbcContainer.Parse(CreateStandInContainer(container)), program, parameters);
+		int majorVersion = program.RequiredFeatures.Count > 0 ? ShaderModel6MajorVersion : ProgramMajorVersion;
+		return new Dx11ConvertedProgram(DxbcContainer.Parse(CreateStandInContainer(container, majorVersion)), program, parameters);
 	}
 
 	/// <summary>
@@ -52,10 +56,10 @@ internal static class DxilProgramConverter
 	}
 
 	/// <summary>
-	/// Builds a DXBC container with the signature parts of <paramref name="container"/> and an empty Shader Model 5.0 program
-	/// of the same stage.
+	/// Builds a DXBC container with the signature parts of <paramref name="container"/> and an empty program of the same
+	/// stage for Shader Model <paramref name="majorVersion"/>.0.
 	/// </summary>
-	public static byte[] CreateStandInContainer(DxilContainer container)
+	public static byte[] CreateStandInContainer(DxilContainer container, int majorVersion = ProgramMajorVersion)
 	{
 		List<(string Name, byte[] Data)> parts = [];
 		foreach (DxbcChunk chunk in container.Chunks)
@@ -66,7 +70,7 @@ internal static class DxilProgramConverter
 			}
 		}
 		byte[] program = new byte[8];
-		uint version = ((uint)container.ShaderKind << 16) | (ProgramMajorVersion << 4) | ProgramMinorVersion;
+		uint version = ((uint)container.ShaderKind << 16) | ((uint)majorVersion << 4) | ProgramMinorVersion;
 		BinaryPrimitives.WriteUInt32LittleEndian(program, version);
 		BinaryPrimitives.WriteUInt32LittleEndian(program.AsSpan(4), 2);
 		parts.Add(("SHEX", program));

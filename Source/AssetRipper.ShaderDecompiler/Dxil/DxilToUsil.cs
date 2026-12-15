@@ -57,8 +57,7 @@ internal sealed partial class DxilToUsil
 	private int laneRegister = -1;
 	private int nextLane = 4;
 	private int arrayCount;
-	private bool reportedDouble;
-	private bool reportedWideInteger;
+	private UsilOperand? jumpFlag;
 
 	/// <summary>
 	/// Creates a converter for the entry function of <paramref name="info"/>.
@@ -111,7 +110,8 @@ internal sealed partial class DxilToUsil
 				}
 				if (instruction.Opcode == LlvmOpcode.Phi)
 				{
-					slots[instruction] = new DxilOperandSlot(AllocateLane());
+					slots[instruction] = new DxilOperandSlot(IsWide(instruction.Type) ? AllocatePair() : AllocateLane());
+					ClearIfSometimesUndefined(instruction);
 				}
 			}
 		}
@@ -126,6 +126,7 @@ internal sealed partial class DxilToUsil
 			AddControl(UsilInstructionType.Return);
 		}
 		MergeMoves(Shader.Instructions);
+		MergeAttributeEvaluations(Shader.Instructions);
 
 		string tempPrefix = UsilOperand.GetTypeShortForm(UsilOperandType.TempRegister);
 		for (int i = 0; i < registerCount; i++)
@@ -145,6 +146,8 @@ internal sealed partial class DxilToUsil
 		{
 			return;
 		}
+		OrderInputsBySource();
+		AssignUnpackedInputRegisters();
 		foreach (DxilSignatureElement element in info.Inputs)
 		{
 			string modifier = element.Interpolation switch
@@ -167,6 +170,31 @@ internal sealed partial class DxilToUsil
 				Shader.InputInterpolation[element.StartRow + row] = modifier;
 			}
 		}
+	}
+
+	/// <summary>
+	/// Puts the pixel inputs the rasterizer generates in the order of their DXIL element ids, which is the order of the
+	/// original parameters, after the interpolated inputs.
+	/// </summary>
+	/// <remarks>
+	/// The signature part lists the values DXC does not pack after the packed ones, but the HLSL writer declares the
+	/// rasterizer values as parameters in input order, and FXC packs SV_SampleIndex, SV_IsFrontFace and SV_PrimitiveID by
+	/// parameter order. The interpolated inputs keep their order, which the vertex outputs share.
+	/// </remarks>
+	private void OrderInputsBySource()
+	{
+		List<UsilInputOutput> generated = Shader.Inputs
+			.Where(i => i.SemanticName.ToUpperInvariant() is "SV_ISFRONTFACE" or "SV_SAMPLEINDEX" or "SV_PRIMITIVEID" or "SV_COVERAGE" or "SV_INNERCOVERAGE")
+			.OrderBy(i => info.Inputs.FirstOrDefault(e => string.Equals(e.SemanticName, i.SemanticName, StringComparison.OrdinalIgnoreCase))?.Id ?? int.MaxValue)
+			.ToList();
+		if (generated.Count < 2)
+		{
+			return;
+		}
+		List<UsilInputOutput> interpolated = Shader.Inputs.Where(i => !generated.Contains(i)).ToList();
+		Shader.Inputs.Clear();
+		Shader.Inputs.AddRange(interpolated);
+		Shader.Inputs.AddRange(generated);
 	}
 
 	private DxbcSignature? ParseSignature(string name)
@@ -329,8 +357,69 @@ internal sealed partial class DxilToUsil
 						_ => UsilInstructionType.Return,
 					});
 					break;
+				case DxilFlagNode flag:
+					Emit(UsilInstructionType.Move, GetJumpFlag(), new UsilOperand(flag.Value));
+					break;
+				case DxilFlagCheckNode check:
+					{
+						UsilOperand taken = AllocateLane();
+						Emit(UsilInstructionType.Equal, taken, GetJumpFlag(), new UsilOperand(check.Id)).IsIntVariant = true;
+						UsilInstruction test = new();
+						test.InstructionType = UsilInstructionType.IfTrue;
+						test.SrcOperands.Add(new UsilOperand(taken));
+						output.Add(test);
+						EmitNodes(check.Body);
+						AddControl(UsilInstructionType.EndIf);
+					}
+					break;
 			}
 		}
+	}
+
+	/// <summary>
+	/// The register component of the jump flag of <see cref="DxilFlagNode"/>, cleared at the start of the program.
+	/// </summary>
+	private UsilOperand GetJumpFlag()
+	{
+		if (jumpFlag is null)
+		{
+			jumpFlag = AllocateLane();
+			UsilInstruction clear = new();
+			clear.InstructionType = UsilInstructionType.Move;
+			clear.DestOperand = new UsilOperand(jumpFlag);
+			clear.SrcOperands.Add(new UsilOperand(0));
+			prologue.Add(clear);
+		}
+		return new UsilOperand(jumpFlag);
+	}
+
+	/// <summary>
+	/// Sets the component of a phi with an undefined incoming value to zero at the start of the program.
+	/// </summary>
+	/// <remarks>
+	/// The edge an undefined value comes in on gets no copy, so on that path the component is never written. Reading such a
+	/// component is harmless, since any value is allowed, but FXC can reject the program when it reads a register no path
+	/// wrote ("temp not initialized").
+	/// </remarks>
+	private void ClearIfSometimesUndefined(LlvmInstruction phi)
+	{
+		if (!phi.Operands.Any(o => o is LlvmConstant { Kind: LlvmConstantKind.Undef }))
+		{
+			return;
+		}
+		UsilOperand component = ((DxilOperandSlot)slots[phi]).Operand;
+		UsilOperand zero = new(0);
+		if (component.Mask.Length == 2)
+		{
+			// The two words of a 64-bit value.
+			zero.ImmInt = [0, 0];
+			zero.Mask = [0, 1];
+		}
+		UsilInstruction clear = new();
+		clear.InstructionType = UsilInstructionType.Move;
+		clear.DestOperand = new UsilOperand(component);
+		clear.SrcOperands.Add(zero);
+		prologue.Add(clear);
 	}
 
 	private void EmitPhiCopies(LlvmBasicBlock from, LlvmBasicBlock to)
@@ -355,13 +444,13 @@ internal sealed partial class DxilToUsil
 			}
 		}
 		// The copies happen at once: when one reads a phi another one writes, go through scratch components first.
-		bool overlap = copies.Any(c => copies.Any(d => SameLane(c.Source, d.Destination)));
+		bool overlap = copies.Any(c => copies.Any(d => SharesLane(c.Source, d.Destination)));
 		if (overlap)
 		{
 			List<(UsilOperand, UsilOperand)> staged = [];
 			foreach ((UsilOperand destination, UsilOperand source) in copies)
 			{
-				UsilOperand scratch = AllocateLane();
+				UsilOperand scratch = destination.Mask.Length == 2 ? AllocatePair() : AllocateLane();
 				Emit(UsilInstructionType.Move, scratch, source);
 				staged.Add((destination, new UsilOperand(scratch)));
 			}
@@ -373,6 +462,15 @@ internal sealed partial class DxilToUsil
 		}
 	}
 
+	/// <summary>
+	/// Whether two register operands have a component in common, such as the two words of a double and one of them.
+	/// </summary>
+	private static bool SharesLane(UsilOperand a, UsilOperand b)
+	{
+		return a.OperandType == UsilOperandType.TempRegister && b.OperandType == UsilOperandType.TempRegister
+			&& a.RegisterIndex == b.RegisterIndex && a.Mask.Intersect(b.Mask).Any();
+	}
+
 	private static bool SameLane(UsilOperand a, UsilOperand b)
 	{
 		return a.OperandType == UsilOperandType.TempRegister && b.OperandType == UsilOperandType.TempRegister
@@ -382,16 +480,13 @@ internal sealed partial class DxilToUsil
 
 	private void ConvertInstruction(LlvmInstruction instruction)
 	{
-		if (!reportedDouble && (instruction.Type.Kind == LlvmTypeKind.Double || instruction.Operands.Any(o => o.Type.Kind == LlvmTypeKind.Double)))
+		if (InvolvesWideValue(instruction))
 		{
-			// Registers hold 32-bit values here, so doubles are narrowed; the result is close but not exact.
-			reportedDouble = true;
-			Shader.UnsupportedInstructions.Add("double precision values are computed in single precision");
-		}
-		if (!reportedWideInteger && (IsWideInteger(instruction.Type) || instruction.Operands.Any(o => IsWideInteger(o.Type))))
-		{
-			reportedWideInteger = true;
-			Shader.UnsupportedInstructions.Add("64-bit integer values are computed in 32 bits");
+			if (!TryConvertWideValue(instruction))
+			{
+				Unsupported(instruction, $"64-bit {instruction}");
+			}
+			return;
 		}
 		switch (instruction.Opcode)
 		{
@@ -409,6 +504,15 @@ internal sealed partial class DxilToUsil
 				break;
 			case LlvmOpcode.ExtractValue:
 				ConvertExtractValue(instruction);
+				break;
+			case LlvmOpcode.ExtractElement:
+				ConvertExtractElement(instruction);
+				break;
+			case LlvmOpcode.InsertElement:
+				ConvertInsertElement(instruction);
+				break;
+			case LlvmOpcode.ShuffleVector:
+				ConvertShuffleVector(instruction);
 				break;
 			case LlvmOpcode.Call:
 				ConvertCall(instruction);
@@ -443,11 +547,6 @@ internal sealed partial class DxilToUsil
 				Unsupported(instruction, instruction.Opcode.ToString());
 				break;
 		}
-	}
-
-	private static bool IsWideInteger(LlvmType type)
-	{
-		return type.IsInteger && type.Width > 32;
 	}
 
 	private void ConvertBinary(LlvmInstruction instruction)
@@ -909,7 +1008,7 @@ internal sealed partial class DxilToUsil
 	{
 		if (value is LlvmConstant constant)
 		{
-			return Immediate(constant);
+			return IsWide(constant.Type) ? WideImmediate(constant) : Immediate(constant);
 		}
 		if (slots.TryGetValue(value, out DxilValueSlot? slot) && slot is DxilOperandSlot operandSlot)
 		{

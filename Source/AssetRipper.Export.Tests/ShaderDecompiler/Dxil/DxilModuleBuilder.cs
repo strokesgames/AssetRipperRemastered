@@ -138,6 +138,14 @@ internal sealed class DxilModuleBuilder
 	}
 
 	/// <summary>
+	/// Adds a vector type.
+	/// </summary>
+	public int VectorType(int count, int element)
+	{
+		return AddType(12, (ulong)count, (ulong)element);
+	}
+
+	/// <summary>
 	/// Adds a pointer type.
 	/// </summary>
 	public int PointerType(int element)
@@ -188,6 +196,16 @@ internal sealed class DxilModuleBuilder
 	{
 		Value result = new(Float);
 		constants.Add((Float, 6, [(ulong)(uint)BitConverter.SingleToInt32Bits(value)], result, []));
+		return result;
+	}
+
+	/// <summary>
+	/// A double constant of <paramref name="doubleType"/>, a type added with <c>AddType(4)</c>.
+	/// </summary>
+	public Value DoubleConstant(double value, int doubleType)
+	{
+		Value result = new(doubleType);
+		constants.Add((doubleType, 6, [(ulong)BitConverter.DoubleToInt64Bits(value)], result, []));
 		return result;
 	}
 
@@ -291,6 +309,30 @@ internal sealed class DxilModuleBuilder
 	public Value Binary(int opcode, Value left, Value right)
 	{
 		return Add(2, left.Type, next => [Relative(next, left), Relative(next, right), (ulong)opcode]);
+	}
+
+	/// <summary>
+	/// Reads element <paramref name="index"/> of a vector.
+	/// </summary>
+	public Value ExtractElement(Value vector, Value index, int elementType)
+	{
+		return Add(6, elementType, next => [Relative(next, vector), Relative(next, index)]);
+	}
+
+	/// <summary>
+	/// Replaces element <paramref name="index"/> of a vector.
+	/// </summary>
+	public Value InsertElement(Value vector, Value element, Value index)
+	{
+		return Add(7, vector.Type, next => [Relative(next, vector), Relative(next, element), Relative(next, index)]);
+	}
+
+	/// <summary>
+	/// Picks elements of two vectors by a constant mask into a vector of <paramref name="resultType"/>.
+	/// </summary>
+	public Value ShuffleVector(Value first, Value second, Value mask, int resultType)
+	{
+		return Add(8, resultType, next => [Relative(next, first), Relative(next, second), Relative(next, mask)]);
 	}
 
 	/// <summary>

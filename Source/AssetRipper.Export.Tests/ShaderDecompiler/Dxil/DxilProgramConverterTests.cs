@@ -156,6 +156,43 @@ internal class DxilProgramConverterTests
 	}
 
 	[Test]
+	public async Task ALoopBreakFromInsideASwitchSetsAndTestsTheJumpFlag()
+	{
+		// uint i = 0; while (true) { switch (i & 3) { case 2: exit with i; default: i++; if (i >= x) exit with i; } }
+		DxilTestShader shader = PixelShader();
+		DxilModuleBuilder m = shader.Module;
+		m.SetBlockCount(4);
+		Value limit = m.Cast(3, LoadInput(shader, 0, 0), m.Int32);
+		m.Branch(1);
+		Value next = m.Forward(m.Int32);
+		Value index = m.Phi(m.Int32, (m.Int(0), 0), (next, 2));
+		m.Switch(m.Binary(10, index, m.Int(3)), 2, (m.Int(2), 3));
+		DxilModuleBuilder.Bind(next, m.Binary(0, index, m.Int(1)));
+		m.Branch(m.Compare(36, next, limit), 1, 3);
+		Value result = m.Phi(m.Int32, (index, 1), (next, 2));
+		for (int i = 0; i < 4; i++)
+		{
+			StoreOutput(shader, i, m.Cast(5, result, m.Float));
+		}
+		m.Return();
+
+		UShaderProgram program = Convert(shader);
+		string hlsl = WriteFragment(program);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(Control(program)).IsEquivalentTo(new UsilInstructionType[]
+			{
+				UsilInstructionType.Loop, UsilInstructionType.Break, UsilInstructionType.IfTrue, UsilInstructionType.Break, UsilInstructionType.EndIf,
+				UsilInstructionType.Break, UsilInstructionType.IfTrue, UsilInstructionType.Break, UsilInstructionType.EndIf, UsilInstructionType.EndLoop,
+				UsilInstructionType.Return,
+			});
+			await AssertCompiles(hlsl);
+		}
+	}
+
+	[Test]
 	public async Task PhisThatSwapValuesAreCopiedThroughScratchComponents()
 	{
 		// a and b trade places on every iteration; copying a then b in place would lose the old a.
@@ -198,6 +235,45 @@ internal class DxilProgramConverterTests
 		{
 			await Assert.That(state[(0, 0)]).IsEqualTo("b");
 			await Assert.That(state[(0, 1)]).IsEqualTo("a");
+		}
+	}
+
+	[Test]
+	public async Task APhiWithAnUndefinedIncomingValueStartsAtZero()
+	{
+		// float last; for (uint i = 0; i < n; i++) { previous = last; last = i; } return previous; the first previous is undef.
+		DxilTestShader shader = PixelShader();
+		DxilModuleBuilder m = shader.Module;
+		m.SetBlockCount(3);
+		Value count = m.Cast(3, LoadInput(shader, 0, 0), m.Int32);
+		m.Branch(1);
+		Value nextIndex = m.Forward(m.Int32);
+		Value nextLast = m.Forward(m.Float);
+		Value index = m.Phi(m.Int32, (m.Int(0), 0), (nextIndex, 1));
+		Value previous = m.Phi(m.Float, (m.Undef(m.Float), 0), (nextLast, 1));
+		DxilModuleBuilder.Bind(nextLast, m.Cast(5, index, m.Float));
+		DxilModuleBuilder.Bind(nextIndex, m.Binary(0, index, m.Int(1)));
+		m.Branch(m.Compare(36, nextIndex, count), 1, 2);
+		Value result = m.Phi(m.Float, (previous, 1));
+		for (int i = 0; i < 4; i++)
+		{
+			StoreOutput(shader, i, result);
+		}
+		m.Return();
+
+		UShaderProgram program = Convert(shader);
+		int loop = program.Instructions.FindIndex(i => i.InstructionType == UsilInstructionType.Loop);
+		// The phis were given the first components in block order: index tmp0.x, previous tmp0.y. The component of previous
+		// is written before the loop, so FXC never sees a read of a register no path wrote.
+		bool cleared = program.Instructions.Take(loop).Any(i => i.InstructionType == UsilInstructionType.Move
+			&& i.DestOperand is { OperandType: UsilOperandType.TempRegister, RegisterIndex: 0 } destination && destination.Mask.Contains(1)
+			&& i.SrcOperands[0].IsImmediate);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(loop).IsGreaterThan(0);
+			await Assert.That(cleared).IsTrue().Because(string.Join("\n", program.Instructions));
+			await AssertCompiles(WriteFragment(program));
 		}
 	}
 
@@ -358,7 +434,7 @@ internal class DxilProgramConverterTests
 	{
 		DxilTestShader shader = PixelShader();
 		DxilModuleBuilder m = shader.Module;
-		Value lanes = m.Call(m.Operation("waveGetLaneCount", m.Int32), 112)!;
+		Value lanes = m.Call(m.Operation("viewID.i32", m.Int32), 138)!;
 		Value value = m.Cast(5, lanes, m.Float);
 		for (int i = 0; i < 4; i++)
 		{
@@ -371,7 +447,7 @@ internal class DxilProgramConverterTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.UnsupportedInstructions.Single()).Contains("WaveGetLaneCount");
+			await Assert.That(program.UnsupportedInstructions.Single()).Contains("ViewID");
 			await Assert.That(hlsl).Contains("ERROR: unsupported DXIL instruction");
 			await AssertCompiles(hlsl);
 		}

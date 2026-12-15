@@ -36,6 +36,18 @@ internal sealed class DxilVectorSlot(int register) : DxilValueSlot
 }
 
 /// <summary>
+/// A vector value kept as one operand per element, built by insertelement and shufflevector.
+/// </summary>
+/// <param name="lanes">The elements; every use gets a copy.</param>
+internal sealed class DxilLanesSlot(UsilOperand[] lanes) : DxilValueSlot
+{
+	/// <summary>
+	/// The elements; every use gets a copy.
+	/// </summary>
+	public IReadOnlyList<UsilOperand> Lanes { get; } = lanes;
+}
+
+/// <summary>
 /// A 16-byte row of a constant buffer, from cbufferLoadLegacy; its members are read in place.
 /// </summary>
 /// <param name="row">The constant buffer operand without a component selection.</param>
@@ -69,6 +81,48 @@ internal sealed class DxilHandleSlot(DxilResourceClass resourceClass, int regist
 	/// The resource range, when it is known.
 	/// </summary>
 	public DxilResource? Resource { get; } = resource;
+}
+
+/// <summary>
+/// A handle into a resource range whose register is picked at run time.
+/// </summary>
+/// <param name="resourceClass">The resource class.</param>
+/// <param name="lowerBound">The first register of the range.</param>
+/// <param name="count">The number of registers of the range.</param>
+/// <param name="resource">The resource range.</param>
+/// <param name="index">The register the handle binds, as an operand; every use gets a copy.</param>
+/// <param name="nonUniform">Whether the index was marked with NonUniformResourceIndex.</param>
+internal sealed class DxilDynamicHandleSlot(DxilResourceClass resourceClass, int lowerBound, int count, DxilResource resource, UsilOperand index, bool nonUniform) : DxilValueSlot
+{
+	/// <summary>
+	/// The resource class.
+	/// </summary>
+	public DxilResourceClass Class { get; } = resourceClass;
+
+	/// <summary>
+	/// The first register of the range.
+	/// </summary>
+	public int LowerBound { get; } = lowerBound;
+
+	/// <summary>
+	/// The number of registers of the range.
+	/// </summary>
+	public int Count { get; } = count;
+
+	/// <summary>
+	/// The resource range.
+	/// </summary>
+	public DxilResource Resource { get; } = resource;
+
+	/// <summary>
+	/// The register the handle binds, as an operand; every use gets a copy.
+	/// </summary>
+	public UsilOperand Index { get; } = index;
+
+	/// <summary>
+	/// Whether the index was marked with NonUniformResourceIndex, so that lanes of one quad may pick different registers.
+	/// </summary>
+	public bool NonUniform { get; } = nonUniform;
 }
 
 /// <summary>

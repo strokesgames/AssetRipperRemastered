@@ -30,6 +30,7 @@ internal sealed partial class DxilToUsil
 		foreach (LlvmBasicBlock block in graph.Blocks)
 		{
 			Dictionary<(long Id, long Row), LlvmValue?[]> outputs = [];
+			Dictionary<(long Opcode, long Id, long Row, LlvmValue? First, LlvmValue? Second), List<(long Column, LlvmValue Value)>> evaluations = [];
 			foreach (LlvmInstruction instruction in block.Instructions)
 			{
 				if (instruction.Opcode != LlvmOpcode.Call || instruction.Callee is not { } callee || !callee.Name.StartsWith(OperationPrefix, StringComparison.Ordinal))
@@ -72,6 +73,19 @@ internal sealed partial class DxilToUsil
 							Hint(arguments.Slice(13, GetOffsetCount(kind)));
 						}
 						break;
+					case DxilOpCode.EvalSnapped or DxilOpCode.EvalSampleIndex or DxilOpCode.EvalCentroid when arguments.Length > 3
+						&& TryGetInteger(arguments[1], out long evaluatedId) && TryGetInteger(arguments[2], out long evaluatedRow) && TryGetInteger(arguments[3], out long evaluatedColumn):
+						{
+							// The components of one attribute evaluated with the same arguments become one vector evaluation.
+							(long, long, long, LlvmValue?, LlvmValue?) key = (number, evaluatedId, evaluatedRow, arguments.Length > 4 ? arguments[4] : null, arguments.Length > 5 ? arguments[5] : null);
+							if (!evaluations.TryGetValue(key, out List<(long Column, LlvmValue Value)>? group))
+							{
+								group = [];
+								evaluations.Add(key, group);
+							}
+							group.Add((evaluatedColumn, instruction));
+						}
+						break;
 					case DxilOpCode.StoreOutput when arguments.Length > 4 && TryGetInteger(arguments[1], out long id) && TryGetInteger(arguments[2], out long row)
 						&& TryGetInteger(arguments[3], out long column) && column is >= 0 and < 4:
 						{
@@ -88,6 +102,10 @@ internal sealed partial class DxilToUsil
 			foreach (LlvmValue?[] lanes in outputs.Values)
 			{
 				HintOutput(lanes);
+			}
+			foreach (List<(long Column, LlvmValue Value)> group in evaluations.Values)
+			{
+				HintEvaluation(group);
 			}
 		}
 	}
@@ -187,6 +205,80 @@ internal sealed partial class DxilToUsil
 				laneHints.Add(value, Temp(register, [i]));
 			}
 		}
+	}
+
+	/// <summary>
+	/// Reserves one register for the components of an attribute that are evaluated with the same arguments, in the order of
+	/// their columns, so that <see cref="MergeAttributeEvaluations"/> can join them.
+	/// </summary>
+	private void HintEvaluation(List<(long Column, LlvmValue Value)> group)
+	{
+		if (group.Count is < 2 or > 4 || group.Select(g => g.Column).Distinct().Count() != group.Count || group.Any(g => laneHints.ContainsKey(g.Value)))
+		{
+			return;
+		}
+		int register = AllocateRegister();
+		List<(long Column, LlvmValue Value)> ordered = group.OrderBy(g => g.Column).ToList();
+		for (int i = 0; i < ordered.Count; i++)
+		{
+			laneHints.Add(ordered[i].Value, Temp(register, [i]));
+		}
+	}
+
+	/// <summary>
+	/// Joins adjacent evaluations of components of one input attribute with the same arguments into one vector evaluation,
+	/// as FXC writes <c>EvaluateAttributeCentroid(input.uv)</c>.
+	/// </summary>
+	internal static void MergeAttributeEvaluations(List<UsilInstruction> instructions)
+	{
+		for (int index = 0; index < instructions.Count; index++)
+		{
+			UsilInstruction first = instructions[index];
+			if (!IsAttributeEvaluation(first))
+			{
+				continue;
+			}
+			int next = index + 1;
+			while (next < instructions.Count && CanJoinEvaluation(first, instructions[next]))
+			{
+				UsilInstruction joined = instructions[next];
+				first.DestOperand!.Mask = [.. first.DestOperand.Mask, joined.DestOperand!.Mask[0]];
+				first.SrcOperands[0].Mask = [.. first.SrcOperands[0].Mask, joined.SrcOperands[0].Mask[0]];
+				instructions.RemoveAt(next);
+			}
+		}
+	}
+
+	private static bool IsAttributeEvaluation(UsilInstruction instruction)
+	{
+		return instruction.InstructionType == UsilInstructionType.Intrinsic && instruction.Intrinsic is { ReadsInputAttribute: true }
+			&& instruction.DestOperand is { OperandType: UsilOperandType.TempRegister, Mask.Length: > 0 }
+			&& instruction.SrcOperands.Count > 0 && instruction.SrcOperands[0].OperandType == UsilOperandType.InputRegister;
+	}
+
+	private static bool CanJoinEvaluation(UsilInstruction group, UsilInstruction candidate)
+	{
+		if (!IsAttributeEvaluation(candidate) || candidate.DestOperand!.Mask.Length != 1 || candidate.SrcOperands[0].Mask.Length != 1
+			|| !string.Equals(group.Intrinsic!.Name, candidate.Intrinsic!.Name, StringComparison.Ordinal) || group.SrcOperands.Count != candidate.SrcOperands.Count)
+		{
+			return false;
+		}
+		UsilOperand destination = group.DestOperand!;
+		UsilOperand attribute = group.SrcOperands[0];
+		// The next destination and attribute components must follow the last ones, so that both stay in order.
+		if (candidate.DestOperand.RegisterIndex != destination.RegisterIndex || candidate.DestOperand.Mask[0] != destination.Mask[^1] + 1
+			|| candidate.SrcOperands[0].RegisterIndex != attribute.RegisterIndex || candidate.SrcOperands[0].Mask[0] != attribute.Mask[^1] + 1)
+		{
+			return false;
+		}
+		for (int i = 1; i < group.SrcOperands.Count; i++)
+		{
+			if (!string.Equals(group.SrcOperands[i].ToString(), candidate.SrcOperands[i].ToString(), StringComparison.Ordinal))
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/// <summary>

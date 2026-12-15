@@ -53,11 +53,22 @@ internal sealed class UsilInstruction
 	/// </summary>
 	public bool ConvertsNormalMapToRgb { get; set; }
 
+	/// <summary>
+	/// The function an <see cref="UsilInstructionType.Intrinsic"/> or <see cref="UsilInstructionType.UavAtomic"/>
+	/// instruction calls.
+	/// </summary>
+	public UsilIntrinsic? Intrinsic { get; set; }
+
 	/// <inheritdoc/>
 	public override string ToString()
 	{
 		StringBuilder sb = new();
 		sb.Append(InstructionType.ToString());
+		if (Intrinsic is not null)
+		{
+			sb.Append(' ');
+			sb.Append(Intrinsic.Name);
+		}
 		sb.Append(' ');
 		if (Saturate)
 		{

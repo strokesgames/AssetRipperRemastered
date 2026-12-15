@@ -23,8 +23,13 @@ namespace AssetRipper.ShaderDecompiler.Dxil.ControlFlow;
 /// Phi nodes are not written as statements. Each edge into a block with phi nodes gets a <see cref="DxilEdgeNode"/>
 /// exactly where control passes along that edge, which avoids the lost-copy problem of critical edges.
 /// </para>
-/// Shapes that need a multi-level break or continue, or a loop break from inside a switch, are rejected with a
-/// <see cref="DxilException"/>.
+/// <para>
+/// A break or continue of a loop that is not the innermost construct a <c>break</c> leaves, such as a jump out of two
+/// loops at once or a loop break from inside a switch, sets a jump flag to the id of the pending jump and breaks out of
+/// the innermost switch or loop. A <see cref="DxilFlagCheckNode"/> right after that construct either takes the jump, when
+/// its loop is now the innermost one, or breaks out of the next construct, until the jump reaches its loop. This is the
+/// shape a programmer writes with a boolean, and the shape DXC's structurizer removed.
+/// </para>
 /// </remarks>
 internal sealed class DxilStructurizer
 {
@@ -32,6 +37,8 @@ internal sealed class DxilStructurizer
 
 	private readonly DxilControlFlowGraph graph;
 	private readonly int budget;
+	private readonly List<PendingJump> pending = [];
+	private int jumpIds;
 	private int emittedBlocks;
 	private int depth;
 
@@ -46,6 +53,20 @@ internal sealed class DxilStructurizer
 	/// the statements in the output, the block that ends the current sequence and whether a break would end a switch.
 	/// </summary>
 	private sealed record class Context(DxilLoop? Loop, DxilLoop? Lexical, LlvmBasicBlock? Stop, bool InSwitch);
+
+	/// <summary>
+	/// A break or continue that travels through the jump flag until it reaches its loop.
+	/// </summary>
+	/// <param name="Id">The flag value of the jump.</param>
+	/// <param name="Kind">Break or continue.</param>
+	/// <param name="Target">The loop the jump breaks or continues.</param>
+	private sealed record class PendingJump(int Id, DxilJumpKind Kind, DxilLoop Target)
+	{
+		/// <summary>
+		/// Whether a flag check already takes the jump.
+		/// </summary>
+		public bool Taken { get; set; }
+	}
 
 	/// <summary>
 	/// Structures the function analyzed by <paramref name="graph"/>.
@@ -72,6 +93,7 @@ internal sealed class DxilStructurizer
 			DxilIfNode node => FallsThrough(node.Then) || FallsThrough(node.Else),
 			DxilSwitchNode node => !node.Cases.Any(c => c.IsDefault) || node.Cases.Any(c => FallsThrough(c.Body) || EndsWithBreak(c.Body)),
 			DxilLoopNode node => ContainsLoopBreak(node.Body),
+			DxilFlagCheckNode => true,
 			_ => true,
 		};
 	}
@@ -90,6 +112,8 @@ internal sealed class DxilStructurizer
 				case DxilJumpNode { Kind: DxilJumpKind.Break }:
 					return true;
 				case DxilIfNode ifNode when ContainsLoopBreak(ifNode.Then) || ContainsLoopBreak(ifNode.Else):
+					return true;
+				case DxilFlagCheckNode check when ContainsLoopBreak(check.Body):
 					return true;
 			}
 		}
@@ -112,7 +136,9 @@ internal sealed class DxilStructurizer
 			}
 			if (graph.GetLoopWithHeader(block) is { } loop)
 			{
+				int firstPending = pending.Count;
 				nodes.Add(EmitLoop(loop, context));
+				AddFlagChecks(firstPending, context, nodes, false);
 				block = loop.Follow is null ? null : Goto(null, loop.Follow, context, nodes);
 				continue;
 			}
@@ -222,6 +248,7 @@ internal sealed class DxilStructurizer
 		LlvmBasicBlock defaultTarget = terminator.Targets[0];
 		targets.Remove(defaultTarget);
 		targets.Add(defaultTarget);
+		int firstPending = pending.Count;
 		foreach (LlvmBasicBlock target in targets)
 		{
 			List<DxilStructuredNode> body = [];
@@ -233,6 +260,8 @@ internal sealed class DxilStructurizer
 			node.Cases.Add((values[target], target == defaultTarget, body));
 		}
 		nodes.Add(node);
+		// Without a merge point or an enclosing stop, every case ends in a jump, so only pending jumps get past the switch.
+		AddFlagChecks(firstPending, context, nodes, merge is null && context.Stop is null);
 		return merge ?? context.Stop;
 	}
 
@@ -284,14 +313,17 @@ internal sealed class DxilStructurizer
 			return to;
 		}
 
-		// An exit to another block: write the path from it until it reaches the follow, then break.
+		// A jump out of several loops at once travels through the jump flag.
 		for (DxilLoop? outer = loop.Parent; outer is not null; outer = outer.Parent)
 		{
 			if (to == outer.Header || to == outer.Follow)
 			{
-				throw new DxilException($"The edge to {to} leaves several loops at once.");
+				AddJump(outer, to == outer.Header ? DxilJumpKind.Continue : DxilJumpKind.Break, context, nodes);
+				return null;
 			}
 		}
+
+		// An exit to another block: write the path from it until it reaches the follow, then break.
 		List<DxilStructuredNode> path = EmitSequence(to, new Context(loop.Parent, context.Lexical, loop.Follow, context.InSwitch));
 		nodes.AddRange(path);
 		if (FallsThrough(path))
@@ -301,16 +333,95 @@ internal sealed class DxilStructurizer
 		return null;
 	}
 
-	private static void AddLoopJump(DxilJumpKind kind, Context context, List<DxilStructuredNode> nodes)
+	private void AddLoopJump(DxilJumpKind kind, Context context, List<DxilStructuredNode> nodes)
 	{
-		if (context.Loop != context.Lexical)
+		AddJump(context.Loop!, kind, context, nodes);
+	}
+
+	/// <summary>
+	/// Emits a break or continue of <paramref name="target"/>: directly when it is the innermost construct the statement
+	/// applies to, otherwise through the jump flag.
+	/// </summary>
+	private void AddJump(DxilLoop target, DxilJumpKind kind, Context context, List<DxilStructuredNode> nodes)
+	{
+		if (IsDirectJump(target, kind, context))
 		{
-			throw new DxilException("A loop exit path jumps to an enclosing loop.");
+			nodes.Add(new DxilJumpNode(kind));
+			return;
 		}
-		if (kind == DxilJumpKind.Break && context.InSwitch)
+		if (context.Lexical is null && !context.InSwitch)
 		{
-			throw new DxilException("A loop is left from inside a switch.");
+			throw new DxilException($"A jump to the loop at {target.Header} is not inside that loop.");
 		}
-		nodes.Add(new DxilJumpNode(kind));
+		// Jumps to the same place share a flag value, so that one check after a construct covers all of them.
+		int id = pending.FirstOrDefault(p => !p.Taken && p.Kind == kind && p.Target == target)?.Id ?? ++jumpIds;
+		PendingJump jump = new(id, kind, target);
+		pending.Add(jump);
+		nodes.Add(new DxilFlagNode(jump.Id));
+		nodes.Add(new DxilJumpNode(DxilJumpKind.Break));
+	}
+
+	/// <summary>
+	/// Whether a break or continue statement written in <paramref name="context"/> applies to <paramref name="target"/>:
+	/// both apply to the innermost loop, and neither may be used for a loop inside a switch (FXC rejects continue there,
+	/// and break leaves the switch).
+	/// </summary>
+	private static bool IsDirectJump(DxilLoop target, DxilJumpKind kind, Context context)
+	{
+		return target == context.Lexical && !context.InSwitch;
+	}
+
+	/// <summary>
+	/// After a switch or loop, adds a check for every jump that left it through the jump flag and has not reached its
+	/// loop: the check takes the jump when it can, or breaks out of the next construct.
+	/// </summary>
+	/// <param name="firstPending">The number of pending jumps before the construct was emitted.</param>
+	/// <param name="context">The context after the construct.</param>
+	/// <param name="nodes">The sequence the construct is in.</param>
+	/// <param name="onlyThroughFlags">Whether control only gets past the construct through a pending jump, so that the
+	/// last one needs no check.</param>
+	private void AddFlagChecks(int firstPending, Context context, List<DxilStructuredNode> nodes, bool onlyThroughFlags)
+	{
+		List<PendingJump> open = [];
+		for (int i = firstPending; i < pending.Count; i++)
+		{
+			if (!pending[i].Taken && !open.Any(p => p.Id == pending[i].Id))
+			{
+				open.Add(pending[i]);
+			}
+		}
+		for (int i = 0; i < open.Count; i++)
+		{
+			PendingJump jump = open[i];
+			DxilFlagCheckNode check = new(jump.Id);
+			if (IsDirectJump(jump.Target, jump.Kind, context))
+			{
+				foreach (PendingJump same in pending)
+				{
+					if (same.Id == jump.Id)
+					{
+						same.Taken = true;
+					}
+				}
+				check.Body.Add(new DxilFlagNode(0));
+				check.Body.Add(new DxilJumpNode(jump.Kind));
+			}
+			else if (context.Lexical is null && !context.InSwitch)
+			{
+				throw new DxilException($"A jump to the loop at {jump.Target.Header} leaves the function's loops.");
+			}
+			else
+			{
+				check.Body.Add(new DxilJumpNode(DxilJumpKind.Break));
+			}
+			if (onlyThroughFlags && i == open.Count - 1)
+			{
+				nodes.AddRange(check.Body);
+			}
+			else
+			{
+				nodes.Add(check);
+			}
+		}
 	}
 }
