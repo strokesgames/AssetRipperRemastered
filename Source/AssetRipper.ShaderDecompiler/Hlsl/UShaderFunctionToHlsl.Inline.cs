@@ -304,6 +304,15 @@ internal sealed partial class UShaderFunctionToHlsl
 	}
 
 	/// <summary>
+	/// Whether the sign at <paramref name="index"/> belongs to the exponent of a float literal, such as the minus of
+	/// <c>6.1035156E-05</c>, so the literal stays one term.
+	/// </summary>
+	private static bool IsExponentSign(string value, int index)
+	{
+		return index >= 2 && value[index] is '-' or '+' && value[index - 1] is 'E' or 'e' && char.IsAsciiDigit(value[index - 2]);
+	}
+
+	/// <summary>
 	/// The addend of a multiply-add with its operator: <c> - x</c> for a negated float addend instead of <c> + -x</c>,
 	/// which is the same operation.
 	/// </summary>

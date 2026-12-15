@@ -1115,7 +1115,7 @@ internal sealed partial class UShaderFunctionToHlsl
 			{
 				depth--;
 			}
-			else if (depth == 0 && c is ' ' or '-' or '+' or '?' or '~' or '!')
+			else if (depth == 0 && c is ' ' or '-' or '+' or '?' or '~' or '!' && !IsExponentSign(value, i))
 			{
 				return $"({value})";
 			}

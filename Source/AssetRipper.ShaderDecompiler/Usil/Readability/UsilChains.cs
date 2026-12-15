@@ -161,6 +161,73 @@ internal static class UsilChains
 	}
 
 	/// <summary>
+	/// Whether <paramref name="operand"/>, read at instruction <paramref name="readIndex"/>, gives the same value when it is
+	/// read at instruction <paramref name="newIndex"/> of the same block instead, once the instructions in
+	/// <paramref name="removed"/> are gone.
+	/// </summary>
+	/// <remarks>
+	/// The value the original read saw must not come from a removed instruction, and no instruction that stays may write
+	/// what the operand reads before the new read. A removed instruction's write no longer happens, so it does not count:
+	/// <c>log r0.x, r0.x</c> overwrites its own source, but once it is part of a rebuilt <c>pow(r0.x, y)</c> the register
+	/// keeps the source.
+	/// </remarks>
+	/// <param name="defUse">The analysis; <paramref name="operand"/> must be one of its operands.</param>
+	/// <param name="operand">The original read.</param>
+	/// <param name="readIndex">The instruction that reads it.</param>
+	/// <param name="newIndex">The instruction that will read it instead, at or after <paramref name="readIndex"/>.</param>
+	/// <param name="removed">The instructions the rewrite removes.</param>
+	public static bool IsPreservedAt(UsilDefUse defUse, UsilOperand operand, int readIndex, int newIndex, IReadOnlyCollection<int> removed)
+	{
+		if (operand.IsImmediate)
+		{
+			return true;
+		}
+		if (!IsMovableValue(operand) || newIndex < readIndex || !defUse.InSameBlock(readIndex, newIndex) || !IsReachedOnlyByKept(defUse, operand, removed))
+		{
+			return false;
+		}
+		for (int i = readIndex; i < newIndex; i++)
+		{
+			if (!removed.Contains(i) && defUse.Instructions[i].DestOperand is { } dest && Overlaps(dest, operand))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/// <summary>
+	/// Whether no definition that reaches a temporary register read of <paramref name="operand"/> (or of its relative index
+	/// and parts) is one of <paramref name="removed"/>.
+	/// </summary>
+	private static bool IsReachedOnlyByKept(UsilDefUse defUse, UsilOperand operand, IReadOnlyCollection<int> removed)
+	{
+		if (operand.ArrayRelative is { } relative && !IsReachedOnlyByKept(defUse, relative, removed))
+		{
+			return false;
+		}
+		foreach (UsilOperand child in operand.Children)
+		{
+			if (!IsReachedOnlyByKept(defUse, child, removed))
+			{
+				return false;
+			}
+		}
+		if (operand.OperandType != UsilOperandType.TempRegister)
+		{
+			return true;
+		}
+		for (int lane = 0; lane < operand.Mask.Length; lane++)
+		{
+			if (defUse.GetReachingDefinitions(operand, lane) is not { } definitions || definitions.Any(d => removed.Contains(d / 4)))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/// <summary>
 	/// Whether writing <paramref name="dest"/> can change a value <paramref name="read"/> reads, including its relative
 	/// index and parts.
 	/// </summary>

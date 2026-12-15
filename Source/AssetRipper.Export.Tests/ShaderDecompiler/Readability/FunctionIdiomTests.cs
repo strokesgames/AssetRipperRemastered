@@ -77,6 +77,31 @@ internal class FunctionIdiomTests
 	}
 
 	[Test]
+	public async Task PowOfALogarithmWrittenOverItsSourceIsRebuilt()
+	{
+		// log r0.x, r0.x overwrites its source; once the logarithm is part of pow, the register keeps it.
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Maximum, Temp(0, 0), Input(0, 0), Float(0f)),
+			Instruction(UsilInstructionType.Logarithm2, Temp(0, 0), Temp(0, 0)),
+			Instruction(UsilInstructionType.Multiply, Temp(0, 0), Temp(0, 0), Input(1, 1)),
+			Instruction(UsilInstructionType.Exponent2, Output(0, 0), Temp(0, 0))));
+
+		await Assert.That(hlsl).Contains("out0.x = pow(max(in0.x, 0.0), in1.y);");
+	}
+
+	[Test]
+	public async Task PowWhoseExponentIsAnotherComponentOfTheLogarithmKeepsThatComponent()
+	{
+		// exp2(log2(a) * log2(b)) is pow(a, log2(b)): the logarithm still computes the exponent's component.
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Logarithm2, Temp(0, 0, 1), Input(0, 0, 1)),
+			Instruction(UsilInstructionType.Multiply, Temp(1, 0), Temp(0, 0), Temp(0, 1)),
+			Instruction(UsilInstructionType.Exponent2, Output(0, 0), Temp(1, 0))));
+
+		await Assert.That(hlsl).Contains("out0.x = pow(in0.x, log2(in0.y));");
+	}
+
+	[Test]
 	public async Task ReflectIsRebuilt()
 	{
 		string hlsl = ApplyAndWrite(Program(
@@ -85,5 +110,17 @@ internal class FunctionIdiomTests
 			Instruction(UsilInstructionType.MultiplyAdd, Output(0, 0, 1, 2), Input(1, 0, 1, 2), Negated(Temp(0, 3, 3, 3)), Input(0, 0, 1, 2))));
 
 		await Assert.That(hlsl).Contains("out0.xyz = reflect(in0.xyz, in1.xyz);");
+	}
+
+	[Test]
+	public async Task ReflectFromASeparateMultiplyAndAddIsRebuilt()
+	{
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.DotProduct3, Temp(0, 3), Negated(Input(0, 0, 1, 2)), Input(1, 0, 1, 2)),
+			Instruction(UsilInstructionType.Add, Temp(0, 3), Temp(0, 3), Temp(0, 3)),
+			Instruction(UsilInstructionType.Multiply, Temp(1, 0, 1, 2), Input(1, 0, 1, 2), Negated(Temp(0, 3, 3, 3))),
+			Instruction(UsilInstructionType.Add, Output(0, 0, 1, 2), Temp(1, 0, 1, 2), Negated(Input(0, 0, 1, 2)))));
+
+		await Assert.That(hlsl).Contains("out0.xyz = reflect(-in0.xyz, in1.xyz);");
 	}
 }

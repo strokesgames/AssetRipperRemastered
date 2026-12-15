@@ -4,7 +4,7 @@ namespace AssetRipper.ShaderDecompiler.Usil.Readability;
 
 /// <summary>
 /// Rebuilds the HLSL functions the compiler expands into short instruction sequences: <c>normalize</c>, <c>length</c>,
-/// <c>lerp</c> and <c>pow</c>.
+/// <c>lerp</c>, <c>pow</c> and <c>reflect</c>.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -18,6 +18,8 @@ namespace AssetRipper.ShaderDecompiler.Usil.Readability;
 /// program that had no multiply-add (SPIR-V), which the compiler contracts to the same multiply-add.</item>
 /// <item><c>pow(x, y)</c>: <c>log r, x</c>, <c>mul r, r, y</c>, <c>exp r, r</c>. A constant exponent must not be an integer
 /// or end in .5, because the compiler expands those into multiplications, square roots and reciprocals instead.</item>
+/// <item><c>reflect(i, n)</c>: <c>dp3 d, i, n</c>, <c>add d, d, d</c>, <c>mad r, n, -d, i</c>, or its last step as a
+/// multiply and an add.</item>
 /// </list>
 /// <para>
 /// The intermediate results must be read only by the next instruction of the sequence, the sequence must be in one block
@@ -141,7 +143,7 @@ internal sealed class UsilFunctionIdioms : IUsilOptimizer
 		{
 			// length: sqrt of the dot product of a vector with itself.
 			if (FindLink(defUse, last, final.SrcOperands[0], false) is int dot && TryGetSelfDot(defUse, dot) is { } vector
-				&& IsReadableAt(defUse, vector, dot, last))
+				&& UsilChains.IsPreservedAt(defUse, vector, dot, last, [dot]))
 			{
 				return new IdiomMatch([dot, last], UsilChains.CreateCall(final, "length", null, [new UsilOperand(vector)]));
 			}
@@ -158,7 +160,8 @@ internal sealed class UsilFunctionIdioms : IUsilOptimizer
 			if (FindLink(defUse, last, scale, true) is not int rsq || !UsilChains.IsPlainFloatOperation(instructions[rsq], UsilInstructionType.SquareRootReciprocal)
 				|| instructions[rsq].DestOperand!.Mask.Length != 1
 				|| FindLink(defUse, rsq, instructions[rsq].SrcOperands[0], false) is not int dot || TryGetSelfDot(defUse, dot) is not { } vector
-				|| vector.Mask.Length != final.DestOperand!.Mask.Length || !UsilChains.ReadSameValue(defUse, vector, dot, value, last))
+				|| vector.Mask.Length != final.DestOperand!.Mask.Length || !UsilChains.AreSameRead(vector, value)
+				|| !UsilChains.IsPreservedAt(defUse, vector, dot, last, [dot, rsq]) || !UsilChains.IsPreservedAt(defUse, value, last, last, [dot, rsq]))
 			{
 				continue;
 			}
@@ -181,7 +184,7 @@ internal sealed class UsilFunctionIdioms : IUsilOptimizer
 			for (int side = 0; side < 2; side++)
 			{
 				if (FindLink(defUse, last, final.SrcOperands[side], false) is int difference
-					&& TryGetDifference(defUse, difference, start, last) is { } end)
+					&& TryGetDifference(defUse, difference, start, last, [difference]) is { } end)
 				{
 					return new IdiomMatch([difference, last], CreateLerp(final, start, end, final.SrcOperands[1 - side]));
 				}
@@ -205,8 +208,8 @@ internal sealed class UsilFunctionIdioms : IUsilOptimizer
 			{
 				UsilOperand amount = multiply.SrcOperands[1 - factor];
 				if (FindLink(defUse, product, multiply.SrcOperands[factor], false) is int difference
-					&& TryGetDifference(defUse, difference, start, last) is { } end
-					&& IsReadableAt(defUse, amount, product, last))
+					&& TryGetDifference(defUse, difference, start, last, [difference, product]) is { } end
+					&& UsilChains.IsPreservedAt(defUse, amount, product, last, [difference, product]))
 				{
 					return new IdiomMatch([difference, product, last], CreateLerp(final, start, end, amount));
 				}
@@ -233,15 +236,16 @@ internal sealed class UsilFunctionIdioms : IUsilOptimizer
 		{
 			UsilOperand exponent = multiply.SrcOperands[1 - side];
 			UsilOperand link = multiply.SrcOperands[side];
-			if (!IsExpandedExponent(exponent) || !IsReadableAt(defUse, exponent, product, last)
-				|| FindLogarithm(defUse, product, link) is not (int logarithm, int[] positions))
+			if (!IsExpandedExponent(exponent) || FindLogarithm(defUse, product, link) is not (int logarithm, int[] positions))
 			{
 				continue;
 			}
 			UsilInstruction log = instructions[logarithm];
 			bool whole = positions.Length == log.DestOperand!.Mask.Length && positions.Select((p, i) => p == i).All(b => b);
+			// A logarithm that keeps other components still writes its register, so only a whole one is removed.
+			int[] removed = whole ? [logarithm, product] : [product];
 			UsilOperand value = whole ? log.SrcOperands[0] : SelectPositions(log.SrcOperands[0], positions);
-			if (!IsReadableAt(defUse, value, logarithm, last))
+			if (!UsilChains.IsPreservedAt(defUse, exponent, product, last, removed) || !UsilChains.IsPreservedAt(defUse, log.SrcOperands[0], logarithm, last, removed))
 			{
 				continue;
 			}
@@ -287,27 +291,51 @@ internal sealed class UsilFunctionIdioms : IUsilOptimizer
 
 	/// <summary>
 	/// <c>reflect(i, n)</c> ending at instruction <paramref name="last"/>: <c>dp3 d, i, n</c>, <c>add d, d, d</c>,
-	/// <c>mad r, n, -d, i</c>.
+	/// <c>mad r, n, -d, i</c>, or the multiply and the add of the last step.
 	/// </summary>
 	private static IdiomMatch? MatchReflect(UsilDefUse defUse, int last)
 	{
 		List<UsilInstruction> instructions = defUse.Instructions;
 		UsilInstruction final = instructions[last];
-		if (!IsFinal(final, UsilInstructionType.MultiplyAdd))
+		if (final.DestOperand?.Mask.Length != 3)
 		{
 			return null;
 		}
-		UsilOperand incident = final.SrcOperands[2];
+		if (IsFinal(final, UsilInstructionType.MultiplyAdd))
+		{
+			return MatchReflect(defUse, last, final.SrcOperands[0], final.SrcOperands[1], final.SrcOperands[2], -1);
+		}
+		if (!IsFinal(final, UsilInstructionType.Add))
+		{
+			return null;
+		}
+		// A multiply and an add, as converters write a program without multiply-adds (SPIR-V).
 		for (int side = 0; side < 2; side++)
 		{
-			UsilOperand scale = final.SrcOperands[side];
-			UsilOperand normal = final.SrcOperands[1 - side];
-			if (!scale.Negative || scale.AbsoluteValue)
+			if (FindLink(defUse, last, final.SrcOperands[side], false) is int product
+				&& UsilChains.IsPlainFloatOperation(instructions[product], UsilInstructionType.Multiply)
+				&& MatchReflect(defUse, last, instructions[product].SrcOperands[0], instructions[product].SrcOperands[1], final.SrcOperands[1 - side], product) is { } match)
 			{
-				continue;
+				return match;
 			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// <c>reflect(i, n)</c> from the factors of <c>n * -(d + d)</c> and the incident vector added to it, where
+	/// <paramref name="product"/> is the separate multiply of the factors or -1 when the last instruction multiplies them.
+	/// </summary>
+	private static IdiomMatch? MatchReflect(UsilDefUse defUse, int last, UsilOperand first, UsilOperand second, UsilOperand incident, int product)
+	{
+		List<UsilInstruction> instructions = defUse.Instructions;
+		int scaleAt = product >= 0 ? product : last;
+		for (int side = 0; side < 2; side++)
+		{
+			UsilOperand scale = side == 0 ? first : second;
+			UsilOperand normal = side == 0 ? second : first;
 			// The scale is -(d + d): the negated read of the doubled dot product.
-			if (FindNegatedLink(defUse, last, scale) is not int doubled)
+			if (!scale.Negative || scale.AbsoluteValue || FindNegatedLink(defUse, scaleAt, scale) is not int doubled)
 			{
 				continue;
 			}
@@ -318,20 +346,22 @@ internal sealed class UsilFunctionIdioms : IUsilOptimizer
 			{
 				continue;
 			}
-			UsilInstruction product = instructions[dot];
-			if (product.InstructionType != UsilInstructionType.DotProduct3 || !UsilChains.IsPlainFloatOperation(product, UsilInstructionType.DotProduct3)
-				|| product.DestOperand!.Mask.Length != 1 || final.DestOperand!.Mask.Length != 3 || !IsSingleDefinitionUse(defUse, dot, add))
+			UsilInstruction dotProduct = instructions[dot];
+			if (!UsilChains.IsPlainFloatOperation(dotProduct, UsilInstructionType.DotProduct3) || dotProduct.DestOperand!.Mask.Length != 1
+				|| !IsSingleDefinitionUse(defUse, dot, add))
 			{
 				continue;
 			}
+			int[] removed = product >= 0 ? [dot, doubled, product] : [dot, doubled];
 			for (int order = 0; order < 2; order++)
 			{
-				UsilOperand dotIncident = product.SrcOperands[order];
-				UsilOperand dotNormal = product.SrcOperands[1 - order];
-				if (UsilChains.IsMovableValue(dotIncident) && UsilChains.IsMovableValue(dotNormal)
-					&& UsilChains.ReadSameValue(defUse, dotIncident, dot, incident, last) && UsilChains.ReadSameValue(defUse, dotNormal, dot, normal, last))
+				UsilOperand dotIncident = dotProduct.SrcOperands[order];
+				UsilOperand dotNormal = dotProduct.SrcOperands[1 - order];
+				if (UsilChains.AreSameRead(dotIncident, incident) && UsilChains.AreSameRead(dotNormal, normal)
+					&& UsilChains.IsPreservedAt(defUse, dotIncident, dot, last, removed) && UsilChains.IsPreservedAt(defUse, incident, last, last, removed)
+					&& UsilChains.IsPreservedAt(defUse, dotNormal, dot, last, removed) && UsilChains.IsPreservedAt(defUse, normal, scaleAt, last, removed))
 				{
-					return new IdiomMatch([dot, doubled, last], UsilChains.CreateCall(final, "reflect", null, [new UsilOperand(incident), new UsilOperand(normal)]));
+					return new IdiomMatch([.. removed, last], UsilChains.CreateCall(instructions[last], "reflect", null, [new UsilOperand(incident), new UsilOperand(normal)]));
 				}
 			}
 		}
@@ -406,11 +436,11 @@ internal sealed class UsilFunctionIdioms : IUsilOptimizer
 	/// where <paramref name="start"/> is read at <paramref name="last"/> with the same value.
 	/// </summary>
 	/// <returns><c>b</c>, or null.</returns>
-	private static UsilOperand? TryGetDifference(UsilDefUse defUse, int index, UsilOperand start, int last)
+	private static UsilOperand? TryGetDifference(UsilDefUse defUse, int index, UsilOperand start, int last, int[] removed)
 	{
 		UsilInstruction add = defUse.Instructions[index];
 		if (!UsilChains.IsPlainFloatOperation(add, UsilInstructionType.Add) || add.DestOperand!.Mask.Length != start.GetValueCount()
-			|| !UsilChains.IsMovableValue(start) || start.Negative || start.AbsoluteValue)
+			|| !UsilChains.IsMovableValue(start) || start.Negative || start.AbsoluteValue || !UsilChains.IsPreservedAt(defUse, start, last, last, removed))
 		{
 			return null;
 		}
@@ -418,8 +448,8 @@ internal sealed class UsilFunctionIdioms : IUsilOptimizer
 		{
 			UsilOperand negated = add.SrcOperands[side];
 			UsilOperand end = add.SrcOperands[1 - side];
-			if (IsNegationOf(negated, start) && IsReadableAt(defUse, end, index, last)
-				&& (start.IsImmediate || UsilChains.IsUnchanged(defUse.Instructions, start, index, last)))
+			if (IsNegationOf(negated, start) && UsilChains.IsPreservedAt(defUse, end, index, last, removed)
+				&& UsilChains.IsPreservedAt(defUse, negated, index, last, removed))
 			{
 				return end;
 			}
@@ -504,14 +534,6 @@ internal sealed class UsilFunctionIdioms : IUsilOptimizer
 			return null;
 		}
 		return previous;
-	}
-
-	/// <summary>
-	/// Whether an operand read at instruction <paramref name="from"/> can be read at <paramref name="to"/> instead.
-	/// </summary>
-	private static bool IsReadableAt(UsilDefUse defUse, UsilOperand operand, int from, int to)
-	{
-		return UsilChains.IsMovableValue(operand) && defUse.InSameBlock(from, to) && UsilChains.IsUnchanged(defUse.Instructions, operand, from, to);
 	}
 
 	/// <summary>

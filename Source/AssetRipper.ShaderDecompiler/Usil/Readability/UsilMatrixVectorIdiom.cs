@@ -151,7 +151,7 @@ internal sealed class UsilMatrixVectorIdiom : IUsilOptimizer
 				break;
 			}
 		}
-		if (terms.Count < 3 || !defUse.InSameBlock(start, current) || !AreConsistent(defUse, terms, width))
+		if (terms.Count < 3 || !defUse.InSameBlock(start, current) || !AreConsistent(defUse, terms, width, indices.Where(i => i != current).ToArray()))
 		{
 			return false;
 		}
@@ -251,7 +251,7 @@ internal sealed class UsilMatrixVectorIdiom : IUsilOptimizer
 	/// Whether the terms read one matrix with the same rows and one vector, and the vector does not change while the
 	/// chain runs.
 	/// </summary>
-	private static bool AreConsistent(UsilDefUse defUse, List<Term> terms, int width)
+	private static bool AreConsistent(UsilDefUse defUse, List<Term> terms, int width, IReadOnlyCollection<int> removed)
 	{
 		Term first = terms[0];
 		HashSet<int> components = [];
@@ -275,14 +275,14 @@ internal sealed class UsilMatrixVectorIdiom : IUsilOptimizer
 			{
 				return false;
 			}
-			// The component is read at the last instruction instead, so nothing may write it in between.
-			if (!UsilChains.IsUnchanged(defUse.Instructions, scale, term.Index, terms[^1].Index))
+			// The component is read at the last instruction instead, so it must have the same value there.
+			if (!UsilChains.IsPreservedAt(defUse, scale, term.Index, terms[^1].Index, removed))
 			{
 				return false;
 			}
 		}
 		// A dynamic matrix index is read at the last instruction instead, too.
-		return first.Column.Read.ArrayRelative is null || UsilChains.IsUnchanged(defUse.Instructions, first.Column.Read.ArrayRelative, first.Index, terms[^1].Index);
+		return first.Column.Read.ArrayRelative is null || UsilChains.IsPreservedAt(defUse, first.Column.Read.ArrayRelative, first.Index, terms[^1].Index, removed);
 	}
 
 	/// <summary>
