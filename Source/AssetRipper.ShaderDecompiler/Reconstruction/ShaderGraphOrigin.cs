@@ -19,7 +19,8 @@ public sealed record class ShaderGraphOrigin(string Evidence, string TargetId)
 	/// their material editors, whose names contain "ShaderGraph", by the <c>Shader Graphs/</c> name prefix, or by the
 	/// FallbackError fallback together with Shader Graph's pass names. This uses the same detector as the reconstruction, so
 	/// every shader with evidence is one the reconstruction attempts. A hand-written shader can copy any of these marks, so this
-	/// is evidence, not proof.
+	/// is evidence, not proof; a material editor without Shader Graph's pass names is evidence the reconstruction reports but
+	/// does not rebuild, because other shader editors copy Shader Graph's material editors.
 	/// </remarks>
 	/// <returns>The evidence, or null when the shader has none.</returns>
 	public static ShaderGraphOrigin? Detect(IShader shader)

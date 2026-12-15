@@ -72,6 +72,37 @@ internal class ShaderGraphMetadataTests
 	}
 
 	[Test]
+	public async Task MaterialEditorAloneDoesNotMakeAUniversalGraph()
+	{
+		// Amplify Shader Editor's URP shaders carry Shader Graph's material editor, fallback and Universal tags, but not its pass names.
+		ISerializedShader otherEditor = CreateShader("Custom/Water", ("RenderPipeline", "UniversalPipeline"), ("UniversalMaterialType", "Unlit"));
+		otherEditor.CustomEditorName = "UnityEditor.ShaderGraphUnlitGUI";
+		otherEditor.FallbackName = "Hidden/Shader Graph/FallbackError";
+		foreach (string pass in (string[])["Forward", "DepthOnly", "DepthNormals", "ShadowCaster"])
+		{
+			otherEditor.SubShaders[0].Passes.AddNew().State.Name = pass;
+		}
+		ISerializedShader graph = CreateShader("Custom/Graph", ("RenderPipeline", "UniversalPipeline"), ("UniversalMaterialType", "Unlit"));
+		graph.CustomEditorName = "UnityEditor.ShaderGraphUnlitGUI";
+		graph.SubShaders[0].Passes.AddNew().State.Name = "Universal Forward";
+
+		GraphTargetKind otherKind = ShaderGraphDetector.Detect(otherEditor, out string otherId, out string otherEvidence, out string otherReason);
+		GraphTargetKind graphKind = ShaderGraphDetector.Detect(graph, out string graphId, out string graphEvidence, out string graphReason);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(otherKind).IsEqualTo(GraphTargetKind.Unsupported);
+			await Assert.That(otherId).IsEmpty();
+			await Assert.That(otherEvidence).IsEqualTo("material editor UnityEditor.ShaderGraphUnlitGUI");
+			await Assert.That(otherReason).IsEqualTo(ShaderGraphDetector.UnconfirmedEditorReason);
+			await Assert.That(graphKind).IsEqualTo(GraphTargetKind.UniversalUnlit).Because("Shader Graph's pass names confirm the material editor");
+			await Assert.That(graphId).IsEqualTo("UniversalUnlitSubTarget");
+			await Assert.That(graphEvidence).IsEqualTo("material editor UnityEditor.ShaderGraphUnlitGUI");
+			await Assert.That(graphReason).IsEmpty();
+		}
+	}
+
+	[Test]
 	public async Task BlackboardKeepsNamesTypesAndKeywordsAndDropsTargetProperties()
 	{
 		ISerializedShader shader = CreateShader("Shader Graphs/Props", ("ShaderGraphShader", "true"));
