@@ -162,7 +162,7 @@ For other reconstructors: the export calls the `IShaderGraphReconstructor` insta
 - Projects for Unity versions before 5.6 always get the dummy shader, because `HLSLPROGRAM` blocks need Unity 5.6.
 - Decompiled shaders are larger than the originals' source: about 40 MB for Content Warning's 141 shaders.
 - The dummy fallback is AssetRipper's dummy shader exporter, unchanged. It writes property defaults the way the decompiler did before the fix above, so a fallback shader with an Integer property, or a default small or large enough to be written with an exponent, does not parse in Unity.
-- Validation coverage is uneven: Vulkan was also checked on Android builds of Unity 2021.3, 2022.3, 6000.0 and 6000.3 (every variant compiles), but OpenGL Core and OpenGL ES 2 are covered only by unit tests, DXIL by one corpus shader and synthetic tests, and Metal by one macOS build of Unity 6000.0 (no iOS build).
+- Validation coverage is uneven: Vulkan was also checked on Android builds of Unity 2021.3, 2022.3, 6000.0 and 6000.3 (every variant compiles) and on an Android build of a second test project with geometry, tessellation, pixel-shader UAV, wave, texture and interpolation shaders, each also compiled with DXC (every vertex and fragment program is converted; the wave operations compile with DXC for Shader Model 6.0, not with FXC), but OpenGL Core and OpenGL ES 2 are covered only by unit tests, DXIL by one corpus shader and synthetic tests, and Metal by one macOS build of Unity 6000.0 (no iOS build).
 - Shader Graph Reconstruction: see [its section](#shader-graph-reconstruction-beta).
 
 ## Implementation
