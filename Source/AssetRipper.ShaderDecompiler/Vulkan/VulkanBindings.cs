@@ -12,7 +12,9 @@ namespace AssetRipper.ShaderDecompiler.Vulkan;
 /// Unity records a Vulkan binding as one number: bits 0 to 15 the binding, bits 16 to 23 the descriptor set and the high byte
 /// the stages that use it. Constant buffers, textures and samplers are renumbered from zero in (set, binding) order, each in
 /// its own register space, because the HLSL writer orders and binds declarations by register. A combined image sampler gets a
-/// texture register and a sampler register; storage images get u# registers from u1, since u0 belongs to the render target.
+/// texture register and a sampler register. Unordered access views (storage images and writable storage buffers) keep the u#
+/// register Unity recorded for them from the source, which is the slot scripts bind them to; when it has none for one of them,
+/// they get u# registers in binding order after the render targets, since a pixel shader shares those slots with them.
 /// Unity records no sampler for a combined image sampler (SamplerIndex -1); the rewritten parameters give it one, so that it is
 /// named after its texture.
 /// </para>
@@ -48,6 +50,11 @@ internal sealed partial class VulkanBindings
 	/// The first u# register: a pixel shader shares the u# registers with its render targets, so u0 is never free.
 	/// </summary>
 	private const int FirstUavRegister = 1;
+
+	/// <summary>
+	/// The number of u# registers Direct3D 11.1 has.
+	/// </summary>
+	private const int UavRegisterCount = 64;
 
 	private VulkanBindings(ShaderParameters parameters)
 	{
@@ -170,7 +177,17 @@ internal sealed partial class VulkanBindings
 			int register = bindings.GetSamplerRegister(GetSet(sampler.BindPoint), GetBinding(sampler.BindPoint));
 			result.Samplers.Add(sampler with { BindPoint = register });
 		}
-		foreach (UavParameter uav in source.Uavs.OrderBy(u => GetSet(u.Index)).ThenBy(u => GetBinding(u.Index)))
+		List<UavParameter> views = source.Uavs.OrderBy(u => GetSet(u.Index)).ThenBy(u => GetBinding(u.Index)).ToList();
+		if (HasSourceRegisters(views, bindings.nextUav))
+		{
+			foreach (UavParameter view in views)
+			{
+				bindings.uavs.TryAdd((GetSet(view.Index), GetBinding(view.Index)), view.OriginalIndex);
+			}
+			// Views Unity did not record are numbered after the recorded ones.
+			bindings.nextUav = Math.Max(bindings.nextUav, views.Max(v => v.OriginalIndex) + 1);
+		}
+		foreach (UavParameter uav in views)
 		{
 			result.Uavs.Add(uav with { Index = bindings.GetUavRegister(GetSet(uav.Index), GetBinding(uav.Index)) });
 		}
@@ -181,6 +198,47 @@ internal sealed partial class VulkanBindings
 			result.Buffers.Add(buffer with { Index = register });
 		}
 		return bindings;
+	}
+
+	/// <summary>
+	/// Whether Unity recorded a usable source register for every view: one per binding, each binding its own, none below
+	/// <paramref name="first"/>, the first register the render targets leave free.
+	/// </summary>
+	/// <remarks>
+	/// Unity keeps the u# register a view had in the source as its original index; Graphics.SetRandomWriteTarget binds by it.
+	/// </remarks>
+	private static bool HasSourceRegisters(List<UavParameter> views, int first)
+	{
+		if (views.Count == 0)
+		{
+			return false;
+		}
+		Dictionary<(uint Set, uint Binding), int> registers = [];
+		HashSet<int> used = [];
+		foreach (UavParameter view in views)
+		{
+			if (view.OriginalIndex < first || view.OriginalIndex >= UavRegisterCount)
+			{
+				return false;
+			}
+			(uint Set, uint Binding) key = (GetSet(view.Index), GetBinding(view.Index));
+			if (registers.TryGetValue(key, out int register))
+			{
+				if (register != view.OriginalIndex)
+				{
+					return false;
+				}
+			}
+			else if (!used.Add(view.OriginalIndex))
+			{
+				return false;
+			}
+			else
+			{
+				registers.Add(key, view.OriginalIndex);
+			}
+		}
+		return true;
 	}
 
 	/// <summary>

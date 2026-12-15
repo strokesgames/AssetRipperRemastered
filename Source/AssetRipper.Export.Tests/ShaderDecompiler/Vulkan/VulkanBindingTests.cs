@@ -101,6 +101,46 @@ internal class VulkanBindingTests
 		}
 	}
 
+	[Test]
+	public async Task UnorderedAccessViewsKeepTheRegistersOfTheSource()
+	{
+		// DXC's order: the texture at binding 0 was register(u2) in the source, the counters at binding 1 register(u1).
+		ShaderParameters parameters = new();
+		parameters.Uavs.Add(new UavParameter("_PixelLog", VulkanTestPrograms.FragmentBinding(0, 0), 2));
+		parameters.Uavs.Add(new UavParameter("_PixelCounters", VulkanTestPrograms.FragmentBinding(0, 1), 1));
+
+		VulkanBindings bindings = VulkanBindings.Create(parameters);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(bindings.Parameters.Uavs.Single(u => u.Name == "_PixelLog").Index).IsEqualTo(2);
+			await Assert.That(bindings.Parameters.Uavs.Single(u => u.Name == "_PixelCounters").Index).IsEqualTo(1);
+			await Assert.That(bindings.GetUavRegister(0, 0)).IsEqualTo(2);
+			await Assert.That(bindings.GetUavRegister(0, 1)).IsEqualTo(1);
+			await Assert.That(bindings.GetUavRegister(0, 5)).IsEqualTo(3).Because("a view Unity did not record comes after the recorded ones");
+		}
+	}
+
+	[Test]
+	[Arguments(1, 1, 1, "two views cannot share a register")]
+	[Arguments(0, 2, 1, "u0 belongs to the render target")]
+	[Arguments(1, 3, 2, "the second render target takes u1")]
+	public async Task UnorderedAccessViewsWithoutUsableSourceRegistersAreNumberedInBindingOrder(int first, int second, int renderTargets, string reason)
+	{
+		ShaderParameters parameters = new();
+		parameters.Uavs.Add(new UavParameter("_Second", VulkanTestPrograms.FragmentBinding(0, 1), second));
+		parameters.Uavs.Add(new UavParameter("_First", VulkanTestPrograms.FragmentBinding(0, 0), first));
+
+		VulkanBindings bindings = VulkanBindings.Create(parameters, renderTargets);
+		int start = Math.Max(1, renderTargets);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(bindings.Parameters.Uavs.Single(u => u.Name == "_First").Index).IsEqualTo(start).Because(reason);
+			await Assert.That(bindings.Parameters.Uavs.Single(u => u.Name == "_Second").Index).IsEqualTo(start + 1).Because(reason);
+		}
+	}
+
 	/// <summary>
 	/// Unity's parameters for a separate sampler at binding 0 that the textures at bindings 1 and 2 share, and a combined image
 	/// sampler at binding 3.
