@@ -161,6 +161,26 @@ internal class SpirvCoverageTests
 	}
 
 	[Test]
+	public async Task StencilReferenceOutputIsWrittenAsSvStencilRef()
+	{
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _, interfaceIds) =>
+		{
+			uint reference = b.BuiltIn(SpirvStorageClass.Output, b.Int, SpirvBuiltIn.FragStencilRef);
+			interfaceIds.Add(reference);
+			b.Store(reference, b.IntConstant(7));
+			return value;
+		}));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains(": SV_StencilRef;");
+			await Assert.That(result.Hlsl).Contains("oStencilRef = 7");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
 	public async Task DepthGreaterModeWritesAConservativeDepth()
 	{
 		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _, interfaceIds) =>
