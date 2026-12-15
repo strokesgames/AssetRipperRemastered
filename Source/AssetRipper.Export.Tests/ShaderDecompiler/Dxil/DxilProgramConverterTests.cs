@@ -156,6 +156,43 @@ internal class DxilProgramConverterTests
 	}
 
 	[Test]
+	public async Task ALoopBreakFromInsideASwitchSetsAndTestsTheJumpFlag()
+	{
+		// uint i = 0; while (true) { switch (i & 3) { case 2: exit with i; default: i++; if (i >= x) exit with i; } }
+		DxilTestShader shader = PixelShader();
+		DxilModuleBuilder m = shader.Module;
+		m.SetBlockCount(4);
+		Value limit = m.Cast(3, LoadInput(shader, 0, 0), m.Int32);
+		m.Branch(1);
+		Value next = m.Forward(m.Int32);
+		Value index = m.Phi(m.Int32, (m.Int(0), 0), (next, 2));
+		m.Switch(m.Binary(10, index, m.Int(3)), 2, (m.Int(2), 3));
+		DxilModuleBuilder.Bind(next, m.Binary(0, index, m.Int(1)));
+		m.Branch(m.Compare(36, next, limit), 1, 3);
+		Value result = m.Phi(m.Int32, (index, 1), (next, 2));
+		for (int i = 0; i < 4; i++)
+		{
+			StoreOutput(shader, i, m.Cast(5, result, m.Float));
+		}
+		m.Return();
+
+		UShaderProgram program = Convert(shader);
+		string hlsl = WriteFragment(program);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(Control(program)).IsEquivalentTo(new UsilInstructionType[]
+			{
+				UsilInstructionType.Loop, UsilInstructionType.Break, UsilInstructionType.IfTrue, UsilInstructionType.Break, UsilInstructionType.EndIf,
+				UsilInstructionType.Break, UsilInstructionType.IfTrue, UsilInstructionType.Break, UsilInstructionType.EndIf, UsilInstructionType.EndLoop,
+				UsilInstructionType.Return,
+			});
+			await AssertCompiles(hlsl);
+		}
+	}
+
+	[Test]
 	public async Task PhisThatSwapValuesAreCopiedThroughScratchComponents()
 	{
 		// a and b trade places on every iteration; copying a then b in place would lose the old a.

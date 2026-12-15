@@ -59,6 +59,7 @@ internal sealed partial class DxilToUsil
 	private int arrayCount;
 	private bool reportedDouble;
 	private bool reportedWideInteger;
+	private UsilOperand? jumpFlag;
 
 	/// <summary>
 	/// Creates a converter for the entry function of <paramref name="info"/>.
@@ -329,8 +330,40 @@ internal sealed partial class DxilToUsil
 						_ => UsilInstructionType.Return,
 					});
 					break;
+				case DxilFlagNode flag:
+					Emit(UsilInstructionType.Move, GetJumpFlag(), new UsilOperand(flag.Value));
+					break;
+				case DxilFlagCheckNode check:
+					{
+						UsilOperand taken = AllocateLane();
+						Emit(UsilInstructionType.Equal, taken, GetJumpFlag(), new UsilOperand(check.Id)).IsIntVariant = true;
+						UsilInstruction test = new();
+						test.InstructionType = UsilInstructionType.IfTrue;
+						test.SrcOperands.Add(new UsilOperand(taken));
+						output.Add(test);
+						EmitNodes(check.Body);
+						AddControl(UsilInstructionType.EndIf);
+					}
+					break;
 			}
 		}
+	}
+
+	/// <summary>
+	/// The register component of the jump flag of <see cref="DxilFlagNode"/>, cleared at the start of the program.
+	/// </summary>
+	private UsilOperand GetJumpFlag()
+	{
+		if (jumpFlag is null)
+		{
+			jumpFlag = AllocateLane();
+			UsilInstruction clear = new();
+			clear.InstructionType = UsilInstructionType.Move;
+			clear.DestOperand = new UsilOperand(jumpFlag);
+			clear.SrcOperands.Add(new UsilOperand(0));
+			prologue.Add(clear);
+		}
+		return new UsilOperand(jumpFlag);
 	}
 
 	private void EmitPhiCopies(LlvmBasicBlock from, LlvmBasicBlock to)
