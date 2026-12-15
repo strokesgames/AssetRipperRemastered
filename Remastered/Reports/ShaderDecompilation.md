@@ -4,7 +4,7 @@
 
 Unity games ship their shaders compiled: ShaderLab state (passes, tags, blending, stencil, properties) plus one compiled program per graphics API and keyword variant. AssetRipper exports them as dummy shaders by default: the properties and fallback are kept, but the shader code is a generic opaque surface shader, so every material looks the same. AssetRipper once had a shader decompiler and removed it in October 2025, closing the bug reports that went with it.
 
-Shader Decompilation (Beta) brings decompilation back as an option. With it on, each shader is exported as ShaderLab with HLSL rebuilt from the shader's compiled programs, so materials keep their real shading. Any shader that cannot be decompiled is exported as the same dummy shader as before, so turning the option on never makes a shader worse.
+Shader Decompilation (Beta) brings decompilation back as an option, for Direct3D 11 (DXBC and DXIL), Vulkan, OpenGL ES, OpenGL Core and Metal programs. With it on, each shader is exported as ShaderLab with HLSL rebuilt from the shader's compiled programs, so materials keep their real shading. Any shader that cannot be decompiled is exported as the same dummy shader as before, so turning the option on never makes a shader worse.
 
 ## Using it
 
@@ -13,7 +13,7 @@ Shader Decompilation (Beta) brings decompilation back as an option. With it on, 
 | Setting | Default | Effect |
 |---|---|---|
 | Shader Decompilation (Beta) (`EnableShaderDecompilation`) | off | Shaders are exported as decompiled ShaderLab with HLSL instead of dummy shaders, with a dummy shader fallback per shader. Applies when the Shader Export Format is Dummy Shader (or Decompilation, which the free edition exports as dummies); the Yaml Asset format is never replaced. |
-| Shader Graph Reconstruction (Beta) (`EnableShaderGraphReconstruction`) | off | For shaders made with Shader Graph, also writes a `.shadergraph` file next to the decompiled shader, when a reconstructor is available (see [Shader Graph Reconstruction](#shader-graph-reconstruction-beta)). Needs Shader Decompilation; without it, the setting is ignored with a log warning. |
+| Shader Graph Reconstruction (Beta) (`EnableShaderGraphReconstruction`) | off | Experimental. For shaders made with Shader Graph (Universal Render Pipeline Lit and Unlit targets), also writes an editable graph rebuilt from the compiled shader, `<shader file> (Reconstructed).shadergraph`, next to the decompiled shader (see [Shader Graph Reconstruction](#shader-graph-reconstruction-beta)). It is not the original graph. Needs Shader Decompilation; without it, the setting is ignored with a log warning. |
 
 Both settings apply when the export runs, so a loaded game does not have to be loaded again after changing them.
 
@@ -31,7 +31,7 @@ For every shader asset:
 | Nothing could be decompiled: no supported graphics API, every program unsupported, a decompiler error, or a project for Unity before 5.6 | The dummy shader, exactly as without the option | `DummyFallback` |
 | The shader asset holds its own source text (some old or editor-built shaders) | That text, as AssetRipper already does | `Source` |
 
-A shader is decompiled from one graphics API: Direct3D 11 when the game has it, otherwise the first of Vulkan, OpenGL ES 3, OpenGL Core and Metal that it has. A shader that is only partly decompiled (for example one pass uses a geometry program, or a few variants fail) is still exported decompiled, because the rest of it is real; the report lists what is missing.
+A shader is decompiled from one graphics API: Direct3D 11 when the game has it, otherwise the first of Vulkan, Metal, OpenGL ES 3, OpenGL Core and OpenGL ES 2 that it has. Whatever the source API, the output is HLSL in Direct3D's conventions, so the exported shaders work in a Windows editor and Unity compiles them for every platform. A shader that is only partly decompiled (for example one pass uses a geometry program, or a few variants fail) is still exported decompiled, because the rest of it is real; the report lists what is missing.
 
 The decompiled ShaderLab keeps the properties with their attributes and defaults, the sub-shader and pass tags, LOD, every render state (blending per render target, depth, culling, stencil with property references, color mask, offset, conservative rasterization), `UsePass`, `GrabPass`, `Fallback`, `CustomEditor`, `CustomEditorForRenderPipeline` and `Dependency`. Each pass has one `HLSLPROGRAM` with:
 
@@ -47,15 +47,25 @@ Unsupported instructions are never silently dropped: an instruction the decompil
 | Graphics API | Programs | Status in this beta |
 |---|---|---|
 | Direct3D 11 / 12 | DXBC (Shader Model 4.0 and 5.0) | Decompiled: vertex and fragment programs |
-| Direct3D 11 / 12 | DXIL (Shader Model 6, `#pragma use_dxc`) | Not decompiled; the affected variants are stubs, and a shader with nothing else falls back to the dummy shader |
-| Vulkan | SPIR-V (SMOL-V compressed) | Not decompiled yet; dummy fallback |
-| OpenGL ES 3, OpenGL Core | GLSL | Not decompiled yet; dummy fallback |
-| Metal | MSL | Not decompiled yet; dummy fallback |
-| Direct3D 9, OpenGL ES 2, Direct3D 11 feature level 9 | | Not decompiled; dummy fallback |
+| Direct3D 11 / 12 | DXIL (Shader Model 6, `#pragma use_dxc`) | Decompiled: vertex and fragment programs, written for Shader Model 5 |
+| Vulkan | SPIR-V (SMOL-V compressed) | Decompiled: vertex and fragment programs |
+| OpenGL ES 3, OpenGL Core, OpenGL ES 2 | GLSL | Decompiled: vertex and fragment programs |
+| Metal | MSL | Decompiled: vertex and fragment programs |
+| Direct3D 9, Direct3D 11 feature level 9 | | Not decompiled; dummy fallback |
 
-Within Direct3D 11 programs, geometry, hull and domain programs are not converted: the pass keeps its vertex and fragment programs and is reported as partial. Compute shaders are a different asset type and are exported as before.
+On every API, geometry, hull and domain programs (and Metal tessellation, mesh and object functions) are not converted: the pass keeps its vertex and fragment programs and is reported as partial. Compute shaders are a different asset type and are exported as before.
 
-Windows games of Unity 2019 and later usually contain only Direct3D 11 programs, which Direct3D 12 players also use. Android games usually have Vulkan and OpenGL ES 3 programs, and macOS and iOS games Metal programs; their shaders are listed in the report with the dummy fallback until those converters are added.
+How each converter works and what it does not cover yet:
+
+- **DXBC** is read instruction by instruction into an intermediate form and written as HLSL. Raw or structured UAV stores, atomics, double precision and shader interfaces are not translated yet; each becomes an `// ERROR:` comment and the stage is partial.
+- **DXIL** is read from its LLVM bitcode, its control flow is rebuilt into structured `if`, loops and `switch`, and it goes through the same HLSL writer. Wave, quad, atomic, barrier, sample-position and 64-bit operations and some others are not translated yet (`// ERROR:` comment, stage partial), and double and 64-bit integer math is computed in 32 bits and reported. A loop break from inside a `switch` and multi-level breaks fail the stage with a reason.
+- **Vulkan** programs are read from Unity's stage table and SMOL-V, and their SPIR-V is converted to the same intermediate form as DXBC: about 120 opcodes and most of GLSL.std.450, images, structured control flow, and Unity's binding layout. Unity's flip of the y coordinate for Vulkan is removed, and the per-stage constant buffers are merged back into `$Globals`.
+- **OpenGL** programs are GLSL text. They are translated to HLSL by a GLSL parser: `mod`, matrix order, texture functions and samplers, bit operations, Unity's multiview and storage buffers. OpenGL compiles with OpenGL's conventions (reversed depth off, texture origin at the bottom, mobile quality paths), and those remain in the code, so depth, shadow and fog code can differ slightly from the Direct3D original. External OES textures (video decoding), images, framebuffer fetch and sampler arrays are not supported; those variants fail with a reason. OpenGL Core and OpenGL ES 2 share the translator but are covered only by unit tests.
+- **Metal** programs are MSL text, translated to HLSL by an MSL parser. Function constants are fixed to Direct3D's behavior. Precompiled Metal libraries have no source and fail with a reason; `sample_compare` with a level, bias or gradient, cube texture reads, device-memory atomics and a few built-ins are not supported (reported per stage).
+
+Normal maps differ between platforms: Android and other mobile builds sample them as RGB, while Direct3D and desktop builds store two channels (DXT5nm or BC5). The OpenGL converter rewrites the samples of textures that the shader's properties mark `[Normal]`, so they read correctly in an editor; the Vulkan and Metal converters do not yet (see [Limitations](#limitations)).
+
+Windows games of Unity 2019 and later usually contain only Direct3D 11 programs, which Direct3D 12 players also use. Android games usually have Vulkan and OpenGL ES 3 programs (Vulkan is preferred), and macOS and iOS games Metal programs.
 
 ## The shader recovery report
 
@@ -73,69 +83,91 @@ Statuses: `Ok` means every pass with programs was decompiled; `Partial` means ou
 
 ## Results
 
-The numbers come from the Debug build, with one export per configuration, unless noted.
+The numbers come from the Debug build, with one export per configuration and both beta settings on, unless noted.
 
-**Content Warning** (Unity 6000.0, Windows, Direct3D 11): the project has 141 shader assets; the game's other shaders are Unity's built-in shaders, which the export references instead of copying. 132 are decompiled completely, and 9 are URP shaders whose passes were stripped from the build, written as ShaderLab without sub-shaders. No shader falls back to the dummy shader; 366 passes and 3,119 of 3,119 variants are written. The export took 76 to 85 s with the option and 59 s without it, of which the decompiler itself took 3.6 to 5.4 s; the decompiled shaders take 37 MB. Without the option, the same 141 shader files are written, all of them dummy shaders, and no report.
+**Content Warning** (Unity 6000.0, Windows, Direct3D 11): the project has 141 shader assets; the game's other shaders are Unity's built-in shaders, which the export references instead of copying. 132 are decompiled completely, and 9 are URP shaders whose passes were stripped from the build, written as ShaderLab without sub-shaders. No shader falls back to the dummy shader; 366 passes and 3,119 of 3,119 variants are written. The game's one URP Unlit Shader Graph is rebuilt completely as nodes, and its fullscreen Shader Graph is reported as unsupported. The export took about 80 s with the option and 59 s without it, of which the decompiler itself took about 5 s; the decompiled shaders take 37 MB. Without the option, the same 141 shader files are written, all of them dummy shaders, and no report.
 
 **Shader test corpus.** A project with original test shaders (unlit, hand-written URP lit with normal maps, emission, alpha clip and shadows, transparent with stencil and vertex animation, integer and loop heavy math, the URP lit shader compiled with DXC, and two Shader Graphs), built for Windows, Android and macOS:
 
-| Build | Shaders | Decompiled | Without passes | Dummy fallback | Notes |
-|---|---|---|---|---|---|
-| Windows (Direct3D 11) | 43 | 36 | 6 | 1 | The fallback is the shader compiled with `#pragma use_dxc`, whose programs are DXIL |
-| Android (Vulkan, OpenGL ES 3) | 43 | 0 | 6 | 37 | Vulkan is not decompiled yet |
-| macOS (Metal) | 43 | 0 | 6 | 37 | Metal is not decompiled yet |
+| Build | Decompiled from | Shaders | Decompiled | Without passes | Dummy fallback | Variants written | Shader Graphs rebuilt |
+|---|---|---|---|---|---|---|---|
+| Windows | Direct3D 11 (DXBC, one shader DXIL) | 43 | 37 | 6 | 0 | 1,039 of 1,039 | 2 (one complete, one partial: occlusion) |
+| Android | Vulkan | 43 | 37 | 6 | 0 | 1,039 of 1,039 | 0 (needs Direct3D 11 programs) |
+| macOS | Metal | 43 | 37 | 6 | 0 | 1,039 of 1,039 | 0 (needs Direct3D 11 programs) |
 
 The export logs have no errors.
 
-**Unity compiles the output.** The decompiled shaders of both Windows exports were imported into a new Unity 6000.0.79f1 project, and every pass was compiled with Unity's own shader compiler through `ShaderData.Pass.CompileVariant`: for Direct3D 11 with no keywords and with each of up to 12 of the shader's keywords, and for Vulkan, OpenGL ES 3 and Metal (through Unity's cross-compiler) with no keywords.
+**Unity compiles the output.** The decompiled shaders and rebuilt graphs of each export were imported into a new Unity 6000.0.79f1 project with the Universal Render Pipeline, and every pass was compiled with Unity's own shader compiler through `ShaderData.Pass.CompileVariant`: for Direct3D 11 with no keywords and with each of up to 12 of the shader's keywords, and for Vulkan, OpenGL ES 3 and Metal (through Unity's cross-compiler) with no keywords.
 
-| Export | Shaders imported without errors | Direct3D 11 compiles | Vulkan | OpenGL ES 3 | Metal |
+| Export | Imported without errors | Direct3D 11 | Vulkan | OpenGL ES 3 | Metal |
 |---|---|---|---|---|---|
-| Content Warning | 141 of 141 | 6,884 of 6,884 | 838 of 838 | 838 of 838 | 838 of 838 |
-| Shader corpus (Windows) | 43 of 43 | 1,778 of 1,778 | 256 of 256 | 256 of 256 | 256 of 256 |
+| Content Warning | 142 of 142 (141 shaders, 1 graph) | 7,094 of 7,094 | 852 of 852 | 852 of 852 | 852 of 852 |
+| Corpus, Windows | 45 of 45 (43 shaders, 2 graphs) | 2,368 of 2,368 | 296 of 296 | 296 of 296 | 296 of 296 |
+| Corpus, Android (from Vulkan) | 43 of 43 | 1,868 of 1,868 | 256 of 256 | 256 of 256 | 256 of 256 |
+| Corpus, macOS (from Metal) | 43 of 43 | 1,848 of 1,848 | 256 of 256 | 256 of 256 | 256 of 256 |
 
-The counts leave out the shaders without passes, for which Unity substitutes its error shader. The first import found two ShaderLab problems that the Direct3D compiler check cannot see, both fixed before these numbers: property defaults written with exponents (`1E-05`, and Integer properties, whose default Unity stores as the bits of an int) and sub-shaders without passes.
+The counts leave out the shaders without passes, for which Unity substitutes its error shader. Earlier imports found two ShaderLab problems that the Direct3D compiler check cannot see, both fixed before these numbers: property defaults written with exponents (`1E-05`, and Integer properties, whose default Unity stores as the bits of an int) and sub-shaders without passes.
 
-The decompiler's own test tool compares the programs too: it decompiles all 195 shaders of Content Warning including Unity's built-in ones, compiles every written variant with the Direct3D shader compiler and compares the result with the original programs. 3,389 of 3,389 variants compile (vertex and fragment), 84.5% of the recompiled stages have exactly the original interface (input and output signatures, every constant buffer member at its offset, every resource in its register), 97.1% are within 10% of the original instruction count, and the mean opcode similarity is 0.988. The remaining interface differences are mostly constant buffers bound to different registers in the vertex and fragment programs, which does not matter to Unity because it reflects bindings after compiling.
+**Compared with the original programs.** The decompiler's test tool recompiles every written variant with the Direct3D shader compiler and compares the result with the original programs:
 
-Compiling is not the same as rendering the same: the decompiled shaders have not yet been compared with the originals on screen.
+- Direct3D 11: all 195 shaders of Content Warning including Unity's built-in ones; 3,389 of 3,389 variants compile, 84.5% of the recompiled stages have exactly the original interface (signatures, every constant buffer member at its offset, every resource in its register), 97.1% are within 10% of the original instruction count, and the mean opcode similarity is 0.988.
+- DXIL: the corpus shader compiled with DXC is the same source as one compiled with FXC. Its decompiled programs, recompiled with FXC, match the FXC programs' interface in 32 of 32 stages; the vertex, shadow and depth stages have identical opcode histograms, and the overall similarity is 0.958.
+- Vulkan, OpenGL ES and Metal, compared with the Direct3D 11 build of the same corpus: mean opcode similarity 0.979 (Vulkan), 0.970 (OpenGL ES) and 0.985 (Metal). The remaining differences are mostly real platform differences: mobile quality paths, OpenGL's depth and fog conventions, and uniforms or inputs the mobile compilers removed.
+- OpenGL ES on real games: in five Android and Quest game builds, 11,173 of 11,245 GLSL programs (99.4%) are translated and compile; the rest are video decoding programs that use external OES textures.
 
-**Release build.** The Native AOT publish has the same three trim and AOT warnings as before (SwaggerThemes and SharpGLTF) and no new ones. The Windows x64 executable is 143.1 MB, 1.7 MB more than the build of 2026-12-13 without the decompiler. Its exports of Content Warning and the Windows corpus write the same shader files, byte for byte, as the Debug build.
+**Rendering.** The corpus test scene was rendered in Unity with the decompiled shaders in place of the originals and compared with reference renders of the original project, on separate branches before they were merged:
+
+- Direct3D 11: the unlit, lit and transparent shaders render identically to the originals.
+- Vulkan: the unlit, transparent and math shaders render identically, and the lit shaders without normal maps within one level. With normal maps, the lit shaders differ, because Android programs read normal maps in a different encoding (see [Limitations](#limitations)).
+- OpenGL ES: 20 of 20 images match, 12 pixel for pixel and 8 within one level in at most 644 pixels.
+- Metal: 16 of 20 images are pixel-identical and 4 differ by at most one level in a few pixels.
+- Shader Graph: with the two rebuilt corpus graphs in place of the originals, both render pixel-identically to the originals.
+
+Content Warning's decompiled shaders were also compared with the game's store screenshots in matched views: colors and brightness agree within a few percent, and no difference could be traced to a decompiled shader. Bloom and the game's runtime post-processing account for the differences that remain.
+
+**Release build.** The Native AOT publish has the same three trim and AOT warnings as before (SwaggerThemes and SharpGLTF) and no new ones. The Windows x64 executable is 146.1 MB, 4.6 MB (3.3%) more than the build of 2026-12-13 without the decompiler.
 
 ## Shader Graph Reconstruction (beta)
 
-Shader Graph Reconstruction is wired into the export, but this build has no reconstructor, so it does not write graphs yet. With it on, shaders that look like Shader Graph output are listed in the report as `Unavailable`, with the evidence: the `ShaderGraphShader` tag that Shader Graph 12 and later put on every sub-shader and pass (with its `ShaderGraphTargetId`, such as `UniversalLitSubTarget`), or a material editor whose name contains "ShaderGraph" for older versions. The decompiled shader is exported either way.
+> **Experimental.** A reconstructed graph is rebuilt from the compiled shader. It is not the original graph: node layout, names, groups, sub-graphs and unused nodes are gone, and parts that cannot be expressed as nodes are kept as code in Custom Function nodes. A sticky note in each graph and the report say so.
 
-How a reconstructor plugs in:
+With Shader Graph Reconstruction on, shaders made with Shader Graph are detected (the `ShaderGraphShader` tag that Shader Graph 12 and later put on every sub-shader and pass, with its `ShaderGraphTargetId`, or a material editor named after Shader Graph in older versions). For Universal Render Pipeline **Lit** and **Unlit** graphs with Direct3D 11 programs, an editable graph is rebuilt:
 
-- It implements `IShaderGraphReconstructor` (`Source/AssetRipper.ShaderDecompiler/Reconstruction`): `Reconstruct(shader, decompilation, origin)` gets the shader asset, the full decompilation result (including failed ones) and the detected Shader Graph evidence or null, and returns a `ShaderGraphReconstructionResult` with a status, reasons and the `.shadergraph` text.
-- It is installed once with `ShaderGraphReconstructorRegistry.Reconstructor`. The export reads it when it starts and names it in the report.
-- It returns `Skipped` for shaders it does not handle; those are left out of the report unless they carried Shader Graph evidence.
+- **Blackboard:** the material properties with their names, reference names, defaults and flags, and the graph's keywords as boolean keywords.
+- **Graph settings:** surface type, blending, alpha clipping, render face, depth write and test, shadows and, for Lit, the workflow and normal space.
+- **Blocks:** each output block (base color, normal, metallic, smoothness, emission, alpha, vertex position and the others) is traced back through the decompiled fragment or vertex program. Patterns that map to nodes become nodes: texture samples (including normal maps and texture arrays), tiling and offset, arithmetic, lerp, dot and normalize, time, position and normal, and transforms. Anything else is written as HLSL in a Custom Function node, and constants the compiler folded become constant values.
+- **Status:** a graph whose blocks were all rebuilt is `Reconstructed`. A block whose value cannot be recovered keeps its default and makes the graph `Partial`; occlusion is the common case, because a constant occlusion is folded into the lighting. Unsupported targets or graphics APIs are `Failed`, with the reason, and no graph is written.
 
-What the export does with the result:
+What the export writes:
 
-- A graph with status `Ok` or `Partial` and text is written next to the decompiled shader as `<shader file name>.shadergraph`, without a `.meta` file, so Unity assigns it a GUID and the Shader Graph importer when the project opens. The report records the path and the outcome (`Reconstructed` or `Partial`).
-- The decompiled `.shader` stays the asset that materials reference, so a missing or wrong graph never breaks a material. Making the graph the referenced asset would mean changing every material's shader reference to the graph's sub-asset, which is left for when reconstruction is reliable.
-- The graph defines its own shader name; a reconstructor should give it one that differs from the original shader's, so both can be imported side by side.
-- A reconstructor that throws or returns an empty graph is reported as `Failed` with the reason, and the export continues.
+- The graph is written next to the decompiled shader as `<shader file> (Reconstructed).shadergraph`, without a `.meta` file, so Unity assigns it a GUID and the Shader Graph importer when the project opens. Its shader name is the original's with " (Reconstructed)" added, so both import side by side.
+- The decompiled `.shader` stays the asset that materials reference, so a missing or wrong graph never breaks a material. To use the graph, assign it to the material.
+- The report lists every Shader Graph shader with its evidence, target, outcome, the blocks that are not plain nodes and the reasons.
+- A reconstruction that fails is reported as `Failed` with the reason, and the export continues.
+
+Not supported yet: HDRP, Sprite, Decal, Fullscreen, Canvas and Built-in targets; Vulkan, OpenGL and Metal programs (the graph is rebuilt from Direct3D 11 programs only); the specular workflow and clear coat; inline sampler states (samples use the texture's sampler); loops, switches and integer arithmetic (the block becomes code or is not recovered); screen position and other custom interpolators as graph inputs. Only one keyword variant per pass is read, so code that only other keyword states run is not in the graph. Graphs import in Unity 6000.0 (Shader Graph 17) and 2022.3 (Shader Graph 14).
+
+For other reconstructors: the export calls the `IShaderGraphReconstructor` installed in `ShaderGraphReconstructorRegistry.Reconstructor` (`Source/AssetRipper.ShaderDecompiler/Reconstruction`), which gets the shader, the decompilation result and the detected Shader Graph evidence, and returns a status, reasons and the graph text.
 
 ## Limitations
 
-- Only Direct3D 11 DXBC programs are decompiled. Vulkan, OpenGL ES, OpenGL Core, Metal and DXIL programs give dummy fallbacks for now.
-- Geometry, hull and domain programs are not converted, and raw or structured UAV stores, atomics, double precision and shader interfaces are reported as unsupported instructions.
-- The HLSL is low level: registers become variables (`tmp0`, `itmp0`), inputs and outputs are copied through register variables, matrix multiplications are unrolled and loops with conditional exits use `if (...) { break; }`. It compiles and matches the original closely, but it is not the shader's original source.
+- Geometry, hull and domain programs, Metal tessellation, mesh and object functions, and compute programs are not converted.
+- Each converter has instructions it does not translate yet (listed under [Platforms](#platforms)); they are marked `// ERROR:` in the HLSL or fail the variant, and the report always says so.
+- Normal maps: Android (Vulkan) programs read normal maps as RGB, while an editor on Windows stores them with two channels, so lit shaders decompiled from Vulkan programs shade normal-mapped surfaces differently. The OpenGL converter corrects samples of `[Normal]` textures; the Vulkan and Metal converters do not yet.
+- OpenGL programs keep OpenGL's conventions (reversed depth off, texture origin at the bottom, mobile quality paths), and mobile programs (OpenGL ES, Metal) keep only the uniforms and inputs they use, so their constant buffer layouts can differ from the Direct3D original. Unity binds by name, so this does not stop them from working.
+- The HLSL is low level: registers become variables (`tmp0`, `itmp0`, or the platform compiler's names such as `u_xlat0`), inputs and outputs are copied through register variables, matrix multiplications are unrolled and loops with conditional exits use `if (...) { break; }`. It compiles and matches the original closely, but it is not the shader's original source.
 - The decompiled shaders are self-contained: they do not include Unity's shader libraries (`UnityCG.cginc`, the URP or HDRP ShaderLibrary), so they work without those packages but do not pick up later changes to them. The SRP Batcher needs `UnityPerMaterial` to be identical in every pass, which is not guaranteed yet.
 - Vertex and fragment programs of one variant that bind a constant buffer to different registers, or declare it with different sizes, cannot both be matched by one declaration; the recompiled program then differs in its bindings. Unity reflects bindings after compiling, so this is cosmetic.
 - Only the keyword variants in the build are decompiled. The `multi_compile` lines let Unity compile other combinations of the same keywords, which then use the default variant (the one without keywords, or else the one with the fewest).
 - Projects for Unity versions before 5.6 always get the dummy shader, because `HLSLPROGRAM` blocks need Unity 5.6.
 - Decompiled shaders are larger than the originals' source: about 37 MB for Content Warning's 141 shaders.
 - The dummy fallback is AssetRipper's dummy shader exporter, unchanged. It writes property defaults the way the decompiler did before the fix above, so a fallback shader with an Integer property, or a default small or large enough to be written with an exponent, does not parse in Unity.
-- Decompiled shaders have been compiled in Unity but not yet compared with the originals on screen.
-- Shader Graph Reconstruction has no reconstructor in this build.
+- Validation coverage is uneven: Vulkan was also checked on Android builds of Unity 2021.3, 2022.3, 6000.0 and 6000.3 (every variant compiles), but OpenGL Core and OpenGL ES 2 are covered only by unit tests, DXIL by one corpus shader and synthetic tests, and Metal by one macOS build of Unity 6000.0 (no iOS build).
+- Shader Graph Reconstruction: see [its section](#shader-graph-reconstruction-beta).
 
 ## Implementation
 
-- `Source/AssetRipper.ShaderDecompiler`: the decompiler. `ShaderDecompilation.Decompile(shader)` returns the ShaderLab text and a report per pass, variant and stage. Failures are contained per stage, variant and pass. The `Reconstruction` folder has the Shader Graph hook and `ShaderGraphOrigin`, the Shader Graph detection.
+- `Source/AssetRipper.ShaderDecompiler`: the decompiler. `ShaderDecompilation.Decompile(shader)` returns the ShaderLab text and a report per pass, variant and stage. Failures are contained per stage, variant and pass. Folders: `Blobs` and `Programs` (Unity's shader data and variant collection), `DirectX` (DXBC), `Dxil`, `Vulkan` (SPIR-V and SMOL-V), `Gles` (GLSL), `Metal` (MSL), `Usil` (the intermediate form and its passes), `Hlsl` and `ShaderLab` (the writers), `ShaderGraph` (the reconstructor), `Reconstruction` (the export's Shader Graph hook and detection), `Validation` (the checks the test tool uses).
 - `Source/AssetRipper.Export.UnityProjects/Shaders/Decompilation`: `DecompiledShaderExporter` (decompiles each shader, writes the text or the dummy fallback, calls the Shader Graph reconstructor), `ShaderRecoveryExport` (adds the exporter when the settings ask for it and keeps the report of the game's last export), `ShaderRecoveryReportPostExporter` and `ShaderRecoveryReportWriter` (the report).
 - Upstream files: `ExportHandler.cs` gets one line that attaches the exporter and one line for the report post-exporter; `ExportSettings.cs` gets the two settings; `SettingsPage.cs` gets two calls that open and close the tabs (the tabs and the Additional Features tab are in `SettingsPage.AdditionalFeatures.cs`). `ProjectExporter.Overrides.cs` is unchanged, so the Shader Export Format options work as before.
 - The decompiler writes no files and starts no processes. The Direct3D compiler wrapper in the decompiler project is used only by the test tool and the tests, not by the export.

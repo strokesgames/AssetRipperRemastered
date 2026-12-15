@@ -146,7 +146,7 @@ Script GUIDs and fileIDs are deterministic: they are computed by the same script
 
 Unlike `POST /Settings/Update`, an update changes only the settings it names. Enum values are accepted by name (any case) or number, Unity versions as strings. Import and processing settings, Script Content Level and Just Make It Compile take effect at the next load (`requiresReload`); the others apply to the next export. By default the settings file is written or deleted exactly as the settings page does it, following `SaveSettingsToDisk`; `persist: false` leaves the file alone.
 
-The Remastered settings are `ScriptContentLevel` (its `Level3` value), `JustMakeItCompile`, `RestorePackageScriptReferences` and `EnableStaticMeshSeparation`. `EnableAssetDeduplication` is listed but has no effect.
+The Remastered settings are `ScriptContentLevel` (its `Level3` value), `JustMakeItCompile`, `RestorePackageScriptReferences`, `EnableStaticMeshSeparation`, `EnableShaderDecompilation` and `EnableShaderGraphReconstruction`. `EnableAssetDeduplication` is listed but has no effect.
 
 ```json
 {"name":"settings_update","arguments":{"values":{"JustMakeItCompile":true,"RestorePackageScriptReferences":true,"ScriptExportMode":"Hybrid"}}}
