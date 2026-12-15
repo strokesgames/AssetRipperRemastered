@@ -13,7 +13,8 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Graph;
 /// The function's inputs are the leaves the values read: properties and textures (as ports fed by Property nodes) and mesh
 /// values (fed by UV, Position, Normal Vector and similar nodes). Time, the camera position and the values Unity derives from
 /// texture properties (<c>_ST</c>, <c>_TexelSize</c>, <c>_GlobalMipBias</c>) are read by name, because the generated shader
-/// declares them globally. Subexpressions used more than once become local variables. Port names drop the leading underscore
+/// declares them globally, and so are the pipeline values of <see cref="PipelineGlobals"/>, with stand-ins for Shader Graph's
+/// previews. Subexpressions used more than once become local variables. Port names drop the leading underscore
 /// of property names, so they never collide with the properties themselves.
 /// </remarks>
 /// <param name="converter">The converter that provides the input nodes.</param>
@@ -44,7 +45,13 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 	private readonly Dictionary<VectorExpression, string> locals = [];
 	private readonly Dictionary<VectorExpression, bool> writable = [];
 	private readonly StringBuilder body = new();
+	private readonly HashSet<string> pipelineGlobals = new(StringComparer.Ordinal);
 	private int nextLocal;
+
+	/// <summary>
+	/// The pipeline values (see <see cref="PipelineGlobals"/>) the body reads by name, once <see cref="Finish"/> has run.
+	/// </summary>
+	public IReadOnlyCollection<string> PipelineGlobalsRead => pipelineGlobals;
 
 	/// <summary>
 	/// Whether every leaf of <paramref name="value"/> can be provided to a Custom Function.
@@ -62,19 +69,39 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 		RuntimeHelpers.EnsureSufficientExecutionStack();
 		bool result = value.Kind switch
 		{
-			VectorKind.Source => value.Source.Kind switch
-			{
-				SgSourceKind.Property => converter.FindProperty(value.Source.Name) is { IsTexture: false },
-				SgSourceKind.Semantic => value.Source.Name is not (SgSource.TangentSign or SgSource.PixelPosition),
-				SgSourceKind.Global => SgExpressionQueries.IsSurfaceGlobal(value.Source.Name),
-				_ => false,
-			},
+			VectorKind.Source => CanProvide(value.Source),
 			VectorKind.Sample => converter.FindProperty(value.Texture!.Name) is { IsTexture: true } && value.Children.All(CanWrite),
 			VectorKind.Operation => value.Op != SgOp.Unknown && value.Children.All(CanWrite),
 			_ => value.Children.All(CanWrite),
 		};
 		writable[value] = result;
 		return result;
+	}
+
+	/// <summary>
+	/// The part of <see cref="CanWrite"/> that looks at one leaf or sample alone, without its operands, for the report of a value
+	/// that cannot be written.
+	/// </summary>
+	public bool CanProvide(SgExpression leaf)
+	{
+		return leaf.Op switch
+		{
+			SgOp.Unknown => false,
+			SgOp.Source => CanProvide(leaf.Source),
+			SgOp.Sample => converter.FindProperty(leaf.Texture!.Name) is { IsTexture: true },
+			_ => true,
+		};
+	}
+
+	private bool CanProvide(SgSource source)
+	{
+		return source.Kind switch
+		{
+			SgSourceKind.Property => converter.FindProperty(source.Name) is { IsTexture: false },
+			SgSourceKind.Semantic => source.Name is not (SgSource.TangentSign or SgSource.PixelPosition),
+			SgSourceKind.Global => SgExpressionQueries.IsSurfaceGlobal(source.Name) || PipelineGlobals.IsKnown(source.Name),
+			_ => false,
+		};
 	}
 
 	/// <summary>
@@ -126,6 +153,7 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 		{
 			body.Append("// ").Append(line).Append('\n');
 		}
+		int afterHeader = body.Length;
 		List<string> assignments = [];
 		foreach (Output output in outputs)
 		{
@@ -135,6 +163,12 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 		foreach (string assignment in assignments)
 		{
 			body.Append(assignment).Append('\n');
+		}
+		// The stand-ins go before the locals, which may read them.
+		List<string> standIns = PipelineGlobals.GetPreviewStandIns(pipelineGlobals);
+		if (standIns.Count > 0)
+		{
+			body.Insert(afterHeader, string.Concat(standIns.Select(line => line + "\n")));
 		}
 
 		int index = node.Fields.FindIndex(f => f.Key == "m_FunctionBody");
@@ -283,6 +317,11 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 	private string EmitSource(VectorExpression value)
 	{
 		SgSource source = value.Source;
+		if (source.Kind == SgSourceKind.Global && PipelineGlobals.IsKnown(source.Name))
+		{
+			pipelineGlobals.Add(source.Name);
+			return PipelineGlobals.Emit(source.Name, value.Components);
+		}
 		if (source.Kind == SgSourceKind.Global)
 		{
 			return $"{source.Name}.{VectorExpression.Swizzle(value.Components)}";
@@ -391,7 +430,12 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 
 	private static int SemanticWidth(string name)
 	{
-		return name.StartsWith("UV", StringComparison.Ordinal) || name == SgSource.VertexColor ? 4 : name == SgSource.FrontFace ? 1 : 3;
+		return name switch
+		{
+			SgSource.VertexColor or SgSource.ScreenPosition or SgSource.ScreenPositionRaw or SgSource.ScreenPixel => 4,
+			SgSource.FrontFace or SgSource.SceneDepth => 1,
+			_ => name.StartsWith("UV", StringComparison.Ordinal) ? 4 : 3,
+		};
 	}
 
 	private static bool IsBoolean(VectorExpression value)

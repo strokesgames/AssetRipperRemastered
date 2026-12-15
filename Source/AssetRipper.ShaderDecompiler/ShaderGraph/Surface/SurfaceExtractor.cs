@@ -850,7 +850,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		}
 		else
 		{
-			block.Notes.Add($"The {origin} reads values that are not surface inputs (lighting, fog or unrecognized interpolators).");
+			block.Notes.Add($"The {origin} reads values that are not surface inputs (lighting, fog or unrecognized interpolators): {UnreadableInputs.Describe(lanes, IsSurfaceLeaf)}.");
 		}
 	}
 
@@ -884,18 +884,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		}
 		// Deep expressions throw a catchable exception here instead of overflowing the stack, which would end the export.
 		RuntimeHelpers.EnsureSufficientExecutionStack();
-		bool result = expression.Op switch
-		{
-			SgOp.Unknown => false,
-			SgOp.Source => expression.Source.Kind switch
-			{
-				SgSourceKind.Interpolator or SgSourceKind.Attribute => false,
-				SgSourceKind.Global => SgExpressionQueries.IsSurfaceGlobal(expression.Source.Name),
-				_ => true,
-			},
-			SgOp.Sample when !textureNames.Contains(expression.Texture!.Name) => false,
-			_ => true,
-		};
+		bool result = IsSurfaceLeaf(expression);
 		if (result)
 		{
 			foreach (SgExpression child in expression.Children)
@@ -909,6 +898,27 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		}
 		surface[expression] = result;
 		return result;
+	}
+
+	/// <summary>
+	/// The part of <see cref="IsSurface"/> that looks at <paramref name="expression"/> alone, without its operands: whether a
+	/// leaf is an input the surface may read, and whether a sample reads a texture property.
+	/// </summary>
+	private bool IsSurfaceLeaf(SgExpression expression)
+	{
+		return expression.Op switch
+		{
+			SgOp.Unknown => false,
+			SgOp.Source => expression.Source.Kind switch
+			{
+				SgSourceKind.Interpolator or SgSourceKind.Attribute => false,
+				SgSourceKind.Global => SgExpressionQueries.IsSurfaceGlobal(expression.Source.Name)
+					|| (settings.Kind == GraphTargetKind.UniversalUnlit && PipelineGlobals.IsKnown(expression.Source.Name)),
+				_ => true,
+			},
+			SgOp.Sample when !textureNames.Contains(expression.Texture!.Name) => false,
+			_ => true,
+		};
 	}
 
 	private static bool IsSemanticLeaf(SgExpression expression, string name, int component)
