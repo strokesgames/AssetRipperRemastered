@@ -15,6 +15,11 @@ internal sealed partial class SpirvToUsil
 	private const uint DepthLessMode = 15;
 
 	/// <summary>
+	/// The execution mode of a fragment entry point that runs the depth and stencil tests before the program.
+	/// </summary>
+	private const uint EarlyFragmentTestsMode = 9;
+
+	/// <summary>
 	/// The <c>#pragma require</c> feature of the basic wave functions.
 	/// </summary>
 	private const string WaveBasicFeature = "WaveBasic";
@@ -86,6 +91,22 @@ internal sealed partial class SpirvToUsil
 				return Variable.SpecialOutput(UsilOperandType.StencilRef, type, builtIn, GetKind(type));
 			default:
 				return null;
+		}
+	}
+
+	/// <summary>
+	/// Reports the execution modes the decompiled program does not keep: the early fragment tests, which Direct3D writes as
+	/// <c>[earlydepthstencil]</c> on the entry function. Without them, a program that writes to buffers or images also writes
+	/// for pixels that fail the depth test.
+	/// </summary>
+	private void ReportExecutionModes()
+	{
+		foreach (SpirvInstruction mode in module.ExecutionModes)
+		{
+			if (mode.OperandCount >= 2 && mode[0] == entryPoint.Function && mode[1] == EarlyFragmentTestsMode)
+			{
+				Notes.Add("The early fragment tests mode is not written as [earlydepthstencil]; the depth and stencil tests run after the program.");
+			}
 		}
 	}
 

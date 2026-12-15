@@ -209,6 +209,19 @@ internal class SpirvCoverageTests
 	}
 
 	[Test]
+	public async Task EarlyFragmentTestsModeIsReported()
+	{
+		VulkanTestPrograms.Result result = Decompile(Fragment((_, value, _, _) => value, mode: 9));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.FragmentReport.Reasons).Contains(r => r.Contains("[earlydepthstencil]", StringComparison.Ordinal));
+			await Assert.That(result.FragmentReport.Status).IsEqualTo(AssetRipper.ShaderDecompiler.Results.DecompilationStatus.Partial);
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
 	public async Task DepthGreaterModeWritesAConservativeDepth()
 	{
 		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _, interfaceIds) =>
