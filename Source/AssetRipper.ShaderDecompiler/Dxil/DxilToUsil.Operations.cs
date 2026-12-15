@@ -64,6 +64,14 @@ internal sealed partial class DxilToUsil
 					Define(instruction, UsilInstructionType.Divide, new UsilOperand(sine), new UsilOperand(cosine));
 				}
 				break;
+			case DxilOpCode.Atan:
+			case DxilOpCode.Asin:
+			case DxilOpCode.Acos:
+			case DxilOpCode.Hcos:
+			case DxilOpCode.Hsin:
+			case DxilOpCode.Htan:
+				Expand(instruction, opcode, arguments[1]);
+				break;
 			case DxilOpCode.Exp:
 				Unary(instruction, arguments, UsilInstructionType.Exponent2);
 				break;
@@ -483,15 +491,39 @@ internal sealed partial class DxilToUsil
 	private void CreateHandleFromBinding(LlvmInstruction instruction, ReadOnlySpan<LlvmValue> arguments)
 	{
 		// createHandleFromBinding({lower bound, upper bound, space, class}, index, non-uniform)
-		if (arguments[1] is not LlvmConstant { Kind: LlvmConstantKind.Aggregate } binding || binding.Elements.Length < 4
-			|| !TryGetInteger(binding.Elements[0], out long lowerBound) || !TryGetInteger(binding.Elements[2], out long space)
-			|| !TryGetInteger(binding.Elements[3], out long resourceClass) || !TryGetInteger(arguments[2], out long index))
+		if (!TryReadBinding(arguments[1], out DxilResourceClass resourceClass, out _, out _) || !TryGetInteger(arguments[2], out long index))
 		{
 			Unsupported(instruction, "createHandleFromBinding with a dynamic binding");
 			return;
 		}
-		DxilResource? resource = info.Resources.FirstOrDefault(r => r.Class == (DxilResourceClass)resourceClass && r.Space == space && r.LowerBound == lowerBound);
-		slots[instruction] = new DxilHandleSlot((DxilResourceClass)resourceClass, (int)index, resource);
+		slots[instruction] = new DxilHandleSlot(resourceClass, (int)index, FindBoundResource(arguments[1]));
+	}
+
+	/// <summary>
+	/// Reads the constant <c>%dx.types.ResBind</c> of a Shader Model 6.6 handle: lower bound, upper bound, space and class.
+	/// </summary>
+	private static bool TryReadBinding(LlvmValue value, out DxilResourceClass resourceClass, out long lowerBound, out long space)
+	{
+		resourceClass = default;
+		lowerBound = 0;
+		space = 0;
+		if (value is not LlvmConstant { Kind: LlvmConstantKind.Aggregate } binding || binding.Elements.Length < 4
+			|| !TryGetInteger(binding.Elements[0], out lowerBound) || !TryGetInteger(binding.Elements[2], out space)
+			|| !TryGetInteger(binding.Elements[3], out long number))
+		{
+			return false;
+		}
+		resourceClass = (DxilResourceClass)number;
+		return true;
+	}
+
+	private DxilResource? FindBoundResource(LlvmValue binding)
+	{
+		if (!TryReadBinding(binding, out DxilResourceClass resourceClass, out long lowerBound, out long space))
+		{
+			return null;
+		}
+		return info.Resources.FirstOrDefault(r => r.Class == resourceClass && r.Space == space && r.LowerBound == lowerBound);
 	}
 
 	private DxilHandleSlot? GetHandle(LlvmValue value, DxilResourceClass expected)

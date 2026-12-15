@@ -41,6 +41,7 @@ internal sealed partial class DxilToUsil
 	private int laneRegister = -1;
 	private int nextLane = 4;
 	private int arrayCount;
+	private bool reportedDouble;
 
 	/// <summary>
 	/// Creates a converter for the entry function of <paramref name="info"/>.
@@ -139,7 +140,8 @@ internal sealed partial class DxilToUsil
 				DxilInterpolationMode.LinearNoPerspectiveSample => "noperspective sample",
 				_ => string.Empty,
 			};
-			if (modifier.Length == 0 || element.StartRow < 0)
+			// SV_Position is always interpolated without perspective; DXIL states it, HLSL source does not.
+			if (modifier.Length == 0 || element.StartRow < 0 || (element.SemanticKind == DxilSemanticKind.Position && element.Interpolation == DxilInterpolationMode.LinearNoPerspective))
 			{
 				continue;
 			}
@@ -363,6 +365,12 @@ internal sealed partial class DxilToUsil
 
 	private void ConvertInstruction(LlvmInstruction instruction)
 	{
+		if (!reportedDouble && (instruction.Type.Kind == LlvmTypeKind.Double || instruction.Operands.Any(o => o.Type.Kind == LlvmTypeKind.Double)))
+		{
+			// Registers hold 32-bit values here, so doubles are narrowed; the result is close but not exact.
+			reportedDouble = true;
+			Shader.UnsupportedInstructions.Add("double precision values are computed in single precision");
+		}
 		switch (instruction.Opcode)
 		{
 			case LlvmOpcode.Binary:

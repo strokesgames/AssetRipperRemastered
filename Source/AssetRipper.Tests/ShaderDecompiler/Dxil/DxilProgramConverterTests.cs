@@ -55,6 +55,42 @@ internal class DxilProgramConverterTests
 	}
 
 	[Test]
+	public async Task ShaderModel66HandlesAreResolvedFromTheirBinding()
+	{
+		// createHandleFromBinding + annotateHandle instead of createHandle; the texture is bound at t3.
+		DxilTestShader shader = PixelShader();
+		shader.AddTexture(3);
+		shader.AddSampler(1);
+		DxilModuleBuilder m = shader.Module;
+		int binding = m.AddNamedStruct("dx.types.ResBind", m.Int32, m.Int32, m.Int32, m.Int8);
+		int properties = m.AddNamedStruct("dx.types.ResourceProperties", m.Int32, m.Int32);
+		Value fromBinding = m.Operation("createHandleFromBinding", m.Handle, binding, m.Int32, m.Int1);
+		Value annotate = m.Operation("annotateHandle", m.Handle, m.Handle, properties);
+		Value texture = m.Call(fromBinding, 217, m.Aggregate(binding, m.Int(3), m.Int(3), m.Int(0), m.Int(0, m.Int8)), m.Int(3), m.Int(0, m.Int1))!;
+		texture = m.Call(annotate, 216, texture, m.Aggregate(properties, m.Int(2), m.Int(0)))!;
+		Value sampler = m.Call(fromBinding, 217, m.Aggregate(binding, m.Int(1), m.Int(1), m.Int(0), m.Int(3, m.Int8)), m.Int(1), m.Int(0, m.Int1))!;
+		sampler = m.Call(annotate, 216, sampler, m.Aggregate(properties, m.Int(14), m.Int(0)))!;
+		Value sample = m.Call(m.Operation("sample.f32", m.ResourceResult, m.Handle, m.Handle, m.Float, m.Float, m.Float, m.Float, m.Int32, m.Int32, m.Int32, m.Float),
+			60, texture, sampler, LoadInput(shader, 0, 0), LoadInput(shader, 0, 1), m.Undef(m.Float), m.Undef(m.Float), m.Int(0), m.Int(0), m.Undef(m.Int32), m.Undef(m.Float))!;
+		for (int i = 0; i < 4; i++)
+		{
+			StoreOutput(shader, i, m.Extract(sample, i, m.Float));
+		}
+		m.Return();
+
+		UShaderProgram program = Convert(shader);
+		UsilInstruction instruction = program.Instructions.Single(i => i.InstructionType == UsilInstructionType.Sample);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(instruction.SrcOperands[1].RegisterIndex).IsEqualTo(3);
+			await Assert.That(instruction.SrcOperands[2].RegisterIndex).IsEqualTo(1);
+			await AssertCompiles(WriteFragment(program));
+		}
+	}
+
+	[Test]
 	public async Task ABranchWithAPhiBecomesIfElse()
 	{
 		DxilTestShader shader = PixelShader();
@@ -197,6 +233,61 @@ internal class DxilProgramConverterTests
 	}
 
 	[Test]
+	public async Task AConstantGlobalArrayIsCopiedIntoAnIndexableTemporary()
+	{
+		// static const float table[4] = { 1, 2, 3, 4 }; return table[(uint)x];
+		DxilTestShader shader = PixelShader();
+		DxilModuleBuilder m = shader.Module;
+		int arrayType = m.ArrayType(4, m.Float);
+		Value table = m.Global(arrayType, m.Data(arrayType, Bits(1f), Bits(2f), Bits(3f), Bits(4f)));
+		Value index = m.Cast(3, LoadInput(shader, 0, 0), m.Int32);
+		Value element = m.Load(m.ElementPointer(arrayType, m.PointerType(m.Float), table, m.Int(0), index), m.Float);
+		for (int i = 0; i < 4; i++)
+		{
+			StoreOutput(shader, i, element);
+		}
+		m.Return();
+
+		UShaderProgram program = Convert(shader);
+		string hlsl = WriteFragment(program);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("xtmp0[0].x = 1.0;");
+			await Assert.That(hlsl).Contains("xtmp0[3].x = 4.0;");
+			await AssertCompiles(hlsl);
+		}
+	}
+
+	[Test]
+	[Arguments(14, "tan")]
+	[Arguments(15, "acos")]
+	[Arguments(16, "asin")]
+	[Arguments(17, "atan")]
+	[Arguments(18, "cosh")]
+	[Arguments(19, "sinh")]
+	[Arguments(20, "tanh")]
+	public async Task TrigonometricIntrinsicsCompileToWhatFxcEmitsForThem(int opcode, string function)
+	{
+		DxilTestShader shader = PixelShader();
+		DxilModuleBuilder m = shader.Module;
+		Value result = m.Call(m.Operation("unary.f32", m.Float, m.Float), opcode, LoadInput(shader, 0, 0))!;
+		for (int i = 0; i < 4; i++)
+		{
+			StoreOutput(shader, i, result);
+		}
+		m.Return();
+
+		UShaderProgram program = Convert(shader);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.UnsupportedInstructions).IsEmpty();
+			await AssertSameProgram(WriteFragment(program), $"float4 frag(float2 uv : TEXCOORD0) : SV_Target {{ return {function}(uv.x); }}");
+		}
+	}
+
+	[Test]
 	public async Task AnUnsupportedOperationIsReportedAndTheOutputStillCompiles()
 	{
 		DxilTestShader shader = PixelShader();
@@ -309,6 +400,8 @@ internal class DxilProgramConverterTests
 
 		await Assert.That(instructions.Count).IsEqualTo(2);
 	}
+
+	private static ulong Bits(float value) => (uint)BitConverter.SingleToInt32Bits(value);
 
 	private static DxilTestShader PixelShader()
 	{

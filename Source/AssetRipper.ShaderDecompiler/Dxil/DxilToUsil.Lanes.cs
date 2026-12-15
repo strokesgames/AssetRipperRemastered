@@ -104,6 +104,8 @@ internal sealed partial class DxilToUsil
 					return GetResourceKind(arguments[1]);
 				case DxilOpCode.CreateHandle when TryGetInteger(arguments[1], out long resourceClass) && TryGetInteger(arguments[2], out long rangeId):
 					return info.FindResource((DxilResourceClass)resourceClass, rangeId)?.Kind ?? DxilResourceKind.Texture2D;
+				case DxilOpCode.CreateHandleFromBinding when FindBoundResource(arguments[1]) is { } bound:
+					return bound.Kind;
 			}
 		}
 		return DxilResourceKind.Texture2D;
@@ -202,7 +204,8 @@ internal sealed partial class DxilToUsil
 				{
 					return false;
 				}
-				return (DxilOpCode)number is DxilOpCode.FAbs or DxilOpCode.Saturate or DxilOpCode.Cos or DxilOpCode.Sin or DxilOpCode.Exp
+				return (DxilOpCode)number is DxilOpCode.FAbs or DxilOpCode.Saturate or DxilOpCode.Cos or DxilOpCode.Sin or DxilOpCode.Tan
+					or DxilOpCode.Acos or DxilOpCode.Asin or DxilOpCode.Atan or DxilOpCode.Hcos or DxilOpCode.Hsin or DxilOpCode.Htan or DxilOpCode.Exp
 					or DxilOpCode.Frc or DxilOpCode.Log or DxilOpCode.Sqrt or DxilOpCode.Rsqrt or DxilOpCode.RoundNearestEven
 					or DxilOpCode.RoundNegativeInfinity or DxilOpCode.RoundPositiveInfinity or DxilOpCode.RoundZero
 					or DxilOpCode.FMax or DxilOpCode.FMin or DxilOpCode.IMax or DxilOpCode.IMin or DxilOpCode.UMax or DxilOpCode.UMin

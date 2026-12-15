@@ -11,6 +11,7 @@ namespace AssetRipper.Tests.ShaderDecompiler.Dxil;
 internal sealed class DxilModuleBuilder
 {
 	private readonly List<(uint Code, ulong[] Operands, string Name)> types = [];
+	private readonly List<(int ValueType, Value Initializer, Value Value)> globals = [];
 	private readonly List<(string Name, int Type, bool IsDeclaration, Value Value)> functions = [];
 	private readonly List<(int Type, uint Code, ulong[] Operands, Value Value, Value[] Elements)> constants = [];
 	private readonly List<Instruction> instructions = [];
@@ -205,6 +206,26 @@ internal sealed class DxilModuleBuilder
 	}
 
 	/// <summary>
+	/// A constant global of <paramref name="valueType"/>, such as a static const array; the value is its address.
+	/// </summary>
+	public Value Global(int valueType, Value initializer)
+	{
+		Value result = new(PointerType(valueType));
+		globals.Add((valueType, initializer, result));
+		return result;
+	}
+
+	/// <summary>
+	/// A constant array or vector of raw element values (integers, or the IEEE bits of floats).
+	/// </summary>
+	public Value Data(int type, params ulong[] elements)
+	{
+		Value result = new(type);
+		constants.Add((type, 22, elements, result, []));
+		return result;
+	}
+
+	/// <summary>
 	/// A stand-in for a value defined later, such as the back-edge value of a phi; see <see cref="Bind"/>.
 	/// </summary>
 	public Value Forward(int type) => new(type);
@@ -374,6 +395,10 @@ internal sealed class DxilModuleBuilder
 	public byte[] Build()
 	{
 		int id = 0;
+		foreach ((int _, Value _, Value value) in globals)
+		{
+			value.Id = id++;
+		}
 		foreach ((string _, int _, bool _, Value value) in functions)
 		{
 			value.Id = id++;
@@ -409,6 +434,11 @@ internal sealed class DxilModuleBuilder
 		writer.ExitBlock();
 
 		writer.StringRecord(2, "dxil-ms-dx");
+		foreach ((int valueType, Value initializer, Value _) in globals)
+		{
+			// GLOBALVAR: [value type, constant | explicit type, initializer id + 1, internal linkage]
+			writer.Record(7, (ulong)valueType, 3, (ulong)initializer.Id + 1, 3);
+		}
 		foreach ((string _, int type, bool isDeclaration, Value _) in functions)
 		{
 			writer.Record(8, (ulong)type, 0, isDeclaration ? 1UL : 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
