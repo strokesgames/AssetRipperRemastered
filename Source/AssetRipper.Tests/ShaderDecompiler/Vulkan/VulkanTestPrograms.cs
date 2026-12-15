@@ -27,14 +27,15 @@ internal static class VulkanTestPrograms
 
 	/// <summary>
 	/// The program data Unity stores: a header word, six stage slots and the stages, the fragment stage first as Unity
-	/// writes them.
+	/// writes them, and an optional geometry stage last.
 	/// </summary>
-	public static byte[] ProgramData(byte[]? vertex, byte[]? fragment, int slotCount = 6)
+	public static byte[] ProgramData(byte[]? vertex, byte[]? fragment, int slotCount = 6, byte[]? geometry = null)
 	{
 		int tableEnd = 4 + slotCount * 8;
 		byte[] header = new byte[16];
 		int fragmentOffset = tableEnd + header.Length;
 		int vertexOffset = fragmentOffset + (fragment?.Length ?? 0);
+		int geometryOffset = vertexOffset + (vertex?.Length ?? 0);
 		ShaderBlobBuilder builder = new();
 		builder.Int(0x02000060);
 		for (int slot = 0; slot < slotCount; slot++)
@@ -43,6 +44,7 @@ internal static class VulkanTestPrograms
 			{
 				0 when vertex is not null => (vertexOffset, vertex.Length),
 				1 when fragment is not null => (fragmentOffset, fragment.Length),
+				4 when geometry is not null => (geometryOffset, geometry.Length),
 				_ => (0, 0),
 			};
 			builder.Int(offset).Int(size);
@@ -55,6 +57,10 @@ internal static class VulkanTestPrograms
 		if (vertex is not null)
 		{
 			builder.Bytes(vertex);
+		}
+		if (geometry is not null)
+		{
+			builder.Bytes(geometry);
 		}
 		return builder.ToArray();
 	}

@@ -82,6 +82,23 @@ internal class VulkanProgramConverterTests
 	}
 
 	[Test]
+	public async Task VertexStageBeforeAGeometryStageNeedsNoYFlip()
+	{
+		// The geometry stage hands the position to the rasterizer, so it flips Y, and it is not decompiled.
+		byte[] vertex = VulkanTestPrograms.PassThroughVertex();
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(vertex, null, geometry: vertex), PositionAndTexcoord);
+		StageReport report = new("Vertex", "SPIRV", 0);
+
+		VulkanProgramConverter.Convert(data, new ShaderParameters(), VulkanTestPrograms.Unity6, ShaderType.Vertex, report);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(report.Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(report.Reasons).IsEmpty();
+		}
+	}
+
+	[Test]
 	public async Task UnlitProgramCompilesLikeTheEquivalentHlsl()
 	{
 		// The same computation written by hand; FXC compiles equivalent code to the same instructions.

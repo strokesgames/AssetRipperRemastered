@@ -97,7 +97,10 @@ internal static class VulkanProgramConverter
 			report.Reasons.Add(note);
 			report.Status = DecompilationStatus.Partial;
 		}
-		if (stage == ShaderType.Vertex && !converter.RemovedPositionFlip && WritesPosition(converter.Program))
+		// The stage that hands the position to the rasterizer flips it; with a geometry or tessellation stage that is not the
+		// vertex stage, and those stages are not decompiled.
+		bool feedsRasterizer = !program.HasStage(ShaderType.Geometry) && !program.HasStage(ShaderType.Hull) && !program.HasStage(ShaderType.Domain);
+		if (stage == ShaderType.Vertex && feedsRasterizer && !converter.RemovedPositionFlip && WritesPosition(converter.Program))
 		{
 			// The flip stays in the code, which Direct3D then applies a second time.
 			report.Reasons.Add("Unity's clip-space Y flip was not found at the end of the vertex program; the output may be upside down.");
