@@ -38,7 +38,7 @@ internal class ShaderRecoveryExportTests
 	public async Task ShaderWithoutProgramsFallsBackAndIsReported()
 	{
 		FullConfiguration settings = new();
-		settings.ExportSettings.EnableShaderDecompilation = true;
+		settings.ExportSettings.ShaderExportMode = ShaderExportMode.Decompile;
 
 		VirtualFileSystem fileSystem = Export(CreateGame(), settings);
 		using JsonDocument json = JsonDocument.Parse(fileSystem.File.ReadAllText(JsonReport));
@@ -66,7 +66,6 @@ internal class ShaderRecoveryExportTests
 	{
 		FullConfiguration settings = new();
 		settings.ExportSettings.ShaderExportMode = ShaderExportMode.Yaml;
-		settings.ExportSettings.EnableShaderDecompilation = true;
 
 		VirtualFileSystem fileSystem = Export(CreateGame(), settings);
 
@@ -98,11 +97,11 @@ internal class ShaderRecoveryExportTests
 	{
 		GameData game = CreateGame();
 		FullConfiguration settings = new();
-		settings.ExportSettings.EnableShaderDecompilation = true;
+		settings.ExportSettings.ShaderExportMode = ShaderExportMode.Decompile;
 		ExportHandler handler = new(settings);
 		VirtualFileSystem fileSystem = new();
 		handler.Export(game, "first", fileSystem);
-		settings.ExportSettings.EnableShaderDecompilation = false;
+		settings.ExportSettings.ShaderExportMode = ShaderExportMode.Dummy;
 		handler.Export(game, "second", fileSystem);
 
 		using (Assert.Multiple())
@@ -117,7 +116,7 @@ internal class ShaderRecoveryExportTests
 	{
 		GameData game = CreateGame(shader => DecompiledShaderExporterTests.AddShaderGraphTags(shader));
 		FullConfiguration settings = new();
-		settings.ExportSettings.EnableShaderDecompilation = true;
+		settings.ExportSettings.ShaderExportMode = ShaderExportMode.Decompile;
 		settings.ExportSettings.EnableShaderGraphReconstruction = true;
 
 		VirtualFileSystem fileSystem = Export(game, settings);

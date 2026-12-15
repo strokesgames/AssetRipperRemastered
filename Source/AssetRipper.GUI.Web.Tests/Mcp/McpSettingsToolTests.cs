@@ -90,20 +90,19 @@ internal class McpSettingsToolTests
 		McpTestGame game = McpTestGame.Create();
 		using McpGameScope scope = new(game.GameData);
 		JsonElement settings = McpResult.Json(SettingsTools.SettingsGet()).GetProperty("settings");
-		JsonElement decompile = settings.EnumerateArray().Single(s => s.GetProperty("name").GetString() == "EnableShaderDecompilation");
+		JsonElement format = settings.EnumerateArray().Single(s => s.GetProperty("name").GetString() == "ShaderExportMode");
 		JsonElement graphs = settings.EnumerateArray().Single(s => s.GetProperty("name").GetString() == "EnableShaderGraphReconstruction");
-		JsonElement update = McpResult.Json(SettingsTools.SettingsUpdate(McpResult.Values(("EnableShaderDecompilation", "true"), ("EnableShaderGraphReconstruction", "true")), persist: false));
+		JsonElement update = McpResult.Json(SettingsTools.SettingsUpdate(McpResult.Values(("ShaderExportMode", "\"Decompile\""), ("EnableShaderGraphReconstruction", "true")), persist: false));
 
 		using (Assert.Multiple())
 		{
-			foreach (JsonElement setting in new[] { decompile, graphs })
-			{
-				await Assert.That(setting.GetProperty("remastered").GetBoolean()).IsTrue();
-				await Assert.That(setting.GetProperty("appliesAt").GetString()).IsEqualTo("export");
-				await Assert.That(setting.GetProperty("default").GetBoolean()).IsFalse();
-				await Assert.That(setting.GetProperty("description").GetString()).Contains("beta");
-			}
-			await Assert.That(GameFileLoader.Settings.ExportSettings.EnableShaderDecompilation).IsTrue();
+			await Assert.That(format.GetProperty("description").GetString()).Contains("Decompile is the Remastered beta decompiler");
+			await Assert.That(format.GetProperty("appliesAt").GetString()).IsEqualTo("export");
+			await Assert.That(graphs.GetProperty("remastered").GetBoolean()).IsTrue();
+			await Assert.That(graphs.GetProperty("appliesAt").GetString()).IsEqualTo("export");
+			await Assert.That(graphs.GetProperty("default").GetBoolean()).IsFalse();
+			await Assert.That(graphs.GetProperty("description").GetString()).Contains("beta");
+			await Assert.That(GameFileLoader.Settings.ExportSettings.ShaderExportMode).IsEqualTo(ShaderExportMode.Decompile);
 			await Assert.That(GameFileLoader.Settings.ExportSettings.EnableShaderGraphReconstruction).IsTrue();
 			await Assert.That(update.GetProperty("requiresReload").GetBoolean()).IsFalse().Because("shaders are decompiled when the export runs");
 		}

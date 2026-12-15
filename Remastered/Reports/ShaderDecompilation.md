@@ -8,18 +8,18 @@ Shader Decompilation (Beta) brings decompilation back as an option, for Direct3D
 
 ## Using it
 
-**Settings page.** The settings are on the new **Additional Features** tab of the Settings page, together with the other features AssetRipperRemastered adds. Both tabs belong to one form, so **Save** keeps the settings of both.
+**Settings page.** Shader Decompilation is the **Decompilation (Beta)** option of AssetRipper's **Shader Export Format** on the General tab. Upstream's free edition has that option too but exports dummy shaders for it, because its decompiler is part of AssetRipper Premium; here it runs this decompiler. Shader Graph Reconstruction is a checkbox on the **Additional Features** tab, together with the other features AssetRipperRemastered adds. Both tabs belong to one form, so **Save** keeps the settings of both.
 
 | Setting | Default | Effect |
 |---|---|---|
-| Shader Decompilation (Beta) (`EnableShaderDecompilation`) | off | Shaders are exported as decompiled ShaderLab with HLSL instead of dummy shaders, with a dummy shader fallback per shader. Applies when the Shader Export Format is Dummy Shader (or Decompilation, which the free edition exports as dummies); the Yaml Asset format is never replaced. |
-| Shader Graph Reconstruction (Beta) (`EnableShaderGraphReconstruction`) | off | Experimental. For shaders made with Shader Graph (Universal Render Pipeline Lit and Unlit targets), also writes an editable graph rebuilt from the compiled shader, `<shader file> (Reconstructed).shadergraph`, next to the decompiled shader (see [Shader Graph Reconstruction](#shader-graph-reconstruction-beta)). It is not the original graph. Needs Shader Decompilation; without it, the setting is ignored with a log warning. |
+| Shader Export Format: Decompilation (Beta) (`ShaderExportMode`: `Decompile`) | Dummy Shader | Shaders are exported as decompiled ShaderLab with HLSL instead of dummy shaders, with a dummy shader fallback per shader, and the export writes the shader recovery report. The other formats (Dummy Shader, Yaml Asset) work exactly as before. |
+| Shader Graph Reconstruction (Beta) (`EnableShaderGraphReconstruction`) | off | Experimental. For shaders made with Shader Graph (Universal Render Pipeline Lit and Unlit targets), also writes an editable graph rebuilt from the compiled shader, `<shader file> (Reconstructed).shadergraph`, next to the decompiled shader (see [Shader Graph Reconstruction](#shader-graph-reconstruction-beta)). It is not the original graph. Needs the Decompilation (Beta) format; with another format, the setting is ignored with a log warning. |
 
 Both settings apply when the export runs, so a loaded game does not have to be loaded again after changing them.
 
-**Headless and saved settings.** The settings are stored in `AssetRipper.Settings.json` like every other setting (`"Export": { "EnableShaderDecompilation": true }`). Settings files written before these options existed load with both off.
+**Headless and saved settings.** The settings are stored in `AssetRipper.Settings.json` like every other setting (`"Export": { "ShaderExportMode": "Decompile", "EnableShaderGraphReconstruction": true }`). Settings files written before these options existed load with dummy shaders and reconstruction off.
 
-**MCP.** `settings_update` and the `settings` argument of `export_start` accept both names. `shader_report` reads the report of the last MCP export or of a folder, and `export_report` has a `shaders` section with its totals (see [McpServer.md](McpServer.md)).
+**MCP.** `settings_update` and the `settings` argument of `export_start` accept both (`ShaderExportMode` with the value `Decompile`). `shader_report` reads the report of the last MCP export or of a folder, and `export_report` has a `shaders` section with its totals (see [McpServer.md](McpServer.md)).
 
 ## What the export writes
 
@@ -69,7 +69,7 @@ Windows games of Unity 2019 and later usually contain only Direct3D 11 programs,
 
 ## The shader recovery report
 
-Every export with Shader Decompilation on writes `AuxiliaryFiles/ShaderRecovery/ShaderRecoveryReport.json` and a short `ShaderRecoveryReport.md`. Exports with the option off write neither.
+Every export with the Decompilation (Beta) format writes `AuxiliaryFiles/ShaderRecovery/ShaderRecoveryReport.json` and a short `ShaderRecoveryReport.md`. Exports with another format write neither.
 
 The JSON report has:
 
@@ -83,7 +83,7 @@ Statuses: `Ok` means every pass with programs was decompiled; `Partial` means ou
 
 ## Results
 
-The numbers come from the Debug build, with one export per configuration and both beta settings on, unless noted.
+The numbers come from the Debug build, with one export per configuration, the Decompilation (Beta) format and Shader Graph Reconstruction on, unless noted.
 
 **Content Warning** (Unity 6000.0, Windows, Direct3D 11): the project has 141 shader assets; the game's other shaders are Unity's built-in shaders, which the export references instead of copying. 132 are decompiled completely, and 9 are URP shaders whose passes were stripped from the build, written as ShaderLab without sub-shaders. No shader falls back to the dummy shader; 366 passes and 3,119 of 3,119 variants are written. The game's one URP Unlit Shader Graph is rebuilt completely as nodes, and its fullscreen Shader Graph is reported as unsupported. The export took about 80 s with the option and 59 s without it, of which the decompiler itself took about 5 s; the decompiled shaders take 37 MB. Without the option, the same 141 shader files are written, all of them dummy shaders, and no report.
 

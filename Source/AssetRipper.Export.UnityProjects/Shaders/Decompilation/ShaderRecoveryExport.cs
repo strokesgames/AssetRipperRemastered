@@ -11,8 +11,9 @@ namespace AssetRipper.Export.UnityProjects.Shaders.Decompilation;
 /// Wires shader decompilation into a project export and keeps its report until the post-exporters run.
 /// </summary>
 /// <remarks>
-/// With <see cref="ExportSettings.EnableShaderDecompilation"/> off, nothing is changed and no report is written, so the
-/// export is the same as upstream's. The YAML shader format is never replaced.
+/// Shaders are decompiled when <see cref="ExportSettings.ShaderExportMode"/> is <see cref="ShaderExportMode.Decompile"/>, which
+/// the free edition otherwise exports as dummy shaders. With any other format, nothing is changed and no report is written, so the
+/// export is the same as upstream's.
 /// </remarks>
 public static class ShaderRecoveryExport
 {
@@ -23,7 +24,7 @@ public static class ShaderRecoveryExport
 	/// </summary>
 	public static bool IsEnabled(FullConfiguration settings)
 	{
-		return settings.ExportSettings.EnableShaderDecompilation && settings.ExportSettings.ShaderExportMode != ShaderExportMode.Yaml;
+		return settings.ExportSettings.ShaderExportMode == ShaderExportMode.Decompile;
 	}
 
 	/// <summary>
@@ -36,17 +37,12 @@ public static class ShaderRecoveryExport
 		// A loaded game can be exported more than once; a report must never outlive its export.
 		Reports.Remove(gameData);
 		ExportSettings export = settings.ExportSettings;
-		if (!export.EnableShaderDecompilation)
+		if (!IsEnabled(settings))
 		{
 			if (export.EnableShaderGraphReconstruction)
 			{
-				Logger.Warning(LogCategory.Export, "Shader Graph Reconstruction (Beta) needs Shader Decompilation (Beta), which is off, so it is not used.");
+				Logger.Warning(LogCategory.Export, $"Shader Graph Reconstruction (Beta) needs the Decompilation (Beta) shader export format, but it is {export.ShaderExportMode}, so it is not used.");
 			}
-			return null;
-		}
-		if (export.ShaderExportMode == ShaderExportMode.Yaml)
-		{
-			Logger.Info(LogCategory.Export, "Shader Decompilation (Beta) is not used because shaders are exported as YAML assets.");
 			return null;
 		}
 

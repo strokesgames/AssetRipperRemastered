@@ -100,7 +100,7 @@ internal class McpShaderReportTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(McpResult.ErrorCode(missing)).IsEqualTo("NotFound");
-			await Assert.That(McpResult.Text(missing)).Contains("EnableShaderDecompilation");
+			await Assert.That(McpResult.Text(missing)).Contains("ShaderExportMode is Decompile");
 			await Assert.That(McpResult.ErrorCode(status)).IsEqualTo("InvalidArgument");
 			await Assert.That(McpResult.ErrorCode(noExport)).IsEqualTo("NotFound");
 		}
@@ -117,7 +117,7 @@ internal class McpShaderReportTests
 		using TempFolder temp = new(nameof(ExportStartWithTheSettingWritesTheReport));
 		string destination = Path.Combine(temp.FullName, "Export");
 
-		JsonElement start = McpResult.Json(ExportTools.ExportStart(destination, kind: "project", settings: McpResult.Values(("EnableShaderDecompilation", "true"))));
+		JsonElement start = McpResult.Json(ExportTools.ExportStart(destination, kind: "project", settings: McpResult.Values(("ShaderExportMode", "\"Decompile\""))));
 		string jobId = start.GetProperty("jobId").GetString()!;
 		JsonElement finished = McpResult.Json(await JobTools.JobWait(NoProgress.Instance, jobId, timeoutSeconds: 60));
 		JsonElement report = McpResult.Json(ShaderTools.ShaderReport());
@@ -126,7 +126,7 @@ internal class McpShaderReportTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(finished.GetProperty("job").GetProperty("state").GetString()).IsEqualTo("Succeeded").Because(finished.GetRawText());
-			await Assert.That(report.GetProperty("settings").GetProperty("enableShaderDecompilation").GetBoolean()).IsTrue();
+			await Assert.That(report.GetProperty("settings").GetProperty("shaderDecompilation").GetBoolean()).IsTrue();
 			await Assert.That(item.GetProperty("name").GetString()).IsEqualTo("Custom/Example");
 			await Assert.That(item.GetProperty("output").GetString()).IsEqualTo("DummyFallback").Because("the shader has no programs to decompile");
 			await Assert.That(File.ReadAllText(Path.Combine(destination, "ExportedProject", "Assets", "Shader", "Example.shader"))).Contains("//DummyShaderTextExporter");
