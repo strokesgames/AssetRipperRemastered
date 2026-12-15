@@ -16,11 +16,15 @@ namespace AssetRipper.Import.AssetCreation;
 /// PlayerSettings (class 129) has no generated class and is read with the embedded type trees. Unity 6 players differ
 /// from those trees in two known ways:
 /// <list type="bullet">
-/// <item>Every Unity 6 player writes the release-only flag <c>captureStartupLogsBaked</c> (a bool padded to four bytes)
-/// between <c>insecureHttpOption</c> and <c>androidVulkanDenyFilterList</c>. Without it, every later field is read four
-/// bytes early: on Unity 6000.3 and later the real <c>allowedHttpConnections</c> is left over at the end of the object.</item>
+/// <item>Every examined Unity 6 player stores four bytes more than the release tree, between
+/// <c>legacyClampBlendShapeWeights</c> and <c>allowedHttpConnections</c>. They are read as the release-only flag
+/// <c>captureStartupLogsBaked</c> (a bool padded to four bytes) between <c>insecureHttpOption</c> and
+/// <c>androidVulkanDenyFilterList</c>: 6000.0 to 6000.2 players list that field name next to those two fields, and
+/// 6000.3 and later players, which no longer contain the name, have the same four extra bytes in the same range. Without them, every later field is read four bytes early: on Unity
+/// 6000.3 and later the real <c>allowedHttpConnections</c> is left over at the end of the object.</item>
 /// <item>Unity 6000.3 releases newer than 6000.3.20f1, the newest 6000.3 layout in the trees, store the iOS thermal state
-/// settings after <c>preserveFramebufferAlpha</c>, which the trees only have from 6000.5 on.</item>
+/// settings after <c>preserveFramebufferAlpha</c>, which the trees only have from 6000.5 on. Releases of other minor
+/// versions that are newer than the trees try these settings too.</item>
 /// </list>
 /// A corrected layout is used only when it reads the object to its last byte. Otherwise the default handling applies.
 /// </remarks>
@@ -28,12 +32,6 @@ internal static class PlayerSettingsLayout
 {
 	private const int PlayerSettingsClassID = 129;
 	private const ushort Unity6Major = 6000;
-	private const ushort ThermalStateMinor = 3;
-
-	/// <summary>
-	/// The build number of the newest Unity 6000.3 release whose PlayerSettings layout is in the embedded type trees.
-	/// </summary>
-	private const ushort NewestKnownThermalStateFreeBuild = 20;
 
 	private const string CaptureStartupLogsBakedName = "captureStartupLogsBaked";
 	private const string InsecureHttpOptionName = "insecureHttpOption";
@@ -84,7 +82,7 @@ internal static class PlayerSettingsLayout
 			yield break;
 		}
 
-		if (MayHaveThermalStateSettings(version)
+		if (IsNewerThanKnownReleases(version)
 			&& TryInsertThermalStateSettings(releaseWithFlag, out TypeTreeNodeStruct releaseWithThermalState)
 			&& TryInsertThermalStateSettings(editorRoot, out TypeTreeNodeStruct editorWithThermalState))
 		{
@@ -95,15 +93,25 @@ internal static class PlayerSettingsLayout
 	}
 
 	/// <summary>
-	/// Whether <paramref name="version"/> is a Unity 6000.3 release newer than the newest 6000.3 layout in the type trees.
+	/// Whether <paramref name="version"/> is newer than every release of its minor version in the embedded type trees.
 	/// </summary>
 	/// <remarks>
-	/// The settings were verified in 6000.3.24f1, 6000.3.26f1 and 6000.3.28f1 players and are absent in 6000.3.18f1 players.
-	/// The first release that has them is not known, so each candidate is checked against the data.
+	/// Unity added the iOS thermal state settings to 6000.3 after 6000.3.20f1, the newest 6000.3 release in the trees:
+	/// they were verified in 6000.3.24f1, 6000.3.26f1 and 6000.3.28f1 players and are absent in 6000.3.18f1 players.
+	/// Other minor versions whose trees lack the settings, such as 6000.4, may have received them in a later release in
+	/// the same way. So the settings are tried for every release that is newer than the trees of its minor version, and
+	/// each candidate layout is checked against the data. For releases that the trees cover, the trees are trusted.
 	/// </remarks>
-	private static bool MayHaveThermalStateSettings(UnityVersion version)
+	private static bool IsNewerThanKnownReleases(UnityVersion version)
 	{
-		return version.Major == Unity6Major && version.Minor == ThermalStateMinor && version.Build > NewestKnownThermalStateFreeBuild;
+		foreach (UnityVersion known in SourceTpk.Versions)
+		{
+			if (known.Major == version.Major && known.Minor == version.Minor && known >= version)
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static bool TryInsertCaptureStartupLogsBaked(TypeTreeNodeStruct releaseRoot, out TypeTreeNodeStruct result)

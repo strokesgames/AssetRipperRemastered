@@ -16,9 +16,19 @@ AssetRipper inserts `bool captureStartupLogsBaked`, followed by an alignment to 
 
 `adjustIOSFPSUsingThermalState`, `thermalStateSeriousIOSFPS` and `thermalStateCriticalIOSFPS` first appear in the 6000.5 type trees, and Unity added them to 6000.3 later. The newest 6000.3 tree is from 6000.3.20f1 and lacks these 12 bytes, so the PlayerSettings of 6000.3.24f1, 6000.3.26f1 and 6000.3.28f1 players was unreadable. The editor of 6000.3.28f1 writes the three settings after `preserveFramebufferAlpha`, as 6000.5 does, and the players store them in the same place, as a padded bool and two integers. 6000.3.18f1 players do not have them. The first release that has them is between 6000.3.21f1 and 6000.3.24f1, so for every 6000.3 release after 6000.3.20f1 the layout with the settings is tried first and the layout without them second.
 
+Other minor versions whose trees lack the settings may have received them in a later release too: the newest 6000.4 tree is from 6000.4.12f1 and has no thermal state settings, and no newer 6000.4 player was available. So the same two layouts are tried for every Unity 6 release that is newer than the newest release of its minor version in the trees (for example 6000.0.81f1, 6000.4.13f1 or 6000.6.0f1). Releases that the trees cover keep their tree, and a tree that already has the settings is not changed.
+
 ## How the corrections are applied
 
 `PlayerSettingsLayout` (in `AssetRipper.Import/AssetCreation`) builds the corrected trees for Unity 6000.x players, and `GameAssetFactory` tries them before its default read. A corrected layout is used only when it reads the object to its last byte. Otherwise the default handling applies unchanged, including the four-byte fallback for versions whose trees do not have `androidVulkanDenyFilterList` (6000.0.4 and older). The import log names the correction that was used, for example `PlayerSettings for Unity 6000.3.1f1 was read with the release field captureStartupLogsBaked, which the embedded type trees lack.`
+
+## Differences from upstream
+
+The corrections are not behind a setting, because they fix how the data is read. So for Unity 6 players the exported `ProjectSettings/ProjectSettings.asset` differs from upstream AssetRipper's, and a parity comparison with an upstream build shows these differences even with every added setting off:
+
+- 6000.3 and later: `allowedHttpConnections` has the player's value (3 in every examined project) instead of 0.
+- 6000.3.24f1 and later 6000.3 players: PlayerSettings is read, so `ProjectSettings.asset` is exported with the thermal state settings, where upstream logs a read error and exports no `ProjectSettings.asset`.
+- 6000.0 to 6000.2: the Vulkan filter lists and the filter list assets after `insecureHttpOption` are read from their real offsets. They were zero in every examined player, so the exports did not change.
 
 ## Validation
 
@@ -48,11 +58,13 @@ The corpus build of 6000.3.1f1 for Windows was exported with the Debug build. Th
 - 6000.0.79f1: the flag is read and the fields after it match the project.
 - The 6000.3.1f1 data with `metalUseMetalDisplayLink` and the thermal state settings inserted, read as 6000.3.28f1: the thermal state settings are in the editor fields with their values, and the fields after them are correct.
 - The same data without the thermal state settings, read as 6000.3.24f1: the layout without them is used.
+- The 6000.3.1f1 data rearranged into the 6000.4 layout (without the holographic settings, with `metalUseMetalDisplayLink` and `enableDirectStorage`): read as 6000.4.12f1 with the flag; with the thermal state settings inserted, read as 6000.4.13f1 with them, while 6000.4.12f1, which the trees cover, stays unreadable.
+- The 6000.0.79f1 data read as 6000.0.81f1, which is newer than the trees: the layout with the thermal state settings is tried and rejected, and the flag layout is used.
 - Data that no layout reads exactly stays unreadable.
 
 ## Limitations
 
-- The position of `captureStartupLogsBaked` comes from the order of the field names in the players. Every player examined stores the flag as zero, because no examined project captures startup logs.
-- Players of 6000.4 releases newer than 6000.4.12f1, the newest 6000.4 tree, were not available. If they gained the thermal state settings too, their PlayerSettings stays unreadable.
+- The position of `captureStartupLogsBaked` comes from the order of the field names in the 6000.0 to 6000.2 players. 6000.3 and later players no longer contain the name, so for them the data only shows that four extra bytes lie between `legacyClampBlendShapeWeights` and `allowedHttpConnections`, and they are read at the same place. Every player examined stores the flag as zero, because no examined project captures startup logs.
+- Players of 6000.4 releases newer than 6000.4.12f1, the newest 6000.4 tree, were not available. The thermal state settings are tried for them, as described above, but this was only tested with rearranged corpus data. If they changed in other ways, their PlayerSettings stays unreadable.
 - Unity 7 PlayerSettings is still unreadable (see [Unity7CoreClrSupport.md](Unity7CoreClrSupport.md)).
 - `productGUID` is exported as four integers.
