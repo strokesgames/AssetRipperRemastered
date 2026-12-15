@@ -213,6 +213,79 @@ internal class GlesProgramTranslatorTests
 	}
 
 	[Test]
+	public async Task Hlsl2GlslAttributeNamesGetTheirSemantics()
+	{
+		// GLES 2.0 programs from hlsl2glsl name the vertex inputs after the fixed-function attributes.
+		string vertex = """
+			#version 100
+			attribute vec4 _glesVertex;
+			attribute vec4 _glesColor;
+			attribute vec3 _glesNormal;
+			attribute vec4 _glesTANGENT;
+			attribute vec4 _glesMultiTexCoord0;
+			attribute vec4 _glesMultiTexCoord1;
+			varying highp vec4 xlv_TEXCOORD0;
+			void main()
+			{
+			    gl_Position = _glesVertex;
+			    xlv_TEXCOORD0 = _glesColor + _glesTANGENT + _glesMultiTexCoord0 + _glesMultiTexCoord1 + vec4(_glesNormal, 0.0);
+			}
+			""";
+		string fragment = """
+			#version 100
+			varying highp vec4 xlv_TEXCOORD0;
+			void main()
+			{
+			    gl_FragData[0] = xlv_TEXCOORD0;
+			}
+			""";
+
+		GlesTranslatedProgram program = GlesProgramTranslator.Translate(GlesTestPrograms.Program(vertex, fragment));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.Code).Contains("struct appdata\n{\n\tfloat4 vertex : POSITION;\n\tfloat4 color : COLOR0;\n\tfloat3 normal : NORMAL;\n\tfloat4 tangent : TANGENT;\n\tfloat4 texcoord : TEXCOORD0;\n\tfloat4 texcoord1 : TEXCOORD1;\n};");
+			await Assert.That(program.VertexIssues).IsEmpty();
+		}
+	}
+
+	[Test]
+	public async Task VertexInputsWithoutARecognizableSemanticAreReported()
+	{
+		string vertex = """
+			#version 300 es
+			in highp vec4 in_POSITION0;
+			in highp vec4 customData;
+			out highp vec4 vs_TEXCOORD0;
+			void main()
+			{
+			    gl_Position = in_POSITION0;
+			    vs_TEXCOORD0 = customData;
+			    return;
+			}
+			""";
+		string fragment = """
+			#version 300 es
+			precision highp float;
+			in highp vec4 vs_TEXCOORD0;
+			layout(location = 0) out mediump vec4 SV_Target0;
+			void main()
+			{
+			    SV_Target0 = vs_TEXCOORD0;
+			    return;
+			}
+			""";
+
+		GlesTranslatedProgram program = GlesProgramTranslator.Translate(GlesTestPrograms.Program(vertex, fragment));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.Code).Contains("struct appdata\n{\n\tfloat4 vertex : POSITION;\n\tfloat4 texcoord : TEXCOORD0;\n};");
+			await Assert.That(program.VertexIssues).IsEquivalentTo(["The vertex input customData has no recognizable semantic; it was given TEXCOORD0."]);
+		}
+	}
+
+	[Test]
 	public async Task VertexTextureReadsSampleMipZero()
 	{
 		string vertex = """
