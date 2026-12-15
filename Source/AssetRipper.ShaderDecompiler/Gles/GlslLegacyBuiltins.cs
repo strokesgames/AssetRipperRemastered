@@ -19,7 +19,7 @@ namespace AssetRipper.ShaderDecompiler.Gles;
 /// </para>
 /// <para>
 /// gl_TexCoord becomes a varying array as long as the highest constant index either stage uses, or of eight elements when an index
-/// is computed. Built-ins without a Direct3D 11 counterpart (gl_ClipVertex, gl_BackColor) are not mapped and fail the program.
+/// is computed or the array is used whole. Built-ins without a Direct3D 11 counterpart (gl_ClipVertex, gl_BackColor) are not mapped and fail the program.
 /// </para>
 /// </remarks>
 internal static partial class GlslLegacyBuiltins
@@ -173,16 +173,19 @@ internal static partial class GlslLegacyBuiltins
 
 	/// <summary>
 	/// The length of the gl_TexCoord array: the highest constant index of either stage plus one, or <see cref="DefaultTexCoordCount"/>
-	/// when an index is computed.
+	/// when an index is computed or the array is used whole.
 	/// </summary>
 	private static int CountTexCoords(string vertex, string fragment)
 	{
 		int count = 0;
 		foreach (string text in (ReadOnlySpan<string>)[vertex, fragment])
 		{
-			foreach (Match match in TexCoordIndex().Matches(text))
+			foreach (Match match in TexCoordUse().Matches(text))
 			{
-				if (!int.TryParse(match.Groups[1].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int index) || index >= DefaultTexCoordCount)
+				Group subscript = match.Groups["index"];
+				if (!subscript.Success
+					|| !int.TryParse(subscript.ValueSpan.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int index)
+					|| index >= DefaultTexCoordCount)
 				{
 					return DefaultTexCoordCount;
 				}
@@ -195,6 +198,10 @@ internal static partial class GlslLegacyBuiltins
 	[GeneratedRegex(@"\b[A-Za-z_][A-Za-z0-9_]*\b")]
 	private static partial Regex Identifier();
 
-	[GeneratedRegex(@"\bgl_TexCoord\s*\[\s*([^\]\s]*)\s*\]")]
-	private static partial Regex TexCoordIndex();
+	/// <summary>
+	/// A use of gl_TexCoord, with the text of its subscript when it has one. The subscript ends at the first closing bracket, so a
+	/// subscript with brackets of its own is not a number and counts as computed.
+	/// </summary>
+	[GeneratedRegex(@"\bgl_TexCoord\b(?:\s*\[(?<index>[^\]]*)\])?")]
+	private static partial Regex TexCoordUse();
 }

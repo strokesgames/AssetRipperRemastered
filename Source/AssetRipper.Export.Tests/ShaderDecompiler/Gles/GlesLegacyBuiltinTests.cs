@@ -140,6 +140,32 @@ internal class GlesLegacyBuiltinTests
 	}
 
 	[Test]
+	[Arguments("gl_TexCoord[k + 1]", "gl_TexCoord[ 2 ]", 8)]
+	[Arguments("gl_TexCoord[ k ]", "gl_TexCoord[3]", 8)]
+	[Arguments("gl_TexCoord[ 1 ]", "gl_TexCoord[ 2 ]", 3)]
+	public async Task SubscriptsWithSpacesAreCounted(string written, string read, int length)
+	{
+		string vertex = $$"""
+			#version 120
+			void main()
+			{
+			    gl_Position = gl_Vertex;
+			    for (int k = 0; k < 2; k++) { {{written}} = gl_MultiTexCoord0 * float(k); }
+			}
+			""";
+		string fragment = $"#version 120\nvoid main() {{ gl_FragColor = {read}; }}";
+
+		GlesTranslatedProgram program = GlesProgramTranslator.Translate(GlesTestPrograms.Program(vertex, fragment));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.Code).Contains($"\tfloat4 texcoord[{length}] : TEXCOORD0;");
+			await Assert.That(program.VertexIssues).IsEmpty();
+			await GlesTestCompiler.AssertCompiles(program);
+		}
+	}
+
+	[Test]
 	public async Task BuiltinsWithoutADirect3DCounterpartAreRejected()
 	{
 		string vertex = "#version 120\nvoid main() { gl_Position = ftransform(); gl_ClipVertex = gl_ModelViewMatrix * gl_Vertex; }";
