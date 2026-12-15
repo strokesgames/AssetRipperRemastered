@@ -9,6 +9,7 @@ namespace AssetRipper.ShaderDecompiler.Gles;
 /// A declaration is shared when every branch either declares it identically or declares none of its names, so writing it once
 /// before the branches never clashes with a branch's own declaration. Constant buffers that use a struct type are only shared together
 /// with that type. Shared declarations keep the SRP Batcher's requirement visible: UnityPerMaterial appears once when all variants agree.
+/// The work is linear in the number of declarations, since passes such as the Standard shader's have thousands of branches.
 /// </remarks>
 internal static partial class GlesDeclarationMerger
 {
@@ -20,20 +21,32 @@ internal static partial class GlesDeclarationMerger
 	/// <returns>The shared declarations, in output order.</returns>
 	public static List<HlslDeclaration> Merge(IReadOnlyList<IReadOnlyList<HlslDeclaration>> branches, out List<List<HlslDeclaration>> perBranch)
 	{
-		List<HlslDeclaration> shared = [];
-		HashSet<string> sharedIdentifiers = new(StringComparer.Ordinal);
-		foreach (HlslDeclaration candidate in branches.SelectMany(b => b))
+		// For every declaration and every name: the branches that have it. Within a branch each name is declared once.
+		Dictionary<(HlslDeclarationKind, string, string), HlslDeclaration> distinct = [];
+		Dictionary<(HlslDeclarationKind, string, string), int> declarationBranches = [];
+		Dictionary<string, int> identifierBranches = new(StringComparer.Ordinal);
+		foreach (IReadOnlyList<HlslDeclaration> branch in branches)
 		{
-			if (shared.Any(s => s.IsSameAs(candidate)) || candidate.Identifiers.Any(sharedIdentifiers.Contains))
+			foreach (HlslDeclaration declaration in branch)
 			{
-				continue;
+				(HlslDeclarationKind, string, string) key = Key(declaration);
+				distinct.TryAdd(key, declaration);
+				declarationBranches[key] = declarationBranches.GetValueOrDefault(key) + 1;
+				foreach (string identifier in declaration.Identifiers)
+				{
+					identifierBranches[identifier] = identifierBranches.GetValueOrDefault(identifier) + 1;
+				}
 			}
-			bool shareable = branches.All(branch => branch.Any(d => d.IsSameAs(candidate))
-				|| !branch.Any(d => d.Identifiers.Any(id => candidate.Identifiers.Contains(id, StringComparer.Ordinal))));
-			if (shareable)
+		}
+
+		// Shared when every branch that declares one of its names declares exactly this declaration.
+		HashSet<(HlslDeclarationKind, string, string)> shared = [];
+		foreach (((HlslDeclarationKind, string, string) key, HlslDeclaration declaration) in distinct)
+		{
+			int count = declarationBranches[key];
+			if (declaration.Identifiers.All(id => identifierBranches[id] == count))
 			{
-				shared.Add(candidate);
-				sharedIdentifiers.UnionWith(candidate.Identifiers);
+				shared.Add(key);
 			}
 		}
 
@@ -42,12 +55,16 @@ internal static partial class GlesDeclarationMerger
 		while (changed)
 		{
 			changed = false;
-			HashSet<string> unsharedTypes = new(branches.SelectMany(b => b).Where(d => d.Kind == HlslDeclarationKind.StructType && !shared.Any(s => s.IsSameAs(d))).Select(d => d.Name), StringComparer.Ordinal);
-			foreach (HlslDeclaration declaration in shared.ToList())
+			HashSet<string> unsharedTypes = new(distinct.Where(p => p.Key.Item1 == HlslDeclarationKind.StructType && !shared.Contains(p.Key)).Select(p => p.Value.Name), StringComparer.Ordinal);
+			if (unsharedTypes.Count == 0)
 			{
-				if (Words().Matches(declaration.Text).Any(m => unsharedTypes.Contains(m.Value)))
+				break;
+			}
+			foreach ((HlslDeclarationKind, string, string) key in shared.ToList())
+			{
+				if (Words().Matches(distinct[key].Text).Any(m => unsharedTypes.Contains(m.Value)))
 				{
-					shared.Remove(declaration);
+					shared.Remove(key);
 					changed = true;
 				}
 			}
@@ -56,10 +73,12 @@ internal static partial class GlesDeclarationMerger
 		perBranch = [];
 		foreach (IReadOnlyList<HlslDeclaration> branch in branches)
 		{
-			perBranch.Add(Order(branch.Where(d => !shared.Any(s => s.IsSameAs(d)))));
+			perBranch.Add(Order(branch.Where(d => !shared.Contains(Key(d)))));
 		}
-		return Order(shared);
+		return Order(distinct.Where(p => shared.Contains(p.Key)).Select(p => p.Value));
 	}
+
+	private static (HlslDeclarationKind, string, string) Key(HlslDeclaration declaration) => (declaration.Kind, declaration.Name, declaration.Text);
 
 	private static List<HlslDeclaration> Order(IEnumerable<HlslDeclaration> declarations)
 	{
