@@ -54,7 +54,7 @@ internal static class SpirvOpInfo
 	/// </summary>
 	public static bool HasResultType(SpirvOp op)
 	{
-		return (GetSmolvFlags((int)op) & 2) != 0;
+		return (GetSmolvFlags((int)op) & 2) != 0 || HasResultAfterTable(op);
 	}
 
 	/// <summary>
@@ -62,6 +62,18 @@ internal static class SpirvOpInfo
 	/// </summary>
 	public static bool HasResult(SpirvOp op)
 	{
-		return (GetSmolvFlags((int)op) & 1) != 0;
+		return (GetSmolvFlags((int)op) & 1) != 0 || HasResultAfterTable(op);
+	}
+
+	/// <summary>
+	/// Whether an opcode past the end of the SMOL-V table has a result type and a result id: the ones of SPIR-V 1.4 and of
+	/// extensions that DXC writes.
+	/// </summary>
+	/// <remarks>
+	/// The SMOL-V encoding of these opcodes does not depend on it; the table above stays as SMOL-V defines it.
+	/// </remarks>
+	private static bool HasResultAfterTable(SpirvOp op)
+	{
+		return op is SpirvOp.CopyLogical or SpirvOp.IsHelperInvocation;
 	}
 }

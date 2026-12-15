@@ -55,6 +55,12 @@ internal sealed partial class SpirvToUsil
 			position = 1;
 		}
 
+		if (variable.SpecialOperand != UsilOperandType.None && IsSingleElementArrayIndex(variable, path, position))
+		{
+			// The coverage mask is an array of one word in SPIR-V and one uint in Direct3D.
+			position++;
+		}
+
 		switch (variable.Kind)
 		{
 			case VariableKind.Temporary:
@@ -74,6 +80,7 @@ internal sealed partial class SpirvToUsil
 					}
 					UsilOperandType operandType = variable.Kind switch
 					{
+						VariableKind.Input when variable.SpecialOperand != UsilOperandType.None => variable.SpecialOperand,
 						VariableKind.Input => UsilOperandType.InputRegister,
 						VariableKind.Output when variable.SpecialOperand != UsilOperandType.None => variable.SpecialOperand,
 						VariableKind.Output => UsilOperandType.OutputRegister,
@@ -84,7 +91,13 @@ internal sealed partial class SpirvToUsil
 						variable.Register = AllocateTemporary();
 						variableRegisters.Add(variable.Register);
 					}
-					return RegisterOperand(operandType, Math.Max(variable.Register, 0), lanes);
+					UsilOperand operand = RegisterOperand(operandType, Math.Max(variable.Register, 0), lanes);
+					if (variable.SpecialOperand != UsilOperandType.None)
+					{
+						// The coverage mask and stencil reference are uint registers, written and read without conversion.
+						operand.ValueKind = variable.ValueKind;
+					}
+					return operand;
 				}
 			case VariableKind.Indexable:
 			case VariableKind.ImmediateArray:
@@ -466,42 +479,24 @@ internal sealed partial class SpirvToUsil
 	}
 
 	/// <summary>
-	/// Loads one 32-bit word of a storage buffer: <c>buffer[element].data[word]</c> of a structured buffer or <c>Load</c> at
-	/// four times the word index of a byte address buffer.
+	/// Loads a scalar or vector of 32-bit words from a storage buffer: <c>buffer[element].data[dword]</c> of a structured
+	/// buffer or <c>Load4</c> at the byte address of a byte address buffer, see <see cref="TryGetStorageAddress"/>.
 	/// </summary>
 	private bool TryLoadStorage(Variable variable, AccessPath path, SpirvInstruction instruction)
 	{
-		UsilResource resource = Program.Resources[variable.Register];
-		bool structured = resource.Type == UsilResourceType.StructuredBuffer;
-		int expected = structured ? 4 : 2;
-		if (path.Indices.Length != expected || !path.Indices[0].IsConstant || path.Indices[0].Constant != 0 || (structured && (!path.Indices[2].IsConstant || path.Indices[2].Constant != 0))
-			|| GetComponentCount(GetResultType(instruction)) != 1)
+		if (TryGetStorageAddress(variable, path, out StorageAddress address) is not { } resource || address.Count != GetComponentCount(GetResultType(instruction)))
 		{
 			return false;
 		}
-		PathIndex word = path.Indices[^1];
-		UsilOperand byteOffset;
-		if (word.IsConstant)
-		{
-			byteOffset = IntImmediate((int)word.Constant * 4, 1, UsilValueKind.UInt);
-		}
-		else
-		{
-			byteOffset = NewTemporary(1);
-			EmitInteger(UsilInstructionType.ShiftLeft, true, byteOffset, Read(word.Id, 1), IntImmediate(2, 1, UsilValueKind.UInt));
-			byteOffset = Copy(byteOffset);
-		}
 		UsilOperand dest = DefineResult(instruction);
-		UsilOperand buffer = RegisterOperand(UsilOperandType.ResourceRegister, variable.Register, [0]);
-		if (structured)
+		UsilOperand buffer = RegisterOperand(variable.Writable ? UsilOperandType.UavRegister : UsilOperandType.ResourceRegister, variable.Register, Lanes(address.Count));
+		if (resource.Type == UsilResourceType.StructuredBuffer)
 		{
-			PathIndex element = path.Indices[1];
-			UsilOperand index = element.IsConstant ? IntImmediate((int)element.Constant, 1, UsilValueKind.UInt) : Read(element.Id, 1);
-			Emit(UsilInstructionType.LoadResourceStructured, dest, index, byteOffset, buffer);
+			Emit(UsilInstructionType.LoadResourceStructured, dest, address.Element!, address.ByteOffset, buffer);
 		}
 		else
 		{
-			Emit(UsilInstructionType.LoadResourceRaw, dest, byteOffset, buffer);
+			Emit(UsilInstructionType.LoadResourceRaw, dest, address.ByteOffset, buffer);
 		}
 		return true;
 	}

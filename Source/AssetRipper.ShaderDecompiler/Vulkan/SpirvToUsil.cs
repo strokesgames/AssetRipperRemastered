@@ -377,11 +377,21 @@ internal sealed partial class SpirvToUsil
 		}
 
 		/// <summary>
-		/// A float output without a register, written to the special operand <paramref name="operandType"/>.
+		/// An output without a register, written to the special operand <paramref name="operandType"/>.
 		/// </summary>
-		public static Variable SpecialOutput(UsilOperandType operandType, SpirvType type, SpirvBuiltIn builtIn)
+		public static Variable SpecialOutput(UsilOperandType operandType, SpirvType type, SpirvBuiltIn builtIn, UsilValueKind valueKind = UsilValueKind.Float)
 		{
-			Variable variable = new(VariableKind.Output, type, -1, UsilValueKind.Float, builtIn);
+			Variable variable = new(VariableKind.Output, type, -1, valueKind, builtIn);
+			variable.SpecialOperand = operandType;
+			return variable;
+		}
+
+		/// <summary>
+		/// An input without a register, read from the special operand <paramref name="operandType"/>.
+		/// </summary>
+		public static Variable SpecialInput(UsilOperandType operandType, SpirvType type, SpirvBuiltIn builtIn, UsilValueKind valueKind)
+		{
+			Variable variable = new(VariableKind.Input, type, 0, valueKind, builtIn);
 			variable.SpecialOperand = operandType;
 			return variable;
 		}
@@ -417,14 +427,21 @@ internal sealed partial class SpirvToUsil
 		}
 
 		/// <summary>
-		/// A read-only storage buffer read as the buffer in t# register <paramref name="register"/>.
+		/// A storage buffer read as the buffer in t# register <paramref name="register"/>, or in u# register
+		/// <paramref name="register"/> when it is <paramref name="writable"/>.
 		/// </summary>
-		public static Variable StorageBuffer(int register, SpirvType type, (uint Set, uint Binding) binding)
+		public static Variable StorageBuffer(int register, SpirvType type, (uint Set, uint Binding) binding, bool writable = false)
 		{
 			Variable variable = new(VariableKind.StorageBuffer, type, register, default, null);
 			variable.Binding = binding;
+			variable.Writable = writable;
 			return variable;
 		}
+
+		/// <summary>
+		/// Whether a storage buffer is writable, an unordered access view in Direct3D.
+		/// </summary>
+		public bool Writable { get; private set; }
 
 		/// <summary>
 		/// An image, sampler or sampled image with the handles <paramref name="resource"/>.

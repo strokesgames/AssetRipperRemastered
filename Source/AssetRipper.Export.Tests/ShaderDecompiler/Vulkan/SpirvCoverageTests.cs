@@ -1,0 +1,454 @@
+using AssetRipper.ShaderDecompiler.Blobs;
+using AssetRipper.ShaderDecompiler.Vulkan;
+using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
+
+namespace AssetRipper.Export.Tests.ShaderDecompiler.Vulkan;
+
+/// <summary>
+/// SPIR-V instructions and built-ins beyond HLSLcc's basic output: the functions DXC writes, attribute evaluation, the
+/// coverage mask and conservative depth, wave operations, atomics on storage buffers and images, and composite operations.
+/// </summary>
+internal class SpirvCoverageTests
+{
+	private const uint DxcGenerator = 14u << 16;
+	private const uint SubgroupScope = 3;
+	private const uint DeviceScope = 1;
+
+	private static readonly (uint, VertexComponent)[] PositionAndTexcoord = [(0, VertexComponent.Attrib1), (4, VertexComponent.Attrib2)];
+
+	[Test]
+	public async Task InverseAndHyperbolicFunctionsBecomeHlslFunctions()
+	{
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _) =>
+		{
+			uint float4 = b.Vector(b.Float, 4);
+			uint int4 = b.Vector(b.Int, 4);
+			uint two = b.IntConstant(2);
+			uint arcSine = b.Ext(GlslStd450.Asin, float4, value);
+			uint arcTangent = b.Ext(GlslStd450.Atan2, float4, value, arcSine);
+			uint hyperbolic = b.Ext(GlslStd450.Asinh, float4, arcTangent);
+			uint scaled = b.Ext(GlslStd450.Ldexp, float4, hyperbolic, b.Composite(int4, two, two, two, two));
+			uint inverse = b.Ext(GlslStd450.Atanh, float4, scaled);
+			return b.Ext(GlslStd450.Refract, float4, inverse, value, b.FloatConstant(0.5f));
+		}));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("asin(");
+			await Assert.That(result.Hlsl).Contains("atan2(");
+			await Assert.That(result.Hlsl).Contains("log(");
+			await Assert.That(result.Hlsl).Contains("exp2(");
+			await Assert.That(result.Hlsl).Contains("refract(");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task ModfStructSplitsIntoTheFractionAndTheWholePart()
+	{
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _) =>
+		{
+			uint float4 = b.Vector(b.Float, 4);
+			uint parts = b.Op(SpirvOp.ExtInst, b.Struct(float4, float4), b.Glsl, (uint)GlslStd450.ModfStruct, value);
+			uint fraction = b.Op(SpirvOp.CompositeExtract, float4, parts, 0);
+			uint whole = b.Op(SpirvOp.CompositeExtract, float4, parts, 1);
+			return b.Op(SpirvOp.FAdd, float4, fraction, whole);
+		}));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("trunc(");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	[Arguments(false, "int2(1, -1)")]
+	[Arguments(true, "int2(1, -2)")]
+	public async Task InterpolationAtACentroidSampleOrOffsetEvaluatesTheInputAttribute(bool dxc, string offset)
+	{
+		// HLSLcc passes DXBC's grid offset (1, -1) as it is; DXC passes the offset in pixels, (1, -2) / 16.
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, _, input) =>
+		{
+			uint float4 = b.Vector(b.Float, 4);
+			uint float2 = b.Vector(b.Float, 2);
+			b.Generator = dxc ? DxcGenerator : 0;
+			uint centroid = b.Ext(GlslStd450.InterpolateAtCentroid, float4, input);
+			uint sample = b.Ext(GlslStd450.InterpolateAtSample, float4, input, b.IntConstant(1));
+			uint gridOffset = dxc
+				? b.Composite(float2, b.FloatConstant(0.0625f), b.FloatConstant(-0.125f))
+				: b.Composite(float2, b.FloatConstant(1.0f), b.FloatConstant(-1.0f));
+			uint shifted = b.Ext(GlslStd450.InterpolateAtOffset, float4, input, gridOffset);
+			return b.Op(SpirvOp.FAdd, float4, b.Op(SpirvOp.FAdd, float4, centroid, sample), shifted);
+		}));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("EvaluateAttributeCentroid(i.texcoord)");
+			await Assert.That(result.Hlsl).Contains("EvaluateAttributeAtSample(i.texcoord, ");
+			await Assert.That(result.Hlsl).Contains($"EvaluateAttributeSnapped(i.texcoord, {offset})");
+			await Assert.That(result.FragmentReport.Profile).IsEqualTo("ps_5_0");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task PerSampleInputsNeedShaderModel5()
+	{
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _, interfaceIds) =>
+		{
+			uint float4 = b.Vector(b.Float, 4);
+			uint sampleId = b.BuiltIn(SpirvStorageClass.Input, b.Int, SpirvBuiltIn.SampleId);
+			b.Decorate(sampleId, SpirvDecoration.Flat);
+			interfaceIds.Add(sampleId);
+			uint index = b.Op(SpirvOp.ConvertSToF, b.Float, b.Load(b.Int, sampleId));
+			return b.Op(SpirvOp.VectorTimesScalar, float4, value, index);
+		}));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("SV_SampleIndex");
+			await Assert.That(result.FragmentReport.Profile).IsEqualTo("ps_5_0").Because("ps_4_0 has no SV_SampleIndex");
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task CoverageMaskOutputIsWrittenAsSvCoverage()
+	{
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _, interfaceIds) =>
+		{
+			uint mask = b.BuiltIn(SpirvStorageClass.Output, b.Array(b.Int, 1), SpirvBuiltIn.SampleMask);
+			interfaceIds.Add(mask);
+			b.Store(b.Chain(SpirvStorageClass.Output, b.Int, mask, b.IntConstant(0)), b.IntConstant(5));
+			return value;
+		}));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("uint coverage : SV_Coverage;");
+			await Assert.That(result.Hlsl).Contains("oMask = 5");
+			await Assert.That(result.Hlsl).DoesNotContain("asfloat(5").Because("the mask is written without conversion");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task CoverageMaskInputIsReadFromSvCoverage()
+	{
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _, interfaceIds) =>
+		{
+			uint float4 = b.Vector(b.Float, 4);
+			uint mask = b.BuiltIn(SpirvStorageClass.Input, b.Array(b.Int, 1), SpirvBuiltIn.SampleMask);
+			b.Decorate(mask, SpirvDecoration.Flat);
+			interfaceIds.Add(mask);
+			uint bits = b.Load(b.Int, b.Chain(SpirvStorageClass.Input, b.Int, mask, b.IntConstant(0)));
+			return b.Op(SpirvOp.VectorTimesScalar, float4, value, b.Op(SpirvOp.ConvertSToF, b.Float, bits));
+		}));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains(": SV_Coverage");
+			await Assert.That(result.Hlsl).Contains("vCoverage");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task DepthGreaterModeWritesAConservativeDepth()
+	{
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _, interfaceIds) =>
+		{
+			uint depth = b.BuiltIn(SpirvStorageClass.Output, b.Float, SpirvBuiltIn.FragDepth);
+			interfaceIds.Add(depth);
+			b.Store(depth, b.Op(SpirvOp.CompositeExtract, b.Float, value, 2));
+			return value;
+		}, mode: 14));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("SV_DepthGreaterEqual");
+			await Assert.That(result.Hlsl).DoesNotContain(": SV_Depth;");
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task WaveAndQuadOperationsBecomeWaveFunctions()
+	{
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _, interfaceIds) =>
+		{
+			uint float4 = b.Vector(b.Float, 4);
+			uint uint4 = b.Vector(b.UInt, 4);
+			uint scope = b.UIntConstant(SubgroupScope);
+			uint laneCount = b.BuiltIn(SpirvStorageClass.Input, b.UInt, SpirvBuiltIn.SubgroupSize);
+			b.Decorate(laneCount, SpirvDecoration.Flat);
+			interfaceIds.Add(laneCount);
+			uint x = b.Op(SpirvOp.CompositeExtract, b.Float, value, 0);
+			uint sum = b.Op(SpirvOp.GroupNonUniformFAdd, b.Float, scope, 0, x);
+			uint prefix = b.Op(SpirvOp.GroupNonUniformFAdd, b.Float, scope, 1, x);
+			uint positive = b.Op(SpirvOp.FOrdGreaterThan, b.Bool, x, b.FloatConstant(0.0f));
+			uint ballot = b.Op(SpirvOp.GroupNonUniformBallot, uint4, scope, positive);
+			uint count = b.Op(SpirvOp.GroupNonUniformBallotBitCount, b.UInt, scope, 2, ballot);
+			uint across = b.Op(SpirvOp.GroupNonUniformQuadSwap, b.Float, scope, x, b.UIntConstant(1));
+			uint first = b.Op(SpirvOp.GroupNonUniformElect, b.Bool, scope);
+			uint lane = b.Op(SpirvOp.GroupNonUniformShuffle, b.Float, scope, x, b.Load(b.UInt, laneCount));
+			uint chosen = b.Op(SpirvOp.Select, b.Float, first, lane, across);
+			uint countFloat = b.Op(SpirvOp.ConvertUToF, b.Float, count);
+			return b.Op(SpirvOp.CompositeConstruct, float4, sum, prefix, countFloat, chosen);
+		}));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("WaveActiveSum(");
+			await Assert.That(result.Hlsl).Contains("WavePrefixSum(").Because("an inclusive scan is the exclusive one plus the lane's value");
+			await Assert.That(result.Hlsl).Contains("WavePrefixCountBits(");
+			await Assert.That(result.Hlsl).Contains("QuadReadAcrossY(");
+			await Assert.That(result.Hlsl).Contains("WaveIsFirstLane()");
+			await Assert.That(result.Hlsl).Contains("WaveReadLaneAt(");
+			await Assert.That(result.Hlsl).Contains("WaveGetLaneCount()");
+			await Assert.That(result.Fragment.Program.RequiredFeatures).Contains("WaveMath");
+			await Assert.That(result.Fragment.Program.RequiredFeatures).Contains("WaveBallot");
+			await Assert.That(result.Fragment.Program.RequiredFeatures).Contains("QuadShuffle");
+			await Assert.That(result.Fragment.Program.RequiredFeatures).Contains("WaveBasic");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+	}
+
+	[Test]
+	public async Task AtomicsOnAnHlslccStructuredBufferBecomeInterlockedFunctions()
+	{
+		ShaderParameters parameters = new();
+		parameters.Uavs.Add(new UavParameter("_Counters", VulkanTestPrograms.FragmentBinding(0, 1), 1));
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _) =>
+		{
+			// struct { uint value[1]; } _Counters_buf[]: HLSLcc's RWStructuredBuffer<uint>.
+			uint float4 = b.Vector(b.Float, 4);
+			uint words = b.Array(b.UInt, 1, 4);
+			uint element = b.Struct(words);
+			b.MemberDecorate(element, 0, SpirvDecoration.Offset, 0);
+			uint array = RuntimeArray(b, element, 4);
+			uint buffer = StorageBuffer(b, array, 0, 1);
+			uint zero = b.IntConstant(0);
+			uint first = b.Chain(SpirvStorageClass.Uniform, b.UInt, buffer, zero, zero, zero, zero);
+			uint second = b.Chain(SpirvStorageClass.Uniform, b.UInt, buffer, zero, b.IntConstant(1), zero, zero);
+			uint device = b.UIntConstant(DeviceScope);
+			uint none = b.UIntConstant(0);
+			uint previous = b.Op(SpirvOp.AtomicIAdd, b.UInt, first, device, none, b.UIntConstant(1));
+			b.Op(SpirvOp.AtomicUMax, b.UInt, second, device, none, previous);
+			return b.Op(SpirvOp.VectorTimesScalar, float4, value, b.Op(SpirvOp.ConvertUToF, b.Float, previous));
+		}), parameters);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("RWStructuredBuffer<_Counters_Element> _Counters");
+			await Assert.That(result.Hlsl).Contains("InterlockedAdd(_Counters[0u].data[0], 1u, atomic");
+			await Assert.That(result.Hlsl).Contains("InterlockedMax(_Counters[1u].data[0], ");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	[Arguments(false, "RWStructuredBuffer<", "InterlockedOr(_Words[")]
+	[Arguments(true, "RWByteAddressBuffer", "_Words.InterlockedOr(")]
+	public async Task DxcWordBuffersAreByteAddressBuffersOnlyWhenIndexedByByteAddress(bool byteAddress, string declaration, string call)
+	{
+		ShaderParameters parameters = new();
+		parameters.Uavs.Add(new UavParameter("_Words", VulkanTestPrograms.FragmentBinding(0, 1), 1));
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _) =>
+		{
+			b.Generator = DxcGenerator;
+			uint float4 = b.Vector(b.Float, 4);
+			uint array = RuntimeArray(b, b.UInt, 4);
+			uint buffer = StorageBuffer(b, array, 0, 1);
+			uint index = b.Op(SpirvOp.ConvertFToU, b.UInt, b.Op(SpirvOp.CompositeExtract, b.Float, value, 0));
+			if (byteAddress)
+			{
+				index = b.Op(SpirvOp.ShiftRightLogical, b.UInt, index, b.UIntConstant(2));
+			}
+			uint word = b.Chain(SpirvStorageClass.Uniform, b.UInt, buffer, b.IntConstant(0), index);
+			b.Op(SpirvOp.AtomicOr, b.UInt, word, b.UIntConstant(DeviceScope), b.UIntConstant(0), b.UIntConstant(4));
+			uint loaded = b.Load(b.UInt, word);
+			return b.Op(SpirvOp.VectorTimesScalar, float4, value, b.Op(SpirvOp.ConvertUToF, b.Float, loaded));
+		}), parameters);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains(declaration);
+			await Assert.That(result.Hlsl).Contains(call);
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task AtomicOnASingleChannelStorageImageUsesAScalarView()
+	{
+		ShaderParameters parameters = new();
+		parameters.Uavs.Add(new UavParameter("_Heat", VulkanTestPrograms.FragmentBinding(0, 1), 1));
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _) =>
+		{
+			uint float4 = b.Vector(b.Float, 4);
+			uint int2 = b.Vector(b.Int, 2);
+			// r32ui (format 33), a storage image (sampled 2).
+			uint imageType = b.NewId();
+			b.RawType(SpirvOp.TypeImage, imageType, b.UInt, (uint)SpirvDim.Dim2D, 0, 0, 0, 2, 33);
+			uint image = b.Resource(imageType, 0, 1);
+			uint coordinates = b.Op(SpirvOp.ConvertFToS, int2, b.Op(SpirvOp.VectorShuffle, b.Vector(b.Float, 2), value, value, 0, 1));
+			uint texel = b.Op(SpirvOp.ImageTexelPointer, b.Pointer(SpirvStorageClass.Image, b.UInt), image, coordinates, b.UIntConstant(0));
+			uint previous = b.Op(SpirvOp.AtomicIAdd, b.UInt, texel, b.UIntConstant(DeviceScope), b.UIntConstant(0), b.UIntConstant(1));
+			return b.Op(SpirvOp.VectorTimesScalar, float4, value, b.Op(SpirvOp.ConvertUToF, b.Float, previous));
+		}), parameters);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("RWTexture2D<uint> _Heat");
+			await Assert.That(result.Hlsl).Contains("InterlockedAdd(_Heat[");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task ReadOfASingleChannelStorageImageFillsTheMissingChannels()
+	{
+		ShaderParameters parameters = new();
+		parameters.Uavs.Add(new UavParameter("_Mask", VulkanTestPrograms.FragmentBinding(0, 1), 1));
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _) =>
+		{
+			uint float4 = b.Vector(b.Float, 4);
+			uint int2 = b.Vector(b.Int, 2);
+			// r32f (format 3).
+			uint imageType = b.NewId();
+			b.RawType(SpirvOp.TypeImage, imageType, b.Float, (uint)SpirvDim.Dim2D, 0, 0, 0, 2, 3);
+			uint image = b.Resource(imageType, 0, 1);
+			uint coordinates = b.Op(SpirvOp.ConvertFToS, int2, b.Op(SpirvOp.VectorShuffle, b.Vector(b.Float, 2), value, value, 0, 1));
+			uint texel = b.Op(SpirvOp.ImageRead, float4, b.Load(imageType, image), coordinates);
+			return b.Op(SpirvOp.FMul, float4, value, texel);
+		}), parameters);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("RWTexture2D<float> _Mask");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task DynamicInsertCompositeSelectAndLogicalCopyAreConverted()
+	{
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _) =>
+		{
+			uint float4 = b.Vector(b.Float, 4);
+			uint pair = b.Array(float4, 2);
+			uint index = b.Op(SpirvOp.ConvertFToS, b.Int, b.Op(SpirvOp.CompositeExtract, b.Float, value, 3));
+			uint inserted = b.Op(SpirvOp.VectorInsertDynamic, float4, value, b.FloatConstant(2.0f), index);
+			uint first = b.Op(SpirvOp.CompositeConstruct, pair, value, inserted);
+			uint second = b.Op(SpirvOp.CompositeConstruct, pair, inserted, value);
+			uint condition = b.Op(SpirvOp.FOrdGreaterThan, b.Bool, b.Op(SpirvOp.CompositeExtract, b.Float, value, 0), b.FloatConstant(0.5f));
+			uint selected = b.Op(SpirvOp.Select, pair, condition, first, second);
+			uint copied = b.Op(SpirvOp.CopyLogical, pair, selected);
+			return b.Op(SpirvOp.FAdd, float4, b.Op(SpirvOp.CompositeExtract, float4, copied, 0), b.Op(SpirvOp.CompositeExtract, float4, copied, 1));
+		}));
+
+		await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task MemoryBarrierAndDemotionAreConverted()
+	{
+		VulkanTestPrograms.Result result = Decompile(Fragment((b, value, _) =>
+		{
+			// Device scope, acquire-release of uniform and image memory.
+			b.Do(SpirvOp.MemoryBarrier, b.UIntConstant(DeviceScope), b.UIntConstant(0x8 | 0x40 | 0x800));
+			uint condition = b.Op(SpirvOp.FOrdLessThan, b.Bool, b.Op(SpirvOp.CompositeExtract, b.Float, value, 0), b.FloatConstant(0.0f));
+			uint demote = b.NewId();
+			uint merge = b.NewId();
+			b.Do(SpirvOp.SelectionMerge, merge, 0);
+			b.Do(SpirvOp.BranchConditional, condition, demote, merge);
+			b.Label(demote);
+			b.Do(SpirvOp.DemoteToHelperInvocation);
+			b.Do(SpirvOp.Branch, merge);
+			b.Label(merge);
+			return value;
+		}));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("DeviceMemoryBarrier();");
+			await Assert.That(result.Hlsl).Contains("discard;");
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	private static VulkanTestPrograms.Result Decompile(byte[] fragment, ShaderParameters? parameters = null)
+	{
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), fragment), PositionAndTexcoord);
+		return VulkanTestPrograms.Decompile(data, parameters ?? new ShaderParameters());
+	}
+
+	/// <summary>
+	/// A fragment stage that computes its color from the varying with <paramref name="body"/>, which gets the builder, the
+	/// loaded varying and the varying's pointer.
+	/// </summary>
+	private static byte[] Fragment(Func<SpirvBuilder, uint, uint, uint> body)
+	{
+		return Fragment((b, value, input, _) => body(b, value, input));
+	}
+
+	/// <summary>
+	/// A fragment stage that computes its color from the varying with <paramref name="body"/>, which can add interface
+	/// variables to the list it gets, with the execution mode <paramref name="mode"/> when it is not 0.
+	/// </summary>
+	private static byte[] Fragment(Func<SpirvBuilder, uint, uint, List<uint>, uint> body, uint mode = 0)
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint input = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		List<uint> interfaceIds = [input, target];
+		(uint main, _) = b.BeginFunction(b.Void);
+		uint value = b.Load(float4, input);
+		uint color = body(b, value, input, interfaceIds);
+		b.Store(target, color);
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, [.. interfaceIds]);
+		if (mode != 0)
+		{
+			b.ExecutionMode(main, mode);
+		}
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A runtime array of <paramref name="element"/> with an array stride.
+	/// </summary>
+	private static uint RuntimeArray(SpirvBuilder b, uint element, int stride)
+	{
+		uint array = b.NewId();
+		b.RawType(SpirvOp.TypeRuntimeArray, array, element);
+		b.Decorate(array, SpirvDecoration.ArrayStride, (uint)stride);
+		return array;
+	}
+
+	/// <summary>
+	/// A writable storage buffer holding <paramref name="array"/>, in the BufferBlock form glslang and DXC write for Vulkan 1.0.
+	/// </summary>
+	private static uint StorageBuffer(SpirvBuilder b, uint array, uint set, uint binding)
+	{
+		uint block = b.Struct(array);
+		b.Decorate(block, SpirvDecoration.BufferBlock);
+		b.MemberDecorate(block, 0, SpirvDecoration.Offset, 0);
+		return b.Resource(block, set, binding, SpirvStorageClass.Uniform);
+	}
+}
