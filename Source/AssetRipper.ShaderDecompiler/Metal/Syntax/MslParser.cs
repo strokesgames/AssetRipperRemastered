@@ -241,7 +241,7 @@ internal sealed class MslParser
 			}
 			if (AcceptKeyword("template"))
 			{
-				declarations.Add(ParseTemplateFunction());
+				declarations.Add(ParseTemplate());
 				continue;
 			}
 			declarations.Add(ParseFunctionOrGlobal([]));
@@ -285,43 +285,97 @@ internal sealed class MslParser
 		return new MslStructDeclaration(name, members);
 	}
 
-	private MslFunctionDeclaration ParseTemplateFunction()
+	/// <summary>
+	/// Parses what follows <c>template</c>: a template function, a template struct or an explicit specialization.
+	/// </summary>
+	/// <remarks>
+	/// Type parameters (<c>typename T</c>, <c>class T</c>) are bound when the function is translated. Value parameters
+	/// (<c>size_t Num</c>, <c>int Cols</c>) are accepted but not bound, so a function that uses one in its body leaves it unknown.
+	/// </remarks>
+	private MslDeclaration ParseTemplate()
 	{
 		Expect("<");
 		List<string> parameters = [];
-		do
+		List<string> typeParameters = [];
+		if (!Current.IsPunctuator(">"))
 		{
-			if (!AcceptKeyword("typename"))
+			do
 			{
-				AcceptKeyword("class");
+				string name;
+				if (AcceptKeyword("typename") || AcceptKeyword("class"))
+				{
+					name = ExpectIdentifier();
+					typeParameters.Add(name);
+					typeNames.Add(name);
+				}
+				else
+				{
+					// A value parameter such as "size_t Num".
+					ParseType();
+					name = ExpectIdentifier();
+				}
+				parameters.Add(name);
 			}
-			string name = ExpectIdentifier();
-			parameters.Add(name);
-			typeNames.Add(name);
+			while (Accept(","));
 		}
-		while (Accept(","));
 		ExpectTemplateClose();
 		try
 		{
-			if (ParseFunctionOrGlobal(parameters) is not MslFunctionDeclaration function)
+			if (Current.IsIdentifier("struct") && Peek(1).Kind == MslTokenKind.Identifier && Peek(2).IsPunctuator("{"))
 			{
-				throw Error("Only template functions are supported");
+				return ParseTemplateStruct(parameters);
 			}
-			return function;
+			if (ParseFunctionOrGlobal(typeParameters) is not MslFunctionDeclaration function)
+			{
+				throw Error("Only template functions and structs are supported");
+			}
+			return parameters.Count == 0 ? new MslTemplateSpecializationDeclaration(function) : function;
 		}
 		finally
 		{
-			foreach (string name in parameters)
+			foreach (string name in typeParameters)
 			{
 				typeNames.Remove(name);
 			}
 		}
 	}
 
+	/// <summary>
+	/// Reads a template struct, keeping its name and skipping its body, whose member functions are not translated.
+	/// </summary>
+	private MslTemplateStructDeclaration ParseTemplateStruct(IReadOnlyList<string> parameters)
+	{
+		AcceptKeyword("struct");
+		string name = ExpectIdentifier();
+		typeNames.Add(name);
+		Expect("{");
+		int depth = 1;
+		while (depth > 0)
+		{
+			if (AtEnd)
+			{
+				throw Error($"Unclosed struct {name}");
+			}
+			MslToken token = Advance();
+			if (token.IsPunctuator("{"))
+			{
+				depth++;
+			}
+			else if (token.IsPunctuator("}"))
+			{
+				depth--;
+			}
+		}
+		Expect(";");
+		return new MslTemplateStructDeclaration(name, parameters);
+	}
+
 	private MslDeclaration ParseFunctionOrGlobal(IReadOnlyList<string> templateParameters)
 	{
 		int start = position;
 		string stage = string.Empty;
+		// Function attributes such as [[early_fragment_tests]] or [[patch(triangle, 3)]] come before or after the qualifiers.
+		List<MslAttribute> attributes = ParseAttributes();
 		while (Current.Kind == MslTokenKind.Identifier && (StageQualifiers.Contains(Current.Text) || StorageQualifiers.Contains(Current.Text)))
 		{
 			string qualifier = Advance().Text;
@@ -329,8 +383,9 @@ internal sealed class MslParser
 			{
 				stage = qualifier;
 			}
+			attributes.AddRange(ParseAttributes());
 		}
-		SkipAttributes();
+		attributes.AddRange(ParseAttributes());
 		MslTypeReference type = ParseType();
 		if (Current.Kind == MslTokenKind.Identifier && Peek(1).IsPunctuator("("))
 		{
@@ -344,13 +399,13 @@ internal sealed class MslParser
 				return new MslGlobalVariableDeclaration(constructed);
 			}
 			List<MslParameter> parameters = ParseParameters();
-			SkipAttributes();
+			attributes.AddRange(ParseAttributes());
 			MslBlockStatement? body = null;
 			if (!Accept(";"))
 			{
 				body = ParseBlock();
 			}
-			return new MslFunctionDeclaration(stage, type, name, parameters, body, templateParameters);
+			return new MslFunctionDeclaration(stage, type, name, parameters, body, templateParameters, attributes);
 		}
 
 		position = start;
@@ -460,11 +515,6 @@ internal sealed class MslParser
 			}
 		}
 		return new MslDeclarator(name, dimensions, attributes, initializer, constructor);
-	}
-
-	private void SkipAttributes()
-	{
-		ParseAttributes();
 	}
 
 	private List<MslAttribute> ParseAttributes()
@@ -613,7 +663,8 @@ internal sealed class MslParser
 			}
 		}
 
-		if (strict && !typeNames.Contains(name) && !IsBuiltinTypeName(name) && addressSpace.Length == 0 && pointers == 0)
+		// A qualified name such as simd_vote::vote_t names a type of a namespace or struct, which the program does not declare.
+		if (strict && !typeNames.Contains(name) && !IsBuiltinTypeName(name) && addressSpace.Length == 0 && pointers == 0 && !name.Contains("::", StringComparison.Ordinal))
 		{
 			position = start;
 			return false;
@@ -1091,7 +1142,7 @@ internal sealed class MslParser
 			}
 			name = StripMetalNamespace(name);
 
-			if (Current.IsPunctuator("<") && (TemplateFunctions.Contains(name) || name is "vec" or "matrix" or "array"))
+			if (Current.IsPunctuator("<") && (TemplateFunctions.Contains(name) || name is "vec" or "matrix" or "array" or "spvUnsafeArray"))
 			{
 				List<MslTypeReference> arguments = [];
 				if (!TryParseTemplateArguments(arguments))

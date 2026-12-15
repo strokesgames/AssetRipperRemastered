@@ -124,7 +124,12 @@ internal static class MslTypeNames
 		{
 			return MslType.CreateVector(vectorScalar.Scalar, count);
 		}
-		if (name is "array" && reference.TemplateArguments.Count == 2
+		if (name is "interpolant" && reference.TemplateArguments.Count > 0)
+		{
+			// SPIRV-Cross's interpolant<T, interpolation::...> holds a stage input that is read through its interpolate_at_* methods.
+			return Resolve(reference.TemplateArguments[0], structs, aliases);
+		}
+		if (name is "array" or "spvUnsafeArray" && reference.TemplateArguments.Count == 2
 			&& int.TryParse(reference.TemplateArguments[1].Name, NumberStyles.Integer, CultureInfo.InvariantCulture, out int length))
 		{
 			return MslType.CreateArray(Resolve(reference.TemplateArguments[0], structs, aliases), length);

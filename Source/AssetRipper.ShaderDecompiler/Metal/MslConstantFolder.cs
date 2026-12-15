@@ -54,7 +54,8 @@ internal readonly record struct MslConstant(MslScalarType Scalar, long Integer, 
 /// that Direct3D does not have or does differently: variable rasterization rate (<c>has_vrr_api</c>), base vertex and instance
 /// adjustment (<c>has_base_vertex_instance</c>), framebuffer fetch (<c>has_framebuffer_fetch</c>) and render target remapping
 /// (<c>rp_output_remap_mask</c>, <c>rp_input_remap_mask</c>). They are evaluated as Direct3D would behave: the features are off
-/// and render targets are not remapped, so the branches that use them can be removed.
+/// and render targets are not remapped, so the branches that use them can be removed. The level of detail query
+/// (<c>has_lod_query</c>), which some Metal devices lack, is on, since Direct3D has <c>CalculateLevelOfDetail</c>.
 /// </para>
 /// </remarks>
 internal sealed class MslConstantFolder
@@ -87,6 +88,8 @@ internal sealed class MslConstantFolder
 		MslConstant value = name switch
 		{
 			"rp_output_remap_mask" or "rp_input_remap_mask" => new MslConstant(MslScalarType.UInt, IdentityRemapMask, 0),
+			// Direct3D always has the level of detail query, CalculateLevelOfDetail.
+			"has_lod_query" => MslConstant.FromBool(true),
 			_ => type.Scalar switch
 			{
 				MslScalarType.Bool => MslConstant.FromBool(false),
@@ -95,7 +98,7 @@ internal sealed class MslConstantFolder
 				_ => new MslConstant(MslScalarType.Int, 0, 0),
 			},
 		};
-		if (name is not ("rp_output_remap_mask" or "rp_input_remap_mask" or "has_vrr_api" or "has_base_vertex_instance" or "has_framebuffer_fetch"))
+		if (name is not ("rp_output_remap_mask" or "rp_input_remap_mask" or "has_vrr_api" or "has_base_vertex_instance" or "has_framebuffer_fetch" or "has_lod_query"))
 		{
 			Assumptions.Add($"Function constant {name} is assumed to be {value.ToHlsl()}.");
 		}

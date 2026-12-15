@@ -114,7 +114,14 @@ internal static class ShaderTestRunner
 			{
 				continue;
 			}
-			string version = pass.Target.Replace('.', '_');
+			// Unity's "#pragma target" levels below 4.0 and 4.5 are not Direct3D profiles; stages without a profile of their own
+			// (stubs) compile with the profile Unity uses for the level.
+			string version = pass.Target switch
+			{
+				"2.0" or "2.5" or "3.0" or "3.5" => "4_0",
+				"4.5" or "4.6" => "5_0",
+				_ => pass.Target.Replace('.', '_'),
+			};
 			foreach (VariantReport variant in pass.Variants)
 			{
 				if (!variant.Emitted)

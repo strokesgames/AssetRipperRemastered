@@ -83,6 +83,24 @@ internal enum MslValueKind
 	/// A method of a texture, before its call.
 	/// </summary>
 	Method,
+	/// <summary>
+	/// A device buffer SPIRV-Cross passes as a reference to a struct whose one member is the runtime array of elements
+	/// (<c>_Buffer._m0[i]</c>); <see cref="MslEmitted.Method"/> holds that member's name.
+	/// </summary>
+	RuntimeArrayBuffer,
+	/// <summary>
+	/// A raw (byte address) buffer, indexed by 32-bit word.
+	/// </summary>
+	RawBuffer,
+	/// <summary>
+	/// One 32-bit word of a raw buffer: <see cref="MslEmitted.MatrixText"/> is the buffer, <see cref="MslEmitted.ColumnText"/> the byte address.
+	/// It is read with <c>Load</c> and written with <c>Store</c>.
+	/// </summary>
+	RawBufferElement,
+	/// <summary>
+	/// A member of a stage input struct that is read through interpolation functions; its value is the member itself.
+	/// </summary>
+	Interpolant,
 }
 
 /// <summary>
@@ -134,6 +152,13 @@ internal sealed record class MslEmitted(string Text, MslType Type, int Precedenc
 		{
 			MslValueKind.MatrixColumn when Column >= 0 => Value($"{MatrixText}.{GetColumnSwizzle(Column, Type.Columns)}", Type, MslPrecedence.Postfix),
 			MslValueKind.MatrixColumn => Value($"transpose({MatrixText})[{ColumnText}]", Type, MslPrecedence.Postfix),
+			MslValueKind.RawBufferElement => Type.Scalar switch
+			{
+				MslScalarType.Float => Value($"asfloat({MatrixText}.Load({ColumnText}))", Type, MslPrecedence.Primary),
+				MslScalarType.Int => Value($"asint({MatrixText}.Load({ColumnText}))", Type, MslPrecedence.Primary),
+				_ => Value($"{MatrixText}.Load({ColumnText})", Type, MslPrecedence.Postfix),
+			},
+			MslValueKind.Interpolant => Value(Text, Type, Precedence),
 			_ => this,
 		};
 	}

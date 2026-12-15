@@ -75,6 +75,9 @@ internal sealed class MslTextureMethods(MslStageContext context, MslExpressionTr
 			case "gather":
 			case "gather_compare":
 				return Gather(texture, name, arguments, method.Method == "gather_compare");
+			case "calculate_clamped_lod":
+			case "calculate_unclamped_lod":
+				return LevelOfDetail(texture, name, arguments, method.Method == "calculate_clamped_lod");
 			case "get_width":
 			case "get_height":
 			case "get_depth":
@@ -269,7 +272,7 @@ internal sealed class MslTextureMethods(MslStageContext context, MslExpressionTr
 		int size = CoordinateSize(texture);
 		if (texture.Name.Contains("cube", StringComparison.Ordinal))
 		{
-			return Unsupported("read from a cube texture");
+			return ReadCube(texture, name, coordinate, rest);
 		}
 		if (texture.IsWritableTexture)
 		{
@@ -298,6 +301,27 @@ internal sealed class MslTextureMethods(MslStageContext context, MslExpressionTr
 		}
 		int components = size + parts.Count - 1;
 		return MslEmitted.Value($"{name}.Load(int{components}({string.Join(", ", parts)}))", result, MslPrecedence.Postfix);
+	}
+
+	/// <summary>
+	/// <c>read(texel, face, [slice,] [level])</c> of a cube texture, which HLSL cannot load: the texel is sampled at its center
+	/// with a point sampler, which reads exactly that texel.
+	/// </summary>
+	private MslEmitted ReadCube(MslType texture, string name, string coordinate, List<string> rest)
+	{
+		if (texture.IsWritableTexture || texture.Scalar is not (MslScalarType.Float or MslScalarType.Half) || rest.Count == 0)
+		{
+			return Unsupported("read from a cube texture");
+		}
+		string face = rest[0];
+		int levelIndex = IsArray(texture) ? 2 : 1;
+		string slice = IsArray(texture) && rest.Count > 1 ? rest[1] : string.Empty;
+		string level = rest.Count > levelIndex ? rest[levelIndex] : "0";
+		string size = $"{context.Helpers.RequestTextureSize(texture)}({name}, {level}).xy";
+		string direction = $"{context.Helpers.RequestCubeTexelDirection()}({coordinate}, {face}, {size})";
+		string location = slice.Length > 0 ? $"float4({direction}, {slice})" : direction;
+		string sampler = context.RequestPointSampler();
+		return MslEmitted.Value($"{name}.SampleLevel({sampler}, {location}, {level})", SampleResult(texture), MslPrecedence.Postfix);
 	}
 
 	private MslEmitted Write(MslType texture, string name, IReadOnlyList<MslExpression> arguments)
@@ -353,6 +377,27 @@ internal sealed class MslTextureMethods(MslStageContext context, MslExpressionTr
 		string method = compare ? "GatherCmp" + channel : "Gather" + channel;
 		string tail = extra.Count > 0 ? ", " + string.Join(", ", extra) : string.Empty;
 		return MslEmitted.Value($"{name}.{method}({sampler}, {coordinate}{tail})", MslType.CreateVector(texture.Scalar, 4), MslPrecedence.Postfix);
+	}
+
+	/// <summary>
+	/// <c>calculate_clamped_lod(sampler, coordinate)</c> and <c>calculate_unclamped_lod</c>: the level of detail a sample would use.
+	/// </summary>
+	private MslEmitted LevelOfDetail(MslType texture, string name, IReadOnlyList<MslExpression> arguments, bool clamped)
+	{
+		if (arguments.Count < 2)
+		{
+			return Unsupported("level of detail query with too few arguments");
+		}
+		if (context.IsVertex)
+		{
+			return Unsupported("level of detail query in a vertex function");
+		}
+		// CalculateLevelOfDetail needs Shader Model 4.1.
+		context.RequiresShaderModel5 = true;
+		string sampler = MarkSampler(arguments[0], false);
+		string coordinate = translator.Translate(arguments[1]).Wrap(MslPrecedence.Assignment);
+		string method = clamped ? "CalculateLevelOfDetail" : "CalculateLevelOfDetailUnclamped";
+		return MslEmitted.Value($"{name}.{method}({sampler}, {coordinate})", MslType.Float, MslPrecedence.Postfix);
 	}
 
 	private MslEmitted Size(MslType texture, string name, string method, IReadOnlyList<MslExpression> arguments)

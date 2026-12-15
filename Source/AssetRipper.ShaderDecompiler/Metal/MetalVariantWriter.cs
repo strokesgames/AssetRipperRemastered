@@ -51,24 +51,26 @@ internal sealed partial class MetalVariantWriter
 	/// <param name="fragment">The translated fragment function, or null.</param>
 	/// <param name="vertexFailed">Whether the variant has a vertex program that could not be translated; a stub is written for it.</param>
 	/// <param name="fragmentFailed">Whether the variant has a fragment program that could not be translated; a stub is written for it.</param>
-	public MetalVariantWriter(MetalStageTranslation? vertex, MetalStageTranslation? fragment, bool vertexFailed = false, bool fragmentFailed = false)
+	/// <param name="vertexMissing">Whether the variant has no vertex program although the pass needs one; a stub is written for it.</param>
+	/// <param name="fragmentMissing">Whether the variant has no fragment program although the pass needs one; a stub is written for it.</param>
+	public MetalVariantWriter(MetalStageTranslation? vertex, MetalStageTranslation? fragment, bool vertexFailed = false, bool fragmentFailed = false, bool vertexMissing = false, bool fragmentMissing = false)
 	{
 		this.vertex = vertex;
 		this.fragment = fragment;
 		MergeDeclarations();
 		WriteCode();
-		if (vertexFailed && vertex is null)
+		if ((vertexFailed || vertexMissing) && vertex is null)
 		{
-			// A stub keeps the shader importable; the report marks the stage as failed.
-			Code.Add("// ERROR: the vertex program could not be translated; this is a stub.");
+			// A stub keeps the shader importable; the report marks the stage as failed or missing.
+			Code.Add(vertexFailed ? "// ERROR: the vertex program could not be translated; this is a stub." : "// ERROR: the variant has no Metal vertex program; this is a stub.");
 			Code.Add($"float4 {HlslVariantWriter.VertexFunctionName}() : SV_POSITION");
 			Code.Add("{");
 			Code.Add("\treturn 0;");
 			Code.Add("}");
 		}
-		if (fragmentFailed && fragment is null)
+		if ((fragmentFailed || fragmentMissing) && fragment is null)
 		{
-			Code.Add("// ERROR: the fragment program could not be translated; this is a stub.");
+			Code.Add(fragmentFailed ? "// ERROR: the fragment program could not be translated; this is a stub." : "// ERROR: the variant has no Metal fragment program; this is a stub.");
 			Code.Add($"float4 {HlslVariantWriter.FragmentFunctionName}() : SV_Target");
 			Code.Add("{");
 			Code.Add("\treturn 0;");
@@ -92,6 +94,11 @@ internal sealed partial class MetalVariantWriter
 	public List<string> Conflicts { get; } = [];
 
 	private readonly Dictionary<string, string> fragmentRenames = new(StringComparer.Ordinal);
+
+	/// <summary>
+	/// The fragment inputs copied from the vertex output struct, with the vertex output member each comes from.
+	/// </summary>
+	private readonly Dictionary<string, string> evaluatedInputs = new(StringComparer.Ordinal);
 
 	private void MergeDeclarations()
 	{
@@ -256,13 +263,15 @@ internal sealed partial class MetalVariantWriter
 			}
 			parameters.AddRange(vertex.SpecialParameters.Select(p => $"{p.Type} {p.Name} : {p.Semantic}"));
 			string returnType = vertex.Output is null ? "void" : VertexOutputName;
+			Code.AddRange(vertex.FunctionAttributes);
 			WriteFunction($"{returnType} {HlslVariantWriter.VertexFunctionName}({string.Join(", ", parameters)})", [.. vertex.Prologue], vertex.Body, rename: false);
 		}
 		if (fragment is not null)
 		{
 			string returnType = fragment.Output is null ? "void" : FragmentOutputName;
 			fragmentPrologue.AddRange(fragment.Prologue);
-			WriteFunction($"{returnType} {HlslVariantWriter.FragmentFunctionName}({string.Join(", ", fragmentParameters)})", fragmentPrologue, fragment.Body, rename: true);
+			Code.AddRange(fragment.FunctionAttributes);
+			WriteFunction($"{returnType} {HlslVariantWriter.FragmentFunctionName}({string.Join(", ", fragmentParameters)})", fragmentPrologue, EvaluateInputs(fragment.Body), rename: true);
 		}
 	}
 
@@ -290,6 +299,8 @@ internal sealed partial class MetalVariantWriter
 					{
 						MetalIoMember source = vertexOutputs.First(v => SameSemantic(v.Semantic, member.Semantic));
 						prologue.Add($"{input.ParameterName}.{member.Name} = {Convert($"{vertexParameter}.{source.Name}", source, member)};");
+						// HLSL evaluates only inputs at other positions, not the copies.
+						evaluatedInputs[$"{input.ParameterName}.{member.Name}"] = $"{vertexParameter}.{source.Name}";
 					}
 				}
 				// System values the vertex output struct already carries are read from it, since a semantic can be an input only once.
@@ -319,6 +330,19 @@ internal sealed partial class MetalVariantWriter
 			}
 		}
 		parameters.AddRange(specials.Select(p => $"{p.Type} {p.Name} : {p.Semantic}"));
+	}
+
+	/// <summary>
+	/// Points the <c>EvaluateAttribute*</c> calls of the fragment body at the vertex output members its copied inputs come from.
+	/// </summary>
+	private List<string> EvaluateInputs(List<string> body)
+	{
+		if (evaluatedInputs.Count == 0)
+		{
+			return body;
+		}
+		return body.Select(line => EvaluatedInput().Replace(line, match =>
+			evaluatedInputs.TryGetValue(match.Groups[2].Value, out string? source) ? match.Groups[1].Value + source : match.Value)).ToList();
 	}
 
 	private static string Convert(string value, MetalIoMember source, MetalIoMember target)
@@ -375,4 +399,7 @@ internal sealed partial class MetalVariantWriter
 
 	[GeneratedRegex(@"^\t+\w+\s+(\w+)(\[\d+\])*;$")]
 	private static partial Regex MemberName();
+
+	[GeneratedRegex(@"(EvaluateAttribute(?:Centroid|AtSample|Snapped)\()(\w+\.\w+)")]
+	private static partial Regex EvaluatedInput();
 }
