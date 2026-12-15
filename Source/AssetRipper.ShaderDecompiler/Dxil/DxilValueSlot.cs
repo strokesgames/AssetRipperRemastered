@@ -84,6 +84,42 @@ internal sealed class DxilHandleSlot(DxilResourceClass resourceClass, int regist
 }
 
 /// <summary>
+/// A handle into a resource range whose register is picked at run time.
+/// </summary>
+/// <param name="resourceClass">The resource class.</param>
+/// <param name="lowerBound">The first register of the range.</param>
+/// <param name="count">The number of registers of the range.</param>
+/// <param name="resource">The resource range.</param>
+/// <param name="index">The register the handle binds, as an operand; every use gets a copy.</param>
+internal sealed class DxilDynamicHandleSlot(DxilResourceClass resourceClass, int lowerBound, int count, DxilResource resource, UsilOperand index) : DxilValueSlot
+{
+	/// <summary>
+	/// The resource class.
+	/// </summary>
+	public DxilResourceClass Class { get; } = resourceClass;
+
+	/// <summary>
+	/// The first register of the range.
+	/// </summary>
+	public int LowerBound { get; } = lowerBound;
+
+	/// <summary>
+	/// The number of registers of the range.
+	/// </summary>
+	public int Count { get; } = count;
+
+	/// <summary>
+	/// The resource range.
+	/// </summary>
+	public DxilResource Resource { get; } = resource;
+
+	/// <summary>
+	/// The register the handle binds, as an operand; every use gets a copy.
+	/// </summary>
+	public UsilOperand Index { get; } = index;
+}
+
+/// <summary>
 /// A pointer into a local array, which is kept in an indexable temporary register with one scalar per element.
 /// </summary>
 /// <param name="array">The indexable temporary register.</param>

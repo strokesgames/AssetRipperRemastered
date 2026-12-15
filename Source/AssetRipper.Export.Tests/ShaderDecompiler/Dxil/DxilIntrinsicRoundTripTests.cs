@@ -139,6 +139,17 @@ internal class DxilIntrinsicRoundTripTests
 		}
 		""";
 
+	private const string ResourceArraySource = """
+		Texture2D textures[4] : register(t0);
+		SamplerState linearSampler : register(s0);
+		float4 frag(float4 position : SV_Position, float2 uv : TEXCOORD0, nointerpolation uint index : TEXCOORD1) : SV_Target
+		{
+			float4 sampled = textures[index & 3u].Sample(linearSampler, uv);
+			float4 loaded = textures[NonUniformResourceIndex((index + 1u) & 3u)].Load(int3(position.xy, 0));
+			return sampled + loaded;
+		}
+		""";
+
 	[Test]
 	public async Task WaveAndQuadOperationsCompileWithDxcToTheSameOperations()
 	{
@@ -246,6 +257,24 @@ internal class DxilIntrinsicRoundTripTests
 				and not "dmov" and not "dmovc"))
 				.IsEmpty().Because($"{string.Join(", ", match.OpcodeDifferences)}\n{hlsl}");
 			await Assert.That(hlsl).Contains("0.5L");
+		}
+	}
+
+	[Test]
+	public async Task DynamicallyIndexedTexturesBecomeASwitchOverTheirRegisters()
+	{
+		// Shader Model 5.0 cannot index a resource array dynamically, so each register gets a case.
+		byte[] original = DxilRoundTrip.CompileDxil(ResourceArraySource, "frag", "ps_6_0");
+		UShaderProgram program = DxilRoundTrip.Decompile(original);
+		string hlsl = DxilRoundTrip.WriteFragment(program);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(program.Instructions.Count(i => i.InstructionType == UsilInstructionType.Switch)).IsEqualTo(2);
+			await Assert.That(program.Instructions.Count(i => i.InstructionType == UsilInstructionType.Sample)).IsEqualTo(4);
+			await Assert.That(program.Instructions.Count(i => i.InstructionType == UsilInstructionType.LoadResource)).IsEqualTo(4);
+			await DxilRoundTrip.AssertCompilesWithFxc(hlsl);
 		}
 	}
 

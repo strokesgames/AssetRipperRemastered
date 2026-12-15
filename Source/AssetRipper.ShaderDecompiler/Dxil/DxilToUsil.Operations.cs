@@ -20,6 +20,11 @@ internal sealed partial class DxilToUsil
 			return;
 		}
 		DxilOpCode opcode = (DxilOpCode)number;
+		if (opcode is not (DxilOpCode.CreateHandle or DxilOpCode.CreateHandleFromBinding or DxilOpCode.AnnotateHandle)
+			&& TryConvertWithDynamicHandle(instruction, arguments))
+		{
+			return;
+		}
 		switch (opcode)
 		{
 			case DxilOpCode.LoadInput:
@@ -182,9 +187,9 @@ internal sealed partial class DxilToUsil
 				CreateHandleFromBinding(instruction, arguments);
 				break;
 			case DxilOpCode.AnnotateHandle:
-				if (slots.GetValueOrDefault(arguments[1]) is DxilHandleSlot annotated)
+				if (slots.GetValueOrDefault(arguments[1]) is DxilHandleSlot or DxilDynamicHandleSlot)
 				{
-					slots[instruction] = annotated;
+					slots[instruction] = slots[arguments[1]];
 				}
 				else
 				{
@@ -493,7 +498,10 @@ internal sealed partial class DxilToUsil
 		DxilResource? resource = info.FindResource((DxilResourceClass)resourceClass, rangeId);
 		if (!TryGetInteger(arguments[3], out long index))
 		{
-			Unsupported(instruction, "createHandle with a dynamic index (resource arrays)");
+			if (!TryCreateDynamicHandle(instruction, (DxilResourceClass)resourceClass, resource, resource?.LowerBound ?? 0, resource?.RangeSize ?? 0, arguments[3]))
+			{
+				Unsupported(instruction, "createHandle with a dynamic index into an unbounded or unknown range");
+			}
 			return;
 		}
 		slots[instruction] = new DxilHandleSlot((DxilResourceClass)resourceClass, (int)index, resource);
@@ -502,9 +510,18 @@ internal sealed partial class DxilToUsil
 	private void CreateHandleFromBinding(LlvmInstruction instruction, ReadOnlySpan<LlvmValue> arguments)
 	{
 		// createHandleFromBinding({lower bound, upper bound, space, class}, index, non-uniform)
-		if (!TryReadBinding(arguments[1], out DxilResourceClass resourceClass, out _, out _) || !TryGetInteger(arguments[2], out long index))
+		if (!TryReadBinding(arguments[1], out DxilResourceClass resourceClass, out long lowerBound, out _))
 		{
 			Unsupported(instruction, "createHandleFromBinding with a dynamic binding");
+			return;
+		}
+		if (!TryGetInteger(arguments[2], out long index))
+		{
+			DxilResource? range = FindBoundResource(arguments[1]);
+			if (!TryCreateDynamicHandle(instruction, resourceClass, range, (int)lowerBound, range?.RangeSize ?? 0, arguments[2]))
+			{
+				Unsupported(instruction, "createHandleFromBinding with a dynamic index into an unbounded or unknown range");
+			}
 			return;
 		}
 		slots[instruction] = new DxilHandleSlot(resourceClass, (int)index, FindBoundResource(arguments[1]));
