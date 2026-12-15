@@ -138,6 +138,11 @@ public sealed class GameAssetFactory : AssetFactoryBase
 
 	private static IUnityObjectBase TryReadNormalObject(AssetInfo assetInfo, ReadOnlySpan<byte> assetData, UnityVersion version, out string? error)
 	{
+		if (PlayerSettingsLayout.TryRead(assetInfo, assetData, version, out IUnityObjectBase? playerSettings))
+		{
+			error = null;
+			return playerSettings;
+		}
 		IUnityObjectBase? asset = CreateAsset(assetInfo, version);
 		if (asset is null)
 		{
