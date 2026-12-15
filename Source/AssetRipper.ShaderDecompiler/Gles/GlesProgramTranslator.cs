@@ -36,7 +36,10 @@ internal static class GlesProgramTranslator
 	/// Translates a program whose vertex and fragment stages may come from separate texts.
 	/// </summary>
 	/// <exception cref="GlslTranslationException">The program cannot be translated.</exception>
-	public static GlesTranslatedProgram Translate(string vertexSource, string fragmentSource)
+	/// <param name="vertexSource">The text holding the vertex stage.</param>
+	/// <param name="fragmentSource">The text holding the fragment stage.</param>
+	/// <param name="bufferNames">The constant buffer names Unity's metadata records for the program, or null.</param>
+	public static GlesTranslatedProgram Translate(string vertexSource, string fragmentSource, IReadOnlyCollection<string>? bufferNames = null)
 	{
 		GlesTranslatedProgram program = new();
 		foreach (string stage in OtherStages)
@@ -59,8 +62,8 @@ internal static class GlesProgramTranslator
 
 		GlslTranslationUnit vertexUnit = GlslParser.Parse(vertexText.Text);
 		GlslTranslationUnit fragmentUnit = GlslParser.Parse(fragmentText.Text);
-		GlslStageTranslator vertex = new(GlesShaderStage.Vertex, vertexUnit);
-		GlslStageTranslator fragment = new(GlesShaderStage.Fragment, fragmentUnit);
+		GlslStageTranslator vertex = new(GlesShaderStage.Vertex, vertexUnit, null, bufferNames);
+		GlslStageTranslator fragment = new(GlesShaderStage.Fragment, fragmentUnit, null, bufferNames);
 		if (!vertex.HasMain)
 		{
 			throw new GlslTranslationException("The program has no vertex stage.");
@@ -85,7 +88,7 @@ internal static class GlesProgramTranslator
 		Dictionary<string, string> renames = FindConflictingFunctions(vertexOutput, fragmentOutput);
 		if (renames.Count > 0)
 		{
-			GlslStageTranslator renamed = new(GlesShaderStage.Fragment, fragmentUnit, renames);
+			GlslStageTranslator renamed = new(GlesShaderStage.Fragment, fragmentUnit, renames, bufferNames);
 			fragmentOutput = renamed.Translate(fragmentMembers, fragmentReturn);
 		}
 

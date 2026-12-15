@@ -30,6 +30,7 @@ internal sealed class GlslStageTranslator
 	private readonly GlesTranslationContext context;
 	private readonly GlslExpressionTranslator expressions;
 	private readonly IReadOnlyDictionary<string, string> functionRenames;
+	private readonly IReadOnlyCollection<string> bufferNames;
 	private readonly List<GlesInterfaceVariable> inputs = [];
 	private readonly List<GlesInterfaceVariable> outputs = [];
 	private readonly List<GlslVariableDeclaration> temporaries = [];
@@ -43,11 +44,13 @@ internal sealed class GlslStageTranslator
 	/// </summary>
 	/// <param name="stage">The stage.</param>
 	/// <param name="unit">The parsed stage.</param>
-	/// <param name="functionRenames">HLSL names for user functions whose GLSL name the other stage defines differently.</param>
+	/// <param name="functionRenames">HLSL names for functions whose GLSL name the other stage defines differently.</param>
 	/// <exception cref="GlslTranslationException">A declaration has no HLSL translation.</exception>
-	public GlslStageTranslator(GlesShaderStage stage, GlslTranslationUnit unit, IReadOnlyDictionary<string, string>? functionRenames = null)
+	/// <param name="bufferNames">The constant buffer names Unity's metadata records for the program, or null.</param>
+	public GlslStageTranslator(GlesShaderStage stage, GlslTranslationUnit unit, IReadOnlyDictionary<string, string>? functionRenames = null, IReadOnlyCollection<string>? bufferNames = null)
 	{
 		this.unit = unit;
+		this.bufferNames = bufferNames ?? [];
 		this.functionRenames = functionRenames ?? new Dictionary<string, string>(StringComparer.Ordinal);
 		context = new GlesTranslationContext(stage);
 		expressions = new GlslExpressionTranslator(context);
@@ -125,6 +128,11 @@ internal sealed class GlslStageTranslator
 
 	private void RegisterBlock(GlslBlockDefinition block)
 	{
+		if (block.Qualifiers.Storage == "buffer")
+		{
+			RegisterStorageBuffer(block);
+			return;
+		}
 		if (block.Qualifiers.Storage != "uniform")
 		{
 			throw new GlslTranslationException($"{block.Qualifiers.Storage} blocks are not supported ({block.BlockName}).");
@@ -134,10 +142,11 @@ internal sealed class GlslStageTranslator
 			throw new GlslTranslationException($"Arrays of uniform blocks are not supported ({block.BlockName}).");
 		}
 		bool rowMajor = block.Qualifiers.HasLayout("row_major");
-		bool loose = block.BlockName is "_Globals" or "Globals" or "type_Globals" or "type__Globals";
+		string bufferName = ResolveBufferName(block.BlockName);
+		bool loose = bufferName is "_Globals" or "$Globals" or "Globals" or "type_Globals";
 		List<GlslSymbol> members = [];
 		List<string> lines = [];
-		List<string> names = [block.BlockName];
+		List<string> names = [bufferName];
 		foreach (GlslVariableDeclaration member in block.Members)
 		{
 			foreach (GlslDeclarator declarator in member.Declarators)
@@ -165,8 +174,8 @@ internal sealed class GlslStageTranslator
 		}
 		if (!loose)
 		{
-			string text = $"cbuffer {block.BlockName}\n{{\n{string.Concat(lines.Select(l => $"\t{l}\n"))}}};";
-			declarations.Add(new HlslDeclaration(HlslDeclarationKind.ConstantBuffer, block.BlockName, text, names));
+			string text = $"cbuffer {bufferName}\n{{\n{string.Concat(lines.Select(l => $"\t{l}\n"))}}};";
+			declarations.Add(new HlslDeclaration(HlslDeclarationKind.ConstantBuffer, bufferName, text, names));
 		}
 		if (block.InstanceName is not null)
 		{
@@ -174,6 +183,39 @@ internal sealed class GlslStageTranslator
 			context.Structs[block.BlockName] = new GlslStructInfo(block.BlockName, members);
 			context.Globals[block.InstanceName] = new GlslSymbol(block.InstanceName, GlslType.Struct(block.BlockName), string.Empty, HlslPrecedence.Primary);
 		}
+	}
+
+	/// <summary>
+	/// The constant buffer name for a uniform block: the block name, or the name Unity's metadata records when the block name only
+	/// adds the <c>type_</c> prefix of SPIR-V tools.
+	/// </summary>
+	private string ResolveBufferName(string blockName)
+	{
+		if (blockName.StartsWith("type_", StringComparison.Ordinal) && !bufferNames.Contains(blockName) && bufferNames.Contains(blockName["type_".Length..]))
+		{
+			return blockName["type_".Length..];
+		}
+		return blockName;
+	}
+
+	/// <summary>
+	/// A storage buffer that holds one unsized array, which is how HLSLcc writes a StructuredBuffer: <c>buffer B { T B_buf[]; }</c>.
+	/// It becomes <c>StructuredBuffer&lt;T&gt; B</c>, and the array member reads from it.
+	/// </summary>
+	private void RegisterStorageBuffer(GlslBlockDefinition block)
+	{
+		if (block.Members is not [{ Declarators: [{ IsArray: true, ArraySize: null } array] } member] || member.Type.IsArray || block.InstanceName is not null)
+		{
+			throw new GlslTranslationException($"The storage buffer {block.BlockName} is not a single unsized array.");
+		}
+		GlslType element = context.ResolveType(member.Type.Name);
+		if (!element.IsNumeric && element.Base != GlslBaseType.Struct)
+		{
+			throw new GlslTranslationException($"The storage buffer {block.BlockName} holds {element}.");
+		}
+		context.NeedsShaderModel5 = true;
+		context.Globals[array.Name] = new GlslSymbol(array.Name, element.WithArray(-1), block.BlockName, HlslPrecedence.Primary);
+		declarations.Add(new HlslDeclaration(HlslDeclarationKind.Texture, block.BlockName, $"StructuredBuffer<{element.ToHlsl()}> {block.BlockName};", [block.BlockName]));
 	}
 
 	/// <summary>

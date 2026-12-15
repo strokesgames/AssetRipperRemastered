@@ -238,7 +238,7 @@ internal sealed class GlesPassProgramWriter(ISerializedShader shader, ISerialize
 					fragmentText = text;
 				}
 			}
-			branch.Program = GlesProgramTranslator.Translate(vertexText, fragmentText);
+			branch.Program = GlesProgramTranslator.Translate(vertexText, fragmentText, GetBufferNames(branch.Vertex));
 		}
 		catch (Exception ex) when (ex is GlslTranslationException or ShaderBlobException)
 		{
@@ -248,6 +248,25 @@ internal sealed class GlesPassProgramWriter(ISerializedShader shader, ISerialize
 		{
 			branch.Failure = $"{ex.GetType().Name}: {ex.Message}";
 			Logger.Verbose(LogCategory.Export, $"GLSL program {branch.Vertex.BlobIndex} of '{shader.Name}' failed: {ex}");
+		}
+	}
+
+	/// <summary>
+	/// The constant buffer names in Unity's parameter metadata of a sub-program, or none when it cannot be read.
+	/// </summary>
+	private List<string> GetBufferNames(ShaderSubProgramReference subProgram)
+	{
+		try
+		{
+			ShaderParameters? parameters = subProgram.ParameterBlobIndex is { } index
+				? blob.GetParameterEntry(index)
+				: blob.GetSubProgram(subProgram.BlobIndex).EmbeddedParameters;
+			return parameters?.ConstantBuffers.Select(b => b.Name).ToList() ?? [];
+		}
+		catch (ShaderBlobException)
+		{
+			// The names only confirm block names; the program translates without them.
+			return [];
 		}
 	}
 

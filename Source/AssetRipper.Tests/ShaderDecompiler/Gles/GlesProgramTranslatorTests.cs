@@ -244,6 +244,47 @@ internal class GlesProgramTranslatorTests
 	}
 
 	[Test]
+	public async Task StorageBufferArraysBecomeStructuredBuffers()
+	{
+		// HLSLcc writes Unity's particle instancing StructuredBuffer as a storage buffer of 32-bit words.
+		string vertex = """
+			#version 310 es
+			uniform int unity_BaseInstanceID;
+			struct unity_ParticleInstanceData_type {
+				uint[14] value;
+			};
+			layout(std430, binding = 0) readonly buffer unity_ParticleInstanceData {
+				unity_ParticleInstanceData_type unity_ParticleInstanceData_buf[];
+			};
+			in highp vec4 in_POSITION0;
+			int u_xlati0;
+			void main()
+			{
+			    u_xlati0 = gl_InstanceID + unity_BaseInstanceID;
+			    gl_Position = in_POSITION0 + uintBitsToFloat(unity_ParticleInstanceData_buf[u_xlati0].value[(24 >> 2) + 1]);
+			    return;
+			}
+			""";
+		string fragment = "#version 310 es\nprecision highp float;\nlayout(location = 0) out mediump vec4 SV_Target0;\nvoid main()\n{\n    SV_Target0 = vec4(1.0);\n    return;\n}\n";
+
+		GlesTranslatedProgram program = GlesProgramTranslator.Translate(GlesTestPrograms.Program(vertex, fragment));
+		string source = GlesTestPrograms.ToSource(program);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(source).Contains("struct unity_ParticleInstanceData_type\n{\n\tuint value[14];\n};");
+			await Assert.That(source).Contains("StructuredBuffer<unity_ParticleInstanceData_type> unity_ParticleInstanceData;");
+			await Assert.That(program.Code).Contains("o.position = v.vertex + asfloat(unity_ParticleInstanceData[u_xlati0].value[(24 >> 2) + 1]);");
+			await Assert.That(program.NeedsShaderModel5).IsTrue();
+			if (D3DShaderCompiler.IsAvailable)
+			{
+				D3DCompileResult compiled = D3DShaderCompiler.Compile(source, "vert", "vs_5_0", []);
+				await Assert.That(compiled.Success).IsTrue().Because(compiled.Messages);
+			}
+		}
+	}
+
+	[Test]
 	public async Task ExternalTexturesAreRejectedWithAReason()
 	{
 		string program = GlesTestPrograms.Program("#version 100\n#extension GL_OES_EGL_image_external : require\nvoid main() { }", "#version 100\nvoid main() { }");
