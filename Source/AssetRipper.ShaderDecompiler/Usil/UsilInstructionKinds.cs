@@ -136,6 +136,8 @@ internal static class UsilInstructionKinds
 			case UsilInstructionType.StoreRaw:
 			case UsilInstructionType.StoreStructured:
 				return index == 0 ? UsilValueKind.Float : UsilValueKind.UInt;
+			case UsilInstructionType.SamplePosition:
+				return index == 1 ? UsilValueKind.Int : UsilValueKind.Float;
 			case UsilInstructionType.AtomicOperation:
 				return index switch
 				{

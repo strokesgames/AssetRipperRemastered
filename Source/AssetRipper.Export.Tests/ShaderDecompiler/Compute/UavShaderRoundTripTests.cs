@@ -141,6 +141,26 @@ internal class UavShaderRoundTripTests
 	}
 
 	[Test]
+	public async Task SamplePositionsOfTexturesAndTheRenderTargetRoundTrip()
+	{
+		ShaderRoundTrip.Result result = ShaderRoundTrip.Run(PassThroughVertex + """
+			Texture2DMS<float4> _DepthMS;
+			float4 frag(v2f i) : SV_Target
+			{
+				int index = (int)i.uv.x;
+				return float4(_DepthMS.GetSamplePosition(index), GetRenderTargetSamplePosition(index + 1).yx);
+			}
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("_DepthMS.GetSamplePosition(");
+			await Assert.That(result.Hlsl).Contains("GetRenderTargetSamplePosition(");
+			await AssertSameProgram(result.Fragment, result.Hlsl);
+		}
+	}
+
+	[Test]
 	public async Task OneElementArraysAreIndexed()
 	{
 		ShaderRoundTrip.Result result = ShaderRoundTrip.Run(PassThroughVertex + """

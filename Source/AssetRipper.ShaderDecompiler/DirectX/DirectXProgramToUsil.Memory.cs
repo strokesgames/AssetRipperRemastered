@@ -143,6 +143,9 @@ internal sealed partial class DirectXProgramToUsil
 			case Opcode.bufinfo:
 				BufferInfo(inst);
 				return true;
+			case Opcode.samplepos:
+				SamplePosition(inst);
+				return true;
 			default:
 				return false;
 		}
@@ -268,6 +271,25 @@ internal sealed partial class DirectXProgramToUsil
 		usilInst.InstructionType = UsilInstructionType.BufferInfo;
 		usilInst.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Int);
 		usilInst.SrcOperands.Add(Fill(resource, MapMask(dest.Swizzle, resource.Swizzle), ImmediateKind.Int));
+		Instructions.Add(usilInst);
+	}
+
+	private void SamplePosition(ShdrInstruction inst)
+	{
+		// samplepos dest, resource (or rasterizer), sampleIndex: (x, y, 0, 0) moved into the destination lanes by the source swizzle.
+		ShdrOperand dest = inst.Operands[0];
+		ShdrOperand source = inst.Operands[1];
+		ShdrOperand index = inst.Operands[2];
+		UsilInstruction usilInst = new();
+		usilInst.InstructionType = UsilInstructionType.SamplePosition;
+		usilInst.DestOperand = Fill(dest, dest.Swizzle, ImmediateKind.Float);
+		UsilOperand position = source.Type == Operand.Resource ? Fill(source, MapMask(dest.Swizzle, source.Swizzle), ImmediateKind.Int) : NullOperand();
+		if (source.Type != Operand.Resource)
+		{
+			position.Mask = MapMask(dest.Swizzle, source.Swizzle);
+		}
+		usilInst.SrcOperands.Add(position);
+		usilInst.SrcOperands.Add(Fill(index, TakeLanes(index.Swizzle, 1), ImmediateKind.Int));
 		Instructions.Add(usilInst);
 	}
 

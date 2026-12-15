@@ -206,6 +206,10 @@ internal enum UsilInstructionType
 	/// The element count of a buffer (DXBC bufinfo): resource.
 	/// </summary>
 	BufferInfo,
+	/// <summary>
+	/// The position of a sample of a multisampled texture or of the render target (DXBC samplepos): resource or null, sample index.
+	/// </summary>
+	SamplePosition,
 
 	GetDimensions,
 

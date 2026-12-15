@@ -137,6 +137,9 @@ internal sealed partial class UShaderFunctionToHlsl
 			case UsilInstructionType.BufferInfo:
 				WriteBufferInfo(inst);
 				return true;
+			case UsilInstructionType.SamplePosition:
+				WriteSamplePosition(inst);
+				return true;
 			default:
 				return false;
 		}
@@ -417,6 +420,17 @@ internal sealed partial class UShaderFunctionToHlsl
 			UsilAtomicOperation.CompareStore => "InterlockedCompareStore",
 			_ => "InterlockedAdd",
 		};
+	}
+
+	private void WriteSamplePosition(UsilInstruction inst)
+	{
+		// Source order: resource (or null for the render target), whose mask moves (x, y, 0, 0) into the destination lanes; sample index.
+		List<UsilOperand> s = inst.SrcOperands;
+		string index = Read(s[1], UsilValueKind.Int);
+		string position = s[0].OperandType == UsilOperandType.ResourceRegister
+			? $"{ResourceName(s[0])}.GetSamplePosition({index})"
+			: $"GetRenderTargetSamplePosition({index})";
+		Assign(inst, $"float4({position}, 0.0, 0.0){ResultSwizzle(s[0], true)}", UsilValueKind.Float);
 	}
 
 	private void WriteBufferInfo(UsilInstruction inst)
