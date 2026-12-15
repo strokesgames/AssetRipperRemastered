@@ -59,5 +59,20 @@ This covers the limitations of the three script recovery features as delivered: 
 | Decompiled mode decompiles IL2CPP's `__Generated` assembly and Unity 6 engine modules missing from AssetRipper's reference table, such as `UnityEngine.UnityConsentModule` | IL2CPP and Unity 6 Decompiled exports | CS0106 (`abstract` struct) and CS8773 (parameterless struct constructor) errors. When one of the new settings is on, these are treated as the engine assemblies they are and are not exported. |
 | Decompiled game code with Netcode for GameObjects or Mirror overrides does not compile | Lethal Company (49 × CS0507) and Shift At Midnight (16 × CS0507), without the new settings | The decompiler writes `protected internal` overrides of members in another assembly. Just Make It Compile avoids it: Netcode members are removed, and Mirror's compile as shells. |
 | The Debug build stops on a `Debug.Assert` in sprite processing | Shift At Midnight Demo | `SpriteProcessor` assigns a sprite's main asset twice. The Release build ignores the assertion and exports normally. |
-| The game's IL2CPP metadata is encrypted | Animal Company (ships EasyAntiCheat; `global-metadata.dat` does not start with IL2CPP's signature, and Cpp2IL reports a failed magic number check) | No scripts are loaded ("Unknown" backend). Unencrypted Unity 6000.3 IL2CPP builds read fine. A PlayerSettings object also reads 4 bytes short, which happens on every Unity 6000.3 game. Package restoration still works from the MonoScripts. |
+| The game's IL2CPP metadata is encrypted | Animal Company (ships EasyAntiCheat; `global-metadata.dat` does not start with IL2CPP's signature, and Cpp2IL reports a failed magic number check) | No scripts are loaded ("Unknown" backend). The log explains it in one warning after Cpp2IL's exception ("IL2CPP metadata is encrypted or obfuscated: global-metadata.dat starts with ... instead of IL2CPP's signature AF 1B B1 FA"), and the script recovery report and the MCP `AssembliesUnreadable` finding name the same cause. Unencrypted Unity 6000.3 IL2CPP builds read fine. A PlayerSettings object also reads 4 bytes short, which happens on every Unity 6000.3 game. Package restoration still works from the MonoScripts. |
 | Asset GUIDs and `timeCreated` stamps differ between two exports of the same game | `AssetExportCollection` uses `UnityGuid.NewGuid()` | Exports are not byte-identical. Scripts, the manifest and the recovery report are. |
+
+### Why IL2CPP scripts did not load
+
+When an IL2CPP game ends up with no scripts, `Il2CppMetadataInspector` (in `AssetRipper.Import`) reads the header and the length of `global-metadata.dat` and logs one warning with the cause, followed by what it means: script code and most MonoBehaviour data are not recovered, and every other asset exports normally. The load itself is unchanged. The causes it names:
+
+| Cause | How it is recognized |
+|---|---|
+| Missing | The IL2CPP binary (`GameAssembly.dll`, `libil2cpp.so`) is there, but the metadata file is not. Such a game is not treated as IL2CPP, so this warning is the only sign of it. |
+| Could not be read | The file exists but cannot be opened. |
+| Encrypted or obfuscated | The file does not start with IL2CPP's signature `AF 1B B1 FA`. The warning shows the four bytes found instead. |
+| Unsupported version | The signature is right, but the version is outside the range Cpp2IL reads (23 to 108). |
+| Truncated | The file is shorter than its header, or than the end of the last section its header describes (pairs of offset and size before version 38, triples of offset, size and count from version 38). |
+| Damaged or modified | The header size does not fit the version's layout, or a section has a negative offset or size. |
+
+A header that passes these checks is not blamed, so nothing is logged when the failure lies elsewhere, such as an encrypted binary or metadata whose contents, not its header, were changed. On the corpus (2021.3, 2022.3, 6000.0 at version 31 and 6000.3 at version 39) and on two Steam IL2CPP games, every metadata file reads as complete, and the same files cut by one byte read as truncated.
