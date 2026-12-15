@@ -76,7 +76,7 @@ internal static class GlesProgramTranslator
 
 		Dictionary<string, string> vertexMembers = new(StringComparer.Ordinal);
 		Dictionary<string, string> fragmentMembers = new(StringComparer.Ordinal);
-		List<GlesStructMember> appData = BuildInputs(vertex, vertexMembers);
+		List<GlesStructMember> appData = BuildInputs(vertex, vertexMembers, program.VertexIssues);
 		List<GlesStructMember> varyings = BuildVaryings(vertex, fragment, vertexMembers, fragmentMembers);
 		List<GlesStructMember> fragmentOutputs = BuildOutputs(fragment, fragmentMembers);
 
@@ -126,16 +126,20 @@ internal static class GlesProgramTranslator
 		return program;
 	}
 
-	private static List<GlesStructMember> BuildInputs(GlslStageTranslator vertex, Dictionary<string, string> members)
+	private static List<GlesStructMember> BuildInputs(GlslStageTranslator vertex, Dictionary<string, string> members, List<string> issues)
 	{
 		List<GlesStructMember> result = [];
 		HashSet<string> semantics = new(StringComparer.OrdinalIgnoreCase);
 		int nextTexcoord = 0;
 		foreach (GlesInterfaceVariable input in vertex.Inputs)
 		{
-			if (!GlesSemantic.TryParse(input.Name, out GlesSemantic semantic) || semantics.Contains(semantic.Text))
+			bool parsed = GlesSemantic.TryParse(input.Name, out GlesSemantic semantic);
+			if (!parsed || semantics.Contains(semantic.Text))
 			{
+				string reason = parsed ? $"has the semantic {semantic.Text} of another input" : "has no recognizable semantic";
 				semantic = AllocateTexcoord(semantics, ref nextTexcoord);
+				// The semantic decides which mesh channel Unity binds, so a guessed one may read the wrong data.
+				issues.Add($"The vertex input {input.Name} {reason}; it was given {semantic.Text}.");
 			}
 			semantics.Add(semantic.Text);
 			string name = UniqueName(semantic.MemberName, result);

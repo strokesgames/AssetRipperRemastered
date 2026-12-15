@@ -7,14 +7,31 @@ namespace AssetRipper.ShaderDecompiler.Gles;
 /// </summary>
 /// <remarks>
 /// Unity's compilers name interface variables after the original semantic: <c>in_POSITION0</c> and <c>in_var_TEXCOORD0</c> (vertex
-/// inputs), <c>vs_TEXCOORD1</c> (varyings), <c>SV_Target0</c> and <c>out_var_SV_Target</c> (fragment outputs). Member names follow the
-/// Direct3D output: the semantic in lower case without SV_, with the index when it is not 0 (<c>vertex</c> for POSITION).
+/// inputs), <c>vs_TEXCOORD1</c> (varyings), <c>SV_Target0</c> and <c>out_var_SV_Target</c> (fragment outputs). The older hlsl2glsl
+/// compiler names vertex inputs after the fixed-function attributes instead (<c>_glesVertex</c>, <c>_glesMultiTexCoord0</c>). Member
+/// names follow the Direct3D output: the semantic in lower case without SV_, with the index when it is not 0 (<c>vertex</c> for POSITION).
 /// </remarks>
 /// <param name="Name">The semantic name, such as TEXCOORD or SV_Target.</param>
 /// <param name="Index">The semantic index.</param>
 internal readonly record struct GlesSemantic(string Name, int Index)
 {
 	private static readonly string[] Prefixes = ["in_var_", "out_var_", "vs_", "in_", "out_", "ds_", "gs_", "hs_", "xlv_", "xlat_"];
+
+	/// <summary>
+	/// The vertex input names hlsl2glsl writes for the semantics that have no numbered form in its output.
+	/// </summary>
+	private static readonly Dictionary<string, string> Hlsl2GlslAttributes = new(StringComparer.Ordinal)
+	{
+		["_glesVertex"] = "POSITION",
+		["_glesNormal"] = "NORMAL",
+		["_glesColor"] = "COLOR",
+		["_glesTANGENT"] = "TANGENT",
+	};
+
+	/// <summary>
+	/// The prefix of hlsl2glsl's texture coordinate inputs, which end in the semantic index.
+	/// </summary>
+	private const string Hlsl2GlslTexcoordPrefix = "_glesMultiTexCoord";
 
 	private static readonly HashSet<string> HlslKeywords = new(
 	[
@@ -57,6 +74,20 @@ internal readonly record struct GlesSemantic(string Name, int Index)
 	public static bool TryParse(string glslName, out GlesSemantic semantic)
 	{
 		semantic = default;
+		if (Hlsl2GlslAttributes.TryGetValue(glslName, out string? attribute))
+		{
+			semantic = new GlesSemantic(attribute, 0);
+			return true;
+		}
+		if (glslName.StartsWith(Hlsl2GlslTexcoordPrefix, StringComparison.Ordinal))
+		{
+			if (!int.TryParse(glslName.AsSpan(Hlsl2GlslTexcoordPrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out int texcoord))
+			{
+				return false;
+			}
+			semantic = new GlesSemantic("TEXCOORD", texcoord);
+			return true;
+		}
 		string rest = glslName;
 		foreach (string prefix in Prefixes)
 		{

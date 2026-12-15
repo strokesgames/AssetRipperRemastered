@@ -17,9 +17,20 @@ namespace AssetRipper.ShaderDecompiler.Metal.Syntax;
 /// cast only when its name is a known type (a built-in, a struct or alias declared earlier, or a template parameter) or
 /// it has an address space or pointer.
 /// </para>
+/// <para>
+/// Nesting is limited to <see cref="MaxDepth"/> levels: statements, nested expressions and template arguments while parsing,
+/// and the height of every expression tree, which also grows with chains such as <c>a + b + c</c>. Unity's compilers nest far
+/// less. The limit turns a malformed program into a syntax error instead of a stack overflow, here and in the translation,
+/// which recurses over the same trees.
+/// </para>
 /// </remarks>
 internal sealed class MslParser
 {
+	/// <summary>
+	/// The deepest nesting of statements, expressions and template arguments, and the tallest expression tree, the parser accepts.
+	/// </summary>
+	public const int MaxDepth = 128;
+
 	private static readonly HashSet<string> AddressSpaces = new(StringComparer.Ordinal)
 	{
 		"constant", "device", "thread", "threadgroup", "threadgroup_imageblock", "ray_data", "object_data",
@@ -75,6 +86,12 @@ internal sealed class MslParser
 	private readonly List<MslToken> tokens;
 	private readonly HashSet<string> typeNames = new(StringComparer.Ordinal);
 	private int position;
+	private int nesting;
+
+	/// <summary>
+	/// The height of the tree the last expression method returned: 1 for a leaf, one more than the tallest operand otherwise.
+	/// </summary>
+	private int height;
 
 	private MslParser(List<MslToken> tokens)
 	{
@@ -153,6 +170,30 @@ internal sealed class MslParser
 	}
 
 	private MslSyntaxException Error(string message) => new($"{message} at {Current}.");
+
+	/// <summary>
+	/// Enters one level of nesting; the caller decrements <see cref="nesting"/> when it leaves.
+	/// </summary>
+	private void Enter()
+	{
+		nesting++;
+		if (nesting > MaxDepth)
+		{
+			throw Error($"Nesting deeper than {MaxDepth} levels");
+		}
+	}
+
+	/// <summary>
+	/// Records the height of the expression being returned.
+	/// </summary>
+	private void SetHeight(int value)
+	{
+		if (value > MaxDepth)
+		{
+			throw Error($"An expression nested deeper than {MaxDepth} levels");
+		}
+		height = value;
+	}
 
 	private MslProgram ParseProgram()
 	{
@@ -578,25 +619,33 @@ internal sealed class MslParser
 	private bool TryParseTemplateArguments(List<MslTypeReference> arguments)
 	{
 		Advance();
-		while (true)
+		Enter();
+		try
 		{
-			if (Current.Kind == MslTokenKind.Number)
+			while (true)
 			{
-				arguments.Add(MslTypeReference.Named(Advance().Text));
+				if (Current.Kind == MslTokenKind.Number)
+				{
+					arguments.Add(MslTypeReference.Named(Advance().Text));
+				}
+				else if (TryParseType(out MslTypeReference? argument) && argument is not null)
+				{
+					arguments.Add(argument);
+				}
+				else
+				{
+					return false;
+				}
+				if (Accept(","))
+				{
+					continue;
+				}
+				return TryTemplateClose();
 			}
-			else if (TryParseType(out MslTypeReference? argument) && argument is not null)
-			{
-				arguments.Add(argument);
-			}
-			else
-			{
-				return false;
-			}
-			if (Accept(","))
-			{
-				continue;
-			}
-			return TryTemplateClose();
+		}
+		finally
+		{
+			nesting--;
 		}
 	}
 
@@ -644,6 +693,14 @@ internal sealed class MslParser
 	}
 
 	private MslStatement ParseStatement()
+	{
+		Enter();
+		MslStatement statement = ParseNestedStatement();
+		nesting--;
+		return statement;
+	}
+
+	private MslStatement ParseNestedStatement()
 	{
 		if (Current.IsPunctuator("{"))
 		{
@@ -806,11 +863,14 @@ internal sealed class MslParser
 		{
 			return first;
 		}
+		int tallest = height;
 		List<MslExpression> expressions = [first];
 		while (Accept(","))
 		{
 			expressions.Add(ParseExpression());
+			tallest = Math.Max(tallest, height);
 		}
+		SetHeight(tallest + 1);
 		return new MslCommaExpression(expressions);
 	}
 
@@ -821,13 +881,17 @@ internal sealed class MslParser
 
 	private MslExpression ParseAssignment()
 	{
+		Enter();
 		MslExpression left = ParseConditional();
 		if (Current.Kind == MslTokenKind.Punctuator && AssignmentOperators.Contains(Current.Text))
 		{
+			int leftHeight = height;
 			string op = Advance().Text;
 			MslExpression right = Current.IsPunctuator("{") ? ParseInitializerList() : ParseAssignment();
-			return new MslAssignmentExpression(op, left, right);
+			SetHeight(Math.Max(leftHeight, height) + 1);
+			left = new MslAssignmentExpression(op, left, right);
 		}
+		nesting--;
 		return left;
 	}
 
@@ -838,9 +902,12 @@ internal sealed class MslParser
 		{
 			return condition;
 		}
+		int tallest = height;
 		MslExpression whenTrue = ParseAssignment();
+		tallest = Math.Max(tallest, height);
 		Expect(":");
 		MslExpression whenFalse = ParseAssignment();
+		SetHeight(Math.Max(tallest, height) + 1);
 		return new MslConditionalExpression(condition, whenTrue, whenFalse);
 	}
 
@@ -849,8 +916,10 @@ internal sealed class MslParser
 		MslExpression left = ParseUnary();
 		while (Current.Kind == MslTokenKind.Punctuator && BinaryPrecedence.TryGetValue(Current.Text, out int precedence) && precedence >= minPrecedence)
 		{
+			int leftHeight = height;
 			string op = Advance().Text;
 			MslExpression right = ParseBinary(precedence + 1);
+			SetHeight(Math.Max(leftHeight, height) + 1);
 			left = new MslBinaryExpression(op, left, right);
 		}
 		return left;
@@ -872,7 +941,7 @@ internal sealed class MslParser
 				case "&":
 					{
 						string op = Advance().Text;
-						return new MslUnaryExpression(op, ParseUnary(), false);
+						return new MslUnaryExpression(op, ParseNestedUnary(), false);
 					}
 				case "(":
 					{
@@ -880,7 +949,7 @@ internal sealed class MslParser
 						Advance();
 						if (TryParseType(out MslTypeReference? type, strict: true) && type is not null && Accept(")") && StartsOperand(Current))
 						{
-							return new MslCastExpression(type, ParseUnary());
+							return new MslCastExpression(type, ParseNestedUnary());
 						}
 						position = saved;
 						break;
@@ -890,59 +959,90 @@ internal sealed class MslParser
 		return ParsePostfix(ParsePrimary());
 	}
 
+	/// <summary>
+	/// Parses the operand of a prefix operator or cast, one level deeper, and counts the operator in <see cref="height"/>.
+	/// </summary>
+	private MslExpression ParseNestedUnary()
+	{
+		Enter();
+		MslExpression operand = ParseUnary();
+		nesting--;
+		SetHeight(height + 1);
+		return operand;
+	}
+
 	private static bool StartsOperand(MslToken token)
 	{
 		return token.Kind is MslTokenKind.Identifier or MslTokenKind.Number
 			|| (token.Kind == MslTokenKind.Punctuator && token.Text is "(" or "-" or "+" or "!" or "~" or "*" or "&" or "{");
 	}
 
+	/// <summary>
+	/// Parses the postfix operators after <paramref name="expression"/>, whose height <see cref="height"/> holds.
+	/// </summary>
 	private MslExpression ParsePostfix(MslExpression expression)
 	{
+		int expressionHeight = height;
 		while (true)
 		{
 			if (Accept("("))
 			{
-				expression = new MslCallExpression(expression, [], ParseArguments());
+				List<MslExpression> arguments = ParseArguments();
+				SetHeight(Math.Max(expressionHeight, height) + 1);
+				expression = new MslCallExpression(expression, [], arguments);
 			}
 			else if (Current.IsPunctuator("[") && !Peek(1).IsPunctuator("["))
 			{
 				Advance();
 				MslExpression index = ParseCommaExpression();
 				Expect("]");
+				SetHeight(Math.Max(expressionHeight, height) + 1);
 				expression = new MslIndexExpression(expression, index);
 			}
 			else if (Accept("."))
 			{
+				SetHeight(expressionHeight + 1);
 				expression = new MslMemberExpression(expression, ExpectIdentifier(), false);
 			}
 			else if (Accept("->"))
 			{
+				SetHeight(expressionHeight + 1);
 				expression = new MslMemberExpression(expression, ExpectIdentifier(), true);
 			}
 			else if (Current.IsPunctuator("++") || Current.IsPunctuator("--"))
 			{
+				SetHeight(expressionHeight + 1);
 				expression = new MslUnaryExpression(Advance().Text, expression, true);
 			}
 			else
 			{
+				height = expressionHeight;
 				return expression;
 			}
+			expressionHeight = height;
 		}
 	}
 
+	/// <summary>
+	/// Parses an argument list after its opening parenthesis and sets <see cref="height"/> to the height of the tallest argument, or 0.
+	/// </summary>
 	private List<MslExpression> ParseArguments()
 	{
 		List<MslExpression> arguments = [];
+		height = 0;
 		if (Accept(")"))
 		{
 			return arguments;
 		}
+		int tallest = 0;
 		do
 		{
 			arguments.Add(Current.IsPunctuator("{") ? ParseInitializerList() : ParseAssignment());
+			tallest = Math.Max(tallest, height);
 		}
 		while (Accept(","));
 		Expect(")");
+		height = tallest;
 		return arguments;
 	}
 
@@ -952,6 +1052,7 @@ internal sealed class MslParser
 		if (token.Kind == MslTokenKind.Number)
 		{
 			Advance();
+			SetHeight(1);
 			return new MslLiteralExpression(token.Text);
 		}
 		if (token.IsPunctuator("("))
@@ -968,6 +1069,7 @@ internal sealed class MslParser
 		if (token.Kind == MslTokenKind.Identifier)
 		{
 			Advance();
+			SetHeight(1);
 			if (token.Text is "true" or "false")
 			{
 				return new MslLiteralExpression(token.Text);
@@ -988,7 +1090,9 @@ internal sealed class MslParser
 					throw Error($"Expected template arguments for {name}");
 				}
 				Expect("(");
-				return new MslCallExpression(new MslIdentifierExpression(name), arguments, ParseArguments());
+				List<MslExpression> callArguments = ParseArguments();
+				SetHeight(Math.Max(1, height) + 1);
+				return new MslCallExpression(new MslIdentifierExpression(name), arguments, callArguments);
 			}
 			return new MslIdentifierExpression(name);
 		}
@@ -998,16 +1102,21 @@ internal sealed class MslParser
 	private MslInitializerListExpression ParseInitializerList()
 	{
 		Expect("{");
+		Enter();
 		List<MslExpression> elements = [];
+		int tallest = 0;
 		while (!Accept("}"))
 		{
 			elements.Add(Current.IsPunctuator("{") ? ParseInitializerList() : ParseAssignment());
+			tallest = Math.Max(tallest, height);
 			if (!Accept(","))
 			{
 				Expect("}");
 				break;
 			}
 		}
+		nesting--;
+		SetHeight(tallest + 1);
 		return new MslInitializerListExpression(elements);
 	}
 }

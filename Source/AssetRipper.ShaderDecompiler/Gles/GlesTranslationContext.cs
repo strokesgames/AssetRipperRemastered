@@ -49,9 +49,15 @@ internal sealed class GlesTranslationContext
 	public HashSet<string> SampledTextures { get; } = new(StringComparer.Ordinal);
 
 	/// <summary>
-	/// Texture names the shader's properties mark as normal maps, see <see cref="GlesHelperFunctions.NormalMap"/>.
+	/// Texture names the shader's properties mark as normal maps, see <see cref="Hlsl.NormalMapSamples"/>.
 	/// </summary>
 	public HashSet<string> NormalMapTextures { get; } = new(StringComparer.Ordinal);
+
+	/// <summary>
+	/// Whether normal map samples are converted for a mobile program (<see cref="Hlsl.NormalMapSamples.Mobile"/>) instead of to the
+	/// RGB form (<see cref="Hlsl.NormalMapSamples.Rgb"/>).
+	/// </summary>
+	public bool MobileNormalMaps { get; set; }
 
 	/// <summary>
 	/// Texture names sampled with a depth comparison.
