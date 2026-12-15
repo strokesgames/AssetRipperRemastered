@@ -20,8 +20,8 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
 /// <para>
 /// Metallic and smoothness are folded into lighting constants when they are constant. Smoothness is recovered from the mip level
 /// of the reflection probe sample (<c>6 * r * (1.7 - 0.7 * r)</c> with <c>r = 1 - smoothness</c>), metallic from the diffuse
-/// factor <c>0.96 * (1 - metallic)</c> applied to the base color. Occlusion is not visible in a forward pass without screen space
-/// ambient occlusion and stays at its default, which the report says.
+/// factor <c>0.96 * (1 - metallic)</c> applied to the base color. A constant occlusion is solved from the share of the ambient
+/// light (see <see cref="TrySolveConstantOcclusion"/>); otherwise it stays at its default, which the report says.
 /// </para>
 /// </remarks>
 /// <param name="factory">The expression factory the passes were evaluated with.</param>

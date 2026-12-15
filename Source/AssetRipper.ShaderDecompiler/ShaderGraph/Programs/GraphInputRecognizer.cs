@@ -4,7 +4,8 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Programs;
 
 /// <summary>
 /// Replaces the code Shader Graph generates for its inputs with the input leaves: the normalized view direction becomes a
-/// <see cref="SgSource.ViewDirectionWorld"/> leaf, and the per-pixel renormalization of the world normal and tangent is dropped.
+/// <see cref="SgSource.ViewDirectionWorld"/> leaf, the per-pixel renormalization of the world normal and tangent is dropped, and
+/// the screen position, scene depth and scene color become their input leaves (see <see cref="ScreenInputRecognizer"/>).
 /// </summary>
 /// <remarks>
 /// <para>
