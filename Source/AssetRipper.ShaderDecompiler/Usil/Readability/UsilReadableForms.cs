@@ -5,7 +5,8 @@ namespace AssetRipper.ShaderDecompiler.Usil.Readability;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The idiom passes rebuild the HLSL functions the compiler expanded into instruction sequences (<c>mul</c> of a matrix
+/// Copy propagation first removes the copies between registers that converters from SSA programs write. The idiom
+/// passes then rebuild the HLSL functions the compiler expanded into instruction sequences (<c>mul</c> of a matrix
 /// and a vector in both orders, <c>normalize</c>, <c>length</c>, <c>lerp</c>, <c>pow</c>), each only in the exact form
 /// the compiler produces for it, so the call compiles back to the same instructions. The expression folder then marks the
 /// values read exactly once, which the HLSL writer writes as nested expressions.
@@ -25,6 +26,7 @@ internal static class UsilReadableForms
 	{
 		return
 		[
+			new UsilCopyPropagation(),
 			new UsilMatrixVectorIdiom(),
 			new UsilVectorMatrixIdiom(),
 			new UsilFunctionIdioms(),

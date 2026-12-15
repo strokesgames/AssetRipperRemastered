@@ -41,12 +41,14 @@ internal class ExpressionFolderTests
 	[Test]
 	public async Task ValueIsNotMovedPastAWriteOfARegisterItReads()
 	{
-		// Register 1 holds a value read twice, so it stays a variable, and is overwritten before the sum is read.
+		// Register 1 holds a value read twice, so it stays a variable, and is overwritten by another value read twice
+		// before the sum is read.
 		string hlsl = ApplyAndWrite(Program(
 			Instruction(UsilInstructionType.Multiply, Temp(1, 0), Input(0, 1), Input(0, 3)),
 			Instruction(UsilInstructionType.Move, Output(0, 1), Temp(1, 0)),
 			Instruction(UsilInstructionType.Add, Temp(0, 0), Input(0, 0), Temp(1, 0)),
-			Instruction(UsilInstructionType.Move, Temp(1, 0), Float(2f)),
+			Instruction(UsilInstructionType.Multiply, Temp(1, 0), Input(0, 2), Input(0, 2)),
+			Instruction(UsilInstructionType.Move, Output(0, 2), Temp(1, 0)),
 			Instruction(UsilInstructionType.Multiply, Output(0, 0), Temp(0, 0), Temp(1, 0))));
 
 		await Assert.That(hlsl).Contains("tmp0.x = in0.x + tmp1.x;");

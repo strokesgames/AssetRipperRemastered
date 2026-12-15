@@ -113,20 +113,31 @@ internal sealed class UsilMatrixVectorIdiom : IUsilOptimizer
 					break;
 				}
 			}
-			else if (UsilChains.IsPlainFloatOperation(instruction, UsilInstructionType.Add, false) && terms.Count == 3)
+			else if (UsilChains.IsPlainFloatOperation(instruction, UsilInstructionType.Add, false))
 			{
-				// The last column added as is: the vector's w is 1.
 				for (int side = 0; side < 2 && term is null; side++)
 				{
 					UsilOperand link = instruction.SrcOperands[side];
 					UsilOperand other = instruction.SrcOperands[1 - side];
-					if (UsilChains.ReadsResultOf(defUse, link, current) && UsilChains.IsOnlyReadBy(defUse, current, link)
-						&& UsilMatrixColumn.TryResolve(other, parameters) is { } column)
+					if (!UsilChains.ReadsResultOf(defUse, link, current) || !UsilChains.IsOnlyReadBy(defUse, current, link))
 					{
+						continue;
+					}
+					if (terms.Count == 3 && UsilMatrixColumn.TryResolve(other, parameters) is { } column)
+					{
+						// The last column added as is: the vector's w is 1.
 						term = new Term(column, null, next);
+						constantLast = true;
+					}
+					else if (FindProduct(defUse, next, other) is int product
+						&& TrySplitProduct(instructions[product].SrcOperands[0], instructions[product].SrcOperands[1], parameters, product, out Term? separate))
+					{
+						// A multiply and an add, as converters write a program without multiply-adds (SPIR-V); the compiler
+						// contracts them to the same multiply-add.
+						term = separate;
+						indices.Add(product);
 					}
 				}
-				constantLast = term is not null;
 			}
 			if (term is null || term.Column.Column != ColumnOrder[terms.Count])
 			{
@@ -184,6 +195,25 @@ internal sealed class UsilMatrixVectorIdiom : IUsilOptimizer
 			next = use.InstructionIndex;
 		}
 		return next > index;
+	}
+
+	/// <summary>
+	/// The multiply whose result <paramref name="operand"/> of instruction <paramref name="index"/> reads, when that operand
+	/// is its only reader and both are in one block.
+	/// </summary>
+	private static int? FindProduct(UsilDefUse defUse, int index, UsilOperand operand)
+	{
+		if (operand.OperandType != UsilOperandType.TempRegister || operand.Mask.Length == 0
+			|| defUse.GetReachingDefinitions(operand, 0) is not { Count: 1 } definitions)
+		{
+			return null;
+		}
+		int product = definitions.First() / 4;
+		return product < index && defUse.InSameBlock(product, index)
+			&& UsilChains.IsPlainFloatOperation(defUse.Instructions[product], UsilInstructionType.Multiply)
+			&& UsilChains.ReadsResultOf(defUse, operand, product) && UsilChains.IsOnlyReadBy(defUse, product, operand)
+			? product
+			: null;
 	}
 
 	/// <summary>
