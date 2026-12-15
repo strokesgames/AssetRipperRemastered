@@ -84,7 +84,11 @@ internal static class GlesProgramTranslator
 			|| fragment.References("gl_FragDepth") || fragment.References("gl_FragDepthEXT");
 		string fragmentReturn = fragmentWrites ? $"return {GlesBuiltinVariables.Output};" : "return;";
 
-		GlesStageOutput vertexOutput = vertex.Translate(vertexMembers, $"return {GlesBuiltinVariables.Output};");
+		GlesClipSpace.Conversion clipSpace = GlesClipSpace.Analyze(vertexUnit, vertex.Inputs.Count > 0, vertex.References("gl_VertexID") || vertex.References("gl_VertexIndex"), options.CullsNothing);
+		string vertexReturn = clipSpace == GlesClipSpace.Conversion.None
+			? $"return {GlesBuiltinVariables.Output};"
+			: $"return {GlesClipSpace.HelperName}({GlesBuiltinVariables.Output});";
+		GlesStageOutput vertexOutput = vertex.Translate(vertexMembers, vertexReturn);
 		GlesStageOutput fragmentOutput = fragment.Translate(fragmentMembers, fragmentReturn);
 		Dictionary<string, string> renames = FindConflictingFunctions(vertexOutput, fragmentOutput);
 		if (renames.Count > 0)
@@ -102,6 +106,10 @@ internal static class GlesProgramTranslator
 		WriteStruct(code, AppDataName, appData);
 		WriteStruct(code, VertexToFragmentName, varyings);
 		WriteStruct(code, FragmentOutputName, fragmentOutputs);
+		if (clipSpace != GlesClipSpace.Conversion.None)
+		{
+			code.Append(GlesClipSpace.Helper(clipSpace, VertexToFragmentName, "position")).Append("\n\n");
+		}
 		HashSet<string> written = new(StringComparer.Ordinal);
 		foreach (string helper in vertexOutput.Helpers.Concat(fragmentOutput.Helpers))
 		{
@@ -117,7 +125,7 @@ internal static class GlesProgramTranslator
 				code.Append(text).Append("\n\n");
 			}
 		}
-		WriteVertexEntry(code, appData.Count > 0, vertexOutput);
+		WriteVertexEntry(code, appData.Count > 0, vertexOutput, vertexReturn);
 		code.Append('\n');
 		WriteFragmentEntry(code, fragmentOutputs.Count > 0, fragmentParameters, varyings, fetches, fragmentOutput);
 
@@ -427,7 +435,7 @@ internal static class GlesProgramTranslator
 		code.Append("};\n\n");
 	}
 
-	private static void WriteVertexEntry(StringBuilder code, bool hasInput, GlesStageOutput vertex)
+	private static void WriteVertexEntry(StringBuilder code, bool hasInput, GlesStageOutput vertex, string returnStatement)
 	{
 		string parameter = hasInput ? $"{AppDataName} {GlesBuiltinVariables.VertexInput}" : string.Empty;
 		code.Append(VertexToFragmentName).Append(' ').Append(HlslVariantWriter.VertexFunctionName).Append('(').Append(parameter).Append(")\n{\n");
@@ -442,7 +450,7 @@ internal static class GlesProgramTranslator
 		}
 		if (!vertex.EndsWithReturn)
 		{
-			code.Append("\treturn ").Append(GlesBuiltinVariables.Output).Append(";\n");
+			code.Append('\t').Append(returnStatement).Append('\n');
 		}
 		code.Append("}\n");
 	}

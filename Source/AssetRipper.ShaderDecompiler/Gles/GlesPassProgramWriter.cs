@@ -7,6 +7,7 @@ using AssetRipper.ShaderDecompiler.ShaderLab;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader.GpuProgramType;
+using AssetRipper.SourceGenerated.Extensions.Enums.Shader.SerializedShader;
 using AssetRipper.SourceGenerated.Subclasses.SerializedPass;
 using AssetRipper.SourceGenerated.Subclasses.SerializedShader;
 using System.Globalization;
@@ -243,7 +244,8 @@ internal sealed class GlesPassProgramWriter(ISerializedShader shader, ISerialize
 					fragmentText = text;
 				}
 			}
-			branch.Program = GlesProgramTranslator.Translate(vertexText, fragmentText, new GlesTranslationOptions(GetBufferNames(branch.Vertex), normalMaps, NormalMapSamples.IsMobile(buildTarget)));
+			bool cullsNothing = !pass.State.Culling.HasName && pass.State.CullingValue == CullMode.Off;
+			branch.Program = GlesProgramTranslator.Translate(vertexText, fragmentText, new GlesTranslationOptions(GetBufferNames(branch.Vertex), normalMaps, NormalMapSamples.IsMobile(buildTarget), cullsNothing));
 		}
 		catch (Exception ex) when (ex is GlslTranslationException or ShaderBlobException)
 		{

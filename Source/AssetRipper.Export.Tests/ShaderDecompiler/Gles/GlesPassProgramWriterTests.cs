@@ -156,6 +156,24 @@ internal class GlesPassProgramWriterTests
 		}
 	}
 
+	[Test]
+	[Arguments(CullMode.Off, true)]
+	[Arguments(CullMode.Back, false)]
+	public async Task FullscreenTrianglesAreFlippedOnlyInPassesThatCullNothing(CullMode cull, bool flipped)
+	{
+		IShader shader = CreateShader([(GlesTestPrograms.Program(GlesClipSpaceTests.BlitVertex, GlesClipSpaceTests.BlitFragment), [])]);
+		shader.ParsedForm!.SubShaders[0].Passes[0].State.Culling.Value = (float)cull;
+
+		PassReport pass = ShaderDecompilation.Decompile(shader).Passes.Single();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(pass.Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(pass.HlslProgram).Contains("return glsl_toApiClipSpace(o);");
+			await Assert.That(pass.HlslProgram.Contains("o.position.y = -o.position.y;", StringComparison.Ordinal)).IsEqualTo(flipped);
+		}
+	}
+
 	/// <summary>
 	/// Creates a 2022.3 shader with one pass whose vertex program has one GLES3 sub-program per entry of <paramref name="programs"/>.
 	/// </summary>
