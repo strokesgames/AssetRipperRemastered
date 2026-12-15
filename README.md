@@ -10,7 +10,7 @@ AssetRipperRemastered is not made, endorsed or supported by the AssetRipper main
 
 ## Download and run
 
-Download the archive for your platform from the [Releases](https://github.com/strokesgames/AssetRipperRemastered/releases) page. The first releases are marked as pre-releases.
+Download the archive for your platform from the [Releases](https://github.com/strokesgames/AssetRipperRemastered/releases) page. 2.0.0-remastered.1 was a pre-release; 2.0.0-remastered.2 is the first regular release.
 
 | Platform | Archive |
 |---|---|
@@ -50,7 +50,7 @@ The version is shown at the bottom of every page, for example "AssetRipperRemast
 
 ## What's different from AssetRipper
 
-- **Upstream changes arrive sooner.** AssetRipper's improvements and fixes are merged in regularly. The first release, 2.0.0-remastered.1, is AssetRipper 2.0.0 plus the 83 upstream commits made since that release (up to 2026-12-13), including the hardening of the local web server against cross-site requests and support for newer serialized file formats.
+- **Upstream changes arrive sooner.** AssetRipper's improvements and fixes are merged in regularly. The current release, 2.0.0-remastered.2, like the first, is AssetRipper 2.0.0 plus the 83 upstream commits made since that release (up to 2026-12-13), including the hardening of the local web server against cross-site requests and support for newer serialized file formats.
 - **Extra fixes.** Bugs found on real games are fixed here, for example WAV files with empty header sizes and `[SerializeReference]` fields that hold Unity objects. See [CHANGELOG.md](CHANGELOG.md).
 - **Extra features**, listed below. They are optional: settings on the Additional Features tab of the Settings page, and new buttons and sections on the Commands page. Only Static Mesh Separation and the update check are on by default; with Static Mesh Separation and the other new recovery settings off, and a Shader Export Format other than Decompilation (Beta), exports match upstream AssetRipper's, apart from the bug fixes listed in the [changelog](CHANGELOG.md).
 - **Small behavior changes.** Exports started from the web interface are written to a staging folder next to the destination and replace it only once they are complete, and only one export runs at a time. At startup the program asks GitHub whether a newer AssetRipperRemastered release exists; this can be turned off.
