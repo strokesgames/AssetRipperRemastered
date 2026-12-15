@@ -114,7 +114,7 @@ internal class SgExpressionTests
 		SgExpression rim = factory.Add(lanes.Select((l, c) => factory.Multiply(l, factory.Source(new SgSource(SgSourceKind.Semantic, SgSource.NormalWorld, c)))));
 		ProgramEvaluation evaluation = GraphTestPrograms.Synthetic([rim, rim, rim, factory.Constant(1)]);
 
-		ViewDirectionRecognizer.Apply(evaluation, factory);
+		GraphInputRecognizer.Apply(evaluation, factory);
 		HashSet<SgSource> sources = SgExpressionQueries.Sources(evaluation.Outputs[0][0]!);
 
 		using (Assert.Multiple())

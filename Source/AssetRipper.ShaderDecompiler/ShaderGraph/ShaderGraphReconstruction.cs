@@ -172,7 +172,7 @@ public static class ShaderGraphReconstruction
 		}
 		result.Status = result.Blocks.Any(b => b.Method == BlockReconstruction.NotRecovered)
 			? ShaderGraphReconstructionStatus.Partial
-			: result.Blocks.Any(b => b.Method == BlockReconstruction.CustomFunction)
+			: result.Blocks.Any(b => b.Method is BlockReconstruction.CustomFunction or BlockReconstruction.NodesAndCustomFunction)
 				? ShaderGraphReconstructionStatus.NodesAndCode
 				: ShaderGraphReconstructionStatus.Nodes;
 	}

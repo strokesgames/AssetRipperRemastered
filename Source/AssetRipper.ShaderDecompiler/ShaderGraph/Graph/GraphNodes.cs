@@ -312,6 +312,22 @@ internal static class GraphNodes
 		return node;
 	}
 
+	/// <summary>
+	/// A Sample Texture 2D Array node: outputs RGBA (0), R (4) to A (7); inputs Texture Array (1), UV (2), Sampler (3), Index (8).
+	/// </summary>
+	public static GraphNode SampleTexture2DArray(bool globalMipBias)
+	{
+		GraphNode node = new(Prefix + "SampleTexture2DArrayNode", "Sample Texture 2D Array");
+		AddSampleOutputs(node, 4);
+		node.Slots.Add(new GraphSlot(1, "Texture Array", "Texture Array", false, GraphSlotType.Texture2DArrayInput));
+		node.Slots.Add(new GraphSlot(8, "Index", "Index", false, GraphSlotType.Vector1));
+		node.Slots.Add(new GraphSlot(2, "UV", "UV", false, GraphSlotType.UV));
+		node.Slots.Add(new GraphSlot(3, "Sampler", "Sampler", false, GraphSlotType.SamplerState));
+		node.Fields.Add(new("m_EnableGlobalMipBias", globalMipBias));
+		node.Fields.Add(new("m_MipSamplingMode", 0));
+		return node;
+	}
+
 	private static void AddSampleOutputs(GraphNode node, int firstChannelSlot)
 	{
 		GraphSlot rgba = new(0, "RGBA", "RGBA", true, GraphSlotType.Vector4);

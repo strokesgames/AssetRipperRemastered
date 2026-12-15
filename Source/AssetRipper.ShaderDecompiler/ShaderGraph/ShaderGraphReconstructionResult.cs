@@ -24,7 +24,7 @@ public enum ShaderGraphReconstructionStatus
 	Nodes,
 
 	/// <summary>
-	/// Every block was recovered, some of them as Custom Function code.
+	/// Every block was recovered, some of them wholly or partly as Custom Function code.
 	/// </summary>
 	NodesAndCode,
 
@@ -50,6 +50,8 @@ public enum BlockReconstruction
 	Constant,
 	/// <summary>An output of the Custom Function node that holds the recovered code.</summary>
 	CustomFunction,
+	/// <summary>Nodes, with the parts that have no node coming from the Custom Function node.</summary>
+	NodesAndCustomFunction,
 	/// <summary>The compiled code shows the default value, so the block is unconnected.</summary>
 	Default,
 	/// <summary>Not recovered; the block keeps Shader Graph's default, which may differ from the original.</summary>

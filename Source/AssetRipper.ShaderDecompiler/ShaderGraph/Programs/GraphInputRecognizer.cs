@@ -3,14 +3,23 @@ using AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 namespace AssetRipper.ShaderDecompiler.ShaderGraph.Programs;
 
 /// <summary>
-/// Replaces the generated computation of the normalized world space view direction with a <see cref="SgSource.ViewDirectionWorld"/> leaf.
+/// Replaces the code Shader Graph generates for its inputs with the input leaves: the normalized view direction becomes a
+/// <see cref="SgSource.ViewDirectionWorld"/> leaf, and the per-pixel renormalization of the world normal and tangent is dropped.
 /// </summary>
 /// <remarks>
-/// URP computes it with <c>GetWorldSpaceNormalizeViewDir</c>: <c>normalize(_WorldSpaceCameraPos - positionWS)</c> for perspective
-/// cameras and the view matrix's forward row for orthographic ones, selected on <c>unity_OrthoParams.w</c>. The selection reads
-/// camera globals no surface input stands for, so without this step a fresnel or rim term would not count as a surface value.
+/// <para>
+/// URP computes the view direction with <c>GetWorldSpaceNormalizeViewDir</c>: <c>normalize(_WorldSpaceCameraPos - positionWS)</c>
+/// for perspective cameras and the view matrix's forward row for orthographic ones, selected on <c>unity_OrthoParams.w</c>. The
+/// selection reads camera globals no surface input stands for, so without this step a fresnel or rim term would not count as a
+/// surface value.
+/// </para>
+/// <para>
+/// Shader Graph's Normal Vector and Tangent Vector nodes are the interpolated vectors times <c>1 / length(v)</c>. The factory
+/// flattens that scale into the products that use the components, so it is removed from any product that also has one
+/// component of the same vector, which leaves the input leaf the node stands for.
+/// </para>
 /// </remarks>
-internal static class ViewDirectionRecognizer
+internal static class GraphInputRecognizer
 {
 	/// <summary>
 	/// Rewrites <paramref name="evaluation"/>'s outputs and discard conditions.
@@ -39,6 +48,10 @@ internal static class ViewDirectionRecognizer
 
 	private static SgExpression? Match(SgExpression expression, SgExpressionFactory factory)
 	{
+		if (expression.Op == SgOp.Multiply && TryDropRenormalization(expression, factory) is { } renormalized)
+		{
+			return renormalized;
+		}
 		if (expression.Op == SgOp.Select && IsOrthographicTest(expression.Children[0]))
 		{
 			for (int branch = 1; branch <= 2; branch++)
@@ -61,6 +74,44 @@ internal static class ViewDirectionRecognizer
 			if (IsNormalizedViewVector(expression, component, factory))
 			{
 				return ViewDirection(factory, component);
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// Removes <c>rsqrt(dot(v, v))</c> from a product that has exactly one component of <c>v</c>, for the world normal and tangent.
+	/// </summary>
+	private static SgExpression? TryDropRenormalization(SgExpression product, SgExpressionFactory factory)
+	{
+		foreach (SgExpression factor in product.Children)
+		{
+			if (factor.Op != SgOp.ReciprocalSquareRoot || GetNormalizedInput(factor.Children[0], factory) is not { } input)
+			{
+				continue;
+			}
+			int components = product.Children.Count(c => c.Op == SgOp.Source && c.Source.Kind == SgSourceKind.Semantic && c.Source.Name == input);
+			if (components == 1)
+			{
+				List<SgExpression> rest = [.. product.Children];
+				rest.Remove(factor);
+				return factory.Rewrite(factory.Multiply(rest), e => Match(e, factory));
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// The input whose squared length <paramref name="sum"/> is, for the world normal and tangent, or null.
+	/// </summary>
+	private static string? GetNormalizedInput(SgExpression sum, SgExpressionFactory factory)
+	{
+		foreach (string name in (ReadOnlySpan<string>)[SgSource.NormalWorld, SgSource.TangentWorld])
+		{
+			SgExpression[] lanes = [.. Enumerable.Range(0, 3).Select(c => factory.Source(new SgSource(SgSourceKind.Semantic, name, c)))];
+			if (ReferenceEquals(sum, factory.Add(lanes.Select(l => factory.Multiply(l, l)))))
+			{
+				return name;
 			}
 		}
 		return null;

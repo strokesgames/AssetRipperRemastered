@@ -115,6 +115,11 @@ internal sealed class VectorExpression
 	public SgTexture? Texture { get; }
 
 	/// <summary>
+	/// For a sample, the index of the first child after the coordinates (and the array index of a 2D array sample).
+	/// </summary>
+	public int SampleExtraStart => Texture is { Dimension: 5 } && Children.Length > 1 ? 2 : 1;
+
+	/// <summary>
 	/// Whether this is a constant whose components all equal <paramref name="value"/>.
 	/// </summary>
 	public bool IsConstant(float value) => Kind == VectorKind.Constant && Values.All(v => v == value);

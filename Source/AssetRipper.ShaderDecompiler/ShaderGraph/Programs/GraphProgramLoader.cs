@@ -106,7 +106,7 @@ internal sealed class GraphProgramLoader(ISerializedShader shader, ShaderPlatfor
 		if (fragmentProgram is { } ps)
 		{
 			fragment = ProgramInterpreter.Evaluate(ps.Program, ps.Parameters, factory, (register, lane) => ReadInterpolator(ps.Program, vertex, register, lane), propertyNames);
-			ViewDirectionRecognizer.Apply(fragment, factory);
+			GraphInputRecognizer.Apply(fragment, factory);
 		}
 
 		GraphPassProgram result = new(pass, pass.State.Name.String, lightMode, variant.Keywords, vertex, fragment);

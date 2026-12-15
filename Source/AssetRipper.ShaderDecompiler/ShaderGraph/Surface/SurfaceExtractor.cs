@@ -60,6 +60,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 			ExtractOcclusion(passes, blocks[SurfaceBlockKind.Occlusion]);
 		}
 
+		RemoveTargetSaturate(blocks);
 		if (!settings.AlphaClip)
 		{
 			blocks.Remove(SurfaceBlockKind.AlphaClipThreshold);
@@ -69,6 +70,21 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 			blocks.Remove(SurfaceBlockKind.Alpha);
 		}
 		return blocks;
+	}
+
+	/// <summary>
+	/// URP clamps metallic, smoothness, occlusion and alpha with <c>saturate</c> after the surface function; that clamp belongs to
+	/// the target, not the graph, so it is removed from the recovered values.
+	/// </summary>
+	private static void RemoveTargetSaturate(Dictionary<SurfaceBlockKind, SurfaceBlock> blocks)
+	{
+		foreach (SurfaceBlockKind kind in (ReadOnlySpan<SurfaceBlockKind>)[SurfaceBlockKind.Metallic, SurfaceBlockKind.Smoothness, SurfaceBlockKind.Occlusion, SurfaceBlockKind.Alpha])
+		{
+			if (blocks.TryGetValue(kind, out SurfaceBlock? block) && block.Lanes is [{ Op: SgOp.Saturate } lane])
+			{
+				block.Lanes = [lane.Children[0]];
+			}
+		}
 	}
 
 	/// <summary>
@@ -406,8 +422,10 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 				}
 				return;
 			}
-			if (pass == passes.DepthNormals && output.Length >= 3 && SgExpressionQueries.TryMatchNormalize([.. output.Take(3).OfType<SgExpression>()], factory, out SgExpression[]? vector)
-				&& IsSemantic(vector, SgSource.NormalWorld))
+			SgExpression[] written = [.. output.Take(3).OfType<SgExpression>()];
+			// The renormalization of the interpolated normal is already folded into the NormalWS leaf by GraphInputRecognizer.
+			if (pass == passes.DepthNormals && written.Length == 3
+				&& (IsSemantic(written, SgSource.NormalWorld) || (SgExpressionQueries.TryMatchNormalize(written, factory, out SgExpression[]? vector) && IsSemantic(vector, SgSource.NormalWorld))))
 			{
 				block.SetDefault(pass.Name, "The DepthNormals pass writes the interpolated vertex normal, so the graph's normal is unconnected.");
 				return;

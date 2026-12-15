@@ -124,7 +124,7 @@ internal class ShaderGraphWriterTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(reports.Single(r => r.Block == SurfaceBlockKind.BaseColor).Method).IsEqualTo(BlockReconstruction.CustomFunction);
+			await Assert.That(reports.Single(r => r.Block == SurfaceBlockKind.BaseColor).Method).IsEqualTo(BlockReconstruction.NodesAndCustomFunction);
 			await Assert.That(assembler.SurfaceCode).Contains("SAMPLE_TEXTURE2D_GRAD(BaseMap.tex, BaseMap.samplerstate");
 			await Assert.That(assembler.SurfaceCode).Contains("not the original graph");
 			await Assert.That(document.Edges.Count(e => e.To == function)).IsEqualTo(function.Slots.Count(s => !s.IsOutput));

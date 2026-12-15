@@ -125,7 +125,11 @@ internal sealed class Vectorizer(SgExpressionFactory factory)
 	private VectorExpression Sample(SgExpression sample, int[] channels)
 	{
 		SgTexture texture = sample.Texture!;
-		List<VectorExpression> children = [Vectorize(sample.Coordinates.ToArray())];
+		SgExpression[] coordinates = sample.Coordinates.ToArray();
+		// A 2D array sample addresses with (u, v, index); the graph's sample node takes the UV and the index separately.
+		List<VectorExpression> children = texture.Dimension == 5 && coordinates.Length == 3
+			? [Vectorize(coordinates[..2]), Scalar(coordinates[2])]
+			: [Vectorize(coordinates)];
 		SgExpression[] extra = sample.Children[texture.CoordinateCount..];
 		if (texture.Kind == SgSampleKind.Gradient)
 		{

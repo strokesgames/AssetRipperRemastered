@@ -40,10 +40,10 @@ internal sealed class GraphAssembler(GraphDocument document, SgExpressionFactory
 		Vectorizer vectorizer = new(factory);
 		NodeConverter converter = new(document, vectorizer);
 		List<ShaderGraphBlockReport> reports = [];
-		Dictionary<SurfaceBlockKind, GraphNode> blockNodes = [];
-		List<(SurfaceBlock Block, VectorExpression Value, ShaderGraphBlockReport Report)> vertexCode = [];
-		List<(SurfaceBlock Block, VectorExpression Value, ShaderGraphBlockReport Report)> surfaceCode = [];
-		CustomFunctionBuilder probe = new(converter, document);
+		CustomFunctionBuilder vertexFunction = new(converter, document, "RecoveredVertex", true);
+		CustomFunctionBuilder surfaceFunction = new(converter, document, "RecoveredSurface", false);
+		List<string> vertexOrigins = [];
+		List<string> surfaceOrigins = [];
 
 		foreach (SurfaceBlockKind kind in Order)
 		{
@@ -51,86 +51,102 @@ internal sealed class GraphAssembler(GraphDocument document, SgExpressionFactory
 			{
 				continue;
 			}
+			if (kind == SurfaceBlockKind.BaseColor)
+			{
+				// The vertex stage is done: its Custom Function outputs must not feed fragment blocks.
+				converter.ForgetHoles();
+			}
 			GraphNode node = GraphNodes.Block(kind, document.Target.NormalDropOffSpace);
 			(block.IsVertex ? document.VertexBlocks : document.FragmentBlocks).Add(node);
-			blockNodes[kind] = node;
+			CustomFunctionBuilder function = block.IsVertex ? vertexFunction : surfaceFunction;
 
-			ShaderGraphBlockReport report;
-			switch (block.Status)
+			ShaderGraphBlockReport report = block.Status switch
 			{
-				case SurfaceBlockStatus.Default:
-					report = new ShaderGraphBlockReport(kind, BlockReconstruction.Default, block.Origin);
-					break;
-				case SurfaceBlockStatus.NotRecovered:
-					report = new ShaderGraphBlockReport(kind, BlockReconstruction.NotRecovered, block.Origin);
-					break;
-				default:
-					{
-						SgExpression[] lanes = block.Lanes!;
-						if (lanes.All(l => l.Op == SgOp.Constant))
-						{
-							node.Slots[0].Value = [.. lanes.Select(l => l.Value).Concat([0f, 0f, 0f]).Take(4)];
-							report = new ShaderGraphBlockReport(kind, BlockReconstruction.Constant, block.Origin);
-							break;
-						}
-						if (kind == SurfaceBlockKind.NormalTS && TryMatchUnpackNormal(lanes, vectorizer, converter) is { } normalSample)
-						{
-							converter.Connect(converter.ConvertNormalSample(normalSample), node, 0);
-							report = new ShaderGraphBlockReport(kind, BlockReconstruction.Nodes, block.Origin);
-							report.Notes.Add("The unpacked normal map sample became a Sample Texture 2D node in Normal mode.");
-							break;
-						}
-						VectorExpression value = vectorizer.Vectorize(lanes);
-						if (converter.CanConvert(value))
-						{
-							converter.Connect(converter.Convert(value), node, 0);
-							report = new ShaderGraphBlockReport(kind, BlockReconstruction.Nodes, block.Origin);
-						}
-						else if (probe.CanWrite(value))
-						{
-							report = new ShaderGraphBlockReport(kind, BlockReconstruction.CustomFunction, block.Origin);
-							(block.IsVertex ? vertexCode : surfaceCode).Add((block, value, report));
-						}
-						else
-						{
-							report = new ShaderGraphBlockReport(kind, BlockReconstruction.NotRecovered, block.Origin);
-							report.Notes.Add("The value reads inputs that a graph cannot provide (lighting, unrecognized interpolators or untracked code).");
-						}
-					}
-					break;
-			}
+				SurfaceBlockStatus.Default => new ShaderGraphBlockReport(kind, BlockReconstruction.Default, block.Origin),
+				SurfaceBlockStatus.NotRecovered => new ShaderGraphBlockReport(kind, BlockReconstruction.NotRecovered, block.Origin),
+				_ => Connect(block, node, function, vectorizer, converter, block.IsVertex ? vertexOrigins : surfaceOrigins),
+			};
 			report.Notes.AddRange(block.Notes);
 			reports.Add(report);
 		}
 
-		VertexCode = BuildCustomFunction("RecoveredVertex", vertexCode, blockNodes, converter, true);
-		SurfaceCode = BuildCustomFunction("RecoveredSurface", surfaceCode, blockNodes, converter, false);
+		VertexCode = Finish(vertexFunction, vertexOrigins);
+		SurfaceCode = Finish(surfaceFunction, surfaceOrigins);
 		notes.AddRange(converter.Notes.Distinct(StringComparer.Ordinal));
 		GraphLayout.Arrange(document);
 		return reports;
 	}
 
-	private string BuildCustomFunction(string name, List<(SurfaceBlock Block, VectorExpression Value, ShaderGraphBlockReport Report)> outputs,
-		Dictionary<SurfaceBlockKind, GraphNode> blockNodes, NodeConverter converter, bool vertex)
+	private ShaderGraphBlockReport Connect(SurfaceBlock block, GraphNode node, CustomFunctionBuilder function, Vectorizer vectorizer, NodeConverter converter, List<string> origins)
 	{
-		if (outputs.Count == 0)
+		SurfaceBlockKind kind = block.Kind;
+		SgExpression[] lanes = block.Lanes!;
+		if (lanes.All(l => l.Op == SgOp.Constant))
+		{
+			node.Slots[0].Value = [.. lanes.Select(l => l.Value).Concat([0f, 0f, 0f]).Take(4)];
+			return new ShaderGraphBlockReport(kind, BlockReconstruction.Constant, block.Origin);
+		}
+		if (kind == SurfaceBlockKind.NormalTS && TryMatchUnpackNormal(lanes, vectorizer, converter) is { } normalSample)
+		{
+			converter.Connect(converter.ConvertNormalSample(normalSample), node, 0);
+			ShaderGraphBlockReport normal = new(kind, BlockReconstruction.Nodes, block.Origin);
+			normal.Notes.Add("The unpacked normal map sample became a Sample Texture 2D node in Normal mode.");
+			return normal;
+		}
+		VectorExpression value = vectorizer.Vectorize(lanes);
+		if (converter.CanConvert(value))
+		{
+			converter.Connect(converter.Convert(value), node, 0);
+			return new ShaderGraphBlockReport(kind, BlockReconstruction.Nodes, block.Origin);
+		}
+
+		// The parts without nodes become outputs of the stage's Custom Function; boolean values cannot be outputs.
+		bool CanBeCode(VectorExpression part) => function.CanWrite(part) && !IsBoolean(part);
+		if (!converter.CanConvertWithHoles(value, CanBeCode))
+		{
+			ShaderGraphBlockReport missing = new(kind, BlockReconstruction.NotRecovered, block.Origin);
+			missing.Notes.Add("The value reads inputs that a graph cannot provide (lighting, unrecognized interpolators or untracked code).");
+			return missing;
+		}
+		int parts = 0;
+		bool whole = false;
+		converter.Hole = part =>
+		{
+			parts++;
+			whole |= ReferenceEquals(part, value);
+			return function.AddOutput(part, ReferenceEquals(part, value) ? $"Out_{kind}" : $"{kind}_{parts.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+		};
+		converter.Connect(converter.Convert(value), node, 0);
+		converter.Hole = null;
+		origins.Add($"{kind}: from {block.Origin}");
+		ShaderGraphBlockReport report = new(kind, whole ? BlockReconstruction.CustomFunction : BlockReconstruction.NodesAndCustomFunction, block.Origin);
+		if (!whole)
+		{
+			report.Notes.Add(parts == 0
+				? "Every part has a node; the parts were already computed by the Custom Function for another block."
+				: $"{parts.ToString(System.Globalization.CultureInfo.InvariantCulture)} part(s) without a node come from the Custom Function; the rest are nodes.");
+		}
+		return report;
+	}
+
+	private static bool IsBoolean(VectorExpression value)
+	{
+		return value.Kind == VectorKind.Operation && value.Op is SgOp.Compare or SgOp.And or SgOp.Or or SgOp.Not;
+	}
+
+	private static string Finish(CustomFunctionBuilder function, List<string> origins)
+	{
+		if (function.IsEmpty)
 		{
 			return string.Empty;
 		}
-		CustomFunctionBuilder builder = new(converter, document);
-		List<string> header =
+		function.Finish(
 		[
 			"Reconstructed from compiled shader code; this is not the original graph.",
-			"The compiler inlined the original nodes, so these values are written as code:",
-			.. outputs.Select(o => $"  {o.Block.Kind}: from {o.Block.Origin}"),
-		];
-		List<CustomFunctionBuilder.Output> functionOutputs = [.. outputs.Select(o => new CustomFunctionBuilder.Output($"Out_{o.Block.Kind}", o.Value, o.Block.Width))];
-		GraphNode node = builder.Build(name, header, functionOutputs, vertex);
-		for (int i = 0; i < outputs.Count; i++)
-		{
-			document.Edges.Add(new GraphEdge(node, builder.OutputSlot(i), blockNodes[outputs[i].Block.Kind], 0));
-		}
-		return builder.Body;
+			"The compiler inlined the original nodes; the parts that have no Shader Graph node are written here, for:",
+			.. origins.Select(o => $"  {o}"),
+		]);
+		return function.Body;
 	}
 
 	/// <summary>

@@ -27,6 +27,7 @@ internal sealed class NodeConverter
 	private readonly Dictionary<string, GraphNode> inputNodes = new(StringComparer.Ordinal);
 	private readonly Dictionary<VectorExpression, GraphValue> converted = [];
 	private readonly Dictionary<VectorExpression, bool> convertible = [];
+	private readonly Dictionary<string, GraphNode> sampleNodes = new(StringComparer.Ordinal);
 
 	/// <summary>
 	/// Creates a converter that adds nodes to <paramref name="document"/>.
@@ -85,20 +86,78 @@ internal sealed class NodeConverter
 	private bool CanConvertSample(VectorExpression expression)
 	{
 		SgTexture texture = expression.Texture!;
-		if (!properties.TryGetValue(texture.Name, out GraphProperty? property) || property.Type != GraphPropertyType.Texture2D || texture.Dimension != 2)
+		if (!properties.TryGetValue(texture.Name, out GraphProperty? property))
 		{
 			return false;
 		}
+		bool array = texture.Dimension == 5 && property.Type == GraphPropertyType.Texture2DArray && expression.SampleExtraStart == 2;
+		bool plain = texture.Dimension == 2 && property.Type == GraphPropertyType.Texture2D;
+		if (!array && !plain)
+		{
+			return false;
+		}
+		int extra = expression.SampleExtraStart;
 		bool kindOk = texture.Kind switch
 		{
-			SgSampleKind.Sample or SgSampleKind.Level => true,
-			SgSampleKind.Bias => IsGlobalMipBias(expression.Children[1]),
+			SgSampleKind.Sample => true,
+			SgSampleKind.Level => !array,
+			SgSampleKind.Bias => IsGlobalMipBias(expression.Children[extra]),
 			_ => false,
 		};
 		// The global mip bias is the node's own option, not an input.
-		IEnumerable<VectorExpression> inputs = texture.Kind == SgSampleKind.Bias ? expression.Children.Take(1) : expression.Children;
+		IEnumerable<VectorExpression> inputs = texture.Kind == SgSampleKind.Bias ? expression.Children.Take(extra) : expression.Children;
 		return kindOk && inputs.All(CanConvert);
 	}
+
+	/// <summary>
+	/// Whether <paramref name="expression"/> maps to one node whose inputs can be converted separately, so that parts of it
+	/// can come from a Custom Function (see <see cref="CanConvertWithHoles"/>).
+	/// </summary>
+	private bool IsDescendable(VectorExpression expression)
+	{
+		return expression.Kind switch
+		{
+			VectorKind.Operation => expression.Op switch
+			{
+				SgOp.Add or SgOp.Multiply or SgOp.Negate or SgOp.Divide or SgOp.Minimum or SgOp.Maximum => true,
+				SgOp.Select => expression.Children[0].Width == 1 && CanConvert(expression.Children[0]),
+				SgOp.Compare or SgOp.And or SgOp.Or or SgOp.Not => false,
+				_ => GraphNodes.GetUnary(expression.Op) is not null,
+			},
+			VectorKind.Combine or VectorKind.Dot or VectorKind.Normalize => true,
+			_ => false,
+		};
+	}
+
+	/// <summary>
+	/// Whether <paramref name="expression"/> can be built from nodes when the parts that have no node come from a Custom Function,
+	/// which <paramref name="canBeHole"/> decides for each such part.
+	/// </summary>
+	public bool CanConvertWithHoles(VectorExpression expression, Func<VectorExpression, bool> canBeHole)
+	{
+		return CanConvert(expression)
+			|| (IsDescendable(expression) && expression.Children.All(c => CanConvertWithHoles(c, canBeHole)))
+			|| canBeHole(expression);
+	}
+
+	/// <summary>
+	/// Provides the values of the parts that have no node during <see cref="Convert"/>; null while every part must have a node.
+	/// </summary>
+	public Func<VectorExpression, GraphValue>? Hole { get; set; }
+
+	/// <summary>
+	/// Forgets the conversions that came from <see cref="Hole"/>, so that the next stage gets its own Custom Function.
+	/// </summary>
+	public void ForgetHoles()
+	{
+		foreach (VectorExpression hole in holes)
+		{
+			converted.Remove(hole);
+		}
+		holes.Clear();
+	}
+
+	private readonly List<VectorExpression> holes = [];
 
 	private bool CanConvertOperation(VectorExpression expression)
 	{
@@ -119,6 +178,13 @@ internal sealed class NodeConverter
 		if (converted.TryGetValue(expression, out GraphValue done))
 		{
 			return done;
+		}
+		if (Hole is not null && !CanConvert(expression) && !IsDescendable(expression))
+		{
+			GraphValue code = Hole(expression);
+			converted[expression] = code;
+			holes.Add(expression);
+			return code;
 		}
 		GraphValue value = expression.Kind switch
 		{
@@ -219,11 +285,53 @@ internal sealed class NodeConverter
 	{
 		SgTexture texture = expression.Texture!;
 		GraphProperty property = properties[texture.Name];
+		if (property.Type == GraphPropertyType.Texture2DArray)
+		{
+			string arrayKey = $"{texture.Name}|{texture.Kind}|{string.Join(",", expression.Children.Select(c => c.Id))}";
+			if (sampleNodes.TryGetValue(arrayKey, out GraphNode? arrayExisting))
+			{
+				return expression.Components.Length == 1 ? GraphValue.Output(arrayExisting, 4 + expression.Components[0], 1) : Swizzle(GraphValue.Output(arrayExisting, 0, 4), expression.Components);
+			}
+			GraphNode arrayNode = GraphNodes.SampleTexture2DArray(texture.Kind == SgSampleKind.Bias);
+			AddNode(arrayNode);
+			sampleNodes.Add(arrayKey, arrayNode);
+			Connect(GraphValue.Output(GetPropertyNode(property), 0, 1), arrayNode, 1);
+			if (!IsDefaultUv(expression.Children[0]))
+			{
+				Connect(Convert(expression.Children[0]), arrayNode, 2);
+			}
+			Connect(Convert(expression.Children[1]), arrayNode, 8);
+			NoteSampler(texture);
+			return expression.Components.Length == 1 ? GraphValue.Output(arrayNode, 4 + expression.Components[0], 1) : Swizzle(GraphValue.Output(arrayNode, 0, 4), expression.Components);
+		}
+
 		bool lod = texture.Kind == SgSampleKind.Level;
+		int firstChannel = lod ? 5 : 4;
+		int[] channels = expression.Components;
+		// One sample node serves every channel selection of the same lookup.
+		string key = $"{texture.Name}|{texture.Kind}|{normal}|{string.Join(",", expression.Children.Select(c => c.Id))}";
+		if (sampleNodes.TryGetValue(key, out GraphNode? existing))
+		{
+			return channels.Length == 1 && !normal ? GraphValue.Output(existing, firstChannel + channels[0], 1) : Swizzle(GraphValue.Output(existing, 0, 4), channels);
+		}
 		GraphNode node = lod ? GraphNodes.SampleTexture2DLod(normal) : GraphNodes.SampleTexture2D(normal, texture.Kind == SgSampleKind.Bias);
 		AddNode(node);
-		Connect(GraphValue.Output(GetPropertyNode(property), 0, 1), node, 1);
+		sampleNodes.Add(key, node);
 		VectorExpression uv = expression.Children[0];
+		GraphValue textureValue = GraphValue.Output(GetPropertyNode(property), 0, 1);
+		if (property.UseTilingAndOffset)
+		{
+			// The sample nodes apply the texture's tiling and offset themselves (UnityTexture2D.GetTransformedUV).
+			if (TryStripTextureTransform(uv, property.ReferenceName, out VectorExpression? untransformed))
+			{
+				uv = untransformed;
+			}
+			else
+			{
+				textureValue = GraphValue.Output(GetSplitTextureTransform(property), 3, 1);
+			}
+		}
+		Connect(textureValue, node, 1);
 		if (!IsDefaultUv(uv))
 		{
 			Connect(Convert(uv), node, 2);
@@ -232,17 +340,47 @@ internal sealed class NodeConverter
 		{
 			Connect(Convert(expression.Children[1]), node, 4);
 		}
-		if (!string.Equals(texture.Sampler, $"sampler{texture.Name}", StringComparison.Ordinal))
-		{
-			Notes.Add($"{texture.Name} was sampled with {texture.Sampler}; the Sample Texture node uses the texture's own sampler.");
-		}
-		int firstChannel = lod ? 5 : 4;
-		int[] channels = expression.Components;
+		NoteSampler(texture);
 		if (channels.Length == 1 && !normal)
 		{
 			return GraphValue.Output(node, firstChannel + channels[0], 1);
 		}
 		return Swizzle(GraphValue.Output(node, 0, 4), channels);
+	}
+
+	private void NoteSampler(SgTexture texture)
+	{
+		if (!string.Equals(texture.Sampler, $"sampler{texture.Name}", StringComparison.Ordinal))
+		{
+			Notes.Add($"{texture.Name} was sampled with {texture.Sampler}; the Sample Texture node uses the texture's own sampler.");
+		}
+	}
+
+	/// <summary>
+	/// Matches <c>uv * _Tex_ST.xy + _Tex_ST.zw</c> and returns <c>uv</c>.
+	/// </summary>
+	private static bool TryStripTextureTransform(VectorExpression uv, string texture, [NotNullWhen(true)] out VectorExpression? untransformed)
+	{
+		untransformed = null;
+		if (uv.Kind != VectorKind.Operation || uv.Op != SgOp.Add || uv.Children.Length != 2)
+		{
+			return false;
+		}
+		string transform = texture + "_ST";
+		VectorExpression? offset = uv.Children.FirstOrDefault(c => IsTransformPart(c, transform, [2, 3]));
+		VectorExpression? product = uv.Children.FirstOrDefault(c => c.Kind == VectorKind.Operation && c.Op == SgOp.Multiply && c.Children.Length == 2
+			&& c.Children.Any(f => IsTransformPart(f, transform, [0, 1])));
+		if (offset is null || product is null)
+		{
+			return false;
+		}
+		untransformed = product.Children.First(f => !IsTransformPart(f, transform, [0, 1]));
+		return true;
+	}
+
+	private static bool IsTransformPart(VectorExpression value, string transform, int[] components)
+	{
+		return value.Kind == VectorKind.Source && value.Source.Kind == SgSourceKind.Global && value.Source.Name == transform && value.Components.SequenceEqual(components);
 	}
 
 	private static bool IsDefaultUv(VectorExpression uv)

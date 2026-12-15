@@ -17,16 +17,25 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Graph;
 /// </remarks>
 /// <param name="converter">The converter that provides the input nodes.</param>
 /// <param name="document">The graph the node is added to.</param>
-internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocument document)
+/// <param name="name">The function name; Shader Graph appends the precision suffix.</param>
+/// <param name="vertex">Whether the function runs in the vertex stage, where texture samples need an explicit level.</param>
+internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocument document, string name, bool vertex)
 {
+	/// <summary>
+	/// The slot id of the first output; inputs are numbered from 0.
+	/// </summary>
+	private const int FirstOutputSlot = 1000;
+
 	/// <summary>
 	/// One value the function computes.
 	/// </summary>
 	/// <param name="Name">The output port name.</param>
 	/// <param name="Value">The value.</param>
 	/// <param name="Width">The number of components of the output.</param>
-	public sealed record class Output(string Name, VectorExpression Value, int Width);
+	private sealed record class Output(string Name, VectorExpression Value, int Width);
 
+	private readonly GraphNode node = GraphNodes.CustomFunction(name, string.Empty);
+	private readonly List<Output> outputs = [];
 	private readonly Dictionary<SgSource, string> inputPorts = [];
 	private readonly List<(string Name, GraphSlotType Type, GraphValue Source)> inputs = [];
 	private readonly HashSet<string> usedNames = new(StringComparer.Ordinal);
@@ -56,18 +65,48 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 	}
 
 	/// <summary>
-	/// Creates the Custom Function node that computes <paramref name="outputs"/>.
+	/// Whether the function has outputs.
 	/// </summary>
-	/// <param name="name">The function name; Shader Graph appends the precision suffix.</param>
-	/// <param name="header">Comment lines that start the body.</param>
-	/// <param name="outputs">The values, all of which must satisfy <see cref="CanWrite"/>.</param>
-	/// <param name="vertex">Whether the function runs in the vertex stage, where texture samples need an explicit level.</param>
-	/// <returns>The node; output port i has slot id <c>inputs + i</c>, see <see cref="OutputSlot"/>.</returns>
-	public GraphNode Build(string name, IReadOnlyList<string> header, IReadOnlyList<Output> outputs, bool vertex)
+	public bool IsEmpty => outputs.Count == 0;
+
+	/// <summary>
+	/// The body, once <see cref="Finish"/> has run.
+	/// </summary>
+	public string Body => body.ToString();
+
+	/// <summary>
+	/// Adds an output that computes <paramref name="value"/>, which must satisfy <see cref="CanWrite"/>.
+	/// </summary>
+	/// <param name="value">The value.</param>
+	/// <param name="outputName">The port name; made unique when taken.</param>
+	/// <returns>The output, to connect to the nodes that use it.</returns>
+	public GraphValue AddOutput(VectorExpression value, string outputName)
 	{
+		string unique = outputName;
+		for (int i = 2; !usedNames.Add(unique); i++)
+		{
+			unique = $"{outputName}{i.ToString(CultureInfo.InvariantCulture)}";
+		}
+		int width = Math.Clamp(value.Width, 1, 4);
+		GraphSlot slot = new(FirstOutputSlot + outputs.Count, unique, unique, true, VectorSlot(width));
+		slot.Stage = vertex ? 1 : 2;
+		node.Slots.Add(slot);
+		outputs.Add(new Output(unique, value, width));
+		return GraphValue.Output(node, slot.Id, width);
+	}
+
+	/// <summary>
+	/// Writes the body, adds the input ports, and adds the node to the graph when it has outputs.
+	/// </summary>
+	/// <param name="header">Comment lines that start the body.</param>
+	public void Finish(IReadOnlyList<string> header)
+	{
+		if (outputs.Count == 0)
+		{
+			return;
+		}
 		foreach (Output output in outputs)
 		{
-			usedNames.Add(output.Name);
 			CountUses(output.Value);
 		}
 		foreach (string line in header)
@@ -85,44 +124,18 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 			body.Append(assignment).Append('\n');
 		}
 
-		GraphNode node = GraphNodes.CustomFunction(name, body.ToString().TrimEnd('\n'));
-		int slot = 0;
-		foreach ((string inputName, GraphSlotType type, GraphValue _) in inputs)
+		int index = node.Fields.FindIndex(f => f.Key == "m_FunctionBody");
+		node.Fields[index] = new("m_FunctionBody", body.ToString().TrimEnd('\n'));
+		for (int i = 0; i < inputs.Count; i++)
 		{
-			node.Slots.Add(new GraphSlot(slot++, inputName, inputName, false, type));
-		}
-		firstOutput = slot;
-		foreach (Output output in outputs)
-		{
-			GraphSlot outputSlot = new(slot++, output.Name, output.Name, true, output.Width switch
-			{
-				1 => GraphSlotType.Vector1,
-				2 => GraphSlotType.Vector2,
-				3 => GraphSlotType.Vector3,
-				_ => GraphSlotType.Vector4,
-			});
-			outputSlot.Stage = vertex ? 1 : 2;
-			node.Slots.Add(outputSlot);
+			node.Slots.Insert(i, new GraphSlot(i, inputs[i].Name, inputs[i].Name, false, inputs[i].Type));
 		}
 		document.Nodes.Add(node);
 		for (int i = 0; i < inputs.Count; i++)
 		{
 			converter.Connect(inputs[i].Source, node, i);
 		}
-		return node;
 	}
-
-	private int firstOutput;
-
-	/// <summary>
-	/// The slot id of output <paramref name="index"/> of the node built last.
-	/// </summary>
-	public int OutputSlot(int index) => firstOutput + index;
-
-	/// <summary>
-	/// The body written for the node built last.
-	/// </summary>
-	public string Body => body.ToString();
 
 	private void CountUses(VectorExpression value)
 	{
@@ -269,25 +282,39 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 		SgTexture texture = value.Texture!;
 		string port = GetPort(new SgSource(SgSourceKind.Property, texture.Name, 0));
 		string coordinates = Emit(value.Children[0], vertex);
+		int extra = value.SampleExtraStart;
+		string Extra(int i) => Emit(value.Children[extra + i], vertex);
 		string resource = $"{port}.tex, {port}.samplerstate";
-		string call = (texture.Dimension, texture.Kind, vertex) switch
+		string call;
+		if (texture.Dimension == 5)
 		{
-			(5, SgSampleKind.Level, _) => $"SAMPLE_TEXTURE2D_ARRAY_LOD({resource}, ({coordinates}).xy, ({coordinates}).z, {Emit(value.Children[1], vertex)})",
-			(5, _, true) => $"SAMPLE_TEXTURE2D_ARRAY_LOD({resource}, ({coordinates}).xy, ({coordinates}).z, 0)",
-			(5, SgSampleKind.Bias, _) => $"SAMPLE_TEXTURE2D_ARRAY_BIAS({resource}, ({coordinates}).xy, ({coordinates}).z, {Emit(value.Children[1], vertex)})",
-			(5, _, _) => $"SAMPLE_TEXTURE2D_ARRAY({resource}, ({coordinates}).xy, ({coordinates}).z)",
-			(4, SgSampleKind.Level, _) => $"SAMPLE_TEXTURECUBE_LOD({resource}, {coordinates}, {Emit(value.Children[1], vertex)})",
-			(4, _, true) => $"SAMPLE_TEXTURECUBE_LOD({resource}, {coordinates}, 0)",
-			(4, SgSampleKind.Bias, _) => $"SAMPLE_TEXTURECUBE_BIAS({resource}, {coordinates}, {Emit(value.Children[1], vertex)})",
-			(4, _, _) => $"SAMPLE_TEXTURECUBE({resource}, {coordinates})",
-			(3, SgSampleKind.Level, _) => $"SAMPLE_TEXTURE3D_LOD({resource}, {coordinates}, {Emit(value.Children[1], vertex)})",
-			(3, _, _) => $"SAMPLE_TEXTURE3D({resource}, {coordinates})",
-			(_, SgSampleKind.Level, _) => $"SAMPLE_TEXTURE2D_LOD({resource}, {coordinates}, {Emit(value.Children[1], vertex)})",
-			(_, _, true) => $"SAMPLE_TEXTURE2D_LOD({resource}, {coordinates}, 0)",
-			(_, SgSampleKind.Bias, _) => $"SAMPLE_TEXTURE2D_BIAS({resource}, {coordinates}, {Emit(value.Children[1], vertex)})",
-			(_, SgSampleKind.Gradient, _) => $"SAMPLE_TEXTURE2D_GRAD({resource}, {coordinates}, {Emit(value.Children[1], vertex)}, {Emit(value.Children[2], vertex)})",
-			_ => $"SAMPLE_TEXTURE2D({resource}, {coordinates})",
-		};
+			string uv = extra == 2 ? coordinates : $"({coordinates}).xy";
+			string index = extra == 2 ? Emit(value.Children[1], vertex) : $"({coordinates}).z";
+			call = (texture.Kind, vertex) switch
+			{
+				(SgSampleKind.Level, _) => $"SAMPLE_TEXTURE2D_ARRAY_LOD({resource}, {uv}, {index}, {Extra(0)})",
+				(_, true) => $"SAMPLE_TEXTURE2D_ARRAY_LOD({resource}, {uv}, {index}, 0)",
+				(SgSampleKind.Bias, _) => $"SAMPLE_TEXTURE2D_ARRAY_BIAS({resource}, {uv}, {index}, {Extra(0)})",
+				_ => $"SAMPLE_TEXTURE2D_ARRAY({resource}, {uv}, {index})",
+			};
+		}
+		else
+		{
+			string prefix = texture.Dimension switch
+			{
+				4 => "SAMPLE_TEXTURECUBE",
+				3 => "SAMPLE_TEXTURE3D",
+				_ => "SAMPLE_TEXTURE2D",
+			};
+			call = (texture.Kind, vertex) switch
+			{
+				(SgSampleKind.Level, _) => $"{prefix}_LOD({resource}, {coordinates}, {Extra(0)})",
+				(_, true) => $"{prefix}_LOD({resource}, {coordinates}, 0)",
+				(SgSampleKind.Bias, _) when texture.Dimension != 3 => $"{prefix}_BIAS({resource}, {coordinates}, {Extra(0)})",
+				(SgSampleKind.Gradient, _) when texture.Dimension == 2 => $"{prefix}_GRAD({resource}, {coordinates}, {Extra(0)}, {Extra(1)})",
+				_ => $"{prefix}({resource}, {coordinates})",
+			};
+		}
 		return $"{call}.{VectorExpression.Swizzle(value.Components)}";
 	}
 

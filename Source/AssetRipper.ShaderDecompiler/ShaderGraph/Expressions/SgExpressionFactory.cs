@@ -201,6 +201,10 @@ internal sealed class SgExpressionFactory
 		{
 			return Unary(SgOp.Reciprocal, divisor);
 		}
+		if (divisor.Op == SgOp.SquareRoot)
+		{
+			return Multiply(dividend, Unary(SgOp.ReciprocalSquareRoot, divisor.Children[0]));
+		}
 		return Node(SgOp.Divide, [dividend, divisor]);
 	}
 
@@ -227,6 +231,9 @@ internal sealed class SgExpressionFactory
 				return Unary(SgOp.Absolute, value.Children[0]);
 			case SgOp.Negate:
 				return Negate(value);
+			case SgOp.Reciprocal when value.Op == SgOp.SquareRoot:
+				// 1 / length(v) is how Shader Graph renormalizes interpolated vectors; it is rsqrt(dot(v, v)).
+				return Unary(SgOp.ReciprocalSquareRoot, value.Children[0]);
 		}
 		return Node(op, [value]);
 	}
