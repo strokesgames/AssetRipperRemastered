@@ -1,0 +1,131 @@
+using AssetRipper.Export.Configuration;
+using AssetRipper.Export.UnityProjects.Shaders.Decompilation;
+using AssetRipper.Primitives;
+using AssetRipper.ShaderDecompiler.Results;
+using System.Text.Json;
+
+namespace AssetRipper.Tests.ShaderRecovery;
+
+internal class ShaderRecoveryReportWriterTests
+{
+	private const string ProjectRoot = "Export\\ExportedProject";
+
+	[Test]
+	public async Task JsonListsTotalsPlatformsAndEveryShaderWithItsPasses()
+	{
+		ShaderRecoveryReport report = CreateReport();
+
+		using JsonDocument json = WriteJson(report);
+		JsonElement root = json.RootElement;
+		JsonElement totals = root.GetProperty("totals");
+		JsonElement lit = root.GetProperty("shaders").EnumerateArray().Single(s => s.GetProperty("name").GetString() == "Custom/Lit");
+		JsonElement pass = lit.GetProperty("passDetails")[0];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(root.GetProperty("unityVersion").GetString()).IsEqualTo("2022.3.62f1");
+			await Assert.That(root.GetProperty("shaderExportMode").GetString()).IsEqualTo("Dummy");
+			await Assert.That(totals.GetProperty("shaders").GetInt32()).IsEqualTo(3);
+			await Assert.That(totals.GetProperty("decompiled").GetInt32()).IsEqualTo(2);
+			await Assert.That(totals.GetProperty("dummyFallback").GetInt32()).IsEqualTo(1);
+			await Assert.That(totals.GetProperty("partial").GetInt32()).IsEqualTo(1);
+			await Assert.That(totals.GetProperty("variantsEmitted").GetInt32()).IsEqualTo(4);
+			await Assert.That(root.GetProperty("platforms")[0].GetProperty("platform").GetString()).IsEqualTo("D3D11");
+			await Assert.That(root.GetProperty("platforms")[0].GetProperty("shaders").GetInt32()).IsEqualTo(2);
+			await Assert.That(lit.GetProperty("path").GetString()).IsEqualTo("Assets/Shader/Lit.shader");
+			await Assert.That(lit.GetProperty("status").GetString()).IsEqualTo("Partial");
+			await Assert.That(pass.GetProperty("name").GetString()).IsEqualTo("Forward");
+			await Assert.That(pass.GetProperty("variantsFailed").GetInt32()).IsEqualTo(1);
+			await Assert.That(pass.GetProperty("reasons")[0].GetProperty("count").GetInt32()).IsEqualTo(1);
+		}
+	}
+
+	[Test]
+	public async Task CommonReasonsAreCountedOncePerShader()
+	{
+		ShaderRecoveryReport report = CreateReport();
+		ShaderRecoveryEntry second = new("Custom/Other", $"{ProjectRoot}\\Assets\\Shader\\Other.shader");
+		second.Status = DecompilationStatus.Failed;
+		second.AddReason("Vulkan programs are not decompiled yet.");
+		second.AddReason("Vulkan programs are not decompiled yet.");
+		report.Add(second);
+
+		List<ReasonCount> reasons = ShaderRecoveryReportWriter.GetCommonReasons(report.GetEntries());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(reasons[0].Reason).IsEqualTo("Vulkan programs are not decompiled yet.");
+			await Assert.That(reasons[0].Count).IsEqualTo(2);
+			await Assert.That(second.Reasons.Count).IsEqualTo(1);
+		}
+	}
+
+	[Test]
+	public async Task MarkdownHasTheSummaryAndAnEscapedRowPerShader()
+	{
+		string markdown = ShaderRecoveryReportWriter.CreateMarkdown(CreateReport(), ProjectRoot);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(markdown).StartsWith("# Shader recovery report (beta)");
+			await Assert.That(markdown).Contains("| Shaders | 3 |");
+			await Assert.That(markdown).Contains("| Dummy shader fallbacks | 1 |");
+			await Assert.That(markdown).Contains("| Custom/Pipe\\|Name | Assets/Shader/Pipe.shader | Vulkan |");
+			await Assert.That(markdown).Contains("| Custom/Lit | Assets/Shader/Lit.shader | D3D11 | 1 | 2 / 2 | Partial | Decompiled | Fragment: no HLSL for gather4 |");
+			await Assert.That(markdown).DoesNotContain("## Shader Graphs").Because("reconstruction is off");
+		}
+	}
+
+	[Test]
+	public async Task SummaryLineCountsTheOutputs()
+	{
+		await Assert.That(ShaderRecoveryReportWriter.CreateSummaryLine(CreateReport()))
+			.IsEqualTo("Shader recovery (beta): 3 shaders, 2 decompiled (1 partial), 1 dummy fallbacks, 0 from source text");
+	}
+
+	[Test]
+	[Arguments("Export\\ExportedProject\\Assets\\Shader\\A.shader", "Export\\ExportedProject", "Assets/Shader/A.shader")]
+	[Arguments("/output/ExportedProject/Assets/A.shader", "/output/ExportedProject/", "Assets/A.shader")]
+	[Arguments("/elsewhere/A.shader", "/output/ExportedProject", "/elsewhere/A.shader")]
+	public async Task PathsAreRelativeToTheProject(string filePath, string projectRoot, string expected)
+	{
+		await Assert.That(ShaderRecoveryReportWriter.GetProjectPath(filePath, projectRoot)).IsEqualTo(expected);
+	}
+
+	private static ShaderRecoveryReport CreateReport()
+	{
+		ShaderRecoveryReport report = new(new UnityVersion(2022, 3, 62, UnityVersionType.Final, 1), ShaderExportMode.Dummy, false, null);
+
+		ShaderDecompilationResult lit = DecompiledShaderExporterTests.Result(DecompilationStatus.Partial, "text");
+		PassReport pass = lit.Passes[0];
+		pass.Status = DecompilationStatus.Partial;
+		pass.Variants[1].Status = DecompilationStatus.Failed;
+		StageReport stage = new("Fragment", "DX11PixelSM50", 1);
+		stage.Reasons.Add("no HLSL for gather4");
+		pass.Variants[1].Stages.Add(stage);
+		ShaderRecoveryEntry litEntry = new("Custom/Lit", $"{ProjectRoot}\\Assets\\Shader\\Lit.shader");
+		litEntry.Fill(lit);
+		litEntry.Output = ShaderExportOutput.Decompiled;
+		report.Add(litEntry);
+
+		ShaderRecoveryEntry unlit = new("Custom/Unlit", $"{ProjectRoot}\\Assets\\Shader\\Unlit.shader");
+		unlit.Fill(DecompiledShaderExporterTests.Result(DecompilationStatus.Ok, "text"));
+		unlit.Output = ShaderExportOutput.Decompiled;
+		report.Add(unlit);
+
+		ShaderRecoveryEntry pipe = new("Custom/Pipe|Name", $"{ProjectRoot}\\Assets\\Shader\\Pipe.shader");
+		pipe.Platform = "Vulkan";
+		pipe.Status = DecompilationStatus.Failed;
+		pipe.Output = ShaderExportOutput.DummyFallback;
+		pipe.AddReason("Vulkan programs are not decompiled yet.");
+		report.Add(pipe);
+		return report;
+	}
+
+	private static JsonDocument WriteJson(ShaderRecoveryReport report)
+	{
+		MemoryStream stream = new();
+		ShaderRecoveryReportWriter.WriteJson(stream, report, ProjectRoot);
+		return JsonDocument.Parse(stream.ToArray());
+	}
+}

@@ -94,7 +94,7 @@ internal sealed class ShaderLabWriter(ISerializedShader shader, ShaderPlatformBl
 			SerializedPropertyType.Color => "Color",
 			SerializedPropertyType.Vector => "Vector",
 			SerializedPropertyType.Float => "Float",
-			SerializedPropertyType.Range => $"Range({property.DefValue_1_.ToStringInvariant()}, {property.DefValue_2_.ToStringInvariant()})",
+			SerializedPropertyType.Range => $"Range({ShaderLabNumbers.Format(property.DefValue_1_)}, {ShaderLabNumbers.Format(property.DefValue_2_)})",
 			SerializedPropertyType.Texture => property.DefTexture.TexDim switch
 			{
 				1 => "any",
@@ -111,9 +111,10 @@ internal sealed class ShaderLabWriter(ISerializedShader shader, ShaderPlatformBl
 		string value = property.GetType_() switch
 		{
 			SerializedPropertyType.Color or SerializedPropertyType.Vector =>
-				$"({property.DefValue_0_.ToStringInvariant()}, {property.DefValue_1_.ToStringInvariant()}, {property.DefValue_2_.ToStringInvariant()}, {property.DefValue_3_.ToStringInvariant()})",
+				$"({ShaderLabNumbers.Format(property.DefValue_0_)}, {ShaderLabNumbers.Format(property.DefValue_1_)}, {ShaderLabNumbers.Format(property.DefValue_2_)}, {ShaderLabNumbers.Format(property.DefValue_3_)})",
 			SerializedPropertyType.Texture => $"\"{property.DefTexture.DefaultName}\" {{}}",
-			_ => property.DefValue_0_.ToStringInvariant(),
+			SerializedPropertyType.Int => ShaderLabNumbers.FormatIntegerDefault(property.DefValue_0_),
+			_ => ShaderLabNumbers.Format(property.DefValue_0_),
 		};
 
 		string prefix = attributes.Count > 0 ? $"{string.Join(' ', attributes)} " : string.Empty;
@@ -130,6 +131,12 @@ internal sealed class ShaderLabWriter(ISerializedShader shader, ShaderPlatformBl
 
 	private void WriteSubShader(IndentedTextBuilder writer, ISerializedSubShader subShader, int subShaderIndex, ShaderDecompilationResult result)
 	{
+		if (subShader.Passes.Count == 0)
+		{
+			// Builds strip unused passes, and ShaderLab rejects a SubShader without passes. A shader without sub-shaders is valid.
+			writer.AppendLine($"// SubShader {subShaderIndex} has no passes in the build, so it is left out.");
+			return;
+		}
 		writer.OpenBlock("SubShader {");
 		ShaderStateWriter.WriteTags(writer, subShader.Tags);
 		if (subShader.LOD != 0)

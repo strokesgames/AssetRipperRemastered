@@ -22,6 +22,7 @@ using AssetRipper.Import.Structure.Assembly.Managers;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Reports;
 using AssetRipper.SourceGenerated.Classes.ClassID_115;
 using AssetRipper.Processing.Textures;
+using AssetRipper.Export.UnityProjects.Shaders.Decompilation;
 
 namespace AssetRipper.Export.UnityProjects;
 
@@ -143,6 +144,7 @@ public class ExportHandler
 
 		ProjectExporter projectExporter = new(Settings, gameData.AssemblyManager);
 		ProjectExportControl.Attach(projectExporter, control);
+		ShaderRecoveryExport.Attach(projectExporter, gameData, Settings);
 		ScriptExporter? recoveryScriptExporter = null;
 		if (ScriptRecoveryReportPostExporter.IsNeeded(Settings))
 		{
@@ -196,6 +198,7 @@ public class ExportHandler
 		yield return new DllPostExporter();
 		yield return new PathIdMapExporter();
 		yield return new ScriptRecoveryReportPostExporter();
+		yield return new ShaderRecoveryReportPostExporter();
 	}
 
 	public GameData LoadAndProcess(IReadOnlyList<string> paths, FileSystem fileSystem)

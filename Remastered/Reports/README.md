@@ -15,6 +15,7 @@ Design notes, specifications and validation reports for the features AssetRipper
 
 | Report | Contents |
 |---|---|
+| [ShaderDecompilation.md](ShaderDecompilation.md) | Shader Decompilation and Shader Graph Reconstruction (both beta): what is decompiled per graphics API, the dummy shader fallback, the shader recovery report, results and limitations, and credits. |
 | [StaticMeshSeparation_Spec.md](StaticMeshSeparation_Spec.md) | What Unity's static batching does to meshes (measured), what AssetRipper Premium's equivalent setting does (observed from its output), and how this implementation reverses batching and where it deliberately differs. |
 | [StaticMeshSeparation_FinalReport.md](StaticMeshSeparation_FinalReport.md) | Static Mesh Separation's implementation, validation results and deliberate differences. |
 | [Level3_Reconstruction_Architecture.md](Level3_Reconstruction_Architecture.md) | How Script Content Level 3 rebuilds and verifies IL2CPP method bodies, and the rules it never breaks. |
