@@ -140,14 +140,28 @@ internal static class ShaderStateWriter
 		}
 		else if (blend.ColMaskValue != ColorWriteMask.All)
 		{
-			ColorWriteMask mask = blend.ColMaskValue;
-			string channels = mask == ColorWriteMask.None ? "0" : string.Concat(
-				(mask & ColorWriteMask.Red) != 0 ? "R" : string.Empty,
-				(mask & ColorWriteMask.Green) != 0 ? "G" : string.Empty,
-				(mask & ColorWriteMask.Blue) != 0 ? "B" : string.Empty,
-				(mask & ColorWriteMask.Alpha) != 0 ? "A" : string.Empty);
-			writer.AppendLine($"ColorMask {channels}{suffix}");
+			writer.AppendLine($"ColorMask {FormatColorMask((int)blend.ColMaskValue)}{suffix}");
 		}
+	}
+
+	/// <summary>
+	/// Writes a color write mask as ShaderLab channel letters.
+	/// </summary>
+	/// <remarks>
+	/// Unity's mask is Alpha 1, Blue 2, Green 4 and Red 8. <see cref="ColorWriteMask"/> names the red and blue bits the
+	/// other way round, so the bits are read here directly.
+	/// </remarks>
+	internal static string FormatColorMask(int mask)
+	{
+		if ((mask & 0xF) == 0)
+		{
+			return "0";
+		}
+		return string.Concat(
+			(mask & 8) != 0 ? "R" : string.Empty,
+			(mask & 4) != 0 ? "G" : string.Empty,
+			(mask & 2) != 0 ? "B" : string.Empty,
+			(mask & 1) != 0 ? "A" : string.Empty);
 	}
 
 	private static void WriteStencil(IndentedTextBuilder writer, ISerializedShaderState state)
