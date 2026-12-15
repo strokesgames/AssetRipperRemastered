@@ -273,8 +273,12 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 		string call = (texture.Dimension, texture.Kind, vertex) switch
 		{
 			(5, SgSampleKind.Level, _) => $"SAMPLE_TEXTURE2D_ARRAY_LOD({resource}, ({coordinates}).xy, ({coordinates}).z, {Emit(value.Children[1], vertex)})",
+			(5, _, true) => $"SAMPLE_TEXTURE2D_ARRAY_LOD({resource}, ({coordinates}).xy, ({coordinates}).z, 0)",
+			(5, SgSampleKind.Bias, _) => $"SAMPLE_TEXTURE2D_ARRAY_BIAS({resource}, ({coordinates}).xy, ({coordinates}).z, {Emit(value.Children[1], vertex)})",
 			(5, _, _) => $"SAMPLE_TEXTURE2D_ARRAY({resource}, ({coordinates}).xy, ({coordinates}).z)",
 			(4, SgSampleKind.Level, _) => $"SAMPLE_TEXTURECUBE_LOD({resource}, {coordinates}, {Emit(value.Children[1], vertex)})",
+			(4, _, true) => $"SAMPLE_TEXTURECUBE_LOD({resource}, {coordinates}, 0)",
+			(4, SgSampleKind.Bias, _) => $"SAMPLE_TEXTURECUBE_BIAS({resource}, {coordinates}, {Emit(value.Children[1], vertex)})",
 			(4, _, _) => $"SAMPLE_TEXTURECUBE({resource}, {coordinates})",
 			(3, SgSampleKind.Level, _) => $"SAMPLE_TEXTURE3D_LOD({resource}, {coordinates}, {Emit(value.Children[1], vertex)})",
 			(3, _, _) => $"SAMPLE_TEXTURE3D({resource}, {coordinates})",

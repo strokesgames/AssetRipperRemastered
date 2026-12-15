@@ -93,13 +93,18 @@ internal static class GraphPropertyReader
 	}
 
 	/// <summary>
-	/// The keyword a <c>[Toggle(KEYWORD)]</c> property switches, or null.
+	/// The keyword a <c>[Toggle(KEYWORD)]</c> property switches, or null. Shader Graph writes a boolean keyword whose name ends
+	/// in <c>_ON</c> as <c>[Toggle] NAME</c>, which switches <c>NAME_ON</c>.
 	/// </summary>
 	public static string? GetToggleKeyword(ISerializedProperty property)
 	{
 		foreach (Utf8String attribute in property.Attributes)
 		{
 			string text = attribute.String;
+			if (string.Equals(text, "Toggle", StringComparison.Ordinal))
+			{
+				return property.Name.String + "_ON";
+			}
 			if (text.StartsWith("Toggle(", StringComparison.Ordinal) && text.EndsWith(')'))
 			{
 				string keyword = text["Toggle(".Length..^1].Trim();

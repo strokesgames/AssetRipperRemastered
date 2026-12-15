@@ -580,20 +580,32 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 			block.Notes.Add($"Solved from the constant mip level {level.Value.ToString(CultureInfo.InvariantCulture)}.");
 			return;
 		}
-		foreach (SgExpression candidate in SgExpressionQueries.Nodes([level]).Where(IsSurface).OrderByDescending(n => n.Size))
+		foreach (SgExpression candidate in SgExpressionQueries.Nodes([level]).Where(n => n.Op != SgOp.Constant && IsSurface(n)).OrderByDescending(n => n.Size))
 		{
-			SgExpression template = factory.Multiply(factory.Constant(6), candidate, factory.Add(factory.Constant(1.7f), factory.Multiply(factory.Constant(-0.7f), candidate)));
-			if (!SgNumericEvaluator.AreEquivalent(template, level))
+			// The candidate is either the perceptual roughness r or the smoothness 1 - r itself.
+			if (SgNumericEvaluator.AreEquivalent(MipLevel(candidate), level))
 			{
-				continue;
+				SgExpression smoothness = candidate.Op == SgOp.Add && candidate.Children.Length == 2 && candidate.Children.Any(c => c.IsConstant(1)) && candidate.Children.Any(c => c.Op == SgOp.Negate)
+					? candidate.Children.First(c => c.Op == SgOp.Negate).Children[0]
+					: factory.Subtract(factory.Constant(1), candidate);
+				block.SetRecovered([smoothness], "forward pass reflection probe mip level");
+				return;
 			}
-			SgExpression smoothness = candidate.Op == SgOp.Add && candidate.Children.Length == 2 && candidate.Children.Any(c => c.IsConstant(1)) && candidate.Children.Any(c => c.Op == SgOp.Negate)
-				? candidate.Children.First(c => c.Op == SgOp.Negate).Children[0]
-				: factory.Subtract(factory.Constant(1), candidate);
-			block.SetRecovered([smoothness], "forward pass reflection probe mip level");
-			return;
+			if (SgNumericEvaluator.AreEquivalent(MipLevel(factory.Subtract(factory.Constant(1), candidate)), level))
+			{
+				block.SetRecovered([candidate], "forward pass reflection probe mip level");
+				return;
+			}
 		}
 		block.Notes.Add("The reflection probe mip level is not 6 * r * (1.7 - 0.7 * r) of a surface value.");
+	}
+
+	/// <summary>
+	/// URP's <c>PerceptualRoughnessToMipmapLevel</c>: <c>6 * r * (1.7 - 0.7 * r)</c>.
+	/// </summary>
+	private SgExpression MipLevel(SgExpression perceptualRoughness)
+	{
+		return factory.Multiply(factory.Constant(6), perceptualRoughness, factory.Add(factory.Constant(1.7f), factory.Multiply(factory.Constant(-0.7f), perceptualRoughness)));
 	}
 
 	private void ExtractMetallic(GraphPassSet passes, SurfaceBlock block, SurfaceBlock baseColor)
@@ -676,17 +688,41 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		SgExpression?[]? color = passes.Forward?.Fragment?.GetOutput("SV_Target", 0);
 		if (color is not null)
 		{
-			foreach (SgExpression node in SgExpressionQueries.Nodes(color.OfType<SgExpression>()))
+			List<SgExpression> nodes = SgExpressionQueries.Nodes(color.OfType<SgExpression>());
+			foreach (SgExpression node in nodes)
 			{
-				if (node.Op == SgOp.Minimum && node.Children.Any(c => c.IsConstant(1)) && node.Children.FirstOrDefault(c => !c.IsConstant(1)) is { } occlusion
-					&& occlusion.Op != SgOp.Constant && IsSurface(occlusion))
+				if (node.Op != SgOp.Minimum || !node.Children.Any(c => c.IsConstant(1)) || node.Children.FirstOrDefault(c => !c.IsConstant(1)) is not { } occlusion
+					|| occlusion.Op == SgOp.Constant || !IsSurface(occlusion))
 				{
-					block.SetRecovered([occlusion], "forward pass min(1, occlusion)");
+					continue;
+				}
+				// Other clamps to 1 exist (the normal map unpack has one); the occlusion one scales the ambient light.
+				bool scalesAmbient = nodes.Any(n => n.Op == SgOp.Multiply && n.Children.Contains(node)
+					&& n.Children.Any(c => !ReferenceEquals(c, node) && ReadsAmbient(c)));
+				if (scalesAmbient)
+				{
+					block.SetRecovered([occlusion], "forward pass min(1, occlusion) on the ambient light");
 					return;
 				}
 			}
 		}
 		block.Notes.Add("A constant occlusion is folded into the lighting constants of the forward pass and cannot be read back; the block keeps the default of 1, which is right when the graph left it at 1.");
+	}
+
+	/// <summary>
+	/// Whether <paramref name="expression"/> reads the ambient probe or the reflection probe.
+	/// </summary>
+	private static bool ReadsAmbient(SgExpression expression)
+	{
+		foreach (SgExpression node in SgExpressionQueries.Nodes([expression]))
+		{
+			if ((node.Op == SgOp.Source && node.Source.Kind == SgSourceKind.Global && node.Source.Name.StartsWith("unity_SH", StringComparison.Ordinal))
+				|| (node.Op == SgOp.Sample && node.Texture!.Name.StartsWith("unity_SpecCube", StringComparison.Ordinal)))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static void NoteFog(GraphPassProgram pass, SurfaceBlock block)
@@ -725,7 +761,44 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		return true;
 	}
 
-	private bool IsSurface(SgExpression expression) => SgExpressionQueries.IsSurfaceOnly(expression, textureNames);
+	private readonly Dictionary<SgExpression, bool> surface = [];
+
+	/// <summary>
+	/// <see cref="SgExpressionQueries.IsSurfaceOnly"/>, memoized per node because forward passes are large and the
+	/// recognizers ask about many overlapping subtrees.
+	/// </summary>
+	private bool IsSurface(SgExpression expression)
+	{
+		if (surface.TryGetValue(expression, out bool known))
+		{
+			return known;
+		}
+		bool result = expression.Op switch
+		{
+			SgOp.Unknown => false,
+			SgOp.Source => expression.Source.Kind switch
+			{
+				SgSourceKind.Interpolator or SgSourceKind.Attribute => false,
+				SgSourceKind.Global => SgExpressionQueries.IsSurfaceGlobal(expression.Source.Name),
+				_ => true,
+			},
+			SgOp.Sample when !textureNames.Contains(expression.Texture!.Name) => false,
+			_ => true,
+		};
+		if (result)
+		{
+			foreach (SgExpression child in expression.Children)
+			{
+				if (!IsSurface(child))
+				{
+					result = false;
+					break;
+				}
+			}
+		}
+		surface[expression] = result;
+		return result;
+	}
 
 	private static bool IsSemanticLeaf(SgExpression expression, string name, int component)
 	{

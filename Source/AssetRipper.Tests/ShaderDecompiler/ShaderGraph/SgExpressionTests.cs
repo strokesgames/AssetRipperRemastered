@@ -1,5 +1,6 @@
 using AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Graph;
+using AssetRipper.ShaderDecompiler.ShaderGraph.Programs;
 
 namespace AssetRipper.Tests.ShaderDecompiler.ShaderGraph;
 
@@ -96,6 +97,30 @@ internal class SgExpressionTests
 			await Assert.That(translated).IsTrue();
 			await Assert.That(vector!.SequenceEqual(position)).IsTrue();
 			await Assert.That(wrongRow).IsFalse();
+		}
+	}
+
+	[Test]
+	public async Task UrpViewDirectionBecomesTheViewDirectionInput()
+	{
+		SgExpressionFactory factory = new();
+		SgExpression[] vector = [.. Enumerable.Range(0, 3).Select(c => factory.Subtract(
+			factory.Source(new SgSource(SgSourceKind.Global, "_WorldSpaceCameraPos", c)),
+			factory.Source(new SgSource(SgSourceKind.Semantic, SgSource.PositionWorld, c))))];
+		SgExpression scale = factory.Unary(SgOp.ReciprocalSquareRoot, factory.Add(vector.Select(v => factory.Multiply(v, v))));
+		SgExpression perspective = factory.Compare(SgCompare.Equal, factory.Source(new SgSource(SgSourceKind.Global, "unity_OrthoParams", 3)), factory.Constant(0), false);
+		SgExpression[] lanes = [.. Enumerable.Range(0, 3).Select(c => factory.Select(perspective, factory.Multiply(vector[c], scale),
+			factory.Source(new SgSource(SgSourceKind.Global, "unity_MatrixV", 8 + c))))];
+		SgExpression rim = factory.Add(lanes.Select((l, c) => factory.Multiply(l, factory.Source(new SgSource(SgSourceKind.Semantic, SgSource.NormalWorld, c)))));
+		ProgramEvaluation evaluation = GraphTestPrograms.Synthetic([rim, rim, rim, factory.Constant(1)]);
+
+		ViewDirectionRecognizer.Apply(evaluation, factory);
+		HashSet<SgSource> sources = SgExpressionQueries.Sources(evaluation.Outputs[0][0]!);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(sources).Contains(new SgSource(SgSourceKind.Semantic, SgSource.ViewDirectionWorld, 2));
+			await Assert.That(sources.Any(s => s.Name is "unity_OrthoParams" or "unity_MatrixV" or "_WorldSpaceCameraPos")).IsFalse();
 		}
 	}
 }

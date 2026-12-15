@@ -124,6 +124,7 @@ internal static class SgExpressionQueries
 					switch (node.Source.Kind)
 					{
 						case SgSourceKind.Interpolator:
+						case SgSourceKind.Attribute:
 							return false;
 						case SgSourceKind.Global when !IsSurfaceGlobal(node.Source.Name):
 							return false;

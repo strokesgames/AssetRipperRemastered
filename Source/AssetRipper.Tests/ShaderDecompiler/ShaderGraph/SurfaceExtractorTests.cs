@@ -102,6 +102,30 @@ internal class SurfaceExtractorTests
 	}
 
 	[Test]
+	public async Task OcclusionIsTheClampThatScalesTheAmbientLightNotAnyClamp()
+	{
+		SgExpressionFactory factory = new();
+		SgExpression occlusion = factory.Source(new SgSource(SgSourceKind.Property, "_Occlusion", 0));
+		SgExpression ambient = factory.Source(new SgSource(SgSourceKind.Global, "unity_SHAr", 0));
+		SgExpression other = factory.Source(new SgSource(SgSourceKind.Property, "_Other", 0));
+		SgExpression light = factory.Source(new SgSource(SgSourceKind.Global, "_MainLightColor", 0));
+		// min(other, 1) scales direct light only, like the clamp in a normal map unpack; min(occlusion, 1) scales the ambient light.
+		SgExpression lane = factory.Add(
+			factory.Multiply(light, factory.MinMax(false, other, factory.Constant(1))),
+			factory.Multiply(ambient, factory.MinMax(false, occlusion, factory.Constant(1))));
+		GraphPassSet passes = new();
+		passes.Forward = Pass("Universal Forward", GraphTestPrograms.Synthetic([lane, lane, lane, factory.Constant(1)]));
+
+		SurfaceBlock block = new SurfaceExtractor(factory, Textures, new GraphTargetSettings()).Extract(GraphTargetKind.UniversalLit, passes)[SurfaceBlockKind.Occlusion];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(block.Status).IsEqualTo(SurfaceBlockStatus.Recovered);
+			await Assert.That(block.Lanes![0]).IsSameReferenceAs(occlusion);
+		}
+	}
+
+	[Test]
 	public async Task NormalMapInTheTangentFrameBecomesANormalModeSampleNode()
 	{
 		SgExpressionFactory factory = new();
