@@ -9,6 +9,7 @@ using AssetRipper.SourceGenerated.Subclasses.SerializedProperty;
 using AssetRipper.SourceGenerated.Subclasses.SerializedShader;
 using AssetRipper.SourceGenerated.Subclasses.SerializedShaderDependency;
 using AssetRipper.SourceGenerated.Subclasses.SerializedSubShader;
+using System.Globalization;
 
 namespace AssetRipper.ShaderDecompiler.ShaderLab;
 
@@ -113,6 +114,8 @@ internal sealed class ShaderLabWriter(ISerializedShader shader, ShaderPlatformBl
 			SerializedPropertyType.Color or SerializedPropertyType.Vector =>
 				$"({property.DefValue_0_.ToStringInvariant()}, {property.DefValue_1_.ToStringInvariant()}, {property.DefValue_2_.ToStringInvariant()}, {property.DefValue_3_.ToStringInvariant()})",
 			SerializedPropertyType.Texture => $"\"{property.DefTexture.DefaultName}\" {{}}",
+			// Integer properties keep the bits of their default value in the float field.
+			SerializedPropertyType.Int => BitConverter.SingleToInt32Bits(property.DefValue_0_).ToString(CultureInfo.InvariantCulture),
 			_ => property.DefValue_0_.ToStringInvariant(),
 		};
 
