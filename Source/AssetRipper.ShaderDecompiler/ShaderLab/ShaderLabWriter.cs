@@ -1,5 +1,6 @@
 using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.Gles;
+using AssetRipper.ShaderDecompiler.Metal;
 using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
@@ -186,6 +187,10 @@ internal sealed class ShaderLabWriter(ISerializedShader shader, ShaderPlatformBl
 					else if (GlesPassProgramWriter.Handles(platform))
 					{
 						GlesPassProgramWriter.WriteContained(shader, pass, blob, platform, version, buildTarget, options, writer, report);
+					}
+					else if (platform == GPUPlatform.Metal)
+					{
+						MetalPassProgramWriter.WriteContained(shader, pass, blob, version, buildTarget, options, writer, report);
 					}
 					else if (platform is not (GPUPlatform.D3D11 or GPUPlatform.Vulkan))
 					{

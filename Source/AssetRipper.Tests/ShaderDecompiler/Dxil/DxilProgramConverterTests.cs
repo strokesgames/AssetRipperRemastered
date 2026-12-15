@@ -398,12 +398,14 @@ internal class DxilProgramConverterTests
 		shader.Module.Return();
 
 		Dx11ConvertedProgram converted = DxilProgramConverter.Convert(shader.Build(), new ShaderParameters());
+		DxbcContainer? container = converted.Container;
+		await Assert.That(container).IsNotNull();
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(PassProgramWriter.GetProfile(converted.Container.Program)).IsEqualTo("ps_5_0");
-			await Assert.That(converted.Container.InputSignature.Elements.Single().SemanticName).IsEqualTo("TEXCOORD");
-			await Assert.That(converted.Container.OutputSignature.Elements.Single().SemanticName).IsEqualTo("SV_Target");
+			await Assert.That(PassProgramWriter.GetProfile(container!.Program)).IsEqualTo("ps_5_0");
+			await Assert.That(container.InputSignature.Elements.Single().SemanticName).IsEqualTo("TEXCOORD");
+			await Assert.That(container.OutputSignature.Elements.Single().SemanticName).IsEqualTo("SV_Target");
 		}
 	}
 

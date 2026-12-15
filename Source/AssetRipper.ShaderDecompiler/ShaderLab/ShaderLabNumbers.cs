@@ -13,6 +13,16 @@ namespace AssetRipper.ShaderDecompiler.ShaderLab;
 internal static class ShaderLabNumbers
 {
 	/// <summary>
+	/// The smallest magnitude an Integer default is read as a float rather than as integer bits.
+	/// </summary>
+	private const float SmallestOrdinaryFloat = 1e-30f;
+
+	/// <summary>
+	/// The magnitude from which a float no longer fits an int.
+	/// </summary>
+	private const float IntegerLimit = 2147483648f;
+
+	/// <summary>
 	/// Writes <paramref name="value"/> in plain decimal notation, with the shortest digits that read back as the same float
 	/// where the decimal type can hold them.
 	/// </summary>
@@ -36,14 +46,15 @@ internal static class ShaderLabNumbers
 	/// Reads the default value of an Integer property, which Unity stores as the bits of an int in a float field.
 	/// </summary>
 	/// <remarks>
-	/// Small integers are denormal floats and negative ones are NaNs when read as floats. A normal float with an integral
-	/// value is taken as the value itself, in case a file stores it that way.
+	/// The bits of every integer below 2^27 are denormal or tiny floats, and the bits of negative integers are NaNs, so those
+	/// are written as the integer the bits hold. A float field that holds an ordinary number (an older or hand-made asset) is
+	/// written as that number, rounded.
 	/// </remarks>
 	public static string FormatIntegerDefault(float stored)
 	{
-		if (float.IsNormal(stored) && stored == MathF.Round(stored) && MathF.Abs(stored) < 16777216f)
+		if (float.IsFinite(stored) && (stored == 0 || (MathF.Abs(stored) >= SmallestOrdinaryFloat && MathF.Abs(stored) < IntegerLimit)))
 		{
-			return ((int)stored).ToString(CultureInfo.InvariantCulture);
+			return ((int)MathF.Round(stored)).ToString(CultureInfo.InvariantCulture);
 		}
 		return BitConverter.SingleToInt32Bits(stored).ToString(CultureInfo.InvariantCulture);
 	}

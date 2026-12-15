@@ -10,14 +10,15 @@ internal static class ShaderPlatformSelector
 {
 	/// <summary>
 	/// The order in which platforms are preferred when none is requested: the best supported code path first.
+	/// Metal comes before OpenGL because its clip space, depth range and texture origin are Direct3D's.
 	/// </summary>
 	public static IReadOnlyList<GPUPlatform> Preference { get; } =
 	[
 		GPUPlatform.D3D11,
 		GPUPlatform.Vulkan,
+		GPUPlatform.Metal,
 		GPUPlatform.Gles3x,
 		GPUPlatform.GlCore,
-		GPUPlatform.Metal,
 		GPUPlatform.Gles20,
 		GPUPlatform.D3D11_9x,
 		GPUPlatform.D3D9,
