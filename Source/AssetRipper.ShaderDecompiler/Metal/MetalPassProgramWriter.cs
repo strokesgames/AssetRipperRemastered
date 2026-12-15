@@ -53,8 +53,19 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 
 		public MetalVariantWriter? Writer { get; set; }
 
+		/// <summary>
+		/// Why combining the stages failed, in which case <see cref="Writer"/> holds only stubs; null when it succeeded.
+		/// </summary>
+		public string? WriteFailure { get; set; }
+
 		public List<MetalDeclaration> Declarations { get; } = [];
 	}
+
+	/// <summary>
+	/// Combines the translated stages of a branch. It can be replaced so that tests can make combining fail.
+	/// </summary>
+	public Func<MetalStageTranslation?, MetalStageTranslation?, bool, bool, MetalVariantWriter> CreateWriter { get; set; } =
+		static (vertex, fragment, vertexFailed, fragmentFailed) => new MetalVariantWriter(vertex, fragment, vertexFailed, fragmentFailed);
 
 	/// <summary>
 	/// Writes the program block of <paramref name="pass"/>, marking the pass as failed instead of throwing.
@@ -147,6 +158,10 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 			{
 				program.AppendLine($"// Note: {note}");
 			}
+			if (block.WriteFailure is not null)
+			{
+				program.AppendLine($"// ERROR: {block.WriteFailure.ReplaceLineEndings(" ")}");
+			}
 			AppendDeclarations(program, block.Declarations);
 			foreach (string line in block.Writer?.Code ?? [])
 			{
@@ -238,13 +253,14 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 				block = new Block(blocks.Count, vertex, fragment);
 				try
 				{
-					block.Writer = new MetalVariantWriter(vertex?.Translation, fragment?.Translation, vertex is { Translation: null }, fragment is { Translation: null });
+					block.Writer = CreateWriter(vertex?.Translation, fragment?.Translation, vertex is { Translation: null }, fragment is { Translation: null });
 				}
 				catch (Exception ex)
 				{
 					Logger.Verbose(LogCategory.Export, $"Combining Metal stages failed: {ex}");
-					block.Writer = new MetalVariantWriter(null, null);
-					variantReport.Reasons.Add($"Writing HLSL failed: {ex.GetType().Name}: {ex.Message}");
+					// Stubs for both entry points keep the branch compilable whatever stages its variants have, as in PassProgramWriter.
+					block.Writer = new MetalVariantWriter(null, null, vertexFailed: true, fragmentFailed: true);
+					block.WriteFailure = $"Writing HLSL failed: {ex.GetType().Name}: {ex.Message}";
 				}
 				blocks.Add(block);
 				byPrograms.Add((vertex, fragment), block);
@@ -260,6 +276,18 @@ internal sealed class MetalPassProgramWriter(ISerializedShader shader, ISerializ
 		{
 			AddStageReport(report, block.Vertex, "vs_" + profileSuffix, HlslVariantWriter.VertexFunctionName);
 			AddStageReport(report, block.Fragment, "ps_" + profileSuffix, HlslVariantWriter.FragmentFunctionName);
+			if (block.WriteFailure is not null)
+			{
+				// The branch holds only stubs, so every variant written into it failed, whatever its stages reported.
+				foreach (StageReport stage in report.Stages)
+				{
+					stage.Status = DecompilationStatus.Failed;
+				}
+				report.Status = DecompilationStatus.Failed;
+				report.Reasons.Add(block.WriteFailure);
+				report.Reasons.Add("Stubs were written for the vertex and fragment programs.");
+				continue;
+			}
 			report.Status = DecompilationStatusExtensions.Combine(report.Stages.Select(s => s.Status));
 			if (report.Stages.Count == 0)
 			{
