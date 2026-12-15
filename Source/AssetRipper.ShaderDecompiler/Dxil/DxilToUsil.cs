@@ -35,6 +35,17 @@ internal sealed partial class DxilToUsil
 	/// </summary>
 	private const int MaxNestingDepth = 64;
 
+	/// <summary>
+	/// The most scalars a local or global array may have; larger ones are reported as unsupported.
+	/// </summary>
+	internal const long MaxArrayScalars = 4096;
+
+	/// <summary>
+	/// The most constants <see cref="Flatten"/> visits for one initializer. An aggregate may use one element constant many times,
+	/// so a small module could otherwise describe an initializer with more elements than could ever be visited.
+	/// </summary>
+	private const int MaxFlattenVisits = 1 << 20;
+
 	private readonly DxilContainer container;
 	private readonly DxilModuleInfo info;
 	private readonly Dictionary<LlvmValue, DxilValueSlot> slots = [];
@@ -632,7 +643,7 @@ internal sealed partial class DxilToUsil
 	{
 		LlvmType allocated = instruction.ExplicitType ?? instruction.Type.ElementType!;
 		long length = GetScalarCount(allocated);
-		if (length is <= 0 or > 4096)
+		if (length is <= 0 or > MaxArrayScalars)
 		{
 			Unsupported(instruction, $"alloca of {allocated}");
 			return;
@@ -653,7 +664,11 @@ internal sealed partial class DxilToUsil
 	/// The number of scalars in a type built of arrays and scalars, or -1 for other types and for arrays nested deeper than
 	/// <see cref="MaxNestingDepth"/>.
 	/// </summary>
-	private static long GetScalarCount(LlvmType type)
+	/// <remarks>
+	/// Counts above <see cref="MaxArrayScalars"/> are returned as <see cref="MaxArrayScalars"/> + 1, which every caller rejects,
+	/// so array lengths from the module can never overflow the count.
+	/// </remarks>
+	internal static long GetScalarCount(LlvmType type)
 	{
 		long count = 1;
 		for (int depth = 0; depth <= MaxNestingDepth; depth++)
@@ -665,6 +680,14 @@ internal sealed partial class DxilToUsil
 			if (type.Kind != LlvmTypeKind.Array || type.ElementType is not { } element)
 			{
 				return -1;
+			}
+			if (type.Count < 0)
+			{
+				return -1;
+			}
+			if (type.Count > MaxArrayScalars || count * type.Count > MaxArrayScalars)
+			{
+				return MaxArrayScalars + 1;
 			}
 			count *= type.Count;
 			type = element;
@@ -700,7 +723,7 @@ internal sealed partial class DxilToUsil
 		if (!globalArrays.TryGetValue(global, out int array))
 		{
 			long length = GetScalarCount(global.ValueType);
-			if (length is <= 0 or > 4096)
+			if (length is <= 0 or > MaxArrayScalars)
 			{
 				return null;
 			}
@@ -710,7 +733,8 @@ internal sealed partial class DxilToUsil
 			List<LlvmConstant> scalars = [];
 			if (global.Initializer is LlvmConstant initializer)
 			{
-				Flatten(initializer, scalars);
+				int visits = MaxFlattenVisits;
+				Flatten(initializer, scalars, length, ref visits);
 			}
 			for (int i = 0; i < scalars.Count && i < length; i++)
 			{
@@ -724,12 +748,24 @@ internal sealed partial class DxilToUsil
 		return new DxilPointerSlot(array, 0, null);
 	}
 
-	/// <exception cref="DxilException">The constant is nested deeper than <see cref="MaxNestingDepth"/>.</exception>
-	private static void Flatten(LlvmConstant constant, List<LlvmConstant> scalars, int depth = 0)
+	/// <summary>
+	/// Appends the scalars of <paramref name="constant"/> to <paramref name="scalars"/>, up to <paramref name="limit"/> of them.
+	/// </summary>
+	/// <exception cref="DxilException">The constant is nested deeper than <see cref="MaxNestingDepth"/>, or it takes more
+	/// than <see cref="MaxFlattenVisits"/> visits.</exception>
+	internal static void Flatten(LlvmConstant constant, List<LlvmConstant> scalars, long limit, ref int visits, int depth = 0)
 	{
 		if (depth > MaxNestingDepth)
 		{
 			throw new DxilException("A global initializer is nested too deeply.");
+		}
+		if (--visits < 0)
+		{
+			throw new DxilException("A global initializer has too many elements.");
+		}
+		if (scalars.Count >= limit)
+		{
+			return;
 		}
 		switch (constant.Kind)
 		{
@@ -738,7 +774,11 @@ internal sealed partial class DxilToUsil
 				{
 					if (element is LlvmConstant elementConstant)
 					{
-						Flatten(elementConstant, scalars, depth + 1);
+						Flatten(elementConstant, scalars, limit, ref visits, depth + 1);
+					}
+					if (scalars.Count >= limit)
+					{
+						break;
 					}
 				}
 				break;
@@ -747,6 +787,10 @@ internal sealed partial class DxilToUsil
 					LlvmType elementType = constant.Type.ElementType ?? constant.Type;
 					foreach (ulong bits in constant.Data)
 					{
+						if (scalars.Count >= limit)
+						{
+							break;
+						}
 						LlvmConstant element = new(elementType, elementType.IsFloatingPoint ? LlvmConstantKind.Float : LlvmConstantKind.Integer);
 						element.Bits = bits;
 						scalars.Add(element);
@@ -761,7 +805,7 @@ internal sealed partial class DxilToUsil
 					{
 						scalarType = inner;
 					}
-					for (long i = 0; i < count; i++)
+					for (long i = 0; i < count && scalars.Count < limit; i++)
 					{
 						scalars.Add(new LlvmConstant(scalarType, LlvmConstantKind.Null));
 					}
