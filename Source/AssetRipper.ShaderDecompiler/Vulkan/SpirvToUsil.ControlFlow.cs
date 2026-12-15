@@ -144,8 +144,13 @@ internal sealed partial class SpirvToUsil
 					return;
 				case SpirvOp.Kill:
 				case SpirvOp.TerminateInvocation:
+					// HLSL's discard does not end the invocation, but whatever runs after it no longer matters, as with
+					// discard_nz in DXBC. Inside a loop the function returns, so that the loop cannot keep running.
 					Emit(UsilInstructionType.Discard, null);
-					Emit(UsilInstructionType.Return, null);
+					if (constructs.Count > 0)
+					{
+						Emit(UsilInstructionType.Return, null);
+					}
 					return;
 				case SpirvOp.Unreachable:
 					return;

@@ -202,6 +202,29 @@ internal class VulkanProgramConverterTests
 	}
 
 	[Test]
+	public async Task KillInASelectionIsADiscardLikeTheOriginal()
+	{
+		// FXC compiles "if (c) discard;" to one discard_nz; a return after the discard would add a branch.
+		const string Reference = """
+			struct v2f { float4 position : SV_POSITION; float4 texcoord : TEXCOORD; };
+			v2f vert(float4 vertex : POSITION, float4 texcoord : TEXCOORD1) { v2f o; o.position = vertex; o.texcoord = texcoord; return o; }
+			float4 frag(float4 texcoord : TEXCOORD) : SV_Target { if (texcoord.x < 0.5) { discard; } return texcoord; }
+			""";
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), DiscardFragment()), PositionAndTexcoord);
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, new ShaderParameters());
+
+		(DxbcContainer _, DxbcContainer decompiled) = VulkanTestPrograms.Compile(result);
+		DxbcContainer reference = ShaderRoundTrip.Compile(Reference, "frag", "ps_4_0");
+		ProgramMatch match = ProgramComparer.Compare(reference, decompiled, new ShaderParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("discard;");
+			await Assert.That(match.OpcodeDifferences).IsEmpty();
+		}
+	}
+
+	[Test]
 	public async Task VulkanStagesAreListedAsSeparateReferences()
 	{
 		ShaderPlatformBlob blob = new([ShaderBlobBuilder.Segment(true, SubProgramEntry())], VulkanTestPrograms.Unity6);
@@ -375,6 +398,32 @@ internal class VulkanProgramConverterTests
 		(uint main, _) = b.BeginFunction(b.Void);
 		uint loaded = b.Load(matrix, b.Chain(SpirvStorageClass.Uniform, matrix, block, b.IntConstant(0)));
 		b.Store(target, b.Op(SpirvOp.VectorTimesMatrix, float4, b.Load(float4, input), loaded));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A fragment program that discards when the first component of its input is below one half.
+	/// </summary>
+	private static byte[] DiscardFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint input = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		uint kill = b.NewId();
+		uint merge = b.NewId();
+		(uint main, _) = b.BeginFunction(b.Void);
+		uint value = b.Load(float4, input);
+		uint below = b.Op(SpirvOp.FOrdLessThan, b.Bool, b.Op(SpirvOp.CompositeExtract, b.Float, value, 0), b.FloatConstant(0.5f));
+		b.Do(SpirvOp.SelectionMerge, merge, 0);
+		b.Do(SpirvOp.BranchConditional, below, kill, merge);
+		b.Label(kill);
+		b.Do(SpirvOp.Kill);
+		b.Label(merge);
+		b.Store(target, value);
 		b.Do(SpirvOp.Return);
 		b.EndFunction();
 		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
