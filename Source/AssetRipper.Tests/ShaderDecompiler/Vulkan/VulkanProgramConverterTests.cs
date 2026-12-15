@@ -1,0 +1,422 @@
+using AssetRipper.ShaderDecompiler.Blobs;
+using AssetRipper.ShaderDecompiler.DirectX;
+using AssetRipper.ShaderDecompiler.Programs;
+using AssetRipper.ShaderDecompiler.Results;
+using AssetRipper.ShaderDecompiler.Validation;
+using AssetRipper.ShaderDecompiler.Vulkan;
+using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
+using AssetRipper.SourceGenerated.Extensions.Enums.Shader.GpuProgramType;
+
+namespace AssetRipper.Tests.ShaderDecompiler.Vulkan;
+
+/// <summary>
+/// Converts small Unity Vulkan programs to HLSL and compiles the result.
+/// </summary>
+/// <remarks>
+/// The compiler only exists on Windows, so the compile steps skip elsewhere.
+/// </remarks>
+internal class VulkanProgramConverterTests
+{
+	private static readonly (uint, VertexComponent)[] PositionAndTexcoord = [(0, VertexComponent.Attrib1), (4, VertexComponent.Attrib2)];
+
+	[Test]
+	public async Task UnlitProgramGetsUnityNamesAndCompiles()
+	{
+		(byte[] vertex, byte[] fragment) = VulkanTestPrograms.UnlitTextured();
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(vertex, fragment), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, VulkanTestPrograms.UnlitParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("float4x4 unity_ObjectToWorld;");
+			await Assert.That(result.Hlsl).Contains("unity_MatrixVP._m00_m10_m20_m30");
+			await Assert.That(result.Hlsl).Contains("_MainTex_ST.xy");
+			await Assert.That(result.Hlsl).Contains("_MainTex.Sample(sampler_MainTex, ");
+			await Assert.That(result.Hlsl).Contains("* _Color");
+			await Assert.That(result.Hlsl).Contains("float4 vertex : POSITION;");
+			await Assert.That(result.Hlsl).Contains("float2 texcoord : TEXCOORD;");
+			await Assert.That(result.Vertex.Program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(result.VertexReport.Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(result.VertexReport.Profile).IsEqualTo("vs_4_0");
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task ClipSpaceYFlipIsRemoved()
+	{
+		(byte[] vertex, byte[] fragment) = VulkanTestPrograms.UnlitTextured();
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(vertex, fragment), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, VulkanTestPrograms.UnlitParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).DoesNotContain("-out0.y");
+			await Assert.That(result.VertexReport.Reasons).IsEmpty().Because("the flip was found, so nothing is reported");
+		}
+	}
+
+	[Test]
+	public async Task UnlitProgramCompilesLikeTheEquivalentHlsl()
+	{
+		// The same computation written by hand; FXC compiles equivalent code to the same instructions.
+		const string Reference = """
+			float4x4 unity_ObjectToWorld;
+			float4x4 unity_MatrixVP;
+			float4 _MainTex_ST;
+			float4 _Color;
+			Texture2D _MainTex;
+			SamplerState sampler_MainTex;
+			struct v2f { float4 position : SV_POSITION; float2 texcoord : TEXCOORD; };
+			v2f vert(float4 vertex : POSITION, float2 texcoord : TEXCOORD)
+			{
+				v2f o;
+				float4 world = mul(unity_ObjectToWorld, float4(vertex.xyz, 1.0));
+				o.position = mul(unity_MatrixVP, world);
+				o.texcoord = texcoord * _MainTex_ST.xy + _MainTex_ST.zw;
+				return o;
+			}
+			float4 frag(float2 texcoord : TEXCOORD) : SV_Target { return _MainTex.Sample(sampler_MainTex, texcoord) * _Color; }
+			""";
+		(byte[] vertex, byte[] fragment) = VulkanTestPrograms.UnlitTextured();
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(vertex, fragment), PositionAndTexcoord);
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, VulkanTestPrograms.UnlitParameters());
+
+		(DxbcContainer decompiledVertex, DxbcContainer decompiledFragment) = VulkanTestPrograms.Compile(result);
+		DxbcContainer referenceVertex = ShaderRoundTrip.Compile(Reference, "vert", "vs_4_0");
+		DxbcContainer referenceFragment = ShaderRoundTrip.Compile(Reference, "frag", "ps_4_0");
+		ProgramMatch vertexMatch = ProgramComparer.Compare(referenceVertex, decompiledVertex, new ShaderParameters());
+		ProgramMatch fragmentMatch = ProgramComparer.Compare(referenceFragment, decompiledFragment, new ShaderParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(vertexMatch.OpcodeDifferences).IsEmpty();
+			await Assert.That(fragmentMatch.OpcodeDifferences).IsEmpty();
+		}
+	}
+
+	[Test]
+	public async Task StructuredControlFlowBecomesLoopsIfsAndSwitches()
+	{
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), ControlFlowFragment()), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, new ShaderParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(result.Hlsl).Contains("while (true) {");
+			await Assert.That(result.Hlsl).Contains("break;");
+			await Assert.That(result.Hlsl).Contains("} else {");
+			await Assert.That(result.Hlsl).Contains("switch (");
+			await Assert.That(result.Hlsl).Contains("case 1:");
+			await Assert.That(result.Hlsl).Contains("default:");
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task FunctionCallsWithPointerParametersAreInlined()
+	{
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), CallingFragment()), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, new ShaderParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(result.Hlsl).Contains(" * 3.0");
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task ConstantArrayBecomesTheImmediateConstantBuffer()
+	{
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), ConstantArrayFragment()), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, new ShaderParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("static const uint4 icb[3] =");
+			await Assert.That(result.Hlsl).Contains("icb[");
+			await Assert.That(result.Hlsl).DoesNotContain("xtmp");
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task RowMajorMatrixIsReadByRows()
+	{
+		ShaderParameters parameters = new();
+		parameters.ConstantBuffers.Add(new ConstantBuffer("UnityPerDraw", 64, false, [new ConstantBufferParameter("unity_ObjectToWorld", ShaderParamType.Float, 4, 4, true, 0, 0)], []));
+		parameters.ConstantBufferBindings.Add(new BufferBinding("UnityPerDraw", VulkanTestPrograms.FragmentBinding(0, 0), 0));
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), RowMajorFragment()), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, parameters);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(result.Hlsl).Contains("cbuffer UnityPerDraw");
+			await Assert.That(result.Hlsl).Contains("unity_ObjectToWorld._m00_m10_m20_m30 * in0.xxxx");
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task UnsupportedInstructionsAreReportedAndMarked()
+	{
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), ArcTangentFragment()), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, new ShaderParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions.Count).IsEqualTo(1);
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions[0]).StartsWith("OpGLSL.std.450.Atan2");
+			await Assert.That(result.Hlsl).Contains("ERROR: unsupported SPIR-V instruction");
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task SubpassInputIsLoadedAtThePixelPosition()
+	{
+		ShaderSubProgramData data = VulkanTestPrograms.SubProgram(VulkanTestPrograms.ProgramData(VulkanTestPrograms.PassThroughVertex(), SubpassFragment()), PositionAndTexcoord);
+
+		VulkanTestPrograms.Result result = VulkanTestPrograms.Decompile(data, new ShaderParameters());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(result.Hlsl).Contains(": SV_POSITION");
+			await Assert.That(result.Hlsl).Contains(".Load(");
+			await Assert.That(result.Hlsl).DoesNotContain("RWTexture2D");
+		}
+		VulkanTestPrograms.Compile(result);
+	}
+
+	[Test]
+	public async Task VulkanStagesAreListedAsSeparateReferences()
+	{
+		ShaderPlatformBlob blob = new([ShaderBlobBuilder.Segment(true, SubProgramEntry())], VulkanTestPrograms.Unity6);
+		List<ShaderSubProgramReference> references = [new(ShaderType.Vertex, ShaderGpuProgramType.SPIRV, 0, null, 0, [])];
+
+		VulkanStageExpander.AddCombinedStages(references, GPUPlatform.Vulkan, blob, VulkanTestPrograms.Unity6);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(references.Count).IsEqualTo(2);
+			await Assert.That(references[1].Stage).IsEqualTo(ShaderType.Fragment);
+			await Assert.That(references[1].BlobIndex).IsEqualTo(0u);
+		}
+	}
+
+	private static byte[] SubProgramEntry()
+	{
+		(byte[] vertex, byte[] fragment) = VulkanTestPrograms.UnlitTextured();
+		return new ShaderBlobBuilder()
+			.Int(202012090).Int(25)
+			.Int(10).Int(2).Int(0).Int(3)
+			.Strings()
+			.ByteArray(VulkanTestPrograms.ProgramData(vertex, fragment))
+			.Int(0)
+			.Int(0)
+			.ToArray();
+	}
+
+	/// <summary>
+	/// A loop with phi counters, an if-else whose result is a phi, a conditional exit and a switch after the loop.
+	/// </summary>
+	private static byte[] ControlFlowFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint input = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		uint zero = b.IntConstant(0);
+		uint one = b.IntConstant(1);
+		uint two = b.IntConstant(2);
+		uint four = b.IntConstant(4);
+		uint floatZero = b.FloatConstant(0);
+		uint zeroVector = b.Composite(float4, floatZero, floatZero, floatZero, floatZero);
+		uint half = b.FloatConstant(0.5f);
+		uint header = b.NewId();
+		uint check = b.NewId();
+		uint body = b.NewId();
+		uint whenTrue = b.NewId();
+		uint whenFalse = b.NewId();
+		uint join = b.NewId();
+		uint next = b.NewId();
+		uint exit = b.NewId();
+		uint caseOne = b.NewId();
+		uint otherwise = b.NewId();
+		uint done = b.NewId();
+		uint counterNext = b.NewId();
+		uint sumNext = b.NewId();
+
+		(uint main, _) = b.BeginFunction(b.Void);
+		uint entry = b.LastLabel;
+		uint value = b.Load(float4, input);
+		b.Do(SpirvOp.Branch, header);
+		b.Label(header);
+		uint counter = b.Op(SpirvOp.Phi, b.Int, zero, entry, counterNext, next);
+		uint sum = b.Op(SpirvOp.Phi, float4, zeroVector, entry, sumNext, next);
+		b.Do(SpirvOp.LoopMerge, exit, next, 0);
+		b.Do(SpirvOp.Branch, check);
+		b.Label(check);
+		uint less = b.Op(SpirvOp.SLessThan, b.Bool, counter, four);
+		b.Do(SpirvOp.BranchConditional, less, body, exit);
+		b.Label(body);
+		uint isTwo = b.Op(SpirvOp.IEqual, b.Bool, counter, two);
+		b.Do(SpirvOp.SelectionMerge, join, 0);
+		b.Do(SpirvOp.BranchConditional, isTwo, whenTrue, whenFalse);
+		b.Label(whenTrue);
+		uint scaled = b.Op(SpirvOp.VectorTimesScalar, float4, value, half);
+		b.Do(SpirvOp.Branch, join);
+		b.Label(whenFalse);
+		b.Do(SpirvOp.Branch, join);
+		b.Label(join);
+		uint term = b.Op(SpirvOp.Phi, float4, scaled, whenTrue, value, whenFalse);
+		b.OpWithId(SpirvOp.FAdd, float4, sumNext, sum, term);
+		b.Do(SpirvOp.Branch, next);
+		b.Label(next);
+		b.OpWithId(SpirvOp.IAdd, b.Int, counterNext, counter, one);
+		b.Do(SpirvOp.Branch, header);
+		b.Label(exit);
+		b.Do(SpirvOp.SelectionMerge, done, 0);
+		b.Do(SpirvOp.Switch, counter, otherwise, 1, caseOne);
+		b.Label(caseOne);
+		b.Store(target, value);
+		b.Do(SpirvOp.Branch, done);
+		b.Label(otherwise);
+		b.Store(target, sum);
+		b.Do(SpirvOp.Branch, done);
+		b.Label(done);
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A fragment program that calls a helper which reads its argument through a pointer and multiplies it, as glslang
+	/// compiles HLSLcc's helper functions.
+	/// </summary>
+	private static byte[] CallingFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint input = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		uint pointer = b.Pointer(SpirvStorageClass.Function, b.Float);
+
+		(uint helper, uint[] parameters) = b.BeginFunction(b.Float, pointer);
+		uint argument = b.Load(b.Float, parameters[0]);
+		b.Do(SpirvOp.ReturnValue, b.Op(SpirvOp.FMul, b.Float, argument, b.FloatConstant(3.0f)));
+		b.EndFunction();
+
+		(uint main, _) = b.BeginFunction(b.Void);
+		uint local = b.LocalVariable(b.Float);
+		uint value = b.Load(float4, input);
+		b.Store(local, b.Op(SpirvOp.CompositeExtract, b.Float, value, 0));
+		uint scaled = b.Op(SpirvOp.FunctionCall, b.Float, helper, local);
+		b.Store(target, b.Op(SpirvOp.VectorTimesScalar, float4, value, scaled));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A fragment program that indexes a constant array dynamically, as HLSLcc's immediate constant buffer.
+	/// </summary>
+	private static byte[] ConstantArrayFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint array = b.Array(float4, 3);
+		uint one = b.FloatConstant(1.0f);
+		uint zero = b.FloatConstant(0.0f);
+		uint constant = b.Composite(array, b.Composite(float4, one, zero, zero, one), b.Composite(float4, zero, one, zero, one), b.Composite(float4, zero, zero, one, one));
+		uint table = b.Variable(SpirvStorageClass.Private, array);
+		uint input = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+
+		(uint main, _) = b.BeginFunction(b.Void);
+		b.Store(table, constant);
+		uint index = b.Op(SpirvOp.ConvertFToS, b.Int, b.Op(SpirvOp.CompositeExtract, b.Float, b.Load(float4, input), 0));
+		b.Store(target, b.Load(float4, b.Chain(SpirvStorageClass.Private, float4, table, index)));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A fragment program that multiplies by a row-major matrix loaded whole, as DXC writes <c>mul(M, v)</c>.
+	/// </summary>
+	private static byte[] RowMajorFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint matrix = b.Matrix(float4, 4);
+		(uint block, uint blockType) = b.UniformBlock(0, 0, (matrix, 0));
+		b.MemberDecorate(blockType, 0, SpirvDecoration.RowMajor);
+		b.MemberDecorate(blockType, 0, SpirvDecoration.MatrixStride, 16);
+		uint input = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+
+		(uint main, _) = b.BeginFunction(b.Void);
+		uint loaded = b.Load(matrix, b.Chain(SpirvStorageClass.Uniform, matrix, block, b.IntConstant(0)));
+		b.Store(target, b.Op(SpirvOp.VectorTimesMatrix, float4, b.Load(float4, input), loaded));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A fragment program with an extended instruction the converter has no translation for.
+	/// </summary>
+	private static byte[] ArcTangentFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint input = b.Location(SpirvStorageClass.Input, float4, 0, "vs_TEXCOORD0");
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		(uint main, _) = b.BeginFunction(b.Void);
+		uint value = b.Load(float4, input);
+		b.Store(target, b.Ext(GlslStd450.Atan2, float4, value, value));
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, input, target);
+		return b.BuildBytes();
+	}
+
+	/// <summary>
+	/// A fragment program that reads a subpass input, Unity's framebuffer fetch on Vulkan.
+	/// </summary>
+	private static byte[] SubpassFragment()
+	{
+		SpirvBuilder b = new();
+		uint float4 = b.Vector(b.Float, 4);
+		uint int2 = b.Vector(b.Int, 2);
+		uint image = b.Image(b.Float, SpirvDim.SubpassData, sampled: 2);
+		uint attachment = b.Resource(image, 0, 0);
+		uint target = b.Location(SpirvStorageClass.Output, float4, 0);
+		uint zero = b.IntConstant(0);
+		(uint main, _) = b.BeginFunction(b.Void);
+		uint texel = b.Op(SpirvOp.ImageRead, float4, b.Load(image, attachment), b.Composite(int2, zero, zero));
+		b.Store(target, texel);
+		b.Do(SpirvOp.Return);
+		b.EndFunction();
+		b.EntryPoint(SpirvExecutionModel.Fragment, main, target);
+		return b.BuildBytes();
+	}
+}
