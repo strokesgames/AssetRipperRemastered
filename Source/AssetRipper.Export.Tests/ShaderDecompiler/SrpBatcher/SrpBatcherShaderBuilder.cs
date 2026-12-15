@@ -41,20 +41,37 @@ internal static class SrpBatcherShaderBuilder
 	/// </summary>
 	public static IShader CreateShader(params string[] passSources)
 	{
+		return CreateShader(Unity2022, null, null, passSources);
+	}
+
+	/// <summary>
+	/// Creates the shader for <paramref name="version"/>, one pass per source, compiling sources that include Unity's
+	/// libraries with <paramref name="resolver"/> and the defines Unity sets.
+	/// </summary>
+	/// <param name="version">The Unity version of the asset.</param>
+	/// <param name="resolver">The include resolver, or null when no source includes anything.</param>
+	/// <param name="renderPipeline">The value of the sub-shader's RenderPipeline tag, or null for none.</param>
+	/// <param name="passSources">The source of each pass.</param>
+	public static IShader CreateShader(UnityVersion version, UnityIncludeResolver? resolver, string? renderPipeline, params string[] passSources)
+	{
 		Skip.Unless(D3DShaderCompiler.IsAvailable, ShaderRoundTrip.Requirement);
-		ProcessedAssetCollection collection = AssetCreator.CreateCollection(Unity2022);
-		collection.SetLayout(Unity2022, BuildTarget.NoTarget, TransferInstructionFlags.NoTransferInstructionFlags);
+		ProcessedAssetCollection collection = AssetCreator.CreateCollection(version);
+		collection.SetLayout(version, BuildTarget.NoTarget, TransferInstructionFlags.NoTransferInstructionFlags);
 		IShader shader = collection.CreateShader();
 		ISerializedShader parsedForm = shader.ParsedForm!;
 		parsedForm.Name = "Test/SrpBatcher";
 		ISerializedSubShader subShader = parsedForm.SubShaders.AddNew();
+		if (renderPipeline is not null)
+		{
+			subShader.Tags.Tags.Add(new Utf8String("RenderPipeline"), new Utf8String(renderPipeline));
+		}
 
 		List<byte[]> entries = [];
 		foreach (string source in passSources)
 		{
 			ISerializedPass pass = subShader.Passes.AddNew();
-			AddStage(pass, pass.ProgVertex, source, "vert", "vs_5_0", ShaderGpuProgramType55.DX11VertexSM50, entries);
-			AddStage(pass, pass.ProgFragment, source, "frag", "ps_5_0", ShaderGpuProgramType55.DX11PixelSM50, entries);
+			AddStage(pass, pass.ProgVertex, source, "vert", "vs_5_0", ShaderGpuProgramType55.DX11VertexSM50, entries, resolver);
+			AddStage(pass, pass.ProgFragment, source, "frag", "ps_5_0", ShaderGpuProgramType55.DX11PixelSM50, entries, resolver);
 			pass.ProgramMask = (uint)(ShaderType.Vertex.ToProgramMask() | ShaderType.Fragment.ToProgramMask());
 		}
 
@@ -69,9 +86,11 @@ internal static class SrpBatcherShaderBuilder
 		return shader;
 	}
 
-	private static void AddStage(ISerializedPass pass, ISerializedProgram program, string source, string entryPoint, string profile, ShaderGpuProgramType55 type, List<byte[]> entries)
+	private static void AddStage(ISerializedPass pass, ISerializedProgram program, string source, string entryPoint, string profile, ShaderGpuProgramType55 type, List<byte[]> entries, UnityIncludeResolver? resolver)
 	{
-		D3DCompileResult compiled = D3DShaderCompiler.Compile(source, entryPoint, profile, []);
+		D3DCompileResult compiled = resolver is null
+			? D3DShaderCompiler.Compile(source, entryPoint, profile, [])
+			: D3DShaderCompiler.Compile(source, entryPoint, profile, UnityIncludeResolver.GetDirect3D11Defines(profile, []), resolver.Resolve);
 		if (!compiled.Success)
 		{
 			throw new InvalidOperationException($"{compiled.Messages}\n{source}");

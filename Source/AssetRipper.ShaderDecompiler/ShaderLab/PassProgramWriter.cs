@@ -57,6 +57,12 @@ internal sealed partial class PassProgramWriter(ISerializedShader shader, ISeria
 	public SubShaderBufferLayouts? SharedBufferLayouts { get; set; }
 
 	/// <summary>
+	/// The Unity shader library the pass may include instead of declaring what it declares, or null; it is not included when
+	/// a keyword of the pass changes the library's declarations (see <see cref="HlslDeclarationBuilder.SetLibrary"/>).
+	/// </summary>
+	public Hlsl.Libraries.ShaderLibrary? Library { get; set; }
+
+	/// <summary>
 	/// The normal maps whose samples are converted to the RGB form the programs read, see
 	/// <see cref="Vulkan.VulkanProgramConverter.GetNormalMapTextures"/>; empty for other platforms.
 	/// </summary>
@@ -147,6 +153,7 @@ internal sealed partial class PassProgramWriter(ISerializedShader shader, ISeria
 		}
 		HlslDeclarationBuilder declarations = new(blocks.Select(GetStages).ToList());
 		declarations.SetSharedLayouts(SharedBufferLayouts, blockTexts);
+		declarations.SetLibrary(Library is not null && Hlsl.Libraries.ShaderLibraryCatalog.AllowsKeywords(Library, passKeywords) ? Library : null);
 		declarations.Build(program.Indent);
 		program.AppendRaw(declarations.GlobalDeclarations);
 

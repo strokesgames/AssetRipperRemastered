@@ -106,6 +106,7 @@ internal sealed partial class HlslDeclarationBuilder
 			variantItems.Add(CollectItems(variant, mergedBuffers, mergedStructs));
 		}
 		ApplySharedLayouts(variantItems);
+		ApplyLibrary(variantItems);
 
 		Dictionary<string, Item> sharedItems = FindShared(variantItems);
 		List<Item> shared = OrderShared(sharedItems, variantItems);
@@ -116,7 +117,7 @@ internal sealed partial class HlslDeclarationBuilder
 		}
 
 		AddExplicitRegisters(shared, own, variantItems);
-		GlobalDeclarations = Write(shared, indent);
+		GlobalDeclarations = GetIncludeDirective(indent) + Write(shared, indent);
 		foreach (List<Item> items in own)
 		{
 			VariantDeclarations.Add(Write(items, indent));
@@ -443,7 +444,7 @@ internal sealed partial class HlslDeclarationBuilder
 	/// can be bound. The compiler is simulated: bound declarations take their register, and the others take the lowest
 	/// registers no declaration is bound to, in declaration order, $Globals first.
 	/// </remarks>
-	private static void AddExplicitRegisters(List<Item> shared, List<List<Item>> own, List<VariantItems> variantItems)
+	private void AddExplicitRegisters(List<Item> shared, List<List<Item>> own, List<VariantItems> variantItems)
 	{
 		Dictionary<string, int?> registerByKey = GetRegisters(variantItems.SelectMany(v => v.StageRegisters));
 		for (int group = 1; group < ExplicitGroupCount; group++)
@@ -518,12 +519,14 @@ internal sealed partial class HlslDeclarationBuilder
 	/// <summary>
 	/// Counts the programs' declarations in a register space that the compiler would bind to another register than the original.
 	/// </summary>
-	private static int CountMismatches(List<Item> shared, List<List<Item>> own, List<VariantItems> variantItems, int group)
+	private int CountMismatches(List<Item> shared, List<List<Item>> own, List<VariantItems> variantItems, int group)
 	{
 		int mismatches = 0;
 		for (int v = 0; v < variantItems.Count; v++)
 		{
 			List<Item> declared = [.. shared.Where(i => i.Group == group), .. own[v].Where(i => i.Group == group)];
+			// The declarations of an included library come first; the compiler binds them before the pass's own.
+			declared.InsertRange(0, libraryItems.Where(i => i.Group == group && declared.All(d => d.Key != i.Key)));
 			foreach (Dictionary<string, int> registers in variantItems[v].StageRegisters)
 			{
 				List<Item> used = declared.Where(i => registers.ContainsKey(i.Key)).OrderBy(i => IsGlobals(i) ? 0 : 1).ToList();

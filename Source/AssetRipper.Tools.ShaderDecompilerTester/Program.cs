@@ -18,6 +18,9 @@ internal static class Program
 		  --compute             Test compute shaders instead of shaders (kernels compiled as cs_5_0)
 		  --dump-programs       Write the original and recompiled DXBC of every compiled stage to <folder>/programs
 		  --no-shared-layouts   Declare UnityPerMaterial and UnityPerDraw per pass, not with the sub-shader's layout
+		  --library-includes    Let passes include Unity's shader libraries; compile them from these folders:
+		  --package-cache <dir> A folder with Unity packages, such as a project's Library/PackageCache (repeatable)
+		  --cgincludes <dir>    The CGIncludes folder of a Unity editor
 		Writes one .shader file per shader to <folder>/shaders, plus report.json and summary.txt.
 		""";
 

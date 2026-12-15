@@ -186,8 +186,19 @@ internal sealed class ConstantBufferLayout
 	/// <param name="padToSize">Whether to pad the end up to <see cref="Size"/>.</param>
 	public List<string> WriteMembers(string paddingPrefix, bool padToSize)
 	{
+		return WriteMembers(paddingPrefix, padToSize, 0);
+	}
+
+	/// <summary>
+	/// Writes the member declarations with padding from byte <paramref name="start"/>, where declarations before them end.
+	/// </summary>
+	/// <param name="paddingPrefix">The name prefix of padding members; the byte offset is appended.</param>
+	/// <param name="padToSize">Whether to pad the end up to <see cref="Size"/>.</param>
+	/// <param name="start">The offset the first member or padding starts at; no member may start before it.</param>
+	public List<string> WriteMembers(string paddingPrefix, bool padToSize, int start)
+	{
 		List<string> lines = [];
-		int position = 0;
+		int position = start;
 		foreach (Field field in Fields)
 		{
 			AddPadding(lines, ref position, field.Offset, paddingPrefix);

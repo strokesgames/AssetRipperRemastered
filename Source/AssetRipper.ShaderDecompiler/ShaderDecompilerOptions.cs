@@ -29,4 +29,12 @@ public sealed class ShaderDecompilerOptions
 	/// each pass's own members only, as before.
 	/// </summary>
 	public bool ShareSubShaderBufferLayouts { get; set; } = true;
+
+	/// <summary>
+	/// Lets a pass include Unity's shader library (Core.hlsl of the Universal Render Pipeline 17.0, or the editor's
+	/// <c>UnityShaderVariables.cginc</c>, for Unity 6000.0 Direct3D 11 programs) instead of declaring the variables, buffers,
+	/// textures and samplers the library declares, where that gives every program its original declarations. Off by default:
+	/// an included package library compiles only in a project that has the package.
+	/// </summary>
+	public bool LibraryIncludes { get; set; }
 }

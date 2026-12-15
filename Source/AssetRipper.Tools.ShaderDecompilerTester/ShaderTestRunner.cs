@@ -23,6 +23,11 @@ internal static class ShaderTestRunner
 	private static readonly Lock CompilesLock = new();
 
 	/// <summary>
+	/// Resolves the includes of passes that include Unity's shader libraries, or null when no pass does.
+	/// </summary>
+	internal static UnityIncludeResolver? IncludeResolver { get; set; }
+
+	/// <summary>
 	/// Runs the test and returns the results in a stable order.
 	/// </summary>
 	public static List<ShaderTestResult> Run(TesterOptions options)
@@ -46,6 +51,8 @@ internal static class ShaderTestRunner
 		decompilerOptions.MaxVariantsPerPass = options.MaxVariants;
 		decompilerOptions.KeepOriginalPrograms = options.Compile;
 		decompilerOptions.ShareSubShaderBufferLayouts = options.SharedLayouts;
+		decompilerOptions.LibraryIncludes = options.LibraryIncludes;
+		IncludeResolver = options.LibraryIncludes ? new UnityIncludeResolver(options.PackageFolders, options.CgIncludes) : null;
 
 		bool compile = options.Compile && D3DShaderCompiler.IsAvailable;
 		if (options.Compile && !compile)
@@ -182,7 +189,7 @@ internal static class ShaderTestRunner
 		StageReport? stage = variant.Stages.FirstOrDefault(s => string.Equals(s.Stage, stageName, StringComparison.Ordinal));
 		string profile = stage is not null && stage.Profile.Length > 0 ? stage.Profile : fallbackProfile;
 		string entry = stage is not null && stage.EntryPoint.Length > 0 ? stage.EntryPoint : entryPoint;
-		D3DCompileResult result = D3DShaderCompiler.Compile(pass.HlslProgram, entry, profile, variant.Defines, flags);
+		D3DCompileResult result = CompileProgram(pass, entry, profile, variant.Defines, flags);
 		ProgramMatch? match = result.Success && stage is not null ? ProgramComparer.Compare(stage, result.Bytecode) : null;
 		CompileResult compile = new(stageName.ToLowerInvariant(), profile, result.Success, result.Messages, match);
 		if (result.Success)
@@ -209,10 +216,23 @@ internal static class ShaderTestRunner
 			}
 			if (compile.Success && stage is not null)
 			{
-				D3DCompileResult result = D3DShaderCompiler.Compile(pass.HlslProgram, stage.EntryPoint, compile.Profile, variant.Defines, flags);
+				D3DCompileResult result = CompileProgram(pass, stage.EntryPoint, compile.Profile, variant.Defines, flags);
 				File.WriteAllBytes(Path.Combine(folder, $"{stem}_{compile.Stage}.recompiled.dxbc"), result.Bytecode);
 			}
 		}
+	}
+
+	/// <summary>
+	/// Compiles the program block of a pass; one that includes Unity's libraries is compiled with the defines Unity sets
+	/// and the includes resolved from the folders of the options.
+	/// </summary>
+	private static D3DCompileResult CompileProgram(PassReport pass, string entryPoint, string profile, IReadOnlyList<string> defines, uint flags)
+	{
+		if (IncludeResolver is { } resolver && pass.HlslProgram.Contains("#include \"", StringComparison.Ordinal))
+		{
+			return D3DShaderCompiler.Compile(pass.HlslProgram, entryPoint, profile, UnityIncludeResolver.GetDirect3D11Defines(profile, defines), resolver.Resolve, flags);
+		}
+		return D3DShaderCompiler.Compile(pass.HlslProgram, entryPoint, profile, defines, flags);
 	}
 
 	private static string GetName(IShader shader)

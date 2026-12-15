@@ -1,5 +1,6 @@
 using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.Gles;
+using AssetRipper.ShaderDecompiler.Hlsl.Libraries;
 using AssetRipper.ShaderDecompiler.Metal;
 using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.SourceGenerated.Extensions;
@@ -150,12 +151,12 @@ internal sealed class ShaderLabWriter(ISerializedShader shader, ShaderPlatformBl
 			: null;
 		for (int i = 0; i < subShader.Passes.Count; i++)
 		{
-			WritePass(writer, subShader.Passes[i], subShaderIndex, i, result, layouts);
+			WritePass(writer, subShader, subShader.Passes[i], subShaderIndex, i, result, layouts);
 		}
 		writer.CloseBlock();
 	}
 
-	private void WritePass(IndentedTextBuilder writer, ISerializedPass pass, int subShaderIndex, int passIndex, ShaderDecompilationResult result, SubShaderBufferLayouts? layouts)
+	private void WritePass(IndentedTextBuilder writer, ISerializedSubShader subShader, ISerializedPass pass, int subShaderIndex, int passIndex, ShaderDecompilationResult result, SubShaderBufferLayouts? layouts)
 	{
 		SerializedPassType type = pass.GetType_();
 		switch (type)
@@ -206,6 +207,7 @@ internal sealed class ShaderLabWriter(ISerializedShader shader, ShaderPlatformBl
 						{
 							PassProgramWriter passWriter = new(shader, pass, blob, platform, version, buildTarget, options);
 							passWriter.SharedBufferLayouts = layouts;
+							passWriter.Library = options.LibraryIncludes && platform == GPUPlatform.D3D11 ? ShaderLibraryCatalog.Select(subShader, pass, version) : null;
 							passWriter.Write(writer, report);
 						}
 						catch (Exception ex)
