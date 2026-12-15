@@ -161,6 +161,26 @@ internal class UavShaderRoundTripTests
 	}
 
 	[Test]
+	public async Task FragmentWithoutOutputsReturnsNothing()
+	{
+		// HDRP's debug passes only count pixels in a view, and depth-only passes write no color.
+		ShaderRoundTrip.Result result = ShaderRoundTrip.Run(PassThroughVertex + """
+			RWStructuredBuffer<uint> _Counts : register(u1);
+			void frag(v2f i)
+			{
+				InterlockedAdd(_Counts[(uint)i.pos.x], 1u);
+			}
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("void frag(v2f i)");
+			await Assert.That(result.Hlsl).DoesNotContain("struct fout");
+			await AssertSameProgram(result.Fragment, result.Hlsl);
+		}
+	}
+
+	[Test]
 	public async Task OneElementArraysAreIndexed()
 	{
 		ShaderRoundTrip.Result result = ShaderRoundTrip.Run(PassThroughVertex + """
