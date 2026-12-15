@@ -1,3 +1,4 @@
+using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.DirectX;
 using AssetRipper.ShaderDecompiler.Metal;
 using AssetRipper.ShaderDecompiler.Validation;
@@ -235,6 +236,56 @@ internal class MetalRoundTripTests
 			await Assert.That(hlsl).DoesNotContain("_MainLightWorldToShadow[u_xlati1 / 4 + 0]");
 			await Assert.That(hlsl).Contains("_MainLightWorldToShadow[u_xlati1 / 4]._m03_m13_m23");
 			await Assert.That(program.Program.Instructions.Any(i => i.Opcode == Opcode.sample_c_lz)).IsTrue();
+		}
+	}
+
+	[Test]
+	public async Task InstancedStructArraysTakeTheirLengthFromUnitysParameters()
+	{
+		ShaderParameters parameters = new();
+		parameters.ConstantBuffers.Add(new ConstantBuffer("UnityInstancing_PerDraw0", 4096, false, [], [new StructParameter("unity_Builtins0Array", 0, 32, 128, [])]));
+		MetalStageTranslation translation = MetalTranslation.Translate(MetalTranslation.Header + """
+			struct UnityDrawCallInfo_Type
+			{
+			    int unity_BaseInstanceID;
+			};
+			struct unity_Builtins0Array_Type
+			{
+			    float4 hlslcc_mtx4x4unity_ObjectToWorldArray[4];
+			    float4 hlslcc_mtx4x4unity_WorldToObjectArray[4];
+			};
+			struct Mtl_VertexIn
+			{
+			    float4 POSITION0 [[ attribute(0) ]] ;
+			};
+			struct Mtl_VertexOut
+			{
+			    float4 mtl_Position [[ position, invariant ]];
+			};
+			vertex Mtl_VertexOut xlatMtlMain(
+			    constant UnityDrawCallInfo_Type& UnityDrawCallInfo [[ buffer(0) ]],
+			    const constant unity_Builtins0Array_Type* UnityInstancing_PerDraw0 [[ buffer(1) ]],
+			    uint mtl_InstanceID [[ instance_id ]],
+			    Mtl_VertexIn input [[ stage_in ]])
+			{
+			    Mtl_VertexOut output;
+			    int u_xlati0;
+			    u_xlati0 = int(mtl_InstanceID) + UnityDrawCallInfo.unity_BaseInstanceID;
+			    output.mtl_Position = input.POSITION0.yyyy * UnityInstancing_PerDraw0[u_xlati0].hlslcc_mtx4x4unity_ObjectToWorldArray[1];
+			    output.mtl_Position = fma(UnityInstancing_PerDraw0[u_xlati0].hlslcc_mtx4x4unity_ObjectToWorldArray[0], input.POSITION0.xxxx, output.mtl_Position);
+			    return output;
+			}
+			""", ShaderType.Vertex, parameters);
+		string hlsl = MetalTranslation.Write(translation, null);
+
+		ShaderRoundTrip.Compile(hlsl, "vert", "vs_4_0");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(translation.Unsupported).IsEmpty();
+			await Assert.That(hlsl).Contains("struct unity_Builtins0Array_Type\n{\n\tfloat4x4 unity_ObjectToWorldArray;\n\tfloat4x4 unity_WorldToObjectArray;\n};");
+			await Assert.That(hlsl).Contains("cbuffer UnityInstancing_PerDraw0\n{\n\tunity_Builtins0Array_Type unity_Builtins0Array[32];\n};");
+			await Assert.That(hlsl).Contains("input.POSITION0.yyyy * unity_Builtins0Array[u_xlati0].unity_ObjectToWorldArray._m01_m11_m21_m31;");
 		}
 	}
 }

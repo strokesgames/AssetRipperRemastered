@@ -1,3 +1,4 @@
+using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.Metal;
 using AssetRipper.ShaderDecompiler.Metal.Syntax;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
@@ -18,12 +19,15 @@ internal static class MetalTranslation
 	/// <summary>
 	/// Translates the entry function of one stage.
 	/// </summary>
-	public static MetalStageTranslation Translate(string source, ShaderType stage)
+	/// <param name="source">The MSL source.</param>
+	/// <param name="stage">The stage of the entry function.</param>
+	/// <param name="parameters">Unity's parameters of the program, or null.</param>
+	public static MetalStageTranslation Translate(string source, ShaderType stage, ShaderParameters? parameters = null)
 	{
 		MslProgram program = MslParser.Parse(source);
 		return stage == ShaderType.Vertex
-			? MslStageTranslator.Translate(program, "xlatMtlMain", stage, MetalVariantWriter.VertexInputName, MetalVariantWriter.VertexOutputName, null)
-			: MslStageTranslator.Translate(program, "xlatMtlMain", stage, MetalVariantWriter.FragmentInputName, MetalVariantWriter.FragmentOutputName, null);
+			? MslStageTranslator.Translate(program, "xlatMtlMain", stage, MetalVariantWriter.VertexInputName, MetalVariantWriter.VertexOutputName, parameters)
+			: MslStageTranslator.Translate(program, "xlatMtlMain", stage, MetalVariantWriter.FragmentInputName, MetalVariantWriter.FragmentOutputName, parameters);
 	}
 
 	/// <summary>
