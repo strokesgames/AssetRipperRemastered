@@ -352,8 +352,9 @@ internal class PackageResolutionTests
 	[Test]
 	public async Task PackageWhoseUnknownDependencyProbablyDefinesAGameAssemblyIsNotRestored()
 	{
-		// The index does not describe light-transport, but the game's Unity.Rendering.LightTransport.Runtime is exported as before:
+		// This index does not describe light-transport, but the game's Unity.Rendering.LightTransport.Runtime is exported as before:
 		// restoring the core package would make the Package Manager install a second copy of it.
+		// (The embedded index describes light-transport; see PackageIndexCoverageTests.)
 		PackageScriptSet core = Set("com.unity.render-pipelines.core", "17.0.4", ["Unity.RenderPipelines.Core.Runtime", "UnityEngine.Rendering", "Volume", GuidA]);
 		core.Dependencies = new() { ["com.unity.rendering.light-transport"] = "1.0.1", ["com.unity.modules.physics"] = "1.0.0" };
 		PackageScriptIndex index = Index(core);

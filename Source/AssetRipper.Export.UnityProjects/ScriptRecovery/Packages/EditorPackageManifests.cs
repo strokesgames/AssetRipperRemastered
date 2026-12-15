@@ -113,7 +113,9 @@ public static class EditorPackageManifests
 	{
 		lock (CacheLock)
 		{
-			return local ??= ReadInstalled(KnownPackageCatalog.AllPackageNames);
+			// Every package is kept: a local manifest replaces the embedded one of the same editor, which also covers
+			// packages outside the catalog, such as the dependencies of catalog packages.
+			return local ??= ReadInstalled(null);
 		}
 	}
 
