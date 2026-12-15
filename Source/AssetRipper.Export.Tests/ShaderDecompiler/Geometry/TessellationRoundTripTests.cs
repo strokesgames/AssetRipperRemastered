@@ -1,4 +1,6 @@
+using AssetRipper.ShaderDecompiler.DirectX;
 using AssetRipper.ShaderDecompiler.Usil;
+using AssetRipper.ShaderDecompiler.Validation;
 
 namespace AssetRipper.Export.Tests.ShaderDecompiler.Geometry;
 
@@ -235,6 +237,38 @@ internal class TessellationRoundTripTests
 			await Assert.That(result.Hlsl).Contains("[domain(\"isoline\")]");
 			await Assert.That(result.Hlsl).Contains("[outputtopology(\"line\")]");
 			await StageChainRoundTrip.AssertSamePrograms(result);
+		}
+	}
+
+	[Test]
+	public async Task ComparisonReportsADifferentPatchConstantSignature()
+	{
+		const string Hull = """
+			struct ControlPoint { float3 positionOS : INTERNALTESSPOS; };
+			struct Factors { float edge[3] : SV_TessFactor; float inside : SV_InsideTessFactor; EXTRA };
+			Factors patchConstants(InputPatch<ControlPoint, 3> patch)
+			{
+				Factors o = (Factors)0;
+				o.edge[0] = 1.0; o.edge[1] = 2.0; o.edge[2] = 3.0; o.inside = 4.0;
+				return o;
+			}
+			[domain("tri")]
+			[outputcontrolpoints(3)]
+			[outputtopology("triangle_cw")]
+			[partitioning("integer")]
+			[patchconstantfunc("patchConstants")]
+			ControlPoint hull(InputPatch<ControlPoint, 3> patch, uint id : SV_OutputControlPointID) { return patch[id]; }
+			""";
+		DxbcContainer original = ShaderRoundTrip.Compile(Hull.Replace("EXTRA", "float3 center : CENTER;", StringComparison.Ordinal), "hull", "hs_5_0");
+		DxbcContainer changed = ShaderRoundTrip.Compile(Hull.Replace("EXTRA", string.Empty, StringComparison.Ordinal), "hull", "hs_5_0");
+
+		ProgramMatch match = ProgramComparer.Compare(original, changed, ShaderRoundTrip.CreateParameters(original));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(match.PatchConstantSignatureMatches).IsFalse();
+			await Assert.That(match.InterfaceMatches).IsFalse();
+			await Assert.That(match.Mismatches.Any(m => m.StartsWith("patch constant signature", StringComparison.Ordinal))).IsTrue();
 		}
 	}
 
