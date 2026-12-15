@@ -666,7 +666,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 			return;
 		}
 		SgExpression? level = SgExpressionQueries.Nodes(color.OfType<SgExpression>())
-			.Where(n => n.Op == SgOp.Sample && n.Texture!.Kind == SgSampleKind.Level && n.Texture.Name.StartsWith("unity_SpecCube0", StringComparison.Ordinal))
+			.Where(n => n.Op == SgOp.Sample && n.Texture!.Kind == SgSampleKind.Level && IsReflectionProbe(n.Texture.Name))
 			.Select(n => n.Children[^1])
 			.FirstOrDefault();
 		if (level is null)
@@ -707,6 +707,16 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 			}
 		}
 		block.Notes.Add("The reflection probe mip level is not 6 * r * (1.7 - 0.7 * r) of a surface value.");
+	}
+
+	/// <summary>
+	/// Whether <paramref name="texture"/> is a reflection probe cube map that URP samples at the smoothness's mip level: the
+	/// object's probe, or the sky's (<c>_GlossyEnvironmentCubeMap</c>), which Forward+ with a reflection probe atlas samples
+	/// directly while the probes come from the atlas at interpolated mip levels.
+	/// </summary>
+	private static bool IsReflectionProbe(string texture)
+	{
+		return texture.StartsWith("unity_SpecCube0", StringComparison.Ordinal) || string.Equals(texture, "_GlossyEnvironmentCubeMap", StringComparison.Ordinal);
 	}
 
 	/// <summary>
