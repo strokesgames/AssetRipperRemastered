@@ -71,6 +71,8 @@ partial class SettingsPage
 		{ nameof(ExportSettings.ScriptTypesFullyQualified), (value) => { Configuration.ExportSettings.ScriptTypesFullyQualified = value; } },
 		{ nameof(ExportSettings.JustMakeItCompile), (value) => { Configuration.ExportSettings.JustMakeItCompile = value; } },
 		{ nameof(ExportSettings.RestorePackageScriptReferences), (value) => { Configuration.ExportSettings.RestorePackageScriptReferences = value; } },
+		{ nameof(ExportSettings.EnableShaderDecompilation), (value) => { Configuration.ExportSettings.EnableShaderDecompilation = value; } },
+		{ nameof(ExportSettings.EnableShaderGraphReconstruction), (value) => { Configuration.ExportSettings.EnableShaderGraphReconstruction = value; } },
 		{ nameof(ExportSettings.ExportUnreadableAssets), (value) => { Configuration.ExportSettings.ExportUnreadableAssets = value; } },
 		{ nameof(ExportSettings.PreferOriginalTextureExtension), (value) => { Configuration.ExportSettings.PreferOriginalTextureExtension = value; } },
 		{ nameof(ExportSettings.SaveSettingsToDisk), (value) => { Configuration.ExportSettings.SaveSettingsToDisk = value; } },
@@ -165,6 +167,16 @@ partial class SettingsPage
 	private static void WriteDropDownForShaderExportMode(TextWriter writer)
 	{
 		WriteDropDown(writer, ShaderExportModeDropDownSetting.Instance, Configuration.ExportSettings.ShaderExportMode, nameof(ExportSettings.ShaderExportMode));
+	}
+
+	private static void WriteCheckBoxForEnableShaderDecompilation(TextWriter writer, string label, bool disabled = false)
+	{
+		WriteCheckBox(writer, label, Configuration.ExportSettings.EnableShaderDecompilation, nameof(ExportSettings.EnableShaderDecompilation), disabled);
+	}
+
+	private static void WriteCheckBoxForEnableShaderGraphReconstruction(TextWriter writer, string label, bool disabled = false)
+	{
+		WriteCheckBox(writer, label, Configuration.ExportSettings.EnableShaderGraphReconstruction, nameof(ExportSettings.EnableShaderGraphReconstruction), disabled);
 	}
 
 	private static void WriteDropDownForSpriteExportMode(TextWriter writer)
