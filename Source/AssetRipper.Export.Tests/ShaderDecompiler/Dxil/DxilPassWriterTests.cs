@@ -18,6 +18,7 @@ using AssetRipper.SourceGenerated.Subclasses.SerializedProgram;
 using AssetRipper.SourceGenerated.Subclasses.SerializedShader;
 using AssetRipper.SourceGenerated.Subclasses.SerializedSubShader;
 using AssetRipper.Tools.ShaderDecompilerTester;
+using System.Text.Json;
 using TUnit.Assertions.Enums;
 
 namespace AssetRipper.Export.Tests.ShaderDecompiler.Dxil;
@@ -180,6 +181,45 @@ internal class DxilPassWriterTests
 	}
 
 	[Test]
+	public async Task StagesCompiledWithDxcLeaveTheSrpBatcherVerdictOfTheRecompiledProgramsUnknown()
+	{
+		IShader shader = CreateShader(GeometryPassWriterTests.GeometrySource,
+		[
+			(ShaderType.Vertex, "vert", "vs_6_0", ShaderGpuProgramType55.DX11VertexSM50),
+			(ShaderType.Geometry, "geom", "gs_6_0", ShaderGpuProgramType55.DX11GeometrySM50),
+			(ShaderType.Fragment, "frag", "ps_6_0", ShaderGpuProgramType55.DX11PixelSM50),
+		]);
+		Skip.Unless(DxcShaderCompiler.IsAvailable, DxcShaderCompiler.Requirement);
+		ShaderDecompilerOptions options = new();
+		options.KeepOriginalPrograms = true;
+		ShaderDecompilationResult result = ShaderDecompilation.Decompile(shader, options);
+		ShaderTestResult dxc = new(result, "collection", 1, "shaders/Test_Stages.shader", 0.1);
+		ShaderTestResult fxc = new(result, "collection", 1, "shaders/Test_Stages.shader", 0.1);
+		ShaderTestRunner.CompilePasses(dxc, D3DShaderCompiler.EnableBackwardsCompatibility, null, true);
+		ShaderTestRunner.CompilePasses(fxc, D3DShaderCompiler.EnableBackwardsCompatibility, null);
+		string output = Path.Combine(Path.GetTempPath(), "AssetRipperTests", $"{nameof(DxilPassWriterTests)}_{Guid.NewGuid():N}");
+		Directory.CreateDirectory(output);
+		try
+		{
+			SrpBatcherReport.Write(output, [dxc]);
+			JsonValueKind withDxc = ReadRecompiledVerdict(output);
+			SrpBatcherReport.Write(output, [fxc]);
+			JsonValueKind withFxc = ReadRecompiledVerdict(output);
+
+			using (Assert.Multiple())
+			{
+				await Assert.That(dxc.Compiles.Values.SelectMany(c => c).All(c => c.Compiler == DxcStageCompiler.CompilerName && c.Success)).IsTrue();
+				await Assert.That(withDxc).IsEqualTo(JsonValueKind.Null).Because("DXIL has no DXBC reflection data to read the buffers from");
+				await Assert.That(withFxc).IsEqualTo(JsonValueKind.String);
+			}
+		}
+		finally
+		{
+			Directory.Delete(output, true);
+		}
+	}
+
+	[Test]
 	public async Task DxcOptionIsParsed()
 	{
 		TesterOptions? options = TesterOptions.Parse(["Game", "--out", "Output", "--dxc"]);
@@ -190,6 +230,12 @@ internal class DxilPassWriterTests
 			await Assert.That(options?.Dxc).IsTrue();
 			await Assert.That(without?.Dxc).IsFalse();
 		}
+	}
+
+	private static JsonValueKind ReadRecompiledVerdict(string output)
+	{
+		using JsonDocument json = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "srp_batcher.json")));
+		return json.RootElement[0].GetProperty("recompiled").ValueKind;
 	}
 
 	/// <summary>

@@ -13,7 +13,8 @@ namespace AssetRipper.Tools.ShaderDecompilerTester;
 /// <remarks>
 /// The rules are checked per sub-shader with <see cref="SrpBatcherCheck.Evaluate"/>: for the original programs from the
 /// buffers Unity recorded (Direct3D 11 programs only), for the recompiled programs from their reflection data. A sub-shader
-/// whose programs do not all have that data (a stage that did not compile, a stage without an original DXBC program) has no verdict.
+/// whose programs do not all have that data (a stage that did not compile, a stage without an original DXBC program, a stage
+/// compiled with DXC, whose DXIL has no DXBC reflection data) has no verdict.
 /// </remarks>
 internal static class SrpBatcherReport
 {
@@ -107,7 +108,7 @@ internal static class SrpBatcherReport
 			{
 				foreach (CompileResult compile in compiles)
 				{
-					if (compile.Success)
+					if (compile.Success && !string.Equals(compile.Compiler, DxcStageCompiler.CompilerName, StringComparison.Ordinal))
 					{
 						recompiled.Add(compile.Buffers);
 					}
