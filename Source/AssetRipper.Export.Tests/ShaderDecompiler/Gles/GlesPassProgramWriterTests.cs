@@ -69,7 +69,7 @@ internal class GlesPassProgramWriterTests
 			await Assert.That(result.Platform).IsEqualTo(GPUPlatform.GlCore);
 			await Assert.That(result.Status).IsEqualTo(DecompilationStatus.Ok);
 			await Assert.That(result.Passes.Single().HlslProgram).Contains("// Translated from GLSL 410.");
-			await Assert.That(result.Passes.Single().HlslProgram).Contains("o.target = float4(i.texcoord, 0.0, 1.0);");
+			await Assert.That(result.Passes.Single().HlslProgram).Contains("o.color = float4(i.texcoord, 0.0, 1.0);");
 		}
 	}
 
@@ -132,7 +132,7 @@ internal class GlesPassProgramWriterTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(pass.Status).IsEqualTo(DecompilationStatus.Ok);
-			await Assert.That(pass.HlslProgram).Contains($"o.target = {helper}(_BumpMap.Sample(sampler_BumpMap, i.texcoord));");
+			await Assert.That(pass.HlslProgram).Contains($"o.color = {helper}(_BumpMap.Sample(sampler_BumpMap, i.texcoord));");
 			await Assert.That(pass.HlslProgram).Contains($"float4 {helper}(float4 packed)");
 		}
 	}
@@ -170,7 +170,7 @@ internal class GlesPassProgramWriterTests
 		{
 			await Assert.That(pass.Status).IsEqualTo(DecompilationStatus.Ok);
 			await Assert.That(pass.HlslProgram).Contains("return glsl_toApiClipSpace(o);");
-			await Assert.That(pass.HlslProgram.Contains("o.position.y = -o.position.y;", StringComparison.Ordinal)).IsEqualTo(flipped);
+			await Assert.That(pass.HlslProgram.Contains("o.positionCS.y = -o.positionCS.y;", StringComparison.Ordinal)).IsEqualTo(flipped);
 		}
 	}
 

@@ -175,8 +175,8 @@ internal class DxilComputeRoundTripTests
 		{
 			await Assert.That(result.Passes.Single().Status).IsEqualTo(DecompilationStatus.Ok);
 			// The element index is the computed value itself: no copy into another register and no byte offset.
-			await Assert.That(text).Matches(@"InterlockedAdd\(groupShared0\[itmp\d+\.[xyzw]\], 0xFFFFFFFDu, atomic0\);");
-			await Assert.That(text).Matches(@"InterlockedAnd\(groupShared0\[itmp\d+\.[xyzw]\], ");
+			await Assert.That(text).Matches(@"InterlockedAdd\(groupShared0\[itmp\d+(?:\.[xyzw])?\], 0xFFFFFFFDu, atomic0\);");
+			await Assert.That(text).Matches(@"InterlockedAnd\(groupShared0\[itmp\d+(?:\.[xyzw])?\], ");
 			await Assert.That(text).Contains("InterlockedXor(groupShared0[1u], ");
 			await Assert.That(text).DoesNotContain(">> 2)]");
 			await AssertSameKernel(match, text, 0.9);
@@ -194,10 +194,10 @@ internal class DxilComputeRoundTripTests
 			await Assert.That(result.Passes.Single().Status).IsEqualTo(DecompilationStatus.Ok);
 			await Assert.That(text).Contains(".IncrementCounter()");
 			// The velocity is the second to fourth dword of its element, and a color all four of its element.
-			await Assert.That(text).Matches(@"_Uav0\[\w+\.\w\]\.data\[1\] = ");
-			await Assert.That(text).Matches(@"_Uav0\[\w+\.\w\]\.data\[3\] = ");
-			await Assert.That(text).Matches(@"_Uav1\[\w+\.\w\]\.data\[0\] = ");
-			await Assert.That(text).Matches(@"_Uav1\[\w+\.\w\]\.data\[3\] = ");
+			await Assert.That(text).Matches(@"_Uav0\[\w+(?:\.\w)?\]\.data\[1\] = ");
+			await Assert.That(text).Matches(@"_Uav0\[\w+(?:\.\w)?\]\.data\[3\] = ");
+			await Assert.That(text).Matches(@"_Uav1\[\w+(?:\.\w)?\]\.data\[0\] = ");
+			await Assert.That(text).Matches(@"_Uav1\[\w+(?:\.\w)?\]\.data\[3\] = ");
 			// Elements are written dword by dword, which DXC compiles to one store per dword instead of one per element.
 			await AssertSameKernel(match, text, 0.75);
 			await Assert.That(match.OpcodeDifferences.ContainsKey(nameof(DxilOpCode.BufferUpdateCounter))).IsFalse().Because(string.Join(", ", match.OpcodeDifferences));
@@ -232,7 +232,7 @@ internal class DxilComputeRoundTripTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(result.Passes.Single().Status).IsEqualTo(DecompilationStatus.Ok);
-			await Assert.That(text).Matches(@"_Uav0\[\w+\.\w\]\.data\[1\] = ");
+			await Assert.That(text).Matches(@"_Uav0\[\w+(?:\.\w)?\]\.data\[1\] = ");
 			await AssertSameKernel(match, text, 0.75);
 			await Assert.That(match.RecompiledInstructionCount).IsGreaterThan(0);
 		}

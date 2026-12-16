@@ -34,7 +34,7 @@ internal class IdiomRoundTripTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("mul(unity_MatrixVP, mul(unity_ObjectToWorld, float4(in0.xyz, 1.0)))");
+			await Assert.That(result.Hlsl).Contains("mul(unity_MatrixVP, mul(unity_ObjectToWorld, float4(v.positionOS.xyz, 1.0)))");
 			await Assert.That(result.Hlsl).DoesNotContain("unity_ObjectToWorld._m");
 			await AssertSameProgram(result);
 		}
@@ -57,8 +57,8 @@ internal class IdiomRoundTripTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("mul(unity_ObjectToWorld, float4(in0.xyz, 1.0)).xyz;");
-			await Assert.That(result.Hlsl).Contains("mul(unity_MatrixVP, float4(tmp0.xyz, 1.0))");
+			await Assert.That(result.Hlsl).Contains("mul(unity_ObjectToWorld, float4(v.positionOS.xyz, 1.0)).xyz;");
+			await Assert.That(result.Hlsl).Contains("mul(unity_MatrixVP, float4(positionWS, 1.0))");
 			await AssertSameProgram(result);
 		}
 	}
@@ -79,7 +79,7 @@ internal class IdiomRoundTripTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("normalize(mul(in1.xyz, (float3x3)unity_WorldToObject))");
+			await Assert.That(result.Hlsl).Contains("normalize(mul(v.normalOS, (float3x3)unity_WorldToObject))");
 			await AssertSameProgram(result);
 		}
 	}
@@ -100,7 +100,7 @@ internal class IdiomRoundTripTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("mul((float3x3)unity_ObjectToWorld, in1.xyz)");
+			await Assert.That(result.Hlsl).Contains("mul((float3x3)unity_ObjectToWorld, v.normalOS)");
 			await AssertSameProgram(result);
 		}
 	}
@@ -121,7 +121,7 @@ internal class IdiomRoundTripTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("mul(unity_MatrixVP, in0)");
+			await Assert.That(result.Hlsl).Contains("mul(unity_MatrixVP, v.positionOS)");
 			await AssertSameProgram(result);
 		}
 	}
@@ -137,7 +137,7 @@ internal class IdiomRoundTripTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("length(in1.xyz)");
+			await Assert.That(result.Hlsl).Contains("length(i.positionOS)");
 			await AssertSameProgram(result);
 		}
 	}
@@ -186,8 +186,8 @@ internal class IdiomRoundTripTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("reflect(-normalize(in3.xyz), normalize(in2.xyz))");
-			await Assert.That(result.Hlsl).Contains("lerp(_ColorA, _ColorB, in1.xxxx)");
+			await Assert.That(result.Hlsl).Contains("reflect(-normalize(i.positionOS), normalize(i.normalOS))");
+			await Assert.That(result.Hlsl).Contains("lerp(_ColorA, _ColorB, i.uv.xxxx)");
 			await AssertSameProgram(result);
 		}
 	}
@@ -207,8 +207,8 @@ internal class IdiomRoundTripTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("distance(in1.xyz, in2.xyz)");
-			await Assert.That(result.Hlsl).Contains("distance(_Center, in1.xyz)");
+			await Assert.That(result.Hlsl).Contains("distance(i.uv, i.uv1)");
+			await Assert.That(result.Hlsl).Contains("distance(_Center, i.uv)");
 			await Assert.That(result.Hlsl).DoesNotContain("length(");
 			await AssertSameProgram(result);
 		}
@@ -229,8 +229,8 @@ internal class IdiomRoundTripTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("pow(in1.x, _Exponent)");
-			await Assert.That(result.Hlsl).Contains("pow(in1.yz, 2.2)");
+			await Assert.That(result.Hlsl).Contains("pow(i.uv.x, _Exponent)");
+			await Assert.That(result.Hlsl).Contains("pow(i.uv.yz, 2.2)");
 			await AssertSameProgram(result);
 		}
 	}
@@ -272,7 +272,7 @@ internal class IdiomRoundTripTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("out0.xyz = _MainTex.Sample(sampler_MainTex, in1.xy).xyz * _Color.xyz;");
+			await Assert.That(result.Hlsl).Contains("o.color.xyz = _MainTex.Sample(sampler_MainTex, i.uv).xyz * _Color.xyz;");
 			await Assert.That(result.Hlsl).DoesNotContain("float4 tmp0;");
 			await AssertSameProgram(result);
 		}
@@ -297,8 +297,8 @@ internal class IdiomRoundTripTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("if (in1.x < _Cutoff) {");
-			await Assert.That(result.Hlsl).Contains("in1.y > 0.5 ? _Color : in1");
+			await Assert.That(result.Hlsl).Contains("if (i.uv.x < _Cutoff) {");
+			await Assert.That(result.Hlsl).Contains("i.uv.y > 0.5 ? _Color : i.uv");
 			await AssertSameProgram(result);
 		}
 	}
@@ -350,7 +350,7 @@ internal class IdiomRoundTripTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("(in1 + in2)");
+			await Assert.That(result.Hlsl).Contains("(i.uv + i.uv1)");
 			await AssertSameProgram(result);
 		}
 	}

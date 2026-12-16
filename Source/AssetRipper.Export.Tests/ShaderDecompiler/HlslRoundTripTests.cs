@@ -53,7 +53,7 @@ internal class HlslRoundTripTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("uint vertexid : SV_VertexID");
+			await Assert.That(result.Hlsl).Contains("uint vertexID : SV_VertexID");
 			await AssertSameProgram(result.Vertex, result.Hlsl);
 			await AssertSameProgram(result.Fragment, result.Hlsl);
 		}

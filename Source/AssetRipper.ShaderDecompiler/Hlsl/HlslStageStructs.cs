@@ -39,6 +39,8 @@ internal static class HlslStageStructs
 	/// </summary>
 	/// <param name="elements">The signature elements, in register order.</param>
 	/// <param name="getModifier">The interpolation modifier of an element.</param>
+	/// <param name="getName">The member name of an element, or null for the name of its semantic (see
+	/// <see cref="Naming.HlslInterfaceNames.BySemantic(UsilInputOutput)"/>).</param>
 	/// <remarks>
 	/// The tessellation factors of a patch (SV_TessFactor, and SV_InsideTessFactor of a quad) become the elements of one
 	/// array member, <c>float tessfactor[3] : SV_TessFactor</c>, as in the original source: DXC accepts tessellation
@@ -48,7 +50,7 @@ internal static class HlslStageStructs
 	/// to three components into the rows of the factors, so a DXIL signature can list them between the factors; the factors
 	/// are grouped by semantic across the whole signature, and the other members keep their signature order.
 	/// </remarks>
-	public static List<HlslStageMember> CreateMembers(IEnumerable<UsilInputOutput> elements, Func<UsilInputOutput, string> getModifier)
+	public static List<HlslStageMember> CreateMembers(IEnumerable<UsilInputOutput> elements, Func<UsilInputOutput, string> getModifier, Func<UsilInputOutput, string>? getName = null)
 	{
 		HashSet<string> names = new(StringComparer.Ordinal);
 		List<UsilInputOutput> list = [.. elements];
@@ -60,14 +62,14 @@ internal static class HlslStageStructs
 			{
 				if (!arrays.TryGetValue(element.SemanticName, out string? arrayName))
 				{
-					arrayName = UniqueName(HlslVariantWriter.GetMemberName(element with { SemanticIndex = 0 }), names);
+					arrayName = UniqueName(Naming.HlslInterfaceNames.BySemantic(element.SemanticName, 0), names);
 					arrays.Add(element.SemanticName, arrayName);
 				}
 				string name = string.Create(CultureInfo.InvariantCulture, $"{arrayName}[{element.SemanticIndex}]");
 				members.Add(new HlslStageMember("float", name, element.Type, getModifier(element), UsilValueKind.Float, 1, element));
 				continue;
 			}
-			members.Add(CreateMember(element, names, getModifier(element)));
+			members.Add(CreateMember(element, names, getModifier(element), getName?.Invoke(element)));
 		}
 		return members;
 	}
@@ -114,9 +116,13 @@ internal static class HlslStageStructs
 	/// <summary>
 	/// Creates the member for one signature element, with a name that is unique among <paramref name="names"/>.
 	/// </summary>
-	public static HlslStageMember CreateMember(UsilInputOutput element, HashSet<string> names, string modifier)
+	/// <param name="element">The signature element.</param>
+	/// <param name="names">The names the struct's members already have.</param>
+	/// <param name="modifier">The interpolation modifier, or empty.</param>
+	/// <param name="name">The member name, or null for the name of the element's semantic.</param>
+	public static HlslStageMember CreateMember(UsilInputOutput element, HashSet<string> names, string modifier, string? name = null)
 	{
-		string baseName = HlslVariantWriter.GetMemberName(element);
+		string baseName = name ?? Naming.HlslInterfaceNames.BySemantic(element);
 		string type = string.Equals(element.SemanticName, "SV_IsFrontFace", StringComparison.OrdinalIgnoreCase)
 			? "bool"
 			: GetTypeName(element.Kind, element.ComponentCount);

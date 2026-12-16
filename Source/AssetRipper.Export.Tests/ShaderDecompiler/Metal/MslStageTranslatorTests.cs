@@ -205,8 +205,8 @@ internal class MslStageTranslatorTests
 		{
 			await Assert.That(hlsl).Contains("Texture2D<float> _MainLightShadowmapTexture;");
 			await Assert.That(hlsl).Contains("SamplerComparisonState sampler_LinearClampCompare;");
-			await Assert.That(hlsl).Contains("u_xlat0 = _MainLightShadowmapTexture.SampleCmpLevelZero(sampler_LinearClampCompare, input.TEXCOORD0.xy, saturate(input.TEXCOORD0.z));");
-			await Assert.That(hlsl).Contains("output.SV_Target0 = (float4)u_xlat0;");
+			await Assert.That(hlsl).Contains("mainLightShadowmapTextureSample = _MainLightShadowmapTexture.SampleCmpLevelZero(sampler_LinearClampCompare, input.TEXCOORD0.xy, saturate(input.TEXCOORD0.z));");
+			await Assert.That(hlsl).Contains("output.SV_Target0 = (float4)mainLightShadowmapTextureSample;");
 		}
 	}
 

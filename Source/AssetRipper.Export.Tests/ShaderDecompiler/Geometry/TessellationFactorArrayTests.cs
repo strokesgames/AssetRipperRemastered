@@ -74,13 +74,13 @@ internal class TessellationFactorArrayTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(members.Select(m => m.Name)).IsEquivalentTo(new[] { "tessfactor[0]", "vertex3", "tessfactor[1]", "vertex4", "tessfactor[2]", "insidetessfactor" });
+			await Assert.That(members.Select(m => m.Name)).IsEquivalentTo(new[] { "tessfactor[0]", "position3", "tessfactor[1]", "position4", "tessfactor[2]", "insidetessfactor" });
 			await Assert.That(text).IsEqualTo("""
 				struct patchconstants
 				{
 					float tessfactor[3] : SV_TessFactor;
-					float3 vertex3 : POSITION3;
-					float3 vertex4 : POSITION4;
+					float3 position3 : POSITION3;
+					float3 position4 : POSITION4;
 					float insidetessfactor : SV_InsideTessFactor;
 				};
 

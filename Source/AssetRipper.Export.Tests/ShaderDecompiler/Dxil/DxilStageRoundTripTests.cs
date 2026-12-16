@@ -271,7 +271,7 @@ internal class DxilStageRoundTripTests
 			await Assert.That(result.Programs["hull"].StageInfo?.PatchConstants.Select(e => e.Type)).IsEquivalentTo(
 				new[] { "SV_TessFactor", "POSITION3", "SV_TessFactor1", "POSITION4", "SV_TessFactor2", "SV_InsideTessFactor" });
 			await Assert.That(result.Hlsl).Contains("float tessfactor[3] : SV_TessFactor;");
-			await Assert.That(result.Hlsl).Contains("float3 vertex3 : POSITION3;");
+			await Assert.That(result.Hlsl).Contains("float3 position3 : POSITION3;");
 			await Assert.That(result.Hlsl).DoesNotContain("SV_TessFactor1");
 			await DxilStageChainRoundTrip.AssertSameStage(result, "hull", 0.95, DxilOpCode.StorePatchConstant);
 			await DxilStageChainRoundTrip.AssertSameStage(result, "domain", 0.95, DxilOpCode.LoadPatchConstant, DxilOpCode.DomainLocation);

@@ -90,7 +90,7 @@ internal class MetalPassProgramWriterTests
 		{
 			await Assert.That(pass.Status).IsEqualTo(DecompilationStatus.Ok);
 			await Assert.That(pass.HlslProgram).Contains("u_xlat16_0 = hlsl_normalMapForMobile(_BumpMap.Sample(sampler_BumpMap, input.TEXCOORD0.xy));");
-			await Assert.That(pass.HlslProgram).Contains("u_xlat1 = _MainTex.Sample(sampler_MainTex, input.TEXCOORD0.xy);");
+			await Assert.That(pass.HlslProgram).Contains("baseColor = _MainTex.Sample(sampler_MainTex, input.TEXCOORD0.xy);");
 			await Assert.That(pass.HlslProgram).Contains("float4 hlsl_normalMapForMobile(float4 packed)");
 			await AssertCompiles(pass);
 		}
@@ -105,7 +105,7 @@ internal class MetalPassProgramWriterTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(pass.Status).IsEqualTo(DecompilationStatus.Ok);
-			await Assert.That(pass.HlslProgram).Contains("u_xlat16_0 = _BumpMap.Sample(sampler_BumpMap, input.TEXCOORD0.xy);");
+			await Assert.That(pass.HlslProgram).Contains("bumpMapSample = _BumpMap.Sample(sampler_BumpMap, input.TEXCOORD0.xy);");
 			await Assert.That(pass.HlslProgram).DoesNotContain("hlsl_normalMapForMobile");
 			await AssertCompiles(pass);
 		}

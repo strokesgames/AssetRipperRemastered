@@ -56,9 +56,9 @@ internal class GlesClipSpaceTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(program.Code).Contains("v2f glsl_toApiClipSpace(v2f o)\n{\n#if !(defined(SHADER_API_GLES) || defined(SHADER_API_GLES3) || defined(SHADER_API_GLCORE) || defined(SHADER_API_OPENGL))");
-			await Assert.That(program.Code).Contains("\to.position.z = (o.position.w - o.position.z) * 0.5;");
-			await Assert.That(program.Code).Contains("\to.position.y = -o.position.y;");
-			await Assert.That(program.Code).Contains("\to.position.zw = float2(-1.0, 1.0);\n\treturn glsl_toApiClipSpace(o);\n}");
+			await Assert.That(program.Code).Contains("\to.positionCS.z = (o.positionCS.w - o.positionCS.z) * 0.5;");
+			await Assert.That(program.Code).Contains("\to.positionCS.y = -o.positionCS.y;");
+			await Assert.That(program.Code).Contains("\to.positionCS.zw = float2(-1.0, 1.0);\n\treturn glsl_toApiClipSpace(o);\n}");
 			await Assert.That(program.VertexIssues).IsEmpty();
 		}
 
@@ -83,8 +83,8 @@ internal class GlesClipSpaceTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("	o.position.z = (o.position.w - o.position.z) * 0.5;");
-			await Assert.That(program.Code).DoesNotContain("o.position.y = -o.position.y;");
+			await Assert.That(program.Code).Contains("	o.positionCS.z = (o.positionCS.w - o.positionCS.z) * 0.5;");
+			await Assert.That(program.Code).DoesNotContain("o.positionCS.y = -o.positionCS.y;");
 			await GlesTestCompiler.AssertCompiles(program);
 		}
 	}
@@ -110,8 +110,8 @@ internal class GlesClipSpaceTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("\to.position.z = (o.position.w - o.position.z) * 0.5;");
-			await Assert.That(program.Code).DoesNotContain("o.position.y = -o.position.y;");
+			await Assert.That(program.Code).Contains("\to.positionCS.z = (o.positionCS.w - o.positionCS.z) * 0.5;");
+			await Assert.That(program.Code).DoesNotContain("o.positionCS.y = -o.positionCS.y;");
 			await Assert.That(program.Code).Contains("return glsl_toApiClipSpace(o);");
 			await GlesTestCompiler.AssertCompiles(program);
 		}
@@ -170,8 +170,8 @@ internal class GlesClipSpaceTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("\to.position.z = (o.position.w - o.position.z) * 0.5;");
-			await Assert.That(program.Code).DoesNotContain("o.position.y = -o.position.y;");
+			await Assert.That(program.Code).Contains("\to.positionCS.z = (o.positionCS.w - o.positionCS.z) * 0.5;");
+			await Assert.That(program.Code).DoesNotContain("o.positionCS.y = -o.positionCS.y;");
 			await Assert.That(program.Code).Contains("return glsl_toApiClipSpace(o);");
 			await GlesTestCompiler.AssertCompiles(program);
 		}
@@ -210,8 +210,8 @@ internal class GlesClipSpaceTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("\to.position.z = (o.position.w - o.position.z) * 0.5;");
-			await Assert.That(program.Code).Contains("\to.position.y = -o.position.y;");
+			await Assert.That(program.Code).Contains("\to.positionCS.z = (o.positionCS.w - o.positionCS.z) * 0.5;");
+			await Assert.That(program.Code).Contains("\to.positionCS.y = -o.positionCS.y;");
 			await Assert.That(program.Code).Contains("return glsl_toApiClipSpace(o);");
 			await GlesTestCompiler.AssertCompiles(program);
 		}
@@ -232,7 +232,7 @@ internal class GlesClipSpaceTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("\to.position.z = (o.position.w - o.position.z) * 0.5;");
+			await Assert.That(program.Code).Contains("\to.positionCS.z = (o.positionCS.w - o.positionCS.z) * 0.5;");
 			await Assert.That(program.Code).Contains("return glsl_toApiClipSpace(o);");
 			await GlesTestCompiler.AssertCompiles(program);
 		}
