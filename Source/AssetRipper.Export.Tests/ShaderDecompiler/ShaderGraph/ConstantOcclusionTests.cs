@@ -120,6 +120,41 @@ internal class ConstantOcclusionTests
 		}
 	}
 
+	/// <summary>
+	/// The forward output of a graph whose metallic is a property: the diffuse share <c>0.96 - 0.96 * metallic</c> is a value of
+	/// its own in both the direct and the ambient product.
+	/// </summary>
+	private static Dictionary<SurfaceBlockKind, SurfaceBlock> ExtractWithMetallicProperty(SgExpressionFactory factory, float occlusion)
+	{
+		SgExpression[] baseColor = [.. Enumerable.Range(0, 3).Select(c => factory.Source(new SgSource(SgSourceKind.Property, "_BaseColor", c)))];
+		SgExpression metallic = factory.Source(new SgSource(SgSourceKind.Property, "_Metallic", 0));
+		SgExpression share = factory.Add(factory.Constant(0.96f), factory.Multiply(metallic, factory.Constant(-0.96f)));
+		SgExpression light = factory.Source(new SgSource(SgSourceKind.Global, "_MainLightColor", 0));
+		SgExpression sh = SphericalHarmonics(factory);
+		SgExpression[] color = [.. baseColor.Select(c => factory.Add(
+			factory.Multiply(c, share, light),
+			factory.Multiply(sh, c, share, factory.Constant(occlusion)))), factory.Constant(1)];
+		GraphPassSet passes = new();
+		passes.Forward = Pass("Universal Forward", GraphTestPrograms.Synthetic(color));
+		passes.Universal2D = Pass("Universal 2D", GraphTestPrograms.Synthetic([.. baseColor, factory.Constant(1)]));
+		return new SurfaceExtractor(factory, new HashSet<string>(StringComparer.Ordinal), new GraphTargetSettings()).Extract(GraphTargetKind.UniversalLit, passes);
+	}
+
+	[Test]
+	public async Task ConstantOcclusionIsSolvedWhenMetallicIsNotConstant()
+	{
+		Dictionary<SurfaceBlockKind, SurfaceBlock> unoccluded = ExtractWithMetallicProperty(new SgExpressionFactory(), 1);
+		Dictionary<SurfaceBlockKind, SurfaceBlock> occluded = ExtractWithMetallicProperty(new SgExpressionFactory(), 0.4f);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(unoccluded[SurfaceBlockKind.Metallic].Status).IsEqualTo(SurfaceBlockStatus.Recovered);
+			await Assert.That(unoccluded[SurfaceBlockKind.Occlusion].Status).IsEqualTo(SurfaceBlockStatus.Default);
+			await Assert.That(occluded[SurfaceBlockKind.Occlusion].Status).IsEqualTo(SurfaceBlockStatus.Recovered);
+			await Assert.That(occluded[SurfaceBlockKind.Occlusion].Lanes![0].Value).IsEqualTo(0.4f).Within(1e-4f);
+		}
+	}
+
 	[Test]
 	public async Task AmbientLightFromAnInterpolatorLeavesTheOcclusionNotRecovered()
 	{

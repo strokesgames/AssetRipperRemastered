@@ -837,6 +837,7 @@ internal sealed partial class SurfaceExtractor(SgExpressionFactory factory, IRea
 		}
 		if (surfaceShare is not null)
 		{
+			variableDiffuseShare = surfaceShare;
 			SgExpression metallic = factory.Subtract(factory.Constant(1), factory.Multiply(surfaceShare, factory.Constant(1 / OneMinusDielectricSpecular)));
 			foreach (SgExpression candidate in SgExpressionQueries.Nodes([surfaceShare]).Where(n => n.Op != SgOp.Constant && IsSurface(n)))
 			{
@@ -927,6 +928,10 @@ internal sealed partial class SurfaceExtractor(SgExpressionFactory factory, IRea
 	private bool TrySolveConstantOcclusion(List<SgExpression> nodes, out float occlusion)
 	{
 		occlusion = 0;
+		if (diffuseShare <= 0 && albedoFactors is not null && variableDiffuseShare is not null)
+		{
+			return TrySolveOcclusionWithVariableShare(nodes, out occlusion);
+		}
 		if (diffuseShare <= 0 || albedoFactors is null)
 		{
 			return false;
