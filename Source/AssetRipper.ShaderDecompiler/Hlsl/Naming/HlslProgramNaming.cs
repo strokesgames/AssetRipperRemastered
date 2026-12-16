@@ -193,28 +193,37 @@ internal sealed partial class HlslProgramNaming
 		KeepRegisterShapeInBlocks(webs);
 		HashSet<string> used = CollectUsedNames();
 		Dictionary<HlslTemporaryVariable, UsilVariableName> variableNames = [];
-		int generic = 0;
+		List<HlslTemporaryVariable> unnamed = [];
 		foreach (HlslTemporaryVariable variable in webs.Variables)
 		{
-			string floatName;
-			string integerName;
-			if (baseNames.TryGetValue(variable, out string? baseName))
+			if (!baseNames.TryGetValue(variable, out string? baseName))
 			{
-				floatName = HlslIdentifiers.MakeUnique(baseName, used);
-				integerName = variable.UsesFloatStorage && variable.UsesIntegerStorage ? HlslIdentifiers.MakeUnique(baseName + "Bits", used) : floatName;
+				unnamed.Add(variable);
+				continue;
 			}
-			else
+			string floatName = HlslIdentifiers.MakeUnique(baseName, used);
+			string integerName = variable.UsesFloatStorage && variable.UsesIntegerStorage ? HlslIdentifiers.MakeUnique(baseName + "Bits", used) : floatName;
+			variableNames.Add(variable, UsilVariableName.ForLanes(floatName, integerName, variable.Lanes));
+		}
+		// The variables that appear in the text are numbered first, so that the numbers a reader sees follow each other;
+		// variables that only values written inside expressions use are numbered after them.
+		if (program.Instructions.Any(i => i.IsInlined))
+		{
+			Dictionary<HlslTemporaryVariable, (int First, int Last)> written = FindWrittenReferences(webs);
+			unnamed = [.. unnamed.Where(written.ContainsKey), .. unnamed.Where(v => !written.ContainsKey(v))];
+		}
+		int generic = 0;
+		foreach (HlslTemporaryVariable variable in unnamed)
+		{
+			while (used.Contains(GenericName(string.Empty, generic)) || used.Contains(GenericName("i", generic)))
 			{
-				while (used.Contains(GenericName(string.Empty, generic)) || used.Contains(GenericName("i", generic)))
-				{
-					generic++;
-				}
-				floatName = GenericName(string.Empty, generic);
-				integerName = GenericName("i", generic);
-				used.Add(floatName);
-				used.Add(integerName);
 				generic++;
 			}
+			string floatName = GenericName(string.Empty, generic);
+			string integerName = GenericName("i", generic);
+			used.Add(floatName);
+			used.Add(integerName);
+			generic++;
 			variableNames.Add(variable, UsilVariableName.ForLanes(floatName, integerName, variable.Lanes));
 		}
 		foreach ((UsilOperand operand, HlslTemporaryVariable variable) in webs.Operands)

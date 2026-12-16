@@ -1,3 +1,4 @@
+using AssetRipper.ShaderDecompiler.Hlsl;
 using AssetRipper.ShaderDecompiler.Hlsl.Naming;
 using AssetRipper.ShaderDecompiler.Usil;
 using static AssetRipper.Export.Tests.ShaderDecompiler.Naming.HlslTemporaryWebsTests;
@@ -84,6 +85,54 @@ internal class HlslProgramNamingTests
 				await Assert.That(naming.Naming!.GetLocals(true).Any(l => l.Name.StartsWith("tmp", StringComparison.Ordinal))).IsFalse();
 				await Assert.That(naming.Naming.GetLocals(false).Any(l => l.Name.StartsWith("tmp", StringComparison.Ordinal))).IsTrue()
 					.Because("a value written in a branch is declared with the other locals when it is a statement");
+			}
+		}
+		finally
+		{
+			naming.Restore();
+		}
+	}
+
+	[Test]
+	public async Task VariablesDeclaredWithTheOtherLocalsShareOneStatementPerType()
+	{
+		// Both values are written in a branch, so both keep the shape of their registers and are declared at the top.
+		UShaderProgram program = Program(
+			Instruction(UsilInstructionType.IfTrue, null, Input(0, 0)),
+			Instruction(UsilInstructionType.Move, Temp(0, 0), Immediate(1.0f)),
+			Instruction(UsilInstructionType.Move, Temp(1, 1), Immediate(2.0f)),
+			Instruction(UsilInstructionType.EndIf, null),
+			Instruction(UsilInstructionType.Move, Output(0, 0), Temp(0, 0)),
+			Instruction(UsilInstructionType.Move, Output(0, 1), Temp(1, 1)));
+
+		string text = HlslProgramNaming.WriteFunction(program, new HlslFunctionInterface("void f()", "void", [], []), 0, []);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(text).Contains("\tfloat4 tmp0, tmp1;\n");
+			await Assert.That(text).DoesNotContain("float4 tmp1;");
+		}
+	}
+
+	[Test]
+	public async Task VariablesThatAppearInTheTextAreNumberedFirst()
+	{
+		// tmp1.x only holds a value written inside the expression that reads it, so the variable that appears gets tmp0.
+		UShaderProgram program = Program(
+			Instruction(UsilInstructionType.Multiply, Temp(1, 0), Input(0, 0), Input(0, 1)),
+			Instruction(UsilInstructionType.Add, Temp(0, 0), Temp(1, 0), Input(0, 2)),
+			Instruction(UsilInstructionType.Move, Output(0, 0), Temp(0, 0)),
+			Instruction(UsilInstructionType.Move, Output(0, 1), Temp(0, 0)));
+		program.Instructions[0].IsInlined = true;
+		program.Instructions[1].SrcOperands[0].InlinedDefinition = program.Instructions[0];
+
+		HlslProgramNaming naming = HlslProgramNaming.Apply(program, NoMembers, NoMembers);
+		try
+		{
+			using (Assert.Multiple())
+			{
+				await Assert.That(program.Instructions[1].DestOperand!.ToString()).IsEqualTo("tmp0");
+				await Assert.That(program.Instructions[0].DestOperand!.ToString()).IsEqualTo("tmp1");
 			}
 		}
 		finally

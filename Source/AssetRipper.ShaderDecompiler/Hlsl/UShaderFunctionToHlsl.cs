@@ -90,31 +90,90 @@ internal sealed partial class UShaderFunctionToHlsl
 
 	private void WriteLocals()
 	{
-		foreach (UsilLocal local in functionInterface.Naming?.GetLocals(inliningEnabled) ?? program.Locals)
+		if (functionInterface.Naming is { } naming)
 		{
-			if (local.IsArray && local.DefaultValues.Count > 0)
+			WriteNamedLocals(naming.GetLocals(inliningEnabled));
+			return;
+		}
+		foreach (UsilLocal local in program.Locals)
+		{
+			WriteLocal(local);
+		}
+	}
+
+	/// <summary>
+	/// Writes the locals of a function with readable names, declaring consecutive variables of one type in one statement,
+	/// as in <c>float4 tmp0, tmp1;</c>.
+	/// </summary>
+	/// <remarks>
+	/// The variables keep the order of their declarations, which the compiler's register allocation follows (see
+	/// <see cref="Naming.HlslProgramNaming"/>); a long list continues in another statement.
+	/// </remarks>
+	private void WriteNamedLocals(IReadOnlyList<UsilLocal> locals)
+	{
+		const int MaximumLength = 100;
+		StringBuilder line = new();
+		string? type = null;
+		foreach (UsilLocal local in locals)
+		{
+			if (local.IsArray)
 			{
-				// Constant data becomes an immediate constant buffer, as it was in the original program.
-				AppendLine($"static const {local.Type} {local.Name}[{local.DefaultValues.Count}] =");
-				AppendLine("{");
-				indentLevel++;
-				UsilValueKind kind = local.Type.StartsWith("uint", StringComparison.Ordinal) ? UsilValueKind.UInt : UsilValueKind.Float;
-				for (int i = 0; i < local.DefaultValues.Count; i++)
-				{
-					string comma = i != local.DefaultValues.Count - 1 ? "," : string.Empty;
-					AppendLine($"{Literal(local.DefaultValues[i], kind, true)}{comma}");
-				}
-				indentLevel--;
-				AppendLine("};");
+				FlushDeclaration(line);
+				type = null;
+				WriteLocal(local);
+				continue;
 			}
-			else if (local.IsArray)
+			if (type is not null && (!string.Equals(type, local.Type, StringComparison.Ordinal) || line.Length + local.Name.Length + 2 > MaximumLength))
 			{
-				AppendLine($"{local.Type} {local.Name}[{local.ArrayLength}];");
+				FlushDeclaration(line);
+				type = null;
+			}
+			if (type is null)
+			{
+				type = local.Type;
+				line.Append(local.Type).Append(' ').Append(local.Name);
 			}
 			else
 			{
-				AppendLine($"{local.Type} {local.Name};");
+				line.Append(", ").Append(local.Name);
 			}
+		}
+		FlushDeclaration(line);
+	}
+
+	private void FlushDeclaration(StringBuilder line)
+	{
+		if (line.Length > 0)
+		{
+			AppendLine($"{line};");
+			line.Clear();
+		}
+	}
+
+	private void WriteLocal(UsilLocal local)
+	{
+		if (local.IsArray && local.DefaultValues.Count > 0)
+		{
+			// Constant data becomes an immediate constant buffer, as it was in the original program.
+			AppendLine($"static const {local.Type} {local.Name}[{local.DefaultValues.Count}] =");
+			AppendLine("{");
+			indentLevel++;
+			UsilValueKind kind = local.Type.StartsWith("uint", StringComparison.Ordinal) ? UsilValueKind.UInt : UsilValueKind.Float;
+			for (int i = 0; i < local.DefaultValues.Count; i++)
+			{
+				string comma = i != local.DefaultValues.Count - 1 ? "," : string.Empty;
+				AppendLine($"{Literal(local.DefaultValues[i], kind, true)}{comma}");
+			}
+			indentLevel--;
+			AppendLine("};");
+		}
+		else if (local.IsArray)
+		{
+			AppendLine($"{local.Type} {local.Name}[{local.ArrayLength}];");
+		}
+		else
+		{
+			AppendLine($"{local.Type} {local.Name};");
 		}
 	}
 

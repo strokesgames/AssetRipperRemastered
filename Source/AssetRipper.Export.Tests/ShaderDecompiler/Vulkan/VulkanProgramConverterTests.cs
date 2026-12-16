@@ -480,7 +480,7 @@ internal class VulkanProgramConverterTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains(storeBetween ? "tmp1.xxxx * i.uv;" : "(i.uv.y + 1.0) * i.uv;")
+			await Assert.That(result.Hlsl).Contains(storeBetween ? "tmp0.xxxx * i.uv;" : "(i.uv.y + 1.0) * i.uv;")
 				.Because("the broadcast scalar is read once, in the expression that uses it when nothing runs in between");
 			await Assert.That(result.Hlsl).DoesNotContain(".w = tmp").Because("the broadcast needs no copy per component");
 			await Assert.That(match.OpcodeDifferences).IsEmpty();
