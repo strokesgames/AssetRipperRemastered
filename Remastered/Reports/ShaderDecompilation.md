@@ -230,6 +230,19 @@ The table is measured with the merged build. In those passes the vertex and frag
 
 Content Warning's decompiled shaders were also compared with the game's store screenshots in matched views, for 2.0.0-remastered.2 before its branches were merged. Most matched colors (grass, house walls, corridor brightness) agree closely; bushes and the upper sky come out more saturated than in the screenshots. No difference could be traced to a decompiled shader; the likely but unconfirmed cause is bloom and the game's runtime post-processing.
 
+**Readable code** (see [Readable code](#readable-code); the test tool with the same options before and after the readable forms were added: every variant of the corpora, up to 12 per pass in the games; the Direct3D rows compare the recompiled programs with the original programs, the Vulkan rows compare them with the Direct3D 11 programs of the corpus's Windows build, matched by shader, pass and keywords; lines and assignments are counted in the `HLSLPROGRAM` blocks, assignments as statements that assign a temporary register):
+
+| Build | Variants compile | Original interface | Original instruction count | Mean opcode similarity | HLSL lines | Assignments to temporaries |
+|---|---|---|---|---|---|---|
+| Shader test corpus, Windows | 1,291 of 1,291, as before | 2,493 of 2,551, as before | 2,296, as before | 0.99886, as before | 271,208 → 193,979 (−28%) | 182,942 → 107,043 (−41%) |
+| Second test corpus, Windows | 1,219 of 1,220, as before | 2,377 of 2,435, as before | 2,187, as before | 0.99886, as before | 252,458 → 179,869 (−29%) | 171,941 → 100,566 (−42%) |
+| Animal Company | 5,160 of 5,160, as before | 9,819 of 10,011, as before | 8,572 → 8,576 | 0.99437 → 0.99438 | 1,133,094 → 894,713 (−21%) | 537,379 → 305,063 (−43%) |
+| Lethal Company | 2,311 of 2,311, as before | 4,265 of 4,484, as before | 3,663, as before | 0.99443, as before | 438,224 → 349,216 (−20%) | 229,792 → 144,013 (−37%) |
+| Shader test corpus, Android (Vulkan) | 1,290 of 1,290, as before | | 1,689 of 2,508, as before | 0.9813 → 0.9814 | 657,076 → 454,668 (−31%) | 344,271 → 226,763 (−34%) |
+| Second test corpus, Android (Vulkan) | 1,225 of 1,226, as before | | 1,628 of 2,416, as before | 0.9834 → 0.9835 | 630,850 → 438,928 (−30%) | 331,623 → 220,515 (−34%) |
+
+Recompiled with FXC, 80% of the corpus programs are byte for byte the programs of the form without the readable passes and nearly all others have the same instructions in another order or with other registers. Compared with the original programs, no stage of the two Windows corpora or of Animal Company moved further from its original, and 1, 1 and 15 moved closer; in Lethal Company two of its 4,000-instruction HDRP deferred lighting variants lost one instruction while two debug variants gained one. In the Vulkan rows 9 and 7 stages moved closer to the Direct3D 11 programs and none further. The compute shaders of both corpora (73 and 77 kernel variants) keep their interface and instruction counts, and two kernels of each moved closer to their originals. The geometry and tessellation stages of the second corpus and of Lethal Company compile to the same instructions as before. Statements get longer as they take in their values: in the first corpus the median assignment has 41 characters instead of 33 and the longest 163 instead of 120. The passes take about as long as the rest of the decompiler: the decompile time summed over the first corpus's shaders went from 2.1 to 4.0 s, and over Animal Company's from 5.1 to 9.0 s.
+
 **Release build.** The Native AOT publish has the same three trim and AOT warnings as before (SwaggerThemes and SharpGLTF) and no new ones. The released Windows x64 executable is 145.7 MB, 4.1 MB (2.9%) more than 2.0.0-remastered.1's. Its exports of the three corpus builds write the same shader files as the Debug build.
 
 ## Shader Graph Reconstruction (beta)
