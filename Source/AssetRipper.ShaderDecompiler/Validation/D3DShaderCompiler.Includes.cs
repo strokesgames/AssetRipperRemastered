@@ -118,15 +118,25 @@ public static unsafe partial class D3DShaderCompiler
 	}
 
 	/// <summary>
-	/// Rewrites what Unity's own preprocessor accepts and FXC's does not: a function-like macro without parameters
-	/// (<c>#define PopMarker()</c>) gets one unused parameter, which the same invocations fill with an empty argument.
+	/// Rewrites what Unity's own preprocessor accepts and FXC's does not: function-like macros without parameters
+	/// (<c>#define PopMarker()</c>), which FXC can neither define nor invoke. Each gets one unused parameter, and the
+	/// invocations of the ones found so far (<paramref name="macros"/>, which this adds to) pass it a 0.
 	/// </summary>
-	internal static string MakeFxcCompatible(string text)
+	internal static string MakeFxcCompatible(string text, HashSet<string> macros)
 	{
-		return EmptyParameterMacro().Replace(text, "$1(unused_parameter)");
+		foreach (Match match in EmptyParameterMacro().Matches(text))
+		{
+			macros.Add(match.Groups[2].Value);
+		}
+		text = EmptyParameterMacro().Replace(text, "$1$2(unused_parameter)");
+		foreach (string macro in macros)
+		{
+			text = Regex.Replace(text, $@"\b{macro}\s*\(\s*\)", $"{macro}(0)");
+		}
+		return text;
 	}
 
-	[GeneratedRegex(@"^(\s*#\s*define\s+[A-Za-z_][A-Za-z0-9_]*)\(\s*\)", RegexOptions.Multiline)]
+	[GeneratedRegex(@"^(\s*#\s*define\s+)([A-Za-z_][A-Za-z0-9_]*)\(\s*\)", RegexOptions.Multiline)]
 	private static partial Regex EmptyParameterMacro();
 
 	[LibraryImport("d3dcompiler_47.dll")]
@@ -186,6 +196,7 @@ public static unsafe partial class D3DShaderCompiler
 	{
 		private readonly Dictionary<nint, string> paths = [];
 		private readonly List<nint> buffers = [];
+		private readonly HashSet<string> macros = new(StringComparer.Ordinal);
 
 		public bool Open(string name, void* parentData, void** data, uint* bytes)
 		{
@@ -195,7 +206,7 @@ public static unsafe partial class D3DShaderCompiler
 			{
 				return false;
 			}
-			byte[] content = Encoding.UTF8.GetBytes(MakeFxcCompatible(File.ReadAllText(path)));
+			byte[] content = Encoding.UTF8.GetBytes(MakeFxcCompatible(File.ReadAllText(path), macros));
 			nint buffer = (nint)NativeMemory.Alloc((nuint)Math.Max(content.Length, 1));
 			Marshal.Copy(content, 0, buffer, content.Length);
 			buffers.Add(buffer);
