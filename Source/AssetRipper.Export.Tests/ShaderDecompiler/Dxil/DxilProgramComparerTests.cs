@@ -92,4 +92,30 @@ internal class DxilProgramComparerTests
 			await Assert.That(D3DShaderCompiler.Compile(hlsl, "vert", "vs_5_0", []).Success).IsTrue();
 		}
 	}
+
+	[Test]
+	public async Task DoubleMultiplyAddIsWrittenAsMadToo()
+	{
+		Skip.Unless(D3DShaderCompiler.IsAvailable, ShaderRoundTrip.Requirement);
+		byte[] original = DxilRoundTrip.CompileDxil("""
+			cbuffer UnityPerMaterial { float4 _Scale; float4 _Offset; };
+			float4 vert(float4 position : POSITION) : SV_Position
+			{
+				double scaled = mad((double)position.x, (double)_Scale.x, (double)_Offset.x);
+				return float4((float)scaled, position.yzw);
+			}
+			""", "vert", "vs_6_0");
+		string hlsl = DxilRoundTrip.Write(DxilRoundTrip.Decompile(original), null);
+		DxcCompiler.Result recompiled = DxcCompiler.Compile(hlsl, "vert", "vs_6_0");
+		Dictionary<DxilOpCode, int> before = DxilRoundTrip.CountOperations(original);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(before.GetValueOrDefault(DxilOpCode.FMad)).IsEqualTo(1);
+			await Assert.That(hlsl).Contains("mad(asdouble(");
+			await Assert.That(recompiled.Success).IsTrue().Because($"{recompiled.Messages}\n{hlsl}");
+			await Assert.That(DxilRoundTrip.CountOperations(recompiled.Program).GetValueOrDefault(DxilOpCode.FMad)).IsEqualTo(1).Because(hlsl);
+			await Assert.That(D3DShaderCompiler.Compile(hlsl, "vert", "vs_5_0", []).Success).IsTrue();
+		}
+	}
 }
