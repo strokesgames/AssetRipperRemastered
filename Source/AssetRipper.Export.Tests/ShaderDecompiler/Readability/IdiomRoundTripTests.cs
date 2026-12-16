@@ -193,6 +193,28 @@ internal class IdiomRoundTripTests
 	}
 
 	[Test]
+	public async Task DistanceIsRebuilt()
+	{
+		ReadableFormsRoundTrip.Result result = ReadableFormsRoundTrip.Run("""
+			cbuffer UnityPerFrame { float3 _Center; };
+			struct v2f { float4 pos : SV_POSITION; float3 a : TEXCOORD0; float3 b : TEXCOORD1; };
+			v2f vert(float4 p : POSITION, float3 a : TEXCOORD0, float3 b : TEXCOORD1) { v2f o; o.pos = p; o.a = a; o.b = b; return o; }
+			float4 frag(v2f i) : SV_Target
+			{
+				return float4(distance(i.a, i.b), length(_Center - i.a), length(i.b - i.a) * 2.0, 1.0);
+			}
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("distance(in1.xyz, in2.xyz)");
+			await Assert.That(result.Hlsl).Contains("distance(_Center, in1.xyz)");
+			await Assert.That(result.Hlsl).DoesNotContain("length(");
+			await AssertSameProgram(result);
+		}
+	}
+
+	[Test]
 	public async Task PowerWithAComputedExponentIsRebuilt()
 	{
 		ReadableFormsRoundTrip.Result result = ReadableFormsRoundTrip.Run("""
@@ -339,6 +361,9 @@ internal class IdiomRoundTripTests
 		{
 			await Assert.That(result.SameVertexProgram).IsTrue().Because($"the readable vertex function compiles to another program:\n{result.Hlsl}\n---\n{result.PlainHlsl}");
 			await Assert.That(result.SameFragmentProgram).IsTrue().Because($"the readable fragment function compiles to another program:\n{result.Hlsl}\n---\n{result.PlainHlsl}");
+			await Assert.That(result.SameVertexValues).IsTrue().Because($"the readable vertex function computes other values:\n{result.Hlsl}\n---\n{result.PlainHlsl}");
+			await Assert.That(result.SameFragmentValues).IsTrue().Because($"the readable fragment function computes other values:\n{result.Hlsl}\n---\n{result.PlainHlsl}");
+			await Assert.That(result.ComparedComponents).IsGreaterThan(0);
 			await Assert.That(result.Vertex.InterfaceMatches).IsTrue();
 			await Assert.That(result.Fragment.InterfaceMatches).IsTrue();
 			await Assert.That(result.Vertex.RecompiledInstructionCount).IsEqualTo(result.Vertex.OriginalInstructionCount);

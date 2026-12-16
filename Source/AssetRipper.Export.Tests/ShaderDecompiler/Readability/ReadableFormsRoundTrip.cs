@@ -1,6 +1,8 @@
 using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.DirectX;
+using AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 using AssetRipper.ShaderDecompiler.Usil;
+using AssetRipper.ShaderDecompiler.Usil.Metadders;
 using AssetRipper.ShaderDecompiler.Validation;
 
 namespace AssetRipper.Export.Tests.ShaderDecompiler.Readability;
@@ -29,7 +31,12 @@ internal static class ReadableFormsRoundTrip
 	/// <param name="SameVertexProgram">Whether the readable source compiles to the same vertex program as the source without
 	/// the readable forms or as the original, see <see cref="AreEquivalent"/>.</param>
 	/// <param name="SameFragmentProgram">The same for the fragment program.</param>
-	public sealed record class Result(string Hlsl, string PlainHlsl, ProgramMatch Vertex, ProgramMatch Fragment, bool SameVertexProgram, bool SameFragmentProgram);
+	/// <param name="SameVertexValues">Whether the recompiled vertex programs with and without the readable forms compute the
+	/// same value in every output component, see <see cref="ComputeSameValues"/>.</param>
+	/// <param name="SameFragmentValues">The same for the fragment programs.</param>
+	/// <param name="ComparedComponents">The number of output components whose values were compared in both stages.</param>
+	public sealed record class Result(string Hlsl, string PlainHlsl, ProgramMatch Vertex, ProgramMatch Fragment, bool SameVertexProgram, bool SameFragmentProgram,
+		bool SameVertexValues, bool SameFragmentValues, int ComparedComponents);
 
 	/// <summary>
 	/// Runs the round trip for a source with the entry points <c>vert</c> and <c>frag</c>.
@@ -46,13 +53,103 @@ internal static class ReadableFormsRoundTrip
 		DxbcContainer readableFragment = ShaderRoundTrip.Compile(hlsl, "frag", $"ps_{profileSuffix}");
 		DxbcContainer plainVertex = ShaderRoundTrip.Compile(plainHlsl, "vert", $"vs_{profileSuffix}");
 		DxbcContainer plainFragment = ShaderRoundTrip.Compile(plainHlsl, "frag", $"ps_{profileSuffix}");
+		bool sameVertexValues = ComputeSameValues(readableVertex, plainVertex, out int vertexComponents);
+		bool sameFragmentValues = ComputeSameValues(readableFragment, plainFragment, out int fragmentComponents);
 		return new Result(
 			hlsl,
 			plainHlsl,
 			ProgramComparer.Compare(vertex, readableVertex, vertexParameters),
 			ProgramComparer.Compare(fragment, readableFragment, fragmentParameters),
 			AreEquivalent(readableVertex, plainVertex) || AreEquivalent(readableVertex, vertex),
-			AreEquivalent(readableFragment, plainFragment) || AreEquivalent(readableFragment, fragment));
+			AreEquivalent(readableFragment, plainFragment) || AreEquivalent(readableFragment, fragment),
+			sameVertexValues,
+			sameFragmentValues,
+			vertexComponents + fragmentComponents);
+	}
+
+	/// <summary>
+	/// Whether two programs with the same inputs and outputs compute the same value in every output component, as far as
+	/// symbolic evaluation follows them.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <see cref="AreEquivalent"/> compares operations without their registers and components, so a program that reads or
+	/// writes the wrong component compares equal. This evaluates each output component of both programs as an expression
+	/// of the input components (<see cref="ProgramInterpreter"/>) with one <see cref="SgExpressionFactory"/>, which keeps
+	/// one node per value, and requires the same node for each component.
+	/// </para>
+	/// <para>
+	/// The factory sorts the operands of sums and products and folds constants, so this does not see the order of
+	/// floating-point operations, which <see cref="AreEquivalent"/> covers. Components computed in loops or with integer
+	/// arithmetic evaluate to unknown values and are not compared.
+	/// </para>
+	/// </remarks>
+	/// <param name="first">One program.</param>
+	/// <param name="second">The other program.</param>
+	/// <param name="compared">The number of output components compared.</param>
+	public static bool ComputeSameValues(DxbcContainer first, DxbcContainer second, out int compared)
+	{
+		SgExpressionFactory factory = new();
+		ProgramEvaluation a = Evaluate(first, factory);
+		ProgramEvaluation b = Evaluate(second, factory);
+		compared = 0;
+		bool same = a.Discards.Count == b.Discards.Count;
+		foreach (int register in a.Outputs.Keys.Union(b.Outputs.Keys))
+		{
+			SgExpression?[] left = a.Outputs.GetValueOrDefault(register) ?? [];
+			SgExpression?[] right = b.Outputs.GetValueOrDefault(register) ?? [];
+			for (int lane = 0; lane < Math.Max(left.Length, right.Length); lane++)
+			{
+				SgExpression? x = lane < left.Length ? left[lane] : null;
+				SgExpression? y = lane < right.Length ? right[lane] : null;
+				if (x is null || y is null)
+				{
+					same &= x is null && y is null;
+					continue;
+				}
+				if (HasUnknown(x) || HasUnknown(y))
+				{
+					continue;
+				}
+				compared++;
+				same &= ReferenceEquals(x, y);
+			}
+		}
+		return same;
+	}
+
+	private static ProgramEvaluation Evaluate(DxbcContainer container, SgExpressionFactory factory)
+	{
+		ShaderParameters parameters = ShaderRoundTrip.CreateParameters(container);
+		DirectXProgramToUsil converter = new(container);
+		converter.Convert();
+		new UsilResourceMetadder().Run(converter.Shader, parameters);
+		return ProgramInterpreter.Evaluate(converter.Shader, parameters, factory,
+			(register, lane) => factory.Source(new SgSource(SgSourceKind.Interpolator, $"v{register}", lane)), new HashSet<string>(StringComparer.Ordinal));
+	}
+
+	private static bool HasUnknown(SgExpression expression)
+	{
+		HashSet<SgExpression> seen = new(ReferenceEqualityComparer.Instance);
+		Stack<SgExpression> pending = new();
+		pending.Push(expression);
+		while (pending.Count > 0)
+		{
+			SgExpression node = pending.Pop();
+			if (!seen.Add(node))
+			{
+				continue;
+			}
+			if (node.Op == SgOp.Unknown)
+			{
+				return true;
+			}
+			foreach (SgExpression child in node.Children)
+			{
+				pending.Push(child);
+			}
+		}
+		return false;
 	}
 
 	/// <summary>
