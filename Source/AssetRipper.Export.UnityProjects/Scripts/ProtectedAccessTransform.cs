@@ -2,6 +2,7 @@ using ICSharpCode.Decompiler;
 using ICSharpCode.Decompiler.CSharp;
 using ICSharpCode.Decompiler.CSharp.Syntax;
 using ICSharpCode.Decompiler.CSharp.Transforms;
+using ICSharpCode.Decompiler.IL;
 using ICSharpCode.Decompiler.Semantics;
 using ICSharpCode.Decompiler.TypeSystem;
 
@@ -19,7 +20,7 @@ namespace AssetRipper.Export.UnityProjects.Scripts;
 /// <para>
 /// Only accesses in static members are changed, and only when <see cref="ProtectedAccess"/> decides that the compiler
 /// rejects them and that the cast makes them compile without changing the member they bind to.
-/// Fields, properties, indexers, methods and events are handled.
+/// Fields, properties, indexers, methods (called or converted to a delegate) and events are handled.
 /// </para>
 /// </remarks>
 internal sealed class ProtectedAccessTransform : IAstTransform
@@ -91,16 +92,16 @@ internal sealed class ProtectedAccessTransform : IAstTransform
 	/// <remarks>
 	/// The decompiler casts a receiver whose type does not give access to the member, usually up to the class that
 	/// declares it. Only the type before that cast tells what the object can be: an object of a sibling class can never
-	/// be an instance of the enclosing class, so a cast to it would always fail. The decompiler's cast is kept inside
-	/// the new one, because it can be a conversion operator that runs code.
+	/// be an instance of the enclosing class, so a cast to it would always fail. The type is compared with its type
+	/// arguments, because a <c>G&lt;string&gt;</c> is never an instance of a class that derives from <c>G&lt;int&gt;</c>.
+	/// The decompiler's cast is kept inside the new one, because it can be a conversion operator that runs code.
 	/// </remarks>
 	private static bool CanBeInstanceOf(CastExpression cast, ITypeDefinition target)
 	{
 		ResolveResult operand = cast.Expression.GetResolveResult();
 		return !operand.IsError
 			&& operand.Type.Kind is TypeKind.Class
-			&& operand.Type.GetDefinition() is { } operandType
-			&& target.IsDerivedFrom(operandType);
+			&& target.AsParameterizedType().GetNonInterfaceBaseTypes().Any(baseType => baseType.Equals(operand.Type));
 	}
 
 	/// <summary>
@@ -132,6 +133,36 @@ internal sealed class ProtectedAccessTransform : IAstTransform
 		if (access.Parent is InvocationExpression invocation && invocation.Target == access)
 		{
 			return invocation.GetSymbol() as IMember;
+		}
+		return GetDelegateMethod(access);
+	}
+
+	/// <summary>
+	/// The method a method group names when it creates a delegate, as in <c>Action action = target.Touch;</c>.
+	/// </summary>
+	/// <remarks>
+	/// The decompiler cannot resolve a method group of a method that is not accessible through the receiver, so it does
+	/// not record the method as the symbol of the access. It keeps the instruction that creates the delegate on the
+	/// access instead, which names the method.
+	/// </remarks>
+	private static IMethod? GetDelegateMethod(Expression access)
+	{
+		if (access is not MemberReferenceExpression)
+		{
+			return null;
+		}
+		if (access.Annotation<LdVirtDelegate>() is { } virtualDelegate)
+		{
+			return virtualDelegate.Method;
+		}
+		if (access.Annotation<NewObj>() is { Method.DeclaringType.Kind: TypeKind.Delegate, Arguments.Count: 2 } construction)
+		{
+			return construction.Arguments[1] switch
+			{
+				LdFtn function => function.Method,
+				LdVirtFtn virtualFunction => virtualFunction.Method,
+				_ => null,
+			};
 		}
 		return null;
 	}

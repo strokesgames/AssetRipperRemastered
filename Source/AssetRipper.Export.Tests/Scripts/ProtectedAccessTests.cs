@@ -194,6 +194,71 @@ internal class ProtectedAccessTests
 		await Assert.That(sensor).Contains("((Sensor)probe).level = 1;");
 	}
 
+	[Test]
+	public async Task AMethodGroupIsConvertedThroughTheEnclosingClass()
+	{
+		// The decompiler cannot resolve these method groups, so the method is only known from the instruction that creates the delegate.
+		string player = ReadScript(Export(null), "Player.cs");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(player).Contains("return ((Player)target).Touch;").Because("ldftn names a protected method");
+			await Assert.That(player).Contains("return ((Player)target).Refresh;").Because("ldvirtftn names a protected virtual method");
+		}
+	}
+
+	[Test]
+	public async Task ANullConditionalReceiverIsCastInsideTheNullCheck()
+	{
+		string player = ReadScript(Export(null), "Player.cs");
+
+		await Assert.That(player).Contains("return ((Player)target)?.Stage;");
+	}
+
+	[Test]
+	public async Task AMethodTypeParameterNamedLikeTheClassMakesTheNameFull()
+	{
+		// Inside Bind<Player>, the short name Player means the type parameter.
+		string player = ReadScript(Export(null), "Player.cs");
+
+		await Assert.That(player).Contains("((global::Player)target).__rpc_exec_stage = 6;");
+	}
+
+	[Test]
+	public async Task AClassTypeParameterNamedLikeTheOuterClassMakesTheNameFull()
+	{
+		// Inside Turret.Loader<Turret>, the short name Turret means the type parameter.
+		string turret = ReadScript(Export(null), "Turret.cs");
+
+		await Assert.That(turret).Contains("((global::Turret)target).__rpc_exec_stage = 3;");
+	}
+
+	[Test]
+	public async Task AnAccessIsUnchangedWhenAMethodTypeParameterShadowsTheClassTypeParameter()
+	{
+		// In __rpc_handler_2<T>, Spawner<T> would mean Spawner of the method's T, which is not the enclosing class.
+		string spawner = ReadScript(Export(null), "Spawner.cs");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(spawner).Contains("\ttarget.__rpc_exec_stage = 2;");
+			await Assert.That(spawner).DoesNotContain("target).__rpc_exec_stage = 2;");
+		}
+	}
+
+	[Test]
+	public async Task ADecompilerCastFromAnotherInstantiationOfTheBaseClassIsUnchanged()
+	{
+		// Platoon derives from Squad<int>. A Squad<int> can be a Platoon, a Squad<string> never can.
+		string platoon = ReadScript(Export(null), "Platoon.cs");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(platoon).Contains("((Platoon)(NetworkBehaviour)target).__rpc_exec_stage = 1;");
+			await Assert.That(platoon).Contains("\t((NetworkBehaviour)target).__rpc_exec_stage = 2;").Because("a cast of a Squad<string> to Platoon would always fail");
+		}
+	}
+
 	/// <summary>
 	/// Exports a game made of a Netcode-like package and Assembly-CSharp, whose classes access the package's protected members.
 	/// </summary>
@@ -260,6 +325,21 @@ internal class ProtectedAccessTests
 			new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Stfld, stage),
 			new(CilOpCodes.Ret));
 		sync.ParameterDefinitions.Add(new ParameterDefinition(1, "other", default));
+		TypeReference action = new(game, game.CorLibTypeFactory.CorLibScope, "System", "Action");
+		MemberReference actionConstructor = action.CreateMemberReference(".ctor", MethodSignature.CreateInstance(game.CorLibTypeFactory.Void, [game.CorLibTypeFactory.Object, game.CorLibTypeFactory.IntPtr]));
+		AddFunction(player, "__rpc_handler_5", action.ToTypeSignature(false), networkBehaviour, "target",
+			// return target.Touch;
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldftn, importer.ImportMethod(members.Touch)), new(CilOpCodes.Newobj, actionConstructor),
+			new(CilOpCodes.Ret));
+		AddFunction(player, "__rpc_handler_6", action.ToTypeSignature(false), networkBehaviour, "target",
+			// return target.Refresh;
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Dup), new(CilOpCodes.Ldvirtftn, importer.ImportMethod(members.Refresh)), new(CilOpCodes.Newobj, actionConstructor),
+			new(CilOpCodes.Ret));
+		AddNullConditionalHandler(player, "__rpc_handler_7", networkBehaviour, importer.ImportMethod(members.GetStage));
+		AddGenericHandler(player, "Bind", "Player", networkBehaviour,
+			// static void Bind<Player>(NetworkBehaviour target) { target.__rpc_exec_stage = 6; }
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_6), new(CilOpCodes.Stfld, stage),
+			new(CilOpCodes.Ret));
 
 		// public class Spawner<T> : NetworkBehaviour
 		TypeDefinition spawner = AddType(game, members.Type, null, "Spawner`1");
@@ -267,12 +347,40 @@ internal class ProtectedAccessTests
 		AddHandler(spawner, "__rpc_handler_1", networkBehaviour, "target",
 			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Stfld, stage),
 			new(CilOpCodes.Ret));
+		AddGenericHandler(spawner, "__rpc_handler_2", "T", networkBehaviour,
+			// static void __rpc_handler_2<T>(NetworkBehaviour target) { target.__rpc_exec_stage = 2; }
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_2), new(CilOpCodes.Stfld, stage),
+			new(CilOpCodes.Ret));
+
+		// public class Squad<T> : NetworkBehaviour and public class Platoon : Squad<int>
+		TypeDefinition squad = AddType(game, members.Type, null, "Squad`1");
+		squad.GenericParameters.Add(new GenericParameter("T"));
+		GenericInstanceTypeSignature squadOfInt = new(squad, false, [game.CorLibTypeFactory.Int32]);
+		GenericInstanceTypeSignature squadOfString = new(squad, false, [game.CorLibTypeFactory.String]);
+		TypeDefinition platoon = new(null, "Platoon", TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.BeforeFieldInit, squadOfInt.ToTypeDefOrRef());
+		game.TopLevelTypes.Add(platoon);
+		AddMethod(platoon, ".ctor", MethodSignature.CreateInstance(game.CorLibTypeFactory.Void), MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RuntimeSpecialName,
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Call, new MemberReference(squadOfInt.ToTypeDefOrRef(), ".ctor", MethodSignature.CreateInstance(game.CorLibTypeFactory.Void))), new(CilOpCodes.Ret));
+		AddHandler(platoon, "__rpc_handler_1", squadOfInt, "target",
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Stfld, stage),
+			new(CilOpCodes.Ret));
+		AddHandler(platoon, "__rpc_handler_2", squadOfString, "target",
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_2), new(CilOpCodes.Stfld, stage),
+			new(CilOpCodes.Ret));
 
 		// public static class Turret.Handlers
 		TypeDefinition handlers = new(null, "Handlers", TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit, game.CorLibTypeFactory.Object.Type);
 		turret.NestedTypes.Add(handlers);
 		AddHandler(handlers, "Fire", networkBehaviour, "target",
 			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Stfld, stage),
+			new(CilOpCodes.Ret));
+
+		// public static class Turret.Loader<Turret>, whose type parameter has the name of the outer class
+		TypeDefinition loader = new(null, "Loader`1", TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit, game.CorLibTypeFactory.Object.Type);
+		loader.GenericParameters.Add(new GenericParameter("Turret"));
+		turret.NestedTypes.Add(loader);
+		AddHandler(loader, "Fire", networkBehaviour, "target",
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_3), new(CilOpCodes.Stfld, stage),
 			new(CilOpCodes.Ret));
 
 		// public class Shadow : NetworkBehaviour { public new int __rpc_exec_stage; }
@@ -405,8 +513,46 @@ internal class ProtectedAccessTests
 	/// </summary>
 	private static void AddHandler(TypeDefinition type, string name, TypeSignature parameterType, string parameterName, params CilInstruction[] instructions)
 	{
-		MethodDefinition method = AddMethod(type, name, MethodSignature.CreateStatic(type.DeclaringModule!.CorLibTypeFactory.Void, [parameterType]), MethodAttributes.Private | MethodAttributes.Static, instructions);
+		AddFunction(type, name, type.DeclaringModule!.CorLibTypeFactory.Void, parameterType, parameterName, instructions);
+	}
+
+	/// <summary>
+	/// Adds a static method with one parameter and a return type.
+	/// </summary>
+	private static void AddFunction(TypeDefinition type, string name, TypeSignature returnType, TypeSignature parameterType, string parameterName, params CilInstruction[] instructions)
+	{
+		MethodDefinition method = AddMethod(type, name, MethodSignature.CreateStatic(returnType, [parameterType]), MethodAttributes.Private | MethodAttributes.Static, instructions);
 		method.ParameterDefinitions.Add(new ParameterDefinition(1, parameterName, default));
+	}
+
+	/// <summary>
+	/// Adds a static generic method with one type parameter and a parameter named <c>target</c>.
+	/// </summary>
+	private static void AddGenericHandler(TypeDefinition type, string name, string typeParameter, TypeSignature parameterType, params CilInstruction[] instructions)
+	{
+		MethodDefinition method = AddMethod(type, name, MethodSignature.CreateStatic(type.DeclaringModule!.CorLibTypeFactory.Void, 1, [parameterType]), MethodAttributes.Private | MethodAttributes.Static, instructions);
+		method.GenericParameters.Add(new GenericParameter(typeParameter));
+		method.ParameterDefinitions.Add(new ParameterDefinition(1, "target", default));
+	}
+
+	/// <summary>
+	/// Adds <c>static int? name(NetworkBehaviour target) { return target?.Stage; }</c> in the IL the C# compiler emits for it.
+	/// </summary>
+	private static void AddNullConditionalHandler(TypeDefinition type, string name, TypeSignature parameterType, IMethodDescriptor getter)
+	{
+		ModuleDefinition module = type.DeclaringModule!;
+		CorLibTypeFactory types = module.CorLibTypeFactory;
+		TypeReference nullable = new(module, types.CorLibScope, "System", "Nullable`1");
+		GenericInstanceTypeSignature nullableInt = new(nullable, true, [types.Int32]);
+		MemberReference constructor = new(nullableInt.ToTypeDefOrRef(), ".ctor", MethodSignature.CreateInstance(types.Void, [new GenericParameterSignature(GenericParameterType.Type, 0)]));
+		CilLocalVariable empty = new(nullableInt);
+		CilInstruction notNull = new(CilOpCodes.Ldarg_0);
+		MethodDefinition method = AddMethod(type, name, MethodSignature.CreateStatic(nullableInt, [parameterType]), MethodAttributes.Private | MethodAttributes.Static,
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Brtrue_S, new CilInstructionLabel(notNull)),
+			new(CilOpCodes.Ldloca_S, empty), new(CilOpCodes.Initobj, nullableInt.ToTypeDefOrRef()), new(CilOpCodes.Ldloc_0), new(CilOpCodes.Ret),
+			notNull, new(CilOpCodes.Call, getter), new(CilOpCodes.Newobj, constructor), new(CilOpCodes.Ret));
+		method.CilMethodBody!.LocalVariables.Add(empty);
+		method.ParameterDefinitions.Add(new ParameterDefinition(1, "target", default));
 	}
 
 	private static void AddProperty(TypeDefinition type, string name, MethodDefinition getter, MethodDefinition setter)
