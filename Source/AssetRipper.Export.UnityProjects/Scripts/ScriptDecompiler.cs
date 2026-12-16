@@ -94,6 +94,7 @@ internal class ScriptDecompiler
 		{
 			CSharpDecompiler decompiler = base.CreateDecompiler(ts);
 			decompiler.AstTransforms.Add(new OverrideAccessibilityTransform(isDecompiledAssembly));
+			decompiler.AstTransforms.Add(new ProtectedAccessTransform());
 			if (shelled)
 			{
 				decompiler.AstTransforms.Add(new ShellBodyTransform());
