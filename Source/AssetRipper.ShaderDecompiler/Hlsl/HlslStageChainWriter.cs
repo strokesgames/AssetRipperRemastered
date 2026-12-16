@@ -174,8 +174,8 @@ internal sealed partial class HlslStageChainWriter
 	private void BuildStructs()
 	{
 		appData = vertex is null
-			? new HlslStageStruct("appdata", [new HlslStageMember("float4", "vertex", "POSITION", string.Empty, UsilValueKind.Float, 4, null)])
-			: new HlslStageStruct("appdata", HlslStageStructs.CreateMembers(vertex.Inputs, _ => string.Empty));
+			? new HlslStageStruct("appdata", [new HlslStageMember("float4", Naming.HlslNameRules.PositionOS, "POSITION", string.Empty, UsilValueKind.Float, 4, null)])
+			: new HlslStageStruct("appdata", HlslStageStructs.CreateMembers(vertex.Inputs, _ => string.Empty, Naming.HlslInterfaceNames.VertexInput));
 		structs.Add(appData);
 
 		// The fragment program's inputs that the rasterizer generates are parameters, not struct members.
@@ -251,10 +251,10 @@ internal sealed partial class HlslStageChainWriter
 
 		// A fragment program without outputs (a depth-only or shadow caster pass, or one that only writes views) returns
 		// nothing, as in HlslVariantWriter, so that it does not write a color target the original left untouched.
-		List<HlslStageMember> outputMembers = fragment is null ? [] : HlslStageStructs.CreateMembers(fragment.Outputs, _ => string.Empty);
+		List<HlslStageMember> outputMembers = fragment is null ? [] : HlslStageStructs.CreateMembers(fragment.Outputs, _ => string.Empty, Naming.HlslInterfaceNames.FragmentOutput);
 		if (fragment is null)
 		{
-			outputMembers.Add(new HlslStageMember("float4", "target", "SV_Target", string.Empty, UsilValueKind.Float, 4, null));
+			outputMembers.Add(new HlslStageMember("float4", "color", "SV_Target", string.Empty, UsilValueKind.Float, 4, null));
 		}
 		fragmentOutput = new HlslStageStruct("fout", outputMembers);
 		if (!FragmentReturnsNothing)
@@ -298,7 +298,7 @@ internal sealed partial class HlslStageChainWriter
 		List<HlslStageMember>? consumed = inputs is null ? null : HlslStageStructs.CreateMembers(inputs, toFragment ? e => GetFragmentModifier(e, fragment?.Inputs ?? inputs) : _ => string.Empty);
 		if (produced is null)
 		{
-			HlslStageStruct only = new(name, consumed ?? [new HlslStageMember("float4", "position", "SV_POSITION", string.Empty, UsilValueKind.Float, 4, null)]);
+			HlslStageStruct only = new(name, consumed ?? [new HlslStageMember("float4", "positionCS", "SV_POSITION", string.Empty, UsilValueKind.Float, 4, null)]);
 			AddStruct(only);
 			return (only, only);
 		}

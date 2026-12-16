@@ -17,9 +17,11 @@ namespace AssetRipper.ShaderDecompiler.Hlsl;
 /// parameters of <c>frag</c>.
 /// </para>
 /// <para>
-/// The functions work on register variables (<c>inN</c>, <c>outN</c>). The prologue fills the input registers from the
-/// struct members lane by lane, and the epilogue copies the output registers back, so several elements packed into one
-/// register are handled the same way as the original program handled them.
+/// Members get readable names (see <see cref="HlslInterfaceNames"/>), and so do the program's temporaries (see
+/// <see cref="HlslProgramNaming"/>). An input or output register whose every use maps to one member is read or written as
+/// that member. Any other register is a register variable (<c>inN</c>, <c>outN</c>): the prologue fills it from the struct
+/// members lane by lane, and the epilogue copies it back, so several elements packed into one register are handled the
+/// same way as the original program handled them.
 /// </para>
 /// </remarks>
 internal sealed class HlslVariantWriter

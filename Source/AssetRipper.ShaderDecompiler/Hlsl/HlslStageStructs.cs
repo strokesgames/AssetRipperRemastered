@@ -39,13 +39,15 @@ internal static class HlslStageStructs
 	/// </summary>
 	/// <param name="elements">The signature elements, in register order.</param>
 	/// <param name="getModifier">The interpolation modifier of an element.</param>
-	public static List<HlslStageMember> CreateMembers(IEnumerable<UsilInputOutput> elements, Func<UsilInputOutput, string> getModifier)
+	/// <param name="getName">The member name of an element, or null for the name of its semantic (see
+	/// <see cref="Naming.HlslInterfaceNames.BySemantic(UsilInputOutput)"/>).</param>
+	public static List<HlslStageMember> CreateMembers(IEnumerable<UsilInputOutput> elements, Func<UsilInputOutput, string> getModifier, Func<UsilInputOutput, string>? getName = null)
 	{
 		HashSet<string> names = new(StringComparer.Ordinal);
 		List<HlslStageMember> members = [];
 		foreach (UsilInputOutput element in elements)
 		{
-			members.Add(CreateMember(element, names, getModifier(element)));
+			members.Add(CreateMember(element, names, getModifier(element), getName?.Invoke(element)));
 		}
 		return members;
 	}
@@ -53,9 +55,13 @@ internal static class HlslStageStructs
 	/// <summary>
 	/// Creates the member for one signature element, with a name that is unique among <paramref name="names"/>.
 	/// </summary>
-	public static HlslStageMember CreateMember(UsilInputOutput element, HashSet<string> names, string modifier)
+	/// <param name="element">The signature element.</param>
+	/// <param name="names">The names the struct's members already have.</param>
+	/// <param name="modifier">The interpolation modifier, or empty.</param>
+	/// <param name="name">The member name, or null for the name of the element's semantic.</param>
+	public static HlslStageMember CreateMember(UsilInputOutput element, HashSet<string> names, string modifier, string? name = null)
 	{
-		string baseName = HlslVariantWriter.GetMemberName(element);
+		string baseName = name ?? Naming.HlslInterfaceNames.BySemantic(element);
 		string type = string.Equals(element.SemanticName, "SV_IsFrontFace", StringComparison.OrdinalIgnoreCase)
 			? "bool"
 			: GetTypeName(element.Kind, element.ComponentCount);
