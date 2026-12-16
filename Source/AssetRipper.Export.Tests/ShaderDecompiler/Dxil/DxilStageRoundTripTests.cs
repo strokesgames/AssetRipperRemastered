@@ -233,6 +233,100 @@ internal class DxilStageRoundTripTests
 	}
 
 	[Test]
+	public async Task TrianglePatchConstantsPackedBesideTheFactorsKeepTheFactorArray()
+	{
+		// PN triangles: DXC packs the float3 control points into the xyz of the factor rows, so the signature lists them
+		// between the factors, and DXC compiles the factors only as one array.
+		DxilStageChainRoundTrip.Result result = DxilStageChainRoundTrip.RunTessellation(TessellationDeclarations + """
+			struct Factors { float edge[3] : SV_TessFactor; float inside : SV_InsideTessFactor; float3 b210 : POSITION3; float3 b120 : POSITION4; };
+			Factors patchConstants(InputPatch<ControlPoint, 3> patch)
+			{
+				Factors o;
+				o.edge[0] = _TessFactor; o.edge[1] = _TessFactor * 0.5; o.edge[2] = _TessFactor; o.inside = _TessFactor;
+				o.b210 = (2.0 * patch[0].positionOS + patch[1].positionOS - dot(patch[1].positionOS - patch[0].positionOS, patch[0].normalOS) * patch[0].normalOS) / 3.0;
+				o.b120 = (2.0 * patch[1].positionOS + patch[0].positionOS - dot(patch[0].positionOS - patch[1].positionOS, patch[1].normalOS) * patch[1].normalOS) / 3.0;
+				return o;
+			}
+			[domain("tri")]
+			[outputcontrolpoints(3)]
+			[outputtopology("triangle_cw")]
+			[partitioning("fractional_odd")]
+			[patchconstantfunc("patchConstants")]
+			ControlPoint hull(InputPatch<ControlPoint, 3> patch, uint id : SV_OutputControlPointID) { return patch[id]; }
+			[domain("tri")]
+			Varyings domain(Factors factors, OutputPatch<ControlPoint, 3> patch, float3 b : SV_DomainLocation)
+			{
+				float3 positionOS = patch[0].positionOS * b.x + patch[1].positionOS * b.y + patch[2].positionOS * b.z
+					+ factors.b210 * b.x * b.y + factors.b120 * b.y * b.y;
+				Varyings o;
+				o.positionCS = mul(unity_MatrixVP, float4(positionOS, 1.0));
+				o.uv = patch[0].uv * b.x + patch[1].uv * b.y + patch[2].uv * b.z;
+				o.height = factors.edge[1] * 0.001;
+				return o;
+			}
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Programs["hull"].StageInfo?.PatchConstants.Select(e => e.Type)).IsEquivalentTo(
+				new[] { "SV_TessFactor", "POSITION3", "SV_TessFactor1", "POSITION4", "SV_TessFactor2", "SV_InsideTessFactor" });
+			await Assert.That(result.Hlsl).Contains("float tessfactor[3] : SV_TessFactor;");
+			await Assert.That(result.Hlsl).Contains("float3 vertex3 : POSITION3;");
+			await Assert.That(result.Hlsl).DoesNotContain("SV_TessFactor1");
+			await DxilStageChainRoundTrip.AssertSameStage(result, "hull", 0.95, DxilOpCode.StorePatchConstant);
+			await DxilStageChainRoundTrip.AssertSameStage(result, "domain", 0.95, DxilOpCode.LoadPatchConstant, DxilOpCode.DomainLocation);
+		}
+	}
+
+	[Test]
+	public async Task QuadPatchConstantPackedBesideTheFactorsKeepsTheFactorArrays()
+	{
+		// The float3 takes the xyz of the first edge factor's row.
+		DxilStageChainRoundTrip.Result result = DxilStageChainRoundTrip.RunTessellation(TessellationDeclarations + """
+			struct Factors { float edge[4] : SV_TessFactor; float inside[2] : SV_InsideTessFactor; float3 center : TEXCOORD5; };
+			Factors patchConstants(InputPatch<ControlPoint, 4> patch, uint patchId : SV_PrimitiveID)
+			{
+				Factors o;
+				[unroll] for (int i = 0; i < 4; i++)
+				{
+					o.edge[i] = max(1.0, _TessFactor + patch[i].uv.x);
+				}
+				o.inside[0] = (o.edge[0] + o.edge[2]) * 0.5;
+				o.inside[1] = (o.edge[1] + o.edge[3]) * 0.5;
+				o.center = patch[patchId & 3u].positionOS;
+				return o;
+			}
+			[domain("quad")]
+			[outputcontrolpoints(4)]
+			[outputtopology("triangle_ccw")]
+			[partitioning("fractional_even")]
+			[patchconstantfunc("patchConstants")]
+			ControlPoint hull(InputPatch<ControlPoint, 4> patch, uint id : SV_OutputControlPointID) { return patch[id]; }
+			[domain("quad")]
+			Varyings domain(Factors factors, OutputPatch<ControlPoint, 4> patch, float2 b : SV_DomainLocation)
+			{
+				float3 top = lerp(patch[0].positionOS, patch[1].positionOS, b.x);
+				float3 bottom = lerp(patch[3].positionOS, patch[2].positionOS, b.x);
+				Varyings o;
+				o.positionCS = mul(unity_MatrixVP, float4(lerp(top, bottom, b.y) + factors.center * factors.edge[2] * factors.inside[0], 1.0));
+				o.uv = b;
+				o.height = factors.inside[1];
+				return o;
+			}
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Programs["hull"].StageInfo?.PatchConstants[1].Type).IsEqualTo("TEXCOORD5");
+			await Assert.That(result.Hlsl).Contains("float tessfactor[4] : SV_TessFactor;");
+			await Assert.That(result.Hlsl).Contains("float insidetessfactor[2] : SV_InsideTessFactor;");
+			await Assert.That(result.Hlsl).Contains("float3 texcoord5 : TEXCOORD5;");
+			await DxilStageChainRoundTrip.AssertSameStage(result, "hull", 0.95, DxilOpCode.StorePatchConstant, DxilOpCode.PrimitiveID);
+			await DxilStageChainRoundTrip.AssertSameStage(result, "domain", 0.95, DxilOpCode.LoadPatchConstant, DxilOpCode.DomainLocation);
+		}
+	}
+
+	[Test]
 	public async Task QuadTessellationThatReadsTheOutputControlPointsIsDecompiled()
 	{
 		// The control point function computes its outputs, and the patch constant function reads them through the OutputPatch.

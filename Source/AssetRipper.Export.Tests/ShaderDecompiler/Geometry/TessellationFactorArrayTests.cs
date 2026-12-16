@@ -56,6 +56,39 @@ internal class TessellationFactorArrayTests
 	}
 
 	[Test]
+	public async Task FactorsWithOtherPatchConstantsBetweenThemAreStillOneArray()
+	{
+		// DXC packs patch constants of up to three components into the rows of the factors, which take the w component.
+		List<UsilInputOutput> elements =
+		[
+			Factor("SV_TessFactor", 0, 0),
+			Constant("POSITION", 3, 0),
+			Factor("SV_TessFactor", 1, 1),
+			Constant("POSITION", 4, 1),
+			Factor("SV_TessFactor", 2, 2),
+			Factor("SV_InsideTessFactor", 0, 3),
+		];
+
+		List<HlslStageMember> members = HlslStageStructs.CreateMembers(elements, _ => string.Empty);
+		string text = Write(members);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(members.Select(m => m.Name)).IsEquivalentTo(new[] { "tessfactor[0]", "vertex3", "tessfactor[1]", "vertex4", "tessfactor[2]", "insidetessfactor" });
+			await Assert.That(text).IsEqualTo("""
+				struct patchconstants
+				{
+					float tessfactor[3] : SV_TessFactor;
+					float3 vertex3 : POSITION3;
+					float3 vertex4 : POSITION4;
+					float insidetessfactor : SV_InsideTessFactor;
+				};
+
+				""".ReplaceLineEndings("\n"));
+		}
+	}
+
+	[Test]
 	public async Task FactorsThatAreNotOneConsecutiveRunStaySeparateMembers()
 	{
 		// Without the semantic index 0, the elements are not the array a source would declare.
@@ -91,6 +124,11 @@ internal class TessellationFactorArrayTests
 	{
 		string type = index == 0 ? semantic : $"{semantic}{index}";
 		return new UsilInputOutput("float", semantic.ToLowerInvariant(), type, register, 8, true, UsilValueKind.Float, semantic, index, 0);
+	}
+
+	private static UsilInputOutput Constant(string semantic, int index, int register)
+	{
+		return new UsilInputOutput("float3", semantic.ToLowerInvariant(), $"{semantic}{index}", register, 7, true, UsilValueKind.Float, semantic, index, 0);
 	}
 
 	private static string Write(List<HlslStageMember> members)
