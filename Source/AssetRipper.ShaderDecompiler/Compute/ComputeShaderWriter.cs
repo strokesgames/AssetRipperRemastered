@@ -1,6 +1,7 @@
 using AssetRipper.Import.Logging;
 using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.Hlsl;
+using AssetRipper.ShaderDecompiler.Hlsl.Naming;
 using AssetRipper.ShaderDecompiler.Programs;
 using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.ShaderDecompiler.ShaderLab;
@@ -459,9 +460,11 @@ internal sealed class ComputeShaderWriter
 		StringBuilder builder = new();
 		if (block.Converted is TextComputeKernel translated)
 		{
-			foreach (string line in translated.Lines)
+			if (translated.Lines.Count > 0)
 			{
-				builder.Append(line).Append('\n');
+				// HLSLcc's temporaries that only hold samples of one texture are named after it, as in the vertex and
+				// fragment programs translated from text.
+				builder.Append(HlslTextLocalNamer.Apply(string.Join('\n', translated.Lines))).Append('\n');
 			}
 			CopyReports(block, []);
 			return builder.ToString();

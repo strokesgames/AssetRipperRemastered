@@ -239,6 +239,49 @@ internal class GlesComputeKernelTests
 		]);
 	}
 
+	private const string SamplingKernel = """
+		#version 310 es
+
+		#define HLSLCC_ENABLE_UNIFORM_BUFFERS 1
+		layout(binding = 0, std140) uniform CGlobals {
+			uint _Count;
+			float _Scale;
+		};
+		layout(std430, binding = 0) buffer _Raw {
+			uint _Raw_buf[];
+		};
+		uniform highp sampler2D _RampTEX_with_SMPsampler_linear_clamp;
+		vec4 u_xlat0;
+		int u_xlati1;
+		layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+		void main()
+		{
+		    u_xlat0 = textureLod(_RampTEX_with_SMPsampler_linear_clamp, vec2(_Scale, 0.5), 0.0);
+		    u_xlati1 = int(gl_GlobalInvocationID.x) << 3;
+		    _Raw_buf[(u_xlati1 >> 2)] = floatBitsToUint(u_xlat0.x);
+		    _Raw_buf[(u_xlati1 >> 2) + 1] = floatBitsToUint(u_xlat0.y);
+		    return;
+		}
+		""";
+
+	[Test]
+	public async Task ATemporaryThatHoldsASampleIsNamedAfterItsTexture()
+	{
+		IComputeShader shader = ComputeTestShaders.Create(CreateCollection(), "Points", ComputeRenderer.OpenGLES3,
+			("CSMain", [CreateProgram(SamplingKernel)], []));
+
+		ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader);
+		DxbcContainer recompiled = DxbcContainer.Parse(ComputeRoundTrip.Compile(result.Text, "CSMain", ["DECOMPILED_KERNEL_0"]));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Status).IsEqualTo(DecompilationStatus.Ok);
+			await Assert.That(result.Text).Contains("rampSample = _Ramp.SampleLevel(sampler_linear_clamp, ");
+			await Assert.That(result.Text).DoesNotContain("u_xlat0");
+			await Assert.That(ComputeRoundTrip.Find(recompiled, Opcode.sample_l)).Count().IsEqualTo(1);
+		}
+	}
+
 	[Test]
 	public async Task UnnamedSharedStructsAreNamedAfterTheirVariable()
 	{
