@@ -1,3 +1,4 @@
+using ICSharpCode.Decompiler;
 using ICSharpCode.Decompiler.CSharp;
 using ICSharpCode.Decompiler.CSharp.Syntax;
 using ICSharpCode.Decompiler.CSharp.Transforms;
@@ -78,7 +79,9 @@ internal sealed class ProtectedAccessTransform : IAstTransform
 			// enclosing class: a cast from a sibling class would always fail. Replacing the cast is the same as casting
 			// its result, because the enclosing class derives from the class the decompiler cast to.
 			ResolveResult operandResult = existingCast.Expression.GetResolveResult();
-			if (operandResult.IsError || !ProtectedAccess.IsStrictBaseClass(operandResult.Type, target))
+			if (operandResult.IsError
+				|| existingCast.GetResolveResult() is ConversionResolveResult { Conversion.IsUserDefined: true }
+				|| !ProtectedAccess.IsStrictBaseClass(operandResult.Type, target))
 			{
 				return;
 			}
@@ -152,7 +155,7 @@ internal sealed class ProtectedAccessTransform : IAstTransform
 	/// The class is named by its short name, which inside its own code means the class itself, unless a type parameter
 	/// or a nested type of a class around the code has the same name. The name is then written in full.
 	/// </remarks>
-	private static AstType CreateTypeSyntax(IType type, ITypeDefinition target, ITypeDefinition within, IMember enclosingMember, ICSharpCode.Decompiler.DecompilerSettings settings)
+	private static AstType CreateTypeSyntax(IType type, ITypeDefinition target, ITypeDefinition within, IMember enclosingMember, DecompilerSettings settings)
 	{
 		TypeSystemAstBuilder builder = new();
 		if (settings.AlwaysUseGlobal || IsShortNameAmbiguous(target, within, enclosingMember))
