@@ -14,7 +14,8 @@ namespace AssetRipper.ShaderDecompiler.Usil;
 /// handles elements packed into one register. <see cref="UsilRegisterStorageAnalyzer"/> decides which register components
 /// hold integers. The for-loop, matrix multiply and AND optimizers are not run. The for-loop
 /// rebuild ignores the break polarity and can delete unrelated additions, so loops are written as <c>while (true)</c>
-/// with explicit breaks instead.
+/// with explicit breaks instead. Matrix multiplications, the other expanded functions and nested expressions come from
+/// <see cref="UsilReadableForms"/>, which checks every value it moves.
 /// </remarks>
 internal static class UsilOptimizerApplier
 {
