@@ -80,9 +80,18 @@ internal sealed class ComputeShaderWriter
 		public int Number { get; } = number;
 		public ComputeKernelSource Kernel { get; } = kernel;
 		public ComputeKernelProgram Program { get; } = program;
-		public ComputeConvertedKernel? Converted { get; } = converted;
-		public StageReport Report { get; } = report;
+		public ComputeConvertedKernel? Converted { get; private set; } = converted;
+		public StageReport Report { get; private set; } = report;
 		public List<VariantReport> Variants { get; } = [];
+
+		/// <summary>
+		/// Replaces the conversion with another one of the same program.
+		/// </summary>
+		public void Replace(ComputeConvertedKernel? converted, StageReport report)
+		{
+			Converted = converted;
+			Report = report;
+		}
 	}
 
 	/// <summary>
@@ -141,6 +150,7 @@ internal sealed class ComputeShaderWriter
 			report.Target = GetTarget(kernelBlocks);
 			written.Add((kernel, report, kernelBlocks));
 		}
+		ConvertCounterBuffersUsedOtherwise(blocks);
 		ComputeViewComponentConsensus.Apply([.. blocks.Select(b => b.Converted).OfType<UsilComputeKernel>().Select(k => (k.Program, k.Parameters))]);
 
 		IndentedTextBuilder text = new();
@@ -222,12 +232,47 @@ internal sealed class ComputeShaderWriter
 
 	private Block Convert(int number, ComputeKernelSource kernel, ComputeKernelProgram program, int programIndex)
 	{
+		(ComputeConvertedKernel? converted, StageReport report) = ConvertProgram(kernel, program, programIndex, null);
+		return new Block(number, kernel, program, converted, report);
+	}
+
+	/// <summary>
+	/// Converts again the programs that use a view as an append or consume buffer while other programs use the view of the same
+	/// name otherwise, keeping it a <c>RWStructuredBuffer</c> (see <see cref="ComputeCounterBufferConsensus"/>).
+	/// </summary>
+	private void ConvertCounterBuffersUsedOtherwise(List<Block> blocks)
+	{
+		List<(Block Block, UsilComputeKernel Kernel)> converted = [.. blocks.Where(b => b.Converted is UsilComputeKernel).Select(b => (b, (UsilComputeKernel)b.Converted!))];
+		HashSet<string> plain = ComputeCounterBufferConsensus.FindViewsUsedOtherwise([.. converted.Select(c => (c.Kernel.Program, c.Kernel.Parameters))]);
+		if (plain.Count == 0)
+		{
+			return;
+		}
+		foreach ((Block block, UsilComputeKernel kernel) in converted)
+		{
+			if (ComputeCounterBufferConsensus.UsesAsCounterBuffer(kernel.Program, kernel.Parameters, plain))
+			{
+				(ComputeConvertedKernel? again, StageReport report) = ConvertProgram(block.Kernel, block.Program, IndexOf(block.Kernel.Programs, block.Program), plain);
+				block.Replace(again, report);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Converts one program of a kernel and reports how it went.
+	/// </summary>
+	/// <param name="kernel">The kernel.</param>
+	/// <param name="program">The program.</param>
+	/// <param name="programIndex">The position of the program in the kernel, for the report.</param>
+	/// <param name="plainCounterViews">The views to keep <c>RWStructuredBuffer</c>s, or null.</param>
+	private (ComputeConvertedKernel? Converted, StageReport Report) ConvertProgram(ComputeKernelSource kernel, ComputeKernelProgram program, int programIndex, IReadOnlySet<string>? plainCounterViews)
+	{
 		StageReport report = new(StageName, "Compute", unchecked((uint)programIndex));
 		report.EntryPoint = kernel.Name;
 		ComputeConvertedKernel? converted;
 		try
 		{
-			converted = backend.Convert(kernel, program);
+			converted = plainCounterViews is null ? backend.Convert(kernel, program) : backend.Convert(kernel, program, plainCounterViews);
 			report.Profile = converted.Profile;
 			if (options.KeepOriginalPrograms && converted.OriginalContainer is not null)
 			{
@@ -272,7 +317,7 @@ internal sealed class ComputeShaderWriter
 			report.Reasons.Add($"{ex.GetType().Name}: {ex.Message}");
 			Logger.Verbose(LogCategory.Export, $"Compute kernel {kernel.Name} (program {programIndex}) failed: {ex}");
 		}
-		return new Block(number, kernel, program, converted, report);
+		return (converted, report);
 	}
 
 	private static int IndexOf(IReadOnlyList<ComputeKernelProgram> programs, ComputeKernelProgram program)

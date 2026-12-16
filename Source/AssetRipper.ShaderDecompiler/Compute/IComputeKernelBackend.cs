@@ -27,6 +27,20 @@ internal interface IComputeKernelBackend
 	/// <param name="program">The program to convert.</param>
 	/// <exception cref="Exception">The program cannot be converted; the message is the reason.</exception>
 	ComputeConvertedKernel Convert(ComputeKernelSource kernel, ComputeKernelProgram program);
+
+	/// <summary>
+	/// Converts one program of <paramref name="kernel"/> again, keeping the views named in <paramref name="plainCounterViews"/>
+	/// <c>RWStructuredBuffer</c>s with counters, because other programs of the shader use them otherwise (see
+	/// <see cref="ComputeCounterBufferConsensus"/>).
+	/// </summary>
+	/// <remarks>
+	/// Backends whose programs declare which views are append or consume buffers convert the program as before.
+	/// </remarks>
+	/// <exception cref="Exception">The program cannot be converted; the message is the reason.</exception>
+	ComputeConvertedKernel Convert(ComputeKernelSource kernel, ComputeKernelProgram program, IReadOnlySet<string> plainCounterViews)
+	{
+		return Convert(kernel, program);
+	}
 }
 
 /// <summary>

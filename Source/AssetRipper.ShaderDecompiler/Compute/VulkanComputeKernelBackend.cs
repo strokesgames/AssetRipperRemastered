@@ -36,6 +36,12 @@ internal sealed partial class VulkanComputeKernelBackend : IComputeKernelBackend
 	/// <inheritdoc/>
 	public ComputeConvertedKernel Convert(ComputeKernelSource kernel, ComputeKernelProgram program)
 	{
+		return Convert(kernel, program, new HashSet<string>(StringComparer.Ordinal));
+	}
+
+	/// <inheritdoc/>
+	public ComputeConvertedKernel Convert(ComputeKernelSource kernel, ComputeKernelProgram program, IReadOnlySet<string> plainCounterViews)
+	{
 		SpirvModule module = SpirvModule.Parse(ReadSpirv(program.Code));
 		SpirvEntryPoint entryPoint = module.EntryPoints.FirstOrDefault(e => e.Model == SpirvExecutionModel.GLCompute)
 			?? throw new SpirvException("The kernel has no compute entry point.");
@@ -44,7 +50,8 @@ internal sealed partial class VulkanComputeKernelBackend : IComputeKernelBackend
 		converter.Convert();
 		UsilConditionalJumpFixer.Apply(converter.Program);
 		UsilRawLoadMerger.Apply(converter.Program);
-		UsilCounterBufferResolver.Resolve(converter.Program);
+		UsilDeadIntegerArithmeticRemover.Apply(converter.Program);
+		UsilCounterBufferResolver.Resolve(converter.Program, bindings.Parameters.Uavs.Where(u => plainCounterViews.Contains(u.Name)).Select(u => u.Index).ToHashSet());
 		UsilOptimizerApplier.Apply(converter.Program, bindings.Parameters);
 		string profile = converter.Program.RequiredFeatures.Count > 0 ? "cs_6_0" : "cs_5_0";
 		return new UsilComputeKernel(converter.Program, bindings.Parameters, profile, null, [.. converter.Notes.Distinct(StringComparer.Ordinal)], true);

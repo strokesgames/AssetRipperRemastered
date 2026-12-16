@@ -9,6 +9,7 @@ using AssetRipper.ShaderDecompiler.Vulkan;
 using AssetRipper.SourceGenerated.Classes.ClassID_72;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
+using TUnit.Assertions.Enums;
 
 namespace AssetRipper.Export.Tests.ShaderDecompiler.Compute;
 
@@ -288,6 +289,103 @@ internal class VulkanComputeKernelTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(result.Text).Contains("_Raw.Load4(");
+			// The word indices the loads no longer read are gone.
+			await Assert.That(result.Text).DoesNotContain(">> 2u");
+			await Assert.That(result.Text).DoesNotContain(" + 4u;");
+			await ComputeRoundTrip.AssertSameProgram(match, result.Text);
+		}
+	}
+
+	private const string ChangedAddressSource = """
+		RWByteAddressBuffer _Raw;
+		RWStructuredBuffer<uint> _Out;
+		[numthreads(16, 1, 1)]
+		void CSMain(uint3 id : SV_DispatchThreadID)
+		{
+			uint address = id.x << 4;
+			uint word = address >> 2;
+			address = id.x << 5;
+			_Out[id.x] = _Raw.Load(word << 2);
+			_Out[id.x + 64u] = address;
+		}
+		""";
+
+	[Test]
+	public async Task ARawWordIndexKeepsItsOwnAddressWhenTheVariableItWasComputedFromChangesBeforeTheAccess()
+	{
+		// The shift reads the variable in place; the store after it changes the variable before the load reads the word.
+		VulkanComputeKernels kernel = new();
+		SpirvBuilderAlias b = new(kernel);
+		uint raw = kernel.StorageBuffer("_Raw_origX0X", 0, 0, true);
+		uint output = kernel.StorageBuffer("_Out_origX1X", 1, 1, true);
+		uint function = kernel.Begin();
+		uint variable = b.Builder.LocalVariable(b.Builder.UInt);
+		uint id = kernel.LoadThreadIdX();
+		b.Builder.Store(variable, b.Builder.Op(SpirvOp.ShiftLeftLogical, b.Builder.UInt, id, b.Builder.UIntConstant(4)));
+		uint address = b.Builder.Load(b.Builder.UInt, variable);
+		uint word = b.Builder.Op(SpirvOp.ShiftRightLogical, b.Builder.UInt, address, b.Builder.UIntConstant(2));
+		b.Builder.Store(variable, b.Builder.Op(SpirvOp.ShiftLeftLogical, b.Builder.UInt, id, b.Builder.UIntConstant(5)));
+		uint value = b.Builder.Load(b.Builder.UInt, b.Builder.Chain(SpirvStorageClass.Uniform, b.Builder.UInt, raw, b.Builder.IntConstant(0), word));
+		b.Builder.Store(kernel.Word(output, id, 0), value);
+		b.Builder.Store(kernel.Word(output, b.Builder.Op(SpirvOp.IAdd, b.Builder.UInt, id, b.Builder.UIntConstant(64)), 0), b.Builder.Load(b.Builder.UInt, variable));
+		byte[] code = kernel.End(function, 16, 1, 1);
+		ComputeTestShaders.Program program = new(code, [""], [], [("_Raw", VulkanComputeKernels.ViewBinding(0), -1), ("_Out", VulkanComputeKernels.ViewBinding(1), -1)], ThreadGroupSize: [16, 1, 1]);
+
+		(ShaderDecompilationResult result, ProgramMatch match) = Decompile(program, ChangedAddressSource);
+		DxbcContainer original = DxbcContainer.Parse(ComputeRoundTrip.Compile(ChangedAddressSource, "CSMain", []));
+		DxbcContainer recompiled = DxbcContainer.Parse(ComputeRoundTrip.Compile(result.Text, "CSMain", ["DECOMPILED_KERNEL_0"]));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Status).IsEqualTo(DecompilationStatus.Ok);
+			await ComputeRoundTrip.AssertSameProgram(match, result.Text);
+			// The shift amounts show which address the load reads.
+			await Assert.That(DescribeInstructions(recompiled)).IsEquivalentTo(DescribeInstructions(original), CollectionOrdering.Matching).Because(result.Text);
+		}
+	}
+
+	private const string TextureAndImageSource = """
+		Texture2D<float4> _Input;
+		RWTexture2D<float4> _Result;
+		[numthreads(8, 8, 1)]
+		void CSMain(uint3 id : SV_DispatchThreadID)
+		{
+			_Result[id.xy] = _Input.Load(int3(id.xy, 0));
+		}
+		""";
+
+	[Test]
+	public async Task AStorageImageIsWrittenAsItsViewWhenATextureHasTheSameRegisterNumber()
+	{
+		// The texture is t0 and the storage image u0.
+		VulkanComputeKernels kernel = new();
+		SpirvBuilder b = kernel.Builder;
+		uint float4 = b.Vector(b.Float, 4);
+		uint int2 = b.Vector(b.Int, 2);
+		uint int3 = b.Vector(b.Int, 3);
+		uint uint3 = b.Vector(b.UInt, 3);
+		uint textureType = b.Image(b.Float, SpirvDim.Dim2D);
+		uint sampledType = b.SampledImage(textureType);
+		uint texture = b.Resource(sampledType, 0, 0);
+		b.Name(texture, "_Input");
+		uint imageType = b.NewId();
+		b.RawType(SpirvOp.TypeImage, imageType, b.Float, (uint)SpirvDim.Dim2D, 0, 0, 0, 2, 1);
+		uint image = b.Resource(imageType, 0, 1);
+		b.Name(image, "_Result_origX0X");
+		uint function = kernel.Begin();
+		uint id = b.Load(uint3, kernel.ThreadId);
+		uint coordinates = b.Op(SpirvOp.Bitcast, int2, b.Op(SpirvOp.VectorShuffle, b.Vector(b.UInt, 2), id, id, 0, 1));
+		uint fetched = b.Op(SpirvOp.ImageFetch, float4, b.Op(SpirvOp.Image, textureType, b.Load(sampledType, texture)), coordinates, 2, b.IntConstant(0));
+		b.Do(SpirvOp.ImageWrite, b.Load(imageType, image), coordinates, fetched);
+		byte[] code = kernel.End(function, 8, 8, 1);
+		ComputeTestShaders.Program program = new(code, [""], [], [("_Result", VulkanComputeKernels.ViewBinding(1), 2)], Textures: [("_Input", 0)], ThreadGroupSize: [8, 8, 1]);
+
+		(ShaderDecompilationResult result, ProgramMatch match) = Decompile(program, TextureAndImageSource);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Status).IsEqualTo(DecompilationStatus.Ok).Because(result.Text);
+			await Assert.That(result.Text).Contains("RWTexture2D<float4> _Result : register(u0);");
 			await ComputeRoundTrip.AssertSameProgram(match, result.Text);
 		}
 	}
@@ -335,9 +433,18 @@ internal class VulkanComputeKernelTests
 	}
 
 	/// <summary>
+	/// The opcode, operand kinds and immediate values of each instruction of a program, without its declarations.
+	/// </summary>
+	private static List<string> DescribeInstructions(DxbcContainer container)
+	{
+		return [.. container.Program.Instructions.Where(i => !i.IsDeclaration)
+			.Select(i => $"{i.Opcode} {string.Join(", ", i.Operands.Select(o => $"{o.Type}({string.Join(' ', o.ImmediateBits)})"))}")];
+	}
+
+	/// <summary>
 	/// Decompiles a Vulkan kernel, compiles it again and compares it with the Direct3D program of <paramref name="source"/>.
 	/// </summary>
-	private static (ShaderDecompilationResult Result, ProgramMatch Match) Decompile(ComputeTestShaders.Program program, string source)
+	internal static (ShaderDecompilationResult Result, ProgramMatch Match) Decompile(ComputeTestShaders.Program program, string source)
 	{
 		IComputeShader shader = ComputeTestShaders.Create(CreateCollection(), "Test", ComputeRenderer.Vulkan, ("CSMain", [program], []));
 		ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader);
@@ -346,7 +453,7 @@ internal class VulkanComputeKernelTests
 		return (result, ProgramComparer.Compare(original, recompiled, ShaderRoundTrip.CreateParameters(original)));
 	}
 
-	private static ProcessedAssetCollection CreateCollection()
+	internal static ProcessedAssetCollection CreateCollection()
 	{
 		return AssetCreator.CreateCollection(ComputeTestShaders.Version);
 	}
@@ -354,7 +461,7 @@ internal class VulkanComputeKernelTests
 	/// <summary>
 	/// Shorthands for the SPIR-V the tests write.
 	/// </summary>
-	private sealed class SpirvBuilderAlias(VulkanComputeKernels kernel)
+	internal sealed class SpirvBuilderAlias(VulkanComputeKernels kernel)
 	{
 		public SpirvBuilder Builder => kernel.Builder;
 

@@ -8,8 +8,9 @@ using TUnit.Assertions.Enums;
 namespace AssetRipper.Export.Tests.ShaderDecompiler.Compute;
 
 /// <summary>
-/// Tests for the passes over converted kernels: the loop exits of structured control flow and the shared <c>$Globals</c>
-/// layout of kernels whose compiler laid it out for each kernel alone.
+/// Tests for the passes over converted kernels: the loop exits of structured control flow, the shared <c>$Globals</c>
+/// layout of kernels whose compiler laid it out for each kernel alone, merged word loads, unread address arithmetic and
+/// folded counter decrements.
 /// </summary>
 internal class ComputeUsilPassesTests
 {
@@ -138,6 +139,108 @@ internal class ComputeUsilPassesTests
 				await Assert.That(program.Locals.Single().Name).IsEqualTo("tmp4");
 			}
 		}
+	}
+
+	[Test]
+	public async Task UnreadIntegerArithmeticIsRemovedAndTheTemporariesAreNumberedAgain()
+	{
+		UShaderProgram program = new();
+		for (int i = 0; i < 5; i++)
+		{
+			program.Locals.Add(new UsilLocal("float4", $"tmp{i}", UsilLocalType.Vector4));
+		}
+		program.Instructions.AddRange(
+		[
+			Instruction(UsilInstructionType.Move, Register(UsilOperandType.TempRegister, 0, 0), Immediate(16)),
+			// The word index a raw access no longer reads, and the sum of it.
+			Integer(UsilInstructionType.ShiftRight, Register(UsilOperandType.TempRegister, 1, 0), Register(UsilOperandType.TempRegister, 0, 0), Immediate(2)),
+			Integer(UsilInstructionType.Add, Register(UsilOperandType.TempRegister, 2, 0), Register(UsilOperandType.TempRegister, 1, 0), Immediate(1)),
+			Integer(UsilInstructionType.Add, Register(UsilOperandType.TempRegister, 3, 0), Register(UsilOperandType.TempRegister, 0, 0), Immediate(4)),
+			Instruction(UsilInstructionType.StoreRaw, null, Register(UsilOperandType.UavRegister, 0, 0), Register(UsilOperandType.TempRegister, 3, 0), Register(UsilOperandType.TempRegister, 0, 0)),
+			// Floating-point arithmetic is left alone.
+			Instruction(UsilInstructionType.Add, Register(UsilOperandType.TempRegister, 4, 0), Register(UsilOperandType.TempRegister, 0, 0), Immediate(8)),
+		]);
+
+		int removed = UsilDeadIntegerArithmeticRemover.Apply(program);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(removed).IsEqualTo(2);
+			await Assert.That(program.Instructions.Select(i => i.InstructionType)).IsEquivalentTo(
+				[UsilInstructionType.Move, UsilInstructionType.Add, UsilInstructionType.StoreRaw, UsilInstructionType.Add], CollectionOrdering.Matching);
+			await Assert.That(program.Instructions[1].DestOperand!.RegisterIndex).IsEqualTo(1);
+			await Assert.That(program.Instructions[2].SrcOperands[1].RegisterIndex).IsEqualTo(1);
+			await Assert.That(program.Instructions[3].DestOperand!.RegisterIndex).IsEqualTo(2);
+			await Assert.That(program.Locals.Select(l => l.Name)).IsEquivalentTo(["tmp0", "tmp1", "tmp2"], CollectionOrdering.Matching);
+		}
+	}
+
+	[Test]
+	public async Task ArithmeticALaterLoopIterationReadsIsKept()
+	{
+		UShaderProgram program = new();
+		program.Locals.Add(new UsilLocal("float4", "tmp0", UsilLocalType.Vector4));
+		program.Instructions.AddRange(
+		[
+			Instruction(UsilInstructionType.Move, Register(UsilOperandType.TempRegister, 0, 0), Immediate(0)),
+			Control(UsilInstructionType.Loop),
+			Instruction(UsilInstructionType.IfTrue, null, Register(UsilOperandType.TempRegister, 0, 0)),
+			Control(UsilInstructionType.Break),
+			Control(UsilInstructionType.EndIf),
+			Integer(UsilInstructionType.Add, Register(UsilOperandType.TempRegister, 0, 0), Register(UsilOperandType.TempRegister, 0, 0), Immediate(1)),
+			Control(UsilInstructionType.EndLoop),
+		]);
+
+		int removed = UsilDeadIntegerArithmeticRemover.Apply(program);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(removed).IsEqualTo(0);
+			await Assert.That(program.Instructions).Count().IsEqualTo(7);
+		}
+	}
+
+	[Test]
+	[Arguments("none", true)]
+	[Arguments("sum read elsewhere", false)]
+	[Arguments("target read between", false)]
+	public async Task TheCountADecrementIsAddedOneToAndThenSubtractedOneFromIsTheDecrementsResult(string interference, bool folded)
+	{
+		UShaderProgram program = new();
+		program.Instructions.Add(Instruction(UsilInstructionType.DecrementCounter, Register(UsilOperandType.TempRegister, 0, 0), Register(UsilOperandType.UavRegister, 0, 0)));
+		program.Instructions.Add(Integer(UsilInstructionType.Add, Register(UsilOperandType.TempRegister, 1, 0), Register(UsilOperandType.TempRegister, 0, 0), Immediate(1)));
+		if (interference == "target read between")
+		{
+			program.Instructions.Add(Instruction(UsilInstructionType.StoreRaw, null, Register(UsilOperandType.UavRegister, 1, 0), Immediate(0), Register(UsilOperandType.TempRegister, 2, 0)));
+		}
+		program.Instructions.Add(Integer(UsilInstructionType.Subtract, Register(UsilOperandType.TempRegister, 2, 0), Register(UsilOperandType.TempRegister, 1, 0), Immediate(1)));
+		if (interference == "sum read elsewhere")
+		{
+			program.Instructions.Add(Instruction(UsilInstructionType.StoreRaw, null, Register(UsilOperandType.UavRegister, 1, 0), Immediate(0), Register(UsilOperandType.TempRegister, 1, 0)));
+		}
+		program.Instructions.Add(Instruction(UsilInstructionType.LoadResourceStructured, Register(UsilOperandType.TempRegister, 3, 0), Register(UsilOperandType.TempRegister, 2, 0), Immediate(0), Register(UsilOperandType.UavRegister, 0, 0)));
+		int count = program.Instructions.Count;
+
+		UsilCounterDecrementFolder.Apply(program.Instructions);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.Instructions.Count).IsEqualTo(folded ? count - 2 : count);
+			if (folded)
+			{
+				await Assert.That(program.Instructions.Select(i => i.InstructionType)).IsEquivalentTo(
+					[UsilInstructionType.DecrementCounter, UsilInstructionType.LoadResourceStructured], CollectionOrdering.Matching);
+				await Assert.That(program.Instructions[0].DestOperand!.RegisterIndex).IsEqualTo(2);
+			}
+		}
+	}
+
+	private static UsilInstruction Integer(UsilInstructionType type, UsilOperand destination, params UsilOperand[] sources)
+	{
+		UsilInstruction instruction = Instruction(type, destination, sources);
+		instruction.IsIntVariant = true;
+		instruction.IsIntUnsigned = true;
+		return instruction;
 	}
 
 	private static UsilInstruction Instruction(UsilInstructionType type, UsilOperand? destination, params UsilOperand[] sources)

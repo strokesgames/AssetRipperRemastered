@@ -588,6 +588,10 @@ internal sealed partial class SpirvToUsil
 	/// a DXBC raw access at byte address <c>a</c> as <c>buf[(a &gt;&gt; 2) + k]</c>, which is the word at <c>a + 4k</c>, since raw
 	/// accesses ignore the two low bits of the address.
 	/// </summary>
+	/// <remarks>
+	/// The accesses read <c>a</c> where they are, not where the shift read it, so the rebuilt address is only used while
+	/// <c>a</c> still holds there, see <see cref="IsUnchangedAtWordAccesses"/>.
+	/// </remarks>
 	/// <returns>The byte address, or null when the index has another form or the program is not a compute program.</returns>
 	private UsilOperand? TryGetRawByteAddress(PathIndex word)
 	{
@@ -602,7 +606,7 @@ internal sealed partial class SpirvToUsil
 			definition = shifted;
 		}
 		if (definition.Op is not (SpirvOp.ShiftRightArithmetic or SpirvOp.ShiftRightLogical) || !module.TryGetConstantValue(definition[3], out uint shift) || shift != 2
-			|| offset is < 0 or > 0xFFFF)
+			|| offset is < 0 or > 0xFFFF || !IsUnchangedAtWordAccesses(definition[2], definition[1], word.Id))
 		{
 			return null;
 		}
@@ -614,6 +618,99 @@ internal sealed partial class SpirvToUsil
 		UsilOperand sum = NewTemporary(1);
 		EmitInteger(UsilInstructionType.Add, true, sum, address, IntImmediate(checked((int)offset * 4), 1, UsilValueKind.UInt));
 		return Copy(sum);
+	}
+
+	/// <summary>
+	/// Whether the value <paramref name="value"/>, which the shift <paramref name="shift"/> reads, still holds at every access
+	/// through the word index <paramref name="word"/>.
+	/// </summary>
+	/// <remarks>
+	/// A value in a register of its own keeps it. A value read in place from a variable (see <see cref="FindAliasLoads"/>), or
+	/// computed into one, holds until the variable is written: then every access chain with the index, and every use of those
+	/// chains, must follow the shift in its block, with no store to the variable and no function call in between.
+	/// </remarks>
+	private bool IsUnchangedAtWordAccesses(uint value, uint shift, uint word)
+	{
+		if (IsStableIndex(value))
+		{
+			return true;
+		}
+		if (FindVariableRoot(value) is not { } root)
+		{
+			return false;
+		}
+		BuildUseIndex();
+		if (!definitionSites!.TryGetValue(shift, out (SpirvBlock Block, int Index) site))
+		{
+			return false;
+		}
+		SpirvBlock block = site.Block;
+		Dictionary<uint, int> chainUses = [];
+		int last = -1;
+		for (int i = site.Index + 1; i < block.Instructions.Count; i++)
+		{
+			SpirvInstruction instruction = block.Instructions[i];
+			foreach (uint chain in chainUses.Keys.ToList())
+			{
+				if (UsesId(instruction, chain))
+				{
+					chainUses[chain]++;
+					last = i;
+				}
+			}
+			if (instruction.Op is SpirvOp.AccessChain or SpirvOp.InBoundsAccessChain && UsesId(instruction, word))
+			{
+				chainUses[instruction[1]] = 0;
+				last = i;
+			}
+		}
+		if (chainUses.Count == 0 || chainUseCounts!.GetValueOrDefault(word) != chainUses.Count || chainUses.Any(c => CountUses(c.Key) != c.Value))
+		{
+			return false;
+		}
+		for (int i = site.Index + 1; i < last; i++)
+		{
+			SpirvInstruction instruction = block.Instructions[i];
+			if (instruction.Op is SpirvOp.Store or SpirvOp.CopyMemory && GetRoot(instruction[0]) == root || instruction.Op == SpirvOp.FunctionCall)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/// <summary>
+	/// The variable whose register holds <paramref name="value"/>: the variable a load read in place, or the variable the value
+	/// was computed into, through copies, bit casts and component extracts that the converter writes without an instruction.
+	/// </summary>
+	/// <returns>The variable, or null when the value has none of these forms.</returns>
+	private uint? FindVariableRoot(uint value)
+	{
+		uint current = value;
+		for (int depth = 0; depth < 16; depth++)
+		{
+			if (coalesced.Contains(current) && coalescedStores.TryGetValue(current, out uint pointer))
+			{
+				return GetRoot(pointer);
+			}
+			if (!module.Definitions.TryGetValue(current, out SpirvInstruction? definition))
+			{
+				return null;
+			}
+			switch (definition.Op)
+			{
+				case SpirvOp.Load when aliasLoads.Contains(current):
+					return GetRoot(definition[2]);
+				case SpirvOp.CopyObject:
+				case SpirvOp.Bitcast:
+				case SpirvOp.CompositeExtract when definition.OperandCount == 4:
+					current = definition[2];
+					break;
+				default:
+					return null;
+			}
+		}
+		return null;
 	}
 
 	[GeneratedRegex(@"^TGSM(\d+)$", RegexOptions.CultureInvariant)]

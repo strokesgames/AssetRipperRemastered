@@ -18,21 +18,33 @@ namespace AssetRipper.ShaderDecompiler.Usil.Fixers;
 /// <para>
 /// A view whose counter is used otherwise, or which is also read, written or changed outside such groups, stays a
 /// <c>RWStructuredBuffer</c> with <c>IncrementCounter</c> and <c>DecrementCounter</c>, which does the same in the program.
+/// So does a view whose increments are followed by stores to only part of the element: <c>Append</c> writes every word of the
+/// element, so it would overwrite the words the program leaves alone, and only a <c>RWStructuredBuffer</c> compiles to such a
+/// program.
+/// </para>
+/// <para>
+/// A decrement whose count the program first adds 1 to and then subtracts 1 from, which is how a decrement is written where the
+/// atomic operation returns the count before the change, is folded first, see <see cref="UsilCounterDecrementFolder"/>.
 /// </para>
 /// </remarks>
 internal static class UsilCounterBufferResolver
 {
 	/// <summary>
-	/// Resolves the counter instructions of <paramref name="program"/>.
+	/// Resolves the counter instructions of <paramref name="program"/>, keeping the views in <paramref name="plainViews"/>
+	/// <c>RWStructuredBuffer</c>s.
 	/// </summary>
-	public static void Resolve(UShaderProgram program)
+	/// <param name="program">The program.</param>
+	/// <param name="plainViews">The u# registers of the views that other programs with the same declarations use other than as
+	/// append or consume buffers, see <see cref="Compute.ComputeCounterBufferConsensus"/>.</param>
+	public static void Resolve(UShaderProgram program, IReadOnlySet<int> plainViews)
 	{
 		List<UsilInstruction> instructions = program.Instructions;
-		List<UsilInstruction> counters = instructions.Where(i => i.InstructionType is UsilInstructionType.IncrementCounter or UsilInstructionType.DecrementCounter).ToList();
-		if (counters.Count == 0)
+		if (!instructions.Any(i => i.InstructionType is UsilInstructionType.IncrementCounter or UsilInstructionType.DecrementCounter))
 		{
 			return;
 		}
+		UsilCounterDecrementFolder.Apply(instructions);
+		List<UsilInstruction> counters = instructions.Where(i => i.InstructionType is UsilInstructionType.IncrementCounter or UsilInstructionType.DecrementCounter).ToList();
 		UsilReachingDefinitions? definitions = UsilReachingDefinitions.Analyze(instructions);
 		Dictionary<int, bool> groupable = [];
 		List<(UsilInstruction Counter, List<UsilInstruction> Members)> groups = [];
@@ -43,7 +55,7 @@ internal static class UsilCounterBufferResolver
 			{
 				continue;
 			}
-			List<UsilInstruction>? members = definitions is null ? null : FindGroup(instructions, counter, definitions);
+			List<UsilInstruction>? members = definitions is null || plainViews.Contains(register) ? null : FindGroup(instructions, counter, definitions, view.Stride);
 			groups.Add((counter, members ?? []));
 			groupable[register] = groupable.GetValueOrDefault(register, true) && members is { Count: > 0 };
 		}
@@ -111,8 +123,13 @@ internal static class UsilCounterBufferResolver
 	/// Finds the stores (after an increment) or loads (after a decrement) of the view that use the counter's result as their
 	/// element index, in the same block.
 	/// </summary>
-	/// <returns>The group, or null when the result is used by anything else.</returns>
-	private static List<UsilInstruction>? FindGroup(List<UsilInstruction> instructions, UsilInstruction counter, UsilReachingDefinitions definitions)
+	/// <param name="instructions">The instructions of the program.</param>
+	/// <param name="counter">The counter instruction.</param>
+	/// <param name="definitions">The reaching definitions of <paramref name="instructions"/>.</param>
+	/// <param name="stride">The element size of the view in bytes.</param>
+	/// <returns>The group, or null when the result is used by anything else, or when the stores after an increment do not write
+	/// every word of the element.</returns>
+	private static List<UsilInstruction>? FindGroup(List<UsilInstruction> instructions, UsilInstruction counter, UsilReachingDefinitions definitions, int stride)
 	{
 		if (counter.DestOperand is not { OperandType: UsilOperandType.TempRegister, Mask.Length: 1 } dest)
 		{
@@ -159,10 +176,43 @@ internal static class UsilCounterBufferResolver
 				return null;
 			}
 		}
+		if (memberType == UsilInstructionType.StoreStructured && !WritesEveryWord(members, stride))
+		{
+			return null;
+		}
 		return members;
 	}
 
-	private static bool IsBlockBoundary(UsilInstructionType type)
+	/// <summary>
+	/// Whether <paramref name="stores"/> write every word of an element of <paramref name="stride"/> bytes, at constant offsets.
+	/// </summary>
+	private static bool WritesEveryWord(List<UsilInstruction> stores, int stride)
+	{
+		if (stride <= 0 || stride % 4 != 0)
+		{
+			return false;
+		}
+		int wordCount = stride / 4;
+		HashSet<int> words = [];
+		foreach (UsilInstruction store in stores)
+		{
+			// Source order: buffer (its mask holds the written words, counted from the byte offset), element index, byte offset, value.
+			if (store.SrcOperands[2] is not { OperandType: UsilOperandType.ImmediateInt, ImmInt: [int offset, ..] } || offset < 0 || offset % 4 != 0)
+			{
+				return false;
+			}
+			foreach (int component in store.SrcOperands[0].Mask)
+			{
+				words.Add(offset / 4 + (component & 3));
+			}
+		}
+		return words.Count == wordCount && words.All(w => w < wordCount);
+	}
+
+	/// <summary>
+	/// Whether an instruction ends the block that a counter group must stay in.
+	/// </summary>
+	internal static bool IsBlockBoundary(UsilInstructionType type)
 	{
 		return type is UsilInstructionType.IfTrue or UsilInstructionType.IfFalse or UsilInstructionType.Else or UsilInstructionType.EndIf
 			or UsilInstructionType.Loop or UsilInstructionType.EndLoop or UsilInstructionType.Break or UsilInstructionType.Continue
