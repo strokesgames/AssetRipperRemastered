@@ -549,22 +549,33 @@ internal sealed class HighDefinitionSurfaceExtractor(SgExpressionFactory factory
 			return;
 		}
 		SgExpression alpha = output[3]!;
-		bool premultiplied = settings.SurfaceType == 1 && settings.HighDefinition!.BlendMode is 0 or 1 && alpha.Op != SgOp.Constant;
-		bool deExposed = output.Take(3).Any(l => SgExpressionQueries.Reads(l!, SgSourceKind.Global, "_DeExposureMultiplier"));
+		SgExpression[] outputColor = [output[0]!, output[1]!, output[2]!];
+		if (settings.SurfaceType == 1 && settings.HighDefinition!.BlendMode is 0 or 1)
+		{
+			// Alpha and additive blending multiply the color by the opacity in the shader (ApplyBlendMode).
+			for (int lane = 0; lane < 3; lane++)
+			{
+				if (RemoveOpacity(outputColor[lane], alpha) is not { } color)
+				{
+					const string Note = "The ForwardOnly pass multiplies its color by the alpha for alpha or additive blending, but the color output is not a multiple of the alpha output, so the color cannot be separated from the opacity.";
+					baseColor.Notes.Add(Note);
+					emission.Notes.Add(Note);
+					ExtractUnlitAlpha(pass, alpha, blocks);
+					return;
+				}
+				outputColor[lane] = color;
+			}
+		}
+		bool deExposed = outputColor.Any(l => SgExpressionQueries.Reads(l, SgSourceKind.Global, "_DeExposureMultiplier"));
 		SgExpression[] colors = new SgExpression[3];
 		SgExpression[] emissive = new SgExpression[3];
 		for (int lane = 0; lane < 3; lane++)
 		{
 			List<SgExpression> colorTerms = [];
 			List<SgExpression> emissionTerms = [];
-			foreach (SgExpression term in SgExpressionQueries.Terms(output[lane]!))
+			foreach (SgExpression term in SgExpressionQueries.Terms(outputColor[lane]))
 			{
 				SgExpression value = term;
-				if (premultiplied)
-				{
-					// Alpha blending multiplies the color by the opacity in the shader (ApplyBlendMode).
-					value = RemoveFactor(value, alpha) ?? value;
-				}
 				if (StripExposure(value) is { } unexposed && !ReferenceEquals(unexposed, value))
 				{
 					emissionTerms.Add(unexposed);
@@ -594,6 +605,11 @@ internal sealed class HighDefinitionSurfaceExtractor(SgExpressionFactory factory
 		{
 			shared.SetSurfaceValue(emission, emissive, $"{pass.Name} pass output (exposed terms)");
 		}
+		ExtractUnlitAlpha(pass, alpha, blocks);
+	}
+
+	private void ExtractUnlitAlpha(GraphPassProgram pass, SgExpression alpha, Dictionary<SurfaceBlockKind, SurfaceBlock> blocks)
+	{
 		if (settings.SurfaceType == 1 || settings.HighDefinition!.AlphaTest)
 		{
 			SurfaceBlock alphaBlock = blocks[SurfaceBlockKind.Alpha];
@@ -604,14 +620,76 @@ internal sealed class HighDefinitionSurfaceExtractor(SgExpressionFactory factory
 		}
 	}
 
-	private SgExpression? RemoveFactor(SgExpression value, SgExpression factor)
+	/// <summary>
+	/// <paramref name="value"/> divided by <paramref name="alpha"/>, when it is a multiple of it.
+	/// </summary>
+	/// <remarks>
+	/// The factory flattens products, so a compound alpha such as <c>tex.a * _BaseColor.a</c> is never a single factor of the
+	/// color: every term of <paramref name="value"/> must have every factor of <paramref name="alpha"/>, which are removed, and its
+	/// constant factor is divided by the alpha's (all of a constant alpha).
+	/// </remarks>
+	/// <returns>The quotient, or null when a term lacks a factor of the alpha or the alpha is 0.</returns>
+	private SgExpression? RemoveOpacity(SgExpression value, SgExpression alpha)
 	{
-		if (value.Op != SgOp.Multiply)
+		(List<SgExpression> alphaFactors, float alphaConstant) = SplitProduct(alpha);
+		if (alphaConstant == 0)
 		{
 			return null;
 		}
-		List<SgExpression> factors = [.. value.Children];
-		return factors.Remove(factor) ? factory.Multiply(factors) : null;
+		IEnumerable<SgExpression> terms = value.Op == SgOp.Add ? value.Children : [value];
+		List<SgExpression> quotients = [];
+		foreach (SgExpression term in terms)
+		{
+			(List<SgExpression> factors, float constant) = SplitProduct(term);
+			if (constant != 0)
+			{
+				foreach (SgExpression factor in alphaFactors)
+				{
+					if (!factors.Remove(factor))
+					{
+						return null;
+					}
+				}
+			}
+			quotients.Add(factory.Multiply([.. factors, factory.Constant(constant / alphaConstant)]));
+		}
+		return factory.Add(quotients);
+	}
+
+	/// <summary>
+	/// The factors of a product other than its constant, and the constant (with the sign of a negation).
+	/// </summary>
+	private static (List<SgExpression> Factors, float Constant) SplitProduct(SgExpression value)
+	{
+		switch (value.Op)
+		{
+			case SgOp.Constant:
+				return ([], value.Value);
+			case SgOp.Negate:
+				{
+					(List<SgExpression> factors, float constant) = SplitProduct(value.Children[0]);
+					return (factors, -constant);
+				}
+			case SgOp.Multiply:
+				{
+					List<SgExpression> factors = [];
+					float constant = 1;
+					foreach (SgExpression child in value.Children)
+					{
+						if (child.Op == SgOp.Constant)
+						{
+							constant *= child.Value;
+						}
+						else
+						{
+							factors.Add(child);
+						}
+					}
+					return (factors, constant);
+				}
+			default:
+				return ([value], 1);
+		}
 	}
 
 	private SgExpression? RemoveGlobalFactor(SgExpression value, string name)
