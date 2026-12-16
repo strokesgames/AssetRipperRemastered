@@ -58,6 +58,12 @@ internal sealed class TesterOptions
 	public bool Compute { get; set; }
 
 	/// <summary>
+	/// A Direct3D build of the same project whose compute kernels the recompiled kernels are compared with when they were not
+	/// decompiled from Direct3D programs themselves, or null.
+	/// </summary>
+	public string? Reference { get; set; }
+
+	/// <summary>
 	/// Parses the arguments.
 	/// </summary>
 	/// <returns>The options, or null when the arguments are invalid.</returns>
@@ -97,6 +103,9 @@ internal sealed class TesterOptions
 					break;
 				case "--compute":
 					options.Compute = true;
+					break;
+				case "--reference" when i + 1 < args.Length:
+					options.Reference = args[++i];
 					break;
 				case "--dump-programs":
 					options.DumpPrograms = true;

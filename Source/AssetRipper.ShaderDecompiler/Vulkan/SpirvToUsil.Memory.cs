@@ -424,6 +424,13 @@ internal sealed partial class SpirvToUsil
 					values[id] = CreateZero(resultType);
 				}
 				return;
+			case VariableKind.GroupShared:
+				if (!TryLoadGroupShared(root, path, instruction))
+				{
+					Unsupported(instruction, "the thread group shared memory access cannot be represented");
+					values[id] = CreateZero(resultType);
+				}
+				return;
 		}
 
 		if (resultType.Kind == SpirvTypeKind.Matrix && root.Kind == VariableKind.UniformBlock && LoadUniformMatrix(root, path) is { } matrix)
@@ -638,6 +645,14 @@ internal sealed partial class SpirvToUsil
 			if (!TryStoreStorage(buffer, path, value) && instruction is not null)
 			{
 				Unsupported(instruction, "the storage buffer access cannot be represented");
+			}
+			return;
+		}
+		if (variables[path.Root] is { Kind: VariableKind.GroupShared } memory)
+		{
+			if (!TryStoreGroupShared(memory, path, value) && instruction is not null)
+			{
+				Unsupported(instruction, "the thread group shared memory access cannot be represented");
 			}
 			return;
 		}

@@ -1,4 +1,5 @@
 using AssetRipper.Import.Logging;
+using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.Hlsl;
 using AssetRipper.ShaderDecompiler.Programs;
 using AssetRipper.ShaderDecompiler.Results;
@@ -21,9 +22,10 @@ namespace AssetRipper.ShaderDecompiler.Compute;
 /// shader variants. Keyword sets the build did not contain select the kernel's default branch, the one with the fewest keywords.
 /// </para>
 /// <para>
-/// Declarations that are the same in every program are written once, see <see cref="HlslDeclarationBuilder"/>; since
-/// every kernel was compiled from the same source, that is usually all of them. A program that cannot be converted gets
-/// an empty kernel and is reported as failed.
+/// Declarations that are the same in every program are written once, see <see cref="HlslDeclarationBuilder"/> for programs
+/// converted to USIL and <see cref="ComputeTextDeclarationMerger"/> for kernels a translator wrote as HLSL text; since every
+/// kernel was compiled from the same source, that is usually all of them. A program that cannot be converted gets an empty
+/// kernel and is reported as failed. Kernels that need Shader Model 6 add the pragmas that compile the file with DXC.
 /// </para>
 /// </remarks>
 internal sealed class ComputeShaderWriter
@@ -139,7 +141,7 @@ internal sealed class ComputeShaderWriter
 			report.Target = GetTarget(kernelBlocks);
 			written.Add((kernel, report, kernelBlocks));
 		}
-		ComputeViewComponentConsensus.Apply([.. blocks.Where(b => b.Converted is not null).Select(b => (b.Converted!.Program, b.Program.Parameters))]);
+		ComputeViewComponentConsensus.Apply([.. blocks.Select(b => b.Converted).OfType<UsilComputeKernel>().Select(k => (k.Program, k.Parameters))]);
 
 		IndentedTextBuilder text = new();
 		text.AppendLine($"// Compute shader decompiled from its {rendererName} programs: {Count(kernels.Count, "kernel")}, {Count(blocks.Count, "program")} written.");
@@ -151,11 +153,19 @@ internal sealed class ComputeShaderWriter
 		{
 			text.AppendLine(line);
 		}
+		foreach (string line in ShaderModel6Pragmas.BuildForFeatures(GetRequiredFeatures(blocks)))
+		{
+			text.AppendLine(line);
+		}
 		text.AppendLine(string.Empty);
 
-		HlslDeclarationBuilder declarations = new(blocks.Select(GetStages).ToList());
+		Dictionary<Block, ShaderParameters> declarationParameters = MergeGlobals(blocks);
+		HlslDeclarationBuilder declarations = new(blocks.Select(b => GetStages(b, declarationParameters)).ToList());
 		declarations.Build(0);
+		List<ComputeTextDeclaration> sharedText = ComputeTextDeclarationMerger.Merge(
+			blocks.Select(b => b.Converted is TextComputeKernel t ? t.Declarations : []).ToList(), out List<List<ComputeTextDeclaration>> ownText);
 		text.AppendRaw(declarations.GlobalDeclarations);
+		text.AppendRaw(WriteTextDeclarations(sharedText));
 		WriteSelection(text, written);
 
 		foreach (Block block in blocks)
@@ -171,6 +181,7 @@ internal sealed class ComputeShaderWriter
 				text.AppendLine($"// and {(block.Variants.Count - MaxListedKeywordSets).ToString(CultureInfo.InvariantCulture)} more keyword sets");
 			}
 			text.AppendRaw(declarations.VariantDeclarations[block.Number]);
+			text.AppendRaw(WriteTextDeclarations(ownText[block.Number]));
 			text.AppendRaw(WriteKernel(block));
 		}
 		if (blocks.Count > 0)
@@ -216,18 +227,42 @@ internal sealed class ComputeShaderWriter
 		ComputeConvertedKernel? converted;
 		try
 		{
-			converted = backend.Convert(program);
+			converted = backend.Convert(kernel, program);
 			report.Profile = converted.Profile;
 			if (options.KeepOriginalPrograms && converted.OriginalContainer is not null)
 			{
 				report.OriginalProgram = converted.OriginalContainer;
 				report.Parameters = program.Parameters;
 			}
-			if (converted.Program.UnsupportedInstructions.Count > 0)
+			switch (converted)
 			{
-				report.UnsupportedInstructions.AddRange(converted.Program.UnsupportedInstructions);
-				report.Status = DecompilationStatus.Partial;
-				report.Reasons.Add($"{converted.Program.UnsupportedInstructions.Count.ToString(CultureInfo.InvariantCulture)} unsupported instructions.");
+				case UsilComputeKernel usil:
+					if (usil.Program.UnsupportedInstructions.Count > 0)
+					{
+						report.UnsupportedInstructions.AddRange(usil.Program.UnsupportedInstructions);
+						report.Status = DecompilationStatus.Partial;
+						report.Reasons.Add($"{usil.Program.UnsupportedInstructions.Count.ToString(CultureInfo.InvariantCulture)} unsupported instructions.");
+					}
+					if (usil.Notes.Count > 0)
+					{
+						report.Status = DecompilationStatus.Partial;
+						report.Reasons.AddRange(usil.Notes);
+					}
+					break;
+				case TextComputeKernel translated:
+					if (translated.Unsupported.Count > 0)
+					{
+						report.UnsupportedInstructions.AddRange(translated.Unsupported);
+						report.Status = DecompilationStatus.Partial;
+						report.Reasons.Add($"{translated.Unsupported.Count.ToString(CultureInfo.InvariantCulture)} constructs could not be translated.");
+					}
+					if (translated.Assumptions.Count > 0)
+					{
+						// The code the assumed values guard can differ from the original.
+						report.Status = DecompilationStatus.Partial;
+						report.Reasons.AddRange(translated.Assumptions);
+					}
+					break;
 			}
 		}
 		catch (Exception ex)
@@ -252,9 +287,60 @@ internal sealed class ComputeShaderWriter
 		return -1;
 	}
 
-	private static IReadOnlyList<HlslDeclarationBuilder.Stage> GetStages(Block block)
+	private static IReadOnlyList<HlslDeclarationBuilder.Stage> GetStages(Block block, Dictionary<Block, ShaderParameters> declarationParameters)
 	{
-		return block.Converted is { } converted ? [new HlslDeclarationBuilder.Stage(converted.Program, block.Program.Parameters)] : [];
+		return block.Converted is UsilComputeKernel converted
+			? [new HlslDeclarationBuilder.Stage(converted.Program, declarationParameters.GetValueOrDefault(block) ?? converted.Parameters)]
+			: [];
+	}
+
+	/// <summary>
+	/// The parameters that declare the kernels whose compiler laid out <c>$Globals</c> for each kernel alone, with one layout for
+	/// all of them (see <see cref="ComputeGlobalsLayout"/>); empty when there are none or their layouts cannot be merged.
+	/// </summary>
+	private static Dictionary<Block, ShaderParameters> MergeGlobals(List<Block> blocks)
+	{
+		Dictionary<Block, ShaderParameters> result = [];
+		List<(Block Block, UsilComputeKernel Kernel)> packed = [.. blocks.Where(b => b.Converted is UsilComputeKernel { PackedGlobals: true }).Select(b => (b, (UsilComputeKernel)b.Converted!))];
+		if (ComputeGlobalsLayout.Merge([.. packed.Select(p => (p.Kernel.Program, p.Kernel.Parameters))]) is { } merged)
+		{
+			for (int i = 0; i < packed.Count; i++)
+			{
+				result[packed[i].Block] = merged[i];
+			}
+		}
+		return result;
+	}
+
+	/// <summary>
+	/// The <c>#pragma require</c> features of every written kernel, which need Shader Model 6 and DXC.
+	/// </summary>
+	private static SortedSet<string> GetRequiredFeatures(List<Block> blocks)
+	{
+		SortedSet<string> features = new(StringComparer.Ordinal);
+		foreach (Block block in blocks)
+		{
+			switch (block.Converted)
+			{
+				case UsilComputeKernel usil:
+					features.UnionWith(usil.Program.RequiredFeatures);
+					break;
+				case TextComputeKernel translated:
+					features.UnionWith(translated.RequiredFeatures);
+					break;
+			}
+		}
+		return features;
+	}
+
+	private static string WriteTextDeclarations(List<ComputeTextDeclaration> declarations)
+	{
+		StringBuilder builder = new();
+		foreach (ComputeTextDeclaration declaration in declarations)
+		{
+			builder.Append(declaration.Text).Append('\n');
+		}
+		return builder.ToString();
 	}
 
 	private static string GetTarget(List<Block> blocks)
@@ -326,7 +412,16 @@ internal sealed class ComputeShaderWriter
 	private static string WriteKernel(Block block)
 	{
 		StringBuilder builder = new();
-		if (block.Converted is not { } converted)
+		if (block.Converted is TextComputeKernel translated)
+		{
+			foreach (string line in translated.Lines)
+			{
+				builder.Append(line).Append('\n');
+			}
+			CopyReports(block, []);
+			return builder.ToString();
+		}
+		if (block.Converted is not UsilComputeKernel converted)
 		{
 			// The stage report says why; the kernel is empty, so the variant is reported as failed.
 			HlslComputeKernelWriter.WriteStub(builder, 0, block.Kernel.Name, block.Program.ThreadGroupSize);

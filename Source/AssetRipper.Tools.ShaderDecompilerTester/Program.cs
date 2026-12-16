@@ -16,6 +16,8 @@ internal static class Program
 		  --compile-flags <hex> D3DCOMPILE flags for the check (default 1000, backwards compatibility)
 		  --no-compile          Skip the D3DCompile check
 		  --compute             Test compute shaders instead of shaders (kernels compiled as cs_5_0)
+		  --reference <path>    With --compute: compare kernels decompiled from other graphics APIs with the
+		                        Direct3D kernels of this build of the same project
 		  --dump-programs       Write the original and recompiled DXBC of every compiled stage to <folder>/programs
 		Writes one .shader file per shader to <folder>/shaders, plus report.json and summary.txt.
 		""";

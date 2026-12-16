@@ -476,7 +476,7 @@ internal static partial class MslStageTranslator
 		List<MetalDeclaration> buffers = [];
 		Dictionary<string, int> registers = MslDeviceBuffers.AssignRegisters(
 			context.Buffers.Values.Where(b => b.Register >= 0).Select(b => ("buffer:" + b.Name, b.Register))
-				.Concat(context.UavRegisters.Select(t => ("texture:" + t.Key, t.Value))));
+				.Concat(context.UavRegisters.Select(t => ("texture:" + t.Key, t.Value))), context.IsKernel ? 0 : 1);
 		foreach (MslBufferBinding buffer in context.Buffers.Values)
 		{
 			switch (buffer.Kind)

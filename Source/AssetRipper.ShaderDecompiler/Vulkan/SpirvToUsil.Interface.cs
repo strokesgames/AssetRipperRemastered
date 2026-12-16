@@ -455,7 +455,10 @@ internal sealed partial class SpirvToUsil
 					break;
 				case SpirvStorageClass.Uniform when type.Kind == SpirvTypeKind.Struct && module.HasDecoration(type.Id, SpirvDecoration.BufferBlock):
 				case SpirvStorageClass.StorageBuffer:
-					variables[id] = DeclareStorageBuffer(id, type);
+					variables[id] = DeclareCounterBuffer(id, type) ?? DeclareStorageBuffer(id, type);
+					break;
+				case SpirvStorageClass.Workgroup:
+					variables[id] = DeclareGroupShared(id, type);
 					break;
 				case SpirvStorageClass.Uniform:
 				case SpirvStorageClass.PushConstant:

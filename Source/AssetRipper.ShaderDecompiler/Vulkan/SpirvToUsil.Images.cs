@@ -243,6 +243,11 @@ internal sealed partial class SpirvToUsil
 		{
 			return (-1, null, false);
 		}
+		if (image.ImageType is { Sampled: 2 } storage && storage.Dim != SpirvDim.SubpassData)
+		{
+			// A storage image is a view; a texture can have the same register number in its own register space.
+			return Program.Uavs.TryGetValue(image.Texture, out UsilResource? view) ? (image.Texture, view, true) : (image.Texture, null, false);
+		}
 		if (Program.Resources.TryGetValue(image.Texture, out UsilResource? resource))
 		{
 			return (image.Texture, resource, false);

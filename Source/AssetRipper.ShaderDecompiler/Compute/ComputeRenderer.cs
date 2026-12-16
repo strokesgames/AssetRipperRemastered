@@ -34,9 +34,14 @@ internal static class ComputeRenderer
 	public const int Vulkan = 21;
 
 	/// <summary>
-	/// The renderers kernels are decompiled from, best first. The others are reported as not decompiled yet.
+	/// The renderers kernels are decompiled from, best first. The others are reported as not decompiled.
 	/// </summary>
-	public static IReadOnlyList<int> Preference { get; } = [Direct3D11, Direct3D12];
+	/// <remarks>
+	/// Direct3D comes first, because its programs are what the output is compiled to again. Vulkan programs are converted to
+	/// the same intermediate form as Direct3D ones and recompile closest to the Direct3D originals; Metal and OpenGL programs
+	/// are translated from source text, and OpenGL keeps more of its own conventions. OpenGL ES 2 has no compute shaders.
+	/// </remarks>
+	public static IReadOnlyList<int> Preference { get; } = [Direct3D11, Direct3D12, Vulkan, Metal, OpenGLES3, OpenGLCore];
 
 	/// <summary>
 	/// The shader platform whose programs a renderer runs, for the report.

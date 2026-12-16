@@ -21,7 +21,7 @@ internal sealed class DirectXComputeKernelBackend : IComputeKernelBackend
 	}
 
 	/// <inheritdoc/>
-	public ComputeConvertedKernel Convert(ComputeKernelProgram program)
+	public ComputeConvertedKernel Convert(ComputeKernelSource kernel, ComputeKernelProgram program)
 	{
 		byte[] container = GetContainer(program.Code);
 		if (Dxil.DxilContainer.IsDxil(container))
@@ -36,7 +36,7 @@ internal sealed class DirectXComputeKernelBackend : IComputeKernelBackend
 			throw new DxbcException($"The kernel holds a {parsed.Program.ProgramType} program instead of a compute program.");
 		}
 		UsilOptimizerApplier.Apply(converter.Shader, program.Parameters);
-		return new ComputeConvertedKernel(converter.Shader, PassProgramWriter.GetProfile(parsed.Program), container);
+		return new UsilComputeKernel(converter.Shader, program.Parameters, PassProgramWriter.GetProfile(parsed.Program), container, [], false);
 	}
 
 	/// <summary>

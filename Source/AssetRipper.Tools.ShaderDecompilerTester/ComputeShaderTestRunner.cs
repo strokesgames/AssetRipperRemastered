@@ -1,5 +1,7 @@
+using AssetRipper.Import.Configuration;
 using AssetRipper.Import.Logging;
 using AssetRipper.Import.Structure;
+using AssetRipper.IO.Files;
 using AssetRipper.ShaderDecompiler;
 using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.ShaderDecompiler.Validation;
@@ -15,7 +17,9 @@ namespace AssetRipper.Tools.ShaderDecompilerTester;
 /// </summary>
 /// <remarks>
 /// Each kernel variant is compiled from the whole <c>.compute</c> source with its keywords and its kernel macro defined, as
-/// Unity compiles it, for the original program's profile.
+/// Unity compiles it, for the original program's profile. Kernels decompiled from another graphics API have no Direct3D
+/// program of their own; with <see cref="TesterOptions.Reference"/>, they are compared with the Direct3D program of the same
+/// compute shader, kernel and keywords in a Direct3D build of the same project.
 /// </remarks>
 internal static class ComputeShaderTestRunner
 {
@@ -43,6 +47,7 @@ internal static class ComputeShaderTestRunner
 		decompilerOptions.MaxVariantsPerPass = options.MaxVariants;
 		decompilerOptions.KeepOriginalPrograms = options.Compile;
 		bool compile = options.Compile && D3DShaderCompiler.IsAvailable;
+		Dictionary<string, StageReport> reference = compile && options.Reference is not null ? LoadReference(options) : [];
 
 		HashSet<string> usedNames = new(StringComparer.OrdinalIgnoreCase);
 		string[] fileNames = new string[shaders.Count];
@@ -62,7 +67,7 @@ internal static class ComputeShaderTestRunner
 		parallelOptions.MaxDegreeOfParallelism = options.Parallelism;
 		Parallel.For(0, shaders.Count, parallelOptions, i =>
 		{
-			ShaderTestResult testResult = Test(shaders[i], $"shaders/{fileNames[i]}", decompilerOptions, compile, options.CompileFlags);
+			ShaderTestResult testResult = Test(shaders[i], $"shaders/{fileNames[i]}", decompilerOptions, compile, options.CompileFlags, reference);
 			File.WriteAllText(Path.Combine(shaderFolder, fileNames[i]), testResult.Result.Text, new UTF8Encoding(false));
 			results[i] = testResult;
 		});
@@ -78,7 +83,9 @@ internal static class ComputeShaderTestRunner
 	/// <param name="decompilerOptions">The decompiler options; the comparison needs <see cref="ShaderDecompilerOptions.KeepOriginalPrograms"/>.</param>
 	/// <param name="compile">Whether to compile the kernel variants.</param>
 	/// <param name="flags">The D3DCOMPILE flags.</param>
-	public static ShaderTestResult Test(IComputeShader shader, string file, ShaderDecompilerOptions decompilerOptions, bool compile, uint flags)
+	/// <param name="reference">The Direct3D kernel stages of a reference build by <see cref="GetReferenceKey"/>, for kernels
+	/// without an original Direct3D program, or null.</param>
+	public static ShaderTestResult Test(IComputeShader shader, string file, ShaderDecompilerOptions decompilerOptions, bool compile, uint flags, IReadOnlyDictionary<string, StageReport>? reference = null)
 	{
 		Stopwatch stopwatch = Stopwatch.StartNew();
 		ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader, decompilerOptions);
@@ -87,15 +94,56 @@ internal static class ComputeShaderTestRunner
 		ShaderTestRunner.CheckSamplerNames(testResult);
 		if (compile && result.Status != DecompilationStatus.Failed)
 		{
-			CompileKernels(testResult, flags);
+			CompileKernels(testResult, flags, reference);
 		}
 		return testResult;
 	}
 
-	private static void CompileKernels(ShaderTestResult testResult, uint flags)
+	/// <summary>
+	/// The key of a kernel variant in a reference build: the compute shader, the kernel's position and name, and its keywords.
+	/// </summary>
+	public static string GetReferenceKey(string shader, int kernel, string name, IEnumerable<string> keywords)
 	{
-		foreach (PassReport kernel in testResult.Result.Passes)
+		return $"{shader}|{kernel.ToString(System.Globalization.CultureInfo.InvariantCulture)}|{name}|{string.Join(' ', keywords.Order(StringComparer.Ordinal))}";
+	}
+
+	/// <summary>
+	/// Decompiles the compute shaders of the reference build and keeps the Direct3D program of every kernel variant.
+	/// </summary>
+	private static Dictionary<string, StageReport> LoadReference(TesterOptions options)
+	{
+		Logger.Info(LogCategory.General, $"Loading the reference build {options.Reference}");
+		using GameStructure gameStructure = GameStructure.Load([options.Reference!], LocalFileSystem.Instance, new CoreConfiguration());
+		ShaderDecompilerOptions decompilerOptions = new();
+		decompilerOptions.KeepOriginalPrograms = true;
+		Dictionary<string, StageReport> stages = new(StringComparer.Ordinal);
+		foreach (IComputeShader shader in gameStructure.FileCollection.FetchAssets().OfType<IComputeShader>())
 		{
+			if (options.Filter is not null && !shader.Name.String.Contains(options.Filter, StringComparison.OrdinalIgnoreCase))
+			{
+				continue;
+			}
+			ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader, decompilerOptions);
+			for (int k = 0; k < result.Passes.Count; k++)
+			{
+				foreach (VariantReport variant in result.Passes[k].Variants)
+				{
+					if (variant.Stages.FirstOrDefault() is { HasOriginalProgram: true } stage)
+					{
+						stages.TryAdd(GetReferenceKey(result.ShaderName, k, result.Passes[k].Name, variant.Keywords), stage);
+					}
+				}
+			}
+		}
+		Logger.Info(LogCategory.General, $"The reference build has {stages.Count} Direct3D kernel variants");
+		return stages;
+	}
+
+	private static void CompileKernels(ShaderTestResult testResult, uint flags, IReadOnlyDictionary<string, StageReport>? reference)
+	{
+		for (int k = 0; k < testResult.Result.Passes.Count; k++)
+		{
+			PassReport kernel = testResult.Result.Passes[k];
 			if (kernel.HlslProgram.Length == 0)
 			{
 				continue;
@@ -109,7 +157,12 @@ internal static class ComputeShaderTestRunner
 				StageReport? stage = variant.Stages.FirstOrDefault();
 				string profile = stage is { Profile.Length: > 0 } ? stage.Profile : "cs_5_0";
 				D3DCompileResult result = D3DShaderCompiler.Compile(kernel.HlslProgram, kernel.Name, profile, variant.Defines, flags);
-				ProgramMatch? match = result.Success && stage is not null ? ProgramComparer.Compare(stage, result.Bytecode) : null;
+				StageReport? original = stage;
+				if (stage is { HasOriginalProgram: false } && reference is not null)
+				{
+					original = reference.GetValueOrDefault(GetReferenceKey(testResult.Result.ShaderName, k, kernel.Name, variant.Keywords));
+				}
+				ProgramMatch? match = result.Success && original is not null ? ProgramComparer.Compare(original, result.Bytecode) : null;
 				CompileResult compile = new(StageName, profile, result.Success, result.Messages, match);
 				lock (CompilesLock)
 				{

@@ -12,9 +12,11 @@ namespace AssetRipper.ShaderDecompiler;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The kernels are decompiled from one renderer: Direct3D 11 when the shader has it, otherwise Direct3D 12 (see
-/// <see cref="ComputeRenderer.Preference"/>). The result reuses the shader reports: one <see cref="PassReport"/> per kernel,
-/// one <see cref="VariantReport"/> per keyword set and one compute <see cref="StageReport"/> per variant.
+/// The kernels are decompiled from one renderer, the first in <see cref="ComputeRenderer.Preference"/> that the shader has:
+/// Direct3D 11, then Direct3D 12, Vulkan, Metal, OpenGL ES 3 and OpenGL Core. When every kernel of that renderer fails, or
+/// some do and another renderer decompiles completely, the next renderer is tried, so a shader is only lost when none of its
+/// renderers can be decompiled. The result reuses the shader reports: one <see cref="PassReport"/> per kernel, one
+/// <see cref="VariantReport"/> per keyword set and one compute <see cref="StageReport"/> per variant.
 /// </para>
 /// <para>
 /// Failures are contained per program: a program that cannot be converted gets an empty kernel and a failed report, so
@@ -33,24 +35,56 @@ public static class ComputeShaderDecompilation
 	{
 		options ??= new ShaderDecompilerOptions();
 		string name = shader.Name.String;
-		ShaderDecompilationResult result = new(name);
 		List<int> renderers = ComputeShaderReader.GetRenderers(shader);
-		result.AvailablePlatforms.AddRange(renderers.Select(ComputeRenderer.ToPlatform).Distinct());
-
-		int renderer = ComputeRenderer.Preference.FirstOrDefault(r => renderers.Contains(r) && ComputeKernelBackends.Find(r) is not null, -1);
-		if (renderer < 0)
+		List<int> candidates = ComputeRenderer.Preference.Where(r => renderers.Contains(r) && ComputeKernelBackends.Find(r) is not null).ToList();
+		if (candidates.Count == 0)
 		{
+			ShaderDecompilationResult result = CreateResult(name, renderers);
 			result.Status = DecompilationStatus.Failed;
 			result.Platform = GPUPlatform.Unknown;
 			result.Reasons.Add(renderers.Count == 0
 				? "The compute shader has no compiled kernels."
-				: $"Compute kernels are decompiled from Direct3D programs only; this shader has {string.Join(", ", renderers.Select(ComputeRenderer.GetName))} programs.");
+				: $"No compute kernel backend reads this shader's {string.Join(", ", renderers.Select(ComputeRenderer.GetName))} programs.");
 			return result;
 		}
+
+		ShaderDecompilationResult? best = null;
+		int bestRenderer = -1;
+		List<(int Renderer, DecompilationStatus Status)> tried = [];
+		foreach (int renderer in candidates)
+		{
+			ShaderDecompilationResult result = Decompile(shader, name, renderers, renderer, options);
+			tried.Add((renderer, result.Status));
+			if (best is null || Rank(result.Status) < Rank(best.Status))
+			{
+				best = result;
+				bestRenderer = renderer;
+			}
+			if (result.Status == DecompilationStatus.Ok)
+			{
+				break;
+			}
+		}
+		// The report says which other renderers were tried, so it explains why the output comes from a later one or is incomplete.
+		foreach ((int renderer, DecompilationStatus status) in tried.Where(t => t.Renderer != bestRenderer))
+		{
+			best!.Reasons.Add($"The {ComputeRenderer.GetName(renderer)} kernels were {(status == DecompilationStatus.Partial ? "only partly" : "not")} decompiled.");
+		}
+		return best!;
+	}
+
+	/// <summary>
+	/// Decompiles the kernels of one renderer.
+	/// </summary>
+	private static ShaderDecompilationResult Decompile(IComputeShader shader, string name, List<int> renderers, int renderer, ShaderDecompilerOptions options)
+	{
+		ShaderDecompilationResult result = CreateResult(name, renderers);
 		result.Platform = ComputeRenderer.ToPlatform(renderer);
 		if (renderer != ComputeRenderer.Direct3D11)
 		{
-			result.Reasons.Add($"Decompiled from the {ComputeRenderer.GetName(renderer)} kernels, because the shader has no Direct3D 11 kernels.");
+			result.Reasons.Add(renderers.Contains(ComputeRenderer.Direct3D11)
+				? $"Decompiled from the {ComputeRenderer.GetName(renderer)} kernels, because the Direct3D 11 kernels could not be decompiled completely."
+				: $"Decompiled from the {ComputeRenderer.GetName(renderer)} kernels, because the shader has no Direct3D 11 kernels.");
 		}
 
 		try
@@ -69,8 +103,9 @@ public static class ComputeShaderDecompilation
 		catch (Exception ex)
 		{
 			result.Status = DecompilationStatus.Failed;
+			result.Text = string.Empty;
 			result.Reasons.Add($"{ex.GetType().Name}: {ex.Message}");
-			Logger.Error(LogCategory.Export, $"Compute shader '{name}' could not be decompiled: {ex}");
+			Logger.Error(LogCategory.Export, $"Compute shader '{name}' could not be decompiled from its {ComputeRenderer.GetName(renderer)} kernels: {ex}");
 			return result;
 		}
 
@@ -81,5 +116,25 @@ public static class ComputeShaderDecompilation
 			result.Reasons.Add("No kernel has a program to decompile.");
 		}
 		return result;
+	}
+
+	private static ShaderDecompilationResult CreateResult(string name, List<int> renderers)
+	{
+		ShaderDecompilationResult result = new(name);
+		result.AvailablePlatforms.AddRange(renderers.Select(ComputeRenderer.ToPlatform).Distinct());
+		return result;
+	}
+
+	/// <summary>
+	/// The order of preference of a status: complete, then partial, then failed.
+	/// </summary>
+	private static int Rank(DecompilationStatus status)
+	{
+		return status switch
+		{
+			DecompilationStatus.Ok => 0,
+			DecompilationStatus.Partial => 1,
+			_ => 2,
+		};
 	}
 }
