@@ -63,6 +63,35 @@ internal class ReadableNameRoundTripTests
 	}
 
 	[Test]
+	public async Task VariableIsNamedAfterItsFirstValue()
+	{
+		// The compiler scales the clip space position into the screen position in place; the clip space position keeps its name.
+		ShaderRoundTrip.Result result = ShaderRoundTrip.Run("""
+			cbuffer UnityPerDraw { float4x4 unity_ObjectToWorld; };
+			cbuffer UnityPerFrame { float4x4 unity_MatrixVP; };
+			float4 _ProjectionParams;
+			struct v2f { float4 pos : SV_POSITION; float4 screen : TEXCOORD0; };
+			v2f vert(float4 vertex : POSITION)
+			{
+				v2f o;
+				o.pos = mul(unity_MatrixVP, mul(unity_ObjectToWorld, float4(vertex.xyz, 1.0)));
+				float4 p = o.pos * 0.5;
+				p.y *= _ProjectionParams.x;
+				o.screen = float4(p.x + p.w, p.y + p.w, o.pos.zw);
+				return o;
+			}
+			float4 frag(v2f i) : SV_Target { return i.screen; }
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Contains("float4 screenPos : TEXCOORD;");
+			await Assert.That(result.Hlsl).Contains("o.positionCS = positionCS;");
+			await AssertSameProgram(result.Vertex, result.Hlsl);
+		}
+	}
+
+	[Test]
 	public async Task InputsAndOutputsAreReadAndWrittenAsMembers()
 	{
 		ShaderRoundTrip.Result result = ShaderRoundTrip.Run(PassThroughVertex + """

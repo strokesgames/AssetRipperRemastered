@@ -31,6 +31,7 @@ internal static class HlslNameRules
 	private static readonly string[] WorldToObject = ["unity_WorldToObject", "UNITY_MATRIX_I_M", "unity_MatrixIM"];
 	private static readonly string[] ViewProjection = ["unity_MatrixVP", "unity_StereoMatrixVP", "glstate_matrix_mvp", "unity_MatrixMVP", "UNITY_MATRIX_VP"];
 	private static readonly string[] View = ["unity_MatrixV", "unity_StereoMatrixV", "unity_WorldToCamera", "UNITY_MATRIX_V"];
+	private static readonly string[] InverseView = ["unity_MatrixInvV", "unity_CameraToWorld", "UNITY_MATRIX_I_V"];
 	private static readonly string[] Projection = ["glstate_matrix_projection", "unity_StereoMatrixP", "unity_CameraProjection", "unity_MatrixP", "UNITY_MATRIX_P"];
 	private static readonly string[] Positions = [PositionOS, "positionWS", "positionCS"];
 	private static readonly string[] SphericalHarmonics = ["unity_SHAr", "unity_SHAg", "unity_SHAb", "unity_SHBr", "unity_SHBg", "unity_SHBb", "unity_SHC"];
@@ -89,6 +90,11 @@ internal static class HlslNameRules
 		if (tags.Contains(PositionOS) && ContainsAny(tags, ObjectToWorld) && Only(tags, [PositionOS, .. ObjectToWorld]))
 		{
 			return "positionWS";
+		}
+		if (tags.Contains(NormalOS) && (ContainsAny(tags, View) || ContainsAny(tags, InverseView))
+			&& Only(tags, [NormalOS, .. ObjectToWorld, .. WorldToObject, .. View, .. InverseView]))
+		{
+			return "normalVS";
 		}
 		if (tags.Contains(NormalOS) && tags.Contains(TangentOS) && Only(tags, [NormalOS, TangentOS, "unity_WorldTransformParams", .. ObjectToWorld, .. WorldToObject]))
 		{

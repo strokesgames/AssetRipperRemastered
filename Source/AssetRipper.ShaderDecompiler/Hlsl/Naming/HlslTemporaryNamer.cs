@@ -128,8 +128,10 @@ internal sealed class HlslTemporaryNamer
 		{
 			return "halfDirWS";
 		}
-		// Integers and masks are counters, indices or test results, never the quantities the rules name.
-		if (variable.UsesIntegerStorage || HlslNameRules.Classify(tags.Of(variable)) is not { } quantity
+		// Integers and masks are counters, indices or test results, never the quantities the rules name. The value is the one
+		// the variable is first given: a later update, such as the scale that turns a clip space position into a screen
+		// position, does not rename what the variable held before it.
+		if (variable.UsesIntegerStorage || HlslNameRules.Classify(tags.OfInstruction(first)) is not { } quantity
 			|| variable.Width < HlslNameRules.MinimumWidth(quantity))
 		{
 			return null;

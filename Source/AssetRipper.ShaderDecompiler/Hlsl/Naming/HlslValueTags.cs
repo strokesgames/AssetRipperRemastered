@@ -77,6 +77,19 @@ internal sealed class HlslValueTags
 	}
 
 	/// <summary>
+	/// The tags of what one instruction reads, which describe the value it writes.
+	/// </summary>
+	public HashSet<string> OfInstruction(UsilInstruction instruction)
+	{
+		HashSet<string> result = new(StringComparer.Ordinal);
+		foreach (UsilOperand source in instruction.SrcOperands)
+		{
+			Add(result, source);
+		}
+		return result;
+	}
+
+	/// <summary>
 	/// The tags of the value an operand reads.
 	/// </summary>
 	public HashSet<string> OfOperand(UsilOperand operand)
