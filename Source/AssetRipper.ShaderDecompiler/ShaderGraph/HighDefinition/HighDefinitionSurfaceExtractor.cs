@@ -83,6 +83,16 @@ internal sealed class HighDefinitionSurfaceExtractor(SgExpressionFactory factory
 		{
 			settings.HighDefinition!.AlphaTest = true;
 		}
+		else if (settings.HighDefinition!.AlphaTest)
+		{
+			foreach (SurfaceBlockKind clipBlock in (ReadOnlySpan<SurfaceBlockKind>)[SurfaceBlockKind.Alpha, SurfaceBlockKind.AlphaClipThreshold])
+			{
+				if (blocks[clipBlock].Notes.Count == 0)
+				{
+					blocks[clipBlock].Notes.Add("Alpha clipping is on, but no loaded depth, shadow or GBuffer variant discards, so the value could not be read.");
+				}
+			}
+		}
 
 		if (kind == GraphTargetKind.HighDefinitionLit)
 		{
