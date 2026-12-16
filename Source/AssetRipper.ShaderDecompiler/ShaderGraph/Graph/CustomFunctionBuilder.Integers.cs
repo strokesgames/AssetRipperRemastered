@@ -39,6 +39,11 @@ internal sealed partial class CustomFunctionBuilder
 		{
 			kind = value.Children.All(c => KindOf(c) == HlslKind.UInt) ? HlslKind.UInt : HlslKind.Float;
 		}
+		else if (value.Kind == VectorKind.Source && value.Source.Kind == SgSourceKind.Semantic && value.Source.Name == SgSource.FrontFace)
+		{
+			// The Is Front Face port is a bool.
+			kind = HlslKind.Bool;
+		}
 		else if (value.Kind != VectorKind.Operation)
 		{
 			kind = HlslKind.Float;
@@ -161,6 +166,10 @@ internal sealed partial class CustomFunctionBuilder
 
 	private string EmitIntegerComparison(VectorExpression value, bool vertex)
 	{
+		if (NodeConverter.IsFrontFaceTest(value))
+		{
+			return Emit(value.Children[0], vertex);
+		}
 		string relation = value.Relation switch
 		{
 			SgCompare.Equal => "==",

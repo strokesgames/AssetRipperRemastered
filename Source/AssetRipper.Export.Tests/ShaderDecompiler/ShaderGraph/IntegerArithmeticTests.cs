@@ -137,6 +137,40 @@ internal class IntegerArithmeticTests
 	}
 
 	[Test]
+	public async Task FrontFaceTestIsTheIsFrontFaceBoolean()
+	{
+		SgExpressionFactory factory = new();
+		ProgramEvaluation evaluation = GraphTestPrograms.Evaluate("""
+			cbuffer UnityPerMaterial
+			{
+				float4 _Front;
+				float4 _Back;
+			};
+			float4 frag(float4 position : SV_POSITION, float4 uv : TEXCOORD0, bool front : SV_IsFrontFace) : SV_Target
+			{
+				return float4(front ? _Front.rgb : _Back.rgb * uv.x, 1);
+			}
+			""", "frag", "ps_5_0", factory, new() { ["SV_ISFRONTFACE"] = SgSource.FrontFace });
+		SgExpression[] target = GraphTestPrograms.Target(evaluation);
+		GraphDocument document = new("Tests/FrontFace", "Tests", new GraphTargetSettings());
+		document.Properties.Add(new GraphProperty("_Front", "Front", GraphPropertyType.Color));
+		document.Properties.Add(new GraphProperty("_Back", "Back", GraphPropertyType.Color));
+		Vectorizer vectorizer = new(factory);
+		NodeConverter converter = new(document, vectorizer);
+		VectorExpression color = vectorizer.Vectorize(target[..3]);
+		CustomFunctionBuilder function = new(converter, document, "FrontFace", false);
+		function.AddOutput(color, "Out");
+		function.Finish([]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(converter.CanConvert(color)).IsTrue();
+			await Assert.That(function.Body).Contains("(FrontFace ? ");
+			await Assert.That(function.Body).DoesNotContain("asuint(FrontFace)");
+		}
+	}
+
+	[Test]
 	public async Task SmallIntegerImmediatesKeepTheirBits()
 	{
 		SgExpressionFactory factory = new();

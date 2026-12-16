@@ -192,13 +192,26 @@ internal sealed class NodeConverter
 
 	private readonly List<VectorExpression> holes = [];
 
+	/// <summary>
+	/// Whether <paramref name="expression"/> tests the front face mask (<c>SV_IsFrontFace</c>, all bits set or none) for any bits,
+	/// which is the boolean the Is Front Face node gives.
+	/// </summary>
+	internal static bool IsFrontFaceTest(VectorExpression expression)
+	{
+		return expression.Kind == VectorKind.Operation && expression.Op == SgOp.Compare && expression.IsIntegerComparison
+			&& expression.Relation == SgCompare.NotEqual && expression.Width == 1
+			&& expression.Children[0] is { Kind: VectorKind.Source } face && face.Source.Kind == SgSourceKind.Semantic && face.Source.Name == SgSource.FrontFace
+			&& expression.Children[1] is { Kind: VectorKind.Constant } zero && zero.Values.All(v => BitConverter.SingleToUInt32Bits(v) == 0);
+	}
+
 	private bool CanConvertOperation(VectorExpression expression)
 	{
 		bool supported = expression.Op switch
 		{
 			SgOp.Add or SgOp.Multiply or SgOp.Negate or SgOp.Divide or SgOp.Minimum or SgOp.Maximum or SgOp.Select => true,
-			// A Comparison node compares floats; an integer comparison compares bits, which differ for -0 and NaN.
-			SgOp.Compare when expression.IsIntegerComparison => false,
+			// A Comparison node compares floats; an integer comparison compares bits, which differ for -0 and NaN. The test of the
+			// front face mask is the Is Front Face node itself.
+			SgOp.Compare when expression.IsIntegerComparison => IsFrontFaceTest(expression),
 			SgOp.Compare or SgOp.And or SgOp.Or or SgOp.Not => expression.Width == 1,
 			_ => GraphNodes.GetUnary(expression.Op) is not null,
 		};
@@ -459,6 +472,8 @@ internal sealed class NodeConverter
 				return Binary(GraphNodes.Binary("MinimumNode", "Minimum"), Convert(children[0]), Convert(children[1]), width);
 			case SgOp.Maximum:
 				return Binary(GraphNodes.Binary("MaximumNode", "Maximum"), Convert(children[0]), Convert(children[1]), width);
+			case SgOp.Compare when IsFrontFaceTest(expression):
+				return Convert(children[0]);
 			case SgOp.Compare:
 				{
 					GraphNode node = GraphNodes.Comparison(expression.Relation);
