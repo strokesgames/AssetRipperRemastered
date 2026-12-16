@@ -5,8 +5,9 @@ namespace AssetRipper.ShaderDecompiler.Usil.Readability;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Branches that only select a value become selections, and copy propagation removes the copies between registers that
-/// converters from SSA programs write. The idiom
+/// Branches that only select a value become selections, copy propagation removes the copies between registers that
+/// converters from SSA programs write, and output forwarding writes values copied to an output to the output directly.
+/// The idiom
 /// passes then rebuild the HLSL functions the compiler expanded into instruction sequences (<c>mul</c> of a matrix
 /// and a vector in both orders, <c>normalize</c>, <c>length</c>, <c>lerp</c>, <c>pow</c>, <c>reflect</c>), each only in the exact form
 /// the compiler produces for it, so the call compiles back to the same instructions. The expression folder then marks the
@@ -29,6 +30,7 @@ internal static class UsilReadableForms
 		[
 			new UsilSelectIdiom(),
 			new UsilCopyPropagation(),
+			new UsilOutputForwarding(),
 			new UsilMatrixVectorIdiom(),
 			new UsilVectorMatrixIdiom(),
 			new UsilFunctionIdioms(),

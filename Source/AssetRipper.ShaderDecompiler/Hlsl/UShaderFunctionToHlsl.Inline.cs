@@ -470,6 +470,21 @@ internal sealed partial class UShaderFunctionToHlsl
 	}
 
 	/// <summary>
+	/// Reads the left operand of a sum or difference: an inlined sum there needs no parentheses, because <c>a + b + c</c>
+	/// adds <c>a + b</c> first.
+	/// </summary>
+	private static string ReadLeftOfSum(UsilOperand operand, UsilValueKind kind)
+	{
+		string value = Read(operand, kind, true);
+		if (operand.InlineExpression is null || operand.Negative || operand.AbsoluteValue || !value.StartsWith('('))
+		{
+			return value;
+		}
+		string inner = WithoutOuterParentheses(value);
+		return inner.Length == value.Length - 2 && GetPrecedence(inner) == AdditivePrecedence ? inner : value;
+	}
+
+	/// <summary>
 	/// The test of an inlined comparison read as a condition, such as <c>a &lt; b</c> for the mask of <c>a &lt; b</c>, or null
 	/// when the operand is not one whole comparison.
 	/// </summary>

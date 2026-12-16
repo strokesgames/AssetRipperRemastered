@@ -50,15 +50,78 @@ internal sealed class UsilExpressionFolder : IUsilOptimizer
 			return false;
 		}
 		List<UsilInstruction> instructions = shader.Instructions;
+		HashSet<int> refused = [];
+		while (true)
+		{
+			Dictionary<int, int> readers = Fold(defUse, refused);
+			// A value whose computation would move past a statement is refused, and the folding runs again, because the
+			// values inlined into others decide which writes in between matter.
+			List<int> moved = [.. readers.Where(pair => !IsAdjacent(readers, pair.Key, pair.Value)).Select(pair => pair.Key)];
+			if (moved.Count == 0)
+			{
+				return readers.Count > 0;
+			}
+			refused.UnionWith(moved);
+			foreach (UsilInstruction instruction in instructions)
+			{
+				instruction.IsInlined = false;
+				foreach (UsilOperand source in instruction.SrcOperands)
+				{
+					source.InlinedDefinition = null;
+				}
+			}
+		}
+	}
+
+	/// <summary>
+	/// Whether every instruction between a value and its reader is inlined into the same statement, so the statement
+	/// computes its values in the order the program did and nothing else runs in between.
+	/// </summary>
+	/// <remarks>
+	/// The Direct3D compiler schedules and packs instructions in the order of the source, so moving a computation past
+	/// other statements can change which instructions it pairs into one vector instruction.
+	/// </remarks>
+	private static bool IsAdjacent(Dictionary<int, int> readers, int definition, int reader)
+	{
+		int statement = GetStatement(readers, definition);
+		for (int i = definition + 1; i < reader; i++)
+		{
+			if (GetStatement(readers, i) != statement)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/// <summary>
+	/// The statement an instruction's value is written in: the instruction itself, or the statement of its reader.
+	/// </summary>
+	private static int GetStatement(Dictionary<int, int> readers, int index)
+	{
+		while (readers.TryGetValue(index, out int reader))
+		{
+			index = reader;
+		}
+		return index;
+	}
+
+	/// <summary>
+	/// Marks the values to inline, except those in <paramref name="refused"/>.
+	/// </summary>
+	/// <returns>The reader of each inlined value, by instruction index.</returns>
+	private static Dictionary<int, int> Fold(UsilDefUse defUse, HashSet<int> refused)
+	{
+		List<UsilInstruction> instructions = defUse.Instructions;
 		// The register reads each instruction's expression performs, with the reads of the values inlined into it.
 		Dictionary<UsilInstruction, List<UsilOperand>> reads = new(ReferenceEqualityComparer.Instance);
 		// The estimated length of each inlined instruction's expression.
 		Dictionary<UsilInstruction, int> lengths = new(ReferenceEqualityComparer.Instance);
-		bool changed = false;
+		Dictionary<int, int> readers = [];
 		for (int i = 0; i < instructions.Count; i++)
 		{
 			UsilInstruction definition = instructions[i];
-			if (!UsilInlining.CanInlineDefinition(definition) || !TryFindReader(defUse, i, out int reader, out UsilOperand? operand))
+			if (refused.Contains(i) || !UsilInlining.CanInlineDefinition(definition) || !TryFindReader(defUse, i, out int reader, out UsilOperand? operand))
 			{
 				continue;
 			}
@@ -78,9 +141,9 @@ internal sealed class UsilExpressionFolder : IUsilOptimizer
 			}
 			definition.IsInlined = true;
 			reads[definition] = definitionReads;
-			changed = true;
+			readers.Add(i, reader);
 		}
-		return changed;
+		return readers;
 	}
 
 	/// <summary>
@@ -168,7 +231,62 @@ internal sealed class UsilExpressionFolder : IUsilOptimizer
 		UsilInstruction readerInstruction = defUse.Instructions[reader];
 		UsilOperand read = operand;
 		int sourceIndex = readerInstruction.SrcOperands.FindIndex(source => ReferenceEquals(source, read));
-		return UsilInlining.CanReadInline(readerInstruction, sourceIndex);
+		return UsilInlining.CanReadInline(readerInstruction, sourceIndex) && !GivesConstantsToFold(definition, readerInstruction, sourceIndex);
+	}
+
+	/// <summary>
+	/// Whether inlining would put a constant of <paramref name="definition"/> into an operation of the same kind in its
+	/// reader, such as <c>(a + 1.0) + b</c> or <c>(a * 0.5) * b</c>, or a division into a product.
+	/// </summary>
+	/// <remarks>
+	/// The Direct3D compiler reorders such expressions to fold their constants (<c>(a + b) + 1.0</c>) or turns
+	/// <c>a * (1.0 / b)</c> into <c>a / b</c>, which rounds differently. It does not when the values are separate
+	/// assignments, as in the original program, so these values stay assignments.
+	/// </remarks>
+	private static bool GivesConstantsToFold(UsilInstruction definition, UsilInstruction reader, int index)
+	{
+		OperationKind context = reader.InstructionType switch
+		{
+			UsilInstructionType.Add or UsilInstructionType.Subtract => OperationKind.Additive,
+			UsilInstructionType.Multiply or UsilInstructionType.Divide => OperationKind.Multiplicative,
+			UsilInstructionType.MultiplyAdd => index == 2 ? OperationKind.Additive : OperationKind.Multiplicative,
+			UsilInstructionType.And or UsilInstructionType.Or or UsilInstructionType.Xor => OperationKind.Bitwise,
+			UsilInstructionType.Minimum => OperationKind.Minimum,
+			UsilInstructionType.Maximum => OperationKind.Maximum,
+			_ => OperationKind.Other,
+		};
+		if (context == OperationKind.Other)
+		{
+			return false;
+		}
+		if (definition.InstructionType == UsilInstructionType.Divide && context == OperationKind.Multiplicative)
+		{
+			return true;
+		}
+		bool hasConstant = definition.SrcOperands.Any(operand => operand.IsImmediate);
+		OperationKind kind = definition.InstructionType switch
+		{
+			UsilInstructionType.Add or UsilInstructionType.Subtract or UsilInstructionType.MultiplyAdd => OperationKind.Additive,
+			UsilInstructionType.Multiply or UsilInstructionType.Divide => OperationKind.Multiplicative,
+			UsilInstructionType.And or UsilInstructionType.Or or UsilInstructionType.Xor => OperationKind.Bitwise,
+			UsilInstructionType.Minimum => OperationKind.Minimum,
+			UsilInstructionType.Maximum => OperationKind.Maximum,
+			_ => OperationKind.Other,
+		};
+		return hasConstant && kind == context;
+	}
+
+	/// <summary>
+	/// The kinds of operations the compiler reassociates.
+	/// </summary>
+	private enum OperationKind
+	{
+		Other,
+		Additive,
+		Multiplicative,
+		Bitwise,
+		Minimum,
+		Maximum,
 	}
 
 	/// <summary>

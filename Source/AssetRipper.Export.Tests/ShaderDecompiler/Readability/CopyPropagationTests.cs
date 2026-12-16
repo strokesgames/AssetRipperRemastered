@@ -112,4 +112,38 @@ internal class CopyPropagationTests
 
 		await Assert.That(hlsl).Contains("[branch] if (");
 	}
+
+	[Test]
+	public async Task ComponentsCopiedToAnOutputAreWrittenToTheOutput()
+	{
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Add, Temp(1, 0), Input(0, 0), Input(0, 1)),
+			Instruction(UsilInstructionType.Multiply, Temp(1, 1), Input(0, 2), Input(0, 3)),
+			Instruction(UsilInstructionType.Move, Output(0, 2, 0), Temp(1, 0, 1))));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("out0.z = in0.x + in0.y;");
+			await Assert.That(hlsl).Contains("out0.x = in0.z * in0.w;");
+			await Assert.That(hlsl).DoesNotContain("tmp1");
+		}
+	}
+
+	[Test]
+	public async Task OutputWrittenBetweenStaysACopy()
+	{
+		// The output is written again between the computation and the copy, so the copy must stay the last write.
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Multiply, Temp(1, 0), Input(0, 0), Input(0, 1)),
+			Instruction(UsilInstructionType.Move, Output(0, 0), Input(0, 2)),
+			Instruction(UsilInstructionType.Move, Output(0, 0), Temp(1, 0))));
+
+		int between = hlsl.IndexOf("out0.x = in0.z;", StringComparison.Ordinal);
+		int last = hlsl.IndexOf("out0.x = tmp1.x;", StringComparison.Ordinal);
+		using (Assert.Multiple())
+		{
+			await Assert.That(between).IsGreaterThan(0).Because(hlsl);
+			await Assert.That(last).IsGreaterThan(between).Because(hlsl);
+		}
+	}
 }

@@ -140,10 +140,10 @@ internal sealed partial class UShaderFunctionToHlsl
 				}
 				break;
 			case UsilInstructionType.Add:
-				Assign(inst, WrapSaturate(inst, $"{Read(s[0], arithmetic, true)} + {Read(s[1], arithmetic, true)}"), arithmetic);
+				Assign(inst, WrapSaturate(inst, $"{ReadLeftOfSum(s[0], arithmetic)} + {Read(s[1], arithmetic, true)}"), arithmetic);
 				break;
 			case UsilInstructionType.Subtract:
-				Assign(inst, WrapSaturate(inst, $"{Read(s[0], arithmetic, true)} - {Parenthesize(Read(s[1], arithmetic, true))}"), arithmetic);
+				Assign(inst, WrapSaturate(inst, $"{ReadLeftOfSum(s[0], arithmetic)} - {Parenthesize(Read(s[1], arithmetic, true))}"), arithmetic);
 				break;
 			case UsilInstructionType.Multiply:
 				Assign(inst, WrapSaturate(inst, $"{Parenthesize(Read(s[0], arithmetic, true))} * {Parenthesize(Read(s[1], arithmetic, true))}"), arithmetic);
