@@ -58,7 +58,7 @@ internal class UnityIncludeResolverTests
 			using (Assert.Multiple())
 			{
 				await Assert.That(compiled.Success).IsTrue().Because(compiled.Messages);
-				await Assert.That(Encoding.UTF8.GetString(preprocessed.Bytecode)).Contains("float4 _Color;");
+				await Assert.That(Encoding.UTF8.GetString(preprocessed.Bytecode)).Contains("GetColor").Because("the nested include is part of the preprocessed text");
 			}
 		}
 		finally
