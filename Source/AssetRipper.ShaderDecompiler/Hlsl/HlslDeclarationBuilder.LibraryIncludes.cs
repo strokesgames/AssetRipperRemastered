@@ -34,6 +34,11 @@ internal sealed partial class HlslDeclarationBuilder
 	private readonly List<Item> libraryItems = [];
 
 	/// <summary>
+	/// The layout of each buffer merged over all variants, built once for the variants that <see cref="GetVariantLayout"/> asks for.
+	/// </summary>
+	private readonly Dictionary<string, ConstantBufferLayout> mergedLayouts = new(StringComparer.Ordinal);
+
+	/// <summary>
 	/// Lets the pass include <paramref name="value"/> instead of declaring what it declares, when the programs allow it.
 	/// The code to check against the library's names is given by <see cref="SetSharedLayouts"/>.
 	/// </summary>
@@ -313,13 +318,17 @@ internal sealed partial class HlslDeclarationBuilder
 	/// </summary>
 	private ConstantBufferLayout GetVariantLayout(int variant, string name)
 	{
-		ConstantBufferLayout merged = new();
-		foreach (Stage stage in variants.SelectMany(v => v))
+		if (!mergedLayouts.TryGetValue(name, out ConstantBufferLayout? merged))
 		{
-			if (stage.Parameters.FindConstantBuffer(name) is { } buffer)
+			merged = new ConstantBufferLayout();
+			foreach (Stage stage in variants.SelectMany(v => v))
 			{
-				merged.Add(buffer, true);
+				if (stage.Parameters.FindConstantBuffer(name) is { } buffer)
+				{
+					merged.Add(buffer, true);
+				}
 			}
+			mergedLayouts.Add(name, merged);
 		}
 		if (!merged.HasConflict)
 		{
