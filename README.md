@@ -10,7 +10,7 @@ AssetRipperRemastered is not made, endorsed or supported by the AssetRipper main
 
 ## Download and run
 
-Download the archive for your platform from the [Releases](https://github.com/strokesgames/AssetRipperRemastered/releases) page. 2.0.0-remastered.1 was a pre-release; 2.0.0-remastered.2 is the first regular release.
+Download the archive for your platform from the [Releases](https://github.com/strokesgames/AssetRipperRemastered/releases) page. 2.0.0-remastered.1 was a pre-release; every release since 2.0.0-remastered.2 is a regular release.
 
 | Platform | Archive |
 |---|---|
@@ -50,16 +50,16 @@ The version is shown at the bottom of every page, for example "AssetRipperRemast
 
 ## What's different from AssetRipper
 
-- **Upstream changes arrive sooner.** AssetRipper's improvements and fixes are merged in regularly. The current release, 2.0.0-remastered.2, like the first, is AssetRipper 2.0.0 plus the 83 upstream commits made since that release (up to 2026-12-13), including the hardening of the local web server against cross-site requests and support for newer serialized file formats.
-- **Extra fixes.** Bugs found on real games are fixed here, for example WAV files with empty header sizes and `[SerializeReference]` fields that hold Unity objects. See [CHANGELOG.md](CHANGELOG.md).
-- **Extra features**, listed below. They are optional: settings on the Additional Features tab of the Settings page, and new buttons and sections on the Commands page. Only Static Mesh Separation and the update check are on by default; with Static Mesh Separation and the other new recovery settings off, and a Shader Export Format other than Decompilation (Beta), exports match upstream AssetRipper's, apart from the bug fixes listed in the [changelog](CHANGELOG.md).
+- **Upstream changes arrive sooner.** AssetRipper's improvements and fixes are merged in regularly. The current release, 2.0.0-remastered.3, is AssetRipper 2.0.0 plus the 86 upstream commits made since that release (up to 2026-12-14), including the hardening of the local web server against cross-site requests and support for newer serialized file formats.
+- **Extra fixes.** Bugs found on real games are fixed here, for example WAV files with empty header sizes, Unity 6 PlayerSettings, the rendering layers of URP lights and decals, and decompiled Netcode and Mirror scripts that C# rejected. See [CHANGELOG.md](CHANGELOG.md).
+- **Extra features**, listed below. They are optional: settings on the Additional Features tab of the Settings page, and new buttons and sections on the Commands page. Only Static Mesh Separation and the update check are on by default; with Static Mesh Separation and the other new recovery settings off, and a Shader Export Format other than Decompilation (Beta), exports match upstream AssetRipper's, apart from the bug fixes listed in the [changelog](CHANGELOG.md), such as Unity 6 PlayerSettings, rendering layer masks and decompiled scripts that C# would reject.
 - **Small behavior changes.** Exports started from the web interface are written to a staging folder next to the destination and replace it only once they are complete, and only one export runs at a time. At startup the program asks GitHub whether a newer AssetRipperRemastered release exists; this can be turned off.
 
 ## Features
 
 | Feature | What it does | Details |
 |---|---|---|
-| **Shader Decompilation** (beta) | The Decompilation (Beta) shader export format: exports shaders as ShaderLab with HLSL rebuilt from their compiled programs instead of dummy shaders, from Direct3D 11 (DXBC and DXIL), Vulkan, OpenGL ES/Core and Metal programs. Any shader that can't be decompiled gets the usual dummy shader, and a report lists every shader with its status. Shader Graph Reconstruction (beta, experimental) also rebuilds editable URP Lit and Unlit graphs; they are reconstructions, not the original graphs. | [Report](Remastered/Reports/ShaderDecompilation.md) |
+| **Shader Decompilation** (beta) | The Decompilation (Beta) shader export format: exports shaders as ShaderLab with readable HLSL rebuilt from their compiled programs instead of dummy shaders, from Direct3D 11 (DXBC and DXIL, geometry and tessellation stages included), Vulkan, OpenGL ES/Core and Metal programs, and compute shaders as `.compute` files. Any shader that can't be decompiled gets the usual dummy shader, and a report lists every shader and compute shader with its status. Shader Graph Reconstruction (beta, experimental) also rebuilds editable URP and HDRP Lit and Unlit graphs; they are reconstructions, not the original graphs. | [Report](Remastered/Reports/ShaderDecompilation.md) |
 | **Static Mesh Separation** (on by default) | Unity merges static geometry into "Combined Mesh" objects when it builds a game. This splits them back into the individual meshes and rewires every renderer. | [Report](Remastered/Reports/StaticMeshSeparation_FinalReport.md), [spec](Remastered/Reports/StaticMeshSeparation_Spec.md) |
 | **Script Content Level 3** | Recovers IL2CPP method bodies, but only where the result can be checked: compiler-generated members are rebuilt from metadata, and simple methods are recovered from x86-64 machine code and verified against it. Everything else stays a safe stub, and a report explains why. | [Report](Remastered/Reports/Level3_Reconstruction_FinalReport.md) |
 | **Just Make It Compile** | Turns game scripts into compile-safe shells: fields, signatures and Unity callbacks are kept, and method bodies become stubs, so the exported project compiles on its first import in most cases. | [Report](Remastered/Reports/JustMakeItCompile_Report.md) |
@@ -115,7 +115,7 @@ AssetRipperRemastered reads what AssetRipper reads. AssetRipper states that it s
 
 ## Testing
 
-- 2,080 automated tests (TUnit) run on GitHub Actions on every push to `main` ([remastered-ci.yml](.github/workflows/remastered-ci.yml)).
+- 2,989 automated tests (TUnit) run on GitHub Actions on every push to `main` ([remastered-ci.yml](.github/workflows/remastered-ci.yml)).
 - A test project built with Unity 2021.3, 2022.3, 6000.0 and 6000.3, as Mono and IL2CPP games, is exported and re-imported into the same Unity version, then compared with the original project.
 - The same test project built with Unity 7000.0.0a23 as a CoreCLR game is re-imported into Unity 7 (see above), and an exported `.unitypackage` is imported into a new Unity 6000.0 project with 0 import errors.
 - Real games, including Content Warning, Lethal Company, Among Us and the Shift At Midnight demo.
