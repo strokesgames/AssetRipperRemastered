@@ -43,6 +43,7 @@ internal sealed partial class VulkanComputeKernelBackend : IComputeKernelBackend
 		SpirvToUsil converter = new(module, entryPoint, bindings, VulkanInterface.Create([], null, null));
 		converter.Convert();
 		UsilConditionalJumpFixer.Apply(converter.Program);
+		UsilRawLoadMerger.Apply(converter.Program);
 		UsilCounterBufferResolver.Resolve(converter.Program);
 		UsilOptimizerApplier.Apply(converter.Program, bindings.Parameters);
 		string profile = converter.Program.RequiredFeatures.Count > 0 ? "cs_6_0" : "cs_5_0";

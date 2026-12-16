@@ -250,6 +250,48 @@ internal class VulkanComputeKernelTests
 		}
 	}
 
+	private const string Load4Source = """
+		RWByteAddressBuffer _Raw;
+		[numthreads(16, 1, 1)]
+		void CSMain(uint3 id : SV_DispatchThreadID)
+		{
+			uint address = id.x << 4;
+			uint4 words = _Raw.Load4(address);
+			_Raw.Store(address, words.x + words.y + words.z + words.w);
+		}
+		""";
+
+	[Test]
+	public async Task TheWordLoadsOfALoad4OfAVulkanKernelAreOneLoadAgain()
+	{
+		// HLSLcc reads the four words of the load one by one.
+		VulkanComputeKernels kernel = new();
+		SpirvBuilderAlias b = new(kernel);
+		uint raw = kernel.StorageBuffer("_Raw_origX0X", 0, 0, true);
+		uint function = kernel.Begin();
+		uint id = kernel.LoadThreadIdX();
+		uint address = b.Builder.Op(SpirvOp.ShiftLeftLogical, b.Builder.UInt, id, b.Builder.UIntConstant(4));
+		uint word = b.Builder.Op(SpirvOp.ShiftRightLogical, b.Builder.UInt, address, b.Builder.UIntConstant(2));
+		uint sum = 0;
+		for (uint k = 0; k < 4; k++)
+		{
+			uint index = k == 0 ? word : b.Builder.Op(SpirvOp.IAdd, b.Builder.UInt, b.Builder.Op(SpirvOp.ShiftRightLogical, b.Builder.UInt, address, b.Builder.UIntConstant(2)), b.Builder.UIntConstant(k));
+			uint value = b.Builder.Load(b.Builder.UInt, b.Builder.Chain(SpirvStorageClass.Uniform, b.Builder.UInt, raw, b.Builder.IntConstant(0), index));
+			sum = k == 0 ? value : b.Builder.Op(SpirvOp.IAdd, b.Builder.UInt, sum, value);
+		}
+		b.Builder.Store(b.Builder.Chain(SpirvStorageClass.Uniform, b.Builder.UInt, raw, b.Builder.IntConstant(0), word), sum);
+		byte[] code = kernel.End(function, 16, 1, 1);
+		ComputeTestShaders.Program program = new(code, [""], [], [("_Raw", VulkanComputeKernels.ViewBinding(0), -1)], ThreadGroupSize: [16, 1, 1]);
+
+		(ShaderDecompilationResult result, ProgramMatch match) = Decompile(program, Load4Source);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Text).Contains("_Raw.Load4(");
+			await ComputeRoundTrip.AssertSameProgram(match, result.Text);
+		}
+	}
+
 	[Test]
 	public async Task NumWorkgroupsHasNoDirect3DEquivalentAndMakesTheKernelPartial()
 	{

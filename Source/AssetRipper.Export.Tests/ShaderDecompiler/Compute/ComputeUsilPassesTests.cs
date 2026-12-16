@@ -109,6 +109,61 @@ internal class ComputeUsilPassesTests
 		await Assert.That(merged).IsNull();
 	}
 
+	[Test]
+	[Arguments(false, 1)]
+	[Arguments(true, 2)]
+	public async Task WordLoadsOfConsecutiveWordsBecomeOneLoadUnlessMemoryIsWrittenBetweenThem(bool storeBetween, int expectedLoads)
+	{
+		UShaderProgram program = new();
+		program.Instructions.Add(Instruction(UsilInstructionType.LoadResourceRaw, Register(UsilOperandType.TempRegister, 0, 0), Register(UsilOperandType.TempRegister, 1, 0), Register(UsilOperandType.UavRegister, 0, 0)));
+		program.Instructions.Add(Instruction(UsilInstructionType.Add, Register(UsilOperandType.TempRegister, 2, 0), Register(UsilOperandType.TempRegister, 1, 0), Immediate(4)));
+		if (storeBetween)
+		{
+			program.Instructions.Add(Instruction(UsilInstructionType.StoreRaw, null, Register(UsilOperandType.UavRegister, 0, 0), Register(UsilOperandType.TempRegister, 2, 0), Immediate(7)));
+		}
+		program.Instructions.Add(Instruction(UsilInstructionType.LoadResourceRaw, Register(UsilOperandType.TempRegister, 3, 0), Register(UsilOperandType.TempRegister, 2, 0), Register(UsilOperandType.UavRegister, 0, 0)));
+
+		UsilRawLoadMerger.Apply(program);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(program.Instructions.Count(i => i.InstructionType == UsilInstructionType.LoadResourceRaw)).IsEqualTo(expectedLoads);
+			if (!storeBetween)
+			{
+				UsilInstruction load = program.Instructions[0];
+				await Assert.That(load.DestOperand!.RegisterIndex).IsEqualTo(4);
+				await Assert.That(load.SrcOperands[1].Mask).IsEquivalentTo([0, 1], CollectionOrdering.Matching);
+				await Assert.That(program.Instructions.Select(i => i.InstructionType)).IsEquivalentTo(
+					[UsilInstructionType.LoadResourceRaw, UsilInstructionType.Move, UsilInstructionType.Add, UsilInstructionType.Move], CollectionOrdering.Matching);
+				await Assert.That(program.Locals.Single().Name).IsEqualTo("tmp4");
+			}
+		}
+	}
+
+	private static UsilInstruction Instruction(UsilInstructionType type, UsilOperand? destination, params UsilOperand[] sources)
+	{
+		UsilInstruction instruction = Control(type);
+		instruction.DestOperand = destination;
+		instruction.SrcOperands.AddRange(sources);
+		return instruction;
+	}
+
+	private static UsilOperand Register(UsilOperandType type, int register, params int[] mask)
+	{
+		UsilOperand operand = new();
+		operand.OperandType = type;
+		operand.RegisterIndex = register;
+		operand.Mask = mask;
+		return operand;
+	}
+
+	private static UsilOperand Immediate(int value)
+	{
+		UsilOperand operand = new(value);
+		operand.Mask = [0];
+		return operand;
+	}
+
 	private static UsilInstruction Control(UsilInstructionType type)
 	{
 		UsilInstruction instruction = new();
