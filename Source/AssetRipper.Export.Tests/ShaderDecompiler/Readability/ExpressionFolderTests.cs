@@ -141,6 +141,37 @@ internal class ExpressionFolderTests
 	}
 
 	[Test]
+	public async Task ComparisonInALoopExitStaysAnAssignment()
+	{
+		// Inside a loop exit the compiler would load the compared constant once before the loop, which adds an instruction.
+		UsilInstruction exit = Instruction(UsilInstructionType.IfTrue, null, Temp(0, 0));
+		exit.IsConditionalJump = true;
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Loop, null),
+			Instruction(UsilInstructionType.GreaterThanOrEqual, Temp(0, 0), Input(0, 0), Input(0, 1)),
+			exit,
+			Instruction(UsilInstructionType.Break, null),
+			Instruction(UsilInstructionType.EndIf, null),
+			Instruction(UsilInstructionType.Move, Output(0, 0), Input(0, 2)),
+			Instruction(UsilInstructionType.Break, null),
+			Instruction(UsilInstructionType.EndLoop, null)));
+
+		await Assert.That(hlsl).Contains("tmp0.x != 0u) {");
+	}
+
+	[Test]
+	public async Task ComparisonsInAChainOfAndsStayAssignments()
+	{
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.GreaterThanOrEqual, Temp(0, 0), Input(0, 0), Input(0, 1)),
+			Instruction(UsilInstructionType.GreaterThanOrEqual, Temp(0, 1), Input(0, 2), Input(0, 3)),
+			Instruction(UsilInstructionType.And, Temp(1, 0), Temp(0, 0), Temp(0, 1)),
+			Instruction(UsilInstructionType.Move, Output(0, 0), Temp(1, 0))));
+
+		await Assert.That(hlsl).Contains("tmp0.x = (in0.x >= in0.y) ? 0xFFFFFFFFu : 0u;");
+	}
+
+	[Test]
 	public async Task ScalarIsBroadcastWhereTheRegisterWas()
 	{
 		string hlsl = ApplyAndWrite(Program(

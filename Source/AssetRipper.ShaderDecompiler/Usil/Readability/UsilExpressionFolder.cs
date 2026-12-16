@@ -231,7 +231,28 @@ internal sealed class UsilExpressionFolder : IUsilOptimizer
 		UsilInstruction readerInstruction = defUse.Instructions[reader];
 		UsilOperand read = operand;
 		int sourceIndex = readerInstruction.SrcOperands.FindIndex(source => ReferenceEquals(source, read));
-		return UsilInlining.CanReadInline(readerInstruction, sourceIndex) && !GivesConstantsToFold(definition, readerInstruction, sourceIndex);
+		return UsilInlining.CanReadInline(readerInstruction, sourceIndex) && !GivesConstantsToFold(definition, readerInstruction, sourceIndex)
+			&& !IsRegroupedCondition(definition, readerInstruction);
+	}
+
+	/// <summary>
+	/// Whether inlining would give the compiler a condition it compiles differently from the original: a value in a loop
+	/// exit, where it moves the operands' loads out of the loop, or a comparison or bit operation inside a chain of bit
+	/// operations, which it regroups and packs into vector comparisons.
+	/// </summary>
+	/// <remarks>
+	/// Both forms compute the same bits; they are kept as assignments so the program compiles to the original instructions.
+	/// </remarks>
+	private static bool IsRegroupedCondition(UsilInstruction definition, UsilInstruction reader)
+	{
+		if (reader.InstructionType is UsilInstructionType.IfTrue or UsilInstructionType.IfFalse && reader.IsConditionalJump)
+		{
+			return true;
+		}
+		// A comparison ANDed with a constant is a selection of the constant, not a chain.
+		return reader.InstructionType is UsilInstructionType.And or UsilInstructionType.Or or UsilInstructionType.Xor
+			&& !reader.SrcOperands.Any(operand => operand.IsImmediate)
+			&& (definition.IsComparisonType() || definition.InstructionType is UsilInstructionType.And or UsilInstructionType.Or or UsilInstructionType.Xor);
 	}
 
 	/// <summary>
