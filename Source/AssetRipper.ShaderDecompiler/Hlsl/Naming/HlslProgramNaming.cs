@@ -381,8 +381,12 @@ internal sealed partial class HlslProgramNaming
 	{
 		declarations = new Dictionary<UsilInstruction, string>(ReferenceEqualityComparer.Instance);
 		(int End, bool InSwitch)[] blocks = GetBlocks(program.Instructions);
-		List<UsilLocal> variables = [];
-		foreach (HlslTemporaryVariable variable in webs.Variables)
+		// The variables are declared in the order of the registers they come from, the float ones before the uint ones, as
+		// the register variables were: the compiler's register allocation follows the order of the declarations, and other
+		// orders change the moves of some recompiled programs.
+		List<UsilLocal> floats = [];
+		List<UsilLocal> integers = [];
+		foreach (HlslTemporaryVariable variable in webs.Variables.OrderBy(v => v.Register))
 		{
 			UsilVariableName name = names[variable];
 			string size = variable.Width > 1 ? variable.Width.ToString(CultureInfo.InvariantCulture) : string.Empty;
@@ -393,13 +397,14 @@ internal sealed partial class HlslProgramNaming
 			}
 			if (variable.UsesFloatStorage)
 			{
-				variables.Add(new UsilLocal($"float{size}", name.FloatName, UsilLocalType.Vector4));
+				floats.Add(new UsilLocal($"float{size}", name.FloatName, UsilLocalType.Vector4));
 			}
 			if (variable.UsesIntegerStorage)
 			{
-				variables.Add(new UsilLocal($"uint{size}", name.IntegerName, UsilLocalType.Vector4));
+				integers.Add(new UsilLocal($"uint{size}", name.IntegerName, UsilLocalType.Vector4));
 			}
 		}
+		List<UsilLocal> variables = [.. floats, .. integers];
 
 		List<UsilLocal> locals = [];
 		bool inserted = false;

@@ -98,6 +98,44 @@ internal class HlslProgramNamingTests
 	}
 
 	[Test]
+	public async Task LocalsAreDeclaredInRegisterOrderWithFloatsFirst()
+	{
+		// The compiler's register allocation follows the order of the declarations, so they keep the order of the registers.
+		UsilOperand integerX = Temp(2, 0);
+		UsilOperand integerY = Temp(2, 1);
+		UsilOperand integerXy = Temp(2, 0, 1);
+		foreach (UsilOperand operand in (UsilOperand[])[integerX, integerY, integerXy])
+		{
+			operand.IntegerStorage = true;
+			operand.ValueKind = UsilValueKind.UInt;
+		}
+		UShaderProgram program = Program(
+			Instruction(UsilInstructionType.Move, Temp(1, 0), Input(0, 0)),
+			Instruction(UsilInstructionType.Move, Temp(1, 1), Input(0, 1)),
+			Instruction(UsilInstructionType.Move, Output(0, 0, 1), Temp(1, 0, 1)),
+			Instruction(UsilInstructionType.Move, integerX, Input(0, 2)),
+			Instruction(UsilInstructionType.Move, integerY, Input(0, 3)),
+			Instruction(UsilInstructionType.Move, Output(1, 0, 1), integerXy),
+			Instruction(UsilInstructionType.Move, Temp(0, 0), Input(1, 0)),
+			Instruction(UsilInstructionType.Move, Temp(0, 1), Input(1, 1)),
+			Instruction(UsilInstructionType.Move, Output(2, 0, 1), Temp(0, 0, 1)));
+
+		HlslProgramNaming naming = HlslProgramNaming.Apply(program, NoMembers, NoMembers);
+		try
+		{
+			string[] order = [.. naming.Naming!.Locals.Select(l => l.Name)];
+			string register0 = program.Instructions[6].DestOperand!.ToString()[..^2];
+			string register1 = program.Instructions[0].DestOperand!.ToString()[..^2];
+			string register2 = integerX.ToString()[..^2];
+			await Assert.That(order.SequenceEqual([register0, register1, register2])).IsTrue().Because(string.Join(", ", order));
+		}
+		finally
+		{
+			naming.Restore();
+		}
+	}
+
+	[Test]
 	public async Task RestoreGivesOperandsBackTheirRegisterNames()
 	{
 		UShaderProgram program = Program(
