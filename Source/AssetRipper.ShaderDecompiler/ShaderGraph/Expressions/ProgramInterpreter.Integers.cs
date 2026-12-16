@@ -1,4 +1,5 @@
 using AssetRipper.ShaderDecompiler.Usil;
+using System.Runtime.CompilerServices;
 
 namespace AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 
@@ -90,6 +91,90 @@ internal sealed partial class ProgramInterpreter
 			value = factory.Unary(SgOp.Absolute, value);
 		}
 		return operand.Negative ? IntegerNegate(value) : value;
+	}
+
+	/// <summary>
+	/// The bits of -0, which a float constant does not keep apart from 0.
+	/// </summary>
+	private const uint NegativeZeroBits = 0x80000000u;
+
+	private readonly Dictionary<SgExpression, SgExpression> floatViews = [];
+
+	/// <summary>
+	/// Reads lane <paramref name="i"/> of an operand of an instruction that copies or tests bits: a typeless move (<c>mov</c>,
+	/// <c>movc</c>), a bitwise operation or a condition.
+	/// </summary>
+	/// <remarks>
+	/// The converter types a typeless immediate by guessing from its bits, and -0 (<c>0x80000000</c>, a sign mask) is read as a
+	/// float. A float constant treats -0 as 0, so an immediate whose bits are not 0 or a normal float stays bits, as
+	/// <see cref="ReadRaw"/> keeps them for integer immediates, and registers are copied as they are; integer instructions that read
+	/// the moved value then see the sign bit, and float instructions read it through <see cref="FloatView"/>. Operands with
+	/// modifiers are float moves and are read as floats.
+	/// </remarks>
+	private SgExpression ReadTypeless(UsilOperand operand, int i, State state)
+	{
+		if (operand.AbsoluteValue || operand.Negative)
+		{
+			return Read(operand, i, state);
+		}
+		if (operand.OperandType == UsilOperandType.ImmediateFloat)
+		{
+			float value = operand.ImmFloat[Math.Min(i, operand.ImmFloat.Length - 1)];
+			uint bits = BitConverter.SingleToUInt32Bits(value);
+			if (bits != 0 && !float.IsNormal(value))
+			{
+				return factory.IntegerConstant(bits);
+			}
+		}
+		return ReadRaw(operand, i, state);
+	}
+
+	/// <summary>
+	/// <paramref name="value"/> as a float operation or a float output reads it: the bits of -0, alone or as a branch of a
+	/// selection, are the float constant 0.
+	/// </summary>
+	/// <remarks>
+	/// Float operations do not tell -0 from 0 here, just as <see cref="SgExpressionFactory.Constant"/> does not, so a moved sign
+	/// mask only matters to integer instructions, which read the bits with <see cref="ReadInteger"/>. Without this, a -0 that a
+	/// shader writes to a color would become an integer constant that no graph node can express.
+	/// </remarks>
+	private SgExpression FloatView(SgExpression value)
+	{
+		if (value.Op == SgOp.IntegerConstant && value.Bits == NegativeZeroBits)
+		{
+			return factory.Constant(0);
+		}
+		if (value.Op != SgOp.Select)
+		{
+			return value;
+		}
+		if (floatViews.TryGetValue(value, out SgExpression? known))
+		{
+			return known;
+		}
+		RuntimeHelpers.EnsureSufficientExecutionStack();
+		SgExpression whenTrue = FloatView(value.Children[1]);
+		SgExpression whenFalse = FloatView(value.Children[2]);
+		SgExpression view = ReferenceEquals(whenTrue, value.Children[1]) && ReferenceEquals(whenFalse, value.Children[2])
+			? value
+			: factory.Select(value.Children[0], whenTrue, whenFalse);
+		floatViews[value] = view;
+		return view;
+	}
+
+	/// <summary>
+	/// <paramref name="value"/> as a boolean when it is the front face mask.
+	/// </summary>
+	/// <remarks>
+	/// <c>SV_IsFrontFace</c> has all bits set for a front face and none for a back face, so a bitwise operation on it is a logical
+	/// one, and <c>and</c> with a value selects the value or zero, the way the comparison masks are read. The test is the one
+	/// <see cref="Truthy"/> makes, which becomes the Is Front Face node.
+	/// </remarks>
+	private SgExpression AsMask(SgExpression value)
+	{
+		return value.Op == SgOp.Source && value.Source.Kind == SgSourceKind.Semantic && value.Source.Name == SgSource.FrontFace
+			? Truthy(value)
+			: value;
 	}
 
 	/// <summary>

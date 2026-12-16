@@ -1,7 +1,9 @@
+using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Graph;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Properties;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Target;
+using AssetRipper.ShaderDecompiler.Usil;
 using System.Text;
 
 namespace AssetRipper.Export.Tests.ShaderDecompiler.ShaderGraph;
@@ -133,6 +135,161 @@ internal class IntegerArithmeticTests
 			{
 				await Assert.That(recompiled[lane]).IsSameReferenceAs(original[lane]).Because(code);
 			}
+		}
+	}
+
+	[Test]
+	public async Task ComparisonMasksMultipliedAsIntegersComputeTheSameValue()
+	{
+		// FXC turns each comparison into "and mask, l(1)" and multiplies the results with imul; a select of 1 and 0 written as
+		// floats would be "c ? asfloat(1u) : 0.0", whose denormal literal compilers fold to 0.
+		const string Source = """
+			cbuffer UnityPerMaterial
+			{
+				float _Scale;
+			};
+			float4 frag(float4 position : SV_POSITION, float4 uv : TEXCOORD0) : SV_Target
+			{
+				float v = uv.x * _Scale;
+				int a = (80.0 >= v) ? 1 : 0;
+				int b = (v >= 70.0) ? 1 : 0;
+				return float4(float(a * b), 0, 0, 1);
+			}
+			""";
+		(SgExpression[] original, SgExpression[] recompiled, string code) = RoundTrip(Source, "float _Scale;", [("_Scale", GraphPropertyType.Float)]);
+		List<SgExpression> nodes = SgExpressionQueries.Nodes(original);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(nodes.Any(n => n.Op == SgOp.IntegerMultiply)).IsTrue();
+			await Assert.That(nodes.Any(n => n.Op == SgOp.Select && n.Children[1].Op == SgOp.IntegerConstant)).IsTrue();
+			await Assert.That(recompiled[0]).IsSameReferenceAs(original[0]).Because(code);
+			await Assert.That(code).DoesNotContain("asfloat(1u)");
+		}
+	}
+
+	[Test]
+	public async Task SelectedIntegersAndSignMasksKeepTheirBits()
+	{
+		// The sign mask 0x80000000 is a typeless movc operand, which the converter reads as the float -0.
+		const string Source = """
+			cbuffer UnityPerMaterial
+			{
+				float _Scale;
+			};
+			float4 frag(float4 position : SV_POSITION, float4 uv : TEXCOORD0) : SV_Target
+			{
+				float x = uv.x * _Scale;
+				int i = (int)x;
+				int j = (int)(uv.y * _Scale);
+				uint sign = (uv.y > 0.5) ? 0x80000000u : 0u;
+				uint flip = (uv.y > 0.25) ? 0x80000000u : 1u;
+				uint five = (i < j) ? 5u : 0u;
+				return float4(asfloat(asuint(x) ^ sign), asfloat(asuint(x) ^ flip), float(five ^ (uint)(5 - i)), 1);
+			}
+			""";
+		(SgExpression[] original, SgExpression[] recompiled, string code) = RoundTrip(Source, "float _Scale;", [("_Scale", GraphPropertyType.Float)]);
+		List<SgExpression> nodes = SgExpressionQueries.Nodes(original);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(nodes.Any(n => n.Op == SgOp.Unknown)).IsFalse();
+			await Assert.That(nodes.Any(n => n.Op == SgOp.Select
+				&& n.Children.Any(c => c.Op == SgOp.IntegerConstant && c.Bits == 1)
+				&& n.Children.Any(c => c.Op == SgOp.IntegerConstant && c.Bits == 0x80000000u))).IsTrue().Because("the selection of the sign mask and 1 keeps the sign bit");
+			await Assert.That(SgExpressionQueries.Nodes([original[0]]).Any(n => n.Op == SgOp.IntegerConstant && n.Bits == 0x80000000u)).IsTrue()
+				.Because($"the sign mask selected by 'and' is flipped into the value: {original[0]}");
+			for (int lane = 0; lane < 3; lane++)
+			{
+				await Assert.That(recompiled[lane]).IsSameReferenceAs(original[lane]).Because(code);
+			}
+			await Assert.That(code).DoesNotContain("asfloat(0x80000000u)");
+			await Assert.That(code).DoesNotContain("asfloat(5u)");
+		}
+	}
+
+	[Test]
+	public async Task MovedNegativeZeroKeepsItsBitsForIntegersAndIsZeroForFloats()
+	{
+		// FXC folds a -0 that only float operations read, so the program is built by hand: typeless moves of l(-0.0), which the
+		// converter reads as a float immediate, as compiled shaders contain them.
+		SgExpressionFactory factory = new();
+		SgExpression input = factory.Source(new SgSource(SgSourceKind.Property, "_Value", 0));
+		UShaderProgram program = new();
+		program.Outputs.Add(new UsilInputOutput("float4", "target", "SV_Target", 0, 0xF, true, UsilValueKind.Float, "SV_Target", 0, 0));
+		program.Instructions.Add(Instruction(UsilInstructionType.Move, Register(UsilOperandType.TempRegister, 0), new UsilOperand(-0.0f)));
+		program.Instructions.Add(Instruction(UsilInstructionType.Xor, Register(UsilOperandType.OutputRegister, 0), Register(UsilOperandType.TempRegister, 0), Register(UsilOperandType.InputRegister, 0)));
+		program.Instructions.Add(Instruction(UsilInstructionType.Move, Register(UsilOperandType.OutputRegister, 1), Register(UsilOperandType.TempRegister, 0)));
+		program.Instructions.Add(Instruction(UsilInstructionType.Add, Register(UsilOperandType.OutputRegister, 2), Register(UsilOperandType.TempRegister, 0), Register(UsilOperandType.InputRegister, 0)));
+		program.Instructions.Add(Instruction(UsilInstructionType.MoveConditional, Register(UsilOperandType.OutputRegister, 3),
+			Register(UsilOperandType.InputRegister, 0), new UsilOperand(-0.0f), Register(UsilOperandType.InputRegister, 0)));
+
+		ProgramEvaluation evaluation = ProgramInterpreter.Evaluate(program, new ShaderParameters(), factory, (register, lane) => input, new HashSet<string>(StringComparer.Ordinal));
+		SgExpression[] target = GraphTestPrograms.Target(evaluation);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(target[0].Op).IsEqualTo(SgOp.BitXor).Because(target[0].ToString());
+			await Assert.That(target[0].Children.Any(c => c.Op == SgOp.IntegerConstant && c.Bits == 0x80000000u)).IsTrue().Because("xor reads the sign bit");
+			await Assert.That(target[1].Op).IsEqualTo(SgOp.Constant).Because(target[1].ToString());
+			await Assert.That(target[1].IsConstant(0)).IsTrue();
+			await Assert.That(target[2]).IsSameReferenceAs(input).Because(target[2].ToString());
+			await Assert.That(target[3].Op).IsEqualTo(SgOp.Select).Because(target[3].ToString());
+			await Assert.That(SgExpressionQueries.Nodes([target[3]]).Any(n => n.Op == SgOp.IntegerConstant)).IsFalse().Because(target[3].ToString());
+		}
+	}
+
+	/// <summary>
+	/// A register operand that reads or writes one component, as an instruction lane.
+	/// </summary>
+	private static UsilOperand Register(UsilOperandType type, int component)
+	{
+		UsilOperand operand = new();
+		operand.OperandType = type;
+		operand.RegisterIndex = 0;
+		operand.Mask = [component];
+		return operand;
+	}
+
+	private static UsilInstruction Instruction(UsilInstructionType type, UsilOperand destination, params UsilOperand[] sources)
+	{
+		UsilInstruction instruction = new();
+		instruction.InstructionType = type;
+		instruction.DestOperand = destination;
+		instruction.SrcOperands = [.. sources];
+		return instruction;
+	}
+
+	[Test]
+	public async Task FrontFaceMaskSelectsLikeTheIsFrontFaceBoolean()
+	{
+		// FXC writes "front ? 1.0 : 0.0" as "and r0.x, vFace, l(1.0)": the face mask has all bits set or none.
+		SgExpressionFactory factory = new();
+		ProgramEvaluation evaluation = GraphTestPrograms.Evaluate("""
+			cbuffer UnityPerMaterial
+			{
+				float _Strength;
+			};
+			float4 frag(float4 position : SV_POSITION, float4 uv : TEXCOORD0, bool front : SV_IsFrontFace) : SV_Target
+			{
+				return float4(front ? 1.0 : 0.0, front ? _Strength : 0.0, uv.x, 1);
+			}
+			""", "frag", "ps_5_0", factory, new() { ["SV_ISFRONTFACE"] = SgSource.FrontFace });
+		SgExpression[] target = GraphTestPrograms.Target(evaluation);
+		GraphDocument document = new("Tests/FrontFaceMask", "Tests", new GraphTargetSettings());
+		document.Properties.Add(new GraphProperty("_Strength", "Strength", GraphPropertyType.Float));
+		Vectorizer vectorizer = new(factory);
+		NodeConverter converter = new(document, vectorizer);
+		VectorExpression mask = vectorizer.Vectorize(target[..1]);
+		VectorExpression strength = vectorizer.Vectorize(target[1..2]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(target[0].Op).IsEqualTo(SgOp.Select);
+			await Assert.That(target[0].Children[2].IsConstant(0)).IsTrue();
+			await Assert.That(SgExpressionQueries.Nodes([target[0], target[1]]).Any(n => n.Op == SgOp.BitAnd)).IsFalse();
+			await Assert.That(converter.CanConvert(mask)).IsTrue();
+			await Assert.That(converter.CanConvert(strength)).IsTrue();
 		}
 	}
 

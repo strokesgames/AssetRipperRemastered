@@ -25,8 +25,15 @@ internal sealed partial class CustomFunctionBuilder
 	/// The type <paramref name="value"/> is written with.
 	/// </summary>
 	/// <remarks>
+	/// <para>
 	/// Integer patterns are written as <c>uint</c>; the signed operations reinterpret them with <c>asint</c>, which keeps every bit,
 	/// so the program computes what the compiled instructions computed.
+	/// </para>
+	/// <para>
+	/// A selection or a vector that holds an integer pattern is written as <c>uint</c> too. Written as a float, the pattern would
+	/// become <c>asfloat(&lt;literal&gt;)</c>, and compilers fold such a literal as a float: a denormal becomes 0 and -0 equals 0,
+	/// so <c>c ? asfloat(1u) : 0.0</c> compiles to 0 although the compiled <c>movc</c> or <c>and</c> kept the bits.
+	/// </para>
 	/// </remarks>
 	private HlslKind KindOf(VectorExpression value)
 	{
@@ -37,7 +44,7 @@ internal sealed partial class CustomFunctionBuilder
 		HlslKind kind;
 		if (value.Kind == VectorKind.Combine)
 		{
-			kind = value.Children.All(c => KindOf(c) == HlslKind.UInt) ? HlslKind.UInt : HlslKind.Float;
+			kind = value.Children.All(c => KindOf(c) == HlslKind.UInt) || value.Children.Any(HasFloatUnsafeBits) ? HlslKind.UInt : HlslKind.Float;
 		}
 		else if (value.Kind == VectorKind.Source && value.Source.Kind == SgSourceKind.Semantic && value.Source.Name == SgSource.FrontFace)
 		{
@@ -54,7 +61,8 @@ internal sealed partial class CustomFunctionBuilder
 		}
 		else if (value.Op == SgOp.Select)
 		{
-			kind = KindOf(value.Children[1]) == HlslKind.UInt && KindOf(value.Children[2]) == HlslKind.UInt ? HlslKind.UInt : HlslKind.Float;
+			// The selection moves bits: when either branch is an integer pattern, the other branch is reinterpreted instead.
+			kind = KindOf(value.Children[1]) == HlslKind.UInt || KindOf(value.Children[2]) == HlslKind.UInt ? HlslKind.UInt : HlslKind.Float;
 		}
 		else
 		{
@@ -62,6 +70,20 @@ internal sealed partial class CustomFunctionBuilder
 		}
 		kinds[value] = kind;
 		return kind;
+	}
+
+	/// <summary>
+	/// Whether <paramref name="value"/> is an integer constant whose bits a float literal does not keep: anything but 0 and a
+	/// normal float, such as small integers (denormals), -0, NaN and infinity.
+	/// </summary>
+	private static bool HasFloatUnsafeBits(VectorExpression value)
+	{
+		if (value.Kind != VectorKind.Operation || value.Op != SgOp.IntegerConstant)
+		{
+			return false;
+		}
+		uint bits = value.IntegerBits;
+		return bits != 0 && !float.IsNormal(BitConverter.UInt32BitsToSingle(bits));
 	}
 
 	/// <summary>

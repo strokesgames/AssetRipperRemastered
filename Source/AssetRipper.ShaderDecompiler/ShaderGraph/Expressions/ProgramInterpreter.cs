@@ -11,8 +11,8 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 /// <para>
 /// Straight-line code and if/else blocks are followed exactly (a value set in a branch becomes a select on the branch
 /// condition). Loops and switches are not unrolled: whatever they write becomes <see cref="SgOp.Unknown"/>, which keeps the
-/// lighting loops of a forward pass from hiding the surface values computed before them. Integer arithmetic is also unknown;
-/// comparisons and the masks built from them are kept as booleans.
+/// lighting loops of a forward pass from hiding the surface values computed before them. Comparisons and the masks built from
+/// them are kept as booleans; integer arithmetic is followed as the integer operations of <see cref="SgIntegerOps"/>.
 /// </para>
 /// <para>
 /// The program must have resource names applied (<see cref="Usil.Metadders.UsilResourceMetadder"/>) but constant buffer reads
@@ -80,7 +80,7 @@ internal sealed partial class ProgramInterpreter
 		{
 			if (pair.Key.Type == UsilOperandType.OutputRegister)
 			{
-				interpreter.result.Outputs[pair.Key.Index] = pair.Value.Select(v => v.Op == SgOp.Unknown && v.Reason == UninitializedReason ? null : v).ToArray();
+				interpreter.result.Outputs[pair.Key.Index] = pair.Value.Select(v => v.Op == SgOp.Unknown && v.Reason == UninitializedReason ? null : interpreter.FloatView(v)).ToArray();
 			}
 		}
 		interpreter.result.HasUnsupportedInstructions = program.UnsupportedInstructions.Count > 0;
@@ -103,7 +103,7 @@ internal sealed partial class ProgramInterpreter
 				case UsilInstructionType.IfFalse:
 					{
 						(int elseIndex, int endIndex) = FindIfEnd(i);
-						SgExpression condition = Truthy(Read(instruction.SrcOperands[0], 0, state));
+						SgExpression condition = Truthy(ReadTypeless(instruction.SrcOperands[0], 0, state));
 						if (instruction.InstructionType == UsilInstructionType.IfFalse)
 						{
 							condition = factory.Not(condition);
@@ -362,9 +362,9 @@ internal sealed partial class ProgramInterpreter
 		switch (type)
 		{
 			case UsilInstructionType.Move:
-				return Read(src[0], i, state);
+				return ReadTypeless(src[0], i, state);
 			case UsilInstructionType.MoveConditional:
-				return factory.Select(Truthy(Read(src[0], i, state)), Read(src[1], i, state), Read(src[2], i, state));
+				return factory.Select(Truthy(ReadTypeless(src[0], i, state)), ReadTypeless(src[1], i, state), ReadTypeless(src[2], i, state));
 			case UsilInstructionType.Add:
 				return factory.Add(Read(src[0], i, state), Read(src[1], i, state));
 			case UsilInstructionType.Subtract:
@@ -426,19 +426,19 @@ internal sealed partial class ProgramInterpreter
 			case UsilInstructionType.GreaterThanOrEqual:
 				return Compare(SgCompare.GreaterEqual, instruction, src, i, state);
 			case UsilInstructionType.And:
-				return BitwiseAnd(Read(src[0], i, state), Read(src[1], i, state))
+				return BitwiseAnd(AsMask(ReadTypeless(src[0], i, state)), AsMask(ReadTypeless(src[1], i, state)))
 					?? factory.Integer(SgOp.BitAnd, ReadInteger(src[0], i, state), ReadInteger(src[1], i, state));
 			case UsilInstructionType.Or:
 				{
-					SgExpression left = Read(src[0], i, state);
-					SgExpression right = Read(src[1], i, state);
+					SgExpression left = AsMask(ReadTypeless(src[0], i, state));
+					SgExpression right = AsMask(ReadTypeless(src[1], i, state));
 					return left.IsBoolean && right.IsBoolean
 						? factory.Logical(true, left, right)
 						: factory.Integer(SgOp.BitOr, ReadInteger(src[0], i, state), ReadInteger(src[1], i, state));
 				}
 			case UsilInstructionType.Not:
 				{
-					SgExpression value = Read(src[0], i, state);
+					SgExpression value = AsMask(ReadTypeless(src[0], i, state));
 					return value.IsBoolean ? factory.Not(value) : factory.Integer(SgOp.BitNot, ReadInteger(src[0], i, state));
 				}
 			case UsilInstructionType.IntToFloat:
@@ -563,11 +563,11 @@ internal sealed partial class ProgramInterpreter
 	}
 
 	/// <summary>
-	/// Reads lane <paramref name="i"/> of an operand, with its modifiers.
+	/// Reads lane <paramref name="i"/> of an operand as a float operation reads it (see <see cref="FloatView"/>), with its modifiers.
 	/// </summary>
 	private SgExpression Read(UsilOperand operand, int i, State state)
 	{
-		SgExpression value = ReadRaw(operand, i, state);
+		SgExpression value = FloatView(ReadRaw(operand, i, state));
 		if (operand.AbsoluteValue)
 		{
 			value = factory.Unary(SgOp.Absolute, value);
