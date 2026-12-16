@@ -4,7 +4,7 @@ namespace AssetRipper.ShaderDecompiler.Usil.Readability;
 
 /// <summary>
 /// Rebuilds the HLSL functions the compiler expands into short instruction sequences: <c>normalize</c>, <c>length</c>,
-/// <c>lerp</c>, <c>pow</c> and <c>reflect</c>.
+/// <c>distance</c>, <c>lerp</c>, <c>pow</c> and <c>reflect</c>.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -14,6 +14,7 @@ namespace AssetRipper.ShaderDecompiler.Usil.Readability;
 /// <list type="bullet">
 /// <item><c>normalize(v)</c>: <c>dp r.w, v, v</c>, <c>rsq r.w, r.w</c>, <c>mul r, r.w, v</c>.</item>
 /// <item><c>length(v)</c>: <c>dp r.w, v, v</c>, <c>sqrt r.w, r.w</c>.</item>
+/// <item><c>distance(a, b)</c>: <c>add r, a, -b</c> right before the expansion of <c>length(r)</c>.</item>
 /// <item><c>lerp(a, b, t)</c>: <c>add r, -a, b</c>, <c>mad r, t, r, a</c>, or the multiply and add a converter writes for a
 /// program that had no multiply-add (SPIR-V), which the compiler contracts to the same multiply-add.</item>
 /// <item><c>pow(x, y)</c>: <c>log r, x</c>, <c>mul r, r, y</c>, <c>exp r, r</c>. A constant exponent must not be an integer
@@ -142,10 +143,16 @@ internal sealed class UsilFunctionIdioms : IUsilOptimizer
 		if (IsFinal(final, UsilInstructionType.SquareRoot) && final.DestOperand!.Mask.Length == 1)
 		{
 			// length: sqrt of the dot product of a vector with itself.
-			if (FindLink(defUse, last, final.SrcOperands[0], false) is int dot && TryGetSelfDot(defUse, dot) is { } vector
-				&& UsilChains.IsPreservedAt(defUse, vector, dot, last, [dot]))
+			if (FindLink(defUse, last, final.SrcOperands[0], false) is int dot && TryGetSelfDot(defUse, dot) is { } vector)
 			{
-				return new IdiomMatch([dot, last], UsilChains.CreateCall(final, "length", null, [new UsilOperand(vector)]));
+				if (MatchDistance(defUse, vector, dot, last) is { } distance)
+				{
+					return distance;
+				}
+				if (UsilChains.IsPreservedAt(defUse, vector, dot, last, [dot]))
+				{
+					return new IdiomMatch([dot, last], UsilChains.CreateCall(final, "length", null, [new UsilOperand(vector)]));
+				}
 			}
 			return null;
 		}
@@ -166,6 +173,55 @@ internal sealed class UsilFunctionIdioms : IUsilOptimizer
 				continue;
 			}
 			return new IdiomMatch([dot, rsq, last], UsilChains.CreateCall(final, "normalize", null, [new UsilOperand(value)]));
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// <c>distance(a, b)</c>: the length at instruction <paramref name="last"/> of the vector <paramref name="vector"/>,
+	/// which the dot product at <paramref name="dot"/> reads, when the vector is the difference <c>add d, a, -b</c> of two
+	/// registers computed right before the length and read by nothing else.
+	/// </summary>
+	/// <remarks>
+	/// The compiler expands <c>distance(a, b)</c> to exactly <c>add r, a, -b</c>, <c>dp r, r, r</c>, <c>sqrt r, r</c>. The
+	/// difference must come right before the length, with only the dot product between, which is where the expression
+	/// folder would have written it as <c>length(a - b)</c>: the subtraction stays in its place among the statements.
+	/// Constants are left out, because a call broadcasts a constant with equal lanes as a scalar.
+	/// </remarks>
+	private static IdiomMatch? MatchDistance(UsilDefUse defUse, UsilOperand vector, int dot, int last)
+	{
+		List<UsilInstruction> instructions = defUse.Instructions;
+		if (!UsilChains.IsPlainRegisterRead(vector, UsilOperandType.TempRegister) || defUse.GetReachingDefinitions(vector, 0) is not { Count: 1 } definitions)
+		{
+			return null;
+		}
+		int difference = definitions.First() / 4;
+		UsilInstruction add = instructions[difference];
+		if (difference >= dot || !defUse.InSameBlock(difference, last) || !UsilChains.IsPlainFloatOperation(add, UsilInstructionType.Add)
+			|| !UsilChains.ReadsResultOf(defUse, vector, difference) || !IsSingleDefinitionUse(defUse, difference, instructions[dot]))
+		{
+			return null;
+		}
+		for (int i = difference + 1; i < last; i++)
+		{
+			if (i != dot)
+			{
+				return null;
+			}
+		}
+		int[] removed = [difference, dot];
+		for (int side = 0; side < 2; side++)
+		{
+			UsilOperand first = add.SrcOperands[side];
+			UsilOperand negated = add.SrcOperands[1 - side];
+			if (first.IsImmediate || first.Negative || first.AbsoluteValue || negated.IsImmediate || !negated.Negative || negated.AbsoluteValue
+				|| !UsilChains.IsPreservedAt(defUse, first, difference, last, removed) || !UsilChains.IsPreservedAt(defUse, negated, difference, last, removed))
+			{
+				continue;
+			}
+			UsilOperand second = new(negated);
+			second.Negative = false;
+			return new IdiomMatch(removed, UsilChains.CreateCall(instructions[last], "distance", null, [new UsilOperand(first), second]));
 		}
 		return null;
 	}

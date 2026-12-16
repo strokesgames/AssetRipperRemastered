@@ -59,6 +59,81 @@ internal class FunctionIdiomTests
 	}
 
 	[Test]
+	public async Task DifferenceRightBeforeALengthBecomesDistance()
+	{
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Add, Temp(0, 0, 1, 2), Input(0, 0, 1, 2), Negated(Input(1, 0, 1, 2))),
+			Instruction(UsilInstructionType.DotProduct3, Temp(0, 0), Temp(0, 0, 1, 2), Temp(0, 0, 1, 2)),
+			Instruction(UsilInstructionType.SquareRoot, Output(0, 0), Temp(0, 0))));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("out0.x = distance(in0.xyz, in1.xyz);");
+			await Assert.That(hlsl).DoesNotContain("tmp0");
+		}
+	}
+
+	[Test]
+	public async Task NegatedFirstOperandOfTheDifferenceBecomesTheSecondArgument()
+	{
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Add, Temp(0, 0, 1, 2), Negated(Input(1, 0, 1, 2)), Input(0, 0, 1, 2)),
+			Instruction(UsilInstructionType.DotProduct3, Temp(0, 0), Temp(0, 0, 1, 2), Temp(0, 0, 1, 2)),
+			Instruction(UsilInstructionType.SquareRoot, Output(0, 0), Temp(0, 0))));
+
+		await Assert.That(hlsl).Contains("out0.x = distance(in0.xyz, in1.xyz);");
+	}
+
+	[Test]
+	public async Task DifferenceWithAStatementBeforeTheLengthStaysALength()
+	{
+		// The subtraction would move past the statement, which can change how the compiler schedules it.
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Add, Temp(0, 0, 1, 2), Input(0, 0, 1, 2), Negated(Input(1, 0, 1, 2))),
+			Instruction(UsilInstructionType.Move, Output(1, 0), Input(2, 0)),
+			Instruction(UsilInstructionType.DotProduct3, Temp(0, 0), Temp(0, 0, 1, 2), Temp(0, 0, 1, 2)),
+			Instruction(UsilInstructionType.SquareRoot, Output(0, 0), Temp(0, 0))));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("length(tmp0.xyz)");
+			await Assert.That(hlsl).DoesNotContain("distance(");
+		}
+	}
+
+	[Test]
+	public async Task DifferenceReadElsewhereStaysAValue()
+	{
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Add, Temp(0, 0, 1, 2), Input(0, 0, 1, 2), Negated(Input(1, 0, 1, 2))),
+			Instruction(UsilInstructionType.DotProduct3, Temp(1, 0), Temp(0, 0, 1, 2), Temp(0, 0, 1, 2)),
+			Instruction(UsilInstructionType.SquareRoot, Output(0, 0), Temp(1, 0)),
+			Instruction(UsilInstructionType.Move, Output(1, 0, 1, 2), Temp(0, 0, 1, 2))));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("out0.x = length(tmp0.xyz);");
+			await Assert.That(hlsl).DoesNotContain("distance(");
+		}
+	}
+
+	[Test]
+	public async Task DifferenceWithAConstantStaysALength()
+	{
+		// A call would read a constant with equal lanes as a scalar.
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Add, Temp(0, 0, 1), Input(0, 0, 1), Float(-0.5f, -0.5f)),
+			Instruction(UsilInstructionType.DotProduct2, Temp(0, 0), Temp(0, 0, 1), Temp(0, 0, 1)),
+			Instruction(UsilInstructionType.SquareRoot, Output(0, 0), Temp(0, 0))));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("length(");
+			await Assert.That(hlsl).DoesNotContain("distance(");
+		}
+	}
+
+	[Test]
 	public async Task PowTakesItsComponentsOfASharedLogarithm()
 	{
 		string hlsl = ApplyAndWrite(Program(
