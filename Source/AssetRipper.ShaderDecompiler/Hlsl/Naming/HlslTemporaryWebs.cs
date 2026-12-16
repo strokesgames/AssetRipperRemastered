@@ -44,6 +44,54 @@ internal sealed class HlslTemporaryWebs
 	public Dictionary<UsilOperand, HlslTemporaryVariable> Operands { get; } = new(ReferenceEqualityComparer.Instance);
 
 	/// <summary>
+	/// The variables that hold several values because <see cref="JoinRegisters"/> joined them.
+	/// </summary>
+	public HashSet<HlslTemporaryVariable> JoinedVariables { get; } = new(ReferenceEqualityComparer.Instance);
+
+	/// <summary>
+	/// Joins the variables <paramref name="join"/> selects back into one variable per register, the register as the original
+	/// program had it.
+	/// </summary>
+	public void JoinRegisters(Func<HlslTemporaryVariable, bool> join)
+	{
+		Dictionary<int, HlslTemporaryVariable> joined = [];
+		Dictionary<HlslTemporaryVariable, HlslTemporaryVariable> replaced = new(ReferenceEqualityComparer.Instance);
+		foreach (HlslTemporaryVariable variable in Variables)
+		{
+			if (!join(variable))
+			{
+				continue;
+			}
+			if (!joined.TryGetValue(variable.Register, out HlslTemporaryVariable? target))
+			{
+				joined.Add(variable.Register, variable);
+				continue;
+			}
+			target.Lanes |= variable.Lanes;
+			target.FirstReference = Math.Min(target.FirstReference, variable.FirstReference);
+			target.LastReference = Math.Max(target.LastReference, variable.LastReference);
+			target.Definitions.AddRange(variable.Definitions);
+			target.Definitions.Sort();
+			target.UsesFloatStorage |= variable.UsesFloatStorage;
+			target.UsesIntegerStorage |= variable.UsesIntegerStorage;
+			replaced.Add(variable, target);
+			JoinedVariables.Add(target);
+		}
+		if (replaced.Count == 0)
+		{
+			return;
+		}
+		Variables.RemoveAll(replaced.ContainsKey);
+		foreach (UsilOperand operand in Operands.Keys.ToList())
+		{
+			if (replaced.TryGetValue(Operands[operand], out HlslTemporaryVariable? target))
+			{
+				Operands[operand] = target;
+			}
+		}
+	}
+
+	/// <summary>
 	/// Splits the temporary registers of <paramref name="instructions"/>.
 	/// </summary>
 	/// <returns>The variables, or null when the control flow or an operand cannot be analyzed; the registers then keep their names.</returns>

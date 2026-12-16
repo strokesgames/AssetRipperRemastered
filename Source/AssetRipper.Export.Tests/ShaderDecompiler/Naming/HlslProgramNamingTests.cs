@@ -1,0 +1,125 @@
+using AssetRipper.ShaderDecompiler.Hlsl.Naming;
+using AssetRipper.ShaderDecompiler.Usil;
+using static AssetRipper.Export.Tests.ShaderDecompiler.Naming.HlslTemporaryWebsTests;
+
+namespace AssetRipper.Export.Tests.ShaderDecompiler.Naming;
+
+/// <summary>
+/// Tests for how the names of one program are set and taken away, and for the shapes its variables are declared with.
+/// </summary>
+internal class HlslProgramNamingTests
+{
+	private static readonly Dictionary<(int Register, int Component), HlslMemberLane> NoMembers = [];
+
+	[Test]
+	public async Task TopLevelScalarIsDeclaredWhereItIsWritten()
+	{
+		UShaderProgram program = Program(
+			Instruction(UsilInstructionType.DotProduct3, Temp(0, 3), Input(0, 0, 1, 2), Input(0, 0, 1, 2)),
+			Instruction(UsilInstructionType.Move, Output(0, 0), Temp(0, 3)));
+
+		HlslProgramNaming naming = HlslProgramNaming.Apply(program, NoMembers, NoMembers);
+		try
+		{
+			using (Assert.Multiple())
+			{
+				await Assert.That(naming.Naming!.Declarations[program.Instructions[0]]).IsEqualTo("float");
+				await Assert.That(program.Instructions[1].SrcOperands[0].ToString()).IsEqualTo("tmp0").Because("a scalar is written without a swizzle");
+				await Assert.That(naming.Naming.Locals.Any(l => l.Name.StartsWith("tmp", StringComparison.Ordinal))).IsFalse();
+			}
+		}
+		finally
+		{
+			naming.Restore();
+		}
+	}
+
+	[Test]
+	public async Task VariableWrittenInABranchKeepsTheShapeOfItsRegister()
+	{
+		// if (in0.x) tmp1.y = 1 else tmp1.y = 2; out0.x = tmp1.y: the compiler keeps such a branch when it writes a component.
+		UShaderProgram program = Program(
+			Instruction(UsilInstructionType.IfTrue, null, Input(0, 0)),
+			Instruction(UsilInstructionType.Move, Temp(1, 1), Immediate(1.0f)),
+			Instruction(UsilInstructionType.Else, null),
+			Instruction(UsilInstructionType.Move, Temp(1, 1), Immediate(2.0f)),
+			Instruction(UsilInstructionType.EndIf, null),
+			Instruction(UsilInstructionType.Move, Output(0, 0), Temp(1, 1)));
+
+		HlslProgramNaming naming = HlslProgramNaming.Apply(program, NoMembers, NoMembers);
+		try
+		{
+			using (Assert.Multiple())
+			{
+				await Assert.That(naming.Naming!.Locals.Single(l => l.Name == "tmp0").Type).IsEqualTo("float4");
+				await Assert.That(program.Instructions[1].DestOperand!.ToString()).IsEqualTo("tmp0.y");
+			}
+		}
+		finally
+		{
+			naming.Restore();
+		}
+	}
+
+	[Test]
+	public async Task RegisterALoopWritesStaysOneVariable()
+	{
+		// tmp0.x is a counter the loop writes, tmp0.y an unrelated value before the loop: both stay in one variable.
+		UShaderProgram program = Program(
+			Instruction(UsilInstructionType.Move, Temp(0, 1), Input(0, 1)),
+			Instruction(UsilInstructionType.Move, Output(0, 1), Temp(0, 1)),
+			Instruction(UsilInstructionType.Move, Temp(0, 0), Immediate(0.0f)),
+			Instruction(UsilInstructionType.Loop, null),
+			Instruction(UsilInstructionType.IfTrue, null, Temp(0, 0)),
+			Instruction(UsilInstructionType.Break, null),
+			Instruction(UsilInstructionType.EndIf, null),
+			Instruction(UsilInstructionType.Add, Temp(0, 0), Temp(0, 0), Immediate(1.0f)),
+			Instruction(UsilInstructionType.EndLoop, null),
+			Instruction(UsilInstructionType.Move, Output(0, 0), Temp(0, 0)));
+
+		HlslProgramNaming naming = HlslProgramNaming.Apply(program, NoMembers, NoMembers);
+		try
+		{
+			using (Assert.Multiple())
+			{
+				await Assert.That(naming.Naming!.Locals.Count(l => l.Name.StartsWith("tmp", StringComparison.Ordinal))).IsEqualTo(1);
+				await Assert.That(program.Instructions[0].DestOperand!.ToString()).IsEqualTo("tmp0.y");
+				await Assert.That(program.Instructions[7].DestOperand!.ToString()).IsEqualTo("tmp0.x");
+			}
+		}
+		finally
+		{
+			naming.Restore();
+		}
+	}
+
+	[Test]
+	public async Task RestoreGivesOperandsBackTheirRegisterNames()
+	{
+		UShaderProgram program = Program(
+			Instruction(UsilInstructionType.Multiply, Temp(3, 0, 1), Input(0, 0, 1), Immediate(2.0f)),
+			Instruction(UsilInstructionType.Move, Output(0, 0, 1), Temp(3, 0, 1)));
+		Dictionary<(int Register, int Component), HlslMemberLane> outputs = [];
+		outputs[(0, 0)] = new HlslMemberLane("o.uv", "uv", 0, 2, UsilValueKind.Float, true);
+		outputs[(0, 1)] = new HlslMemberLane("o.uv", "uv", 1, 2, UsilValueKind.Float, true);
+
+		HlslProgramNaming naming = HlslProgramNaming.Apply(program, NoMembers, outputs);
+		string named = program.Instructions[1].DestOperand!.ToString();
+		naming.Restore();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(named).IsEqualTo("o.uv");
+			await Assert.That(naming.DirectOutputs).Contains(0);
+			await Assert.That(program.Instructions[1].DestOperand!.ToString()).IsEqualTo("out0.xy");
+			await Assert.That(program.Instructions[0].DestOperand!.ToString()).IsEqualTo("tmp3.xy");
+		}
+	}
+
+	private static UShaderProgram Program(params UsilInstruction[] instructions)
+	{
+		UShaderProgram program = new();
+		program.Instructions.AddRange(instructions);
+		return program;
+	}
+}

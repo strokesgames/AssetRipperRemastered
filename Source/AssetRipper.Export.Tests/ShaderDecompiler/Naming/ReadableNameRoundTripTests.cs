@@ -1,4 +1,5 @@
 using AssetRipper.ShaderDecompiler.Validation;
+using System.Text.RegularExpressions;
 
 namespace AssetRipper.Export.Tests.ShaderDecompiler.Naming;
 
@@ -165,9 +166,28 @@ internal class ReadableNameRoundTripTests
 	}
 
 	[Test]
-	public async Task LoopCountersAndIndexedConstantsFollowTheirNewNames()
+	public async Task IndexedConstantReadsNameTheRenamedIndex()
 	{
-		// The constant buffer read's name embeds its relative index, which must name the renamed counter.
+		// The constant buffer read's name embeds the text of its relative index, which must name the index's new variable.
+		ShaderRoundTrip.Result result = ShaderRoundTrip.Run(PassThroughVertex + """
+			cbuffer UnityPerMaterial { float4 _Colors[8]; };
+			Texture2D<uint> _IndexTex;
+			float4 frag(v2f i) : SV_Target { uint k = _IndexTex.Load(int3(i.uv.xy, 0)); return _Colors[k & 7] * i.uv; }
+			""");
+		Match read = Regex.Match(result.Hlsl, @"_Colors\[(?<index>[A-Za-z_]\w*)");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(read.Success).IsTrue().Because(result.Hlsl);
+			await Assert.That(result.Hlsl).Contains($"uint {read.Groups["index"].Value} = ").Because("the index is a declared variable");
+			await AssertSameProgram(result.Fragment, result.Hlsl);
+		}
+	}
+
+	[Test]
+	public async Task LoopsKeepTheirRegistersWhole()
+	{
+		// Values a loop writes keep their registers, so the recompiled loop carries them in the same way.
 		ShaderRoundTrip.Result result = ShaderRoundTrip.Run(PassThroughVertex + """
 			cbuffer UnityPerMaterial { float4 _Colors[8]; int _Count; };
 			float4 frag(v2f i) : SV_Target
@@ -183,9 +203,8 @@ internal class ReadableNameRoundTripTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("uint index = 0u;");
+			await Assert.That(result.Hlsl).Contains("while (true)");
 			await Assert.That(result.Hlsl).Contains("_Colors[");
-			await Assert.That(result.Hlsl).DoesNotContain("tmp0.").Because("no register name is left in the indexed reads");
 			await AssertSameProgram(result.Fragment, result.Hlsl);
 		}
 	}

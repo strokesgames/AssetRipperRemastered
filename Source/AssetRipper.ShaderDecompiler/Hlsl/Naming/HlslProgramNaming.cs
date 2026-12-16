@@ -173,6 +173,8 @@ internal sealed partial class HlslProgramNaming
 		{
 			return;
 		}
+		HashSet<int> loopRegisters = FindRegistersWrittenInLoops();
+		webs.JoinRegisters(variable => loopRegisters.Contains(variable.Register));
 
 		Dictionary<(int Register, int Component), string> inputNames = [];
 		foreach (((int register, int component), HlslMemberLane lane) in inputs)
@@ -181,7 +183,13 @@ internal sealed partial class HlslProgramNaming
 		}
 		HlslValueTags tags = HlslValueTags.Compute(program.Instructions, webs, inputNames);
 		Dictionary<HlslTemporaryVariable, string> baseNames = HlslTemporaryNamer.Name(program.Instructions, webs, tags, inputNames);
+		// A joined register holds unrelated values, so no one value names it.
+		foreach (HlslTemporaryVariable joined in webs.JoinedVariables)
+		{
+			baseNames.Remove(joined);
+		}
 
+		KeepRegisterShapeInBlocks(webs);
 		HashSet<string> used = CollectUsedNames();
 		Dictionary<HlslTemporaryVariable, UsilVariableName> variableNames = [];
 		int generic = 0;
@@ -224,6 +232,76 @@ internal sealed partial class HlslProgramNaming
 			owner.MetadataName = name;
 		}
 		Naming = new HlslFunctionNaming(BuildLocals(webs, variableNames, out Dictionary<UsilInstruction, string> declarations), declarations, false);
+	}
+
+	/// <summary>
+	/// The temporary registers some instruction inside a loop writes.
+	/// </summary>
+	/// <remarks>
+	/// How the compiler carries values into, around and out of a loop depends on which of them share a register: its
+	/// register allocation, and with it the moves of the recompiled loop, follow the original's only when the registers
+	/// the loop writes stay whole. Those registers keep one variable each, as in the original program (see
+	/// <see cref="HlslTemporaryWebs.JoinRegisters"/>); splitting only the values that live within one iteration still
+	/// changed the moves of some loops.
+	/// </remarks>
+	private HashSet<int> FindRegistersWrittenInLoops()
+	{
+		HashSet<int> registers = [];
+		int depth = 0;
+		foreach (UsilInstruction instruction in program.Instructions)
+		{
+			switch (instruction.InstructionType)
+			{
+				case UsilInstructionType.Loop:
+					depth++;
+					break;
+				case UsilInstructionType.EndLoop:
+					depth = Math.Max(depth - 1, 0);
+					break;
+				default:
+					if (depth > 0 && instruction.DestOperand is { OperandType: UsilOperandType.TempRegister } dest)
+					{
+						registers.Add(dest.RegisterIndex);
+					}
+					break;
+			}
+		}
+		return registers;
+	}
+
+	/// <summary>
+	/// Gives a variable that is written inside a branch or a loop all four components of its register, at their own places.
+	/// </summary>
+	/// <remarks>
+	/// Whether the compiler flattens a branch into conditional moves, and how it carries a value around a loop, depends on
+	/// the shape of the variables the code writes there: an <c>if</c> that writes one component of a vector stays a branch
+	/// where one that writes a whole scalar is flattened. Keeping the register's shape there keeps the original program's
+	/// form; variables written only at the top level of the function hold just the components they use.
+	/// </remarks>
+	private void KeepRegisterShapeInBlocks(HlslTemporaryWebs webs)
+	{
+		int[] depths = new int[program.Instructions.Count];
+		int depth = 0;
+		for (int i = 0; i < depths.Length; i++)
+		{
+			UsilInstructionType type = program.Instructions[i].InstructionType;
+			if (type is UsilInstructionType.EndIf or UsilInstructionType.EndLoop or UsilInstructionType.EndSwitch)
+			{
+				depth = Math.Max(depth - 1, 0);
+			}
+			depths[i] = depth;
+			if (type is UsilInstructionType.IfTrue or UsilInstructionType.IfFalse or UsilInstructionType.Loop or UsilInstructionType.Switch)
+			{
+				depth++;
+			}
+		}
+		foreach (HlslTemporaryVariable variable in webs.Variables)
+		{
+			if (variable.Definitions.Any(d => depths[d] > 0))
+			{
+				variable.Lanes = 0b1111;
+			}
+		}
 	}
 
 	private static string GenericName(string prefix, int number)
