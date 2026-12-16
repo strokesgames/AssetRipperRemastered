@@ -173,16 +173,17 @@ internal sealed partial class HlslProgramNaming
 		{
 			return;
 		}
-		Dictionary<int, int> loopComponents = FindComponentsWrittenInLoops();
-		webs.JoinRegisters(variable => (loopComponents.GetValueOrDefault(variable.Register) & variable.Lanes) != 0);
-
 		Dictionary<(int Register, int Component), string> inputNames = [];
 		foreach (((int register, int component), HlslMemberLane lane) in inputs)
 		{
 			inputNames[(register, component)] = lane.Name;
 		}
+		// Values are recognized while every one is still a variable of its own, so that what a joined register holds in a
+		// loop does not hide what the values outside the loop are computed from.
 		HlslValueTags tags = HlslValueTags.Compute(program.Instructions, webs, inputNames);
 		Dictionary<HlslTemporaryVariable, string> baseNames = HlslTemporaryNamer.Name(program.Instructions, webs, tags, inputNames);
+		Dictionary<int, int> loopComponents = FindComponentsWrittenInLoops();
+		webs.JoinRegisters(variable => (loopComponents.GetValueOrDefault(variable.Register) & variable.Lanes) != 0);
 		// A joined register holds unrelated values, so no one value names it.
 		foreach (HlslTemporaryVariable joined in webs.JoinedVariables)
 		{
