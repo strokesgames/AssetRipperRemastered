@@ -42,12 +42,12 @@ internal class GlesLegacyBuiltinTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("struct appdata\n{\n\tfloat4 vertex : POSITION;\n\tfloat3 normal : NORMAL;\n\tfloat4 color : COLOR0;\n\tfloat4 texcoord : TEXCOORD0;\n};");
-			await Assert.That(program.Code).Contains("struct v2f\n{\n\tfloat4 position : SV_POSITION;\n\tfloat4 color : COLOR0;\n\tfloat4 texcoord[2] : TEXCOORD0;\n};");
-			await Assert.That(program.Code).Contains("o.position = mul(v.vertex, mul(transpose(unity_ObjectToWorld), transpose(unity_MatrixVP)));");
+			await Assert.That(program.Code).Contains("struct appdata\n{\n\tfloat4 positionOS : POSITION;\n\tfloat3 normalOS : NORMAL;\n\tfloat4 color : COLOR0;\n\tfloat4 uv0 : TEXCOORD0;\n};");
+			await Assert.That(program.Code).Contains("struct v2f\n{\n\tfloat4 positionCS : SV_POSITION;\n\tfloat4 color : COLOR0;\n\tfloat4 texcoord[2] : TEXCOORD0;\n};");
+			await Assert.That(program.Code).Contains("o.positionCS = mul(v.positionOS, mul(transpose(unity_ObjectToWorld), transpose(unity_MatrixVP)));");
 			await Assert.That(program.Code).Contains("o.color = v.color;");
-			await Assert.That(program.Code).Contains("float3 n = mul(v.normal, transpose((float3x3)mul(transpose(unity_MatrixInvV), transpose(unity_WorldToObject))));");
-			await Assert.That(program.Code).Contains("o.target = _MainTex.Sample(sampler_MainTex, i.texcoord[0].xy) * i.color + i.texcoord[1] * 0.1;");
+			await Assert.That(program.Code).Contains("float3 n = mul(v.normalOS, transpose((float3x3)mul(transpose(unity_MatrixInvV), transpose(unity_WorldToObject))));");
+			await Assert.That(program.Code).Contains("o.color = _MainTex.Sample(sampler_MainTex, i.texcoord[0].xy) * i.color + i.texcoord[1] * 0.1;");
 			foreach (string uniform in (string[])["unity_ObjectToWorld", "unity_MatrixVP", "unity_WorldToObject", "unity_MatrixInvV"])
 			{
 				await Assert.That(source).Contains($"float4x4 {uniform};");
@@ -108,8 +108,8 @@ internal class GlesLegacyBuiltinTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("struct appdata\n{\n\tfloat4 vertex : POSITION;\n};");
-			await Assert.That(program.Code).Contains("o.position = mul(v.vertex, mul(transpose(unity_ObjectToWorld), transpose(unity_MatrixVP)));");
+			await Assert.That(program.Code).Contains("struct appdata\n{\n\tfloat4 positionOS : POSITION;\n};");
+			await Assert.That(program.Code).Contains("o.positionCS = mul(v.positionOS, mul(transpose(unity_ObjectToWorld), transpose(unity_MatrixVP)));");
 			await Assert.That(program.Declarations.Count(d => d.Name == "unity_ObjectToWorld")).IsEqualTo(1);
 			await GlesTestCompiler.AssertCompiles(program);
 		}
@@ -134,7 +134,7 @@ internal class GlesLegacyBuiltinTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(program.Code).Contains("\tfloat4 texcoord[8] : TEXCOORD0;");
-			await Assert.That(program.Code).Contains("o.target = i.texcoord[3];");
+			await Assert.That(program.Code).Contains("o.color = i.texcoord[3];");
 			await GlesTestCompiler.AssertCompiles(program);
 		}
 	}

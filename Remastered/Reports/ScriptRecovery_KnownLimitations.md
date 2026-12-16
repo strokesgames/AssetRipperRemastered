@@ -1,6 +1,6 @@
 # Script Recovery: Known Limitations
 
-This covers the limitations of the three script recovery features as delivered: Script Content Level 3, Just Make It Compile and Restore Package Script References. It also lists problems found during validation that are outside these features. Those are documented here, not fixed.
+This covers the limitations of the three script recovery features as delivered: Script Content Level 3, Just Make It Compile and Restore Package Script References. It also lists problems found during validation that are outside these features. Those are documented here, not fixed, except the two in decompiled multiplayer code, which the decompiler now rewrites.
 
 ## Script Content Level 3
 
@@ -48,6 +48,25 @@ This covers the limitations of the three script recovery features as delivered: 
 | The Package Manager must be able to resolve the restored packages on first open | Online, or with the packages in the local cache |
 | Version floors come only from the restored packages' own dependencies | A dependency on a package the game does not use is left to the Package Manager |
 
+## Decompiled multiplayer code
+
+The IL post-processors of Netcode for GameObjects and Mirror add code that IL allows and C# does not. Two decompiler transforms rewrite it in every script export mode that decompiles, without a setting, and only where the compiler would otherwise reject the code. Measured with Roslyn against each game's own DLLs, Hybrid mode, both script recovery settings off, not imported in Unity:
+
+| Error | Cause | Rewrite | Lethal Company | Shift At Midnight Demo |
+|---|---|---|---|---|
+| CS0507 | The post-processors add overrides that copy the base member's attributes: `protected internal override` of a member in another assembly (Netcode), `public override` of a `protected` member (Mirror) | `OverrideAccessibilityTransform` declares the override with the accessibility C# requires | 49 to 0 | 16 to 0 |
+| CS1540 | Netcode adds a static `__rpc_handler_*` method for every RPC, which sets the protected field `__rpc_exec_stage` through its `NetworkBehaviour target` parameter. The compiler only checks method bodies once the declarations compile, so these errors were hidden behind the CS0507 errors. | `ProtectedAccessTransform` casts the receiver to the enclosing class: `((Landmine)target).__rpc_exec_stage = __RpcExecStage.Execute;` | 1,682 to 0 | 0 to 0 |
+
+With both, Lethal Company's decompiled Assembly-CSharp (385 files) and Assembly-CSharp-firstpass (290 files) compile with 0 errors, and Shift At Midnight's Assembly-CSharp (498 files) still does.
+
+The cast follows the compiler's rules for protected access: it is added for fields, properties (only for the accessor the access uses), indexers, methods (called or converted to a delegate, as in `return target.Touch;`) and events that are `protected`, `protected internal` in an assembly that does not grant the game internal access, or `private protected` in one that does, when the receiver's type is a base class of the enclosing class. It is left out, and the access keeps its CS1540, when the receiver cannot be an instance of the enclosing class (an object of a sibling class, or of another instantiation of a generic base class such as a `G<string>` in a class that derives from `G<int>`; the decompiler casts both to the declaring class), when a class between the two declares a member with the same name, which the cast would bind to instead, and when a type parameter of the method has the name of a type parameter of the class, so the cast could not name the class. When the decompiler has already cast the receiver, the new cast wraps that cast instead of replacing it, because the decompiler also writes a call of a conversion operator as a cast. A sweep that decompiled all 717 non-engine assemblies of nine Mono games (Lethal Company, Shift At Midnight Demo, Content Warning, Gorilla Tag, Scam With Your Friends, Dictators, Hollow Knight: Silksong, MR DONALD Demo and People Playground) with and without the transform changed only Lethal Company's Assembly-CSharp, in exactly those 1,682 lines.
+
+| Limitation | Effect |
+|---|---|
+| Only accesses in static members are rewritten | A protected member accessed through a base-class reference in an instance member still fails with CS1540. Lethal Company and Shift At Midnight have none. |
+| The cast assumes the receiver is an instance of the enclosing class | Netcode only calls a handler with an instance of the class that declares it, and the handler casts the receiver to that class to call the RPC anyway, so the behavior is the same. For any other object both versions throw `InvalidCastException`, but the decompiled one throws at the first access, before it sets `__rpc_exec_stage`. A null receiver throws `NullReferenceException` at the same access in both. |
+| Just Make It Compile does not rely on the rewrite | It removes Netcode's post-processor members, because Unity runs the post-processor again on the game's code when Netcode is a package. |
+
 ## Problems found outside these features (documented, not fixed)
 
 | Problem | Where seen | Effect |
@@ -58,7 +77,6 @@ This covers the limitations of the three script recovery features as delivered: 
 | Editor-only renderer settings (`m_StitchLightmapSeams`, `m_PreserveUVs`) and transform hints are not in builds | Every export | Defaults are used. Expected for builds. |
 | Decompiled mode emits package source that does not compile | Corpus, Unity 2022.3, Decompiled mode without the new settings: the Input System's `InputActionRebindingExtensions.cs` (CS8174, twice) | The project does not compile. With Restore Package Script References the package is restored. With Just Make It Compile it is exported as a DLL. |
 | Decompiled mode decompiles IL2CPP's `__Generated` assembly and Unity 6 engine modules missing from AssetRipper's reference table, such as `UnityEngine.UnityConsentModule` | IL2CPP and Unity 6 Decompiled exports | CS0106 (`abstract` struct) and CS8773 (parameterless struct constructor) errors. When one of the new settings is on, these are treated as the engine assemblies they are and are not exported. |
-| Decompiled Netcode for GameObjects RPC handlers do not compile | Lethal Company without the new settings: 1,682 × CS1540, compiled with Roslyn against the game's own DLLs | Netcode's post-processor adds static `__rpc_handler_*` methods that set the protected field `__rpc_exec_stage` through a `NetworkBehaviour` parameter. IL allows that and C# does not. The compiler only checks method bodies once the declarations compile, so these errors used to be hidden behind 49 CS0507 errors on Netcode's generated `__getTypeName` overrides. Overrides are now declared with the accessibility C# requires, which removed those (Lethal Company 49 to 0, Shift At Midnight 16 to 0). Just Make It Compile avoids the handlers: Netcode members are removed. |
 | The Debug build stops on a `Debug.Assert` in sprite processing | Shift At Midnight Demo | `SpriteProcessor` assigns a sprite's main asset twice. The Release build ignores the assertion and exports normally. |
 | The game's IL2CPP metadata is encrypted | Animal Company (ships EasyAntiCheat; `global-metadata.dat` does not start with IL2CPP's signature, and Cpp2IL reports a failed magic number check) | No scripts are loaded ("Unknown" backend). The log explains it in one warning after Cpp2IL's exception ("IL2CPP metadata is encrypted or obfuscated: global-metadata.dat starts with ... instead of IL2CPP's signature AF 1B B1 FA"), and the script recovery report and the MCP `AssembliesUnreadable` finding name the same cause. Unencrypted Unity 6000.3 IL2CPP builds read fine. Its PlayerSettings is read with the corrected Unity 6 layout described in [Unity6PlayerSettings.md](Unity6PlayerSettings.md). Package restoration still works from the MonoScripts. |
 | Asset GUIDs and `timeCreated` stamps differ between two exports of the same game | `AssetExportCollection` uses `UnityGuid.NewGuid()` | Exports are not byte-identical. Scripts, the manifest and the recovery report are. |

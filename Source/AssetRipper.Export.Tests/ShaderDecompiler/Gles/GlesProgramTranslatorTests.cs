@@ -43,13 +43,13 @@ internal class GlesProgramTranslatorTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("struct appdata\n{\n\tfloat4 vertex : POSITION;\n\tfloat3 normal : NORMAL;\n\tfloat2 texcoord : TEXCOORD0;\n};");
-			await Assert.That(program.Code).Contains("struct v2f\n{\n\tfloat4 position : SV_POSITION;\n\tfloat2 texcoord : TEXCOORD0;\n\tnointerpolation uint texcoord3 : TEXCOORD3;\n};");
-			await Assert.That(program.Code).Contains("struct fout\n{\n\tfloat4 target : SV_Target0;\n};");
+			await Assert.That(program.Code).Contains("struct appdata\n{\n\tfloat4 positionOS : POSITION;\n\tfloat3 normalOS : NORMAL;\n\tfloat2 uv0 : TEXCOORD0;\n};");
+			await Assert.That(program.Code).Contains("struct v2f\n{\n\tfloat4 positionCS : SV_POSITION;\n\tfloat2 texcoord : TEXCOORD0;\n\tnointerpolation uint texcoord3 : TEXCOORD3;\n};");
+			await Assert.That(program.Code).Contains("struct fout\n{\n\tfloat4 color : SV_Target0;\n};");
 			await Assert.That(program.Code).Contains("v2f vert(appdata v)");
-			await Assert.That(program.Code).Contains("o.position = v.vertex;");
+			await Assert.That(program.Code).Contains("o.positionCS = v.positionOS;");
 			await Assert.That(program.Code).Contains("fout frag(v2f i)");
-			await Assert.That(program.Code).Contains("o.target = float4(i.texcoord, float(i.texcoord3), 1.0);");
+			await Assert.That(program.Code).Contains("o.color = float4(i.texcoord, float(i.texcoord3), 1.0);");
 			await Assert.That(program.GlslVersion).IsEqualTo("300 es");
 		}
 	}
@@ -80,12 +80,12 @@ internal class GlesProgramTranslatorTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("uint vertexid : SV_VertexID;");
-			await Assert.That(program.Code).Contains("uint instanceid : SV_InstanceID;");
-			await Assert.That(program.Code).Contains("o.texcoord = float2(float(int(v.vertexid)), float(int(v.instanceid)));");
+			await Assert.That(program.Code).Contains("uint vertexID : SV_VertexID;");
+			await Assert.That(program.Code).Contains("uint instanceID : SV_InstanceID;");
+			await Assert.That(program.Code).Contains("o.texcoord = float2(float(int(v.vertexID)), float(int(v.instanceID)));");
 			await Assert.That(program.Code).Contains("fout frag(v2f i, bool facing : SV_IsFrontFace)");
-			await Assert.That(program.Code).Contains("float4 fragCoord = float4(i.position.xyz, 1.0 / i.position.w);");
-			await Assert.That(program.Code).Contains("o.target = facing ? fragCoord : float4(i.texcoord, 0.0, 1.0);");
+			await Assert.That(program.Code).Contains("float4 fragCoord = float4(i.positionCS.xyz, 1.0 / i.positionCS.w);");
+			await Assert.That(program.Code).Contains("o.color = facing ? fragCoord : float4(i.texcoord, 0.0, 1.0);");
 		}
 	}
 
@@ -146,9 +146,9 @@ internal class GlesProgramTranslatorTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("u_xlat0.x = _ShadowMap.SampleCmp(sampler_LinearClampCompare, txVec0.xy, txVec0.z);");
-			await Assert.That(program.Code).Contains("u_xlat0.y = _ShadowMap.SampleCmpLevelZero(sampler_LinearClampCompare, txVec0.xy, txVec0.z);");
-			await Assert.That(program.Code).Contains("u_xlat0.z = _ShadowMap.Sample(sampler_ShadowMap, i.texcoord).x;");
+			await Assert.That(program.Code).Contains("shadowMapSample.x = _ShadowMap.SampleCmp(sampler_LinearClampCompare, txVec0.xy, txVec0.z);");
+			await Assert.That(program.Code).Contains("shadowMapSample.y = _ShadowMap.SampleCmpLevelZero(sampler_LinearClampCompare, txVec0.xy, txVec0.z);");
+			await Assert.That(program.Code).Contains("shadowMapSample.z = _ShadowMap.Sample(sampler_ShadowMap, i.texcoord).x;");
 			await Assert.That(program.Declarations.Count(d => d.Kind == HlslDeclarationKind.Texture)).IsEqualTo(1);
 			await Assert.That(source).Contains("SamplerComparisonState sampler_LinearClampCompare;");
 		}
@@ -244,7 +244,7 @@ internal class GlesProgramTranslatorTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("struct appdata\n{\n\tfloat4 vertex : POSITION;\n\tfloat4 color : COLOR0;\n\tfloat3 normal : NORMAL;\n\tfloat4 tangent : TANGENT;\n\tfloat4 texcoord : TEXCOORD0;\n\tfloat4 texcoord1 : TEXCOORD1;\n};");
+			await Assert.That(program.Code).Contains("struct appdata\n{\n\tfloat4 positionOS : POSITION;\n\tfloat4 color : COLOR0;\n\tfloat3 normalOS : NORMAL;\n\tfloat4 tangentOS : TANGENT;\n\tfloat4 uv0 : TEXCOORD0;\n\tfloat4 uv1 : TEXCOORD1;\n};");
 			await Assert.That(program.VertexIssues).IsEmpty();
 		}
 	}
@@ -280,7 +280,7 @@ internal class GlesProgramTranslatorTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("struct appdata\n{\n\tfloat4 vertex : POSITION;\n\tfloat4 texcoord : TEXCOORD0;\n};");
+			await Assert.That(program.Code).Contains("struct appdata\n{\n\tfloat4 positionOS : POSITION;\n\tfloat4 uv0 : TEXCOORD0;\n};");
 			await Assert.That(program.VertexIssues).IsEquivalentTo(["The vertex input customData has no recognizable semantic; it was given TEXCOORD0."]);
 		}
 	}
@@ -302,7 +302,7 @@ internal class GlesProgramTranslatorTests
 
 		GlesTranslatedProgram program = GlesProgramTranslator.Translate(GlesTestPrograms.Program(vertex, fragment));
 
-		await Assert.That(program.Code).Contains("o.position = v.vertex + _HeightMap.SampleLevel(sampler_HeightMap, v.vertex.xy, 0);");
+		await Assert.That(program.Code).Contains("o.positionCS = v.positionOS + _HeightMap.SampleLevel(sampler_HeightMap, v.positionOS.xy, 0);");
 	}
 
 	[Test]
@@ -370,7 +370,7 @@ internal class GlesProgramTranslatorTests
 		{
 			await Assert.That(program.Code).Contains("float4 adjust(float4 value)");
 			await Assert.That(program.Code).Contains("float4 adjust_frag(float4 value)");
-			await Assert.That(program.Code).Contains("o.target = adjust_frag((float4)1.0);");
+			await Assert.That(program.Code).Contains("o.color = adjust_frag((float4)1.0);");
 		}
 	}
 
@@ -405,7 +405,7 @@ internal class GlesProgramTranslatorTests
 		{
 			await Assert.That(source).Contains("struct unity_ParticleInstanceData_type\n{\n\tuint value[14];\n};");
 			await Assert.That(source).Contains("StructuredBuffer<unity_ParticleInstanceData_type> unity_ParticleInstanceData;");
-			await Assert.That(program.Code).Contains("o.position = v.vertex + asfloat(unity_ParticleInstanceData[u_xlati0].value[(24 >> 2) + 1]);");
+			await Assert.That(program.Code).Contains("o.positionCS = v.positionOS + asfloat(unity_ParticleInstanceData[u_xlati0].value[(24 >> 2) + 1]);");
 			await Assert.That(program.NeedsShaderModel5).IsTrue();
 			if (D3DShaderCompiler.IsAvailable)
 			{

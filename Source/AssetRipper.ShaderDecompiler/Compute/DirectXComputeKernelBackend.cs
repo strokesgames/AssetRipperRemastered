@@ -10,7 +10,8 @@ namespace AssetRipper.ShaderDecompiler.Compute;
 /// </summary>
 /// <remarks>
 /// Unity stores a compute kernel's DXBC container without the header it puts before shader programs, and with its reflection
-/// chunk stripped; the kernel's binding metadata replaces it.
+/// chunk stripped; the kernel's binding metadata replaces it. Kernels compiled with DXC hold DXIL in the same container
+/// format; they are converted by <see cref="DxilComputeKernelBackend"/>.
 /// </remarks>
 internal sealed class DirectXComputeKernelBackend : IComputeKernelBackend
 {
@@ -21,12 +22,12 @@ internal sealed class DirectXComputeKernelBackend : IComputeKernelBackend
 	}
 
 	/// <inheritdoc/>
-	public ComputeConvertedKernel Convert(ComputeKernelProgram program)
+	public ComputeConvertedKernel Convert(ComputeKernelSource kernel, ComputeKernelProgram program)
 	{
 		byte[] container = GetContainer(program.Code);
 		if (Dxil.DxilContainer.IsDxil(container))
 		{
-			throw new DxbcException("The kernel is a DXIL program (compiled with DXC); DXIL compute kernels are not decompiled yet.");
+			return DxilComputeKernelBackend.Convert(container, program);
 		}
 		DxbcContainer parsed = DxbcContainer.Parse(container);
 		DirectXProgramToUsil converter = new(parsed);
@@ -36,13 +37,13 @@ internal sealed class DirectXComputeKernelBackend : IComputeKernelBackend
 			throw new DxbcException($"The kernel holds a {parsed.Program.ProgramType} program instead of a compute program.");
 		}
 		UsilOptimizerApplier.Apply(converter.Shader, program.Parameters);
-		return new ComputeConvertedKernel(converter.Shader, PassProgramWriter.GetProfile(parsed.Program), container);
+		return new UsilComputeKernel(converter.Shader, program.Parameters, PassProgramWriter.GetProfile(parsed.Program), container, [], false);
 	}
 
 	/// <summary>
 	/// The DXBC container of a kernel: the code itself, or the container after a header.
 	/// </summary>
-	private static byte[] GetContainer(byte[] code)
+	internal static byte[] GetContainer(byte[] code)
 	{
 		if (code.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(code) == DxbcContainer.Magic)
 		{

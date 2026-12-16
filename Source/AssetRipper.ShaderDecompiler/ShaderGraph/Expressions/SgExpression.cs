@@ -52,6 +52,141 @@ internal enum SgOp
 	/// <c>condition ? whenTrue : whenFalse</c>.
 	/// </summary>
 	Select,
+
+	/// <summary>
+	/// A 32-bit integer constant; the bits are <see cref="SgExpression.Bits"/>.
+	/// </summary>
+	IntegerConstant,
+
+	/// <summary>
+	/// Wrapping 32-bit addition (DXBC <c>iadd</c>).
+	/// </summary>
+	IntegerAdd,
+
+	/// <summary>
+	/// The low 32 bits of a product (DXBC <c>imul</c> and <c>umul</c>, which agree in their low bits).
+	/// </summary>
+	IntegerMultiply,
+
+	/// <summary>
+	/// Unsigned division; a divisor of 0 gives all bits set (DXBC <c>udiv</c>).
+	/// </summary>
+	UnsignedDivide,
+
+	/// <summary>
+	/// Unsigned remainder; a divisor of 0 gives all bits set (DXBC <c>udiv</c>).
+	/// </summary>
+	UnsignedRemainder,
+
+	/// <summary>
+	/// Signed minimum (DXBC <c>imin</c>).
+	/// </summary>
+	IntegerMinimum,
+
+	/// <summary>
+	/// Signed maximum (DXBC <c>imax</c>).
+	/// </summary>
+	IntegerMaximum,
+
+	/// <summary>
+	/// Unsigned minimum (DXBC <c>umin</c>).
+	/// </summary>
+	UnsignedMinimum,
+
+	/// <summary>
+	/// Unsigned maximum (DXBC <c>umax</c>).
+	/// </summary>
+	UnsignedMaximum,
+
+	/// <summary>
+	/// Shift left by the low five bits of the second operand (DXBC <c>ishl</c>).
+	/// </summary>
+	ShiftLeft,
+
+	/// <summary>
+	/// Arithmetic shift right by the low five bits of the second operand (DXBC <c>ishr</c>).
+	/// </summary>
+	ShiftRightArithmetic,
+
+	/// <summary>
+	/// Logical shift right by the low five bits of the second operand (DXBC <c>ushr</c>).
+	/// </summary>
+	ShiftRightLogical,
+
+	/// <summary>
+	/// Bitwise and of two values that are not both booleans.
+	/// </summary>
+	BitAnd,
+
+	/// <summary>
+	/// Bitwise or of two values that are not both booleans.
+	/// </summary>
+	BitOr,
+
+	/// <summary>
+	/// Bitwise exclusive or.
+	/// </summary>
+	BitXor,
+
+	/// <summary>
+	/// Bitwise complement of a value that is not a boolean.
+	/// </summary>
+	BitNot,
+
+	/// <summary>
+	/// Float to signed integer, rounding toward zero (DXBC <c>ftoi</c>).
+	/// </summary>
+	FloatToInt,
+
+	/// <summary>
+	/// Float to unsigned integer, rounding toward zero (DXBC <c>ftou</c>).
+	/// </summary>
+	FloatToUInt,
+
+	/// <summary>
+	/// Signed integer to float (DXBC <c>itof</c>).
+	/// </summary>
+	IntToFloat,
+
+	/// <summary>
+	/// Unsigned integer to float (DXBC <c>utof</c>).
+	/// </summary>
+	UIntToFloat,
+
+	/// <summary>
+	/// The low 16 bits as a half precision float, widened (DXBC <c>f16tof32</c>).
+	/// </summary>
+	HalfToFloat,
+
+	/// <summary>
+	/// A float rounded to half precision, in the low 16 bits (DXBC <c>f32tof16</c>).
+	/// </summary>
+	FloatToHalf,
+
+	/// <summary>
+	/// The number of set bits (DXBC <c>countbits</c>).
+	/// </summary>
+	CountBits,
+
+	/// <summary>
+	/// The bits in reverse order (DXBC <c>bfrev</c>).
+	/// </summary>
+	BitReverse,
+
+	/// <summary>
+	/// Unsigned bit field extract: width, offset, value (DXBC <c>ubfe</c>).
+	/// </summary>
+	BitFieldExtractUnsigned,
+
+	/// <summary>
+	/// Signed bit field extract: width, offset, value (DXBC <c>ibfe</c>).
+	/// </summary>
+	BitFieldExtractSigned,
+
+	/// <summary>
+	/// Bit field insert: width, offset, insert, base (DXBC <c>bfi</c>).
+	/// </summary>
+	BitFieldInsert,
 }
 
 /// <summary>
@@ -102,6 +237,8 @@ internal sealed record class SgTexture(string Name, string Sampler, SgSampleKind
 /// <param name="IsIntegerComparison">Whether a comparison compares integers.</param>
 /// <param name="Texture">The texture of a sample.</param>
 /// <param name="Channel">The channel of a sample.</param>
+/// <param name="Bits">The bits of an integer constant.</param>
+/// <param name="IsUnsignedComparison">Whether an integer comparison compares unsigned values.</param>
 internal readonly record struct SgExpressionData(
 	float Value = 0,
 	SgSource Source = default,
@@ -109,7 +246,9 @@ internal readonly record struct SgExpressionData(
 	SgCompare Relation = SgCompare.Equal,
 	bool IsIntegerComparison = false,
 	SgTexture? Texture = null,
-	int Channel = 0);
+	int Channel = 0,
+	uint Bits = 0,
+	bool IsUnsignedComparison = false);
 
 /// <summary>
 /// One scalar of a recovered shader computation, as an immutable node of an interned expression graph.
@@ -132,7 +271,25 @@ internal sealed class SgExpression
 		IsIntegerComparison = data.IsIntegerComparison;
 		Texture = data.Texture;
 		Channel = data.Channel;
+		Bits = data.Bits;
+		IsUnsignedComparison = data.IsUnsignedComparison;
 	}
+
+	/// <summary>
+	/// The bits of an <see cref="SgOp.IntegerConstant"/>.
+	/// </summary>
+	public uint Bits { get; }
+
+	/// <summary>
+	/// Whether an integer comparison compares its operands as unsigned values; otherwise as signed ones.
+	/// </summary>
+	public bool IsUnsignedComparison { get; }
+
+	/// <summary>
+	/// Whether the value is a 32-bit integer pattern rather than a float: an integer constant or the result of an integer
+	/// operation, or a select between such values.
+	/// </summary>
+	public bool IsInteger => SgIntegerOps.IsIntegerOp(Op) || (Op == SgOp.Select && Children[1].IsInteger && Children[2].IsInteger);
 
 	/// <summary>
 	/// The creation number, unique within one factory.
@@ -232,6 +389,9 @@ internal sealed class SgExpression
 		{
 			case SgOp.Constant:
 				builder.Append(Value.ToString("R", CultureInfo.InvariantCulture));
+				return;
+			case SgOp.IntegerConstant:
+				builder.Append($"0x{Bits.ToString("X8", CultureInfo.InvariantCulture)}u");
 				return;
 			case SgOp.Source:
 				builder.Append(Source.ToString());

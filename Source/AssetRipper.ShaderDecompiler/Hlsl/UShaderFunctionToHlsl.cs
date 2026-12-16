@@ -55,6 +55,11 @@ internal sealed partial class UShaderFunctionToHlsl
 	/// </summary>
 	public string WriteFunction()
 	{
+		return WriteFunctionWithInlining();
+	}
+
+	private string WriteFunctionBody()
+	{
 		stringBuilder.Clear();
 		UnhandledInstructions.Clear();
 		switchDepth = 0;
@@ -64,7 +69,9 @@ internal sealed partial class UShaderFunctionToHlsl
 		indentLevel++;
 		if (!IsVoid && functionInterface.ReturnType.Length > 0)
 		{
-			AppendLine($"{functionInterface.ReturnType} o;");
+			// Outputs written to the members directly need the members zeroed, as the output registers were.
+			string result = functionInterface.ReturnType;
+			AppendLine(functionInterface.Naming?.InitializeResult == true ? $"{result} o = ({result})0;" : $"{result} o;");
 		}
 		foreach (string line in functionInterface.Prologue)
 		{
@@ -73,7 +80,7 @@ internal sealed partial class UShaderFunctionToHlsl
 		WriteLocals();
 		foreach (UsilInstruction instruction in program.Instructions)
 		{
-			WriteInstruction(instruction);
+			WriteInstructionWithInlining(instruction);
 		}
 		indentLevel = 0;
 		AppendLine("}");
@@ -83,31 +90,90 @@ internal sealed partial class UShaderFunctionToHlsl
 
 	private void WriteLocals()
 	{
+		if (functionInterface.Naming is { } naming)
+		{
+			WriteNamedLocals(naming.GetLocals(inliningEnabled));
+			return;
+		}
 		foreach (UsilLocal local in program.Locals)
 		{
-			if (local.IsArray && local.DefaultValues.Count > 0)
+			WriteLocal(local);
+		}
+	}
+
+	/// <summary>
+	/// Writes the locals of a function with readable names, declaring consecutive variables of one type in one statement,
+	/// as in <c>float4 tmp0, tmp1;</c>.
+	/// </summary>
+	/// <remarks>
+	/// The variables keep the order of their declarations, which the compiler's register allocation follows (see
+	/// <see cref="Naming.HlslProgramNaming"/>); a long list continues in another statement.
+	/// </remarks>
+	private void WriteNamedLocals(IReadOnlyList<UsilLocal> locals)
+	{
+		const int MaximumLength = 100;
+		StringBuilder line = new();
+		string? type = null;
+		foreach (UsilLocal local in locals)
+		{
+			if (local.IsArray)
 			{
-				// Constant data becomes an immediate constant buffer, as it was in the original program.
-				AppendLine($"static const {local.Type} {local.Name}[{local.DefaultValues.Count}] =");
-				AppendLine("{");
-				indentLevel++;
-				UsilValueKind kind = local.Type.StartsWith("uint", StringComparison.Ordinal) ? UsilValueKind.UInt : UsilValueKind.Float;
-				for (int i = 0; i < local.DefaultValues.Count; i++)
-				{
-					string comma = i != local.DefaultValues.Count - 1 ? "," : string.Empty;
-					AppendLine($"{Literal(local.DefaultValues[i], kind, true)}{comma}");
-				}
-				indentLevel--;
-				AppendLine("};");
+				FlushDeclaration(line);
+				type = null;
+				WriteLocal(local);
+				continue;
 			}
-			else if (local.IsArray)
+			if (type is not null && (!string.Equals(type, local.Type, StringComparison.Ordinal) || line.Length + local.Name.Length + 2 > MaximumLength))
 			{
-				AppendLine($"{local.Type} {local.Name}[{local.ArrayLength}];");
+				FlushDeclaration(line);
+				type = null;
+			}
+			if (type is null)
+			{
+				type = local.Type;
+				line.Append(local.Type).Append(' ').Append(local.Name);
 			}
 			else
 			{
-				AppendLine($"{local.Type} {local.Name};");
+				line.Append(", ").Append(local.Name);
 			}
+		}
+		FlushDeclaration(line);
+	}
+
+	private void FlushDeclaration(StringBuilder line)
+	{
+		if (line.Length > 0)
+		{
+			AppendLine($"{line};");
+			line.Clear();
+		}
+	}
+
+	private void WriteLocal(UsilLocal local)
+	{
+		if (local.IsArray && local.DefaultValues.Count > 0)
+		{
+			// Constant data becomes an immediate constant buffer, as it was in the original program.
+			AppendLine($"static const {local.Type} {local.Name}[{local.DefaultValues.Count}] =");
+			AppendLine("{");
+			indentLevel++;
+			UsilValueKind kind = local.Type.StartsWith("uint", StringComparison.Ordinal) ? UsilValueKind.UInt : UsilValueKind.Float;
+			for (int i = 0; i < local.DefaultValues.Count; i++)
+			{
+				string comma = i != local.DefaultValues.Count - 1 ? "," : string.Empty;
+				AppendLine($"{Literal(local.DefaultValues[i], kind, true)}{comma}");
+			}
+			indentLevel--;
+			AppendLine("};");
+		}
+		else if (local.IsArray)
+		{
+			AppendLine($"{local.Type} {local.Name}[{local.ArrayLength}];");
+		}
+		else
+		{
+			AppendLine($"{local.Type} {local.Name};");
 		}
 	}
 
@@ -135,10 +201,10 @@ internal sealed partial class UShaderFunctionToHlsl
 				}
 				break;
 			case UsilInstructionType.Add:
-				Assign(inst, WrapSaturate(inst, $"{Read(s[0], arithmetic, true)} + {Read(s[1], arithmetic, true)}"), arithmetic);
+				Assign(inst, WrapSaturate(inst, $"{ReadLeftOfSum(s[0], arithmetic)} + {Read(s[1], arithmetic, true)}"), arithmetic);
 				break;
 			case UsilInstructionType.Subtract:
-				Assign(inst, WrapSaturate(inst, $"{Read(s[0], arithmetic, true)} - {Parenthesize(Read(s[1], arithmetic, true))}"), arithmetic);
+				Assign(inst, WrapSaturate(inst, $"{ReadLeftOfSum(s[0], arithmetic)} - {Parenthesize(Read(s[1], arithmetic, true))}"), arithmetic);
 				break;
 			case UsilInstructionType.Multiply:
 				Assign(inst, WrapSaturate(inst, $"{Parenthesize(Read(s[0], arithmetic, true))} * {Parenthesize(Read(s[1], arithmetic, true))}"), arithmetic);
@@ -150,9 +216,13 @@ internal sealed partial class UShaderFunctionToHlsl
 				Assign(inst, $"{Parenthesize(Read(s[0], UsilValueKind.UInt, true))} % {Parenthesize(Read(s[1], UsilValueKind.UInt, true))}", UsilValueKind.UInt);
 				break;
 			case UsilInstructionType.MultiplyAdd:
-				Assign(inst, WrapSaturate(inst, $"{Parenthesize(Read(s[0], arithmetic, true))} * {Parenthesize(Read(s[1], arithmetic, true))} + {Read(s[2], arithmetic, true)}"), arithmetic);
+				Assign(inst, WrapSaturate(inst, $"{Parenthesize(Read(s[0], arithmetic, true))} * {Parenthesize(Read(s[1], arithmetic, true))}{Addend(s[2], arithmetic)}"), arithmetic);
 				break;
 			case UsilInstructionType.And:
+				if (TryWriteMaskSelect(inst))
+				{
+					break;
+				}
 				Assign(inst, $"{Parenthesize(Read(s[0], UsilValueKind.UInt, true))} & {Parenthesize(Read(s[1], UsilValueKind.UInt, true))}", UsilValueKind.UInt);
 				break;
 			case UsilInstructionType.Or:
@@ -491,6 +561,10 @@ internal sealed partial class UShaderFunctionToHlsl
 	/// </summary>
 	private string Condition(UsilOperand operand, bool nonZero)
 	{
+		if (ReadInlineTest(operand, nonZero) is { } test)
+		{
+			return test;
+		}
 		string bits = Read(operand, UsilValueKind.UInt);
 		return nonZero ? $"{Parenthesize(bits)} != 0u" : $"{Parenthesize(bits)} == 0u";
 	}
@@ -949,7 +1023,11 @@ internal sealed partial class UShaderFunctionToHlsl
 	public static string Read(UsilOperand operand, UsilValueKind kind, bool allowScalar = false)
 	{
 		string value;
-		if (operand.IsImmediate)
+		if (operand.InlineExpression is { } inline)
+		{
+			value = ReadInline(operand, inline, kind, allowScalar);
+		}
+		else if (operand.IsImmediate)
 		{
 			value = Literal(operand, kind, false, allowScalar);
 		}
@@ -1102,7 +1180,7 @@ internal sealed partial class UShaderFunctionToHlsl
 			{
 				depth--;
 			}
-			else if (depth == 0 && c is ' ' or '-' or '+' or '?' or '~' or '!')
+			else if (depth == 0 && c is ' ' or '-' or '+' or '?' or '~' or '!' && !IsExponentSign(value, i))
 			{
 				return $"({value})";
 			}
@@ -1112,6 +1190,11 @@ internal sealed partial class UShaderFunctionToHlsl
 
 	private void Assign(UsilInstruction inst, string value, UsilValueKind kind)
 	{
+		value = WithoutOuterParentheses(value);
+		if (CaptureAssignment(inst, value, kind))
+		{
+			return;
+		}
 		UsilOperand? dest = inst.DestOperand;
 		if (dest is null || dest.OperandType == UsilOperandType.Null)
 		{
@@ -1129,7 +1212,7 @@ internal sealed partial class UShaderFunctionToHlsl
 			}
 			return;
 		}
-		AppendLine($"{CommentString(inst)}{dest.ToString(false, false)} = {Convert(value, kind, dest.ValueKind)};");
+		AppendLine($"{CommentString(inst)}{DeclarationPrefix(inst)}{dest.ToString(false, false)} = {Convert(value, kind, dest.ValueKind)};");
 	}
 
 	/// <summary>
@@ -1244,6 +1327,15 @@ internal sealed partial class UShaderFunctionToHlsl
 	}
 
 	/// <summary>
+	/// The type and space that declare the destination where <paramref name="inst"/> first writes it, such as <c>float3 </c>,
+	/// or an empty string when the destination is declared with the other locals.
+	/// </summary>
+	private string DeclarationPrefix(UsilInstruction inst)
+	{
+		return functionInterface.Naming?.GetDeclarations(inliningEnabled).TryGetValue(inst, out string? type) == true ? $"{type} " : string.Empty;
+	}
+
+	/// <summary>
 	/// Declares a scratch variable with its first value.
 	/// </summary>
 	/// <remarks>
@@ -1270,6 +1362,10 @@ internal sealed partial class UShaderFunctionToHlsl
 
 	private void AppendLine(string line)
 	{
+		if (CaptureLine())
+		{
+			return;
+		}
 		stringBuilder.Append(baseIndent);
 		stringBuilder.Append('\t', Math.Max(indentLevel, 0));
 		stringBuilder.Append(line);

@@ -44,7 +44,13 @@ internal static class ComputeTestShaders
 	/// <param name="KeywordSets">The keyword set keys, keyword names separated by spaces.</param>
 	/// <param name="Globals">The <c>$Globals</c> members: name, type (0 float, 5 uint), columns and offset.</param>
 	/// <param name="Views">The unordered access views: name, register and texture dimension (-1 for buffers).</param>
-	public sealed record class Program(byte[] Code, string[] KeywordSets, (string Name, int Type, int Columns, int Offset)[] Globals, (string Name, int Register, int Dimension)[] Views);
+	/// <param name="GlobalsName">The name Unity gives the globals' constant buffer: <c>$Globals</c>, or <c>CGlobals</c> on Vulkan.</param>
+	/// <param name="GlobalsBindPoint">The binding of the globals' constant buffer.</param>
+	/// <param name="Buffers">The read-only buffers: name and binding.</param>
+	/// <param name="Textures">The textures: name and binding.</param>
+	/// <param name="ThreadGroupSize">The thread group size Unity records.</param>
+	public sealed record class Program(byte[] Code, string[] KeywordSets, (string Name, int Type, int Columns, int Offset)[] Globals, (string Name, int Register, int Dimension)[] Views,
+		string GlobalsName = "$Globals", int GlobalsBindPoint = 0, (string Name, int BindPoint)[]? Buffers = null, (string Name, int BindPoint)[]? Textures = null, int[]? ThreadGroupSize = null);
 
 	/// <summary>
 	/// Creates a compute shader with one variant for <paramref name="renderer"/> and one kernel per entry of <paramref name="kernels"/>.
@@ -53,6 +59,16 @@ internal static class ComputeTestShaders
 	{
 		IComputeShader shader = collection.CreateComputeShader();
 		shader.Name = name;
+		AddVariant(shader, renderer, kernels);
+		return shader;
+	}
+
+	/// <summary>
+	/// Adds a variant for <paramref name="renderer"/> with one kernel per entry of <paramref name="kernels"/>, as builds for several
+	/// graphics APIs store them.
+	/// </summary>
+	public static void AddVariant(IComputeShader shader, int renderer, params (string Name, Program[] Programs, string[] LocalKeywords)[] kernels)
+	{
 		IComputeShaderVariant variant = shader.Variants!.AddNew();
 		variant.TargetRenderer = renderer;
 		foreach ((string kernelName, Program[] programs, string[] localKeywords) in kernels)
@@ -100,7 +116,6 @@ internal static class ComputeTestShaders
 				}
 			}
 		}
-		return shader;
 	}
 
 	private static void Fill(IComputeShaderVariant variant, IComputeShaderKernel kernel, Program program)
@@ -108,14 +123,15 @@ internal static class ComputeTestShaders
 		kernel.Code = program.Code;
 		if (kernel.Has_ThreadGroupSize())
 		{
-			kernel.ThreadGroupSize!.Add(8);
-			kernel.ThreadGroupSize.Add(8);
-			kernel.ThreadGroupSize.Add(1);
+			foreach (int size in program.ThreadGroupSize ?? [8, 8, 1])
+			{
+				kernel.ThreadGroupSize!.Add((uint)size);
+			}
 		}
 		if (program.Globals.Length > 0)
 		{
 			IComputeShaderCB layout = variant.ConstantBuffers.AddNew();
-			SetName(layout, "$Globals");
+			SetName(layout, program.GlobalsName);
 			layout.ByteSize = program.Globals.Max(g => g.Offset + g.Columns * 4 + 15) & ~15;
 			foreach ((string globalName, int type, int columns, int offset) in program.Globals)
 			{
@@ -136,8 +152,8 @@ internal static class ComputeTestShaders
 				}
 			}
 			IComputeShaderResource binding = kernel.Cbs.AddNew();
-			SetName(binding, "$Globals");
-			binding.BindPoint = 0;
+			SetName(binding, program.GlobalsName);
+			binding.BindPoint = program.GlobalsBindPoint;
 			if (binding.Has_TexDimension())
 			{
 				binding.TexDimension = -1;
@@ -145,6 +161,26 @@ internal static class ComputeTestShaders
 			if (kernel.Has_CbVariantIndices())
 			{
 				kernel.CbVariantIndices!.Add((uint)(variant.ConstantBuffers.Count - 1));
+			}
+		}
+		foreach ((string bufferName, int bindPoint) in program.Buffers ?? [])
+		{
+			IComputeShaderResource buffer = kernel.InBuffers.AddNew();
+			SetName(buffer, bufferName);
+			buffer.BindPoint = bindPoint;
+		}
+		foreach ((string textureName, int bindPoint) in program.Textures ?? [])
+		{
+			IComputeShaderResource texture = kernel.Textures.AddNew();
+			SetName(texture, textureName);
+			texture.BindPoint = bindPoint;
+			if (texture.Has_TexDimension())
+			{
+				texture.TexDimension = 2;
+			}
+			if (texture.Has_SamplerBindPoint())
+			{
+				texture.SamplerBindPoint = -1;
 			}
 		}
 		foreach ((string viewName, int register, int dimension) in program.Views)

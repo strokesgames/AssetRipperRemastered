@@ -24,7 +24,13 @@ internal sealed partial class SpirvToUsil
 			case SpirvOp.LoopMerge:
 				break;
 			case SpirvOp.MemoryBarrier:
-				if (!TryConvertMemoryBarrier(instruction))
+				if (!(entryPoint.Model == SpirvExecutionModel.GLCompute ? TryConvertComputeBarrier(instruction, block, index) : TryConvertMemoryBarrier(instruction)))
+				{
+					Unsupported(instruction, "the memory semantics are not a constant");
+				}
+				break;
+			case SpirvOp.ControlBarrier when entryPoint.Model == SpirvExecutionModel.GLCompute:
+				if (!TryConvertComputeBarrier(instruction, block, index))
 				{
 					Unsupported(instruction, "the memory semantics are not a constant");
 				}
@@ -393,7 +399,7 @@ internal sealed partial class SpirvToUsil
 				// Only atomic operations use texel pointers; they read the image and coordinates themselves.
 				break;
 			case >= SpirvOp.AtomicLoad and <= SpirvOp.AtomicXor:
-				if (!TryConvertAtomic(instruction))
+				if (!TryConvertComputeAtomic(instruction) && !TryConvertAtomic(instruction))
 				{
 					Unsupported(instruction, "the atomic operation's target or type is not supported");
 					if (instruction.Op != SpirvOp.AtomicStore)

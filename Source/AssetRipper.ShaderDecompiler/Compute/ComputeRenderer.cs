@@ -15,6 +15,9 @@ internal static class ComputeRenderer
 	/// <summary>Direct3D 11.</summary>
 	public const int Direct3D11 = 2;
 
+	/// <summary>The null renderer, which has no graphics API; Unity stores kernels for it without code it can run.</summary>
+	public const int Null = 4;
+
 	/// <summary>OpenGL ES 2.0.</summary>
 	public const int OpenGLES20 = 8;
 
@@ -34,9 +37,14 @@ internal static class ComputeRenderer
 	public const int Vulkan = 21;
 
 	/// <summary>
-	/// The renderers kernels are decompiled from, best first. The others are reported as not decompiled yet.
+	/// The renderers kernels are decompiled from, best first. The others are reported as not decompiled.
 	/// </summary>
-	public static IReadOnlyList<int> Preference { get; } = [Direct3D11, Direct3D12];
+	/// <remarks>
+	/// Direct3D comes first, because its programs are what the output is compiled to again. Vulkan programs are converted to
+	/// the same intermediate form as Direct3D ones and recompile closest to the Direct3D originals; Metal and OpenGL programs
+	/// are translated from source text, and OpenGL keeps more of its own conventions. OpenGL ES 2 has no compute shaders.
+	/// </remarks>
+	public static IReadOnlyList<int> Preference { get; } = [Direct3D11, Direct3D12, Vulkan, Metal, OpenGLES3, OpenGLCore];
 
 	/// <summary>
 	/// The shader platform whose programs a renderer runs, for the report.
@@ -56,6 +64,15 @@ internal static class ComputeRenderer
 	}
 
 	/// <summary>
+	/// The name of the graphics APIs whose renderers run the programs of <paramref name="platform"/>.
+	/// </summary>
+	public static string GetPlatformName(GPUPlatform platform)
+	{
+		List<string> names = [.. Preference.Where(r => ToPlatform(r) == platform).Select(GetName)];
+		return names.Count == 0 ? platform.ToString() : string.Join(" or ", names);
+	}
+
+	/// <summary>
 	/// The name of a renderer.
 	/// </summary>
 	public static string GetName(int renderer)
@@ -63,6 +80,7 @@ internal static class ComputeRenderer
 		return renderer switch
 		{
 			Direct3D11 => "Direct3D 11",
+			Null => "null renderer",
 			OpenGLES20 => "OpenGL ES 2",
 			OpenGLES3 => "OpenGL ES 3",
 			Metal => "Metal",

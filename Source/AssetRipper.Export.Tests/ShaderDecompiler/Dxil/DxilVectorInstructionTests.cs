@@ -30,8 +30,8 @@ internal class DxilVectorInstructionTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(program.UnsupportedInstructions).IsEmpty();
-			await Assert.That(hlsl).Contains("out0.xy = in0.yx;");
-			await Assert.That(hlsl).Contains("out0.zw = float2(3.0, 6.0);");
+			await Assert.That(hlsl).Contains("o.color.xy = i.texcoord0.yx;");
+			await Assert.That(hlsl).Contains("o.color.zw = float2(3.0, 6.0);");
 			await DxilRoundTrip.AssertCompilesWithFxc(hlsl);
 		}
 	}

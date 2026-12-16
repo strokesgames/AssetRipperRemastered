@@ -32,13 +32,19 @@ internal enum VectorKind
 /// <param name="Source">The input of a source.</param>
 /// <param name="Components">The components of a source or the channels of a sample.</param>
 /// <param name="Texture">The texture of a sample.</param>
+/// <param name="IntegerBits">The bits of an <see cref="SgOp.IntegerConstant"/> operation.</param>
+/// <param name="IsIntegerComparison">Whether a comparison compares integer patterns.</param>
+/// <param name="IsUnsignedComparison">Whether an integer comparison compares unsigned values.</param>
 internal readonly record struct VectorExpressionData(
 	SgOp Op = SgOp.Constant,
 	SgCompare Relation = SgCompare.Equal,
 	float[]? Values = null,
 	SgSource Source = default,
 	int[]? Components = null,
-	SgTexture? Texture = null);
+	SgTexture? Texture = null,
+	uint IntegerBits = 0,
+	bool IsIntegerComparison = false,
+	bool IsUnsignedComparison = false);
 
 /// <summary>
 /// A vector computation regrouped from the per-component <see cref="SgExpression"/> lanes, which is the granularity of graph
@@ -62,7 +68,25 @@ internal sealed class VectorExpression
 		Source = data.Source;
 		Components = data.Components ?? [];
 		Texture = data.Texture;
+		IntegerBits = data.IntegerBits;
+		IsIntegerComparison = data.IsIntegerComparison;
+		IsUnsignedComparison = data.IsUnsignedComparison;
 	}
+
+	/// <summary>
+	/// The bits of an <see cref="SgOp.IntegerConstant"/> operation, which is always one component.
+	/// </summary>
+	public uint IntegerBits { get; }
+
+	/// <summary>
+	/// Whether a comparison compares integer patterns rather than floats.
+	/// </summary>
+	public bool IsIntegerComparison { get; }
+
+	/// <summary>
+	/// Whether an integer comparison compares unsigned values.
+	/// </summary>
+	public bool IsUnsignedComparison { get; }
 
 	/// <summary>
 	/// The creation number.

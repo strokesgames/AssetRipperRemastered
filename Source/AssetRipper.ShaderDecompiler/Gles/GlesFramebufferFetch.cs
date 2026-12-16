@@ -65,7 +65,7 @@ internal static class GlesFramebufferFetch
 	/// </summary>
 	public static string Load(int index, GlslType type)
 	{
-		string load = $"{TextureName(index)}.Load(uint3({GlesBuiltinVariables.FragmentInput}.position.xy, 0))";
+		string load = $"{TextureName(index)}.Load(uint3({GlesBuiltinVariables.FragmentInput}.{GlesBuiltinVariables.PositionMember}.xy, 0))";
 		return type.Rows >= 4 ? load : $"{load}.{"xyzw"[..type.Rows]}";
 	}
 }

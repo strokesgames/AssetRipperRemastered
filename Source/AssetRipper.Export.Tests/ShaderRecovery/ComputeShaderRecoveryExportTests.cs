@@ -65,6 +65,32 @@ internal class ComputeShaderRecoveryExportTests
 	}
 
 	[Test]
+	public async Task ComputeShaderWithOnlyVulkanKernelsIsExportedAsAComputeFile()
+	{
+		VulkanComputeKernels kernel = new();
+		uint output = kernel.StorageBuffer("_Out_origX0X", 0, 1, true);
+		uint function = kernel.Begin();
+		uint id = kernel.LoadThreadIdX();
+		kernel.Builder.Store(kernel.Word(output, id, 0), id);
+		ComputeTestShaders.Program program = new(kernel.End(function, 8, 8, 1), [""], [], [("_Out", VulkanComputeKernels.ViewBinding(0), -1)]);
+		VirtualFileSystem fileSystem = Export(CreateGame(collection => ComputeTestShaders.Create(collection, "Pattern", ComputeRenderer.Vulkan,
+			("CSPattern", [program], []))), DecompileSettings());
+		using JsonDocument json = JsonDocument.Parse(fileSystem.File.ReadAllText(JsonReport));
+		JsonElement entry = json.RootElement.GetProperty("computeShaders").EnumerateArray().Single();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fileSystem.File.ReadAllText(ComputeFile)).Contains("// Compute shader decompiled from its Vulkan programs");
+			await Assert.That(fileSystem.File.ReadAllText(ComputeFile)).Contains("[numthreads(8, 8, 1)]");
+			await Assert.That(fileSystem.File.ReadAllText($"{ComputeFile}.meta")).Contains("ComputeShaderImporter:");
+			await Assert.That(fileSystem.File.Exists(AssetFile)).IsFalse();
+			await Assert.That(entry.GetProperty("platform").GetString()).IsEqualTo("Vulkan");
+			await Assert.That(entry.GetProperty("output").GetString()).IsEqualTo(nameof(ShaderExportOutput.Decompiled));
+			await Assert.That(entry.GetProperty("status").GetString()).IsEqualTo(nameof(DecompilationStatus.Ok));
+		}
+	}
+
+	[Test]
 	public async Task ReferencesToTheComputeShaderPointAtTheComputeFile()
 	{
 		byte[] code = ComputeRoundTrip.Compile(PatternSource, "CSPattern", []);

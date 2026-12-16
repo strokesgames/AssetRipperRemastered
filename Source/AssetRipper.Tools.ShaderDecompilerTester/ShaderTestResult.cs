@@ -21,4 +21,9 @@ internal sealed record class ShaderTestResult(ShaderDecompilationResult Result, 
 	/// The sampler names Unity would reject, per pass with a program block, see <see cref="AssetRipper.ShaderDecompiler.Validation.UnitySamplerNameValidator"/>.
 	/// </summary>
 	public Dictionary<PassReport, List<string>> RejectedSamplers { get; } = [];
+
+	/// <summary>
+	/// The names a material of the shader sets, see <see cref="AssetRipper.ShaderDecompiler.Validation.SrpBatcherCheck.GetMaterialPropertyNames"/>.
+	/// </summary>
+	public IReadOnlySet<string> MaterialProperties { get; set; } = new HashSet<string>(StringComparer.Ordinal);
 }

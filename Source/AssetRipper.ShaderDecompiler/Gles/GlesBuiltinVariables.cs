@@ -6,7 +6,7 @@ namespace AssetRipper.ShaderDecompiler.Gles;
 /// Translates GLSL built-in variables (gl_Position, gl_FragCoord and so on) to entry point members and parameters.
 /// </summary>
 /// <remarks>
-/// The member and parameter names follow the semantic naming of the Direct3D output (<c>position</c>, <c>vertexid</c>, <c>facing</c>).
+/// The member and parameter names follow the naming of the Direct3D output (<c>positionCS</c>, <c>vertexID</c>, <c>facing</c>).
 /// GLSL declares gl_VertexID, gl_InstanceID and gl_SampleID as int, while the HLSL system values are uint, so reads convert.
 /// gl_FragCoord.w is 1/w in GLSL and w in Direct3D; the fragment entry builds a GLSL-style value once (<see cref="FragCoordLocal"/>).
 /// The multiview index becomes the variable of Unity's multiview declaration (<see cref="MultiviewDeclaration"/>).
@@ -39,6 +39,21 @@ internal static class GlesBuiltinVariables
 	public const string PointSizeLocal = "pointSize";
 
 	/// <summary>
+	/// The member of the vertex output struct that holds the clip space position (SV_POSITION).
+	/// </summary>
+	public const string PositionMember = "positionCS";
+
+	/// <summary>
+	/// The vertex input member that holds the vertex index (SV_VertexID).
+	/// </summary>
+	public const string VertexIdMember = "vertexID";
+
+	/// <summary>
+	/// The vertex input member that holds the instance index (SV_InstanceID).
+	/// </summary>
+	public const string InstanceIdMember = "instanceID";
+
+	/// <summary>
 	/// The view index of a multiview program, as Unity's UNITY_DECLARE_MULTIVIEW declares it.
 	/// </summary>
 	public const string MultiviewViewId = "gl_ViewID";
@@ -59,7 +74,44 @@ internal static class GlesBuiltinVariables
 	/// </summary>
 	public static bool IsEntryScoped(string name)
 	{
-		return name is not ("gl_ViewID_OVR" or "gl_ViewIndex");
+		return name is not ("gl_ViewID_OVR" or "gl_ViewIndex" or "gl_WorkGroupSize");
+	}
+
+	/// <summary>
+	/// The HLSL parameter names and semantics of the thread ID built-ins of compute kernels, in parameter order. A kernel whose
+	/// source uses one of the names numbers its parameter, see <see cref="GlslStageTranslator.NameComputeParameters"/>.
+	/// </summary>
+	public static IReadOnlyList<(string Builtin, string Type, string Name, string Semantic)> ComputeParameters { get; } =
+	[
+		("gl_GlobalInvocationID", "uint3", "threadID", "SV_DispatchThreadID"),
+		("gl_WorkGroupID", "uint3", "groupID", "SV_GroupID"),
+		("gl_LocalInvocationID", "uint3", "groupThreadID", "SV_GroupThreadID"),
+		("gl_LocalInvocationIndex", "uint", "groupIndex", "SV_GroupIndex"),
+	];
+
+	/// <summary>
+	/// Translates a built-in variable of a compute kernel: a thread ID parameter of the kernel, or the thread group size.
+	/// </summary>
+	private static bool TryTranslateCompute(string name, GlesTranslationContext context, out HlslExpression expression)
+	{
+		if (string.Equals(name, "gl_WorkGroupSize", StringComparison.Ordinal) && context.LocalSize.Length == 3)
+		{
+			string size = string.Join(", ", context.LocalSize.Select(s => string.Create(CultureInfo.InvariantCulture, $"{s}u")));
+			expression = HlslExpression.Primary($"uint3({size})", GlslType.Vector(GlslBaseType.UInt, 3));
+			return true;
+		}
+		foreach ((string builtin, string type, string parameter, string _) in ComputeParameters)
+		{
+			if (string.Equals(name, builtin, StringComparison.Ordinal))
+			{
+				context.BuiltinsUsed.Add(name);
+				string hlslName = context.ComputeParameterNames.GetValueOrDefault(builtin, parameter);
+				expression = HlslExpression.Primary(hlslName, string.Equals(type, "uint", StringComparison.Ordinal) ? GlslType.UInt : GlslType.Vector(GlslBaseType.UInt, 3));
+				return true;
+			}
+		}
+		expression = default;
+		return false;
 	}
 
 	/// <summary>
@@ -67,19 +119,23 @@ internal static class GlesBuiltinVariables
 	/// </summary>
 	public static bool TryTranslate(string name, GlesTranslationContext context, out HlslExpression expression)
 	{
+		if (context.Stage == GlesShaderStage.Compute)
+		{
+			return TryTranslateCompute(name, context, out expression);
+		}
 		bool vertex = context.Stage == GlesShaderStage.Vertex;
 		(string? text, GlslType? type, int precedence) = name switch
 		{
-			"gl_Position" when vertex => ($"{Output}.position", GlslType.Vector(GlslBaseType.Float, 4), HlslPrecedence.Postfix),
+			"gl_Position" when vertex => ($"{Output}.{PositionMember}", GlslType.Vector(GlslBaseType.Float, 4), HlslPrecedence.Postfix),
 			"gl_PointSize" when vertex => (PointSizeLocal, GlslType.Float, HlslPrecedence.Primary),
-			"gl_VertexID" or "gl_VertexIndex" when vertex => ($"int({VertexInput}.vertexid)", GlslType.Int, HlslPrecedence.Primary),
-			"gl_InstanceID" or "gl_InstanceIndex" when vertex => ($"int({VertexInput}.instanceid)", GlslType.Int, HlslPrecedence.Primary),
+			"gl_VertexID" or "gl_VertexIndex" when vertex => ($"int({VertexInput}.{VertexIdMember})", GlslType.Int, HlslPrecedence.Primary),
+			"gl_InstanceID" or "gl_InstanceIndex" when vertex => ($"int({VertexInput}.{InstanceIdMember})", GlslType.Int, HlslPrecedence.Primary),
 			"gl_Layer" when vertex => ($"{Output}.rendertargetarrayindex", GlslType.Int, HlslPrecedence.Postfix),
 			"gl_ViewportIndex" when vertex => ($"{Output}.viewportarrayindex", GlslType.Int, HlslPrecedence.Postfix),
 			"gl_FragCoord" when !vertex => (FragCoordLocal, GlslType.Vector(GlslBaseType.Float, 4), HlslPrecedence.Primary),
 			"gl_FrontFacing" when !vertex => ("facing", GlslType.Bool, HlslPrecedence.Primary),
 			"gl_FragDepth" or "gl_FragDepthEXT" when !vertex => ($"{Output}.depth", GlslType.Float, HlslPrecedence.Postfix),
-			"gl_FragColor" when !vertex => ($"{Output}.target", GlslType.Vector(GlslBaseType.Float, 4), HlslPrecedence.Postfix),
+			"gl_FragColor" when !vertex => ($"{Output}.{Hlsl.Naming.HlslInterfaceNames.FragmentOutput("SV_Target", 0)}", GlslType.Vector(GlslBaseType.Float, 4), HlslPrecedence.Postfix),
 			"gl_SampleID" when !vertex => ("int(sampleindex)", GlslType.Int, HlslPrecedence.Primary),
 			"gl_PrimitiveID" when !vertex => ("int(primitiveid)", GlslType.Int, HlslPrecedence.Primary),
 			"gl_Layer" when !vertex => ("int(rendertargetarrayindex)", GlslType.Int, HlslPrecedence.Primary),

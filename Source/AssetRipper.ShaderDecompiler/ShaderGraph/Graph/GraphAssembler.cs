@@ -18,7 +18,7 @@ internal sealed class GraphAssembler(GraphDocument document, SgExpressionFactory
 	private static readonly SurfaceBlockKind[] Order =
 	[
 		SurfaceBlockKind.VertexPosition, SurfaceBlockKind.VertexNormal, SurfaceBlockKind.VertexTangent,
-		SurfaceBlockKind.BaseColor, SurfaceBlockKind.NormalTS, SurfaceBlockKind.Metallic, SurfaceBlockKind.Smoothness,
+		SurfaceBlockKind.BaseColor, SurfaceBlockKind.NormalTS, SurfaceBlockKind.BentNormal, SurfaceBlockKind.Metallic, SurfaceBlockKind.Smoothness,
 		SurfaceBlockKind.Emission, SurfaceBlockKind.Occlusion, SurfaceBlockKind.Alpha, SurfaceBlockKind.AlphaClipThreshold,
 	];
 

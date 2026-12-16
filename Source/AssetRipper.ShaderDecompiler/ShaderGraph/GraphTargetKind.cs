@@ -24,4 +24,14 @@ public enum GraphTargetKind
 	/// Universal Render Pipeline, Unlit sub-target.
 	/// </summary>
 	UniversalUnlit,
+
+	/// <summary>
+	/// High Definition Render Pipeline, Lit sub-target.
+	/// </summary>
+	HighDefinitionLit,
+
+	/// <summary>
+	/// High Definition Render Pipeline, Unlit sub-target.
+	/// </summary>
+	HighDefinitionUnlit,
 }

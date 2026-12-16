@@ -40,9 +40,9 @@ internal class GlesInterfaceArrayTests
 		using (Assert.Multiple())
 		{
 			// The array comes first and takes TEXCOORD0 and TEXCOORD1, so xlv_TEXCOORD0 moves to the next free index.
-			await Assert.That(program.Code).Contains("struct v2f\n{\n\tfloat4 position : SV_POSITION;\n\tfloat4 texcoord[2] : TEXCOORD0;\n\tfloat4 texcoord2 : TEXCOORD2;\n};");
-			await Assert.That(program.Code).Contains("o.texcoord[1] = v.texcoord * 2.0;");
-			await Assert.That(program.Code).Contains("o.target = i.texcoord[0] + i.texcoord[1] + i.texcoord2;");
+			await Assert.That(program.Code).Contains("struct v2f\n{\n\tfloat4 positionCS : SV_POSITION;\n\tfloat4 texcoord[2] : TEXCOORD0;\n\tfloat4 texcoord2 : TEXCOORD2;\n};");
+			await Assert.That(program.Code).Contains("o.texcoord[1] = v.uv0 * 2.0;");
+			await Assert.That(program.Code).Contains("o.color = i.texcoord[0] + i.texcoord[1] + i.texcoord2;");
 			await GlesTestCompiler.AssertCompiles(program);
 		}
 	}

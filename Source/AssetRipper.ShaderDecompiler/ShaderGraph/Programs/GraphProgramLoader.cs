@@ -24,7 +24,7 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Programs;
 /// <param name="buildTarget">The build target.</param>
 /// <param name="factory">The expression factory shared by all passes, so equal values from different passes are the same node.</param>
 /// <param name="propertyNames">The material property names.</param>
-internal sealed class GraphProgramLoader(ISerializedShader shader, ShaderPlatformBlob blob, GPUPlatform platform, UnityVersion version, BuildTarget buildTarget, SgExpressionFactory factory, IReadOnlySet<string> propertyNames)
+internal sealed partial class GraphProgramLoader(ISerializedShader shader, ShaderPlatformBlob blob, GPUPlatform platform, UnityVersion version, BuildTarget buildTarget, SgExpressionFactory factory, IReadOnlySet<string> propertyNames)
 {
 	/// <summary>
 	/// Keywords that select pipeline features rather than surface behavior; a variant without them shows the surface most directly.
@@ -59,6 +59,23 @@ internal sealed class GraphProgramLoader(ISerializedShader shader, ShaderPlatfor
 	/// <returns>The pass programs, or null when the pass has no variant for the platform.</returns>
 	public GraphPassProgram? Load(ISerializedPass pass, IReadOnlyCollection<string>? preferred = null)
 	{
+		if (CollectVariants(pass) is not { } programs)
+		{
+			return null;
+		}
+		ShaderPassVariant? variant = Choose(programs.Variants, preferred);
+		if (variant is null)
+		{
+			return null;
+		}
+		return LoadVariant(pass, variant);
+	}
+
+	/// <summary>
+	/// Lists the variants of <paramref name="pass"/> and records their keywords, or returns null when they cannot be read.
+	/// </summary>
+	private ShaderPassPrograms? CollectVariants(ISerializedPass pass)
+	{
 		ShaderPassPrograms programs;
 		try
 		{
@@ -73,12 +90,14 @@ internal sealed class GraphProgramLoader(ISerializedShader shader, ShaderPlatfor
 		{
 			Keywords.UnionWith(candidate.Keywords.Keywords);
 		}
-		ShaderPassVariant? variant = Choose(programs.Variants, preferred);
-		if (variant is null)
-		{
-			return null;
-		}
+		return programs;
+	}
 
+	/// <summary>
+	/// Converts and evaluates the programs of <paramref name="variant"/>.
+	/// </summary>
+	private GraphPassProgram LoadVariant(ISerializedPass pass, ShaderPassVariant variant)
+	{
 		string lightMode = string.Empty;
 		foreach ((Utf8String key, Utf8String value) in pass.State.Tags.Tags)
 		{
@@ -98,16 +117,26 @@ internal sealed class GraphProgramLoader(ISerializedShader shader, ShaderPlatfor
 		if (vertexProgram is { } vs)
 		{
 			vertex = ProgramInterpreter.Evaluate(vs.Program, vs.Parameters, factory, (register, lane) => ReadAttribute(vs.Program, register, lane), propertyNames);
+			Resolve?.Invoke(vertex);
 		}
+		// With tessellation the fragment inputs come from the domain program, whose outputs are not matched to the vertex program's.
+		bool tessellated = variant.GetStage(ShaderType.Hull) is not null || variant.GetStage(ShaderType.Domain) is not null;
+		ProgramEvaluation? interpolatorSource = tessellated ? null : vertex;
 		ProgramEvaluation? fragment = null;
 		if (fragmentProgram is { } ps)
 		{
-			fragment = ProgramInterpreter.Evaluate(ps.Program, ps.Parameters, factory, (register, lane) => ReadInterpolator(ps.Program, vertex, register, lane), propertyNames);
+			fragment = ProgramInterpreter.Evaluate(ps.Program, ps.Parameters, factory, (register, lane) => ReadInterpolator(ps.Program, interpolatorSource, register, lane), propertyNames);
 			GraphInputRecognizer.Apply(fragment, factory);
+			Resolve?.Invoke(fragment);
 		}
 
 		GraphPassProgram result = new(pass, pass.State.Name.String, lightMode, variant.Keywords, vertex, fragment);
+		result.IsTessellated = tessellated;
 		result.Problems.AddRange(problems);
+		if (tessellated)
+		{
+			result.Problems.Add("The pass is tessellated; its fragment inputs come from the domain program, which the reconstruction does not read, so they are not recognized.");
+		}
 		return result;
 	}
 
@@ -226,7 +255,7 @@ internal sealed class GraphProgramLoader(ISerializedShader shader, ShaderPlatfor
 			}
 			SgExpression?[]? written = vertex.GetOutput(input.SemanticName, input.SemanticIndex);
 			SgExpression? value = written is not null && component < written.Length ? written[component] : null;
-			return InterpolatorClassifier.Classify(value, component, semantic, factory);
+			return InterpolatorClassifier.Classify(value, component, semantic, factory, CameraRelative);
 		}
 		return factory.Unknown($"v{register}");
 	}

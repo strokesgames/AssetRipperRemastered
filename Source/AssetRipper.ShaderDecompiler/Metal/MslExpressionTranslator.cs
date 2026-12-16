@@ -269,7 +269,7 @@ internal sealed class MslExpressionTranslator
 			case MslValueKind.RawBuffer:
 				{
 					// Raw buffers are indexed by word in MSL and addressed by byte in HLSL.
-					string address = $"{Translate(index.Index).Wrap(MslPrecedence.Multiplicative)} * 4";
+					string address = GetKernelRawAddress(index.Index) ?? $"{Translate(index.Index).Wrap(MslPrecedence.Multiplicative)} * 4";
 					return new MslEmitted(string.Empty, target.Type, MslPrecedence.Postfix, MslValueKind.RawBufferElement, target.Text, 0, -1, address, string.Empty);
 				}
 			case MslValueKind.MatrixColumn:
@@ -334,6 +334,27 @@ internal sealed class MslExpressionTranslator
 		string element = matrixOffset == 0 ? baseIndex : $"{baseIndex} + {matrixOffset.ToString(CultureInfo.InvariantCulture)}";
 		string selectedMatrix = $"{matrix.MatrixText}[{element}]";
 		return new MslEmitted(selectedMatrix, columnType, MslPrecedence.Postfix, MslValueKind.MatrixColumn, selectedMatrix, 0, constantPart % columns, string.Empty, string.Empty);
+	}
+
+	/// <summary>
+	/// The byte address a word index of a raw buffer in a compute kernel was computed from: HLSLcc reads the words of a DXBC raw
+	/// access at byte address <c>a</c> as <c>buf[(a &gt;&gt; 2) + k]</c>, which is the word at <c>a + 4k</c>, since raw accesses ignore
+	/// the two low bits of the address.
+	/// </summary>
+	/// <returns>The byte address, or null when the index has another form or the program is not a kernel.</returns>
+	private string? GetKernelRawAddress(MslExpression index)
+	{
+		if (!context.IsKernel)
+		{
+			return null;
+		}
+		(MslExpression? dynamicPart, int constantPart) = SplitIndex(index);
+		if (dynamicPart is not MslBinaryExpression { Operator: ">>" } shift || context.Constants.TryEvaluate(shift.Right) is not { Integer: 2 } || constantPart is < 0 or > 0xFFFF)
+		{
+			return null;
+		}
+		string address = $"uint({Translate(shift.Left).Text})";
+		return constantPart == 0 ? address : string.Create(CultureInfo.InvariantCulture, $"{address} + {constantPart * 4}u");
 	}
 
 	private (MslExpression? Dynamic, int Constant) SplitIndex(MslExpression index)

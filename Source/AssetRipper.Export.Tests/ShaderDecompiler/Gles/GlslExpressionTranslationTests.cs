@@ -21,7 +21,7 @@ internal class GlslExpressionTranslationTests
 		{
 			await Assert.That(program.Code).Contains("u_xlat0.xyz = (float3)u_xlat6 * u_xlat0.xyz;");
 			await Assert.That(program.Code).Contains("u_xlatu0.xy = (uint2)u_xlat0.xy;");
-			await Assert.That(program.Code).Contains("o.target = u_xlat0.xyzz;");
+			await Assert.That(program.Code).Contains("o.color = u_xlat0.xyzz;");
 		}
 	}
 

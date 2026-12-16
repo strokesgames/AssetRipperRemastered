@@ -1,3 +1,4 @@
+using AssetRipper.Export.Tests.ShaderDecompiler.Dxil;
 using AssetRipper.ShaderDecompiler;
 using AssetRipper.ShaderDecompiler.Compute;
 using AssetRipper.ShaderDecompiler.Validation;
@@ -80,5 +81,100 @@ internal class ComputeShaderTesterTests
 		{
 			Directory.Delete(output, true);
 		}
+	}
+
+	[Test]
+	public async Task ReferenceOptionNamesTheDirect3DBuild()
+	{
+		TesterOptions? options = TesterOptions.Parse(["Game.apk", "--out", "Output", "--compute", "--reference", "Windows"]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(options).IsNotNull();
+			await Assert.That(options!.Reference).IsEqualTo("Windows");
+			await Assert.That(options.Inputs).IsEquivalentTo(["Game.apk"]);
+		}
+	}
+
+	private const string ReferenceSource = """
+		RWStructuredBuffer<uint> _Out;
+		[numthreads(4, 1, 1)]
+		void CSMain(uint3 id : SV_DispatchThreadID)
+		{
+			_Out[id.x] = id.x;
+		}
+		""";
+
+	[Test]
+	public async Task KernelsOfOtherGraphicsApisAreComparedWithTheReferenceBuild()
+	{
+		byte[] direct3D = ComputeRoundTrip.Compile(ReferenceSource, "CSMain", []);
+		IComputeShader windows = ComputeTestShaders.Create(AssetCreator.CreateCollection(ComputeTestShaders.Version), "Ids", ComputeRenderer.Direct3D11,
+			("CSMain", [new ComputeTestShaders.Program(direct3D, [""], [], [("_Out", 0, -1)])], []));
+		IComputeShader android = CreateVulkanReferenceShader();
+		Dictionary<string, AssetRipper.ShaderDecompiler.Results.StageReport> reference = new(StringComparer.Ordinal);
+		ComputeShaderTestRunner.AddReferenceStages(reference, windows);
+		ShaderDecompilerOptions decompilerOptions = new();
+		decompilerOptions.KeepOriginalPrograms = true;
+
+		ShaderTestResult withReference = ComputeShaderTestRunner.Test(android, "shaders/Ids.compute", decompilerOptions, true, D3DShaderCompiler.EnableBackwardsCompatibility, reference);
+		ShaderTestResult without = ComputeShaderTestRunner.Test(android, "shaders/Ids.compute", decompilerOptions, true, D3DShaderCompiler.EnableBackwardsCompatibility);
+		CompileResult compared = withReference.Compiles.Values.Single().Single();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(reference.Keys).IsEquivalentTo([ComputeShaderTestRunner.GetReferenceKey("Ids", 0, "CSMain", [])]);
+			await Assert.That(compared.Success).IsTrue().Because(compared.Messages);
+			await Assert.That(compared.Match).IsNotNull();
+			await Assert.That(compared.Match!.InterfaceMatches).IsTrue().Because(string.Join("; ", compared.Match.Mismatches));
+			await Assert.That(compared.Match.OpcodeSimilarity).IsEqualTo(1.0);
+			await Assert.That(without.Compiles.Values.Single().Single().Match).IsNull();
+		}
+	}
+
+	[Test]
+	public async Task WithDxcKernelsOfOtherGraphicsApisWhoseReferenceIsDxilAreCompiledWithDxc()
+	{
+		Skip.Unless(DxcShaderCompiler.IsAvailable, DxcShaderCompiler.Requirement);
+		Skip.Unless(D3DShaderCompiler.IsAvailable, ShaderRoundTrip.Requirement);
+		byte[] dxil = DxilRoundTrip.CompileDxil(ReferenceSource, "CSMain", "cs_6_0");
+		IComputeShader windows = ComputeTestShaders.Create(AssetCreator.CreateCollection(ComputeTestShaders.Version), "Ids", ComputeRenderer.Direct3D11,
+			("CSMain", [new ComputeTestShaders.Program(dxil, [""], [], [("_Out", 0, -1)])], []));
+		IComputeShader android = CreateVulkanReferenceShader();
+		Dictionary<string, AssetRipper.ShaderDecompiler.Results.StageReport> reference = new(StringComparer.Ordinal);
+		ComputeShaderTestRunner.AddReferenceStages(reference, windows);
+		ShaderDecompilerOptions decompilerOptions = new();
+		decompilerOptions.KeepOriginalPrograms = true;
+
+		ShaderTestResult withDxc = ComputeShaderTestRunner.Test(android, "shaders/Ids.compute", decompilerOptions, true, D3DShaderCompiler.EnableBackwardsCompatibility, reference, true);
+		ShaderTestResult withFxc = ComputeShaderTestRunner.Test(android, "shaders/Ids.compute", decompilerOptions, true, D3DShaderCompiler.EnableBackwardsCompatibility, reference);
+		CompileResult dxc = withDxc.Compiles.Values.Single().Single();
+		CompileResult fxc = withFxc.Compiles.Values.Single().Single();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(dxc.Compiler).IsEqualTo(DxcStageCompiler.CompilerName);
+			await Assert.That(dxc.Profile).IsEqualTo("cs_6_0");
+			await Assert.That(dxc.Success).IsTrue().Because(dxc.Messages);
+			await Assert.That(dxc.Match).IsNotNull();
+			await Assert.That(dxc.Match!.InterfaceMatches).IsTrue().Because(string.Join("; ", dxc.Match.Mismatches));
+			await Assert.That(fxc.Compiler).IsEqualTo("FXC");
+			await Assert.That(fxc.Success).IsTrue().Because(fxc.Messages);
+			await Assert.That(fxc.Match).IsNull().Because("a DXBC program is not compared with a DXIL reference");
+		}
+	}
+
+	/// <summary>
+	/// A Vulkan compute shader whose kernel writes its thread ID to <c>_Out</c>, as <see cref="ReferenceSource"/> does.
+	/// </summary>
+	private static IComputeShader CreateVulkanReferenceShader()
+	{
+		VulkanComputeKernels kernel = new();
+		uint output = kernel.StorageBuffer("_Out_origX0X", 0, 1, true);
+		uint function = kernel.Begin();
+		uint id = kernel.LoadThreadIdX();
+		kernel.Builder.Store(kernel.Word(output, id, 0), id);
+		ComputeTestShaders.Program vulkanProgram = new(kernel.End(function, 4, 1, 1), [""], [], [("_Out", VulkanComputeKernels.ViewBinding(0), -1)], ThreadGroupSize: [4, 1, 1]);
+		return ComputeTestShaders.Create(AssetCreator.CreateCollection(ComputeTestShaders.Version), "Ids", ComputeRenderer.Vulkan, ("CSMain", [vulkanProgram], []));
 	}
 }

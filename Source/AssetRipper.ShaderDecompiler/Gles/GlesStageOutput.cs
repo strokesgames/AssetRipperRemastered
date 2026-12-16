@@ -11,6 +11,11 @@ internal sealed class GlesStageOutput
 	public List<HlslDeclaration> Declarations { get; } = [];
 
 	/// <summary>
+	/// The <c>groupshared</c> variables of a compute kernel, by name, with their declarations.
+	/// </summary>
+	public List<(string Name, string Text)> GroupShared { get; } = [];
+
+	/// <summary>
 	/// Generated helpers and static globals, in the order they must appear.
 	/// </summary>
 	public List<string> Helpers { get; } = [];

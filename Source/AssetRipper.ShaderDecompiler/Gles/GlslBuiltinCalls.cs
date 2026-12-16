@@ -170,6 +170,26 @@ internal static class GlslBuiltinCalls
 				CheckCount(name, arguments, 1);
 				context.RequireHelper(name, GlesHelperFunctions.UnpackUnorm4x8);
 				return Call(GlesHelperFunctions.UnpackUnorm4x8Name, arguments, GlslType.Vector(GlslBaseType.Float, 4), 1);
+			case "barrier" when context.Stage == GlesShaderStage.Compute:
+				// A compute barrier waits for the group; HLSL only has it together with a memory barrier, and HLSLcc writes the
+				// memory barrier of the same DXBC sync as a call of its own before it.
+				CheckCount(name, arguments, 0);
+				return HlslExpression.Primary("GroupMemoryBarrierWithGroupSync()", GlslType.Void);
+			case "memoryBarrierShared" when context.Stage == GlesShaderStage.Compute:
+				CheckCount(name, arguments, 0);
+				return HlslExpression.Primary("GroupMemoryBarrier()", GlslType.Void);
+			case "groupMemoryBarrier" when context.Stage == GlesShaderStage.Compute:
+				// Every kind of memory, as other invocations of the group see it.
+				CheckCount(name, arguments, 0);
+				return HlslExpression.Primary("AllMemoryBarrier()", GlslType.Void);
+			case "atomicCounterIncrement" when context.Stage == GlesShaderStage.Compute:
+				// Both return the count before the change.
+				CheckCount(name, arguments, 1);
+				return HlslExpression.Primary($"{arguments[0].At(HlslPrecedence.Postfix)}.IncrementCounter()", GlslType.UInt);
+			case "atomicCounterDecrement" when context.Stage == GlesShaderStage.Compute:
+				// Both return the count after the change.
+				CheckCount(name, arguments, 1);
+				return HlslExpression.Primary($"{arguments[0].At(HlslPrecedence.Postfix)}.DecrementCounter()", GlslType.UInt);
 			case "memoryBarrier":
 			case "memoryBarrierBuffer":
 			case "memoryBarrierImage":

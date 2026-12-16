@@ -105,11 +105,16 @@ internal static class MslDeviceBuffers
 	}
 
 	/// <summary>
-	/// The UAV register of a read-write resource of a fragment program: its Metal binding index, or -1 in other stages.
+	/// The UAV register of a read-write resource of a fragment program or a compute kernel: its Metal binding index, or -1 in
+	/// other stages.
 	/// </summary>
+	/// <remarks>
+	/// Unity's Metal compiler gives each view of a kernel the binding index of its u# register in the Direct3D program, in the
+	/// buffer or texture space the view belongs to, and numbers the other buffers and textures after them.
+	/// </remarks>
 	public static int GetRegister(MslStageContext context, MslAttribute? binding)
 	{
-		if (context.Stage != ShaderType.Fragment || binding is null)
+		if (context.Stage != ShaderType.Fragment && !context.IsKernel || binding is null)
 		{
 			return -1;
 		}
@@ -121,14 +126,16 @@ internal static class MslDeviceBuffers
 	/// request is 0, which belongs to the first render target, or taken by another resource.
 	/// </summary>
 	/// <param name="requests">The resource keys and their requested registers.</param>
-	public static Dictionary<string, int> AssignRegisters(IEnumerable<(string Key, int Register)> requests)
+	/// <param name="first">The first register the resources can have: 1 in fragment programs, 0 in compute kernels, which have
+	/// no render targets.</param>
+	public static Dictionary<string, int> AssignRegisters(IEnumerable<(string Key, int Register)> requests, int first = 1)
 	{
 		Dictionary<string, int> result = new(StringComparer.Ordinal);
 		HashSet<int> taken = [];
 		List<string> pending = [];
 		foreach ((string key, int register) in requests.OrderBy(r => r.Register))
 		{
-			if (register >= 1 && taken.Add(register))
+			if (register >= first && taken.Add(register))
 			{
 				result[key] = register;
 			}
@@ -137,7 +144,7 @@ internal static class MslDeviceBuffers
 				pending.Add(key);
 			}
 		}
-		int next = 1;
+		int next = first;
 		foreach (string key in pending)
 		{
 			while (taken.Contains(next))

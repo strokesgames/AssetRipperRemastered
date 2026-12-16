@@ -247,9 +247,9 @@ internal sealed class SpirvBuilder
 	/// <summary>
 	/// An execution mode of an entry point, after the ones <see cref="EntryPoint"/> declares.
 	/// </summary>
-	public void ExecutionMode(uint function, uint mode)
+	public void ExecutionMode(uint function, uint mode, params uint[] literals)
 	{
-		Add(preamble, SpirvOp.ExecutionMode, function, mode);
+		Add(preamble, SpirvOp.ExecutionMode, [function, mode, .. literals]);
 	}
 
 	public void EntryPoint(SpirvExecutionModel model, uint function, params uint[] interfaceIds)

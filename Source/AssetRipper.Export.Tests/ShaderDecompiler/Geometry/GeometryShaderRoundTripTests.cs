@@ -85,7 +85,7 @@ internal class GeometryShaderRoundTripTests
 			await Assert.That(result.Hlsl).Contains("[instance(3)]");
 			await Assert.That(result.Hlsl).Contains("uint vGSInstanceID : SV_GSInstanceID");
 			await Assert.That(result.Hlsl).Contains("inout LineStream<g2f> stream");
-			await Assert.That(result.Hlsl).Contains("#define geom_icp0(i, k) float4(i[(k)].texcoord, 0.0)");
+			await Assert.That(result.Hlsl).Contains("#define geom_icp0(i, k) float4(i[(k)].texcoord0, 0.0)");
 			await StageChainRoundTrip.AssertSamePrograms(result);
 		}
 	}

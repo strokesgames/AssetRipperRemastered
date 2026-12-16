@@ -77,4 +77,42 @@ internal static class GlslAtomicCalls
 		context.PendingStatements.Add($"{call};");
 		return HlslExpression.Primary(temporary, type);
 	}
+
+	/// <summary>
+	/// Translates an atomic operation on a word of a raw buffer, which HLSL writes as a method of the buffer at a byte address.
+	/// </summary>
+	/// <param name="name">The GLSL function name, such as atomicAdd.</param>
+	/// <param name="buffer">The HLSL name of the byte address buffer.</param>
+	/// <param name="address">The byte address of the word.</param>
+	/// <param name="operands">The value, or for a compare and swap the comparison value and then the value.</param>
+	/// <param name="context">The stage context, which receives the statements for a used result.</param>
+	/// <param name="resultUsed">Whether the code uses the original value. When false, the result is the statement without semicolon.</param>
+	/// <exception cref="GlslTranslationException">The arguments do not fit the function.</exception>
+	public static HlslExpression TranslateRaw(string name, string buffer, string address, IReadOnlyList<HlslExpression> operands, GlesTranslationContext context, bool resultUsed)
+	{
+		string operation = name["atomic".Length..];
+		int expected = operation == "CompSwap" ? 2 : 1;
+		if (operands.Count != expected)
+		{
+			throw new GlslTranslationException($"{name} takes {expected + 1} arguments, not {operands.Count + 1}.");
+		}
+		context.NeedsShaderModel5 = true;
+		string values = string.Join(", ", operands.Select(o => $"uint({o.At(HlslPrecedence.Assignment)})"));
+		if (!resultUsed && operation != "Exchange")
+		{
+			string function = operation == "CompSwap" ? "InterlockedCompareStore" : $"Interlocked{operation}";
+			return new HlslExpression($"{buffer}.{function}({address}, {values})", HlslPrecedence.Primary, GlslType.Void);
+		}
+		string temporary = string.Create(CultureInfo.InvariantCulture, $"{TemporaryPrefix}{context.TemporaryCount}");
+		context.TemporaryCount++;
+		string hlslFunction = operation == "CompSwap" ? "InterlockedCompareExchange" : $"Interlocked{operation}";
+		context.PendingStatements.Add($"uint {temporary};");
+		string call = $"{buffer}.{hlslFunction}({address}, {values}, {temporary})";
+		if (!resultUsed)
+		{
+			return new HlslExpression(call, HlslPrecedence.Primary, GlslType.Void);
+		}
+		context.PendingStatements.Add($"{call};");
+		return HlslExpression.Primary(temporary, GlslType.UInt);
+	}
 }

@@ -29,6 +29,8 @@ public enum SurfaceBlockKind
 	Alpha,
 	/// <summary>Alpha clip threshold.</summary>
 	AlphaClipThreshold,
+	/// <summary>Tangent space bent normal (High Definition Lit).</summary>
+	BentNormal,
 }
 
 /// <summary>
@@ -117,7 +119,7 @@ internal sealed record class SurfaceBlock(SurfaceBlockKind Kind)
 		return kind switch
 		{
 			SurfaceBlockKind.VertexPosition or SurfaceBlockKind.VertexNormal or SurfaceBlockKind.VertexTangent
-				or SurfaceBlockKind.BaseColor or SurfaceBlockKind.NormalTS or SurfaceBlockKind.Emission => 3,
+				or SurfaceBlockKind.BaseColor or SurfaceBlockKind.NormalTS or SurfaceBlockKind.Emission or SurfaceBlockKind.BentNormal => 3,
 			_ => 1,
 		};
 	}

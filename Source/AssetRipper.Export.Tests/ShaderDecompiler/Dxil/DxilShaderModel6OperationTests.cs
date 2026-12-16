@@ -193,7 +193,7 @@ internal class DxilShaderModel6OperationTests
 		{
 			await Assert.That(program.UnsupportedInstructions).IsEmpty();
 			await Assert.That(program.RequiredFeatures).IsEmpty();
-			await Assert.That(hlsl).Contains($"{name}(i.texcoord.y");
+			await Assert.That(hlsl).Contains($"{name}(i.texcoord0.y");
 			await DxilRoundTrip.AssertCompilesWithFxc(hlsl);
 		}
 	}

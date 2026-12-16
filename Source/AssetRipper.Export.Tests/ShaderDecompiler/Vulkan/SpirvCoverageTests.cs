@@ -189,9 +189,9 @@ internal class SpirvCoverageTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("EvaluateAttributeCentroid(i.texcoord)");
-			await Assert.That(result.Hlsl).Contains("EvaluateAttributeAtSample(i.texcoord, ");
-			await Assert.That(result.Hlsl).Contains($"EvaluateAttributeSnapped(i.texcoord, {offset})");
+			await Assert.That(result.Hlsl).Contains("EvaluateAttributeCentroid(i.uv)");
+			await Assert.That(result.Hlsl).Contains("EvaluateAttributeAtSample(i.uv, ");
+			await Assert.That(result.Hlsl).Contains($"EvaluateAttributeSnapped(i.uv, {offset})");
 			await Assert.That(result.FragmentReport.Profile).IsEqualTo("ps_5_0");
 			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
 		}
@@ -207,7 +207,7 @@ internal class SpirvCoverageTests
 			uint float2 = b.Vector(b.Float, 2);
 			uint int2 = b.Vector(b.Int, 2);
 			b.Generator = DxcGenerator;
-			// EvaluateAttributeSnapped(i.texcoord, int2(i.texcoord.zw)): DXC converts the int2 back to float.
+			// EvaluateAttributeSnapped(i.uv, int2(i.uv.zw)): DXC converts the int2 back to float.
 			uint grid = b.Op(SpirvOp.ConvertFToS, int2, b.Op(SpirvOp.VectorShuffle, float2, value, value, 2, 3));
 			uint offset = b.Op(SpirvOp.ConvertSToF, float2, grid);
 			return b.Ext(GlslStd450.InterpolateAtOffset, float4, input, offset);
@@ -215,7 +215,7 @@ internal class SpirvCoverageTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains("EvaluateAttributeSnapped(i.texcoord, ");
+			await Assert.That(result.Hlsl).Contains("EvaluateAttributeSnapped(i.uv, ");
 			await Assert.That(result.Hlsl).DoesNotContain("16.0").Because("the offset is already in grid units");
 			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
 		}
@@ -481,7 +481,7 @@ internal class SpirvCoverageTests
 		{
 			await Assert.That(result.Hlsl).Contains("InterlockedExchange(_Values[3u].data[0], asuint(");
 			await Assert.That(result.Hlsl).Contains("data[0], asuint(2.5)").Because("the store writes the bits of 2.5, not 2");
-			await Assert.That(result.Hlsl).Contains("asfloat(itmp0.x)").Because("the original value is read back as float bits");
+			await Assert.That(result.Hlsl).Contains("asfloat(itmp0)").Because("the original value is read back as float bits");
 			await Assert.That(result.Hlsl).Contains("InterlockedAdd(_Values[3u].data[0], 0u, atomic").Because("an atomic load adds zero");
 			await Assert.That(result.Fragment.Program.UnsupportedInstructions).IsEmpty();
 		}

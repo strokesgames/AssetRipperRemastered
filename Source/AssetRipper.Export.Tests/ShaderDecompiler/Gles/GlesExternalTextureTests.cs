@@ -60,8 +60,8 @@ internal class GlesExternalTextureTests
 		{
 			await Assert.That(source).Contains("Texture2D _MainTex;");
 			await Assert.That(source).Contains("SamplerState sampler_MainTex;");
-			await Assert.That(program.Code).Contains("o.target = _MainTex.Sample(sampler_MainTex, i.texcoord1);");
-			await Assert.That(program.Code).Contains("o.position = mul(v.vertex, mul(transpose(unity_ObjectToWorld), transpose(unity_MatrixVP)));");
+			await Assert.That(program.Code).Contains("o.color = _MainTex.Sample(sampler_MainTex, i.texcoord1);");
+			await Assert.That(program.Code).Contains("o.positionCS = mul(v.positionOS, mul(transpose(unity_ObjectToWorld), transpose(unity_MatrixVP)));");
 			await Assert.That(program.VertexIssues).IsEmpty();
 			await Assert.That(program.FragmentIssues).IsEmpty();
 			await Assert.That(UnitySamplerNameValidator.FindRejectedSamplers(source)).IsEmpty();
@@ -103,7 +103,7 @@ internal class GlesExternalTextureTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("o.target = _MainTex.Sample(sampler_MainTex, i.texcoord) + _MainTex.SampleLevel(sampler_MainTex, i.texcoord, 0.0);");
+			await Assert.That(program.Code).Contains("o.color = _MainTex.Sample(sampler_MainTex, i.texcoord) + _MainTex.SampleLevel(sampler_MainTex, i.texcoord, 0.0);");
 			await Assert.That(GlesTestPrograms.ToSource(program)).Contains("Texture2D _MainTex;");
 			await GlesTestCompiler.AssertCompiles(program);
 		}

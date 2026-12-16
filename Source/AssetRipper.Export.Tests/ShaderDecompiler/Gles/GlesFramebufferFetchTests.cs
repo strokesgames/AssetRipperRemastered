@@ -39,8 +39,8 @@ internal class GlesFramebufferFetchTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(source).Contains("Texture2D _UnityFBInput0;");
-			await Assert.That(program.Code).Contains("struct fout\n{\n\tfloat4 target : SV_Target0;\n};");
-			await Assert.That(program.Code).Contains("\to.target = _UnityFBInput0.Load(uint3(i.position.xy, 0));\n\to.target = o.target * _Color;");
+			await Assert.That(program.Code).Contains("struct fout\n{\n\tfloat4 color : SV_Target0;\n};");
+			await Assert.That(program.Code).Contains("\to.color = _UnityFBInput0.Load(uint3(i.positionCS.xy, 0));\n\to.color = o.color * _Color;");
 			await Assert.That(program.FragmentIssues).IsEmpty();
 		}
 
@@ -73,10 +73,10 @@ internal class GlesFramebufferFetchTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("struct fout\n{\n\tfloat4 target : SV_Target0;\n};");
-			await Assert.That(program.Code).Contains("\tfloat4 fbinput1 = _UnityFBInput1.Load(uint3(i.position.xy, 0));");
-			await Assert.That(program.Code).Contains("\tuint2 fbinput2 = _UnityFBInput2.Load(uint3(i.position.xy, 0)).xy;");
-			await Assert.That(program.Code).Contains("o.target = fbinput1 * 0.5 + float4(fbinput2, 0.0, 0.0);");
+			await Assert.That(program.Code).Contains("struct fout\n{\n\tfloat4 color : SV_Target0;\n};");
+			await Assert.That(program.Code).Contains("\tfloat4 fbinput1 = _UnityFBInput1.Load(uint3(i.positionCS.xy, 0));");
+			await Assert.That(program.Code).Contains("\tuint2 fbinput2 = _UnityFBInput2.Load(uint3(i.positionCS.xy, 0)).xy;");
+			await Assert.That(program.Code).Contains("o.color = fbinput1 * 0.5 + float4(fbinput2, 0.0, 0.0);");
 			await Assert.That(source).Contains("Texture2D _UnityFBInput1;");
 			await Assert.That(source).Contains("Texture2D<uint4> _UnityFBInput2;");
 			await GlesTestCompiler.AssertCompiles(program);
@@ -102,7 +102,7 @@ internal class GlesFramebufferFetchTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("o.target = lerp(_UnityFBInput0.Load(uint3(i.position.xy, 0)), _Color, _Color.w);");
+			await Assert.That(program.Code).Contains("o.color = lerp(_UnityFBInput0.Load(uint3(i.positionCS.xy, 0)), _Color, _Color.w);");
 			await Assert.That(GlesTestPrograms.ToSource(program)).Contains("Texture2D _UnityFBInput0;");
 			await GlesTestCompiler.AssertCompiles(program);
 		}
@@ -126,7 +126,7 @@ internal class GlesFramebufferFetchTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("o.target = (float4)1.0 - _UnityFBInput0.Load(uint3(i.position.xy, 0));");
+			await Assert.That(program.Code).Contains("o.color = (float4)1.0 - _UnityFBInput0.Load(uint3(i.positionCS.xy, 0));");
 			await GlesTestCompiler.AssertCompiles(program);
 		}
 	}

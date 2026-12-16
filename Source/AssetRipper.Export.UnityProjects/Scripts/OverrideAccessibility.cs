@@ -1,6 +1,4 @@
 using ICSharpCode.Decompiler.TypeSystem;
-using System.Reflection;
-using System.Reflection.Metadata;
 
 namespace AssetRipper.Export.UnityProjects.Scripts;
 
@@ -21,12 +19,11 @@ namespace AssetRipper.Export.UnityProjects.Scripts;
 /// </remarks>
 internal sealed class OverrideAccessibility
 {
-	private const string InternalsVisibleToAttribute = "System.Runtime.CompilerServices.InternalsVisibleToAttribute";
 	private const int MaxDepth = 256;
 
 	private readonly Func<IModule, bool> isDecompiled;
 	private readonly Dictionary<IMember, Accessibility> declared = [];
-	private readonly Dictionary<IModule, HashSet<string>> friends = [];
+	private readonly FriendAssemblies friends = new();
 
 	/// <param name="isDecompiled">Whether a module is exported as source decompiled with these rules.</param>
 	public OverrideAccessibility(Func<IModule, bool> isDecompiled)
@@ -58,55 +55,6 @@ internal sealed class OverrideAccessibility
 		return GetPropertyAccessibility((IProperty)property.MemberDefinition, 0);
 	}
 
-	/// <summary>
-	/// Whether an assembly can see the internals of another, as the compiler decides it for an assembly that is not strong-named.
-	/// </summary>
-	private bool HasInternalAccess(IModule wanting, IModule granting)
-	{
-		if (wanting == granting || string.Equals(wanting.AssemblyName, granting.AssemblyName, StringComparison.OrdinalIgnoreCase))
-		{
-			return true;
-		}
-		if (!friends.TryGetValue(granting, out HashSet<string>? names))
-		{
-			names = new(StringComparer.OrdinalIgnoreCase);
-			foreach (IAttribute attribute in granting.GetAssemblyAttributes())
-			{
-				if (attribute.AttributeType.FullName == InternalsVisibleToAttribute
-					&& attribute.FixedArguments.Length == 1
-					&& attribute.FixedArguments[0].Value is string friend
-					&& TryGetFriendName(friend, out string? name))
-				{
-					names.Add(name);
-				}
-			}
-			friends.Add(granting, names);
-		}
-		return names.Contains(wanting.AssemblyName);
-	}
-
-	/// <summary>
-	/// The assembly name an <see cref="System.Runtime.CompilerServices.InternalsVisibleToAttribute"/> grants access to,
-	/// if an assembly that is not strong-named can use it.
-	/// </summary>
-	/// <remarks>
-	/// The compiler ignores a value that is not a valid assembly name. A value with a full public key only matches
-	/// an assembly signed with that key, which an exported Unity project does not have. A public key token is not
-	/// a public key, so the compiler does not hold it against an unsigned assembly.
-	/// </remarks>
-	private static bool TryGetFriendName(string value, [NotNullWhen(true)] out string? name)
-	{
-		if (AssemblyNameInfo.TryParse(value.AsSpan(), out AssemblyNameInfo? info)
-			&& info.Name.Length > 0
-			&& ((info.Flags & AssemblyNameFlags.PublicKey) == 0 || info.PublicKeyOrToken.IsDefaultOrEmpty))
-		{
-			name = info.Name;
-			return true;
-		}
-		name = null;
-		return false;
-	}
-
 	private Accessibility? GetRequiredAccessibility(IMember member, int depth)
 	{
 		IMember? overridden = InheritanceHelper.GetBaseMember(member)?.MemberDefinition;
@@ -115,7 +63,7 @@ internal sealed class OverrideAccessibility
 			return null;
 		}
 		Accessibility accessibility = GetDeclaredAccessibility(overridden, depth + 1);
-		bool internalAccess = HasInternalAccess(module, overriddenModule);
+		bool internalAccess = friends.HasInternalAccess(module, overriddenModule);
 		return accessibility switch
 		{
 			Accessibility.Public or Accessibility.Protected => accessibility,

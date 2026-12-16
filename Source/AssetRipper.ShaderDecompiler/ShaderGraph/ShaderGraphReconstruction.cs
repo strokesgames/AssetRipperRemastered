@@ -3,6 +3,7 @@ using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.Programs;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Graph;
+using AssetRipper.ShaderDecompiler.ShaderGraph.HighDefinition;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Programs;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Properties;
 using AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
@@ -28,8 +29,8 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph;
 /// Function node. The result is never the original graph, and the report says which parts are which.
 /// </para>
 /// <para>
-/// Supported: Universal Lit and Unlit targets with Direct3D 11 or Vulkan programs. Other targets and platforms are reported as
-/// unsupported.
+/// Supported: Universal and High Definition Lit and Unlit targets with Direct3D 11 or Vulkan programs (High Definition graphs
+/// through <see cref="HighDefinitionGraphReconstruction"/>). Other targets and platforms are reported as unsupported.
 /// </para>
 /// </remarks>
 public static class ShaderGraphReconstruction
@@ -143,6 +144,11 @@ public static class ShaderGraphReconstruction
 		}
 		ShaderPlatformBlob blob = ShaderPlatformBlob.Decompress(shader, platformIndex);
 		result.Platform = platform;
+		if (kind is GraphTargetKind.HighDefinitionLit or GraphTargetKind.HighDefinitionUnlit)
+		{
+			HighDefinitionGraphReconstruction.Reconstruct(shader, parsed, kind, blob, platform, result);
+			return;
+		}
 
 		HashSet<string> propertyNames = new(parsed.PropInfo.Props.Select(p => p.Name.String), StringComparer.Ordinal);
 		SgExpressionFactory factory = new();
@@ -341,7 +347,10 @@ public static class ShaderGraphReconstruction
 		return string.Join("\n", lines);
 	}
 
-	private static string Describe(GraphProperty property)
+	/// <summary>
+	/// Describes a blackboard property for the report.
+	/// </summary>
+	internal static string Describe(GraphProperty property)
 	{
 		string value = property.Type switch
 		{
