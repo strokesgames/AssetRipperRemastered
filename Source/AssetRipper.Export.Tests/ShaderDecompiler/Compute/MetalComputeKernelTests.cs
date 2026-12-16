@@ -72,6 +72,35 @@ internal class MetalComputeKernelTests
 	}
 
 	[Test]
+	public async Task RawWordsOfAMetalKernelAreAddressedAtTheOriginalByteAddress()
+	{
+		// HLSLcc reads the word at byte address a + 4k as buf[(a >> 2) + k].
+		string kernel = MetalTranslation.Header + """
+			kernel void computeMain(
+			    device uint *_Raw [[ buffer(0) ]],
+			    uint3 mtl_ThreadID [[ thread_position_in_grid ]])
+			{
+			    int u_xlati0;
+			    u_xlati0 = int(mtl_ThreadID.x) << 0x4;
+			    _Raw[(u_xlati0 >> 2) + 1] = _Raw[(u_xlati0 >> 2) + 0];
+			    return;
+			}
+			""";
+		ComputeTestShaders.Program program = new([.. Encoding.UTF8.GetBytes(kernel.ReplaceLineEndings("\n"))], [""], [], [("_Raw", 0, -1)], ThreadGroupSize: [16, 1, 1]);
+		IComputeShader shader = ComputeTestShaders.Create(AssetCreator.CreateCollection(ComputeTestShaders.Version), "Raw", ComputeRenderer.Metal, ("CSMain", [program], []));
+
+		ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader);
+		DxbcContainer recompiled = DxbcContainer.Parse(ComputeRoundTrip.Compile(result.Text, "CSMain", ["DECOMPILED_KERNEL_0"]));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Text).Contains("_Raw.Store(uint(u_xlati0) + 4u, _Raw.Load(uint(u_xlati0)));");
+			await Assert.That(ComputeRoundTrip.Find(recompiled, Opcode.ibfe)).IsEmpty();
+			await Assert.That(ComputeRoundTrip.Find(recompiled, Opcode.ishr)).IsEmpty();
+		}
+	}
+
+	[Test]
 	public async Task AMetalKernelWithoutSourceTextFallsBackWithTheReason()
 	{
 		ComputeTestShaders.Program program = new([0x4D, 0x54, 0x4C, 0x42, 1, 0, 2, 0], [""], [], []);

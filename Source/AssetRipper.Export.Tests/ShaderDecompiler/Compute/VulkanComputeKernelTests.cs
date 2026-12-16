@@ -213,6 +213,43 @@ internal class VulkanComputeKernelTests
 		}
 	}
 
+	private const string RawSource = """
+		RWByteAddressBuffer _Raw;
+		[numthreads(16, 1, 1)]
+		void CSMain(uint3 id : SV_DispatchThreadID)
+		{
+			uint address = id.x << 4;
+			_Raw.Store(address + 4, _Raw.Load(address));
+		}
+		""";
+
+	[Test]
+	public async Task RawWordsOfAVulkanKernelAreAddressedAtTheOriginalByteAddress()
+	{
+		// HLSLcc reads the word at byte address a + 4k as buf[(a >> 2) + k].
+		VulkanComputeKernels kernel = new();
+		SpirvBuilderAlias b = new(kernel);
+		uint raw = kernel.StorageBuffer("_Raw_origX0X", 0, 0, true);
+		uint function = kernel.Begin();
+		uint id = kernel.LoadThreadIdX();
+		uint address = b.Builder.Op(SpirvOp.ShiftLeftLogical, b.Builder.UInt, id, b.Builder.UIntConstant(4));
+		uint word = b.Builder.Op(SpirvOp.ShiftRightLogical, b.Builder.UInt, address, b.Builder.UIntConstant(2));
+		uint next = b.Builder.Op(SpirvOp.IAdd, b.Builder.UInt, word, b.Builder.UIntConstant(1));
+		uint value = b.Builder.Load(b.Builder.UInt, b.Builder.Chain(SpirvStorageClass.Uniform, b.Builder.UInt, raw, b.Builder.IntConstant(0), word));
+		b.Builder.Store(b.Builder.Chain(SpirvStorageClass.Uniform, b.Builder.UInt, raw, b.Builder.IntConstant(0), next), value);
+		byte[] code = kernel.End(function, 16, 1, 1);
+		ComputeTestShaders.Program program = new(code, [""], [], [("_Raw", VulkanComputeKernels.ViewBinding(0), -1)], ThreadGroupSize: [16, 1, 1]);
+
+		(ShaderDecompilationResult result, ProgramMatch match) = Decompile(program, RawSource);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Text).Contains("RWByteAddressBuffer _Raw : register(u0);");
+			await Assert.That(result.Text).Contains(" + 4u;");
+			await ComputeRoundTrip.AssertSameProgram(match, result.Text);
+		}
+	}
+
 	[Test]
 	public async Task NumWorkgroupsHasNoDirect3DEquivalentAndMakesTheKernelPartial()
 	{
