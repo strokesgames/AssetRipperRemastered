@@ -42,15 +42,17 @@ internal static class GraphPropertyReader
 	/// <param name="passKeywords">Every keyword the passes were compiled with.</param>
 	/// <param name="keywords">The boolean keywords that belong to the graph.</param>
 	/// <param name="notes">Notes for the report.</param>
+	/// <param name="injected">The properties the target adds, which are left out; <see cref="InjectedProperties"/> when null.</param>
 	public static List<GraphProperty> Read(ISerializedShader shader, IReadOnlyDictionary<string, int> perMaterialWidths, IReadOnlySet<string> passKeywords,
-		List<GraphKeyword> keywords, List<string> notes)
+		List<GraphKeyword> keywords, List<string> notes, IReadOnlySet<string>? injected = null)
 	{
+		IReadOnlySet<string> targetProperties = injected ?? InjectedProperties;
 		List<GraphProperty> properties = [];
 		HashSet<string> seen = new(StringComparer.Ordinal);
 		foreach (ISerializedProperty serialized in shader.PropInfo.Props)
 		{
 			string name = serialized.Name.String;
-			if (InjectedProperties.Contains(name) || !seen.Add(name))
+			if (targetProperties.Contains(name) || !seen.Add(name))
 			{
 				continue;
 			}
@@ -73,7 +75,7 @@ internal static class GraphPropertyReader
 
 		foreach ((string name, int width) in perMaterialWidths.OrderBy(p => p.Key, StringComparer.Ordinal))
 		{
-			if (seen.Contains(name) || ProgramInterpreter.IsTextureDerivedName(name) || InjectedProperties.Contains(name))
+			if (seen.Contains(name) || ProgramInterpreter.IsTextureDerivedName(name) || targetProperties.Contains(name))
 			{
 				continue;
 			}

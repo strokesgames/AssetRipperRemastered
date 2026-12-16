@@ -99,7 +99,7 @@ internal class ShaderGraphOriginTests
 		{
 			await Assert.That(origin?.Evidence).IsEqualTo("material editor Rendering.HighDefinition.LitShaderGraphGUI");
 			await Assert.That(result.Status).IsEqualTo(DecompilationStatus.Failed);
-			await Assert.That(result.Reasons).Contains("The target of this graph is not supported yet; only Universal Lit and Unlit are.");
+			await Assert.That(result.Reasons).Contains("The target of this graph is not supported yet; only Universal and High Definition Lit and Unlit are.");
 		}
 	}
 

@@ -25,4 +25,9 @@ internal sealed record class GraphPassProgram(
 	/// Why a program could not be read, if one could not.
 	/// </summary>
 	public List<string> Problems { get; } = [];
+
+	/// <summary>
+	/// Whether the variant has hull and domain programs, so that the fragment inputs were not classified through the vertex program.
+	/// </summary>
+	public bool IsTessellated { get; set; }
 }

@@ -42,7 +42,12 @@ internal sealed class GraphPassSet
 	public List<GraphPassProgram> KeywordVariants { get; } = [];
 
 	/// <summary>
+	/// Passes that have no role above but whose blocks the graph was read from, such as the GBuffer pass of a High Definition graph.
+	/// </summary>
+	public List<GraphPassProgram> Other { get; } = [];
+
+	/// <summary>
 	/// All loaded passes.
 	/// </summary>
-	public IEnumerable<GraphPassProgram> All => new[] { Forward, DepthOnly, ShadowCaster, DepthNormals, Universal2D, AlphaClipVariant }.OfType<GraphPassProgram>().Concat(KeywordVariants);
+	public IEnumerable<GraphPassProgram> All => new[] { Forward, DepthOnly, ShadowCaster, DepthNormals, Universal2D, AlphaClipVariant }.OfType<GraphPassProgram>().Concat(KeywordVariants).Concat(Other);
 }

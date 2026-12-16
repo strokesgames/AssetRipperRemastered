@@ -43,6 +43,7 @@ internal static class GraphNodes
 			SurfaceBlockKind.Emission => ("SurfaceDescription.Emission", "Emission", "Emission"),
 			SurfaceBlockKind.Occlusion => ("SurfaceDescription.Occlusion", "Ambient Occlusion", "Occlusion"),
 			SurfaceBlockKind.Alpha => ("SurfaceDescription.Alpha", "Alpha", "Alpha"),
+			SurfaceBlockKind.BentNormal => ("SurfaceDescription.BentNormal", "Bent Normal", "BentNormal"),
 			_ => ("SurfaceDescription.AlphaClipThreshold", "Alpha Clip Threshold", "AlphaClipThreshold"),
 		};
 		GraphNode node = new(Prefix + "BlockNode", descriptor);
@@ -53,7 +54,7 @@ internal static class GraphNodes
 			SurfaceBlockKind.VertexPosition => new GraphSlot(0, display, output, false, GraphSlotType.Position),
 			SurfaceBlockKind.VertexNormal => new GraphSlot(0, display, output, false, GraphSlotType.Normal),
 			SurfaceBlockKind.VertexTangent => new GraphSlot(0, display, output, false, GraphSlotType.Tangent),
-			SurfaceBlockKind.NormalTS => new GraphSlot(0, display, output, false, GraphSlotType.Normal),
+			SurfaceBlockKind.NormalTS or SurfaceBlockKind.BentNormal => new GraphSlot(0, display, output, false, GraphSlotType.Normal),
 			SurfaceBlockKind.BaseColor or SurfaceBlockKind.Emission => new GraphSlot(0, display, output, false, GraphSlotType.ColorRGB),
 			_ => new GraphSlot(0, display, output, false, GraphSlotType.Vector1),
 		};
@@ -67,6 +68,9 @@ internal static class GraphNodes
 					2 => 2,
 					_ => 3,
 				};
+				break;
+			case SurfaceBlockKind.BentNormal:
+				slot.Space = 3;
 				break;
 			case SurfaceBlockKind.BaseColor:
 				slot.Value = [0.5f, 0.5f, 0.5f];

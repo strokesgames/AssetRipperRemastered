@@ -76,6 +76,11 @@ internal sealed class GraphTargetSettings
 	public bool BlendModePreserveSpecular { get; set; } = true;
 
 	/// <summary>
+	/// The settings of the High Definition target, or null for a Universal graph.
+	/// </summary>
+	public HighDefinitionTargetSettings? HighDefinition { get; set; }
+
+	/// <summary>
 	/// How each setting was decided, for the report.
 	/// </summary>
 	public List<string> Notes { get; } = [];
@@ -99,6 +104,7 @@ internal sealed class GraphTargetSettings
 		copy.WorkflowMode = WorkflowMode;
 		copy.NormalDropOffSpace = NormalDropOffSpace;
 		copy.BlendModePreserveSpecular = BlendModePreserveSpecular;
+		copy.HighDefinition = HighDefinition;
 		return copy;
 	}
 }

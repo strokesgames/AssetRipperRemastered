@@ -37,7 +37,9 @@ internal static class InterpolatorClassifier
 	/// <param name="component">The component of the lane within its signature element.</param>
 	/// <param name="semantic">The semantic of the element, used to name an unrecognized lane.</param>
 	/// <param name="factory">The factory.</param>
-	public static SgExpression Classify(SgExpression? value, int component, string semantic, SgExpressionFactory factory)
+	/// <param name="cameraRelative">Whether world positions are relative to the camera, as in HDRP, whose world space position
+	/// node and interpolator are the object-to-world transform minus the camera position.</param>
+	public static SgExpression Classify(SgExpression? value, int component, string semantic, SgExpressionFactory factory, bool cameraRelative = false)
 	{
 		if (value is null)
 		{
@@ -59,6 +61,11 @@ internal static class InterpolatorClassifier
 			bool readsPosition = sources.Any(s => s.Kind == SgSourceKind.Attribute && s.Name == "POSITION");
 			if (readsPosition
 				&& SgExpressionQueries.TryDecomposeTransform(value, ObjectToWorld, component, false, factory, out _, out bool translated) && translated)
+			{
+				return factory.Source(new SgSource(SgSourceKind.Semantic, SgSource.PositionWorld, component));
+			}
+			if (cameraRelative && readsPosition && CameraRelativePositions.TryRemoveCamera(value, component, factory) is { } absolute
+				&& SgExpressionQueries.TryDecomposeTransform(absolute, ObjectToWorld, component, false, factory, out _, out bool relativeTranslated) && relativeTranslated)
 			{
 				return factory.Source(new SgSource(SgSourceKind.Semantic, SgSource.PositionWorld, component));
 			}
