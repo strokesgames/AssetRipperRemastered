@@ -212,13 +212,13 @@ The partial shaders are the second corpus's geometry and tessellation shaders, w
 
 | Build | Decompiled from | Variants that compile | Changed | Register names | Copies | Named locals |
 |---|---|---|---|---|---|---|
-| Shader test corpus, Windows | Direct3D 11 | 1,291 of 1,291 | 0 of 2,583 | 488,146 → 459,109 | 10,041 → 22 | 12 → 8,942 |
-| Second test corpus, Windows | Direct3D 11 | 1,219 of 1,220 | 0 of 2,447 | 455,744 → 436,348 | 8,909 → 119 | 20 → 8,266 |
-| Compute shaders of both corpora | Direct3D 11 | 150 of 150 kernels | 0 of 150 | 61,200 → 39,406 | none before | 0 → 4,042 |
-| Among Us 3D | Direct3D 11 | 1,906 of 1,906 | 3 of 3,814 | 298,058 → 191,554 | 25,545 → 76 | 24 → 5,912 |
-| Lethal Company | Direct3D 11 | 1,256 of 1,256 | 4 of 2,442 | 295,715 → 248,623 | 14,061 → 626 | 94 → 4,066 |
-| Shader test corpus, Android | Vulkan | 1,290 of 1,290 | 5 of 2,580 | 979,614 → 859,618 | 9,783 → 980 | 29 → 10,841 |
-| Second test corpus, Android | Vulkan | 1,225 of 1,226 | 5 of 2,450 | 941,560 → 833,910 | 8,788 → 969 | 16 → 9,967 |
+| Shader test corpus, Windows | Direct3D 11 | 1,291 of 1,291 | 0 of 2,583 | 488,146 → 465,631 | 10,041 → 22 | 12 → 9,054 |
+| Second test corpus, Windows | Direct3D 11 | 1,219 of 1,220 | 0 of 2,447 | 455,744 → 442,532 | 8,909 → 119 | 20 → 8,412 |
+| Compute shaders of both corpora | Direct3D 11 | 150 of 150 kernels | 0 of 150 | 61,200 → 44,224 | none before | 0 → 3,453 |
+| Among Us 3D | Direct3D 11 | 1,906 of 1,906 | 3 of 3,814 | 298,058 → 192,868 | 25,545 → 76 | 24 → 5,753 |
+| Lethal Company | Direct3D 11 | 1,256 of 1,256 | 4 of 2,442 | 295,715 → 251,246 | 14,061 → 626 | 94 → 3,708 |
+| Shader test corpus, Android | Vulkan | 1,290 of 1,290 | 5 of 2,580 | 979,614 → 859,777 | 9,783 → 980 | 29 → 10,830 |
+| Second test corpus, Android | Vulkan | 1,225 of 1,226 | 5 of 2,450 | 941,560 → 834,053 | 8,788 → 969 | 16 → 9,959 |
 | Shader test corpus, Android | OpenGL ES 3 | 1,295 of 1,295 | 0 of 2,590 | 485,249 → 472,340 | none before | 3,038 → 6,335 |
 | Second test corpus, Android | OpenGL ES 3 | 1,227 of 1,227 | renames only | 467,707 → 454,979 | none before | 2,015 → 5,258 |
 | Shader test corpus, macOS | Metal | 1,290 of 1,290 | renames only | 473,401 → 472,608 | none before | 2,215 → 2,389 |
