@@ -20,6 +20,7 @@ internal sealed partial class CustomFunctionBuilder
 
 	private readonly Dictionary<VectorExpression, HlslKind> kinds = [];
 
+
 	/// <summary>
 	/// The type <paramref name="value"/> is written with.
 	/// </summary>

@@ -93,6 +93,30 @@ internal sealed partial class ProgramInterpreter
 	}
 
 	/// <summary>
+	/// A texel load: a load of the first texel of a texture (<c>LOAD_TEXTURE2D(t, int2(0, 0))</c>, as HDRP reads its exposure)
+	/// becomes a <see cref="SgSourceKind.Global"/> leaf named after the texture, which pipeline-aware readers can recognize; any
+	/// other load is unknown.
+	/// </summary>
+	private void LoadTexel(UsilInstruction instruction, State state, SgExpression[] values)
+	{
+		List<UsilOperand> src = instruction.SrcOperands;
+		UsilOperand resource = src[1];
+		program.Resources.TryGetValue(resource.RegisterIndex, out UsilResource? declared);
+		int coordinates = declared?.LoadCoordinateCount ?? 3;
+		bool firstTexel = resource.MetadataName is not null && (instruction.TexelOffset is null || instruction.TexelOffset.All(o => o == 0));
+		for (int k = 0; k < coordinates && firstTexel; k++)
+		{
+			firstTexel = SgIntegerOps.TryGetBits(ReadInteger(src[0], k, state), out uint bits) && bits == 0;
+		}
+		for (int i = 0; i < values.Length; i++)
+		{
+			values[i] = firstTexel
+				? factory.Source(new SgSource(SgSourceKind.Global, resource.MetadataName!, resource.Mask.Length > i ? resource.Mask[i] & 3 : i))
+				: factory.Unknown("texture load");
+		}
+	}
+
+	/// <summary>
 	/// The two's complement negation of an integer pattern: its product with all bits set.
 	/// </summary>
 	private SgExpression IntegerNegate(SgExpression value)

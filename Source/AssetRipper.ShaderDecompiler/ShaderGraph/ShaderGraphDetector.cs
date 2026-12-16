@@ -77,6 +77,7 @@ internal static class ShaderGraphDetector
 		bool tagged = false;
 		string materialType = string.Empty;
 		string pipeline = string.Empty;
+		string renderType = string.Empty;
 		foreach (ISerializedSubShader subShader in shader.SubShaders)
 		{
 			foreach ((Utf8String key, Utf8String value) in subShader.Tags.Tags)
@@ -94,6 +95,9 @@ internal static class ShaderGraphDetector
 						break;
 					case "RenderPipeline":
 						pipeline = value.String;
+						break;
+					case "RenderType":
+						renderType = value.String;
 						break;
 				}
 			}
@@ -120,7 +124,7 @@ internal static class ShaderGraphDetector
 			return GraphTargetKind.None;
 		}
 
-		GraphTargetKind kind = GetTarget(ref targetId, pipeline, materialType);
+		GraphTargetKind kind = GetTarget(ref targetId, pipeline, materialType, renderType);
 		if (!confirmed && (kind is GraphTargetKind.UniversalLit or GraphTargetKind.UniversalUnlit || string.Equals(pipeline, "UniversalPipeline", StringComparison.Ordinal)))
 		{
 			// The Universal tags would make it a graph the reconstruction rebuilds, but nothing else confirms that Shader Graph wrote
@@ -131,15 +135,15 @@ internal static class ShaderGraphDetector
 		}
 		if (kind == GraphTargetKind.Unsupported)
 		{
-			reason = $"The target {(targetId.Length > 0 ? targetId : "of this graph")} is not supported yet; only Universal Lit and Unlit are.";
+			reason = $"The target {(targetId.Length > 0 ? targetId : "of this graph")} is not supported yet; only Universal and High Definition Lit and Unlit are.";
 		}
 		return kind;
 	}
 
 	/// <summary>
-	/// The target named by the sub-target id, or implied by the Universal tags when the shader names none.
+	/// The target named by the sub-target id, or implied by the Universal or High Definition tags when the shader names none.
 	/// </summary>
-	private static GraphTargetKind GetTarget(ref string targetId, string pipeline, string materialType)
+	private static GraphTargetKind GetTarget(ref string targetId, string pipeline, string materialType, string renderType)
 	{
 		switch (targetId)
 		{
@@ -147,6 +151,10 @@ internal static class ShaderGraphDetector
 				return GraphTargetKind.UniversalLit;
 			case "UniversalUnlitSubTarget":
 				return GraphTargetKind.UniversalUnlit;
+			case "HDLitSubTarget":
+				return GraphTargetKind.HighDefinitionLit;
+			case "HDUnlitSubTarget":
+				return GraphTargetKind.HighDefinitionUnlit;
 			case "":
 				if (string.Equals(pipeline, "UniversalPipeline", StringComparison.Ordinal))
 				{
@@ -159,6 +167,20 @@ internal static class ShaderGraphDetector
 					{
 						targetId = "UniversalUnlitSubTarget";
 						return GraphTargetKind.UniversalUnlit;
+					}
+				}
+				if (string.Equals(pipeline, "HDRenderPipeline", StringComparison.Ordinal))
+				{
+					// HDRP's generated sub-shaders name their material type in the RenderType tag.
+					if (string.Equals(renderType, "HDLitShader", StringComparison.Ordinal))
+					{
+						targetId = "HDLitSubTarget";
+						return GraphTargetKind.HighDefinitionLit;
+					}
+					if (string.Equals(renderType, "HDUnlitShader", StringComparison.Ordinal))
+					{
+						targetId = "HDUnlitSubTarget";
+						return GraphTargetKind.HighDefinitionUnlit;
 					}
 				}
 				return GraphTargetKind.Unsupported;

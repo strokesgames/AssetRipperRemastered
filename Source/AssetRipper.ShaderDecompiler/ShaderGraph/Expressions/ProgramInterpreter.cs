@@ -316,6 +316,9 @@ internal sealed partial class ProgramInterpreter
 			case UsilInstructionType.SampleDerivative:
 				SampleTexture(instruction, state, values);
 				break;
+			case UsilInstructionType.LoadResource:
+				LoadTexel(instruction, state, values);
+				break;
 			default:
 				for (int i = 0; i < laneCount; i++)
 				{

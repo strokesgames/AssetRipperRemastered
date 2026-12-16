@@ -27,7 +27,7 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Surface;
 /// <param name="factory">The expression factory the passes were evaluated with.</param>
 /// <param name="textureNames">The texture properties.</param>
 /// <param name="settings">The target settings; alpha clipping is updated when a discard is found.</param>
-internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet<string> textureNames, GraphTargetSettings settings)
+internal sealed partial class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet<string> textureNames, GraphTargetSettings settings)
 {
 	/// <summary>
 	/// <c>1 - kDielectricSpec.a</c>: the diffuse share of a non-metal in URP's BRDF.
@@ -168,17 +168,41 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		ExtractVertexDirection(passes, tangent, "TANGENT", InterpolatorClassifier.ObjectToWorld, false, SgSource.TangentObject);
 	}
 
+	/// <remarks>
+	/// HDRP's view-projection matrix expects positions relative to the camera, which its object-to-world transform makes by
+	/// subtracting the camera position; that term is removed before the transform is read.
+	/// </remarks>
 	private bool TryGetObjectPosition(SgExpression?[] clip, [NotNullWhen(true)] out SgExpression[]? objectPosition)
 	{
 		objectPosition = null;
-		if (!SgExpressionQueries.TryDecomposeTransform(clip[0]!, "unity_MatrixVP", 0, false, factory, out SgExpression[]? world, out _))
+		SgExpression[]? world = null;
+		foreach (string matrix in CameraRelativePositions.ClipMatrices)
+		{
+			if (SgExpressionQueries.TryDecomposeTransform(clip[0]!, matrix, 0, false, factory, out world, out _))
+			{
+				break;
+			}
+		}
+		if (world is null)
 		{
 			return false;
 		}
 		SgExpression[]? found = null;
 		for (int row = 0; row < 3; row++)
 		{
-			if (!SgExpressionQueries.TryDecomposeTransform(world[row], InterpolatorClassifier.ObjectToWorld, row, false, factory, out SgExpression[]? local, out bool translated) || !translated)
+			if (world[row] is { Op: SgOp.Source } input && input.Source.Kind == SgSourceKind.Semantic && input.Source.Name == SgSource.PositionWorld && input.Source.Component == row)
+			{
+				// A camera-relative position already recognized as the world position input: the mesh position, unchanged.
+				SgExpression[] mesh = [.. Enumerable.Range(0, 3).Select(c => factory.Source(new SgSource(SgSourceKind.Attribute, "POSITION", c)))];
+				if (found is not null && !found.SequenceEqual(mesh))
+				{
+					return false;
+				}
+				found = mesh;
+				continue;
+			}
+			SgExpression absolute = CameraRelativePositions.TryRemoveCamera(world[row], row, factory) ?? world[row];
+			if (!SgExpressionQueries.TryDecomposeTransform(absolute, InterpolatorClassifier.ObjectToWorld, row, false, factory, out SgExpression[]? local, out bool translated) || !translated)
 			{
 				return false;
 			}
@@ -549,7 +573,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 	/// <summary>
 	/// Finds <c>normalize(T * n.x + B * n.y + N * n.z)</c> and returns <c>n</c>.
 	/// </summary>
-	private SgExpression[]? FindTangentSpaceNormal(IEnumerable<SgExpression> roots)
+	private SgExpression[]? FindTangentSpaceNormal(IEnumerable<SgExpression> roots, bool wholeVector = false)
 	{
 		foreach (SgExpression node in SgExpressionQueries.Nodes(roots).OrderByDescending(n => n.Size))
 		{
@@ -558,6 +582,10 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 				continue;
 			}
 			SgExpression direction = SgExpressionQueries.StripNormalization(node, factory);
+			if (wholeVector && !IsNormalizedComponent(node, direction))
+			{
+				continue;
+			}
 			if (TryDecomposeTangentFrame(direction, out SgExpression[]? normal))
 			{
 				return normal;
@@ -575,6 +603,16 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 		bool tangentTerm = false;
 		bool normalTerm = false;
 		SgExpression? bitangentCoefficient = null;
+		SgExpression? frameScale = null;
+		// HDRP scales all three frame vectors by the inverse length of the interpolated normal; the normalization after the
+		// product removes a scale that all of them share, so it is taken out of the tangent and normal terms.
+		bool TakeFrameScale(List<SgExpression> factors)
+		{
+			SgExpression scale = factory.Multiply(factors.Where(IsFrameValue));
+			factors.RemoveAll(IsFrameValue);
+			frameScale ??= scale;
+			return ReferenceEquals(frameScale, scale) && (scale.IsConstant(1) || SgExpressionQueries.Sources(scale).All(s => s.Kind == SgSourceKind.Semantic && s.Name == SgSource.NormalWorld));
+		}
 		foreach (SgExpression term in SgExpressionQueries.Terms(worldX))
 		{
 			List<SgExpression> factors = SgExpressionQueries.Factors(term, factory);
@@ -583,7 +621,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 			if (tangent >= 0 && normalIndex < 0)
 			{
 				factors.RemoveAt(tangent);
-				if (factors.Any(IsFrameValue))
+				if (!TakeFrameScale(factors))
 				{
 					return false;
 				}
@@ -594,7 +632,7 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 			if (normalIndex >= 0 && tangent < 0)
 			{
 				factors.RemoveAt(normalIndex);
-				if (factors.Any(IsFrameValue))
+				if (!TakeFrameScale(factors))
 				{
 					return false;
 				}
@@ -1082,7 +1120,8 @@ internal sealed class SurfaceExtractor(SgExpressionFactory factory, IReadOnlySet
 			{
 				SgSourceKind.Interpolator or SgSourceKind.Attribute => false,
 				SgSourceKind.Global => SgExpressionQueries.IsSurfaceGlobal(expression.Source.Name)
-					|| (settings.Kind == GraphTargetKind.UniversalUnlit && PipelineGlobals.IsKnown(expression.Source.Name)),
+					|| (settings.Kind == GraphTargetKind.UniversalUnlit && PipelineGlobals.IsKnown(expression.Source.Name))
+					|| (settings.HighDefinition is not null && expression.Source.Name is "unity_ObjectToWorld" or "unity_WorldToObject"),
 				_ => true,
 			},
 			SgOp.Sample when !textureNames.Contains(expression.Texture!.Name) => false,

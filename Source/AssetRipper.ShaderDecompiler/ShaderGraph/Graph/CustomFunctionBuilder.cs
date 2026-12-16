@@ -108,7 +108,7 @@ internal sealed partial class CustomFunctionBuilder(NodeConverter converter, Gra
 		{
 			SgSourceKind.Property => converter.FindProperty(source.Name) is { IsTexture: false },
 			SgSourceKind.Semantic => source.Name is not (SgSource.TangentSign or SgSource.PixelPosition),
-			SgSourceKind.Global => SgExpressionQueries.IsSurfaceGlobal(source.Name) || PipelineGlobals.IsKnown(source.Name),
+			SgSourceKind.Global => SgExpressionQueries.IsSurfaceGlobal(source.Name) || ReadsPipelineGlobal(source.Name),
 			SgSourceKind.Keyword => converter.FindKeyword(source.Name) is not null,
 			_ => false,
 		};
@@ -176,6 +176,7 @@ internal sealed partial class CustomFunctionBuilder(NodeConverter converter, Gra
 		}
 		// The stand-ins and the keyword states go before the locals, which may read them.
 		List<string> standIns = PipelineGlobals.GetPreviewStandIns(pipelineGlobals);
+		standIns.AddRange(GetHighDefinitionMatrixDeclarations());
 		foreach (string keyword in keywords.Order(StringComparer.Ordinal))
 		{
 			standIns.AddRange([$"#if defined({keyword})", $"bool {KeywordLocal(keyword)} = true;", "#else", $"bool {KeywordLocal(keyword)} = false;", "#endif"]);
@@ -229,7 +230,7 @@ internal sealed partial class CustomFunctionBuilder(NodeConverter converter, Gra
 			VectorKind.Operation when SgIntegerOps.IsBitOperation(value.Op) => EmitInteger(value, vertex),
 			_ => EmitOperation(value, vertex),
 		};
-		bool worthALocal = value.Kind is not (VectorKind.Constant or VectorKind.Source) && uses.GetValueOrDefault(value) > 1;
+		bool worthALocal = value.Kind is not (VectorKind.Constant or VectorKind.Source) && value.Op != SgOp.IntegerConstant && uses.GetValueOrDefault(value) > 1;
 		if (!worthALocal)
 		{
 			return text;
@@ -237,7 +238,7 @@ internal sealed partial class CustomFunctionBuilder(NodeConverter converter, Gra
 		string name = $"v{(nextLocal++).ToString(CultureInfo.InvariantCulture)}";
 		string type = KindOf(value) switch
 		{
-			HlslKind.Bool => "bool",
+			HlslKind.Bool => value.Width == 1 ? "bool" : $"bool{value.Width.ToString(CultureInfo.InvariantCulture)}",
 			HlslKind.UInt => UIntType(value.Width),
 			_ => Type(value.Width),
 		};
@@ -346,10 +347,9 @@ internal sealed partial class CustomFunctionBuilder(NodeConverter converter, Gra
 			keywords.Add(source.Name);
 			return KeywordLocal(source.Name);
 		}
-		if (source.Kind == SgSourceKind.Global && PipelineGlobals.IsKnown(source.Name))
+		if (source.Kind == SgSourceKind.Global && ReadsPipelineGlobal(source.Name))
 		{
-			pipelineGlobals.Add(source.Name);
-			return PipelineGlobals.Emit(source.Name, value.Components);
+			return EmitPipelineGlobal(source.Name, value.Components);
 		}
 		if (source.Kind == SgSourceKind.Global)
 		{

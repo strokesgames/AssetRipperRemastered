@@ -17,7 +17,7 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Graph;
 /// always produces the same file. JSON has no NaN or infinity, so a value that is not finite is written as 0 and noted; the
 /// reconstruction reports a graph with such a note as partial, because the 0 can change what the graph computes.
 /// </remarks>
-internal sealed class ShaderGraphJsonWriter
+internal sealed partial class ShaderGraphJsonWriter
 {
 	private readonly GraphDocument document;
 	private readonly List<string> objects = [];
@@ -84,8 +84,15 @@ internal sealed class ShaderGraphJsonWriter
 			}
 			writer.WriteEndArray();
 		}));
-		objects.Add(Json(writer => WriteTarget(writer, targetId, subTargetId)));
-		objects.Add(Json(writer => WriteSubTarget(writer, subTargetId)));
+		if (document.Target.HighDefinition is not null)
+		{
+			WriteHighDefinitionTarget(targetId, subTargetId);
+		}
+		else
+		{
+			objects.Add(Json(writer => WriteTarget(writer, targetId, subTargetId)));
+			objects.Add(Json(writer => WriteSubTarget(writer, subTargetId)));
+		}
 		foreach (GraphProperty property in document.Properties)
 		{
 			objects.Add(Json(writer => WriteProperty(writer, property)));
