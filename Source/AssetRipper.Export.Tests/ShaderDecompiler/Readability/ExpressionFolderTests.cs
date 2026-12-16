@@ -160,6 +160,34 @@ internal class ExpressionFolderTests
 	}
 
 	[Test]
+	public async Task ComparisonTestedForZeroStaysAnAssignment()
+	{
+		// if (!(a >= b)) would be compiled as a < b, which differs for NaN.
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.GreaterThanOrEqual, Temp(0, 0), Input(0, 0), Input(0, 1)),
+			Instruction(UsilInstructionType.IfFalse, null, Temp(0, 0)),
+			Instruction(UsilInstructionType.Discard, null),
+			Instruction(UsilInstructionType.EndIf, null)));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("tmp0.x = (in0.x >= in0.y) ? 0xFFFFFFFFu : 0u;");
+			await Assert.That(hlsl).DoesNotContain("!(");
+		}
+	}
+
+	[Test]
+	public async Task ProductWithAMaskVectorStaysOutOfASum()
+	{
+		// a * float3(1, 0, 0) inside a sum would let the compiler drop the zero lanes and pack the rest differently.
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Multiply, Temp(0, 0, 1, 2), Input(0, 3, 1, 0), Float(1f, 0f, 0f)),
+			Instruction(UsilInstructionType.Subtract, Output(0, 0, 1, 2), Input(1, 0, 1, 2), Temp(0, 0, 1, 2))));
+
+		await Assert.That(hlsl).Contains("tmp0.xyz = in0.wyx * float3(1.0, 0.0, 0.0);");
+	}
+
+	[Test]
 	public async Task ComparisonsInAChainOfAndsStayAssignments()
 	{
 		string hlsl = ApplyAndWrite(Program(
@@ -188,17 +216,9 @@ internal class ExpressionFolderTests
 			Instruction(UsilInstructionType.LessThan, Temp(0, 0), Input(0, 0), Input(0, 1)),
 			Instruction(UsilInstructionType.IfTrue, null, Temp(0, 0)),
 			Instruction(UsilInstructionType.Discard, null),
-			Instruction(UsilInstructionType.EndIf, null),
-			Instruction(UsilInstructionType.GreaterThan, Temp(0, 1), Input(0, 2), Input(0, 3)),
-			Instruction(UsilInstructionType.IfFalse, null, Temp(0, 1)),
-			Instruction(UsilInstructionType.Discard, null),
 			Instruction(UsilInstructionType.EndIf, null)));
 
-		using (Assert.Multiple())
-		{
-			await Assert.That(hlsl).Contains("if (in0.x < in0.y) {");
-			await Assert.That(hlsl).Contains("if (!(in0.z > in0.w)) {");
-		}
+		await Assert.That(hlsl).Contains("if (in0.x < in0.y) {");
 	}
 
 	[Test]

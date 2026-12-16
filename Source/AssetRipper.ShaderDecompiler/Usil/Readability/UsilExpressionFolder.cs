@@ -238,8 +238,9 @@ internal sealed class UsilExpressionFolder : IUsilOptimizer
 
 	/// <summary>
 	/// Whether inlining would give the compiler a condition it compiles differently from the original: a value in a loop
-	/// exit, where it moves the operands' loads out of the loop, or a comparison or bit operation inside a chain of bit
-	/// operations, which it regroups and packs into vector comparisons.
+	/// exit, where it moves the operands' loads out of the loop, a value tested for zero, whose negated comparison it
+	/// inverts, or a comparison or bit operation inside a chain of bit operations, which it regroups and packs into vector
+	/// comparisons.
 	/// </summary>
 	/// <remarks>
 	/// Both forms compute the same bits; they are kept as assignments so the program compiles to the original instructions.
@@ -248,6 +249,11 @@ internal sealed class UsilExpressionFolder : IUsilOptimizer
 	{
 		if (reader.InstructionType is UsilInstructionType.IfTrue or UsilInstructionType.IfFalse && reader.IsConditionalJump)
 		{
+			return true;
+		}
+		if (reader.InstructionType == UsilInstructionType.IfFalse)
+		{
+			// if (!(a >= b)) is compiled as a < b, which differs for NaN, where the original tested the mask for zero.
 			return true;
 		}
 		// A comparison ANDed with a constant is a selection of the constant, not a chain.
@@ -261,9 +267,10 @@ internal sealed class UsilExpressionFolder : IUsilOptimizer
 	/// reader, such as <c>(a + 1.0) + b</c> or <c>(a * 0.5) * b</c>, or a division into a product.
 	/// </summary>
 	/// <remarks>
-	/// The Direct3D compiler reorders such expressions to fold their constants (<c>(a + b) + 1.0</c>) or turns
-	/// <c>a * (1.0 / b)</c> into <c>a / b</c>, which rounds differently. It does not when the values are separate
-	/// assignments, as in the original program, so these values stay assignments.
+	/// The Direct3D compiler reorders such expressions to fold their constants (<c>(a + b) + 1.0</c>), turns
+	/// <c>a * (1.0 / b)</c> into <c>a / b</c>, which rounds differently, and drops the lanes of an arithmetic operation with
+	/// a constant 0 or 1 in them. It does not when the values are separate assignments, as in the original program, so
+	/// these values stay assignments.
 	/// </remarks>
 	private static bool GivesConstantsToFold(UsilInstruction definition, UsilInstruction reader, int index)
 	{
@@ -285,6 +292,12 @@ internal sealed class UsilExpressionFolder : IUsilOptimizer
 		{
 			return true;
 		}
+		if (definition.SrcOperands.Any(HasIdentityLane) && definition.InstructionType is UsilInstructionType.Add or UsilInstructionType.Subtract
+			or UsilInstructionType.Multiply or UsilInstructionType.Divide or UsilInstructionType.MultiplyAdd)
+		{
+			// A constant vector with lanes of 0 or 1 lets the compiler drop those lanes' operations in the enclosing expression.
+			return true;
+		}
 		bool hasConstant = definition.SrcOperands.Any(operand => operand.IsImmediate);
 		OperationKind kind = definition.InstructionType switch
 		{
@@ -296,6 +309,21 @@ internal sealed class UsilExpressionFolder : IUsilOptimizer
 			_ => OperationKind.Other,
 		};
 		return hasConstant && kind == context;
+	}
+
+	/// <summary>
+	/// Whether an immediate vector has a lane of 0, 1 or -1 next to other values, such as <c>float3(1.0, 0.0, 0.0)</c>:
+	/// inside an expression the compiler simplifies those lanes away (<c>a * 0</c>, <c>a * 1</c>, <c>a + 0</c>) and
+	/// packs the rest differently.
+	/// </summary>
+	private static bool HasIdentityLane(UsilOperand operand)
+	{
+		return operand.OperandType switch
+		{
+			UsilOperandType.ImmediateFloat => operand.ImmFloat.Distinct().Count() > 1 && operand.ImmFloat.Any(value => value is 0f or 1f or -1f),
+			UsilOperandType.ImmediateInt => operand.ImmInt.Distinct().Count() > 1 && operand.ImmInt.Any(value => value is 0 or 1 or -1),
+			_ => false,
+		};
 	}
 
 	/// <summary>
