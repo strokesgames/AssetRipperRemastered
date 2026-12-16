@@ -117,21 +117,17 @@ internal class ProtectedAccessTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(player).Contains("((NetworkBehaviour)turret).__rpc_exec_stage = 1;");
-			await Assert.That(player).DoesNotContain("(Player)(NetworkBehaviour)");
+			await Assert.That(player).DoesNotContain("(Player)(NetworkBehaviour)turret");
 		}
 	}
 
 	[Test]
-	public async Task ACastOfTheReceiverIsReplacedWhenTheObjectCanBeAnInstanceOfTheEnclosingClass()
+	public async Task ACastOfTheReceiverIsKeptInsideTheCastToTheEnclosingClass()
 	{
-		// The IL casts a MonoBehaviour to NetworkBehaviour, which Player derives from, so a cast to Player replaces it.
+		// The IL casts a MonoBehaviour to NetworkBehaviour. A MonoBehaviour can be a Player, so the access gets the cast to Player too.
 		string player = ReadScript(Export(null), "Player.cs");
 
-		using (Assert.Multiple())
-		{
-			await Assert.That(player).Contains("((Player)behaviour).__rpc_exec_stage = 1;");
-			await Assert.That(player).DoesNotContain("(NetworkBehaviour)behaviour");
-		}
+		await Assert.That(player).Contains("((Player)(NetworkBehaviour)behaviour).__rpc_exec_stage = 1;");
 	}
 
 	[Test]
@@ -140,6 +136,16 @@ internal class ProtectedAccessTests
 		string spawner = ReadScript(Export(null), "Spawner.cs");
 
 		await Assert.That(spawner).Contains("((Spawner<T>)target).__rpc_exec_stage = 1;");
+	}
+
+	[Test]
+	public async Task AConversionOperatorOnTheReceiverIsKept()
+	{
+		// The IL calls NetworkBehaviour's explicit operator on a MonoBehaviour, which the decompiler writes as a cast.
+		// Replacing that cast with a cast to Relay would skip the operator's code.
+		string relay = ReadScript(Export(null), "Relay.cs");
+
+		await Assert.That(relay).Contains("((Relay)(NetworkBehaviour)behaviour).__rpc_exec_stage = 1;");
 	}
 
 	[Test]
@@ -293,6 +299,12 @@ internal class ProtectedAccessTests
 		AddHandler(sensor, "Calibrate", probe.ToTypeSignature(false), "probe",
 			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Stfld, level),
 			new(CilOpCodes.Ret));
+
+		// public class Relay : NetworkBehaviour, whose handler converts its argument with NetworkBehaviour's explicit operator
+		TypeDefinition relay = AddType(game, members.Type, null, "Relay");
+		AddHandler(relay, "Convert", importer.ImportType(monoBehaviour).ToTypeSignature(false), "behaviour",
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Call, importer.ImportMethod(members.Convert)), new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Stfld, stage),
+			new(CilOpCodes.Ret));
 		Read(manager, game);
 
 		ProcessedAssetCollection collection = AssetCreator.CreateCollection(Unity2021);
@@ -326,7 +338,8 @@ internal class ProtectedAccessTests
 		MethodDefinition GetOwner,
 		MethodDefinition SetOwner,
 		MethodDefinition GetItem,
-		MethodDefinition AddSpawned);
+		MethodDefinition AddSpawned,
+		MethodDefinition Convert);
 
 	/// <summary>
 	/// Adds <c>Unity.Netcode.NetworkBehaviour</c> with protected members of every kind.
@@ -378,7 +391,13 @@ internal class ProtectedAccessTests
 		spawned.SetSemanticMethods(add, remove, null);
 		type.Events.Add(spawned);
 
-		return new NetworkBehaviourMembers(type, stage, shared, visible, touch, refresh, getStage, setStage, getOwner, setOwner, getItem, add);
+		// public static explicit operator NetworkBehaviour(MonoBehaviour value), which IL allows although C# does not
+		TypeSignature monoBehaviourType = module.DefaultImporter.ImportType(monoBehaviour).ToTypeSignature(false);
+		MethodDefinition convert = AddMethod(type, "op_Explicit", MethodSignature.CreateStatic(type.ToTypeSignature(false), [monoBehaviourType]), MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName,
+			new CilInstruction(CilOpCodes.Ldnull), new CilInstruction(CilOpCodes.Ret));
+		convert.ParameterDefinitions.Add(new ParameterDefinition(1, "value", default));
+
+		return new NetworkBehaviourMembers(type, stage, shared, visible, touch, refresh, getStage, setStage, getOwner, setOwner, getItem, add, convert);
 	}
 
 	/// <summary>

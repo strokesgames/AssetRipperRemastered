@@ -154,7 +154,7 @@ internal sealed class ProtectedAccess
 	/// <summary>
 	/// Whether the type is a base class of the class, so a cast from it to the class is a downcast.
 	/// </summary>
-	public static bool IsStrictBaseClass(IType type, ITypeDefinition derived)
+	private static bool IsStrictBaseClass(IType type, ITypeDefinition derived)
 	{
 		IType self = derived.AsParameterizedType();
 		return type.Kind is TypeKind.Class

@@ -71,25 +71,11 @@ internal sealed class ProtectedAccessTransform : IAstTransform
 			// The cast would name the class with type arguments that mean the method's type parameters instead.
 			return;
 		}
-		IType targetType = target.AsParameterizedType();
-		if (receiver is CastExpression existingCast)
+		if (receiver is CastExpression existingCast && !CanBeInstanceOf(existingCast, target))
 		{
-			// The decompiler casts a receiver whose type does not give access to the member, usually up to the class
-			// that declares it. Only the type of the object before that cast tells whether it can be an instance of the
-			// enclosing class: a cast from a sibling class would always fail. Replacing the cast is the same as casting
-			// its result, because the enclosing class derives from the class the decompiler cast to.
-			ResolveResult operandResult = existingCast.Expression.GetResolveResult();
-			if (operandResult.IsError
-				|| existingCast.GetResolveResult() is ConversionResolveResult { Conversion.IsUserDefined: true }
-				|| !ProtectedAccess.IsStrictBaseClass(operandResult.Type, target))
-			{
-				return;
-			}
-			existingCast.Type = CreateTypeSyntax(targetType, target, within, enclosingMember, context.Settings);
-			existingCast.RemoveAnnotations<ResolveResult>();
-			existingCast.AddAnnotation(new ConversionResolveResult(targetType, operandResult, Conversion.ExplicitReferenceConversion));
 			return;
 		}
+		IType targetType = target.AsParameterizedType();
 		AstType castType = CreateTypeSyntax(targetType, target, within, enclosingMember, context.Settings);
 		receiver.ReplaceWith(expression =>
 		{
@@ -97,6 +83,24 @@ internal sealed class ProtectedAccessTransform : IAstTransform
 			cast.AddAnnotation(new ConversionResolveResult(targetType, receiverResult, Conversion.ExplicitReferenceConversion));
 			return cast;
 		});
+	}
+
+	/// <summary>
+	/// Whether the object a cast receives can be an instance of the class.
+	/// </summary>
+	/// <remarks>
+	/// The decompiler casts a receiver whose type does not give access to the member, usually up to the class that
+	/// declares it. Only the type before that cast tells what the object can be: an object of a sibling class can never
+	/// be an instance of the enclosing class, so a cast to it would always fail. The decompiler's cast is kept inside
+	/// the new one, because it can be a conversion operator that runs code.
+	/// </remarks>
+	private static bool CanBeInstanceOf(CastExpression cast, ITypeDefinition target)
+	{
+		ResolveResult operand = cast.Expression.GetResolveResult();
+		return !operand.IsError
+			&& operand.Type.Kind is TypeKind.Class
+			&& operand.Type.GetDefinition() is { } operandType
+			&& target.IsDerivedFrom(operandType);
 	}
 
 	/// <summary>
