@@ -12,7 +12,7 @@ namespace AssetRipper.ShaderDecompiler.Gles;
 /// single-argument constructors become casts, HLSLcc column arrays become matrix columns, and built-in functions are renamed or
 /// expanded by <see cref="GlslBuiltinCalls"/> and <see cref="GlslTextureCalls"/>.
 /// </remarks>
-internal sealed class GlslExpressionTranslator
+internal sealed partial class GlslExpressionTranslator
 {
 	private readonly GlesTranslationContext context;
 	private readonly GlslTextureCalls textureCalls;
@@ -253,6 +253,10 @@ internal sealed class GlslExpressionTranslator
 
 	private HlslExpression TranslateAssignment(GlslAssignmentExpression assignment)
 	{
+		if (TryGetRawElement(assignment.Target, out string? rawBuffer, out GlslExpression? rawIndex))
+		{
+			return TranslateRawStore(assignment, rawBuffer, rawIndex);
+		}
 		HlslExpression target = Translate(assignment.Target);
 		HlslExpression value = Translate(assignment.Value);
 		if (assignment.Operator == "*=" && (target.Type.IsMatrix || value.Type.IsMatrix) && !value.Type.IsScalar)
@@ -281,6 +285,10 @@ internal sealed class GlslExpressionTranslator
 
 	private HlslExpression TranslateIndex(GlslIndexExpression index)
 	{
+		if (TryGetRawElement(index, out string? rawBuffer, out GlslExpression? rawIndex))
+		{
+			return HlslExpression.Primary($"{rawBuffer}.Load({TranslateRawAddress(rawIndex)})", GlslType.UInt);
+		}
 		if (TryGetMatrixColumns(index.Target, out string prefix, out GlslMatrixColumns? columns))
 		{
 			GlslType columnType = GlslType.Vector(GlslBaseType.Float, columns.Rows);
@@ -474,6 +482,10 @@ internal sealed class GlslExpressionTranslator
 			if (arguments.Count < 2)
 			{
 				throw new GlslTranslationException($"{call.Callee} needs a memory location and a value.");
+			}
+			if (TryGetRawElement(call.Arguments[0], out string? rawBuffer, out GlslExpression? rawIndex))
+			{
+				return GlslAtomicCalls.TranslateRaw(call.Callee, rawBuffer, TranslateRawAddress(rawIndex), arguments.Skip(1).ToList(), context, resultUsed);
 			}
 			return GlslAtomicCalls.Translate(call.Callee, arguments[0], arguments.Skip(1).ToList(), context, resultUsed);
 		}

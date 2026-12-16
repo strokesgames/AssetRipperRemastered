@@ -59,7 +59,42 @@ internal static class GlesBuiltinVariables
 	/// </summary>
 	public static bool IsEntryScoped(string name)
 	{
-		return name is not ("gl_ViewID_OVR" or "gl_ViewIndex");
+		return name is not ("gl_ViewID_OVR" or "gl_ViewIndex" or "gl_WorkGroupSize");
+	}
+
+	/// <summary>
+	/// The HLSL parameter names and semantics of the thread ID built-ins of compute kernels, in parameter order.
+	/// </summary>
+	public static IReadOnlyList<(string Builtin, string Type, string Name, string Semantic)> ComputeParameters { get; } =
+	[
+		("gl_GlobalInvocationID", "uint3", "threadID", "SV_DispatchThreadID"),
+		("gl_WorkGroupID", "uint3", "groupID", "SV_GroupID"),
+		("gl_LocalInvocationID", "uint3", "groupThreadID", "SV_GroupThreadID"),
+		("gl_LocalInvocationIndex", "uint", "groupIndex", "SV_GroupIndex"),
+	];
+
+	/// <summary>
+	/// Translates a built-in variable of a compute kernel: a thread ID parameter of the kernel, or the thread group size.
+	/// </summary>
+	private static bool TryTranslateCompute(string name, GlesTranslationContext context, out HlslExpression expression)
+	{
+		if (string.Equals(name, "gl_WorkGroupSize", StringComparison.Ordinal) && context.LocalSize.Length == 3)
+		{
+			string size = string.Join(", ", context.LocalSize.Select(s => string.Create(CultureInfo.InvariantCulture, $"{s}u")));
+			expression = HlslExpression.Primary($"uint3({size})", GlslType.Vector(GlslBaseType.UInt, 3));
+			return true;
+		}
+		foreach ((string builtin, string type, string parameter, string _) in ComputeParameters)
+		{
+			if (string.Equals(name, builtin, StringComparison.Ordinal))
+			{
+				context.BuiltinsUsed.Add(name);
+				expression = HlslExpression.Primary(parameter, string.Equals(type, "uint", StringComparison.Ordinal) ? GlslType.UInt : GlslType.Vector(GlslBaseType.UInt, 3));
+				return true;
+			}
+		}
+		expression = default;
+		return false;
 	}
 
 	/// <summary>
@@ -67,6 +102,10 @@ internal static class GlesBuiltinVariables
 	/// </summary>
 	public static bool TryTranslate(string name, GlesTranslationContext context, out HlslExpression expression)
 	{
+		if (context.Stage == GlesShaderStage.Compute)
+		{
+			return TryTranslateCompute(name, context, out expression);
+		}
 		bool vertex = context.Stage == GlesShaderStage.Vertex;
 		(string? text, GlslType? type, int precedence) = name switch
 		{

@@ -44,6 +44,7 @@ internal static class ComputeShaderTestRunner
 		Directory.CreateDirectory(shaderFolder);
 
 		ShaderDecompilerOptions decompilerOptions = new();
+		decompilerOptions.Platform = options.Platform;
 		decompilerOptions.MaxVariantsPerPass = options.MaxVariants;
 		decompilerOptions.KeepOriginalPrograms = options.Compile;
 		bool compile = options.Compile && D3DShaderCompiler.IsAvailable;

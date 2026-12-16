@@ -30,13 +30,16 @@ public static class ComputeShaderDecompilation
 	/// Decompiles <paramref name="shader"/>.
 	/// </summary>
 	/// <param name="shader">The compute shader asset.</param>
-	/// <param name="options">The options, or null for the defaults. <see cref="ShaderDecompilerOptions.Platform"/> is ignored.</param>
+	/// <param name="options">The options, or null for the defaults. <see cref="ShaderDecompilerOptions.Platform"/>, when set, limits
+	/// the renderers to those of that platform.</param>
 	public static ShaderDecompilationResult Decompile(IComputeShader shader, ShaderDecompilerOptions? options = null)
 	{
 		options ??= new ShaderDecompilerOptions();
 		string name = shader.Name.String;
 		List<int> renderers = ComputeShaderReader.GetRenderers(shader);
-		List<int> candidates = ComputeRenderer.Preference.Where(r => renderers.Contains(r) && ComputeKernelBackends.Find(r) is not null).ToList();
+		List<int> candidates = ComputeRenderer.Preference
+			.Where(r => renderers.Contains(r) && ComputeKernelBackends.Find(r) is not null && (options.Platform is null || ComputeRenderer.ToPlatform(r) == options.Platform))
+			.ToList();
 		if (candidates.Count == 0)
 		{
 			ShaderDecompilationResult result = CreateResult(name, renderers);
@@ -44,7 +47,9 @@ public static class ComputeShaderDecompilation
 			result.Platform = GPUPlatform.Unknown;
 			result.Reasons.Add(renderers.Count == 0
 				? "The compute shader has no compiled kernels."
-				: $"No compute kernel backend reads this shader's {string.Join(", ", renderers.Select(ComputeRenderer.GetName))} programs.");
+				: options.Platform is { } platform && renderers.Any(r => ComputeKernelBackends.Find(r) is not null)
+					? $"The compute shader has no {platform} kernels."
+					: $"No compute kernel backend reads this shader's {string.Join(", ", renderers.Select(ComputeRenderer.GetName))} programs.");
 			return result;
 		}
 

@@ -19,7 +19,7 @@ namespace AssetRipper.ShaderDecompiler.Gles;
 /// entry point, or static globals when helper functions use them.
 /// </para>
 /// </remarks>
-internal sealed class GlslStageTranslator
+internal sealed partial class GlslStageTranslator
 {
 	/// <summary>
 	/// The prefix HLSLcc gives uniform block members the stage does not use.
@@ -131,6 +131,10 @@ internal sealed class GlslStageTranslator
 						context.EarlyFragmentTests = true;
 						context.NeedsShaderModel5 = true;
 					}
+					if (context.Stage == GlesShaderStage.Compute && qualifiers.Qualifiers.HasLayout("local_size_x"))
+					{
+						context.LocalSize = [GetLocalSize(qualifiers.Qualifiers, "local_size_x"), GetLocalSize(qualifiers.Qualifiers, "local_size_y"), GetLocalSize(qualifiers.Qualifiers, "local_size_z")];
+					}
 					break;
 			}
 		}
@@ -172,7 +176,8 @@ internal sealed class GlslStageTranslator
 		}
 		bool rowMajor = block.Qualifiers.HasLayout("row_major");
 		string bufferName = ResolveBufferName(block.BlockName);
-		bool loose = bufferName is "_Globals" or "$Globals" or "Globals" or "type_Globals";
+		// Unity names a compute kernel's part of $Globals CGlobals.
+		bool loose = bufferName is "_Globals" or "$Globals" or "Globals" or "type_Globals" || context.Stage == GlesShaderStage.Compute && bufferName == "CGlobals";
 		List<GlslSymbol> members = [];
 		List<string> lines = [];
 		List<string> names = [bufferName];
@@ -258,6 +263,10 @@ internal sealed class GlslStageTranslator
 			// The instance has no HLSL name: its member is the buffer itself, as for uniform block instances.
 			context.Structs[block.BlockName] = new GlslStructInfo(block.BlockName, [symbol]);
 			context.Globals[block.InstanceName] = new GlslSymbol(block.InstanceName, GlslType.Struct(block.BlockName), string.Empty, HlslPrecedence.Primary);
+		}
+		if (TryRegisterRawBuffer(block, array, element, name))
+		{
+			return;
 		}
 		string text = block.Qualifiers.IsReadOnly
 			? $"StructuredBuffer<{element.ToHlsl()}> {name};"
@@ -358,6 +367,9 @@ internal sealed class GlslStageTranslator
 				return;
 			case "inout":
 				throw new GlslTranslationException("inout variables are only valid in fragment shaders.");
+			case "shared" when context.Stage == GlesShaderStage.Compute:
+				RegisterGroupShared(declaration);
+				return;
 			case "const" or "":
 				temporaries.Add(declaration);
 				return;
@@ -384,6 +396,11 @@ internal sealed class GlslStageTranslator
 
 	private void RegisterUniform(GlslVariableDeclaration declaration, GlslDeclarator declarator)
 	{
+		if (context.Stage == GlesShaderStage.Compute && declaration.Type.Name == "atomic_uint")
+		{
+			RegisterCounter(declarator);
+			return;
+		}
 		if (declaration.Type.Name.Contains("sampler", StringComparison.Ordinal))
 		{
 			GlslType type = context.ResolveType(declaration.Type.Name);
@@ -394,7 +411,7 @@ internal sealed class GlslStageTranslator
 			}
 			GlslSamplerInfo info = type.Sampler!;
 			string texture = GlslTextureCalls.GetTextureName(declarator.Name);
-			context.Globals[declarator.Name] = new GlslSymbol(declarator.Name, type, texture, HlslPrecedence.Primary, null, false, GlslTextureCalls.GetSamplerName(texture));
+			context.Globals[declarator.Name] = new GlslSymbol(declarator.Name, type, texture, HlslPrecedence.Primary, null, false, GlslTextureCalls.GetVariableSamplerName(declarator.Name));
 			string arraySuffix = type.IsArray ? string.Create(CultureInfo.InvariantCulture, $"[{type.ArrayLength}]") : string.Empty;
 			string hlslType = info.ResultBase == GlslBaseType.Float && !info.IsMultisampled && !info.IsBuffer ? info.HlslTexture : info.HlslType;
 			if (textureTypes.TryGetValue(texture, out string? existing))
@@ -479,7 +496,12 @@ internal sealed class GlslStageTranslator
 		}
 
 		GlslStatementWriter writer = new(context, expressions, returnStatement);
-		string prefix = context.Stage == GlesShaderStage.Vertex ? "vert_" : "frag_";
+		string prefix = context.Stage switch
+		{
+			GlesShaderStage.Vertex => "vert_",
+			GlesShaderStage.Fragment => "frag_",
+			_ => "kernel_",
+		};
 		List<GlslVariableDeclaration> locals = [];
 		foreach (GlslVariableDeclaration temporary in temporaries)
 		{
@@ -538,9 +560,9 @@ internal sealed class GlslStageTranslator
 
 		output.Helpers.InsertRange(0, context.HelperTexts);
 		output.Declarations.AddRange(declarations);
-		foreach (string texture in context.SampledTextures)
+		output.GroupShared.AddRange(groupShared);
+		foreach (string sampler in context.SampledTextures.Select(GlslTextureCalls.GetSamplerName).Concat(context.InlineSamplers).Distinct(StringComparer.Ordinal))
 		{
-			string sampler = GlslTextureCalls.GetSamplerName(texture);
 			output.Declarations.Add(new HlslDeclaration(HlslDeclarationKind.Sampler, sampler, $"SamplerState {sampler};", [sampler]));
 		}
 		foreach ((int index, GlslBaseType component) in context.FramebufferInputs)

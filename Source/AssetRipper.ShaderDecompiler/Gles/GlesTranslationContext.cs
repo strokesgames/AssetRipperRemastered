@@ -49,6 +49,22 @@ internal sealed class GlesTranslationContext
 	public HashSet<string> SampledTextures { get; } = new(StringComparer.Ordinal);
 
 	/// <summary>
+	/// The word arrays of HLSLcc's raw buffers in a compute kernel, by GLSL name, with the HLSL name of the byte address buffer.
+	/// </summary>
+	public Dictionary<string, string> RawBuffers { get; } = new(StringComparer.Ordinal);
+
+	/// <summary>
+	/// The sampler states that samples name themselves rather than taking them from the texture: the inline samplers of
+	/// HLSLcc's combined samplers (<c>&lt;texture&gt;TEX_with_SMP&lt;sampler&gt;</c>).
+	/// </summary>
+	public HashSet<string> InlineSamplers { get; } = new(StringComparer.Ordinal);
+
+	/// <summary>
+	/// The thread group size of a compute kernel (its <c>local_size</c> layout), or empty.
+	/// </summary>
+	public int[] LocalSize { get; set; } = [];
+
+	/// <summary>
 	/// Texture names the shader's properties mark as normal maps, see <see cref="Hlsl.NormalMapSamples"/>.
 	/// </summary>
 	public HashSet<string> NormalMapTextures { get; } = new(StringComparer.Ordinal);
