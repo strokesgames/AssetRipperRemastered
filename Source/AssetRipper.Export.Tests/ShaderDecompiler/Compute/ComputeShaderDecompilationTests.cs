@@ -198,7 +198,7 @@ internal class ComputeShaderDecompilationTests
 		{
 			await Assert.That(result.Status).IsEqualTo(DecompilationStatus.Failed);
 			await Assert.That(result.Text).IsEmpty();
-			await Assert.That(result.Reasons.Single()).IsEqualTo("No compute kernel backend reads this shader's OpenGL ES 2 programs.");
+			await Assert.That(result.Reasons.Single()).IsEqualTo("No compute kernel backend reads the programs of this shader's graphics APIs: OpenGL ES 2.");
 		}
 	}
 

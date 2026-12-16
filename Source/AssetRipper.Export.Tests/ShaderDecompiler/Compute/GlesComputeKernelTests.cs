@@ -140,8 +140,15 @@ internal class GlesComputeKernelTests
 		options.Platform = GPUPlatform.Gles3x;
 
 		ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader, options);
+		options.Platform = GPUPlatform.Metal;
+		ShaderDecompilationResult metal = ComputeShaderDecompilation.Decompile(shader, options);
 
-		await Assert.That(result.Platform).IsEqualTo(GPUPlatform.Gles3x);
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Platform).IsEqualTo(GPUPlatform.Gles3x);
+			await Assert.That(metal.Status).IsEqualTo(DecompilationStatus.Failed);
+			await Assert.That(metal.Reasons.Single()).IsEqualTo("The compute shader has no kernels for Metal.");
+		}
 	}
 
 	[Test]

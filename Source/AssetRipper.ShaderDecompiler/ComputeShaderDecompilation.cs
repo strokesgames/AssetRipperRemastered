@@ -48,8 +48,8 @@ public static class ComputeShaderDecompilation
 			result.Reasons.Add(renderers.Count == 0
 				? "The compute shader has no compiled kernels."
 				: options.Platform is { } platform && renderers.Any(r => ComputeKernelBackends.Find(r) is not null)
-					? $"The compute shader has no {platform} kernels."
-					: $"No compute kernel backend reads this shader's {string.Join(", ", renderers.Select(ComputeRenderer.GetName))} programs.");
+					? $"The compute shader has no kernels for {ComputeRenderer.GetPlatformName(platform)}."
+					: $"No compute kernel backend reads the programs of this shader's graphics APIs: {string.Join(", ", renderers.Select(ComputeRenderer.GetName))}.");
 			return result;
 		}
 

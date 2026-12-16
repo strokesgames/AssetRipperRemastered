@@ -15,6 +15,9 @@ internal static class ComputeRenderer
 	/// <summary>Direct3D 11.</summary>
 	public const int Direct3D11 = 2;
 
+	/// <summary>The null renderer, which has no graphics API; Unity stores kernels for it without code it can run.</summary>
+	public const int Null = 4;
+
 	/// <summary>OpenGL ES 2.0.</summary>
 	public const int OpenGLES20 = 8;
 
@@ -61,6 +64,15 @@ internal static class ComputeRenderer
 	}
 
 	/// <summary>
+	/// The name of the graphics APIs whose renderers run the programs of <paramref name="platform"/>.
+	/// </summary>
+	public static string GetPlatformName(GPUPlatform platform)
+	{
+		List<string> names = [.. Preference.Where(r => ToPlatform(r) == platform).Select(GetName)];
+		return names.Count == 0 ? platform.ToString() : string.Join(" or ", names);
+	}
+
+	/// <summary>
 	/// The name of a renderer.
 	/// </summary>
 	public static string GetName(int renderer)
@@ -68,6 +80,7 @@ internal static class ComputeRenderer
 		return renderer switch
 		{
 			Direct3D11 => "Direct3D 11",
+			Null => "null renderer",
 			OpenGLES20 => "OpenGL ES 2",
 			OpenGLES3 => "OpenGL ES 3",
 			Metal => "Metal",
