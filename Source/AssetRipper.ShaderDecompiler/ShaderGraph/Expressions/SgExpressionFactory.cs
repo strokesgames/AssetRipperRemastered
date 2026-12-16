@@ -19,7 +19,7 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 /// which differ only in their components, keep their operands in the same order.
 /// </para>
 /// </remarks>
-internal sealed class SgExpressionFactory
+internal sealed partial class SgExpressionFactory
 {
 	private readonly Dictionary<string, SgExpression> interned = new(StringComparer.Ordinal);
 	private readonly Dictionary<SgExpression, ulong> shapeHashes = [];
@@ -345,7 +345,9 @@ internal sealed class SgExpressionFactory
 	{
 		return template.Op switch
 		{
-			SgOp.Constant or SgOp.Source or SgOp.Unknown => template,
+			SgOp.Constant or SgOp.Source or SgOp.Unknown or SgOp.IntegerConstant => template,
+			SgOp.Compare when template.IsUnsignedComparison => IntegerCompare(template.Relation, children[0], children[1], true),
+			_ when SgIntegerOps.IsBitOperation(template.Op) => Integer(template.Op, children),
 			SgOp.Add => Add(children),
 			SgOp.Multiply => Multiply(children),
 			SgOp.Negate => Negate(children[0]),
@@ -446,6 +448,10 @@ internal sealed class SgExpressionFactory
 				break;
 			case SgOp.Compare:
 				hash = Mix(hash, (ulong)expression.Relation);
+				if (expression.IsUnsignedComparison)
+				{
+					hash = Mix(hash, "unsigned");
+				}
 				break;
 			case SgOp.Sample:
 				hash = Mix(hash, expression.Texture!.Name);

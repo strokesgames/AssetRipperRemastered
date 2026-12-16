@@ -53,8 +53,9 @@ internal sealed class Vectorizer(SgExpressionFactory factory)
 				return Intern(VectorKind.Normalize, lanes.Count, [vector], $"n|{vector.Id}");
 			}
 		}
-		if (lanes.All(l => l.Op == first.Op && l.Op is not (SgOp.Constant or SgOp.Source or SgOp.Sample or SgOp.Unknown)
-			&& l.Children.Length == first.Children.Length && l.Relation == first.Relation))
+		if (lanes.All(l => l.Op == first.Op && l.Op is not (SgOp.Constant or SgOp.Source or SgOp.Sample or SgOp.Unknown or SgOp.IntegerConstant)
+			&& l.Children.Length == first.Children.Length && l.Relation == first.Relation
+			&& l.IsIntegerComparison == first.IsIntegerComparison && l.IsUnsignedComparison == first.IsUnsignedComparison))
 		{
 			SgExpression[][] aligned = Align(lanes);
 			VectorExpression[] children = new VectorExpression[first.Children.Length];
@@ -66,7 +67,7 @@ internal sealed class Vectorizer(SgExpressionFactory factory)
 			}
 			if (clean)
 			{
-				return Operation(first.Op, first.Relation, lanes.Count, children);
+				return Operation(first.Op, first.Relation, lanes.Count, children, comparison: (first.IsIntegerComparison, first.IsUnsignedComparison));
 			}
 		}
 		VectorExpression[] scalars = [.. lanes.Select(Scalar)];
@@ -103,9 +104,12 @@ internal sealed class Vectorizer(SgExpressionFactory factory)
 				return Sample(expression, [expression.Channel]);
 			case SgOp.Add when TryDot(expression, out VectorExpression? dot):
 				return dot;
+			case SgOp.IntegerConstant:
+				return Operation(SgOp.IntegerConstant, SgCompare.Equal, 1, [], expression.Bits.ToString(CultureInfo.InvariantCulture), bits: expression.Bits);
 		}
 		VectorExpression[] children = [.. expression.Children.Select(Scalar)];
-		return Operation(expression.Op, expression.Relation, 1, children, expression.Op == SgOp.Unknown ? expression.Reason + expression.Id.ToString(CultureInfo.InvariantCulture) : null);
+		return Operation(expression.Op, expression.Relation, 1, children, expression.Op == SgOp.Unknown ? expression.Reason + expression.Id.ToString(CultureInfo.InvariantCulture) : null,
+			comparison: (expression.IsIntegerComparison, expression.IsUnsignedComparison));
 	}
 
 	/// <summary>
@@ -130,15 +134,28 @@ internal sealed class Vectorizer(SgExpressionFactory factory)
 	/// <summary>
 	/// A component-wise operation.
 	/// </summary>
-	public VectorExpression Operation(SgOp op, SgCompare relation, int width, VectorExpression[] children, string? tag = null)
+	/// <param name="op">The operation.</param>
+	/// <param name="relation">The relation of a comparison.</param>
+	/// <param name="width">The number of components.</param>
+	/// <param name="children">The operands.</param>
+	/// <param name="tag">Text that tells apart operations with the same operands, such as the bits of an integer constant.</param>
+	/// <param name="bits">The bits of an <see cref="SgOp.IntegerConstant"/>.</param>
+	/// <param name="comparison">Whether a comparison compares integer patterns, and whether it compares them as unsigned values.</param>
+	public VectorExpression Operation(SgOp op, SgCompare relation, int width, VectorExpression[] children, string? tag = null, uint bits = 0,
+		(bool Integer, bool Unsigned) comparison = default)
 	{
 		StringBuilder key = new();
 		key.Append($"o|{op}|{relation}|{width.ToString(CultureInfo.InvariantCulture)}|{tag}");
+		if (comparison.Integer)
+		{
+			// Only integer comparisons carry the flags, so the keys of every other operation stay as they were.
+			key.Append(comparison.Unsigned ? "|iu" : "|i");
+		}
 		foreach (VectorExpression child in children)
 		{
 			key.Append('|').Append(child.Id.ToString(CultureInfo.InvariantCulture));
 		}
-		return Intern(VectorKind.Operation, width, children, key.ToString(), op: op, relation: relation);
+		return Intern(VectorKind.Operation, width, children, key.ToString(), op: op, relation: relation, bits: bits, comparison: comparison);
 	}
 
 	private VectorExpression Sample(SgExpression sample, int[] channels)
@@ -234,14 +251,15 @@ internal sealed class Vectorizer(SgExpressionFactory factory)
 	}
 
 	private VectorExpression Intern(VectorKind kind, int width, VectorExpression[] children, string key, float[]? values = null, SgSource source = default,
-		int[]? components = null, SgTexture? texture = null, SgOp op = SgOp.Constant, SgCompare relation = SgCompare.Equal)
+		int[]? components = null, SgTexture? texture = null, SgOp op = SgOp.Constant, SgCompare relation = SgCompare.Equal, uint bits = 0,
+		(bool Integer, bool Unsigned) comparison = default)
 	{
 		string fullKey = kind == VectorKind.Operation || kind == VectorKind.Constant || kind == VectorKind.Source || kind == VectorKind.Sample
 			? key
 			: $"{kind}|{width.ToString(CultureInfo.InvariantCulture)}|{key}|{string.Join(",", children.Select(c => c.Id))}";
 		if (!interned.TryGetValue(fullKey, out VectorExpression? existing))
 		{
-			existing = new VectorExpression(nextId++, kind, width, children, new VectorExpressionData(op, relation, values, source, components, texture));
+			existing = new VectorExpression(nextId++, kind, width, children, new VectorExpressionData(op, relation, values, source, components, texture, bits, comparison.Integer, comparison.Unsigned));
 			interned.Add(fullKey, existing);
 		}
 		return existing;

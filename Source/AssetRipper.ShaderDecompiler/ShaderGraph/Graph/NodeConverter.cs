@@ -197,6 +197,8 @@ internal sealed class NodeConverter
 		bool supported = expression.Op switch
 		{
 			SgOp.Add or SgOp.Multiply or SgOp.Negate or SgOp.Divide or SgOp.Minimum or SgOp.Maximum or SgOp.Select => true,
+			// A Comparison node compares floats; an integer comparison compares bits, which differ for -0 and NaN.
+			SgOp.Compare when expression.IsIntegerComparison => false,
 			SgOp.Compare or SgOp.And or SgOp.Or or SgOp.Not => expression.Width == 1,
 			_ => GraphNodes.GetUnary(expression.Op) is not null,
 		};

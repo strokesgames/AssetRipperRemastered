@@ -21,7 +21,7 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Graph;
 /// <param name="document">The graph the node is added to.</param>
 /// <param name="name">The function name; Shader Graph appends the precision suffix.</param>
 /// <param name="vertex">Whether the function runs in the vertex stage, where texture samples need an explicit level.</param>
-internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocument document, string name, bool vertex)
+internal sealed partial class CustomFunctionBuilder(NodeConverter converter, GraphDocument document, string name, bool vertex)
 {
 	/// <summary>
 	/// The slot id of the first output; inputs are numbered from 0.
@@ -167,7 +167,7 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 		List<string> assignments = [];
 		foreach (Output output in outputs)
 		{
-			string expression = Emit(output.Value, vertex);
+			string expression = EmitFloat(output.Value, vertex);
 			assignments.Add($"{output.Name} = {Widen(expression, output.Value.Width, output.Width)};");
 		}
 		foreach (string assignment in assignments)
@@ -223,9 +223,10 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 			VectorKind.Constant => Literal(value.Values),
 			VectorKind.Source => EmitSource(value),
 			VectorKind.Sample => EmitSample(value, vertex),
-			VectorKind.Dot => $"dot({Emit(value.Children[0], vertex)}, {Emit(value.Children[1], vertex)})",
-			VectorKind.Normalize => $"normalize({Emit(value.Children[0], vertex)})",
-			VectorKind.Combine => $"float{value.Width.ToString(CultureInfo.InvariantCulture)}({string.Join(", ", value.Children.Select(c => Emit(c, vertex)))})",
+			VectorKind.Dot => $"dot({EmitFloat(value.Children[0], vertex)}, {EmitFloat(value.Children[1], vertex)})",
+			VectorKind.Normalize => $"normalize({EmitFloat(value.Children[0], vertex)})",
+			VectorKind.Combine => EmitCombine(value, vertex),
+			VectorKind.Operation when SgIntegerOps.IsBitOperation(value.Op) => EmitInteger(value, vertex),
 			_ => EmitOperation(value, vertex),
 		};
 		bool worthALocal = value.Kind is not (VectorKind.Constant or VectorKind.Source) && uses.GetValueOrDefault(value) > 1;
@@ -234,7 +235,12 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 			return text;
 		}
 		string name = $"v{(nextLocal++).ToString(CultureInfo.InvariantCulture)}";
-		string type = IsBoolean(value) ? "bool" : Type(value.Width);
+		string type = KindOf(value) switch
+		{
+			HlslKind.Bool => "bool",
+			HlslKind.UInt => UIntType(value.Width),
+			_ => Type(value.Width),
+		};
 		body.Append($"{type} {name} = {text};\n");
 		locals[value] = name;
 		return name;
@@ -245,7 +251,7 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 		VectorExpression[] children = value.Children;
 		string Child(int i)
 		{
-			return Emit(children[i], vertex);
+			return EmitFloat(children[i], vertex);
 		}
 
 		switch (value.Op)
@@ -257,7 +263,7 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 					{
 						if (child.Kind == VectorKind.Operation && child.Op == SgOp.Negate)
 						{
-							sum.Append(sum.Length == 0 ? "-" : " - ").Append(Emit(child.Children[0], vertex));
+							sum.Append(sum.Length == 0 ? "-" : " - ").Append(EmitFloat(child.Children[0], vertex));
 						}
 						else
 						{
@@ -265,13 +271,13 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 							{
 								sum.Append(" + ");
 							}
-							sum.Append(Emit(child, vertex));
+							sum.Append(EmitFloat(child, vertex));
 						}
 					}
 					return $"({sum})";
 				}
 			case SgOp.Multiply:
-				return $"({string.Join(" * ", children.Select(c => Emit(c, vertex)))})";
+				return $"({string.Join(" * ", children.Select(c => EmitFloat(c, vertex)))})";
 			case SgOp.Negate:
 				return $"(-{Child(0)})";
 			case SgOp.Divide:
@@ -280,6 +286,8 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 				return $"min({Child(0)}, {Child(1)})";
 			case SgOp.Maximum:
 				return $"max({Child(0)}, {Child(1)})";
+			case SgOp.Compare when value.IsIntegerComparison:
+				return EmitIntegerComparison(value, vertex);
 			case SgOp.Compare:
 				{
 					string relation = value.Relation switch
@@ -294,13 +302,15 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 					return $"({Child(0)} {relation} {Child(1)})";
 				}
 			case SgOp.And:
-				return $"({Child(0)} && {Child(1)})";
+				return $"({Emit(children[0], vertex)} && {Emit(children[1], vertex)})";
 			case SgOp.Or:
-				return $"({Child(0)} || {Child(1)})";
+				return $"({Emit(children[0], vertex)} || {Emit(children[1], vertex)})";
 			case SgOp.Not:
-				return $"(!{Child(0)})";
+				return $"(!{Emit(children[0], vertex)})";
+			case SgOp.Select when KindOf(value) == HlslKind.UInt:
+				return $"({Emit(children[0], vertex)} ? {EmitUInt(children[1], vertex)} : {EmitUInt(children[2], vertex)})";
 			case SgOp.Select:
-				return $"({Child(0)} ? {Child(1)} : {Child(2)})";
+				return $"({Emit(children[0], vertex)} ? {Child(1)} : {Child(2)})";
 			default:
 				{
 					string function = value.Op switch
@@ -358,11 +368,11 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 	{
 		SgTexture texture = value.Texture!;
 		string port = GetPort(new SgSource(SgSourceKind.Property, texture.Name, 0));
-		string coordinates = Emit(value.Children[0], vertex);
+		string coordinates = EmitFloat(value.Children[0], vertex);
 		int extra = value.SampleExtraStart;
 		string Extra(int i)
 		{
-			return Emit(value.Children[extra + i], vertex);
+			return EmitFloat(value.Children[extra + i], vertex);
 		}
 
 		string resource = $"{port}.tex, {port}.samplerstate";
@@ -370,7 +380,7 @@ internal sealed class CustomFunctionBuilder(NodeConverter converter, GraphDocume
 		if (texture.Dimension == 5)
 		{
 			string uv = extra == 2 ? coordinates : $"({coordinates}).xy";
-			string index = extra == 2 ? Emit(value.Children[1], vertex) : $"({coordinates}).z";
+			string index = extra == 2 ? EmitFloat(value.Children[1], vertex) : $"({coordinates}).z";
 			call = (texture.Kind, vertex) switch
 			{
 				(SgSampleKind.Level, _) => $"SAMPLE_TEXTURE2D_ARRAY_LOD({resource}, {uv}, {index}, {Extra(0)})",

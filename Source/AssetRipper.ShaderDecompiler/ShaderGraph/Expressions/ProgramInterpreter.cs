@@ -19,7 +19,7 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.Expressions;
 /// must still be in register form: this class names them itself from <see cref="ShaderParameters"/>.
 /// </para>
 /// </remarks>
-internal sealed class ProgramInterpreter
+internal sealed partial class ProgramInterpreter
 {
 	/// <summary>
 	/// The name of the constant buffer Shader Graph declares material properties in.
@@ -346,6 +346,10 @@ internal sealed class ProgramInterpreter
 	private SgExpression ExecuteLane(UsilInstruction instruction, List<UsilOperand> src, int i, State state)
 	{
 		UsilInstructionType type = instruction.InstructionType;
+		if (TryExecuteInteger(instruction, src, i, state, out SgExpression? integer))
+		{
+			return integer;
+		}
 		if (instruction.IsIntVariant && type is not (UsilInstructionType.Equal or UsilInstructionType.NotEqual or UsilInstructionType.LessThan
 			or UsilInstructionType.LessThanOrEqual or UsilInstructionType.GreaterThan or UsilInstructionType.GreaterThanOrEqual))
 		{
@@ -419,17 +423,20 @@ internal sealed class ProgramInterpreter
 			case UsilInstructionType.GreaterThanOrEqual:
 				return Compare(SgCompare.GreaterEqual, instruction, src, i, state);
 			case UsilInstructionType.And:
-				return BitwiseAnd(Read(src[0], i, state), Read(src[1], i, state));
+				return BitwiseAnd(Read(src[0], i, state), Read(src[1], i, state))
+					?? factory.Integer(SgOp.BitAnd, ReadInteger(src[0], i, state), ReadInteger(src[1], i, state));
 			case UsilInstructionType.Or:
 				{
 					SgExpression left = Read(src[0], i, state);
 					SgExpression right = Read(src[1], i, state);
-					return left.IsBoolean && right.IsBoolean ? factory.Logical(true, left, right) : factory.Unknown("bitwise or");
+					return left.IsBoolean && right.IsBoolean
+						? factory.Logical(true, left, right)
+						: factory.Integer(SgOp.BitOr, ReadInteger(src[0], i, state), ReadInteger(src[1], i, state));
 				}
 			case UsilInstructionType.Not:
 				{
 					SgExpression value = Read(src[0], i, state);
-					return value.IsBoolean ? factory.Not(value) : factory.Unknown("bitwise not");
+					return value.IsBoolean ? factory.Not(value) : factory.Integer(SgOp.BitNot, ReadInteger(src[0], i, state));
 				}
 			case UsilInstructionType.IntToFloat:
 			case UsilInstructionType.UIntToFloat:
@@ -441,13 +448,18 @@ internal sealed class ProgramInterpreter
 
 	private SgExpression Compare(SgCompare relation, UsilInstruction instruction, List<UsilOperand> src, int i, State state)
 	{
-		return factory.Compare(relation, Read(src[0], i, state), Read(src[1], i, state), instruction.IsIntVariant);
+		if (instruction.IsIntVariant)
+		{
+			return factory.IntegerCompare(relation, ReadInteger(src[0], i, state), ReadInteger(src[1], i, state), instruction.IsIntUnsigned);
+		}
+		return factory.Compare(relation, Read(src[0], i, state), Read(src[1], i, state), false);
 	}
 
 	/// <summary>
 	/// <c>and</c> of a comparison mask with a value selects the value or zero; FXC uses it to turn comparisons into numbers.
 	/// </summary>
-	private SgExpression BitwiseAnd(SgExpression left, SgExpression right)
+	/// <returns>The logical and or the selection, or null when neither operand is a boolean.</returns>
+	private SgExpression? BitwiseAnd(SgExpression left, SgExpression right)
 	{
 		if (left.IsBoolean && right.IsBoolean)
 		{
@@ -461,15 +473,28 @@ internal sealed class ProgramInterpreter
 		{
 			return factory.Select(right, left, factory.Constant(0));
 		}
-		return factory.Unknown("bitwise and");
+		return null;
 	}
 
 	/// <summary>
 	/// The condition "the bits of <paramref name="value"/> are not zero".
 	/// </summary>
+	/// <remarks>
+	/// A selection between two constants, one with bits and one without, is true exactly when its condition selects the one
+	/// with bits, so the condition is used directly; FXC writes such selections when it turns a comparison into a number.
+	/// </remarks>
 	private SgExpression Truthy(SgExpression value)
 	{
-		return value.IsBoolean ? value : factory.Compare(SgCompare.NotEqual, value, factory.Constant(0), true);
+		if (value.IsBoolean)
+		{
+			return value;
+		}
+		if (value.Op == SgOp.Select && SgIntegerOps.TryGetBits(value.Children[1], out uint whenTrue) && SgIntegerOps.TryGetBits(value.Children[2], out uint whenFalse)
+			&& (whenTrue == 0) != (whenFalse == 0))
+		{
+			return whenTrue != 0 ? value.Children[0] : factory.Not(value.Children[0]);
+		}
+		return factory.Compare(SgCompare.NotEqual, value, factory.Constant(0), true);
 	}
 
 	private void SampleTexture(UsilInstruction instruction, State state, SgExpression[] values)
@@ -558,7 +583,13 @@ internal sealed class ProgramInterpreter
 			case UsilOperandType.ImmediateFloat:
 				return factory.Constant(operand.ImmFloat[Math.Min(i, operand.ImmFloat.Length - 1)]);
 			case UsilOperandType.ImmediateInt:
-				return factory.Constant(BitConverter.Int32BitsToSingle(operand.ImmInt[Math.Min(i, operand.ImmInt.Length - 1)]));
+				{
+					// Bits that are not an ordinary float (small integers, -0, NaN and infinity) stay bits, which a float constant
+					// would not keep.
+					int bits = operand.ImmInt[Math.Min(i, operand.ImmInt.Length - 1)];
+					float value = BitConverter.Int32BitsToSingle(bits);
+					return float.IsNormal(value) || bits == 0 ? factory.Constant(value) : factory.IntegerConstant(unchecked((uint)bits));
+				}
 			case UsilOperandType.TempRegister:
 			case UsilOperandType.OutputRegister:
 				return GetRegister(state, (operand.OperandType, operand.RegisterIndex))[Lane(operand, i)];
