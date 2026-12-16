@@ -1,6 +1,6 @@
 # Development Requirements
 
-To build AssetRipper from source, you'll need:
+To build AssetRipperRemastered from source, you'll need:
 
 ## Essential Software
 - [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)
