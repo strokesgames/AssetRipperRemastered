@@ -56,7 +56,7 @@ internal static partial class HlslIdentifiers
 	{
 		return Reserved.Contains(name) || IsScratchName(name) || name.StartsWith("unity_", StringComparison.Ordinal)
 			|| name.StartsWith("UNITY_", StringComparison.Ordinal) || name.StartsWith("SV_", StringComparison.OrdinalIgnoreCase)
-			|| IsTypeName(name);
+			|| IsTypeName(name) || Libraries.ShaderLibraryCatalog.Defines(name);
 	}
 
 	/// <summary>

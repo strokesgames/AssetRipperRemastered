@@ -40,6 +40,24 @@ internal static class ShaderLibraryCatalog
 		ShaderLibraryTables.BuiltInVariables6000Identifiers));
 
 	/// <summary>
+	/// Whether one of the libraries a pass can include defines <paramref name="name"/>: a variable, constant buffer or
+	/// resource, a function, a type, a static constant or a macro.
+	/// </summary>
+	/// <remarks>
+	/// A pass includes a library only when no name of its own is one of the library's (see
+	/// <see cref="HlslDeclarationBuilder"/>), so the names the decompiler invents avoid them.
+	/// </remarks>
+	public static bool Defines(string name)
+	{
+		return Defines(UniversalCore17, name) || Defines(BuiltInVariables6000, name);
+	}
+
+	private static bool Defines(ShaderLibrary library, string name)
+	{
+		return library.Identifiers.Contains(name) || library.Names.Contains(name);
+	}
+
+	/// <summary>
 	/// The library a pass of <paramref name="subShader"/> can include, or null.
 	/// </summary>
 	public static ShaderLibrary? Select(ISerializedSubShader subShader, ISerializedPass pass, UnityVersion version)

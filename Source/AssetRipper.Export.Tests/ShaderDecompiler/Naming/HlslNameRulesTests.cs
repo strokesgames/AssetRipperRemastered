@@ -93,6 +93,22 @@ internal class HlslNameRulesTests
 	}
 
 	[Test]
+	[Arguments("tetraBasisNormal")]
+	[Arguments("kSurfaceTypeOpaque")]
+	[Arguments("glstate_lightmodel_ambient")]
+	public async Task NamesTheIncludableLibrariesDefineAreReserved(string name)
+	{
+		// A local named like a name of the library would keep a pass from including it (see HlslDeclarationBuilder).
+		HashSet<string> used = new(StringComparer.Ordinal);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(HlslIdentifiers.IsReserved(name)).IsTrue();
+			await Assert.That(HlslIdentifiers.MakeUnique(name, used)).IsEqualTo(name + "_");
+		}
+	}
+
+	[Test]
 	[Arguments("unity_ObjectToWorld", "unity_ObjectToWorld")]
 	[Arguments("_MainLightWorldToShadow[0]", "_MainLightWorldToShadow")]
 	[Arguments("_AdditionalLightsPosition[asuint(itmp2.w) / 1]", "_AdditionalLightsPosition")]
