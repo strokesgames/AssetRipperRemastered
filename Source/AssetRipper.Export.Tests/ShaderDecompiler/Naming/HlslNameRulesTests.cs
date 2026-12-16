@@ -69,6 +69,8 @@ internal class HlslNameRulesTests
 	[Arguments("_MASK", "mask")]
 	[Arguments("_Bloom_Texture", "bloomTexture")]
 	[Arguments("_2D", "d")]
+	[Arguments("_GUIClipTexture", "guiClipTexture")]
+	[Arguments("_SAOcclusionTexture", "saOcclusionTexture")]
 	public async Task PropertyNamesBecomeCamelCase(string name, string expected)
 	{
 		await Assert.That(HlslIdentifiers.ToCamelCase(name)).IsEqualTo(expected);

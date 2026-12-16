@@ -120,7 +120,18 @@ internal static partial class HlslIdentifiers
 		string result = builder.ToString();
 		if (result.Length > 1 && result.Skip(1).All(c => !char.IsAsciiLetterLower(c)))
 		{
-			result = result.ToLowerInvariant();
+			return result.ToLowerInvariant();
+		}
+		// A leading abbreviation is lower case too, up to the capital that starts the next word: _GUIClipTexture becomes
+		// guiClipTexture.
+		int capitals = 1;
+		while (capitals < result.Length && char.IsAsciiLetterUpper(result[capitals]))
+		{
+			capitals++;
+		}
+		if (capitals > 1 && capitals < result.Length && char.IsAsciiLetterLower(result[capitals]))
+		{
+			result = string.Concat(result[..(capitals - 1)].ToLowerInvariant(), result.AsSpan(capitals - 1));
 		}
 		return result;
 	}
