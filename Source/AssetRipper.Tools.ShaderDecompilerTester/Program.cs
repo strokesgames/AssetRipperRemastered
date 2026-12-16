@@ -22,6 +22,10 @@ internal static class Program
 		  --dxc                 Compile stages decompiled from DXIL, and with --reference kernels whose reference
 		                        kernel is DXIL, with DXC for the original profile and compare the DXIL
 		                        (dxcompiler.dll from ASSETRIPPER_DXC_PATH, a Unity editor or the Windows SDK)
+		  --no-shared-layouts   Declare UnityPerMaterial and UnityPerDraw per pass, not with the sub-shader's layout
+		  --library-includes    Let passes include Unity's shader libraries; compile them from these folders:
+		  --package-cache <dir> A folder with Unity packages, such as a project's Library/PackageCache (repeatable)
+		  --cgincludes <dir>    The CGIncludes folder of a Unity editor
 		Writes one .shader file per shader to <folder>/shaders, plus report.json and summary.txt.
 		""";
 
@@ -48,6 +52,10 @@ internal static class Program
 		List<ShaderTestResult> results = ShaderTestRunner.Run(options);
 		ReportWriter.Write(options, results);
 		Console.WriteLine(File.ReadAllText(Path.Combine(options.Output, "summary.txt")));
+		if (!options.Compute)
+		{
+			Console.WriteLine(SrpBatcherReport.Write(options.Output, results));
+		}
 		return 0;
 	}
 }

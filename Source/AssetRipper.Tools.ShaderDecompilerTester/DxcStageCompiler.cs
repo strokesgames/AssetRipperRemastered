@@ -1,5 +1,6 @@
 using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.ShaderDecompiler.Validation;
+using System.Text;
 
 namespace AssetRipper.Tools.ShaderDecompilerTester;
 
@@ -10,7 +11,9 @@ namespace AssetRipper.Tools.ShaderDecompilerTester;
 /// <remarks>
 /// FXC cannot compile Shader Model 6 functions such as wave operations, and the DXBC it produces cannot be compared with a
 /// DXIL original, so with <see cref="TesterOptions.Dxc"/> set these stages are checked with the compiler the original was
-/// built with instead.
+/// built with instead. DXC is called without an include handler, so a source that includes Unity's shader libraries is
+/// preprocessed with FXC's preprocessor first, with its includes resolved and the defines Unity sets, as the FXC check
+/// compiles it.
 /// </remarks>
 internal static class DxcStageCompiler
 {
@@ -35,10 +38,16 @@ internal static class DxcStageCompiler
 	/// <param name="stageName">The stage name of the compile result, such as vertex or compute.</param>
 	/// <param name="entryPoint">The entry function.</param>
 	/// <param name="defines">The keywords and macros of the variant.</param>
-	public static CompileResult Compile(string source, StageReport stage, string stageName, string entryPoint, IReadOnlyList<string> defines)
+	/// <param name="includes">Resolves the includes of a source that includes Unity's shader libraries, or null.</param>
+	public static CompileResult Compile(string source, StageReport stage, string stageName, string entryPoint, IReadOnlyList<string> defines, UnityIncludeResolver? includes = null)
 	{
 		string profile = DxilProgramComparer.GetProfile(stage.GetOriginalProgram()) ?? "unknown";
-		DxcShaderCompiler.Result result = DxcShaderCompiler.Compile(source, entryPoint, profile, defines);
+		(string expanded, IReadOnlyList<string> remaining, string? error) = ExpandIncludes(source, profile, defines, includes);
+		if (error is not null)
+		{
+			return new CompileResult(stageName, profile, false, error, null, CompilerName);
+		}
+		DxcShaderCompiler.Result result = DxcShaderCompiler.Compile(expanded, entryPoint, profile, remaining);
 		ProgramMatch? match = result.Success ? DxilProgramComparer.Compare(stage, result.Program) : null;
 		return new CompileResult(stageName, profile, result.Success, result.Messages, match, CompilerName);
 	}
@@ -46,8 +55,26 @@ internal static class DxcStageCompiler
 	/// <summary>
 	/// The program DXC compiles one stage to, or empty when it does not compile.
 	/// </summary>
-	public static byte[] CompileProgram(string source, string entryPoint, string profile, IReadOnlyList<string> defines)
+	public static byte[] CompileProgram(string source, string entryPoint, string profile, IReadOnlyList<string> defines, UnityIncludeResolver? includes = null)
 	{
-		return DxcShaderCompiler.Compile(source, entryPoint, profile, defines).Program;
+		(string expanded, IReadOnlyList<string> remaining, string? error) = ExpandIncludes(source, profile, defines, includes);
+		return error is null ? DxcShaderCompiler.Compile(expanded, entryPoint, profile, remaining).Program : [];
+	}
+
+	/// <summary>
+	/// The source and defines DXC compiles: <paramref name="source"/> itself, or, when it includes a file and
+	/// <paramref name="includes"/> is set, the preprocessed source, which needs no defines.
+	/// </summary>
+	/// <returns>The source, the defines and null, or the preprocessor's messages when preprocessing fails.</returns>
+	internal static (string Source, IReadOnlyList<string> Defines, string? Error) ExpandIncludes(string source, string profile, IReadOnlyList<string> defines, UnityIncludeResolver? includes)
+	{
+		if (includes is null || !source.Contains("#include \"", StringComparison.Ordinal))
+		{
+			return (source, defines, null);
+		}
+		D3DCompileResult preprocessed = D3DShaderCompiler.Preprocess(source, UnityIncludeResolver.GetDirect3D11Defines(profile, defines), includes.Resolve);
+		return preprocessed.Success
+			? (Encoding.UTF8.GetString(preprocessed.Bytecode), [], null)
+			: (source, defines, preprocessed.Messages);
 	}
 }

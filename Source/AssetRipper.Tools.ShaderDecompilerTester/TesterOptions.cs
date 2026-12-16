@@ -70,6 +70,28 @@ internal sealed class TesterOptions
 	public string? Reference { get; set; }
 
 	/// <summary>
+	/// Whether UnityPerMaterial and UnityPerDraw are declared with the layout of the whole sub-shader, see
+	/// <see cref="AssetRipper.ShaderDecompiler.ShaderDecompilerOptions.ShareSubShaderBufferLayouts"/>.
+	/// </summary>
+	public bool SharedLayouts { get; set; } = true;
+
+	/// <summary>
+	/// Whether passes may include Unity's shader libraries, see
+	/// <see cref="AssetRipper.ShaderDecompiler.ShaderDecompilerOptions.LibraryIncludes"/>.
+	/// </summary>
+	public bool LibraryIncludes { get; set; }
+
+	/// <summary>
+	/// The folders with Unity packages that included libraries are compiled from, such as a project's Library/PackageCache.
+	/// </summary>
+	public List<string> PackageFolders { get; } = [];
+
+	/// <summary>
+	/// The CGIncludes folder of the Unity editor that included libraries are compiled from, or null.
+	/// </summary>
+	public string? CgIncludes { get; set; }
+
+	/// <summary>
 	/// Parses the arguments.
 	/// </summary>
 	/// <returns>The options, or null when the arguments are invalid.</returns>
@@ -118,6 +140,18 @@ internal sealed class TesterOptions
 					break;
 				case "--dxc":
 					options.Dxc = true;
+					break;
+				case "--no-shared-layouts":
+					options.SharedLayouts = false;
+					break;
+				case "--library-includes":
+					options.LibraryIncludes = true;
+					break;
+				case "--package-cache" when i + 1 < args.Length:
+					options.PackageFolders.Add(args[++i]);
+					break;
+				case "--cgincludes" when i + 1 < args.Length:
+					options.CgIncludes = args[++i];
 					break;
 				default:
 					if (arg.StartsWith("--", StringComparison.Ordinal))

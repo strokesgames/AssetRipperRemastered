@@ -23,6 +23,11 @@ internal static class ShaderTestRunner
 	private static readonly Lock CompilesLock = new();
 
 	/// <summary>
+	/// Resolves the includes of passes that include Unity's shader libraries, or null when no pass does.
+	/// </summary>
+	internal static UnityIncludeResolver? IncludeResolver { get; set; }
+
+	/// <summary>
 	/// Runs the test and returns the results in a stable order.
 	/// </summary>
 	public static List<ShaderTestResult> Run(TesterOptions options)
@@ -45,6 +50,9 @@ internal static class ShaderTestRunner
 		decompilerOptions.Platform = options.Platform;
 		decompilerOptions.MaxVariantsPerPass = options.MaxVariants;
 		decompilerOptions.KeepOriginalPrograms = options.Compile;
+		decompilerOptions.ShareSubShaderBufferLayouts = options.SharedLayouts;
+		decompilerOptions.LibraryIncludes = options.LibraryIncludes;
+		IncludeResolver = options.LibraryIncludes ? new UnityIncludeResolver(options.PackageFolders, options.CgIncludes) : null;
 
 		bool compile = options.Compile && D3DShaderCompiler.IsAvailable;
 		if (options.Compile && !compile)
@@ -82,6 +90,10 @@ internal static class ShaderTestRunner
 			File.WriteAllText(Path.Combine(shaderFolder, fileNames[i]), result.Text, new UTF8Encoding(false));
 
 			ShaderTestResult testResult = new(result, shader.Collection.Name, shader.PathID, $"shaders/{fileNames[i]}", stopwatch.Elapsed.TotalSeconds);
+			if (shader.Has_ParsedForm())
+			{
+				testResult.MaterialProperties = SrpBatcherCheck.GetMaterialPropertyNames(shader.ParsedForm);
+			}
 			CheckSamplerNames(testResult);
 			if (compile)
 			{
@@ -141,13 +153,13 @@ internal static class ShaderTestRunner
 				}
 				List<CompileResult> compiles =
 				[
-					CompileStage(pass, variant, "Vertex", pass.VertexEntryPoint, $"vs_{version}", flags, dxc),
-					CompileStage(pass, variant, "Fragment", pass.FragmentEntryPoint, $"ps_{version}", flags, dxc),
+					CompileStage(pass, variant, "Vertex", pass.VertexEntryPoint, $"vs_{version}", flags, dxc, testResult.MaterialProperties),
+					CompileStage(pass, variant, "Fragment", pass.FragmentEntryPoint, $"ps_{version}", flags, dxc, testResult.MaterialProperties),
 				];
 				// Geometry, hull and domain programs are compiled when the pass writes them, which their entry points show.
 				foreach (StageReport stage in variant.Stages.Where(s => s.Stage is "Geometry" or "Hull" or "Domain" && s.EntryPoint.Length > 0 && s.Status != DecompilationStatus.Failed))
 				{
-					compiles.Add(CompileStage(pass, variant, stage.Stage, stage.EntryPoint, stage.Profile, flags, dxc));
+					compiles.Add(CompileStage(pass, variant, stage.Stage, stage.EntryPoint, stage.Profile, flags, dxc, testResult.MaterialProperties));
 				}
 				lock (CompilesLock)
 				{
@@ -177,18 +189,24 @@ internal static class ShaderTestRunner
 		};
 	}
 
-	private static CompileResult CompileStage(PassReport pass, VariantReport variant, string stageName, string entryPoint, string fallbackProfile, uint flags, bool dxc)
+	private static CompileResult CompileStage(PassReport pass, VariantReport variant, string stageName, string entryPoint, string fallbackProfile, uint flags, bool dxc, IReadOnlySet<string> materialProperties)
 	{
 		StageReport? stage = variant.Stages.FirstOrDefault(s => string.Equals(s.Stage, stageName, StringComparison.Ordinal));
 		string profile = stage is not null && stage.Profile.Length > 0 ? stage.Profile : fallbackProfile;
 		string entry = stage is not null && stage.EntryPoint.Length > 0 ? stage.EntryPoint : entryPoint;
 		if (dxc && DxcStageCompiler.Applies(stage))
 		{
-			return DxcStageCompiler.Compile(pass.HlslProgram, stage!, stageName.ToLowerInvariant(), entry, variant.Defines);
+			// The SRP Batcher check reads DXBC reflection, so stages compiled with DXC are not part of it.
+			return DxcStageCompiler.Compile(pass.HlslProgram, stage!, stageName.ToLowerInvariant(), entry, variant.Defines, IncludeResolver);
 		}
-		D3DCompileResult result = D3DShaderCompiler.Compile(pass.HlslProgram, entry, profile, variant.Defines, flags);
+		D3DCompileResult result = CompileProgram(pass, entry, profile, variant.Defines, flags);
 		ProgramMatch? match = result.Success && stage is not null ? ProgramComparer.Compare(stage, result.Bytecode) : null;
-		return new CompileResult(stageName.ToLowerInvariant(), profile, result.Success, result.Messages, match);
+		CompileResult compile = new(stageName.ToLowerInvariant(), profile, result.Success, result.Messages, match);
+		if (result.Success)
+		{
+			compile.Buffers = SrpBatcherCheck.KeepRelevant(SrpBatcherCheck.Reflect(result.Bytecode), materialProperties);
+		}
+		return compile;
 	}
 
 	/// <summary>
@@ -209,11 +227,24 @@ internal static class ShaderTestRunner
 			if (compile.Success && stage is not null)
 			{
 				byte[] recompiled = string.Equals(compile.Compiler, DxcStageCompiler.CompilerName, StringComparison.Ordinal)
-					? DxcStageCompiler.CompileProgram(pass.HlslProgram, stage.EntryPoint, compile.Profile, variant.Defines)
-					: D3DShaderCompiler.Compile(pass.HlslProgram, stage.EntryPoint, compile.Profile, variant.Defines, flags).Bytecode;
+					? DxcStageCompiler.CompileProgram(pass.HlslProgram, stage.EntryPoint, compile.Profile, variant.Defines, IncludeResolver)
+					: CompileProgram(pass, stage.EntryPoint, compile.Profile, variant.Defines, flags).Bytecode;
 				File.WriteAllBytes(Path.Combine(folder, $"{stem}_{compile.Stage}.recompiled.dxbc"), recompiled);
 			}
 		}
+	}
+
+	/// <summary>
+	/// Compiles the program block of a pass; one that includes Unity's libraries is compiled with the defines Unity sets
+	/// and the includes resolved from the folders of the options.
+	/// </summary>
+	private static D3DCompileResult CompileProgram(PassReport pass, string entryPoint, string profile, IReadOnlyList<string> defines, uint flags)
+	{
+		if (IncludeResolver is { } resolver && pass.HlslProgram.Contains("#include \"", StringComparison.Ordinal))
+		{
+			return D3DShaderCompiler.Compile(pass.HlslProgram, entryPoint, profile, UnityIncludeResolver.GetDirect3D11Defines(profile, defines), resolver.Resolve, flags);
+		}
+		return D3DShaderCompiler.Compile(pass.HlslProgram, entryPoint, profile, defines, flags);
 	}
 
 	private static string GetName(IShader shader)
