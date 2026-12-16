@@ -44,11 +44,21 @@ internal sealed class SubShaderBufferLayouts
 	public const string PerDrawBuffer = "UnityPerDraw";
 
 	private readonly Dictionary<string, ConstantBufferLayout> layouts = new(StringComparer.Ordinal);
+	private readonly Dictionary<ISerializedPass, ShaderPassPrograms> passPrograms = new(ReferenceEqualityComparer.Instance);
 
 	/// <summary>
 	/// The merged layout of each buffer that can be declared the same way in every pass, by buffer name.
 	/// </summary>
 	public IReadOnlyDictionary<string, ConstantBufferLayout> Layouts => layouts;
+
+	/// <summary>
+	/// The programs and variants of <paramref name="pass"/> that <see cref="Read"/> collected, or null. Collecting them again
+	/// gives the same result, so the pass writer reuses them; grouping thousands of programs into variants is not cheap.
+	/// </summary>
+	public ShaderPassPrograms? GetPrograms(ISerializedPass pass)
+	{
+		return passPrograms.GetValueOrDefault(pass);
+	}
 
 	/// <summary>
 	/// The buffers whose layouts are merged.
@@ -105,12 +115,21 @@ internal sealed class SubShaderBufferLayouts
 	/// </summary>
 	/// <remarks>
 	/// The parameters are read the way <see cref="PassProgramWriter"/> reads them for conversion, including the common
-	/// parameters of Unity 2021.2 and later. A program whose parameters cannot be read leaves the sub-shader without merged
+	/// parameters of Unity 2021.2 and later, for the variants it writes: with a variant limit, the programs of the variants
+	/// past the limit are not read. A program whose parameters cannot be read leaves the sub-shader without merged
 	/// layouts, so every pass is declared as before.
 	/// </remarks>
-	public static SubShaderBufferLayouts Read(ISerializedShader shader, ISerializedSubShader subShader, ShaderPlatformBlob blob, GPUPlatform platform, UnityVersion version, BuildTarget buildTarget)
+	/// <param name="shader">The parsed shader.</param>
+	/// <param name="subShader">The sub-shader.</param>
+	/// <param name="blob">The selected platform's blob.</param>
+	/// <param name="platform">The selected platform.</param>
+	/// <param name="version">The Unity version.</param>
+	/// <param name="buildTarget">The build target.</param>
+	/// <param name="maxVariantsPerPass">The variants written per pass, 0 for all, see <see cref="ShaderDecompilerOptions.MaxVariantsPerPass"/>.</param>
+	public static SubShaderBufferLayouts Read(ISerializedShader shader, ISerializedSubShader subShader, ShaderPlatformBlob blob, GPUPlatform platform, UnityVersion version, BuildTarget buildTarget, int maxVariantsPerPass)
 	{
 		List<ConstantBuffer> buffers = [];
+		Dictionary<ISerializedPass, ShaderPassPrograms> collected = new(ReferenceEqualityComparer.Instance);
 		try
 		{
 			foreach (ISerializedPass pass in subShader.Passes)
@@ -121,8 +140,18 @@ internal sealed class SubShaderBufferLayouts
 				}
 				Dictionary<int, string> nameTable = ShaderNameTable.Create(pass);
 				ShaderPassPrograms programs = ShaderVariantCollector.Collect(shader, pass, platform, version, buildTarget, blob);
+				collected[pass] = programs;
+				if (programs.Variants.Count == 0)
+				{
+					continue;
+				}
+				List<ShaderPassVariant> written = PassProgramWriter.OrderVariants(programs.Variants);
+				if (maxVariantsPerPass > 0 && written.Count > maxVariantsPerPass)
+				{
+					written.RemoveRange(maxVariantsPerPass, written.Count - maxVariantsPerPass);
+				}
 				HashSet<(uint, uint?, ShaderType)> seen = [];
-				foreach (ShaderSubProgramReference subProgram in programs.SubPrograms)
+				foreach (ShaderSubProgramReference subProgram in written.SelectMany(v => v.Stages.Values))
 				{
 					if (!seen.Add((subProgram.BlobIndex, subProgram.ParameterBlobIndex, subProgram.Stage)))
 					{
@@ -142,7 +171,12 @@ internal sealed class SubShaderBufferLayouts
 			Logger.Verbose(LogCategory.Export, $"Shader '{shader.Name}': the constant buffers of a sub-shader could not be read for the SRP Batcher layouts: {ex.Message}");
 			return new SubShaderBufferLayouts();
 		}
-		return Create(buffers);
+		SubShaderBufferLayouts result = Create(buffers);
+		foreach ((ISerializedPass pass, ShaderPassPrograms programs) in collected)
+		{
+			result.passPrograms.Add(pass, programs);
+		}
+		return result;
 	}
 
 	/// <summary>

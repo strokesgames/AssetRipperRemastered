@@ -92,7 +92,7 @@ internal sealed partial class PassProgramWriter(ISerializedShader shader, ISeria
 	/// </summary>
 	public void Write(IndentedTextBuilder writer, PassReport report)
 	{
-		ShaderPassPrograms programs = ShaderVariantCollector.Collect(shader, pass, platform, version, buildTarget, blob);
+		ShaderPassPrograms programs = SharedBufferLayouts?.GetPrograms(pass) ?? ShaderVariantCollector.Collect(shader, pass, platform, version, buildTarget, blob);
 		report.SubProgramsFound = programs.SubPrograms.Count;
 		report.VariantsFound = programs.Variants.Count;
 
@@ -202,7 +202,7 @@ internal sealed partial class PassProgramWriter(ISerializedShader shader, ISeria
 	/// <summary>
 	/// Puts the default variant first: the one without keywords, or else the first one with the fewest keywords.
 	/// </summary>
-	private static List<ShaderPassVariant> OrderVariants(IReadOnlyList<ShaderPassVariant> variants)
+	internal static List<ShaderPassVariant> OrderVariants(IReadOnlyList<ShaderPassVariant> variants)
 	{
 		int defaultIndex = 0;
 		for (int i = 1; i < variants.Count; i++)

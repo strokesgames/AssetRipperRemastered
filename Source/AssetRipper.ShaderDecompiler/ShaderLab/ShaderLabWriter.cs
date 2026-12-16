@@ -147,7 +147,7 @@ internal sealed class ShaderLabWriter(ISerializedShader shader, ShaderPlatformBl
 			writer.AppendLine($"LOD {subShader.LOD}");
 		}
 		SubShaderBufferLayouts? layouts = options.ShareSubShaderBufferLayouts && blob is not null && platform is GPUPlatform.D3D11 or GPUPlatform.Vulkan
-			? SubShaderBufferLayouts.Read(shader, subShader, blob, platform, version, buildTarget)
+			? SubShaderBufferLayouts.Read(shader, subShader, blob, platform, version, buildTarget, options.MaxVariantsPerPass)
 			: null;
 		for (int i = 0; i < subShader.Passes.Count; i++)
 		{
