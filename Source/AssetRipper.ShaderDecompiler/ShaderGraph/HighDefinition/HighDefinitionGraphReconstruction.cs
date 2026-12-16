@@ -40,11 +40,15 @@ internal static class HighDefinitionGraphReconstruction
 	public static void Reconstruct(IShader shader, ISerializedShader parsed, GraphTargetKind kind, ShaderPlatformBlob blob, GPUPlatform platform, ShaderGraphReconstructionReport result)
 	{
 		Dictionary<string, float> defaults = new(StringComparer.Ordinal);
+		Dictionary<string, float[]> materialDefaults = new(StringComparer.Ordinal);
 		foreach (ISerializedProperty property in parsed.PropInfo.Props)
 		{
 			defaults.TryAdd(property.Name.String, property.DefValue_0_);
+			if (HighDefinitionTargetReader.Injected.Contains(property.Name.String))
+			{
+				materialDefaults.TryAdd(property.Name.String, [property.DefValue_0_, property.DefValue_1_, property.DefValue_2_, property.DefValue_3_]);
+			}
 		}
-		Dictionary<string, float> materialDefaults = defaults.Where(p => HighDefinitionTargetReader.Injected.Contains(p.Key)).ToDictionary(StringComparer.Ordinal);
 		bool transparent = defaults.GetValueOrDefault("_SurfaceType") != 0;
 		bool alphaTest = defaults.GetValueOrDefault("_AlphaCutoffEnable") != 0;
 		List<string> preferred = [];

@@ -197,7 +197,7 @@ internal class HighDefinitionReconstructionTests
 	public async Task PipelineStateResolvesDecalsAndRecognizesCameraRelativeInputs()
 	{
 		SgExpressionFactory factory = new();
-		HighDefinitionPipelineState state = new(factory, new Dictionary<string, float>(StringComparer.Ordinal) { ["_BlendMode"] = 0 });
+		HighDefinitionPipelineState state = new(factory, new Dictionary<string, float[]>(StringComparer.Ordinal) { ["_BlendMode"] = [0, 0, 0, 0] });
 		SgExpression color = factory.Source(new SgSource(SgSourceKind.Property, "_BaseColor", 0));
 		SgExpression decals = factory.Source(new SgSource(SgSourceKind.Global, "_EnableDecals", 0));
 		SgExpression withDecals = factory.Select(factory.Compare(SgCompare.NotEqual, decals, factory.Constant(0), true), factory.Multiply(color, factory.Constant(0.5f)), color);
@@ -223,11 +223,39 @@ internal class HighDefinitionReconstructionTests
 	}
 
 	[Test]
+	public async Task InjectedVectorDefaultsAreSubstitutedPerComponentAndTheDoubleSidedFlipIsResolvedForAFrontFace()
+	{
+		SgExpressionFactory factory = new();
+		Dictionary<string, float[]> defaults = new(StringComparer.Ordinal);
+		defaults.Add("_EmissionColor", [1, 0.5f, 0.25f, 1]);
+		// HDRP's default for the Mirror normal mode.
+		defaults.Add("_DoubleSidedConstants", [1, 1, -1, 0]);
+		HighDefinitionPipelineState state = new(factory, defaults);
+		SgExpression Property(string name, int component)
+		{
+			return factory.Source(new SgSource(SgSourceKind.Property, name, component));
+		}
+		// ApplyDoubleSidedFlipOrMirror: the normal times (isFrontFace ? 1.0 : doubleSidedConstants.z).
+		SgExpression face = factory.Compare(SgCompare.NotEqual, factory.Source(new SgSource(SgSourceKind.Semantic, SgSource.FrontFace, 0)), factory.Constant(0), true);
+		SgExpression normal = factory.Source(new SgSource(SgSourceKind.Semantic, SgSource.NormalWorld, 0));
+		SgExpression flipped = factory.Multiply(normal, factory.Select(face, factory.Constant(1), Property("_DoubleSidedConstants", 2)));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(state.Simplify(Property("_EmissionColor", 1)).IsConstant(0.5f)).IsTrue();
+			await Assert.That(state.Simplify(Property("_EmissionColor", 2)).IsConstant(0.25f)).IsTrue();
+			await Assert.That(state.Simplify(Property("_DoubleSidedConstants", 2)).IsConstant(1)).IsTrue();
+			await Assert.That(state.Simplify(Property("_DoubleSidedConstants", 3)).IsConstant(0)).IsTrue();
+			await Assert.That(state.Simplify(flipped)).IsSameReferenceAs(normal);
+		}
+	}
+
+	[Test]
 	public async Task LitBlocksAreSolvedFromTheGBufferEncoding()
 	{
 		SgExpressionFactory factory = new();
 		ProgramEvaluation gbuffer = GraphTestPrograms.Evaluate(GBufferSource, "frag", "ps_5_0", factory, new() { ["TEXCOORD1"] = SgSource.NormalWorld });
-		HighDefinitionPipelineState state = new(factory, new Dictionary<string, float>(StringComparer.Ordinal));
+		HighDefinitionPipelineState state = new(factory, new Dictionary<string, float[]>(StringComparer.Ordinal));
 		state.Apply(gbuffer);
 		GraphTargetSettings settings = Settings(GraphTargetKind.HighDefinitionLit);
 		HighDefinitionPasses passes = new();
@@ -275,7 +303,7 @@ internal class HighDefinitionReconstructionTests
 				return float4(color, _OffScreenRendering != 0 ? 0 : 1);
 			}
 			""", "frag", "ps_5_0", factory);
-		new HighDefinitionPipelineState(factory, new Dictionary<string, float>(StringComparer.Ordinal)).Apply(forward);
+		new HighDefinitionPipelineState(factory, new Dictionary<string, float[]>(StringComparer.Ordinal)).Apply(forward);
 		GraphTargetSettings settings = Settings(GraphTargetKind.HighDefinitionUnlit);
 		HighDefinitionPasses passes = new();
 		passes.Surface = Pass("ForwardOnly", forward);

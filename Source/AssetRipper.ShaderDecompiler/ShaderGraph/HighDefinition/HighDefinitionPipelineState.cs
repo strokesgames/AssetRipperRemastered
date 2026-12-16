@@ -14,7 +14,8 @@ namespace AssetRipper.ShaderDecompiler.ShaderGraph.HighDefinition;
 /// ray tracing, the indirect diffuse and reflection modes, light probe proxy volumes, light layers and the projection type. They are
 /// replaced with the values of an ordinary perspective camera without decals, which removes the decal branch from the surface
 /// values; comparisons and selections that become constant are folded. The material properties HDRP adds (such as
-/// <c>_BlendMode</c>) are replaced with their defaults, which are the graph's target settings.
+/// <c>_BlendMode</c>) are replaced with their defaults, which are the graph's target settings, except the double-sided
+/// constants, which are those of a front face, because HDRP applies the double-sided normal mode around the graph.
 /// </para>
 /// <para>
 /// HDRP computes positions relative to the camera, so its Position node in Object space is the world-to-object transform of the
@@ -39,10 +40,16 @@ internal sealed class HighDefinitionPipelineState
 		[("unity_ProbeVolumeParams", 0)] = 0,
 		// A perspective projection: IsPerspectiveProjection() tests _ProjMatrix._m33 == 0.
 		[("_ProjMatrix", 15)] = 0,
+		// The double-sided normal mode's constants as for a front face, the None mode: HDRP flips or mirrors the normal of back faces
+		// with them (ApplyDoubleSidedFlipOrMirror, GetNormalWS) before and after the graph, as the graph's Double-Sided Mode setting
+		// asks, so the graph itself computes the values of a front face.
+		[("_DoubleSidedConstants", 0)] = 1,
+		[("_DoubleSidedConstants", 1)] = 1,
+		[("_DoubleSidedConstants", 2)] = 1,
 	};
 
 	private readonly SgExpressionFactory factory;
-	private readonly IReadOnlyDictionary<string, float> materialDefaults;
+	private readonly IReadOnlyDictionary<string, float[]> materialDefaults;
 	private readonly Dictionary<SgExpression, SgExpression> cache = [];
 	private readonly Dictionary<SgExpression, SgExpression> inputs = [];
 	private readonly SgExpression viewLengthInverse;
@@ -55,8 +62,8 @@ internal sealed class HighDefinitionPipelineState
 	/// Creates the resolver.
 	/// </summary>
 	/// <param name="factory">The factory the programs were evaluated with.</param>
-	/// <param name="materialDefaults">The defaults of the material properties HDRP adds, by name.</param>
-	public HighDefinitionPipelineState(SgExpressionFactory factory, IReadOnlyDictionary<string, float> materialDefaults)
+	/// <param name="materialDefaults">The defaults of the material properties HDRP adds, by name: the four components of the default.</param>
+	public HighDefinitionPipelineState(SgExpressionFactory factory, IReadOnlyDictionary<string, float[]> materialDefaults)
 	{
 		this.factory = factory;
 		this.materialDefaults = materialDefaults;
@@ -283,7 +290,9 @@ internal sealed class HighDefinitionPipelineState
 			// HDRP 14 defines _WorldSpaceCameraPos as _WorldSpaceCameraPos_Internal.xyz.
 			return Global(CameraPosition, source.Component);
 		}
-		return materialDefaults.TryGetValue(source.Name, out float material) ? factory.Constant(material) : null;
+		return materialDefaults.TryGetValue(source.Name, out float[]? material) && source.Component >= 0 && source.Component < material.Length
+			? factory.Constant(material[source.Component])
+			: null;
 	}
 
 	/// <summary>
