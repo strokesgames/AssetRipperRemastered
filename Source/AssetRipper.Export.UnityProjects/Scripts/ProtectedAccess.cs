@@ -60,16 +60,7 @@ internal sealed class ProtectedAccess
 			return null;
 		}
 
-		bool rejected = false;
-		foreach (IMember checkedMember in GetCheckedMembers(declaration, reads, writes))
-		{
-			if (IsRejected(within, checkedMember, declaringType, receiver))
-			{
-				rejected = true;
-				break;
-			}
-		}
-		if (!rejected)
+		if (!GetCheckedMembers(declaration, reads, writes).Any(checkedMember => IsRejected(within, checkedMember, declaringType, receiver)))
 		{
 			return null;
 		}
