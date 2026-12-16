@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace AssetRipper.ShaderDecompiler.Hlsl.Naming;
 
@@ -12,7 +13,7 @@ namespace AssetRipper.ShaderDecompiler.Hlsl.Naming;
 /// called like one of them would be rewritten. Locals may hide global variables (HLSL scoping allows it), but a function
 /// never reads a global under the name of one of its locals, because the names of the globals it reads are reserved too.
 /// </remarks>
-internal static class HlslIdentifiers
+internal static partial class HlslIdentifiers
 {
 	private static readonly HashSet<string> Reserved = new(StringComparer.Ordinal)
 	{
@@ -59,15 +60,21 @@ internal static class HlslIdentifiers
 	}
 
 	/// <summary>
-	/// Returns <paramref name="name"/>, or the name with a number added when it is reserved or already in
-	/// <paramref name="used"/>, and adds the result to <paramref name="used"/>.
+	/// Returns <paramref name="name"/>, or the name with a number added when it is already in <paramref name="used"/>, and
+	/// adds the result to <paramref name="used"/>. A reserved name gets an underscore first.
 	/// </summary>
 	public static string MakeUnique(string name, HashSet<string> used)
 	{
-		string result = name;
-		for (int i = 2; IsReserved(result) || !used.Add(result); i++)
+		string stem = IsReserved(name) ? name + "_" : name;
+		string result = stem;
+		for (int i = 2; !used.Add(result); i++)
 		{
-			result = string.Create(CultureInfo.InvariantCulture, $"{name}{i}");
+			// A digit right after some names makes another reserved name (tmp2, float2), so those get a separator.
+			result = string.Create(CultureInfo.InvariantCulture, $"{stem}{i}");
+			if (IsReserved(result))
+			{
+				result = string.Create(CultureInfo.InvariantCulture, $"{stem}_{i}");
+			}
 		}
 		return result;
 	}
@@ -139,14 +146,9 @@ internal static class HlslIdentifiers
 	/// </summary>
 	private static bool IsTypeName(string name)
 	{
-		ReadOnlySpan<string> bases = ["float", "int", "uint", "bool", "half", "double", "min16float", "min16int", "min16uint", "dword"];
-		foreach (string baseName in bases)
-		{
-			if (name.StartsWith(baseName, StringComparison.Ordinal) && name.Length > baseName.Length && char.IsAsciiDigit(name[baseName.Length]))
-			{
-				return true;
-			}
-		}
-		return false;
+		return TypeName().IsMatch(name);
 	}
+
+	[GeneratedRegex(@"^(?:float|int|uint|bool|half|double|min16float|min16int|min16uint|min10float|min12int|dword|fixed|real)[1-4](?:x[1-4])?$")]
+	private static partial Regex TypeName();
 }

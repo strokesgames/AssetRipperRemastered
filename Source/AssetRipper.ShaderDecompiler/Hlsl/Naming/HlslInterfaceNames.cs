@@ -19,14 +19,22 @@ internal static class HlslInterfaceNames
 	/// </summary>
 	public static string VertexInput(UsilInputOutput element)
 	{
-		string name = element.SemanticName.ToUpperInvariant() switch
+		return VertexInput(element.SemanticName, element.SemanticIndex);
+	}
+
+	/// <summary>
+	/// The member name of a vertex input with the semantic <paramref name="semanticName"/> and <paramref name="index"/>.
+	/// </summary>
+	public static string VertexInput(string semanticName, int index)
+	{
+		string name = semanticName.ToUpperInvariant() switch
 		{
 			"POSITION" or "SV_POSITION" => HlslNameRules.PositionOS,
 			"NORMAL" => HlslNameRules.NormalOS,
 			"TANGENT" => HlslNameRules.TangentOS,
 			"BINORMAL" => "bitangentOS",
 			"COLOR" => "color",
-			"TEXCOORD" when element.SemanticIndex is >= 0 and <= 7 => string.Create(CultureInfo.InvariantCulture, $"uv{element.SemanticIndex}"),
+			"TEXCOORD" when index is >= 0 and <= 7 => string.Create(CultureInfo.InvariantCulture, $"uv{index}"),
 			"BLENDWEIGHT" or "BLENDWEIGHTS" => "blendWeights",
 			"BLENDINDICES" => "blendIndices",
 			"PSIZE" => "pointSize",
@@ -36,10 +44,10 @@ internal static class HlslInterfaceNames
 		};
 		if (name.Length == 0)
 		{
-			return BySemantic(element);
+			return BySemantic(semanticName, index);
 		}
-		return element.SemanticIndex > 0 && !HlslNameRules.IsTextureCoordinateInput(name)
-			? string.Create(CultureInfo.InvariantCulture, $"{name}{element.SemanticIndex}")
+		return index > 0 && !HlslNameRules.IsTextureCoordinateInput(name)
+			? string.Create(CultureInfo.InvariantCulture, $"{name}{index}")
 			: name;
 	}
 
@@ -48,20 +56,37 @@ internal static class HlslInterfaceNames
 	/// </summary>
 	public static string FragmentOutput(UsilInputOutput element)
 	{
-		return element.SemanticName.ToUpperInvariant() switch
+		return FragmentOutput(element.SemanticName, element.SemanticIndex);
+	}
+
+	/// <summary>
+	/// The member name of a fragment output with the semantic <paramref name="semanticName"/> and <paramref name="index"/>.
+	/// </summary>
+	public static string FragmentOutput(string semanticName, int index)
+	{
+		return semanticName.ToUpperInvariant() switch
 		{
-			"SV_TARGET" or "COLOR" => element.SemanticIndex > 0 ? string.Create(CultureInfo.InvariantCulture, $"color{element.SemanticIndex}") : "color",
-			_ => BySemantic(element),
+			"SV_TARGET" or "COLOR" => index > 0 ? string.Create(CultureInfo.InvariantCulture, $"color{index}") : "color",
+			_ => BySemantic(semanticName, index),
 		};
 	}
 
 	/// <summary>
-	/// The name of a member after its semantic alone: system values in camel case (<c>positionCS</c>, <c>isFrontFace</c>),
+	/// The name of a member after its semantic alone: system values in camel case (<c>positionCS</c>, <c>sampleIndex</c>),
 	/// other semantics in lower case with their index (<c>texcoord3</c>, <c>color1</c>).
 	/// </summary>
 	public static string BySemantic(UsilInputOutput element)
 	{
-		string upper = element.SemanticName.ToUpperInvariant();
+		return BySemantic(element.SemanticName, element.SemanticIndex);
+	}
+
+	/// <summary>
+	/// The name of a member with the semantic <paramref name="semanticName"/> and <paramref name="index"/> (see
+	/// <see cref="BySemantic(UsilInputOutput)"/>).
+	/// </summary>
+	public static string BySemantic(string semanticName, int index)
+	{
+		string upper = semanticName.ToUpperInvariant();
 		string name = upper switch
 		{
 			"SV_POSITION" => "positionCS",
@@ -81,16 +106,16 @@ internal static class HlslInterfaceNames
 		};
 		if (name.Length > 0)
 		{
-			return element.SemanticIndex > 0 ? string.Create(CultureInfo.InvariantCulture, $"{name}{element.SemanticIndex}") : name;
+			return index > 0 ? string.Create(CultureInfo.InvariantCulture, $"{name}{index}") : name;
 		}
-		string semantic = upper.StartsWith("SV_", StringComparison.Ordinal) ? element.SemanticName[3..] : element.SemanticName;
+		string semantic = upper.StartsWith("SV_", StringComparison.Ordinal) ? semanticName[3..] : semanticName;
 		string lower = semantic.ToLowerInvariant();
 		if (lower.Length == 0 || !char.IsAsciiLetter(lower[0]) || !lower.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
 		{
 			lower = "value";
 		}
-		bool numbered = element.SemanticIndex > 0 || upper is "TEXCOORD";
-		return numbered ? string.Create(CultureInfo.InvariantCulture, $"{lower}{element.SemanticIndex}") : lower;
+		bool numbered = index > 0 || upper is "TEXCOORD";
+		return numbered ? string.Create(CultureInfo.InvariantCulture, $"{lower}{index}") : lower;
 	}
 
 	/// <summary>

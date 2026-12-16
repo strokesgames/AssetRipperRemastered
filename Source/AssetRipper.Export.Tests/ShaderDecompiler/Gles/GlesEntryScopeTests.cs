@@ -38,7 +38,7 @@ internal class GlesEntryScopeTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(program.Code).Contains("o.target = Tint(i.texcoord);");
+			await Assert.That(program.Code).Contains("o.color = Tint(i.texcoord);");
 			await Assert.That(program.FragmentIssues).IsEmpty();
 			await GlesTestCompiler.AssertCompiles(program);
 		}

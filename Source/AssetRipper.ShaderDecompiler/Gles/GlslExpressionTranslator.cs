@@ -300,7 +300,7 @@ internal sealed class GlslExpressionTranslator
 			}
 			context.RequireEntryScope("gl_FragData");
 			context.BuiltinsUsed.Add(string.Create(CultureInfo.InvariantCulture, $"gl_FragData{target}"));
-			string member = target == 0 ? "target" : string.Create(CultureInfo.InvariantCulture, $"target{target}");
+			string member = Hlsl.Naming.HlslInterfaceNames.FragmentOutput("SV_Target", (int)target);
 			return new HlslExpression($"{GlesBuiltinVariables.Output}.{member}", HlslPrecedence.Postfix, GlslType.Vector(GlslBaseType.Float, 4));
 		}
 

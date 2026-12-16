@@ -1,4 +1,5 @@
 using AssetRipper.ShaderDecompiler.Hlsl;
+using AssetRipper.ShaderDecompiler.Hlsl.Naming;
 using System.Text.RegularExpressions;
 
 namespace AssetRipper.ShaderDecompiler.Metal;
@@ -305,6 +306,10 @@ internal sealed partial class MetalVariantWriter
 			Code.AddRange(fragment.FunctionAttributes);
 			WriteFunction($"{returnType} {HlslVariantWriter.FragmentFunctionName}({string.Join(", ", fragmentParameters)})", fragmentPrologue, EvaluateInputs(fragment.Body), rename: true);
 		}
+		// HLSLcc's temporaries that only hold samples of one texture are named after it (see HlslTextLocalNamer).
+		string named = HlslTextLocalNamer.Apply(string.Join('\n', Code));
+		Code.Clear();
+		Code.AddRange(named.Split('\n'));
 	}
 
 	private void WriteFragmentInput(MetalStageTranslation stage, List<MetalIoMember> vertexOutputs, List<string> parameters, List<string> prologue)

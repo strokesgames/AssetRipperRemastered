@@ -6,7 +6,7 @@ namespace AssetRipper.ShaderDecompiler.Gles;
 /// Translates GLSL built-in variables (gl_Position, gl_FragCoord and so on) to entry point members and parameters.
 /// </summary>
 /// <remarks>
-/// The member and parameter names follow the semantic naming of the Direct3D output (<c>position</c>, <c>vertexid</c>, <c>facing</c>).
+/// The member and parameter names follow the naming of the Direct3D output (<c>positionCS</c>, <c>vertexID</c>, <c>facing</c>).
 /// GLSL declares gl_VertexID, gl_InstanceID and gl_SampleID as int, while the HLSL system values are uint, so reads convert.
 /// gl_FragCoord.w is 1/w in GLSL and w in Direct3D; the fragment entry builds a GLSL-style value once (<see cref="FragCoordLocal"/>).
 /// The multiview index becomes the variable of Unity's multiview declaration (<see cref="MultiviewDeclaration"/>).
@@ -37,6 +37,21 @@ internal static class GlesBuiltinVariables
 	/// The local standing in for gl_PointSize, which Direct3D 11 does not have.
 	/// </summary>
 	public const string PointSizeLocal = "pointSize";
+
+	/// <summary>
+	/// The member of the vertex output struct that holds the clip space position (SV_POSITION).
+	/// </summary>
+	public const string PositionMember = "positionCS";
+
+	/// <summary>
+	/// The vertex input member that holds the vertex index (SV_VertexID).
+	/// </summary>
+	public const string VertexIdMember = "vertexID";
+
+	/// <summary>
+	/// The vertex input member that holds the instance index (SV_InstanceID).
+	/// </summary>
+	public const string InstanceIdMember = "instanceID";
 
 	/// <summary>
 	/// The view index of a multiview program, as Unity's UNITY_DECLARE_MULTIVIEW declares it.
@@ -70,16 +85,16 @@ internal static class GlesBuiltinVariables
 		bool vertex = context.Stage == GlesShaderStage.Vertex;
 		(string? text, GlslType? type, int precedence) = name switch
 		{
-			"gl_Position" when vertex => ($"{Output}.position", GlslType.Vector(GlslBaseType.Float, 4), HlslPrecedence.Postfix),
+			"gl_Position" when vertex => ($"{Output}.{PositionMember}", GlslType.Vector(GlslBaseType.Float, 4), HlslPrecedence.Postfix),
 			"gl_PointSize" when vertex => (PointSizeLocal, GlslType.Float, HlslPrecedence.Primary),
-			"gl_VertexID" or "gl_VertexIndex" when vertex => ($"int({VertexInput}.vertexid)", GlslType.Int, HlslPrecedence.Primary),
-			"gl_InstanceID" or "gl_InstanceIndex" when vertex => ($"int({VertexInput}.instanceid)", GlslType.Int, HlslPrecedence.Primary),
+			"gl_VertexID" or "gl_VertexIndex" when vertex => ($"int({VertexInput}.{VertexIdMember})", GlslType.Int, HlslPrecedence.Primary),
+			"gl_InstanceID" or "gl_InstanceIndex" when vertex => ($"int({VertexInput}.{InstanceIdMember})", GlslType.Int, HlslPrecedence.Primary),
 			"gl_Layer" when vertex => ($"{Output}.rendertargetarrayindex", GlslType.Int, HlslPrecedence.Postfix),
 			"gl_ViewportIndex" when vertex => ($"{Output}.viewportarrayindex", GlslType.Int, HlslPrecedence.Postfix),
 			"gl_FragCoord" when !vertex => (FragCoordLocal, GlslType.Vector(GlslBaseType.Float, 4), HlslPrecedence.Primary),
 			"gl_FrontFacing" when !vertex => ("facing", GlslType.Bool, HlslPrecedence.Primary),
 			"gl_FragDepth" or "gl_FragDepthEXT" when !vertex => ($"{Output}.depth", GlslType.Float, HlslPrecedence.Postfix),
-			"gl_FragColor" when !vertex => ($"{Output}.target", GlslType.Vector(GlslBaseType.Float, 4), HlslPrecedence.Postfix),
+			"gl_FragColor" when !vertex => ($"{Output}.{Hlsl.Naming.HlslInterfaceNames.FragmentOutput("SV_Target", 0)}", GlslType.Vector(GlslBaseType.Float, 4), HlslPrecedence.Postfix),
 			"gl_SampleID" when !vertex => ("int(sampleindex)", GlslType.Int, HlslPrecedence.Primary),
 			"gl_PrimitiveID" when !vertex => ("int(primitiveid)", GlslType.Int, HlslPrecedence.Primary),
 			"gl_Layer" when !vertex => ("int(rendertargetarrayindex)", GlslType.Int, HlslPrecedence.Primary),

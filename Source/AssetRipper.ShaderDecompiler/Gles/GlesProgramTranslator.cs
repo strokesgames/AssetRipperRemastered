@@ -1,4 +1,5 @@
 using AssetRipper.ShaderDecompiler.Hlsl;
+using AssetRipper.ShaderDecompiler.Hlsl.Naming;
 using System.Globalization;
 using System.Text;
 
@@ -108,7 +109,7 @@ internal static class GlesProgramTranslator
 		WriteStruct(code, FragmentOutputName, fragmentOutputs);
 		if (clipSpace != GlesClipSpace.Conversion.None)
 		{
-			code.Append(GlesClipSpace.Helper(clipSpace, VertexToFragmentName, "position")).Append("\n\n");
+			code.Append(GlesClipSpace.Helper(clipSpace, VertexToFragmentName, GlesBuiltinVariables.PositionMember)).Append("\n\n");
 		}
 		HashSet<string> written = new(StringComparer.Ordinal);
 		foreach (string helper in vertexOutput.Helpers.Concat(fragmentOutput.Helpers))
@@ -129,7 +130,8 @@ internal static class GlesProgramTranslator
 		code.Append('\n');
 		WriteFragmentEntry(code, fragmentOutputs.Count > 0, fragmentParameters, varyings, fetches, fragmentOutput);
 
-		program.Code = code.ToString();
+		// HLSLcc's temporaries that only hold samples of one texture are named after it (see HlslTextLocalNamer).
+		program.Code = HlslTextLocalNamer.Apply(code.ToString());
 		program.VertexIssues.AddRange(vertexOutput.Issues);
 		program.FragmentIssues.AddRange(fragmentOutput.Issues);
 		program.NeedsShaderModel5 = vertexOutput.NeedsShaderModel5 || fragmentOutput.NeedsShaderModel5;
@@ -153,7 +155,8 @@ internal static class GlesProgramTranslator
 				issues.Add($"The vertex input {input.Name} {reason}; it was given {semantic.Text}.");
 			}
 			semantics.Add(semantic.Text);
-			string name = UniqueName(semantic.MemberName, result);
+			// Vertex inputs are named the way Unity's shaders name them (positionOS, normalOS, uv0), as in the Direct3D output.
+			string name = UniqueName(HlslInterfaceNames.VertexInput(semantic.Name, semantic.Index), result);
 			result.Add(new GlesStructMember(name, input.Type.ToHlsl(), semantic.Text, string.Empty));
 			members[input.Name] = $"{GlesBuiltinVariables.VertexInput}.{name}";
 		}
@@ -162,7 +165,7 @@ internal static class GlesProgramTranslator
 
 	private static List<GlesStructMember> BuildVaryings(GlslStageTranslator vertex, GlslStageTranslator fragment, Dictionary<string, string> vertexMembers, Dictionary<string, string> fragmentMembers)
 	{
-		List<GlesStructMember> result = [new GlesStructMember("position", "float4", "SV_POSITION", string.Empty)];
+		List<GlesStructMember> result = [new GlesStructMember(GlesBuiltinVariables.PositionMember, "float4", "SV_POSITION", string.Empty)];
 		HashSet<string> semantics = new(["SV_POSITION"], StringComparer.OrdinalIgnoreCase);
 		int nextTexcoord = 0;
 		foreach (GlesInterfaceVariable variable in vertex.Outputs.Concat(fragment.Inputs))
@@ -232,7 +235,7 @@ internal static class GlesProgramTranslator
 				fetches.Add((local, true, semantic.Index, output.Type));
 				continue;
 			}
-			string name = UniqueName(semantic.MemberName, result);
+			string name = UniqueName(HlslInterfaceNames.FragmentOutput(semantic.Name, semantic.Index), result);
 			result.Add(new GlesStructMember(name, output.Type.ToHlsl(), semantic.Text, string.Empty));
 			members[output.Name] = $"{GlesBuiltinVariables.Output}.{name}";
 			if (fetched)
@@ -347,11 +350,11 @@ internal static class GlesProgramTranslator
 	{
 		if (vertex.BuiltinsUsed.Contains("gl_VertexID") || vertex.BuiltinsUsed.Contains("gl_VertexIndex"))
 		{
-			appData.Add(new GlesStructMember("vertexid", "uint", "SV_VertexID", string.Empty));
+			appData.Add(new GlesStructMember(GlesBuiltinVariables.VertexIdMember, "uint", "SV_VertexID", string.Empty));
 		}
 		if (vertex.BuiltinsUsed.Contains("gl_InstanceID") || vertex.BuiltinsUsed.Contains("gl_InstanceIndex"))
 		{
-			appData.Add(new GlesStructMember("instanceid", "uint", "SV_InstanceID", string.Empty));
+			appData.Add(new GlesStructMember(GlesBuiltinVariables.InstanceIdMember, "uint", "SV_InstanceID", string.Empty));
 		}
 		if (vertex.BuiltinsUsed.Contains("gl_Layer"))
 		{
@@ -388,7 +391,7 @@ internal static class GlesProgramTranslator
 			int target = builtin == "gl_FragColor" ? 0
 				: builtin.StartsWith("gl_FragData", StringComparison.Ordinal) && int.TryParse(builtin.AsSpan("gl_FragData".Length), NumberStyles.None, CultureInfo.InvariantCulture, out int index) ? index
 				: -1;
-			string name = target == 0 ? "target" : string.Create(CultureInfo.InvariantCulture, $"target{target}");
+			string name = HlslInterfaceNames.FragmentOutput("SV_Target", Math.Max(target, 0));
 			if (target >= 0 && !fragmentOutputs.Any(m => m.Name == name))
 			{
 				fragmentOutputs.Insert(Math.Min(target, fragmentOutputs.Count), new GlesStructMember(name, "float4", string.Create(CultureInfo.InvariantCulture, $"SV_Target{target}"), string.Empty));
@@ -472,7 +475,7 @@ internal static class GlesProgramTranslator
 		{
 			// GLSL's gl_FragCoord.w is 1/w; Direct3D's SV_Position.w is w.
 			code.Append("\tfloat4 ").Append(GlesBuiltinVariables.FragCoordLocal).Append(" = float4(").Append(GlesBuiltinVariables.FragmentInput)
-				.Append(".position.xyz, 1.0 / ").Append(GlesBuiltinVariables.FragmentInput).Append(".position.w);\n");
+				.Append('.').Append(GlesBuiltinVariables.PositionMember).Append(".xyz, 1.0 / ").Append(GlesBuiltinVariables.FragmentInput).Append('.').Append(GlesBuiltinVariables.PositionMember).Append(".w);\n");
 		}
 		foreach ((string target, bool declare, int index, GlslType type) in fetches)
 		{

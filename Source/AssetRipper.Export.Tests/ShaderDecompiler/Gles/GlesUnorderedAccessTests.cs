@@ -124,7 +124,7 @@ internal class GlesUnorderedAccessTests
 			await Assert.That(source).Contains("StructuredBuffer<float4> _Colors;");
 			await Assert.That(program.Code).Contains("uint glsl_atomic0;\n\tInterlockedAdd(_Counters[0u], 1u, glsl_atomic0);\n\tuint _51 = glsl_atomic0;");
 			await Assert.That(program.Code).Contains("InterlockedCompareExchange(_Counters[1u], 0u, _51, glsl_atomic1);");
-			await Assert.That(program.Code).Contains("o.target = _Colors[_51 & 3u] * float(_57);");
+			await Assert.That(program.Code).Contains("o.color = _Colors[_51 & 3u] * float(_57);");
 			await GlesTestCompiler.AssertCompiles(program);
 		}
 	}
