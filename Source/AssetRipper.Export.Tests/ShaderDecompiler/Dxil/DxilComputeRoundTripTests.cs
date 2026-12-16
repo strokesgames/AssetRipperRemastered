@@ -147,6 +147,44 @@ internal class DxilComputeRoundTripTests
 	}
 
 	[Test]
+	public async Task GroupSharedAtomicsWithComputedIndicesAddressTheElementDirectly()
+	{
+		(string text, ShaderDecompilationResult result, ProgramMatch match) = RunRoundTrip("""
+			RWStructuredBuffer<int> _Output : register(u0);
+			groupshared int counts[4];
+			[numthreads(64, 1, 1)]
+			void CSCount(uint index : SV_GroupIndex)
+			{
+				if (index < 4)
+				{
+					counts[index] = 100;
+				}
+				GroupMemoryBarrierWithGroupSync();
+				int before;
+				InterlockedAdd(counts[index & 3], -3, before);
+				int masked;
+				InterlockedAnd(counts[(index >> 2) & 3], ~(1 << (index & 31)), masked);
+				int toggled;
+				InterlockedXor(counts[1], (int)index, toggled);
+				GroupMemoryBarrierWithGroupSync();
+				_Output[index] = before * 1000 + masked + toggled + counts[index & 3];
+			}
+			""", "CSCount", "cs_6_0");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Passes.Single().Status).IsEqualTo(DecompilationStatus.Ok);
+			// The element index is the computed value itself: no copy into another register and no byte offset.
+			await Assert.That(text).Matches(@"InterlockedAdd\(groupShared0\[itmp\d+\.[xyzw]\], 0xFFFFFFFDu, atomic0\);");
+			await Assert.That(text).Matches(@"InterlockedAnd\(groupShared0\[itmp\d+\.[xyzw]\], ");
+			await Assert.That(text).Contains("InterlockedXor(groupShared0[1u], ");
+			await Assert.That(text).DoesNotContain(">> 2)]");
+			await AssertSameKernel(match, text, 0.9);
+			await Assert.That(match.OpcodeDifferences.ContainsKey("atomicreadmodifywrite")).IsFalse().Because(string.Join(", ", match.OpcodeDifferences));
+		}
+	}
+
+	[Test]
 	public async Task StoresToStructuredElementsAndCountersAreDecompiled()
 	{
 		(string text, ShaderDecompilationResult result, ProgramMatch match) = RunRoundTrip(StructuredStoreSource, "CSUpdate", "cs_6_0");

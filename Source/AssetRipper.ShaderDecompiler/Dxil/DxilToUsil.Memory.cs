@@ -422,24 +422,16 @@ internal sealed partial class DxilToUsil
 	}
 
 	/// <summary>
-	/// The address of an atomic operation on thread group memory: the element index and the byte offset 0, in two components.
+	/// The address of an atomic operation on thread group memory: the element index alone, in one component.
 	/// </summary>
+	/// <remarks>
+	/// A DXBC atomic on structured memory addresses an element and a byte offset in two components. The memory here has
+	/// single dword elements, so the offset is always 0, and the writer reads a one-component address as the element
+	/// index; building the two components would copy the index into a new register for every atomic with a computed index.
+	/// </remarks>
 	private UsilOperand GroupAddress(DxilGroupPointerSlot pointer)
 	{
-		UsilOperand index = GroupElementIndex(pointer);
-		if (index.IsImmediate)
-		{
-			UsilOperand address = new();
-			address.OperandType = UsilOperandType.ImmediateInt;
-			address.ImmInt = [index.ImmInt[0], 0];
-			address.Mask = [0, 1];
-			address.ValueKind = UsilValueKind.Int;
-			return address;
-		}
-		int register = AllocateRegister();
-		Emit(UsilInstructionType.Move, Temp(register, [0]), index);
-		Emit(UsilInstructionType.Move, Temp(register, [1]), new UsilOperand(0));
-		return Temp(register, [0, 1]);
+		return GroupElementIndex(pointer);
 	}
 
 	/// <summary>
