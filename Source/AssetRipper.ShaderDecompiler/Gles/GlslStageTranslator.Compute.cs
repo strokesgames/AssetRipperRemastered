@@ -17,6 +17,29 @@ internal sealed partial class GlslStageTranslator
 	public IReadOnlyList<int> LocalSize => context.LocalSize;
 
 	/// <summary>
+	/// Names the thread ID parameters of a compute kernel, see <see cref="GlesBuiltinVariables.ComputeParameters"/>, so that no
+	/// name in <paramref name="taken"/> is one of them: a parameter would hide a uniform, buffer or texture of the same name in
+	/// the kernel, and clash with a local. A taken name gets the lowest number after it that is free.
+	/// </summary>
+	/// <param name="taken">The names the kernel's source uses.</param>
+	/// <returns>The HLSL name of each thread ID built-in, by GLSL name.</returns>
+	public IReadOnlyDictionary<string, string> NameComputeParameters(IReadOnlySet<string> taken)
+	{
+		HashSet<string> used = new(taken, StringComparer.Ordinal);
+		foreach ((string builtin, string _, string name, string _) in GlesBuiltinVariables.ComputeParameters)
+		{
+			string chosen = name;
+			for (int suffix = 1; used.Contains(chosen); suffix++)
+			{
+				chosen = string.Create(CultureInfo.InvariantCulture, $"{name}{suffix}");
+			}
+			used.Add(chosen);
+			context.ComputeParameterNames[builtin] = chosen;
+		}
+		return context.ComputeParameterNames;
+	}
+
+	/// <summary>
 	/// The size of one dimension of a compute kernel's <c>local_size</c> layout; a dimension without one is 1.
 	/// </summary>
 	private static int GetLocalSize(GlslQualifiers qualifiers, string name)

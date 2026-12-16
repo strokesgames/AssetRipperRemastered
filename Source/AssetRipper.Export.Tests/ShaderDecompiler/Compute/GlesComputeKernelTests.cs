@@ -101,6 +101,50 @@ internal class GlesComputeKernelTests
 		}
 	}
 
+	private const string NamedLikeAParameterKernel = """
+		#version 310 es
+
+		#define HLSLCC_ENABLE_UNIFORM_BUFFERS 1
+		layout(binding = 0, std140) uniform CGlobals {
+			uint NAME;
+		};
+		layout(std430, binding = 0) buffer _Out {
+			uint _Out_buf[];
+		};
+		layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+		void main()
+		{
+		    _Out_buf[BUILTIN] = NAME;
+		    return;
+		}
+		""";
+
+	[Test]
+	[Arguments("gl_GlobalInvocationID.x", "threadID", "uint3", "SV_DispatchThreadID")]
+	[Arguments("gl_WorkGroupID.x", "groupID", "uint3", "SV_GroupID")]
+	[Arguments("gl_LocalInvocationID.x", "groupThreadID", "uint3", "SV_GroupThreadID")]
+	[Arguments("gl_LocalInvocationIndex", "groupIndex", "uint", "SV_GroupIndex")]
+	public async Task AUniformNamedLikeAThreadIdParameterIsNotHiddenByIt(string builtin, string name, string type, string semantic)
+	{
+		string source = NamedLikeAParameterKernel.Replace("BUILTIN", builtin, StringComparison.Ordinal).Replace("NAME", name, StringComparison.Ordinal);
+		byte[] code = [.. Encoding.UTF8.GetBytes(source.ReplaceLineEndings("\n")), 0];
+		ComputeTestShaders.Program program = new(code, [""], [(name, 5, 1, 0)], [("_Out", 0, -1)], ThreadGroupSize: [64, 1, 1]);
+		IComputeShader shader = ComputeTestShaders.Create(CreateCollection(), "Named", ComputeRenderer.OpenGLES3, ("CSMain", [program], []));
+
+		ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader);
+		DxbcContainer recompiled = DxbcContainer.Parse(ComputeRoundTrip.Compile(result.Text, "CSMain", ["DECOMPILED_KERNEL_0"]));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Status).IsEqualTo(DecompilationStatus.Ok).Because(result.Text);
+			await Assert.That(result.Text).Contains($"\nuint {name};\n");
+			await Assert.That(result.Text).Contains($"void CSMain({type} {name}1 : {semantic})");
+			await Assert.That(result.Text).Contains($", {name});");
+			// The uniform is still read from the constant buffer.
+			await Assert.That(ComputeRoundTrip.Find(recompiled, Opcode.dcl_constantbuffer)).Count().IsEqualTo(1).Because(result.Text);
+		}
+	}
+
 	[Test]
 	public async Task KernelsAreDecompiledFromVulkanBeforeOpenGL()
 	{

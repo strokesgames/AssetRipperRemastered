@@ -63,7 +63,8 @@ internal static class GlesBuiltinVariables
 	}
 
 	/// <summary>
-	/// The HLSL parameter names and semantics of the thread ID built-ins of compute kernels, in parameter order.
+	/// The HLSL parameter names and semantics of the thread ID built-ins of compute kernels, in parameter order. A kernel whose
+	/// source uses one of the names numbers its parameter, see <see cref="GlslStageTranslator.NameComputeParameters"/>.
 	/// </summary>
 	public static IReadOnlyList<(string Builtin, string Type, string Name, string Semantic)> ComputeParameters { get; } =
 	[
@@ -89,7 +90,8 @@ internal static class GlesBuiltinVariables
 			if (string.Equals(name, builtin, StringComparison.Ordinal))
 			{
 				context.BuiltinsUsed.Add(name);
-				expression = HlslExpression.Primary(parameter, string.Equals(type, "uint", StringComparison.Ordinal) ? GlslType.UInt : GlslType.Vector(GlslBaseType.UInt, 3));
+				string hlslName = context.ComputeParameterNames.GetValueOrDefault(builtin, parameter);
+				expression = HlslExpression.Primary(hlslName, string.Equals(type, "uint", StringComparison.Ordinal) ? GlslType.UInt : GlslType.Vector(GlslBaseType.UInt, 3));
 				return true;
 			}
 		}

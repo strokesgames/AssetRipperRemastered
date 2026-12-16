@@ -24,6 +24,10 @@ internal sealed record class GlesTranslatedKernel(IReadOnlyList<HlslDeclaration>
 /// counter of a buffer its IncrementCounter and DecrementCounter.
 /// </para>
 /// <para>
+/// The thread ID parameters take names no identifier of the source has (see <see cref="GlslStageTranslator.NameComputeParameters"/>),
+/// because uniforms, buffers and textures keep their GLSL names, which bind them, and a parameter of the same name would hide them.
+/// </para>
+/// <para>
 /// HLSLcc declares structured thread group memory as an array of an unnamed struct, which the GLSL parser does not read, so the
 /// struct is named after the variable first. It writes one DXBC <c>sync</c> as a call per memory kind followed by
 /// <c>barrier()</c>; the calls of one sync become one HLSL barrier again, which covers the memory of all of them.
@@ -48,6 +52,7 @@ internal static partial class GlesKernelTranslator
 		{
 			throw new GlslTranslationException("The kernel has no main function.");
 		}
+		IReadOnlyDictionary<string, string> parameterNames = stage.NameComputeParameters(FindIdentifiers(text.Text));
 		if (stage.Inputs.Count > 0 || stage.Outputs.Count > 0)
 		{
 			throw new GlslTranslationException("The kernel declares inputs or outputs, which compute kernels do not have.");
@@ -57,10 +62,16 @@ internal static partial class GlesKernelTranslator
 		IReadOnlyList<int> size = stage.LocalSize.Count == 3 ? stage.LocalSize : recordedThreadGroupSize;
 		string numThreads = string.Join(", ", Enumerable.Range(0, 3).Select(i => (i < size.Count ? Math.Max(size[i], 1) : 1).ToString(CultureInfo.InvariantCulture)));
 		List<string> parameters = [];
-		foreach ((string builtin, string type, string name, string semantic) in GlesBuiltinVariables.ComputeParameters)
+		foreach ((string builtin, string type, string _, string semantic) in GlesBuiltinVariables.ComputeParameters)
 		{
 			if (output.BuiltinsUsed.Contains(builtin))
 			{
+				string name = parameterNames[builtin];
+				if (output.Declarations.Any(d => d.Identifiers.Contains(name, StringComparer.Ordinal)) || output.GroupShared.Any(g => string.Equals(g.Name, name, StringComparison.Ordinal)))
+				{
+					// The translation named a declaration of its own like the parameter, which would hide it.
+					throw new GlslTranslationException($"The thread ID parameter {name} has the name of a declaration.");
+				}
 				parameters.Add($"{type} {name} : {semantic}");
 			}
 		}
@@ -76,6 +87,19 @@ internal static partial class GlesKernelTranslator
 		lines.AddRange(MergeBarriers(output.EntryBody));
 		lines.Add("}");
 		return new GlesTranslatedKernel(output.Declarations, output.GroupShared, lines, output.Issues);
+	}
+
+	/// <summary>
+	/// Every identifier in <paramref name="source"/>, including those in comments, which can only make the set larger.
+	/// </summary>
+	public static HashSet<string> FindIdentifiers(string source)
+	{
+		HashSet<string> identifiers = new(StringComparer.Ordinal);
+		foreach (Match match in Identifier().Matches(source))
+		{
+			identifiers.Add(match.Value);
+		}
+		return identifiers;
 	}
 
 	/// <summary>
@@ -146,6 +170,9 @@ internal static partial class GlesKernelTranslator
 		string memory = device ? group ? "AllMemoryBarrier" : "DeviceMemoryBarrier" : "GroupMemoryBarrier";
 		return sync ? $"{memory}WithGroupSync" : memory;
 	}
+
+	[GeneratedRegex(@"\b[A-Za-z_][A-Za-z0-9_]*\b", RegexOptions.CultureInvariant)]
+	private static partial Regex Identifier();
 
 	[GeneratedRegex(@"\bshared\s+struct\s*\{(?<body>[^{}]*)\}\s*(?<name>\w+)\s*(?<array>\[[^\]]*\])?\s*;", RegexOptions.CultureInvariant)]
 	private static partial Regex SharedStruct();

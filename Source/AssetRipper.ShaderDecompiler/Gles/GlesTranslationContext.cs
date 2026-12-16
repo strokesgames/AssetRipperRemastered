@@ -65,6 +65,12 @@ internal sealed class GlesTranslationContext
 	public int[] LocalSize { get; set; } = [];
 
 	/// <summary>
+	/// The HLSL parameter names of the thread ID built-ins of a compute kernel, by GLSL name, when they differ from
+	/// <see cref="GlesBuiltinVariables.ComputeParameters"/>.
+	/// </summary>
+	public Dictionary<string, string> ComputeParameterNames { get; } = new(StringComparer.Ordinal);
+
+	/// <summary>
 	/// Texture names the shader's properties mark as normal maps, see <see cref="Hlsl.NormalMapSamples"/>.
 	/// </summary>
 	public HashSet<string> NormalMapTextures { get; } = new(StringComparer.Ordinal);
