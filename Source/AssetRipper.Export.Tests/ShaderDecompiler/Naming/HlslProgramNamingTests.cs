@@ -62,10 +62,13 @@ internal class HlslProgramNamingTests
 	}
 
 	[Test]
-	public async Task RegisterALoopWritesStaysOneVariable()
+	public async Task ComponentsALoopWritesStayOneVariable()
 	{
-		// tmp0.x is a counter the loop writes, tmp0.y an unrelated value before the loop: both stay in one variable.
+		// tmp0.x holds an unrelated value before the loop and then the loop's counter: both stay in one variable. tmp0.y,
+		// which the loop does not write, is a variable of its own.
 		UShaderProgram program = Program(
+			Instruction(UsilInstructionType.Move, Temp(0, 0), Input(0, 0)),
+			Instruction(UsilInstructionType.Move, Output(0, 0), Temp(0, 0)),
 			Instruction(UsilInstructionType.Move, Temp(0, 1), Input(0, 1)),
 			Instruction(UsilInstructionType.Move, Output(0, 1), Temp(0, 1)),
 			Instruction(UsilInstructionType.Move, Temp(0, 0), Immediate(0.0f)),
@@ -75,16 +78,17 @@ internal class HlslProgramNamingTests
 			Instruction(UsilInstructionType.EndIf, null),
 			Instruction(UsilInstructionType.Add, Temp(0, 0), Temp(0, 0), Immediate(1.0f)),
 			Instruction(UsilInstructionType.EndLoop, null),
-			Instruction(UsilInstructionType.Move, Output(0, 0), Temp(0, 0)));
+			Instruction(UsilInstructionType.Move, Output(0, 2), Temp(0, 0)));
 
 		HlslProgramNaming naming = HlslProgramNaming.Apply(program, NoMembers, NoMembers);
 		try
 		{
 			using (Assert.Multiple())
 			{
-				await Assert.That(naming.Naming!.Locals.Count(l => l.Name.StartsWith("tmp", StringComparison.Ordinal))).IsEqualTo(1);
-				await Assert.That(program.Instructions[0].DestOperand!.ToString()).IsEqualTo("tmp0.y");
-				await Assert.That(program.Instructions[7].DestOperand!.ToString()).IsEqualTo("tmp0.x");
+				await Assert.That(program.Instructions[0].DestOperand!.ToString()).IsEqualTo(program.Instructions[9].DestOperand!.ToString())
+					.Because("the value before the loop and the counter share the component the loop writes");
+				await Assert.That(program.Instructions[0].DestOperand!.ToString()).EndsWith(".x");
+				await Assert.That(program.Instructions[2].DestOperand!.ToString()).DoesNotStartWith(program.Instructions[0].DestOperand!.ToString()[..^2]);
 			}
 		}
 		finally

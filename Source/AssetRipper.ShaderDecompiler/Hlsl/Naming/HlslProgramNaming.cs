@@ -173,8 +173,8 @@ internal sealed partial class HlslProgramNaming
 		{
 			return;
 		}
-		HashSet<int> loopRegisters = FindRegistersWrittenInLoops();
-		webs.JoinRegisters(variable => loopRegisters.Contains(variable.Register));
+		Dictionary<int, int> loopComponents = FindComponentsWrittenInLoops();
+		webs.JoinRegisters(variable => (loopComponents.GetValueOrDefault(variable.Register) & variable.Lanes) != 0);
 
 		Dictionary<(int Register, int Component), string> inputNames = [];
 		foreach (((int register, int component), HlslMemberLane lane) in inputs)
@@ -235,18 +235,18 @@ internal sealed partial class HlslProgramNaming
 	}
 
 	/// <summary>
-	/// The temporary registers some instruction inside a loop writes.
+	/// The components of each temporary register that some instruction inside a loop writes, bit <c>c</c> for component <c>c</c>.
 	/// </summary>
 	/// <remarks>
-	/// How the compiler carries values into, around and out of a loop depends on which of them share a register: its
-	/// register allocation, and with it the moves of the recompiled loop, follow the original's only when the registers
-	/// the loop writes stay whole. Those registers keep one variable each, as in the original program (see
-	/// <see cref="HlslTemporaryWebs.JoinRegisters"/>); splitting only the values that live within one iteration still
-	/// changed the moves of some loops.
+	/// How the compiler carries values around a loop depends on which of them share a register: the moves of a recompiled
+	/// loop follow the original's only when the register components the loop writes keep all of their values in one
+	/// variable, as in the original program (see <see cref="HlslTemporaryWebs.JoinRegisters"/>). Splitting only the values
+	/// that leave an iteration still changed the moves of some loops. Values in other components of the register, which
+	/// the loop does not write, stay separate variables.
 	/// </remarks>
-	private HashSet<int> FindRegistersWrittenInLoops()
+	private Dictionary<int, int> FindComponentsWrittenInLoops()
 	{
-		HashSet<int> registers = [];
+		Dictionary<int, int> components = [];
 		int depth = 0;
 		foreach (UsilInstruction instruction in program.Instructions)
 		{
@@ -261,12 +261,17 @@ internal sealed partial class HlslProgramNaming
 				default:
 					if (depth > 0 && instruction.DestOperand is { OperandType: UsilOperandType.TempRegister } dest)
 					{
-						registers.Add(dest.RegisterIndex);
+						int lanes = components.GetValueOrDefault(dest.RegisterIndex);
+						foreach (int component in dest.Mask)
+						{
+							lanes |= 1 << (component & 3);
+						}
+						components[dest.RegisterIndex] = lanes;
 					}
 					break;
 			}
 		}
-		return registers;
+		return components;
 	}
 
 	/// <summary>
