@@ -87,6 +87,60 @@ internal class ExpressionFolderTests
 	}
 
 	[Test]
+	public async Task SumWithAConstantStaysOutOfAnotherSum()
+	{
+		// (in0.x + 1.0) + in0.y would let the compiler add the constant last, which rounds differently.
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Add, Temp(0, 0), Input(0, 0), Float(1f)),
+			Instruction(UsilInstructionType.Add, Output(0, 0), Temp(0, 0), Input(0, 1))));
+
+		await Assert.That(hlsl).Contains("tmp0.x = in0.x + 1.0;");
+	}
+
+	[Test]
+	public async Task ProductWithAConstantStaysOutOfAnotherProduct()
+	{
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Multiply, Temp(0, 0), Input(0, 0), Float(0.5f)),
+			Instruction(UsilInstructionType.Multiply, Output(0, 0), Temp(0, 0), Input(0, 1))));
+
+		await Assert.That(hlsl).Contains("tmp0.x = in0.x * 0.5;");
+	}
+
+	[Test]
+	public async Task DivisionStaysOutOfAProduct()
+	{
+		// a * (1.0 / b) would become a / b.
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Divide, Temp(0, 0), Float(1f), Input(0, 0)),
+			Instruction(UsilInstructionType.Multiply, Output(0, 0), Temp(0, 0), Input(0, 1))));
+
+		await Assert.That(hlsl).Contains("tmp0.x = 1.0 / in0.x;");
+	}
+
+	[Test]
+	public async Task ProductWithAConstantIsInlinedIntoASum()
+	{
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Multiply, Temp(0, 0), Input(0, 0), Float(0.5f)),
+			Instruction(UsilInstructionType.Add, Output(0, 0), Temp(0, 0), Input(0, 1))));
+
+		await Assert.That(hlsl).Contains("out0.x = in0.x * 0.5 + in0.y;");
+	}
+
+	[Test]
+	public async Task ValueComputedBeforeAnotherStatementStaysAnAssignment()
+	{
+		// Moving the product past the other statement would change the order in which the compiler sees them.
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.Multiply, Temp(0, 0), Input(0, 0), Input(0, 1)),
+			Instruction(UsilInstructionType.Multiply, Output(1, 0), Input(0, 2), Input(0, 3)),
+			Instruction(UsilInstructionType.Add, Output(0, 0), Temp(0, 0), Input(0, 1))));
+
+		await Assert.That(hlsl).Contains("tmp0.x = in0.x * in0.y;");
+	}
+
+	[Test]
 	public async Task ScalarIsBroadcastWhereTheRegisterWas()
 	{
 		string hlsl = ApplyAndWrite(Program(

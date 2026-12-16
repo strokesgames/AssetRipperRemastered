@@ -299,6 +299,24 @@ internal class IdiomRoundTripTests
 	}
 
 	[Test]
+	public async Task ConstantsInSumsAreNotRegrouped()
+	{
+		// Shadow filter weights: 1 - x and the constant 2 stay in separate statements, so the compiler does not add 3.
+		ReadableFormsRoundTrip.Result result = ReadableFormsRoundTrip.Run("""
+			struct v2f { float4 pos : SV_POSITION; float4 uv : TEXCOORD0; };
+			v2f vert(float4 p : POSITION, float4 uv : TEXCOORD0) { v2f o; o.pos = p; o.uv = uv; return o; }
+			float4 frag(v2f i) : SV_Target
+			{
+				float2 a = 1.0 - i.uv.xy;
+				float2 m = min(i.uv.zw, 0.0);
+				return float4(a - m * m + 2.0, 0.0, 1.0);
+			}
+			""");
+
+		await AssertSameProgram(result);
+	}
+
+	[Test]
 	public async Task NestedSumsKeepTheirOrderOfEvaluation()
 	{
 		// c + (a + b) adds in another order than c + a + b, so the inner sum keeps its parentheses.
