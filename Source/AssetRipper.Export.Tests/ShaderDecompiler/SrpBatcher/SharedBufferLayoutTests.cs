@@ -1,3 +1,4 @@
+using AssetRipper.Primitives;
 using AssetRipper.ShaderDecompiler;
 using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.DirectX;
@@ -54,6 +55,28 @@ internal class SharedBufferLayoutTests
 		cbuffer UnityPerDraw { float4x4 unity_ObjectToWorld; float4x4 unity_WorldToObject; float4 unity_LODFade; float4 unity_WorldTransformParams; };
 		float4 vert(float4 vertex : POSITION) : SV_POSITION { return mul(unity_ObjectToWorld, vertex); }
 		float4 frag() : SV_Target { return 0; }
+		""";
+
+	/// <summary>
+	/// A pass that reads a material property named like a keyword of another pass.
+	/// </summary>
+	private const string DetailPass = """
+		cbuffer UnityPerMaterial { float4 _BaseColor; float _DETAIL; };
+		float4 vert(float4 vertex : POSITION) : SV_POSITION { return vertex; }
+		float4 frag() : SV_Target { return _BaseColor * _DETAIL; }
+		""";
+
+	/// <summary>
+	/// A pass of the same shader with the keyword <c>_DETAIL</c>, which reads only the base color.
+	/// </summary>
+	private const string DetailKeywordPass = """
+		cbuffer UnityPerMaterial { float4 _BaseColor; float4 _Unused; };
+		float4 vert(float4 vertex : POSITION) : SV_POSITION { return vertex; }
+		#if defined(_DETAIL)
+		float4 frag() : SV_Target { return _BaseColor * 2; }
+		#else
+		float4 frag() : SV_Target { return _BaseColor; }
+		#endif
 		""";
 
 	[Test]
@@ -150,6 +173,62 @@ internal class SharedBufferLayoutTests
 		{
 			await Assert.That(builder.GlobalDeclarations).DoesNotContain("_Glossiness");
 			await Assert.That(builder.SharedLayoutExtraMembers["UnityPerMaterial"]).IsEmpty();
+		}
+	}
+
+	[Test]
+	public async Task ExtraMemberNamedLikeAKeywordOfThePassKeepsItsPadding()
+	{
+		// Unity defines the keyword as a macro, which would turn the member's name into a number.
+		HlslDeclarationBuilder builder = new([[CreateStage(CreateBuffer("UnityPerMaterial", 32, ("_BaseColor", 0, 4)))]]);
+		builder.SetSharedLayouts(CreateShared(CreateBuffer("UnityPerMaterial", 32, ("_BaseColor", 0, 4), ("_DETAIL", 16, 1))), []);
+		builder.SetKeywords(["_DETAIL"]);
+		builder.Build(0);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(builder.GlobalDeclarations).Contains("cbuffer UnityPerMaterial\n{\n\tfloat4 _BaseColor;\n");
+			await Assert.That(builder.GlobalDeclarations).DoesNotContain("_DETAIL");
+			await Assert.That(builder.SharedLayoutExtraMembers["UnityPerMaterial"]).IsEmpty();
+		}
+	}
+
+	[Test]
+	public async Task VariantThatDeclaresAMemberNameElsewhereGoesWithoutTheBuffer()
+	{
+		// The first variant reads _X from the material buffer, the second as a global: the second cannot declare the buffer too.
+		HlslDeclarationBuilder builder = new(
+		[
+			[CreateStage(CreateBuffer("UnityPerMaterial", 32, ("_BaseColor", 0, 4), ("_X", 16, 4)))],
+			[CreateStage(CreateBuffer("$Globals", 16, ("_X", 0, 4)))],
+		]);
+		builder.SetSharedLayouts(CreateShared(CreateBuffer("UnityPerMaterial", 32, ("_BaseColor", 0, 4), ("_X", 16, 4))), []);
+		builder.Build(0);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(builder.GlobalDeclarations).DoesNotContain("UnityPerMaterial");
+			await Assert.That(builder.VariantDeclarations[0]).Contains("cbuffer UnityPerMaterial\n{\n\tfloat4 _BaseColor;\n\tfloat4 _X;\n};");
+			await Assert.That(builder.VariantDeclarations[1]).DoesNotContain("UnityPerMaterial");
+			await Assert.That(builder.VariantDeclarations[1]).Contains("float4 _X;");
+		}
+		string source = $$"""
+			{{builder.GlobalDeclarations}}
+			#if defined(SECOND)
+			{{builder.VariantDeclarations[1]}}
+			float4 frag() : SV_Target { return _X; }
+			#else
+			{{builder.VariantDeclarations[0]}}
+			float4 frag() : SV_Target { return _BaseColor + _X; }
+			#endif
+			""";
+		Skip.Unless(D3DShaderCompiler.IsAvailable, ShaderRoundTrip.Requirement);
+		D3DCompileResult first = D3DShaderCompiler.Compile(source, "frag", "ps_5_0", []);
+		D3DCompileResult second = D3DShaderCompiler.Compile(source, "frag", "ps_5_0", ["SECOND"]);
+		using (Assert.Multiple())
+		{
+			await Assert.That(first.Success).IsTrue().Because(first.Messages);
+			await Assert.That(second.Success).IsTrue().Because(second.Messages);
 		}
 	}
 
@@ -261,6 +340,23 @@ internal class SharedBufferLayoutTests
 					await Assert.That(GetCode(withShared.Bytecode)).IsEquivalentTo(GetCode(withOwn.Bytecode)).Because($"pass {i} {stage.Stage}: the extra members change no instruction");
 				}
 			}
+		}
+	}
+
+	[Test]
+	public async Task PassWithAKeywordNamedLikeAMemberOfAnotherPassStillCompiles()
+	{
+		IShader shader = SrpBatcherShaderBuilder.CreateShader(new UnityVersion(2022, 3, 62), null, null, (DetailPass, [[]]), (DetailKeywordPass, [[], ["_DETAIL"]]));
+		ShaderDecompilationResult result = ShaderDecompilation.Decompile(shader);
+		PassReport keywordPass = result.Passes[1];
+		StageReport fragment = keywordPass.Variants.First(v => v.Keywords.Contains("_DETAIL")).Stages.First(s => s.Profile.StartsWith("ps_", StringComparison.Ordinal));
+		D3DCompileResult compiled = D3DShaderCompiler.Compile(keywordPass.HlslProgram, fragment.EntryPoint, fragment.Profile, ["_DETAIL"]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Passes[0].HlslProgram).Contains("float _DETAIL;");
+			await Assert.That(keywordPass.HlslProgram).DoesNotContain("float _DETAIL;");
+			await Assert.That(compiled.Success).IsTrue().Because(compiled.Messages);
 		}
 	}
 

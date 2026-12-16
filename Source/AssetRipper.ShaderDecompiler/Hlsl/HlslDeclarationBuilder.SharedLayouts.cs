@@ -17,13 +17,16 @@ namespace AssetRipper.ShaderDecompiler.Hlsl;
 /// <para>
 /// A shared layout is used only when it contains the layout of every program of the pass (each member at the same offset
 /// with the same type, and the same size). An extra member keeps its padding instead when its name is declared by another
-/// declaration of the pass or appears in the pass's code, where a second declaration of the name could clash.
+/// declaration of the pass, appears in the pass's code or is a keyword of the pass, where a second declaration of the name
+/// could clash. A variant whose programs do not use the buffer gets the declaration only when none of its own declarations
+/// has a name of the buffer.
 /// </para>
 /// </remarks>
 internal sealed partial class HlslDeclarationBuilder
 {
 	private IReadOnlyDictionary<string, ConstantBufferLayout>? sharedLayouts;
 	private IReadOnlyList<string> codeTexts = [];
+	private HashSet<string> passKeywords = new(StringComparer.Ordinal);
 
 	/// <summary>
 	/// Declares the buffers of <paramref name="layouts"/> with their sub-shader layouts.
@@ -34,6 +37,18 @@ internal sealed partial class HlslDeclarationBuilder
 	{
 		sharedLayouts = layouts?.Layouts;
 		codeTexts = code;
+	}
+
+	/// <summary>
+	/// Sets the keywords of the pass's variants.
+	/// </summary>
+	/// <remarks>
+	/// Unity defines every keyword of a variant as a macro when it compiles the pass, so a name the builder adds (an extra
+	/// member of a shared layout, or a name of an included library) must not be one of them: the macro would replace it.
+	/// </remarks>
+	public void SetKeywords(IEnumerable<string> keywords)
+	{
+		passKeywords = new HashSet<string>(keywords, StringComparer.Ordinal);
 	}
 
 	/// <summary>
@@ -65,19 +80,15 @@ internal sealed partial class HlslDeclarationBuilder
 			}
 
 			HashSet<string> otherNames = new(StringComparer.Ordinal);
-			foreach (VariantItems variant in variantItems)
+			// The names of each variant that does not declare the buffer, which decide whether it can get the declaration.
+			HashSet<string>?[] lackingNames = new HashSet<string>?[variantItems.Count];
+			for (int v = 0; v < variantItems.Count; v++)
 			{
-				foreach (Item item in variant.Items.Values)
+				HashSet<string> names = GetTakenNames(variantItems[v], key);
+				otherNames.UnionWith(names);
+				if (!variantItems[v].Items.ContainsKey(key))
 				{
-					if (string.Equals(item.Key, key, StringComparison.Ordinal))
-					{
-						continue;
-					}
-					otherNames.UnionWith(GetDeclaredNames(item));
-					if (item.Group == 0 && item.Key.StartsWith("struct:", StringComparison.Ordinal))
-					{
-						otherNames.Add(item.Key["struct:".Length..]);
-					}
+					lackingNames[v] = names;
 				}
 			}
 
@@ -90,7 +101,7 @@ internal sealed partial class HlslDeclarationBuilder
 					continue;
 				}
 				codeIdentifiers ??= CollectIdentifiers(codeTexts);
-				if (otherNames.Contains(field.Name) || codeIdentifiers.Contains(field.Name))
+				if (otherNames.Contains(field.Name) || codeIdentifiers.Contains(field.Name) || passKeywords.Contains(field.Name))
 				{
 					dropped.Add(field.Name);
 				}
@@ -101,20 +112,47 @@ internal sealed partial class HlslDeclarationBuilder
 			}
 			ConstantBufferLayout layout = dropped.Count == 0 ? shared : shared.Without(dropped);
 			IReadOnlyList<string> lines = WriteBuffer(name, layout);
-			foreach (VariantItems variant in variantItems)
+			Item added = new(key, 1, -1, lines, []);
+			HashSet<string> bufferNames = GetDeclaredNames(added);
+			for (int v = 0; v < variantItems.Count; v++)
 			{
-				if (variant.Items.TryGetValue(key, out Item? existing))
+				Dictionary<string, Item> items = variantItems[v].Items;
+				if (items.TryGetValue(key, out Item? existing))
 				{
-					variant.Items[key] = existing with { Lines = lines };
+					items[key] = existing with { Lines = lines };
 				}
-				else
+				else if (!lackingNames[v]!.Overlaps(bufferNames))
 				{
 					// The programs of this variant do not use the buffer, so it binds no register and changes no program.
-					variant.Items.Add(key, new Item(key, 1, -1, lines, []));
+					// A variant that declares one of its names elsewhere, such as a member the other variants read from the
+					// buffer and this one reads as a global, goes without it, as it did without the shared layout.
+					items.Add(key, added);
 				}
 			}
 			SharedLayoutExtraMembers[name] = extra;
 		}
+	}
+
+	/// <summary>
+	/// The names the declarations of a variant other than <paramref name="excludedKey"/> take at global scope: its variables
+	/// and its struct types.
+	/// </summary>
+	private static HashSet<string> GetTakenNames(VariantItems variant, string excludedKey)
+	{
+		HashSet<string> names = new(StringComparer.Ordinal);
+		foreach (Item item in variant.Items.Values)
+		{
+			if (string.Equals(item.Key, excludedKey, StringComparison.Ordinal))
+			{
+				continue;
+			}
+			names.UnionWith(GetDeclaredNames(item));
+			if (item.Group == 0 && item.Key.StartsWith("struct:", StringComparison.Ordinal))
+			{
+				names.Add(item.Key["struct:".Length..]);
+			}
+		}
+		return names;
 	}
 
 	/// <summary>

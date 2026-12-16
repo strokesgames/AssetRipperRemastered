@@ -153,6 +153,7 @@ internal sealed partial class PassProgramWriter(ISerializedShader shader, ISeria
 		}
 		HlslDeclarationBuilder declarations = new(blocks.Select(GetStages).ToList());
 		declarations.SetSharedLayouts(SharedBufferLayouts, blockTexts);
+		declarations.SetKeywords(passKeywords);
 		declarations.SetLibrary(Library is not null && Hlsl.Libraries.ShaderLibraryCatalog.AllowsKeywords(Library, passKeywords) ? Library : null);
 		declarations.Build(program.Indent);
 		if (declarations.LibraryRejection is not null)
