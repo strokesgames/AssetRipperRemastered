@@ -132,6 +132,23 @@ internal class MatrixIdiomTests
 		}
 	}
 
+	[Test]
+	public async Task MatrixInAnInstancedStructArrayKeepsItsChain()
+	{
+		// The metadder names reads of struct arrays through the struct, so the whole matrix has no name of its own here.
+		ShaderParameters parameters = new();
+		StructParameter builtins = new("unity_Builtins0Array", 0, 2, 64,
+		[
+			new ConstantBufferParameter("unity_Builtins0Array.unity_ObjectToWorldArray", ShaderParamType.Float, 4, 4, true, 0, 0),
+		]);
+		parameters.ConstantBuffers.Add(new ConstantBuffer("UnityInstancing_PerDraw0", 128, false, [], [builtins]));
+		parameters.ConstantBufferBindings.Add(new BufferBinding("UnityInstancing_PerDraw0", 0, 0));
+
+		string hlsl = ApplyAndWrite(CompilerOrderChain(Input(0, 0, 0, 0, 0), Input(0, 1, 1, 1, 1), Input(0, 2, 2, 2, 2)), parameters);
+
+		await Assert.That(hlsl).DoesNotContain("mul(");
+	}
+
 	/// <summary>
 	/// <c>mul(_Matrix, float4(v, 1.0))</c> as the Direct3D compiler expands it, into output register 0.
 	/// </summary>
