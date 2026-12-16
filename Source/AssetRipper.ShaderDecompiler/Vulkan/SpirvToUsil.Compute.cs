@@ -583,6 +583,39 @@ internal sealed partial class SpirvToUsil
 		return true;
 	}
 
+	/// <summary>
+	/// The byte address a word index of a byte address buffer in a compute program was computed from: HLSLcc reads the words of
+	/// a DXBC raw access at byte address <c>a</c> as <c>buf[(a &gt;&gt; 2) + k]</c>, which is the word at <c>a + 4k</c>, since raw
+	/// accesses ignore the two low bits of the address.
+	/// </summary>
+	/// <returns>The byte address, or null when the index has another form or the program is not a compute program.</returns>
+	private UsilOperand? TryGetRawByteAddress(PathIndex word)
+	{
+		if (entryPoint.Model != SpirvExecutionModel.GLCompute || word.IsConstant || !module.Definitions.TryGetValue(word.Id, out SpirvInstruction? definition))
+		{
+			return null;
+		}
+		long offset = 0;
+		if (definition.Op == SpirvOp.IAdd && module.TryGetConstantValue(definition[3], out uint added) && module.Definitions.TryGetValue(definition[2], out SpirvInstruction? shifted))
+		{
+			offset = unchecked((int)added);
+			definition = shifted;
+		}
+		if (definition.Op is not (SpirvOp.ShiftRightArithmetic or SpirvOp.ShiftRightLogical) || !module.TryGetConstantValue(definition[3], out uint shift) || shift != 2
+			|| offset is < 0 or > 0xFFFF)
+		{
+			return null;
+		}
+		UsilOperand address = Read(definition[2], 1);
+		if (offset == 0)
+		{
+			return address;
+		}
+		UsilOperand sum = NewTemporary(1);
+		EmitInteger(UsilInstructionType.Add, true, sum, address, IntImmediate(checked((int)offset * 4), 1, UsilValueKind.UInt));
+		return Copy(sum);
+	}
+
 	[GeneratedRegex(@"^TGSM(\d+)$", RegexOptions.CultureInvariant)]
 	private static partial Regex GroupMemoryName();
 }
