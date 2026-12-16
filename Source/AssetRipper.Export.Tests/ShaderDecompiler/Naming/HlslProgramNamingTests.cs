@@ -98,6 +98,41 @@ internal class HlslProgramNamingTests
 	}
 
 	[Test]
+	[Arguments(false, "baseColor")]
+	[Arguments(true, "tmp0")]
+	public async Task SampleIsNamedOnlyWhileTheVariableHoldsIt(bool replaced, string expected)
+	{
+		// tmp0 = _MainTex.Sample(...); [tmp0.xyz = in1.xyz;] out0 = tmp0: once other values replace the sample's components,
+		// the variable is no longer the sample.
+		UsilOperand texture = new();
+		texture.OperandType = UsilOperandType.ResourceRegister;
+		texture.MetadataName = "_MainTex";
+		texture.MetadataNameAssigned = true;
+		texture.Mask = [0, 1, 2, 3];
+		UsilOperand sampler = new();
+		sampler.OperandType = UsilOperandType.SamplerRegister;
+		sampler.MetadataName = "sampler_MainTex";
+		sampler.MetadataNameAssigned = true;
+		List<UsilInstruction> instructions = [Instruction(UsilInstructionType.Sample, Temp(0, 0, 1, 2, 3), Input(0, 0, 1), texture, sampler)];
+		if (replaced)
+		{
+			instructions.Add(Instruction(UsilInstructionType.Move, Temp(0, 0, 1, 2), Input(1, 0, 1, 2)));
+		}
+		instructions.Add(Instruction(UsilInstructionType.Move, Output(0, 0, 1, 2, 3), Temp(0, 0, 1, 2, 3)));
+		UShaderProgram program = Program([.. instructions]);
+
+		HlslProgramNaming naming = HlslProgramNaming.Apply(program, NoMembers, NoMembers);
+		try
+		{
+			await Assert.That(program.Instructions[^1].SrcOperands[0].ToString()).IsEqualTo(expected);
+		}
+		finally
+		{
+			naming.Restore();
+		}
+	}
+
+	[Test]
 	public async Task LocalsAreDeclaredInRegisterOrderWithFloatsFirst()
 	{
 		// The compiler's register allocation follows the order of the declarations, so they keep the order of the registers.

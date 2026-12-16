@@ -106,6 +106,10 @@ internal sealed class HlslTemporaryNamer
 			return null;
 		}
 		UsilInstruction first = instructions[variable.Definitions[0]];
+		if (IsReplacedLater(variable))
+		{
+			return null;
+		}
 		if (GetResource(first) is { } resource && GetResourceSuffix(first) is { } suffix)
 		{
 			return HlslNameRules.ResourceValue(resource, suffix, sampleCounts.GetValueOrDefault(resource) == 1);
@@ -144,6 +148,36 @@ internal sealed class HlslTemporaryNamer
 			}
 		}
 		return quantity;
+	}
+
+	/// <summary>
+	/// Whether a later write puts a new value into components an earlier write already gave a value, without reading
+	/// the variable: the variable then holds two different values, and a name of the first would describe the second wrong.
+	/// </summary>
+	/// <remarks>
+	/// Writes of other components, as in <c>n.x = ...; n.y = ...; n.z = ...</c>, and updates that read the variable, as in
+	/// <c>v = v * s</c>, keep the value what it was.
+	/// </remarks>
+	private bool IsReplacedLater(HlslTemporaryVariable variable)
+	{
+		int written = 0;
+		foreach (int definition in variable.Definitions)
+		{
+			UsilInstruction instruction = instructions[definition];
+			int lanes = 0;
+			foreach (int component in instruction.DestOperand!.Mask)
+			{
+				lanes |= 1 << (component & 3);
+			}
+			bool readsItself = instruction.SrcOperands.Any(o => o.OperandType == UsilOperandType.TempRegister
+				&& ReferenceEquals(webs.Operands.GetValueOrDefault(o), variable));
+			if ((written & lanes) != 0 && !readsItself)
+			{
+				return true;
+			}
+			written |= lanes;
+		}
+		return false;
 	}
 
 	/// <summary>
