@@ -1,4 +1,5 @@
 using AssetRipper.ShaderDecompiler.Usil;
+using AssetRipper.ShaderDecompiler.Validation;
 using static AssetRipper.Export.Tests.ShaderDecompiler.Readability.UsilTestPrograms;
 
 namespace AssetRipper.Export.Tests.ShaderDecompiler.Readability;
@@ -125,6 +126,64 @@ internal class CopyPropagationTests
 			await Assert.That(hlsl).Contains("out0.z = in0.x + in0.y;");
 			await Assert.That(hlsl).Contains("out0.x = in0.z * in0.w;");
 			await Assert.That(hlsl).DoesNotContain("tmp1");
+		}
+	}
+
+	[Test]
+	public async Task CallResultCopiedToOtherOutputComponentsKeepsItsComponents()
+	{
+		// The writer selects the components of a call with several results by the destination's component letters.
+		UsilIntrinsic intrinsic = new("GetRenderTargetSamplePosition", UsilValueKind.Float, UsilValueKind.Int);
+		intrinsic.ResultComponents = 2;
+		UsilInstruction call = Instruction(UsilInstructionType.Intrinsic, Temp(0, 0, 1), Input(0, 0));
+		call.Intrinsic = intrinsic;
+		D3DCompileResult result = ApplyAndCompile(Program(
+			call,
+			Instruction(UsilInstructionType.Move, Output(0, 2, 3), Temp(0, 0, 1))), out string hlsl);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Success).IsTrue().Because($"{result.Messages}\n{hlsl}");
+			await Assert.That(hlsl).Contains("out0.zw = GetRenderTargetSamplePosition(asint(in0.x)).xy;");
+		}
+	}
+
+	[Test]
+	public async Task BallotCopiedToOtherOutputComponentsKeepsItsWords()
+	{
+		UsilIntrinsic intrinsic = new("WaveActiveBallot", UsilValueKind.UInt, UsilValueKind.Bool);
+		intrinsic.ResultComponents = 4;
+		intrinsic.RequiredFeature = "WaveBallot";
+		UsilInstruction call = Instruction(UsilInstructionType.Intrinsic, Temp(0, 0, 1), Input(0, 0));
+		call.Intrinsic = intrinsic;
+		string hlsl = ApplyAndWrite(Program(
+			call,
+			Instruction(UsilInstructionType.Move, Output(0, 2, 3), Temp(0, 0, 1))));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains(" != 0u).xy");
+			await Assert.That(hlsl).DoesNotContain(").zw");
+		}
+	}
+
+	[Test]
+	public async Task CallResultCopiedToTheSameOutputComponentsIsWrittenToTheOutput()
+	{
+		UsilIntrinsic intrinsic = new("WaveActiveBallot", UsilValueKind.UInt, UsilValueKind.Bool);
+		intrinsic.ResultComponents = 4;
+		intrinsic.RequiredFeature = "WaveBallot";
+		UsilInstruction call = Instruction(UsilInstructionType.Intrinsic, Temp(0, 0, 1), Input(0, 0));
+		call.Intrinsic = intrinsic;
+		string hlsl = ApplyAndWrite(Program(
+			call,
+			Instruction(UsilInstructionType.Move, Output(0, 0, 1), Temp(0, 0, 1))));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("out0.xy = ");
+			await Assert.That(hlsl).Contains(" != 0u).xy");
+			await Assert.That(hlsl).DoesNotContain("tmp0");
 		}
 	}
 

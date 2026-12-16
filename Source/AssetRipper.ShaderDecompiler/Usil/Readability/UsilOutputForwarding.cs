@@ -15,6 +15,7 @@ namespace AssetRipper.ShaderDecompiler.Usil.Readability;
 /// <item>the copy has no modifiers and each component it reads is defined by exactly one instruction of the same block,
 /// which nothing else reads;</item>
 /// <item>every component such an instruction writes is read by the copy, so the output gets no other components;</item>
+/// <item>a call with several results, whose components are selected by the destination's letters, keeps its letters;</item>
 /// <item>no instruction between the first of them and the copy reads the output register or writes the copied output
 /// components, so the output ends with the same values.</item>
 /// </list>
@@ -110,6 +111,13 @@ internal sealed class UsilOutputForwarding : IUsilOptimizer
 				{
 					return null;
 				}
+			}
+			// A call with several results gives each destination component the result its letter names, so other letters
+			// would select other results.
+			if (instruction.InstructionType == UsilInstructionType.Intrinsic && instruction.Intrinsic is { ResultComponents: > 1 }
+				&& dest.Mask.Any(component => output.Mask[Array.IndexOf(source.Mask, component)] != component))
+			{
+				return null;
 			}
 		}
 		// Nothing between the first definition and the copy may read the output or write the copied components.
