@@ -173,6 +173,14 @@ internal class ProtectedAccessTests
 	}
 
 	[Test]
+	public async Task FullyQualifiedTypeNamesAreWrittenInFull()
+	{
+		string spawner = ReadScript(Export(null, fullyQualified: true), "Spawner.cs");
+
+		await Assert.That(spawner).Contains("((global::Spawner<T>)target).__rpc_exec_stage = 1;");
+	}
+
+	[Test]
 	public async Task APrivateProtectedMemberOfTheSameAssemblyIsCast()
 	{
 		string sensor = ReadScript(Export(null), "Sensor.cs");
@@ -184,7 +192,8 @@ internal class ProtectedAccessTests
 	/// Exports a game made of a Netcode-like package and Assembly-CSharp, whose classes access the package's protected members.
 	/// </summary>
 	/// <param name="friend">The value of the package's InternalsVisibleTo attribute, or null for none.</param>
-	private static VirtualFileSystem Export(string? friend)
+	/// <param name="fullyQualified">Whether decompiled scripts use fully qualified type names.</param>
+	private static VirtualFileSystem Export(string? friend, bool fullyQualified = false)
 	{
 		MonoManager manager = new((_) => { });
 		manager.Initialize(new MixedGameStructure([], LocalFileSystem.Instance));
@@ -293,6 +302,7 @@ internal class ProtectedAccessTests
 
 		FullConfiguration settings = new();
 		settings.ExportSettings.ScriptExportMode = ScriptExportMode.Hybrid;
+		settings.ExportSettings.ScriptTypesFullyQualified = fullyQualified;
 		GameData gameData = new((GameBundle)collection.Bundle, collection.Version, manager, null);
 		ExportHandler handler = new(settings);
 		handler.Process(gameData);
