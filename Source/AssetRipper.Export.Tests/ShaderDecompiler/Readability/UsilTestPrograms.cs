@@ -1,6 +1,7 @@
 using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.Hlsl;
 using AssetRipper.ShaderDecompiler.Usil;
+using AssetRipper.ShaderDecompiler.Validation;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
 
 namespace AssetRipper.Export.Tests.ShaderDecompiler.Readability;
@@ -90,6 +91,31 @@ internal static class UsilTestPrograms
 	{
 		HlslFunctionInterface functionInterface = new("fout main()", "fout", [], []);
 		return new UShaderFunctionToHlsl(program, functionInterface, 0).WriteFunction();
+	}
+
+	/// <summary>
+	/// Runs every USIL pass with the readable forms, writes the function as a helper of a pixel shader whose input and
+	/// output registers are static variables, and compiles it with d3dcompiler.
+	/// </summary>
+	/// <param name="program">A program that reads the input registers 0 to 3 and writes the output registers 0 to 3.</param>
+	/// <param name="hlsl">The written function.</param>
+	public static D3DCompileResult ApplyAndCompile(UShaderProgram program, out string hlsl)
+	{
+		Skip.Unless(D3DShaderCompiler.IsAvailable, ShaderRoundTrip.Requirement);
+		UsilOptimizerApplier.Apply(program, new ShaderParameters(), true);
+		HlslFunctionInterface functionInterface = new("void body()", "void", [], [], "return;");
+		hlsl = new UShaderFunctionToHlsl(program, functionInterface, 0).WriteFunction();
+		string source = $$"""
+			static float4 in0, in1, in2, in3, out0, out1, out2, out3;
+			{{hlsl}}
+			float4 main(float4 a : TEXCOORD0, float4 b : TEXCOORD1, float4 c : TEXCOORD2, float4 d : TEXCOORD3) : SV_Target
+			{
+				in0 = a; in1 = b; in2 = c; in3 = d;
+				body();
+				return out0 + out1 + out2 + out3;
+			}
+			""";
+		return D3DShaderCompiler.Compile(source, "main", "ps_5_0", []);
 	}
 
 	/// <summary>

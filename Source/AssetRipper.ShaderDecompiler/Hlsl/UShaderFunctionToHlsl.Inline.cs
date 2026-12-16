@@ -43,6 +43,11 @@ internal sealed partial class UShaderFunctionToHlsl
 		public UsilValueKind Kind { get; set; }
 
 		public bool Failed { get; set; }
+
+		/// <summary>
+		/// Whether the writer wrote one scalar for every destination component, whatever it read.
+		/// </summary>
+		public bool Scalar { get; set; }
 	}
 
 	/// <summary>
@@ -268,8 +273,125 @@ internal sealed partial class UShaderFunctionToHlsl
 			}
 			return false;
 		}
-		inlineExpressions[inst] = new HlslInlineExpression(result.Value, result.Kind, [.. inst.DestOperand!.Mask], UsilInlining.GetExpressionWidth(inst));
+		inlineExpressions[inst] = new HlslInlineExpression(result.Value, result.Kind, [.. inst.DestOperand!.Mask], GetCapturedWidth(inst, result.Scalar));
 		return true;
+	}
+
+	/// <summary>
+	/// The number of components of the expression an instruction's writer captured: one when it is a scalar that the
+	/// assignment would broadcast, otherwise one per destination component.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// A read of some of the components of a scalar cannot select them with a swizzle (<c>(a * 2.0).yx</c> does not compile),
+	/// and a function of a vector computes something else for a scalar (<c>normalize(a * 2.0)</c> is the sign of the
+	/// scalar), so <see cref="ReadInline"/> must know which expressions are scalars.
+	/// </para>
+	/// <para>
+	/// This follows how the writers read their sources. The copy, arithmetic, bitwise and comparison writers read an
+	/// immediate with equal lanes and an inlined scalar as a scalar, so their expression is a scalar when every value they
+	/// read is one; the condition of a conditional move is a scalar when it is written as a test. The other element-wise
+	/// writers read each source with all its components. Samples, loads and calls select their result's components.
+	/// </para>
+	/// </remarks>
+	private static int GetCapturedWidth(UsilInstruction inst, bool scalarSelection)
+	{
+		int width = UsilInlining.GetExpressionWidth(inst);
+		if (width == 1 || scalarSelection)
+		{
+			return 1;
+		}
+		bool broadcasts;
+		switch (inst.InstructionType)
+		{
+			case UsilInstructionType.Move:
+			case UsilInstructionType.MoveConditional:
+			case UsilInstructionType.Add:
+			case UsilInstructionType.Subtract:
+			case UsilInstructionType.Multiply:
+			case UsilInstructionType.Divide:
+			case UsilInstructionType.Remainder:
+			case UsilInstructionType.MultiplyAdd:
+			case UsilInstructionType.And:
+			case UsilInstructionType.Or:
+			case UsilInstructionType.Xor:
+			case UsilInstructionType.Not:
+			case UsilInstructionType.ShiftLeft:
+			case UsilInstructionType.ShiftRight:
+			case UsilInstructionType.Minimum:
+			case UsilInstructionType.Maximum:
+			case UsilInstructionType.Equal:
+			case UsilInstructionType.NotEqual:
+			case UsilInstructionType.LessThan:
+			case UsilInstructionType.LessThanOrEqual:
+			case UsilInstructionType.GreaterThan:
+			case UsilInstructionType.GreaterThanOrEqual:
+				broadcasts = true;
+				break;
+			case UsilInstructionType.Sample:
+			case UsilInstructionType.SampleLODBias:
+			case UsilInstructionType.SampleComparison:
+			case UsilInstructionType.SampleComparisonLODZero:
+			case UsilInstructionType.SampleLOD:
+			case UsilInstructionType.SampleDerivative:
+			case UsilInstructionType.Gather:
+			case UsilInstructionType.GatherComparison:
+			case UsilInstructionType.LoadResource:
+			case UsilInstructionType.LoadResourceMultisampled:
+			case UsilInstructionType.Intrinsic:
+				return width;
+			default:
+				broadcasts = false;
+				break;
+		}
+		for (int i = 0; i < inst.SrcOperands.Count; i++)
+		{
+			UsilOperand source = inst.SrcOperands[i];
+			bool scalar = inst.InstructionType == UsilInstructionType.MoveConditional && i == 0
+				? IsInlineTest(source) || IsScalarRead(source, false)
+				: IsScalarRead(source, broadcasts);
+			if (!scalar)
+			{
+				return width;
+			}
+		}
+		return 1;
+	}
+
+	/// <summary>
+	/// Whether <see cref="Read"/> writes the operand as a scalar.
+	/// </summary>
+	/// <param name="operand">The operand.</param>
+	/// <param name="allowScalar">Whether the writer reads it with scalars allowed.</param>
+	private static bool IsScalarRead(UsilOperand operand, bool allowScalar)
+	{
+		if (operand.InlineExpression is { } inline)
+		{
+			return operand.Mask.Length == 1 || (allowScalar && inline.Width == 1);
+		}
+		if (operand.IsImmediate)
+		{
+			int count = operand.OperandType == UsilOperandType.ImmediateInt ? operand.ImmInt.Length : operand.ImmFloat.Length;
+			if (count <= 1)
+			{
+				return true;
+			}
+			if (!allowScalar)
+			{
+				return false;
+			}
+			// Equal bits are written as equal literals, and different bits as different ones.
+			int bits = ImmediateBits(operand, 0);
+			for (int lane = 1; lane < count; lane++)
+			{
+				if (ImmediateBits(operand, lane) != bits)
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+		return operand.GetValueCount() == 1;
 	}
 
 	/// <summary>
@@ -343,6 +465,10 @@ internal sealed partial class UShaderFunctionToHlsl
 			string text = isFloat
 				? $"{test} ? {UsilOperand.FormatFloat(BitConverter.Int32BitsToSingle(bits))} : 0.0"
 				: $"{test} ? {FormatUIntLiteral(unsigned)} : 0u";
+			if (capture is not null)
+			{
+				capture.Scalar = true;
+			}
 			Assign(inst, text, isFloat ? UsilValueKind.Float : UsilValueKind.UInt);
 			return true;
 		}
