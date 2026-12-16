@@ -11,8 +11,8 @@ namespace AssetRipper.ShaderDecompiler.Hlsl.Naming;
 /// <para>
 /// Temporary registers are split into variables (<see cref="HlslTemporaryWebs"/>), each named after its value where it is
 /// recognizable (<see cref="HlslTemporaryNamer"/>) and numbered otherwise. A variable holds only the components it uses, so a
-/// scalar is a <c>float</c>, and it is declared where it is first written when that write is at the top level of the
-/// function and writes all of it. Input and output registers whose every use maps to one struct member are read and written
+/// scalar is a <c>float</c>, and it is declared where it is first written when that write writes all of it in a block that
+/// holds all of its uses. Input and output registers whose every use maps to one struct member are read and written
 /// as that member (<c>i.uv</c>, <c>o.positionCS</c>), so the copies into and out of register variables disappear.
 /// </para>
 /// <para>
@@ -23,6 +23,8 @@ namespace AssetRipper.ShaderDecompiler.Hlsl.Naming;
 /// </remarks>
 internal sealed partial class HlslProgramNaming
 {
+	private static readonly IReadOnlyDictionary<(int Register, int Component), HlslMemberLane> Empty = new Dictionary<(int Register, int Component), HlslMemberLane>();
+
 	private readonly UShaderProgram program;
 	private readonly List<(UsilOperand Operand, UsilVariableName? Variable, UsilValueKind Kind, bool IntegerStorage)> savedOperands = [];
 	private readonly List<(UsilOperand Operand, string? Name)> savedNames = [];
@@ -100,8 +102,6 @@ internal sealed partial class HlslProgramNaming
 			naming.Restore();
 		}
 	}
-
-	private static readonly IReadOnlyDictionary<(int Register, int Component), HlslMemberLane> Empty = new Dictionary<(int Register, int Component), HlslMemberLane>();
 
 	/// <summary>
 	/// Gives every operand back its register name.
