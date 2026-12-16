@@ -17,6 +17,7 @@ using AssetRipper.SourceGenerated.Subclasses.MatrixParameter;
 using AssetRipper.SourceGenerated.Subclasses.SerializedPass;
 using AssetRipper.SourceGenerated.Subclasses.SerializedPlayerSubProgram;
 using AssetRipper.SourceGenerated.Subclasses.SerializedProgram;
+using AssetRipper.SourceGenerated.Subclasses.SerializedProgramParameters;
 using AssetRipper.SourceGenerated.Subclasses.SerializedShader;
 using AssetRipper.SourceGenerated.Subclasses.SerializedSubShader;
 using AssetRipper.SourceGenerated.Subclasses.VectorParameter;
@@ -103,9 +104,10 @@ internal static class SrpBatcherShaderBuilder
 		entries.Add(ShaderBlobBuilder.SubProgram2021((int)type, [1, 0, 1, 0, 0, 0, .. compiled.Bytecode]));
 
 		ShaderParameters parameters = ShaderRoundTrip.CreateParameters(DxbcContainer.Parse(compiled.Bytecode));
+		ISerializedProgramParameters common = program.CommonParameters!;
 		foreach (ConstantBuffer buffer in parameters.ConstantBuffers)
 		{
-			IConstantBuffer serialized = program.CommonParameters.ConstantBuffers.AddNew();
+			IConstantBuffer serialized = common.ConstantBuffers.AddNew();
 			serialized.NameIndex = GetNameIndex(pass, buffer.Name);
 			serialized.Size = buffer.Size;
 			foreach (ConstantBufferParameter parameter in buffer.Parameters)
@@ -132,7 +134,7 @@ internal static class SrpBatcherShaderBuilder
 		}
 		foreach (BufferBinding binding in parameters.ConstantBufferBindings)
 		{
-			IBufferBindingParameter serialized = program.CommonParameters.ConstantBufferBindings.AddNew();
+			IBufferBindingParameter serialized = common.ConstantBufferBindings.AddNew();
 			serialized.NameIndex = GetNameIndex(pass, binding.Name);
 			serialized.Index = binding.Index;
 		}
