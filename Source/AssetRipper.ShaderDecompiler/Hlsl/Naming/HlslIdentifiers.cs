@@ -15,8 +15,8 @@ namespace AssetRipper.ShaderDecompiler.Hlsl.Naming;
 /// </remarks>
 internal static partial class HlslIdentifiers
 {
-	private static readonly HashSet<string> Reserved = new(StringComparer.Ordinal)
-	{
+	private static readonly HashSet<string> Reserved = new(
+	[
 		// Keywords and reserved words.
 		"AppendStructuredBuffer", "BlendState", "Buffer", "ByteAddressBuffer", "CompileShader", "ComputeShader", "ConsumeStructuredBuffer",
 		"DepthStencilState", "DepthStencilView", "DomainShader", "GeometryShader", "Hullshader", "InputPatch", "LineStream", "OutputPatch",
@@ -47,7 +47,7 @@ internal static partial class HlslIdentifiers
 		"wind_cross", "tex2DArray", "tex2DArraylod", "tex2Dgrad", "tex3Dgrad", "texCUBEgrad", "texRECT", "samplerRECT",
 		// Names the HLSL writer gives its own parameters and structs.
 		"o", "v", "i", "appdata", "v2f", "v2f_fragment", "fout", "vert", "frag", "geom", "hull", "domain", "patchconstants",
-	};
+	], StringComparer.Ordinal);
 
 	/// <summary>
 	/// Whether <paramref name="name"/> may not be used for an invented local or member.

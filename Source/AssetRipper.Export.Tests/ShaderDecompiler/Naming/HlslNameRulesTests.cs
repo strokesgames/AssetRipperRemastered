@@ -79,7 +79,7 @@ internal class HlslNameRulesTests
 	[Test]
 	public async Task UniqueNamesAvoidKeywordsMacrosAndNamesInUse()
 	{
-		HashSet<string> used = new(StringComparer.Ordinal) { "baseColor" };
+		HashSet<string> used = new(["baseColor"], StringComparer.Ordinal);
 
 		using (Assert.Multiple())
 		{
