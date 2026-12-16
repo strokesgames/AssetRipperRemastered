@@ -134,6 +134,27 @@ internal class FunctionIdiomTests
 	}
 
 	[Test]
+	public async Task LengthOfARebuiltReflectionKeepsTheReflection()
+	{
+		// The add that finishes reflect also looks like the difference of a distance, which must not take it from the
+		// reflection, so the length of the reflection is rebuilt instead.
+		string hlsl = ApplyAndWrite(Program(
+			Instruction(UsilInstructionType.DotProduct3, Temp(0, 3), Negated(Input(0, 0, 1, 2)), Input(1, 0, 1, 2)),
+			Instruction(UsilInstructionType.Add, Temp(0, 3), Temp(0, 3), Temp(0, 3)),
+			Instruction(UsilInstructionType.Multiply, Temp(1, 0, 1, 2), Input(1, 0, 1, 2), Negated(Temp(0, 3, 3, 3))),
+			Instruction(UsilInstructionType.Add, Temp(2, 0, 1, 2), Temp(1, 0, 1, 2), Negated(Input(0, 0, 1, 2))),
+			Instruction(UsilInstructionType.DotProduct3, Temp(3, 0), Temp(2, 0, 1, 2), Temp(2, 0, 1, 2)),
+			Instruction(UsilInstructionType.SquareRoot, Output(0, 0), Temp(3, 0))));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(hlsl).Contains("reflect(-in0.xyz, in1.xyz)");
+			await Assert.That(hlsl).Contains("out0.x = length(");
+			await Assert.That(hlsl).DoesNotContain("distance(");
+		}
+	}
+
+	[Test]
 	public async Task PowTakesItsComponentsOfASharedLogarithm()
 	{
 		string hlsl = ApplyAndWrite(Program(

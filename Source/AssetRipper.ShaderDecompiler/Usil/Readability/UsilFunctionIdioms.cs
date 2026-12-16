@@ -48,7 +48,7 @@ internal sealed class UsilFunctionIdioms : IUsilOptimizer
 			{
 				continue;
 			}
-			IdiomMatch? match = MatchNormalizeOrLength(defUse, i) ?? MatchLerp(defUse, i) ?? MatchPow(defUse, i) ?? MatchReflect(defUse, i);
+			IdiomMatch? match = MatchNormalizeOrLength(defUse, i, used) ?? MatchLerp(defUse, i) ?? MatchPow(defUse, i) ?? MatchReflect(defUse, i);
 			if (match is null || match.Removed.Any(index => used[index]) || (match.Split is { } split && used[split.Index]))
 			{
 				continue;
@@ -134,9 +134,13 @@ internal sealed class UsilFunctionIdioms : IUsilOptimizer
 	}
 
 	/// <summary>
-	/// <c>normalize(v)</c> or <c>length(v)</c> ending at instruction <paramref name="last"/>.
+	/// <c>normalize(v)</c>, <c>length(v)</c> or <c>distance(a, b)</c> ending at instruction <paramref name="last"/>.
 	/// </summary>
-	private static IdiomMatch? MatchNormalizeOrLength(UsilDefUse defUse, int last)
+	/// <param name="defUse">The analysis.</param>
+	/// <param name="last">The last instruction of the expansion.</param>
+	/// <param name="used">The instructions earlier matches removed or replaced, which a distance cannot take its
+	/// difference from.</param>
+	private static IdiomMatch? MatchNormalizeOrLength(UsilDefUse defUse, int last, bool[] used)
 	{
 		List<UsilInstruction> instructions = defUse.Instructions;
 		UsilInstruction final = instructions[last];
@@ -145,7 +149,7 @@ internal sealed class UsilFunctionIdioms : IUsilOptimizer
 			// length: sqrt of the dot product of a vector with itself.
 			if (FindLink(defUse, last, final.SrcOperands[0], false) is int dot && TryGetSelfDot(defUse, dot) is { } vector)
 			{
-				if (MatchDistance(defUse, vector, dot, last) is { } distance)
+				if (MatchDistance(defUse, vector, dot, last) is { } distance && !distance.Removed.Any(index => used[index]))
 				{
 					return distance;
 				}
