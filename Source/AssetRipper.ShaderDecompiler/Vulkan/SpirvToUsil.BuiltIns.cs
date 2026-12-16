@@ -44,7 +44,7 @@ internal sealed partial class SpirvToUsil
 			case SpirvBuiltIn.SubgroupLocalInvocationId:
 				return DeclareWaveBuiltIn(type, builtIn, "WaveGetLaneIndex");
 			default:
-				return null;
+				return DeclareComputeInput(builtIn, type);
 		}
 	}
 
@@ -112,6 +112,7 @@ internal sealed partial class SpirvToUsil
 				NeedsShaderModel5 = true;
 			}
 		}
+		ApplyThreadGroupSize();
 	}
 
 	/// <summary>

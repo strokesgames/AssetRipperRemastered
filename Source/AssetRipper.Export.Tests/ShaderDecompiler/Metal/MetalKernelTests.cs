@@ -118,7 +118,7 @@ internal class MetalKernelTests
 			await Assert.That(hlsl).Contains("groupshared TGSM0_Type TGSM0[64];");
 			await Assert.That(hlsl).Contains("[numthreads(64, 1, 1)]\nvoid CSReduce(uint mtl_ThreadIndexInThreadGroup : SV_GroupIndex, uint3 mtl_ThreadGroupID : SV_GroupID, uint3 mtl_ThreadID : SV_DispatchThreadID)");
 			await Assert.That(hlsl).Contains("\tGroupMemoryBarrierWithGroupSync();");
-			await Assert.That(hlsl).Contains("RWStructuredBuffer<_Sums_Type> _Sums;");
+			await Assert.That(hlsl).Contains("RWStructuredBuffer<_Sums_Type> _Sums : register(u0);");
 			await Assert.That(hlsl).Contains("StructuredBuffer<_Particles_Type> _Particles;");
 		}
 	}
@@ -263,7 +263,7 @@ internal class MetalKernelTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(hlsl).Contains("RWByteAddressBuffer _Raw;");
+			await Assert.That(hlsl).Contains("RWByteAddressBuffer _Raw : register(u0);");
 			await Assert.That(hlsl).Contains("_Raw.InterlockedAdd((0x0 >> 2) * 4, 0x1, mtl_atomic0);");
 			await Assert.That(hlsl).Contains("\tDeviceMemoryBarrierWithGroupSync();");
 			await Assert.That(hlsl).Contains("static const uint3 mtl_ThreadGroupSize = uint3(16, 1, 1);");
@@ -301,7 +301,7 @@ internal class MetalKernelTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(hlsl).Contains("_Input.SampleLevel(sampler_linear_clamp, u_xlat0.xy, 0)");
-			await Assert.That(hlsl).Contains("RWTexture3D<float4> _Volume;");
+			await Assert.That(hlsl).Contains("RWTexture3D<float4> _Volume : register(u0);");
 			await Assert.That(hlsl).Contains("_Volume[mtl_ThreadID.xyz] = u_xlat0 * _Tint;");
 			await Assert.That(hlsl).Contains("[numthreads(4, 4, 4)]");
 		}

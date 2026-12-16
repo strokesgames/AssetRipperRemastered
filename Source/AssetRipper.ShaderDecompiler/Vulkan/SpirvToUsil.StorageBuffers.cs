@@ -122,7 +122,7 @@ internal sealed partial class SpirvToUsil
 			{
 				return null;
 			}
-			address = new StorageAddress(null, WordToByteOffset(path.Indices[1], 0), 1);
+			address = new StorageAddress(null, TryGetRawByteAddress(path.Indices[1]) ?? WordToByteOffset(path.Indices[1], 0), 1);
 			return resource;
 		}
 		UsilOperand elementIndex = IndexOperand(path.Indices[1]);

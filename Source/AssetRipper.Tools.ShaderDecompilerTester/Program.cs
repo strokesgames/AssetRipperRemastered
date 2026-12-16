@@ -16,9 +16,12 @@ internal static class Program
 		  --compile-flags <hex> D3DCOMPILE flags for the check (default 1000, backwards compatibility)
 		  --no-compile          Skip the D3DCompile check
 		  --compute             Test compute shaders instead of shaders (kernels compiled as cs_5_0)
+		  --reference <path>    With --compute: compare kernels decompiled from other graphics APIs with the
+		                        Direct3D kernels of this build of the same project
 		  --dump-programs       Write the original and recompiled DXBC of every compiled stage to <folder>/programs
-		  --dxc                 Compile stages decompiled from DXIL with DXC for the original profile and compare the
-		                        DXIL (dxcompiler.dll from ASSETRIPPER_DXC_PATH, a Unity editor or the Windows SDK)
+		  --dxc                 Compile stages decompiled from DXIL, and with --reference kernels whose reference
+		                        kernel is DXIL, with DXC for the original profile and compare the DXIL
+		                        (dxcompiler.dll from ASSETRIPPER_DXC_PATH, a Unity editor or the Windows SDK)
 		Writes one .shader file per shader to <folder>/shaders, plus report.json and summary.txt.
 		""";
 

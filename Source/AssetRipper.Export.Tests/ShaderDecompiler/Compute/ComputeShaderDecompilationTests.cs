@@ -170,7 +170,7 @@ internal class ComputeShaderDecompilationTests
 	}
 
 	[Test]
-	public async Task ShaderWithOnlyVulkanKernelsFailsWithTheReason()
+	public async Task ShaderWithOnlyBrokenVulkanKernelsFailsWithTheKernelsReason()
 	{
 		IComputeShader shader = ComputeTestShaders.Create(CreateCollection(), "VulkanOnly", ComputeRenderer.Vulkan,
 			("CSMain", [new ComputeTestShaders.Program([3, 2, 35, 7], [""], [], [])], []));
@@ -180,8 +180,25 @@ internal class ComputeShaderDecompilationTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(result.Status).IsEqualTo(DecompilationStatus.Failed);
+			await Assert.That(result.Platform).IsEqualTo(GPUPlatform.Vulkan);
 			await Assert.That(result.AvailablePlatforms).IsEquivalentTo([GPUPlatform.Vulkan]);
-			await Assert.That(result.Reasons.Single()).IsEqualTo("Compute kernels are decompiled from Direct3D programs only; this shader has Vulkan programs.");
+			await Assert.That(result.Passes.Single().Variants.Single().Stages.Single().Reasons.Single()).Contains("neither SPIR-V nor SMOL-V");
+		}
+	}
+
+	[Test]
+	public async Task ShaderWithoutKernelsOfASupportedRendererFailsWithTheReason()
+	{
+		IComputeShader shader = ComputeTestShaders.Create(CreateCollection(), "OpenGLES2Only", ComputeRenderer.OpenGLES20,
+			("CSMain", [new ComputeTestShaders.Program([1, 2, 3, 4], [""], [], [])], []));
+
+		ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Status).IsEqualTo(DecompilationStatus.Failed);
+			await Assert.That(result.Text).IsEmpty();
+			await Assert.That(result.Reasons.Single()).IsEqualTo("No compute kernel backend reads the programs of this shader's graphics APIs: OpenGL ES 2.");
 		}
 	}
 

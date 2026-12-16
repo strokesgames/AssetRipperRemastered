@@ -13,4 +13,8 @@ internal enum GlesShaderStage
 	/// The fragment stage, the <c>FRAGMENT</c> section of Unity's program text.
 	/// </summary>
 	Fragment,
+	/// <summary>
+	/// A compute kernel, the whole text of a compute shader's kernel program.
+	/// </summary>
+	Compute,
 }

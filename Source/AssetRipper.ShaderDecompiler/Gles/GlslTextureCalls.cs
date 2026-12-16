@@ -28,6 +28,12 @@ internal sealed class GlslTextureCalls
 	/// </summary>
 	public const string ComparisonPrefix = "hlslcc_zcmp";
 
+	/// <summary>
+	/// What HLSLcc puts between the texture and the sampler state in the name of a combined sampler for a texture sampled with
+	/// a sampler state of its own, such as an inline sampler: <c>_MainTexTEX_with_SMPsampler_linear_clamp</c>.
+	/// </summary>
+	public const string CombinedSeparator = "TEX_with_SMP";
+
 	private static readonly HashSet<string> Functions = new(
 	[
 		"texture", "textureLod", "textureOffset", "textureLodOffset", "textureGrad", "textureGradOffset",
@@ -38,6 +44,11 @@ internal sealed class GlslTextureCalls
 	], StringComparer.Ordinal);
 
 	private readonly GlesTranslationContext context;
+
+	/// <summary>
+	/// The sampler state of the call being translated when its sampler variable names one, see <see cref="CombinedSeparator"/>.
+	/// </summary>
+	private string? inlineSampler;
 
 	/// <summary>
 	/// Creates the translator for one stage.
@@ -60,9 +71,28 @@ internal sealed class GlslTextureCalls
 	/// </summary>
 	public static string GetTextureName(string samplerName)
 	{
+		int separator = samplerName.IndexOf(CombinedSeparator, StringComparison.Ordinal);
+		if (separator > 0 && separator + CombinedSeparator.Length < samplerName.Length)
+		{
+			return samplerName[..separator];
+		}
 		return samplerName.StartsWith(ComparisonPrefix, StringComparison.Ordinal) && samplerName.Length > ComparisonPrefix.Length
 			? samplerName[ComparisonPrefix.Length..]
 			: samplerName;
+	}
+
+	/// <summary>
+	/// The sampler state a GLSL sampler variable samples with: the one its name gives (see <see cref="CombinedSeparator"/>), or
+	/// the one Unity binds for its texture.
+	/// </summary>
+	public static string GetVariableSamplerName(string samplerName)
+	{
+		int separator = samplerName.IndexOf(CombinedSeparator, StringComparison.Ordinal);
+		if (separator > 0 && separator + CombinedSeparator.Length < samplerName.Length)
+		{
+			return samplerName[(separator + CombinedSeparator.Length)..];
+		}
+		return GetSamplerName(GetTextureName(samplerName));
 	}
 
 	/// <summary>
@@ -95,7 +125,9 @@ internal sealed class GlslTextureCalls
 			// Multisampled textures without a sample count and cube map arrays need Shader Model 4.1.
 			context.NeedsShaderModel5 = true;
 		}
-		bool vertex = context.Stage == GlesShaderStage.Vertex;
+		// Vertex programs and compute kernels have no derivatives, so their samples take an explicit level.
+		bool vertex = context.Stage is GlesShaderStage.Vertex or GlesShaderStage.Compute;
+		inlineSampler = sampler.SamplerName is { } named && !string.Equals(named, GetSamplerName(ArrayName(texture)), StringComparison.Ordinal) ? named : null;
 		GlslType sampleType = info.IsShadow ? GlslType.Float : GlslType.Vector(info.ResultBase, 4);
 		GlslType fetchType = GlslType.Vector(info.ResultBase, 4);
 
@@ -357,6 +389,11 @@ internal sealed class GlslTextureCalls
 
 	private string UseSampler(string texture)
 	{
+		if (inlineSampler is not null)
+		{
+			context.InlineSamplers.Add(inlineSampler);
+			return inlineSampler;
+		}
 		context.SampledTextures.Add(ArrayName(texture));
 		return GetSamplerName(ArrayName(texture));
 	}

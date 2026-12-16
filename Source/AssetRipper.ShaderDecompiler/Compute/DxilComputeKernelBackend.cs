@@ -27,7 +27,7 @@ internal sealed class DxilComputeKernelBackend : IComputeKernelBackend
 	}
 
 	/// <inheritdoc/>
-	public ComputeConvertedKernel Convert(ComputeKernelProgram program)
+	public ComputeConvertedKernel Convert(ComputeKernelSource kernel, ComputeKernelProgram program)
 	{
 		return Convert(DirectXComputeKernelBackend.GetContainer(program.Code), program);
 	}
@@ -46,6 +46,6 @@ internal sealed class DxilComputeKernelBackend : IComputeKernelBackend
 		UShaderProgram usil = DxilProgramConverter.ConvertToUsil(parsed);
 		UsilOptimizerApplier.Apply(usil, program.Parameters);
 		string profile = usil.RequiredFeatures.Count > 0 ? "cs_6_0" : "cs_5_0";
-		return new ComputeConvertedKernel(usil, profile, container);
+		return new UsilComputeKernel(usil, program.Parameters, profile, container, [], false);
 	}
 }

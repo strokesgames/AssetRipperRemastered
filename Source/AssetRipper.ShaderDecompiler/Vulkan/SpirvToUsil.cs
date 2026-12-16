@@ -112,6 +112,7 @@ internal sealed partial class SpirvToUsil
 		{
 			SpirvExecutionModel.Vertex => UShaderFunctionType.Vertex,
 			SpirvExecutionModel.Fragment => UShaderFunctionType.Fragment,
+			SpirvExecutionModel.GLCompute => UShaderFunctionType.Compute,
 			_ => UShaderFunctionType.Unknown,
 		};
 		if (Program.ShaderFunctionType == UShaderFunctionType.Unknown)
@@ -257,6 +258,8 @@ internal sealed partial class SpirvToUsil
 		PerVertex,
 		/// <summary>A built-in Direct3D has no equivalent, read as a constant and written nowhere.</summary>
 		Constant,
+		/// <summary>A workgroup variable of a compute program, in thread group shared memory.</summary>
+		GroupShared,
 		/// <summary>A variable the converter cannot represent.</summary>
 		Unsupported,
 	}
@@ -453,6 +456,14 @@ internal sealed partial class SpirvToUsil
 			variable.Binding = binding;
 			variable.Resource = resource;
 			return variable;
+		}
+
+		/// <summary>
+		/// A workgroup variable in the thread group shared memory register <paramref name="register"/>.
+		/// </summary>
+		public static Variable GroupShared(int register, SpirvType type)
+		{
+			return new Variable(VariableKind.GroupShared, type, register, default, null);
 		}
 
 		/// <summary>

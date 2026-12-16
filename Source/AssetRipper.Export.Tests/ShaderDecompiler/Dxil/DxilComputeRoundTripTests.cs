@@ -261,15 +261,18 @@ internal class DxilComputeRoundTripTests
 		Skip.Unless(DxcCompiler.IsAvailable, DxcCompiler.Requirement);
 		byte[] code = DxilRoundTrip.CompileDxil(StructuredStoreSource, "CSUpdate", "cs_6_0");
 		ComputeKernelProgram program = new(code, new ShaderParameters(), [ShaderKeywordSet.Empty], []);
+		ComputeKernelSource kernel = new(0, "CSUpdate", [program], new HashSet<string>(StringComparer.Ordinal), []);
 
-		ComputeConvertedKernel converted = new DirectXComputeKernelBackend().Convert(program);
+		ComputeConvertedKernel converted = new DirectXComputeKernelBackend().Convert(kernel, program);
 
+		await Assert.That(converted).IsTypeOf<UsilComputeKernel>();
+		UsilComputeKernel usil = (UsilComputeKernel)converted;
 		using (Assert.Multiple())
 		{
-			await Assert.That(converted.Profile).IsEqualTo("cs_5_0");
-			await Assert.That(converted.OriginalContainer).IsEquivalentTo(code);
-			await Assert.That(converted.Program.ThreadGroupSize).IsEquivalentTo(new[] { 8, 8, 1 });
-			await Assert.That(converted.Program.UnsupportedInstructions).IsEmpty();
+			await Assert.That(usil.Profile).IsEqualTo("cs_5_0");
+			await Assert.That(usil.OriginalContainer).IsEquivalentTo(code);
+			await Assert.That(usil.Program.ThreadGroupSize).IsEquivalentTo(new[] { 8, 8, 1 });
+			await Assert.That(usil.Program.UnsupportedInstructions).IsEmpty();
 		}
 	}
 
