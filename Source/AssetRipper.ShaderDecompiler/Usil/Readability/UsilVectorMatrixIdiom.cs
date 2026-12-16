@@ -35,7 +35,8 @@ internal sealed class UsilVectorMatrixIdiom : IUsilOptimizer
 		int i = 0;
 		while (i < instructions.Count)
 		{
-			int end = TryMatch(defUse, shaderParameters, i, out UsilInstruction? replacement);
+			UsilInstruction? replacement = null;
+			int end = defUse.IsInCompilerChosenBranch(i) ? i + 1 : TryMatch(defUse, shaderParameters, i, out replacement);
 			if (replacement is null)
 			{
 				i++;

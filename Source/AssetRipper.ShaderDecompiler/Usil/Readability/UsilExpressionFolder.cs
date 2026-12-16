@@ -121,7 +121,8 @@ internal sealed class UsilExpressionFolder : IUsilOptimizer
 		for (int i = 0; i < instructions.Count; i++)
 		{
 			UsilInstruction definition = instructions[i];
-			if (refused.Contains(i) || !UsilInlining.CanInlineDefinition(definition) || !TryFindReader(defUse, i, out int reader, out UsilOperand? operand))
+			if (refused.Contains(i) || defUse.IsInCompilerChosenBranch(i) || !UsilInlining.CanInlineDefinition(definition)
+				|| !TryFindReader(defUse, i, out int reader, out UsilOperand? operand))
 			{
 				continue;
 			}

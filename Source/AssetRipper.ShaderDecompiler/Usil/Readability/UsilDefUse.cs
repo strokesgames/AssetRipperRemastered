@@ -19,12 +19,14 @@ internal sealed class UsilDefUse
 	private readonly Dictionary<int, List<UsilUse>> usesByDefinition = [];
 	private readonly Dictionary<UsilOperand, UsilUse[]> usesByOperand = new(ReferenceEqualityComparer.Instance);
 	private readonly int[] blocks;
+	private readonly bool[] compilerChosen;
 
 	private UsilDefUse(List<UsilInstruction> instructions, UsilReachingDefinitions reaching)
 	{
 		this.instructions = instructions;
 		this.reaching = reaching;
 		blocks = new int[instructions.Count];
+		compilerChosen = new bool[instructions.Count];
 	}
 
 	/// <summary>
@@ -142,6 +144,20 @@ internal sealed class UsilDefUse
 	}
 
 	/// <summary>
+	/// Whether instruction <paramref name="index"/> is inside an <c>if</c> or <c>else</c> that the writer writes without an
+	/// attribute, where the compiler decides whether to branch or to compute both sides.
+	/// </summary>
+	/// <remarks>
+	/// The Direct3D compiler decides that from the statements of the branch, so code in such a branch is left as it is:
+	/// fewer statements can make it flatten a branch the original program kept. Branches of DXBC programs carry
+	/// <c>[branch]</c> and are not affected.
+	/// </remarks>
+	public bool IsInCompilerChosenBranch(int index)
+	{
+		return compilerChosen[index];
+	}
+
+	/// <summary>
 	/// Whether an instruction ends the straight-line block it is in: control flow, discard, stream output and barriers.
 	/// </summary>
 	public static bool IsBlockBoundary(UsilInstruction instruction)
@@ -157,9 +173,38 @@ internal sealed class UsilDefUse
 	private void Build()
 	{
 		int block = 0;
+		// For each open if, loop or switch, whether it is an if the compiler may flatten.
+		Stack<bool> open = new();
+		int chosen = 0;
 		for (int i = 0; i < instructions.Count; i++)
 		{
 			UsilInstruction instruction = instructions[i];
+			switch (instruction.InstructionType)
+			{
+				case UsilInstructionType.EndIf:
+				case UsilInstructionType.EndLoop:
+				case UsilInstructionType.EndSwitch:
+					if (open.Count > 0 && open.Pop())
+					{
+						chosen--;
+					}
+					break;
+			}
+			compilerChosen[i] = chosen > 0;
+			switch (instruction.InstructionType)
+			{
+				case UsilInstructionType.IfTrue:
+				case UsilInstructionType.IfFalse:
+					bool flattenable = !instruction.IsBranch && !instruction.IsConditionalJump;
+					open.Push(flattenable);
+					chosen += flattenable ? 1 : 0;
+					break;
+				case UsilInstructionType.Loop:
+				case UsilInstructionType.ForLoop:
+				case UsilInstructionType.Switch:
+					open.Push(false);
+					break;
+			}
 			// A condition reads its operand before the branch, so it belongs to the block before it; the block ends after it.
 			blocks[i] = block;
 			if (IsBlockBoundary(instruction))

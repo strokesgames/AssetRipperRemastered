@@ -43,7 +43,7 @@ internal sealed class UsilFunctionIdioms : IUsilOptimizer
 		bool changed = false;
 		for (int i = 0; i < instructions.Count; i++)
 		{
-			if (used[i])
+			if (used[i] || defUse.IsInCompilerChosenBranch(i))
 			{
 				continue;
 			}

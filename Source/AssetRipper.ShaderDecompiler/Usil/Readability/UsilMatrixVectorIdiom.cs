@@ -44,7 +44,7 @@ internal sealed class UsilMatrixVectorIdiom : IUsilOptimizer
 		bool changed = false;
 		for (int i = 0; i < shader.Instructions.Count; i++)
 		{
-			if (used[i] || !TryMatch(defUse, shaderParameters, i, out Match? match))
+			if (used[i] || defUse.IsInCompilerChosenBranch(i) || !TryMatch(defUse, shaderParameters, i, out Match? match))
 			{
 				continue;
 			}

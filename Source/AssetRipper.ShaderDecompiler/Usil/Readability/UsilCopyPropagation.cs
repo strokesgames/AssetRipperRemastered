@@ -37,7 +37,7 @@ internal sealed class UsilCopyPropagation : IUsilOptimizer
 		for (int i = 0; i < instructions.Count; i++)
 		{
 			UsilInstruction copy = instructions[i];
-			if (!IsCopy(copy) || !TryFindReader(defUse, i, out int reader, out int sourceIndex))
+			if (defUse.IsInCompilerChosenBranch(i) || !IsCopy(copy) || !TryFindReader(defUse, i, out int reader, out int sourceIndex))
 			{
 				continue;
 			}

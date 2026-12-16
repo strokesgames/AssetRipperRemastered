@@ -35,7 +35,7 @@ internal sealed class UsilOutputForwarding : IUsilOptimizer
 		bool changed = false;
 		for (int i = 0; i < instructions.Count; i++)
 		{
-			if (TryForward(defUse, i, retargeted) is not { } definitions)
+			if (defUse.IsInCompilerChosenBranch(i) || TryForward(defUse, i, retargeted) is not { } definitions)
 			{
 				continue;
 			}

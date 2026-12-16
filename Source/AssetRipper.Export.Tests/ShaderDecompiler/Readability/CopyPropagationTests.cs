@@ -80,37 +80,36 @@ internal class CopyPropagationTests
 	}
 
 	[Test]
-	public async Task BranchThatOnlySelectsAValueBecomesASelection()
+	public async Task CodeInsideABranchTheCompilerMayFlattenIsLeftAsItIs()
 	{
+		// The compiler decides from the statements of an if without an attribute whether to branch, so they stay.
 		string hlsl = ApplyAndWrite(Program(
 			Instruction(UsilInstructionType.IfTrue, null, Input(0, 0)),
-			Instruction(UsilInstructionType.Move, Temp(0, 1), Input(1, 2)),
+			Instruction(UsilInstructionType.Multiply, Temp(0, 0), Input(1, 0), Input(1, 1)),
+			Instruction(UsilInstructionType.Add, Output(0, 0), Temp(0, 0), Input(1, 2)),
 			Instruction(UsilInstructionType.Else, null),
-			Instruction(UsilInstructionType.Move, Temp(0, 1), Input(2, 0)),
-			Instruction(UsilInstructionType.EndIf, null),
-			Instruction(UsilInstructionType.Move, Output(0, 0), Temp(0, 1))));
+			Instruction(UsilInstructionType.Move, Output(0, 0), Input(2, 0)),
+			Instruction(UsilInstructionType.EndIf, null)));
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(hlsl).Contains("out0.x = asuint(in0.x) != 0u ? in1.z : in2.x;");
-			await Assert.That(hlsl).DoesNotContain("if (");
+			await Assert.That(hlsl).Contains("tmp0.x = in1.x * in1.y;");
+			await Assert.That(hlsl).Contains("} else {");
 		}
 	}
 
 	[Test]
-	public async Task BranchTheOriginalKeptStaysABranch()
+	public async Task CodeInsideABranchTheOriginalKeptIsRewritten()
 	{
 		UsilInstruction branch = Instruction(UsilInstructionType.IfTrue, null, Input(0, 0));
 		branch.IsBranch = true;
 		string hlsl = ApplyAndWrite(Program(
 			branch,
-			Instruction(UsilInstructionType.Move, Temp(0, 1), Input(1, 2)),
-			Instruction(UsilInstructionType.Else, null),
-			Instruction(UsilInstructionType.Move, Temp(0, 1), Input(2, 0)),
-			Instruction(UsilInstructionType.EndIf, null),
-			Instruction(UsilInstructionType.Move, Output(0, 0), Temp(0, 1))));
+			Instruction(UsilInstructionType.Multiply, Temp(0, 0), Input(1, 0), Input(1, 1)),
+			Instruction(UsilInstructionType.Add, Output(0, 0), Temp(0, 0), Input(1, 2)),
+			Instruction(UsilInstructionType.EndIf, null)));
 
-		await Assert.That(hlsl).Contains("[branch] if (");
+		await Assert.That(hlsl).Contains("out0.x = in1.x * in1.y + in1.z;");
 	}
 
 	[Test]
