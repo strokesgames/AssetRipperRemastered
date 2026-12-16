@@ -37,7 +37,7 @@ internal class VulkanProgramConverterTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(result.Hlsl).Contains("float4x4 unity_ObjectToWorld;");
-			await Assert.That(result.Hlsl).Contains("unity_MatrixVP._m00_m10_m20_m30");
+			await Assert.That(result.Hlsl).Contains("mul(unity_MatrixVP, mul(unity_ObjectToWorld, float4(in0.xyz, 1.0)))");
 			await Assert.That(result.Hlsl).Contains("_MainTex_ST.xy");
 			await Assert.That(result.Hlsl).Contains("_MainTex.Sample(sampler_MainTex, ");
 			await Assert.That(result.Hlsl).Contains("* _Color");
@@ -480,7 +480,8 @@ internal class VulkanProgramConverterTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(result.Hlsl).Contains(".xxxx");
+			await Assert.That(result.Hlsl).Contains(storeBetween ? "tmp1.xxxx * in0;" : "(in0.y + 1.0) * in0;")
+				.Because("the broadcast scalar is read once, in the expression that uses it when nothing runs in between");
 			await Assert.That(result.Hlsl).DoesNotContain(".w = tmp").Because("the broadcast needs no copy per component");
 			await Assert.That(match.OpcodeDifferences).IsEmpty();
 		}

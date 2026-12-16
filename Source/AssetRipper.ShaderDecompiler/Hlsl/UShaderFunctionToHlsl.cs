@@ -55,6 +55,11 @@ internal sealed partial class UShaderFunctionToHlsl
 	/// </summary>
 	public string WriteFunction()
 	{
+		return WriteFunctionWithInlining();
+	}
+
+	private string WriteFunctionBody()
+	{
 		stringBuilder.Clear();
 		UnhandledInstructions.Clear();
 		switchDepth = 0;
@@ -73,7 +78,7 @@ internal sealed partial class UShaderFunctionToHlsl
 		WriteLocals();
 		foreach (UsilInstruction instruction in program.Instructions)
 		{
-			WriteInstruction(instruction);
+			WriteInstructionWithInlining(instruction);
 		}
 		indentLevel = 0;
 		AppendLine("}");
@@ -135,10 +140,10 @@ internal sealed partial class UShaderFunctionToHlsl
 				}
 				break;
 			case UsilInstructionType.Add:
-				Assign(inst, WrapSaturate(inst, $"{Read(s[0], arithmetic, true)} + {Read(s[1], arithmetic, true)}"), arithmetic);
+				Assign(inst, WrapSaturate(inst, $"{ReadLeftOfSum(s[0], arithmetic)} + {Read(s[1], arithmetic, true)}"), arithmetic);
 				break;
 			case UsilInstructionType.Subtract:
-				Assign(inst, WrapSaturate(inst, $"{Read(s[0], arithmetic, true)} - {Parenthesize(Read(s[1], arithmetic, true))}"), arithmetic);
+				Assign(inst, WrapSaturate(inst, $"{ReadLeftOfSum(s[0], arithmetic)} - {Parenthesize(Read(s[1], arithmetic, true))}"), arithmetic);
 				break;
 			case UsilInstructionType.Multiply:
 				Assign(inst, WrapSaturate(inst, $"{Parenthesize(Read(s[0], arithmetic, true))} * {Parenthesize(Read(s[1], arithmetic, true))}"), arithmetic);
@@ -150,9 +155,13 @@ internal sealed partial class UShaderFunctionToHlsl
 				Assign(inst, $"{Parenthesize(Read(s[0], UsilValueKind.UInt, true))} % {Parenthesize(Read(s[1], UsilValueKind.UInt, true))}", UsilValueKind.UInt);
 				break;
 			case UsilInstructionType.MultiplyAdd:
-				Assign(inst, WrapSaturate(inst, $"{Parenthesize(Read(s[0], arithmetic, true))} * {Parenthesize(Read(s[1], arithmetic, true))} + {Read(s[2], arithmetic, true)}"), arithmetic);
+				Assign(inst, WrapSaturate(inst, $"{Parenthesize(Read(s[0], arithmetic, true))} * {Parenthesize(Read(s[1], arithmetic, true))}{Addend(s[2], arithmetic)}"), arithmetic);
 				break;
 			case UsilInstructionType.And:
+				if (TryWriteMaskSelect(inst))
+				{
+					break;
+				}
 				Assign(inst, $"{Parenthesize(Read(s[0], UsilValueKind.UInt, true))} & {Parenthesize(Read(s[1], UsilValueKind.UInt, true))}", UsilValueKind.UInt);
 				break;
 			case UsilInstructionType.Or:
@@ -491,6 +500,10 @@ internal sealed partial class UShaderFunctionToHlsl
 	/// </summary>
 	private string Condition(UsilOperand operand, bool nonZero)
 	{
+		if (ReadInlineTest(operand, nonZero) is { } test)
+		{
+			return test;
+		}
 		string bits = Read(operand, UsilValueKind.UInt);
 		return nonZero ? $"{Parenthesize(bits)} != 0u" : $"{Parenthesize(bits)} == 0u";
 	}
@@ -949,7 +962,11 @@ internal sealed partial class UShaderFunctionToHlsl
 	public static string Read(UsilOperand operand, UsilValueKind kind, bool allowScalar = false)
 	{
 		string value;
-		if (operand.IsImmediate)
+		if (operand.InlineExpression is { } inline)
+		{
+			value = ReadInline(operand, inline, kind, allowScalar);
+		}
+		else if (operand.IsImmediate)
 		{
 			value = Literal(operand, kind, false, allowScalar);
 		}
@@ -1102,7 +1119,7 @@ internal sealed partial class UShaderFunctionToHlsl
 			{
 				depth--;
 			}
-			else if (depth == 0 && c is ' ' or '-' or '+' or '?' or '~' or '!')
+			else if (depth == 0 && c is ' ' or '-' or '+' or '?' or '~' or '!' && !IsExponentSign(value, i))
 			{
 				return $"({value})";
 			}
@@ -1112,6 +1129,11 @@ internal sealed partial class UShaderFunctionToHlsl
 
 	private void Assign(UsilInstruction inst, string value, UsilValueKind kind)
 	{
+		value = WithoutOuterParentheses(value);
+		if (CaptureAssignment(inst, value, kind))
+		{
+			return;
+		}
 		UsilOperand? dest = inst.DestOperand;
 		if (dest is null || dest.OperandType == UsilOperandType.Null)
 		{
@@ -1270,6 +1292,10 @@ internal sealed partial class UShaderFunctionToHlsl
 
 	private void AppendLine(string line)
 	{
+		if (CaptureLine())
+		{
+			return;
+		}
 		stringBuilder.Append(baseIndent);
 		stringBuilder.Append('\t', Math.Max(indentLevel, 0));
 		stringBuilder.Append(line);

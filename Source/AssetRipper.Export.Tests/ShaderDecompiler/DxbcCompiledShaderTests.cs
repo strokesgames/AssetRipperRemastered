@@ -96,7 +96,7 @@ internal class DxbcCompiledShaderTests
 		string hlsl = ConvertToHlsl("""
 			float4 main(float4 v : TEXCOORD0) : SV_Target
 			{
-				return pow(abs(v), 2.2);
+				return exp2(log2(abs(v)) + 1.0);
 			}
 			""", "ps_4_0");
 

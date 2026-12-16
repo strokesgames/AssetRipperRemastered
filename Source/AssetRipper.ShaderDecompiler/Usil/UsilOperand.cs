@@ -45,6 +45,8 @@ internal sealed class UsilOperand
 		ValueKind = original.ValueKind;
 		IntegerStorage = original.IntegerStorage;
 		LaneStorage = original.LaneStorage is null ? null : [.. original.LaneStorage];
+		InlinedDefinition = original.InlinedDefinition;
+		InlineExpression = original.InlineExpression;
 	}
 
 	/// <summary>
@@ -167,6 +169,16 @@ internal sealed class UsilOperand
 	/// The storage of each selected component when some are kept as <c>uint</c> and some as float, otherwise null.
 	/// </summary>
 	public UsilValueKind[]? LaneStorage { get; set; }
+
+	/// <summary>
+	/// The instruction whose value this read takes as an inline expression, see <see cref="UsilInstruction.IsInlined"/>, or null.
+	/// </summary>
+	public UsilInstruction? InlinedDefinition { get; set; }
+
+	/// <summary>
+	/// The HLSL of <see cref="InlinedDefinition"/>, set by the HLSL writer on the copy of the operand it writes, or null.
+	/// </summary>
+	public HlslInlineExpression? InlineExpression { get; set; }
 
 	/// <summary>
 	/// Whether the operand is an immediate.
