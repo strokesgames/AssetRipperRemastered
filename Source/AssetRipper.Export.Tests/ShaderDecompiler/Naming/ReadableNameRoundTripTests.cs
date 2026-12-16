@@ -244,6 +244,25 @@ internal class ReadableNameRoundTripTests
 	}
 
 	[Test]
+	public async Task IntegerInterpolatorsAreReadThroughTheirRegisterVariable()
+	{
+		// Read directly, the compiler would know the value's range from the branch and drop the remainder.
+		ShaderRoundTrip.Result result = ShaderRoundTrip.Run("""
+			struct v2f { float4 pos : SV_POSITION; nointerpolation uint id : TEXCOORD0; float4 uv : TEXCOORD1; };
+			v2f vert(float4 p : POSITION, float4 uv : TEXCOORD0, uint id : SV_VertexID) { v2f o; o.pos = p; o.id = id; o.uv = uv; return o; }
+			float4 frag(v2f i) : SV_Target { [branch] if (i.id <= 99u) { return float((i.id / 10u) % 10u) * i.uv; } return i.uv; }
+			""");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Hlsl).Matches(@"float4 in\d+ = float4\(asfloat\(i\.\w+\)");
+			await Assert.That(result.Hlsl).DoesNotMatch(@"asuint\(i\.\w+\)");
+			await Assert.That(result.Hlsl).Contains("i.uv").Because("float interpolators are still read as their members");
+			await AssertSameProgram(result.Fragment, result.Hlsl);
+		}
+	}
+
+	[Test]
 	public async Task ValueThatUpdatesAnInlinedValueDeclaresTheVariable()
 	{
 		// The sum is written inside the product, which updates the same register: the variable is declared by the product,

@@ -380,8 +380,12 @@ internal sealed class HlslVariantWriter
 			{
 				continue;
 			}
-			// A bool member holds a mask that the register keeps as bits, so it is still copied through the register.
-			bool direct = !string.Equals(member.Type, "bool", StringComparison.Ordinal);
+			// A bool member holds a mask that the register keeps as bits, so it is still copied through the register. So is an
+			// integer interpolator: the compiler derives value ranges from integer inputs it reads directly and drops
+			// arithmetic they make redundant, such as a remainder of a quotient that a branch keeps small, which the original
+			// program, compiled from other code, kept.
+			bool direct = !string.Equals(member.Type, "bool", StringComparison.Ordinal)
+				&& (member.Kind == UsilValueKind.Float || !string.Equals(prefix, $"{FragmentInput}.", StringComparison.Ordinal));
 			for (int k = 0; k < source.ComponentCount && k < member.Width; k++)
 			{
 				lanes[(source.Register, source.FirstComponent + k)] = new HlslMemberLane($"{prefix}{member.Name}", member.Name, k, member.Width, member.Kind, direct);
