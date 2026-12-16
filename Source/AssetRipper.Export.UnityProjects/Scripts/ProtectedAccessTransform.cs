@@ -14,8 +14,8 @@ namespace AssetRipper.Export.UnityProjects.Scripts;
 /// The usual case is a static RPC handler that Netcode for GameObjects added to a game class, which writes
 /// <c>target.__rpc_exec_stage</c> through a <c>NetworkBehaviour</c> parameter and becomes <c>((Player)target).__rpc_exec_stage</c>.
 /// Netcode only calls the handler with an instance of the class that declares it, and the handler casts the receiver
-/// to that class to call the RPC anyway, so the cast does not change what the code does. A null receiver still throws
-/// <see cref="NullReferenceException"/> at the access, because a cast lets null through.
+/// to that class to call the RPC anyway, so for every call Netcode makes the cast does not change what the code does.
+/// A null receiver still throws <see cref="NullReferenceException"/> at the access, because a cast lets null through.
 /// <para>
 /// Only accesses in static members are changed, and only when <see cref="ProtectedAccess"/> decides that the compiler
 /// rejects them and that the cast makes them compile without changing the member they bind to.
