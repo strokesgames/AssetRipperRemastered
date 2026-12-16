@@ -1,14 +1,15 @@
+using AssetRipper.Export.Tests.ShaderDecompiler.SrpBatcher;
 using AssetRipper.Primitives;
 using AssetRipper.ShaderDecompiler;
 using AssetRipper.ShaderDecompiler.Blobs;
 using AssetRipper.ShaderDecompiler.Hlsl;
 using AssetRipper.ShaderDecompiler.Hlsl.Libraries;
 using AssetRipper.ShaderDecompiler.Results;
+using AssetRipper.ShaderDecompiler.ShaderLab;
 using AssetRipper.ShaderDecompiler.Usil;
 using AssetRipper.ShaderDecompiler.Validation;
 using AssetRipper.SourceGenerated.Classes.ClassID_48;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
-using AssetRipper.Export.Tests.ShaderDecompiler.SrpBatcher;
 
 namespace AssetRipper.Export.Tests.ShaderDecompiler.Libraries;
 
@@ -29,7 +30,7 @@ internal class LibraryIncludeTests
 		64 float4x4 unity_WorldToObject
 		resource TextureCube unity_SpecCube0
 		sampler SamplerState samplerunity_SpecCube0
-		""", "INSTANCING_ON", "TransformObjectToWorld real");
+		""", "INSTANCING_ON", "TransformObjectToWorld real _FOG_FRAGMENT");
 
 	[Test]
 	public async Task LibraryLayoutIsRead()
@@ -139,6 +140,82 @@ internal class LibraryIncludeTests
 	}
 
 	[Test]
+	public async Task KeywordNamedLikeANameOfTheLibraryKeepsItOut()
+	{
+		// Unity defines the keywords before the include, and a library macro with a keyword's name would also change which
+		// variant the selection after the include picks.
+		List<HlslDeclarationBuilder.Stage> stages = [Stage(("UnityPerDraw", 0, 128, [("unity_ObjectToWorld", 0, 16)]))];
+		HlslDeclarationBuilder macro = Build(stages, [], "_FOG_FRAGMENT");
+		HlslDeclarationBuilder variable = Build(stages, [], "_ProjectionParams");
+		HlslDeclarationBuilder other = Build(stages, [], "_ALPHATEST_ON");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(macro.LibraryRejection).IsEqualTo("The keyword _FOG_FRAGMENT is a name the library defines.");
+			await Assert.That(macro.GlobalDeclarations).DoesNotContain("#include");
+			await Assert.That(macro.GlobalDeclarations).Contains("cbuffer UnityPerDraw");
+			await Assert.That(variable.LibraryRejection).IsEqualTo("The keyword _ProjectionParams is a name the library defines.");
+			await Assert.That(other.IncludedLibrary).IsSameReferenceAs(Library);
+		}
+	}
+
+	[Test]
+	public async Task PassWithAKeywordNamedLikeALibraryMacroDeclaresEverything()
+	{
+		UnityVersion version = new(6000, 0, 79);
+		ShaderDecompilerOptions options = new();
+		options.LibraryIncludes = true;
+		IShader plain = SrpBatcherShaderBuilder.CreateShader(version, null, null, (PlainPass, [[], ["_DETAIL"]]));
+		IShader macro = SrpBatcherShaderBuilder.CreateShader(version, null, null, (PlainPass, [[], ["LIGHTMAP_OFF"]]));
+
+		string plainProgram = ShaderDecompilation.Decompile(plain, options).Passes[0].HlslProgram;
+		string macroProgram = ShaderDecompilation.Decompile(macro, options).Passes[0].HlslProgram;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(ShaderLibraryCatalog.BuiltInVariables6000.Identifiers.Contains("LIGHTMAP_OFF")).IsTrue();
+			await Assert.That(plainProgram).Contains($"#include \"{ShaderLibraryTablesTests.BuiltInVariables}\"").Because(plainProgram);
+			await Assert.That(macroProgram).DoesNotContain("#include").Because(macroProgram);
+			await Assert.That(macroProgram).Contains("cbuffer UnityPerDraw");
+		}
+	}
+
+	[Test]
+	public async Task SharedLayoutMemberNamedLikeALibraryVariableKeepsTheLibraryOut()
+	{
+		// Another pass reads _ProjectionParams from the material buffer, so this pass declares it there as well.
+		SubShaderBufferLayouts layouts = SubShaderBufferLayouts.Create([CreateBuffer("UnityPerMaterial", 32, [("_Color", 0, 4), ("_ProjectionParams", 16, 4)])]);
+		HlslDeclarationBuilder builder = BuildVariants(
+			[[Stage(("$Globals", 0, 32, [("_Time", 0, 4)]), ("UnityPerMaterial", 1, 32, [("_Color", 0, 4)]))]],
+			layouts,
+			["float4 x = _Time * _Color;"]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(builder.SharedLayoutExtraMembers["UnityPerMaterial"]).IsEquivalentTo(new[] { "_ProjectionParams" });
+			await Assert.That(builder.LibraryRejection).IsEqualTo("_ProjectionParams is declared by the pass and by the library.");
+			await Assert.That(builder.GlobalDeclarations).DoesNotContain("#include");
+		}
+	}
+
+	[Test]
+	public async Task NameAVariantDeclaresItselfKeepsTheLibraryOutEvenWhenAnotherVariantReadsItFromTheLibrary()
+	{
+		// After the include, the second variant would declare _ProjectionParams a second time.
+		HlslDeclarationBuilder builder = BuildVariants(
+		[
+			[Stage(("$Globals", 0, 32, [("_Time", 0, 4), ("_ProjectionParams", 16, 4)]))],
+			[Stage(("$Globals", 0, 32, [("_Time", 0, 4)]), ("Custom", 1, 16, [("_ProjectionParams", 0, 4)]))],
+		], null, []);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(builder.LibraryRejection).IsEqualTo("_ProjectionParams is declared by the pass and by the library.");
+			await Assert.That(builder.IncludedLibrary).IsNull();
+		}
+	}
+
+	[Test]
 	public async Task GeneratedTablesDescribeTheUnity6Libraries()
 	{
 		ShaderLibrary universal = ShaderLibraryCatalog.UniversalCore17;
@@ -200,10 +277,16 @@ internal class LibraryIncludeTests
 		return ShaderLibraryCatalog.Select(shader.ParsedForm!.SubShaders[0], shader.ParsedForm.SubShaders[0].Passes[0], shader.Collection.Version);
 	}
 
-	private static HlslDeclarationBuilder Build(List<HlslDeclarationBuilder.Stage> stages, IReadOnlyList<string> code)
+	private static HlslDeclarationBuilder Build(List<HlslDeclarationBuilder.Stage> stages, IReadOnlyList<string> code, params string[] keywords)
 	{
-		HlslDeclarationBuilder builder = new([stages]);
-		builder.SetSharedLayouts(null, code);
+		return BuildVariants([stages], null, code, keywords);
+	}
+
+	private static HlslDeclarationBuilder BuildVariants(List<IReadOnlyList<HlslDeclarationBuilder.Stage>> variants, SubShaderBufferLayouts? layouts, IReadOnlyList<string> code, params string[] keywords)
+	{
+		HlslDeclarationBuilder builder = new(variants);
+		builder.SetSharedLayouts(layouts, code);
+		builder.SetKeywords(keywords);
 		builder.SetLibrary(Library);
 		builder.Build(0);
 		return builder;
@@ -218,17 +301,25 @@ internal class LibraryIncludeTests
 		UShaderProgram program = new();
 		foreach ((string name, int register, int size, (string Name, int Offset, int Components)[] members) in buffers)
 		{
-			List<ConstantBufferParameter> parameterList = [];
-			foreach ((string memberName, int offset, int components) in members)
-			{
-				parameterList.Add(components == 16
-					? new ConstantBufferParameter(memberName, ShaderParamType.Float, 4, 4, true, 0, offset)
-					: new ConstantBufferParameter(memberName, ShaderParamType.Float, 1, components, false, 0, offset));
-			}
-			parameters.ConstantBuffers.Add(new ConstantBuffer(name, size, false, parameterList, []));
+			parameters.ConstantBuffers.Add(CreateBuffer(name, size, members));
 			parameters.ConstantBufferBindings.Add(new BufferBinding(name, register, 0));
 			program.ConstantBufferSizes[register] = (size + 15) / 16;
 		}
 		return new HlslDeclarationBuilder.Stage(program, parameters);
+	}
+
+	/// <summary>
+	/// A buffer with the given members: name, offset and component count (16 for a float4x4).
+	/// </summary>
+	private static ConstantBuffer CreateBuffer(string name, int size, (string Name, int Offset, int Components)[] members)
+	{
+		List<ConstantBufferParameter> parameterList = [];
+		foreach ((string memberName, int offset, int components) in members)
+		{
+			parameterList.Add(components == 16
+				? new ConstantBufferParameter(memberName, ShaderParamType.Float, 4, 4, true, 0, offset)
+				: new ConstantBufferParameter(memberName, ShaderParamType.Float, 1, components, false, 0, offset));
+		}
+		return new ConstantBuffer(name, size, false, parameterList, []);
 	}
 }

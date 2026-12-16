@@ -14,9 +14,10 @@ namespace AssetRipper.ShaderDecompiler.Hlsl;
 /// use at the library's offset with the library's type, and the library's size); each global the pass uses that the
 /// library declares is at the library's offset in <c>$Globals</c>, and the pass's other globals come after the library's;
 /// textures and samplers of the library have its types; the compiler gives every constant buffer, texture and sampler its
-/// original register when the library's declarations come first; and no name of the pass's own declarations or code is one
-/// the library defines (a function, a type or a macro for any graphics API). The original programs show this when the
-/// original source included the same library first.
+/// original register when the library's declarations come first; no name of the pass's own declarations or code is one
+/// the library defines (a function, a type or a macro for any graphics API), and no name the pass still declares is one the
+/// library declares; and no keyword of the pass is a name of the library (see <see cref="SetKeywords"/>). The original
+/// programs show this when the original source included the same library first.
 /// </para>
 /// <para>
 /// The pass then starts with the <c>#include</c> and declares only the rest. Otherwise, nothing changes.
@@ -115,6 +116,17 @@ internal sealed partial class HlslDeclarationBuilder
 	/// <returns>Null when it can, otherwise the reason it cannot.</returns>
 	private string? Plan(ShaderLibrary included, List<VariantItems> variantItems, out HashSet<string>? dropped, out List<IReadOnlyList<string>?>? globals)
 	{
+		dropped = null;
+		globals = null;
+		// Unity defines the keywords before the library is included, and a macro of the library with a keyword's name would
+		// also change which variant the selection after the include picks.
+		foreach (string keyword in passKeywords.Order(StringComparer.Ordinal))
+		{
+			if (included.Identifiers.Contains(keyword) || included.Names.Contains(keyword))
+			{
+				return $"The keyword {keyword} is a name the library defines.";
+			}
+		}
 		dropped = new HashSet<string>(StringComparer.Ordinal);
 		globals = [];
 		HashSet<string> provided = new(StringComparer.Ordinal);
@@ -146,7 +158,7 @@ internal sealed partial class HlslDeclarationBuilder
 		}
 
 		HashSet<string> code = CollectIdentifiers(codeTexts);
-		foreach (string name in code.Concat(remainingNames))
+		foreach (string name in code)
 		{
 			if (included.Identifiers.Contains(name) && !IsSemantic(name))
 			{
@@ -155,6 +167,19 @@ internal sealed partial class HlslDeclarationBuilder
 			if (included.Names.Contains(name) && !provided.Contains(name))
 			{
 				return $"{name} is declared by the library but not used from it.";
+			}
+		}
+		// The pass's own remaining declarations come after the include, so none of them may take a name of the library,
+		// not even one the pass reads from the library elsewhere.
+		foreach (string name in remainingNames.Order(StringComparer.Ordinal))
+		{
+			if (included.Identifiers.Contains(name) && !IsSemantic(name))
+			{
+				return $"{name} is a name the library defines.";
+			}
+			if (included.Names.Contains(name))
+			{
+				return $"{name} is declared by the pass and by the library.";
 			}
 		}
 		return CheckRegisters(included, variantItems, dropped);
@@ -186,6 +211,8 @@ internal sealed partial class HlslDeclarationBuilder
 			{
 				remainingNames.Add(field.Name);
 			}
+			// The declaration can hold more than the programs record, such as the members of a shared layout that only other passes read.
+			remainingNames.UnionWith(GetDeclaredNames(item));
 			return included.Identifiers.Contains(name) ? $"The buffer name {name} is a name the library defines." : null;
 		}
 		if (layout.HasConflict || RoundUp(layout.Size) != RoundUp(buffer.Size))
