@@ -81,4 +81,59 @@ internal class ComputeShaderTesterTests
 			Directory.Delete(output, true);
 		}
 	}
+
+	[Test]
+	public async Task ReferenceOptionNamesTheDirect3DBuild()
+	{
+		TesterOptions? options = TesterOptions.Parse(["Game.apk", "--out", "Output", "--compute", "--reference", "Windows"]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(options).IsNotNull();
+			await Assert.That(options!.Reference).IsEqualTo("Windows");
+			await Assert.That(options.Inputs).IsEquivalentTo(["Game.apk"]);
+		}
+	}
+
+	private const string ReferenceSource = """
+		RWStructuredBuffer<uint> _Out;
+		[numthreads(4, 1, 1)]
+		void CSMain(uint3 id : SV_DispatchThreadID)
+		{
+			_Out[id.x] = id.x;
+		}
+		""";
+
+	[Test]
+	public async Task KernelsOfOtherGraphicsApisAreComparedWithTheReferenceBuild()
+	{
+		byte[] direct3D = ComputeRoundTrip.Compile(ReferenceSource, "CSMain", []);
+		IComputeShader windows = ComputeTestShaders.Create(AssetCreator.CreateCollection(ComputeTestShaders.Version), "Ids", ComputeRenderer.Direct3D11,
+			("CSMain", [new ComputeTestShaders.Program(direct3D, [""], [], [("_Out", 0, -1)])], []));
+		VulkanComputeKernels kernel = new();
+		uint output = kernel.StorageBuffer("_Out_origX0X", 0, 1, true);
+		uint function = kernel.Begin();
+		uint id = kernel.LoadThreadIdX();
+		kernel.Builder.Store(kernel.Word(output, id, 0), id);
+		ComputeTestShaders.Program vulkanProgram = new(kernel.End(function, 4, 1, 1), [""], [], [("_Out", VulkanComputeKernels.ViewBinding(0), -1)], ThreadGroupSize: [4, 1, 1]);
+		IComputeShader android = ComputeTestShaders.Create(AssetCreator.CreateCollection(ComputeTestShaders.Version), "Ids", ComputeRenderer.Vulkan, ("CSMain", [vulkanProgram], []));
+		Dictionary<string, AssetRipper.ShaderDecompiler.Results.StageReport> reference = new(StringComparer.Ordinal);
+		ComputeShaderTestRunner.AddReferenceStages(reference, windows);
+		ShaderDecompilerOptions decompilerOptions = new();
+		decompilerOptions.KeepOriginalPrograms = true;
+
+		ShaderTestResult withReference = ComputeShaderTestRunner.Test(android, "shaders/Ids.compute", decompilerOptions, true, D3DShaderCompiler.EnableBackwardsCompatibility, reference);
+		ShaderTestResult without = ComputeShaderTestRunner.Test(android, "shaders/Ids.compute", decompilerOptions, true, D3DShaderCompiler.EnableBackwardsCompatibility);
+		CompileResult compared = withReference.Compiles.Values.Single().Single();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(reference.Keys).IsEquivalentTo([ComputeShaderTestRunner.GetReferenceKey("Ids", 0, "CSMain", [])]);
+			await Assert.That(compared.Success).IsTrue().Because(compared.Messages);
+			await Assert.That(compared.Match).IsNotNull();
+			await Assert.That(compared.Match!.InterfaceMatches).IsTrue().Because(string.Join("; ", compared.Match.Mismatches));
+			await Assert.That(compared.Match.OpcodeSimilarity).IsEqualTo(1.0);
+			await Assert.That(without.Compiles.Values.Single().Single().Match).IsNull();
+		}
+	}
 }

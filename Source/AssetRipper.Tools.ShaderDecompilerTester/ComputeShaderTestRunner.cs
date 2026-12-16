@@ -115,29 +115,37 @@ internal static class ComputeShaderTestRunner
 	{
 		Logger.Info(LogCategory.General, $"Loading the reference build {options.Reference}");
 		using GameStructure gameStructure = GameStructure.Load([options.Reference!], LocalFileSystem.Instance, new CoreConfiguration());
-		ShaderDecompilerOptions decompilerOptions = new();
-		decompilerOptions.KeepOriginalPrograms = true;
 		Dictionary<string, StageReport> stages = new(StringComparer.Ordinal);
 		foreach (IComputeShader shader in gameStructure.FileCollection.FetchAssets().OfType<IComputeShader>())
 		{
-			if (options.Filter is not null && !shader.Name.String.Contains(options.Filter, StringComparison.OrdinalIgnoreCase))
+			if (options.Filter is null || shader.Name.String.Contains(options.Filter, StringComparison.OrdinalIgnoreCase))
 			{
-				continue;
-			}
-			ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader, decompilerOptions);
-			for (int k = 0; k < result.Passes.Count; k++)
-			{
-				foreach (VariantReport variant in result.Passes[k].Variants)
-				{
-					if (variant.Stages.FirstOrDefault() is { HasOriginalProgram: true } stage)
-					{
-						stages.TryAdd(GetReferenceKey(result.ShaderName, k, result.Passes[k].Name, variant.Keywords), stage);
-					}
-				}
+				AddReferenceStages(stages, shader);
 			}
 		}
 		Logger.Info(LogCategory.General, $"The reference build has {stages.Count} Direct3D kernel variants");
 		return stages;
+	}
+
+	/// <summary>
+	/// Decompiles a compute shader of a reference build and adds the Direct3D program of each of its kernel variants to
+	/// <paramref name="stages"/>, by <see cref="GetReferenceKey"/>.
+	/// </summary>
+	public static void AddReferenceStages(Dictionary<string, StageReport> stages, IComputeShader shader)
+	{
+		ShaderDecompilerOptions decompilerOptions = new();
+		decompilerOptions.KeepOriginalPrograms = true;
+		ShaderDecompilationResult result = ComputeShaderDecompilation.Decompile(shader, decompilerOptions);
+		for (int k = 0; k < result.Passes.Count; k++)
+		{
+			foreach (VariantReport variant in result.Passes[k].Variants)
+			{
+				if (variant.Stages.FirstOrDefault() is { HasOriginalProgram: true } stage)
+				{
+					stages.TryAdd(GetReferenceKey(result.ShaderName, k, result.Passes[k].Name, variant.Keywords), stage);
+				}
+			}
+		}
 	}
 
 	private static void CompileKernels(ShaderTestResult testResult, uint flags, IReadOnlyDictionary<string, StageReport>? reference)
