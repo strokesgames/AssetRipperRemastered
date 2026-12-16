@@ -17,6 +17,8 @@ internal static class Program
 		  --no-compile          Skip the D3DCompile check
 		  --compute             Test compute shaders instead of shaders (kernels compiled as cs_5_0)
 		  --dump-programs       Write the original and recompiled DXBC of every compiled stage to <folder>/programs
+		  --dxc                 Compile stages decompiled from DXIL with DXC for the original profile and compare the
+		                        DXIL (dxcompiler.dll from ASSETRIPPER_DXC_PATH, a Unity editor or the Windows SDK)
 		Writes one .shader file per shader to <folder>/shaders, plus report.json and summary.txt.
 		""";
 

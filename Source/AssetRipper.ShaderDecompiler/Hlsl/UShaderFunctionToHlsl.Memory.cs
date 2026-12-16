@@ -389,7 +389,9 @@ internal sealed partial class UShaderFunctionToHlsl
 			}
 			else if (memory is not null || view is { Type: UsilResourceType.StructuredBuffer })
 			{
-				location = StructuredDword(inst, target, SelectLanes(address, [0]), SelectLanes(address, [1]), 0);
+				// Memory of single dword elements can be addressed by the element index alone, without a byte offset.
+				UsilOperand offset = memory is { IsDwordArray: true } && address.GetValueCount() == 1 ? new UsilOperand(0) : SelectLanes(address, [1]);
+				location = StructuredDword(inst, target, SelectLanes(address, [0]), offset, 0);
 			}
 			else
 			{

@@ -45,6 +45,17 @@ internal sealed class DxilModuleInfo
 	public List<DxilSignatureElement> Outputs { get; } = [];
 
 	/// <summary>
+	/// The patch constant signature elements by id: the outputs of a hull shader's patch constant function, the patch
+	/// constant inputs of a domain shader.
+	/// </summary>
+	public List<DxilSignatureElement> PatchConstants { get; } = [];
+
+	/// <summary>
+	/// The stage properties of the entry point.
+	/// </summary>
+	public DxilStageProperties StageProperties { get; private set; } = new();
+
+	/// <summary>
 	/// The resources of every class.
 	/// </summary>
 	public List<DxilResource> Resources { get; } = [];
@@ -82,7 +93,9 @@ internal sealed class DxilModuleInfo
 		{
 			ReadSignature(signatures.GetNode(0), info.Inputs);
 			ReadSignature(signatures.GetNode(1), info.Outputs);
+			ReadSignature(signatures.GetNode(2), info.PatchConstants);
 		}
+		info.StageProperties = DxilStageProperties.Read(entry.GetNode(4));
 		LlvmMetadataNode? resources = entry.GetNode(3) ?? module.GetNamedMetadata("dx.resources").FirstOrDefault() as LlvmMetadataNode;
 		if (resources is not null)
 		{
@@ -92,6 +105,23 @@ internal sealed class DxilModuleInfo
 			ReadResources(resources.GetNode(3), DxilResourceClass.Sampler, info.Resources);
 		}
 		return info;
+	}
+
+	/// <summary>
+	/// Reads the <c>dx.resources</c> list of <paramref name="module"/> without its entry point, for modules whose functions
+	/// have no bodies, such as the reflection module DXC writes to the STAT part.
+	/// </summary>
+	internal static List<DxilResource> ReadResourceList(LlvmModule module)
+	{
+		List<DxilResource> resources = [];
+		if (module.GetNamedMetadata("dx.resources").FirstOrDefault() is LlvmMetadataNode list)
+		{
+			ReadResources(list.GetNode(0), DxilResourceClass.ShaderResource, resources);
+			ReadResources(list.GetNode(1), DxilResourceClass.UnorderedAccess, resources);
+			ReadResources(list.GetNode(2), DxilResourceClass.ConstantBuffer, resources);
+			ReadResources(list.GetNode(3), DxilResourceClass.Sampler, resources);
+		}
+		return resources;
 	}
 
 	private static void ReadSignature(LlvmMetadataNode? list, List<DxilSignatureElement> elements)

@@ -282,7 +282,8 @@ internal sealed partial class DxilToUsil
 					[UsilWideKind.Double, UsilWideKind.Double, UsilWideKind.Double], Read(arguments[1]), Read(arguments[2]), Read(arguments[3]));
 				return true;
 			case DxilOpCode.FMad when IsDouble(instruction.Type):
-				DefineWide(instruction, "({0}) * ({1}) + {2}", UsilWideKind.Double, [UsilValueKind.UInt, UsilValueKind.UInt, UsilValueKind.UInt],
+				// As for floats, mad compiles back to FMad with DXC, where a * b + c would be a separate multiply and add.
+				DefineWide(instruction, "mad({0}, {1}, {2})", UsilWideKind.Double, [UsilValueKind.UInt, UsilValueKind.UInt, UsilValueKind.UInt],
 					[UsilWideKind.Double, UsilWideKind.Double, UsilWideKind.Double], Read(arguments[1]), Read(arguments[2]), Read(arguments[3]));
 				return true;
 			case DxilOpCode.Countbits when IsWideInteger(arguments[1].Type):

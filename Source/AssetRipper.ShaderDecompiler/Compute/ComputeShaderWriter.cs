@@ -147,6 +147,11 @@ internal sealed class ComputeShaderWriter
 		{
 			text.AppendLine($"#pragma kernel {kernel.Name} {GetKernelMacro(kernel)}");
 		}
+		// Kernels with Shader Model 6 functions, such as wave operations, need DXC, as the original did.
+		foreach (string line in ShaderModel6Pragmas.Build(blocks.Select(b => b.Converted?.Program)))
+		{
+			text.AppendLine(line);
+		}
 		foreach (string line in BuildKeywordPragmas())
 		{
 			text.AppendLine(line);
