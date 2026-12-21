@@ -23,6 +23,8 @@ public sealed class SerializedFile : FileBase
 	private LocalSerializedObjectIdentifier[]? m_scriptTypes;
 	private SerializedTypeReference[]? m_refTypes;
 	private TypeTree[]? m_sharedSubtrees;
+	private DataComponentOwner[]? m_dataComponentOwners;
+	private DataComponentPrefabFields[]? m_dataComponentPrefabFields;
 
 	public FormatVersion Generation { get; private set; }
 	public UnityVersion Version { get; private set; }
@@ -66,12 +68,10 @@ public sealed class SerializedFile : FileBase
 	public ReadOnlySpan<LocalSerializedObjectIdentifier> ScriptTypes => m_scriptTypes;
 	public IReadOnlyList<SerializedTypeReference> RefTypes => m_refTypes ?? [];
 	public ReadOnlySpan<TypeTree> SharedSubtrees => m_sharedSubtrees;
+	public ReadOnlySpan<DataComponentOwner> DataComponentOwners => m_dataComponentOwners;
+	public ReadOnlySpan<DataComponentPrefabFields> DataComponentPrefabFields => m_dataComponentPrefabFields;
 	public bool HasTypeTree { get; private set; }
 	public Utf8String UserInformation { get; private set; } = Utf8String.Empty;
-	/// <summary>
-	/// The data component tables of generation 27 and later. They are kept so that the file is written back unchanged.
-	/// </summary>
-	public DataComponentMetadata DataComponents { get; private set; } = DataComponentMetadata.Empty;
 
 	/// <summary>Loads available hash-named blobs from a .typetreedata archive, without inlining them on write.</summary>
 	public void ResolveExternalTypeTrees(IReadOnlyDictionary<string, ResourceFile> blobs)
@@ -153,9 +153,10 @@ public sealed class SerializedFile : FileBase
 		m_scriptTypes = metadata.ScriptTypes;
 		m_refTypes = metadata.RefTypes;
 		m_sharedSubtrees = metadata.SharedSubtrees;
+		m_dataComponentOwners = metadata.DataComponentOwners;
+		m_dataComponentPrefabFields = metadata.DataComponentPrefabFields;
 		HasTypeTree = metadata.EnableTypeTree;
 		UserInformation = metadata.UserInformation;
-		DataComponents = metadata.DataComponents;
 	}
 
 	public override void Write(Stream stream)
@@ -179,9 +180,10 @@ public sealed class SerializedFile : FileBase
 			ScriptTypes = m_scriptTypes ?? [],
 			RefTypes = m_refTypes ?? [],
 			SharedSubtrees = m_sharedSubtrees ?? [],
+			DataComponentOwners = m_dataComponentOwners ?? [],
+			DataComponentPrefabFields = m_dataComponentPrefabFields ?? [],
 			EnableTypeTree = HasTypeTree,
 			UserInformation = UserInformation,
-			DataComponents = DataComponents,
 		};
 		long metadataPosition;
 		long metadataSize;
@@ -264,6 +266,8 @@ public sealed class SerializedFile : FileBase
 			m_scriptTypes = builder.ScriptTypes.ToArray(),
 			m_refTypes = builder.RefTypes.ToArray(),
 			m_sharedSubtrees = builder.SharedSubtrees.ToArray(),
+			m_dataComponentOwners = builder.DataComponentOwners.ToArray(),
+			m_dataComponentPrefabFields = builder.DataComponentPrefabFields.ToArray(),
 			HasTypeTree = builder.HasTypeTree,
 			UserInformation = builder.UserInformation,
 		};

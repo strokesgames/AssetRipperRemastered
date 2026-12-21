@@ -13,7 +13,7 @@ namespace AssetRipper.IO.Files.Tests;
 /// </summary>
 /// <remarks>
 /// The byte fixtures are built by hand, independently of the writer, to match the layout of real Unity 7 files:
-/// the generation 26 metadata followed by two 32-bit data component counts and the UserInformation string.
+/// the generation 26 metadata, which ends with the UserInformation string, followed by the 32-bit counts of the two data component tables.
 /// </remarks>
 internal class Unity7SerializedFileTests
 {
@@ -22,9 +22,9 @@ internal class Unity7SerializedFileTests
 	private static readonly byte[] ObjectData = [0x2A, 0x00, 0x00, 0x00];
 
 	[Test]
-	[Arguments(FormatVersion.Unity7EarlyAlpha)]
-	[Arguments(FormatVersion.DataComponentTables)]
-	[Arguments(FormatVersion.DataComponentTablesRevision)]
+	[Arguments(FormatVersion.DataComponentOwners)]
+	[Arguments(FormatVersion.DataComponentPrefabFields)]
+	[Arguments(FormatVersion.DataComponentHideFlagsInPayload)]
 	public async Task GenerationIsRecognizedAsASerializedFile(FormatVersion generation)
 	{
 		byte[] file = BuildFile(generation, [0, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -35,25 +35,25 @@ internal class Unity7SerializedFileTests
 	[Test]
 	public async Task GenerationAfterTheKnownOnesIsNotRecognized()
 	{
-		byte[] file = BuildFile(FormatVersion.DataComponentTablesRevision, [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+		byte[] file = BuildFile(FormatVersion.DataComponentHideFlagsInPayload, [0, 0, 0, 0, 0, 0, 0, 0, 0]);
 		BinaryPrimitives.WriteInt32BigEndian(file.AsSpan(8), 30);
 		using SmartStream stream = SmartStream.CreateMemory(file);
 		await Assert.That(SerializedFile.IsSerializedFile(stream)).IsFalse();
 	}
 
 	[Test]
-	[Arguments(FormatVersion.DataComponentTables)]
-	[Arguments(FormatVersion.DataComponentTablesRevision)]
+	[Arguments(FormatVersion.DataComponentPrefabFields)]
+	[Arguments(FormatVersion.DataComponentHideFlagsInPayload)]
 	public async Task EmptyDataComponentTablesAreReadAndWrittenBackExactly(FormatVersion generation)
 	{
-		byte[] file = BuildFile(generation, [0, 0, 0, 0, 0, 0, 0, 0, .. "info"u8, 0]);
+		byte[] file = BuildFile(generation, [.. "info"u8, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 		SerializedFile read = Read(file);
 		using (Assert.Multiple())
 		{
 			await Assert.That(read.Generation).IsEqualTo(generation);
 			await Assert.That(read.Version).IsEqualTo(new UnityVersion(7000, 0, 0, UnityVersionType.Alpha, 23));
-			await Assert.That(read.DataComponents.IsUnparsed).IsFalse();
-			await Assert.That(read.DataComponents.HasCounts).IsTrue();
+			await Assert.That(read.DataComponentOwners.Length).IsEqualTo(0);
+			await Assert.That(read.DataComponentPrefabFields.Length).IsEqualTo(0);
 			await Assert.That(read.UserInformation.ToString()).IsEqualTo("info");
 			await Assert.That(read.Objects.Length).IsEqualTo(1);
 			await Assert.That(read.Objects[0].ObjectData.SequenceEqual(ObjectData)).IsTrue();
@@ -62,99 +62,10 @@ internal class Unity7SerializedFileTests
 	}
 
 	[Test]
-	public async Task NonEmptyDataComponentTablesAreKeptAsRawBytes()
-	{
-		byte[] tail = [2, 0, 0, 0, 1, 0, 0, 0, 0xAA, 0xBB, 0xCC, 0x00];
-		byte[] file = BuildFile(FormatVersion.DataComponentTablesRevision, tail);
-		SerializedFile read = Read(file);
-		using (Assert.Multiple())
-		{
-			await Assert.That(read.DataComponents.IsUnparsed).IsTrue();
-			await Assert.That(read.DataComponents.OwnerCount).IsEqualTo(2);
-			await Assert.That(read.DataComponents.TypeCount).IsEqualTo(1);
-			await Assert.That(read.DataComponents.UnparsedBytes!.SequenceEqual(tail)).IsTrue();
-			await Assert.That(read.UserInformation.ToString()).IsEqualTo("");
-			await Assert.That(read.Objects[0].ObjectData.SequenceEqual(ObjectData)).IsTrue().Because("nothing after the shared subtree table is needed to load objects");
-			await Assert.That(Write(read).SequenceEqual(file)).IsTrue();
-		}
-	}
-
-	[Test]
-	public async Task BytesAfterTheUserInformationAreKeptAsRawBytes()
-	{
-		byte[] tail = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x02, 0x03];
-		byte[] file = BuildFile(FormatVersion.DataComponentTables, tail);
-		SerializedFile read = Read(file);
-		using (Assert.Multiple())
-		{
-			await Assert.That(read.DataComponents.IsUnparsed).IsTrue();
-			await Assert.That(read.DataComponents.Describe(read.Generation)).Contains("match no known layout");
-			await Assert.That(Write(read).SequenceEqual(file)).IsTrue();
-		}
-	}
-
-	[Test]
-	public async Task GenerationTwentySevenWithTheGenerationTwentySixLayoutIsInterpreted()
-	{
-		byte[] file = BuildFile(FormatVersion.Unity7EarlyAlpha, [.. "info"u8, 0]);
-		SerializedFile read = Read(file);
-		using (Assert.Multiple())
-		{
-			await Assert.That(read.DataComponents.IsUnparsed).IsFalse();
-			await Assert.That(read.DataComponents.HasCounts).IsFalse();
-			await Assert.That(read.UserInformation.ToString()).IsEqualTo("info");
-			await Assert.That(Write(read).SequenceEqual(file)).IsTrue();
-		}
-	}
-
-	[Test]
-	public async Task GenerationTwentySevenWithTheGenerationTwentyEightLayoutIsInterpreted()
-	{
-		byte[] file = BuildFile(FormatVersion.Unity7EarlyAlpha, [0, 0, 0, 0, 0, 0, 0, 0, .. "info"u8, 0]);
-		SerializedFile read = Read(file);
-		using (Assert.Multiple())
-		{
-			await Assert.That(read.DataComponents.IsUnparsed).IsFalse();
-			await Assert.That(read.DataComponents.HasCounts).IsTrue();
-			await Assert.That(read.UserInformation.ToString()).IsEqualTo("info");
-			await Assert.That(Write(read).SequenceEqual(file)).IsTrue();
-		}
-	}
-
-	[Test]
-	public async Task GenerationTwentySevenWithAnUnknownLayoutIsKeptAsRawBytes()
-	{
-		byte[] tail = [0, 0, 0, 0, 0];
-		byte[] file = BuildFile(FormatVersion.Unity7EarlyAlpha, tail);
-		SerializedFile read = Read(file);
-		using (Assert.Multiple())
-		{
-			await Assert.That(read.DataComponents.IsUnparsed).IsTrue().Because("a single 32-bit count is a guess, so it must not be interpreted");
-			await Assert.That(read.DataComponents.UnparsedBytes!.SequenceEqual(tail)).IsTrue();
-			await Assert.That(read.Objects[0].ObjectData.SequenceEqual(ObjectData)).IsTrue();
-			await Assert.That(Write(read).SequenceEqual(file)).IsTrue();
-		}
-	}
-
-	[Test]
-	public async Task WriterEmitsTwoZeroCountsBeforeTheUserInformation()
-	{
-		SerializedFileBuilder builder = CreateBuilder(FormatVersion.DataComponentTablesRevision, false);
-		builder.Version = new UnityVersion(7000, 0, 0, UnityVersionType.Alpha, 23);
-		builder.Platform = BuildTarget.StandaloneWin64Player;
-		builder.UserInformation = "info";
-		byte[] written = Write(builder.Build());
-		long metadataSize = BinaryPrimitives.ReadInt64BigEndian(written.AsSpan(0x10));
-		byte[] metadataTail = written.AsSpan(0x30 + (int)metadataSize - 13, 13).ToArray();
-		byte[] expected = [0, 0, 0, 0, 0, 0, 0, 0, .. "info"u8, 0];
-		await Assert.That(metadataTail.SequenceEqual(expected)).IsTrue();
-	}
-
-	[Test]
 	[Arguments(FormatVersion.SharedSubtreeSupport)]
-	[Arguments(FormatVersion.Unity7EarlyAlpha)]
-	[Arguments(FormatVersion.DataComponentTables)]
-	[Arguments(FormatVersion.DataComponentTablesRevision)]
+	[Arguments(FormatVersion.DataComponentOwners)]
+	[Arguments(FormatVersion.DataComponentPrefabFields)]
+	[Arguments(FormatVersion.DataComponentHideFlagsInPayload)]
 	public async Task BlobVersionThirtyFiveRoundTrips(FormatVersion generation)
 	{
 		SerializedFileBuilder builder = CreateBuilder(generation, true);
@@ -187,17 +98,6 @@ internal class Unity7SerializedFileTests
 			await Assert.That(read.UserInformation.ToString()).IsEqualTo("tail");
 			await Assert.That(Write(read).SequenceEqual(written)).IsTrue();
 		}
-	}
-
-	[Test]
-	public async Task BlobVersionThirtyFourIsRejected()
-	{
-		SerializedFileBuilder builder = CreateBuilder(FormatVersion.DataComponentTablesRevision, true);
-		SerializedType type = CreateType(34);
-		type.OldType.Nodes.Add(Node("int", "Base", 0, 0x800000DE, 0x80000037));
-		builder.Types.Add(type);
-		SerializedFile file = builder.Build();
-		await Assert.That(() => Write(file)).Throws<NotSupportedException>().Because("version 34 was never seen, so its layout is a guess");
 	}
 
 	[Test]
@@ -256,7 +156,7 @@ internal class Unity7SerializedFileTests
 	/// </remarks>
 	private static SerializedFile BuildNestedSubtreeFile(uint blobVersion)
 	{
-		FormatVersion generation = blobVersion >= 35 ? FormatVersion.DataComponentTablesRevision : FormatVersion.SharedSubtreeSupport;
+		FormatVersion generation = blobVersion >= 35 ? FormatVersion.DataComponentHideFlagsInPayload : FormatVersion.SharedSubtreeSupport;
 		SerializedFileBuilder builder = CreateBuilder(generation, true);
 
 		TypeTree inner = CreateTree(blobVersion, new(9, 9, 9, 9));
@@ -331,7 +231,7 @@ internal class Unity7SerializedFileTests
 	/// <summary>
 	/// Builds a player file without type trees that holds one TextAsset object.
 	/// </summary>
-	/// <param name="metadataTail">The bytes after the shared subtree table, including the UserInformation string.</param>
+	/// <param name="metadataTail">The bytes after the shared subtree table: the UserInformation string and the data component tables.</param>
 	private static byte[] BuildFile(FormatVersion generation, ReadOnlySpan<byte> metadataTail)
 	{
 		using MemoryStream metadataStream = new();

@@ -50,7 +50,7 @@ public sealed class GameAssetFactory : AssetFactoryBase
 
 	public override IUnityObjectBase? ReadAsset(AssetInfo assetInfo, ReadOnlyArraySegment<byte> assetData, SerializedType? assetType, SerializedFile file)
 	{
-		DataComponentDiagnostics.ReportIfUnparsed(file);
+		DataComponentDiagnostics.ReportIfPresent(file);
 		if (assetInfo.Collection.Version.LessThan(3, 5))
 		{
 			//Assets with a stripped version can't be read.

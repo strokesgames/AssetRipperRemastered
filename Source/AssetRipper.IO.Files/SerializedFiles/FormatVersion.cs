@@ -97,28 +97,17 @@ public enum FormatVersion
 	/// </summary>
 	SharedSubtreeSupport = 26,
 	/// <summary>
-	/// Unity 7 alphas between 7000.0.0a13, which still writes <see cref="SharedSubtreeSupport"/>, and 7000.0.0a21.
+	/// Data component owners are stored after the user information.
 	/// </summary>
-	/// <remarks>
-	/// No file of this generation has been examined. The metadata after the shared subtree table is read
-	/// as described in <see cref="Parser.DataComponentMetadata"/>, which keeps it as raw bytes unless it matches a known layout.
-	/// </remarks>
-	Unity7EarlyAlpha = 27,
+	DataComponentOwners = 27,
 	/// <summary>
-	/// The metadata has two data component tables after the shared subtree table. First seen in 7000.0.0a21.
+	/// Data component prefab fields are stored after the owner table.
 	/// </summary>
-	/// <remarks>
-	/// Every examined file has two zero 32-bit counts there. See <see cref="Parser.DataComponentMetadata"/>.
-	/// </remarks>
-	DataComponentTables = 28,
+	DataComponentPrefabFields = 28,
 	/// <summary>
-	/// First seen in 7000.0.0a23.
+	/// Data component hide flags are stored in the object payload instead of the prefab fields table.
 	/// </summary>
-	/// <remarks>
-	/// Files without data components are laid out exactly like <see cref="DataComponentTables"/>,
-	/// so the change presumably concerns the entries of non-empty data component tables.
-	/// </remarks>
-	DataComponentTablesRevision = 29,
+	DataComponentHideFlagsInPayload = 29,
 }
 internal static class FormatVersionExtensions
 {

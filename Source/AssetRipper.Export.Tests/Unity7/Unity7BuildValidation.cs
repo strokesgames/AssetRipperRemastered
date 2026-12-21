@@ -32,11 +32,7 @@ internal class Unity7BuildValidation
 		{
 			try
 			{
-				SerializedFile file = SerializedFile.FromFile(path, LocalFileSystem.Instance);
-				if (file.DataComponents.IsUnparsed)
-				{
-					problems.Add($"{path}: {file.DataComponents.Describe(file.Generation)}");
-				}
+				SerializedFile.FromFile(path, LocalFileSystem.Instance);
 			}
 			catch (Exception ex)
 			{
