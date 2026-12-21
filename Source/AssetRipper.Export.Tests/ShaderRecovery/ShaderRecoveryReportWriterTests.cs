@@ -25,9 +25,11 @@ internal class ShaderRecoveryReportWriterTests
 		JsonElement totals = root.GetProperty("totals");
 		JsonElement lit = root.GetProperty("shaders").EnumerateArray().Single(s => s.GetProperty("name").GetString() == "Custom/Lit");
 		JsonElement pass = lit.GetProperty("passDetails")[0];
+		JsonElement commonReason = root.GetProperty("commonReasons").EnumerateArray().Single(r => r.GetProperty("reason").GetString() == "Vulkan programs are not decompiled yet.");
 
 		using (Assert.Multiple())
 		{
+			await Assert.That(commonReason.GetProperty("shaders").GetInt32()).IsEqualTo(1);
 			await Assert.That(root.GetProperty("unityVersion").GetString()).IsEqualTo("2022.3.62f1");
 			await Assert.That(root.GetProperty("shaderExportMode").GetString()).IsEqualTo("Dummy");
 			await Assert.That(totals.GetProperty("shaders").GetInt32()).IsEqualTo(3);

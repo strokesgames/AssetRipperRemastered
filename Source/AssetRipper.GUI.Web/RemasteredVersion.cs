@@ -10,8 +10,7 @@ namespace AssetRipper.GUI.Web;
 /// It is read from the informational version, for example <c>2.0.0-remastered.1+0123456789abcdef...</c>.
 /// Release builds add the suffix with <c>-p:VersionSuffix=remastered.N</c>; other builds have no suffix.
 /// The assembly and file versions stay AssetRipper's own (for example 2.0.0.0), so everything that reads or parses
-/// <see cref="AssetRipper.Import.AssetRipperRuntimeInformation.Build.Version"/>, such as the log, the HTTP user agent and the
-/// get_version MCP tool, is unchanged.
+/// <see cref="AssetRipper.Import.AssetRipperRuntimeInformation.Build.Version"/>, such as the log and the HTTP user agent, is unchanged.
 /// </remarks>
 public sealed partial class RemasteredVersion
 {

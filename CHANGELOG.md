@@ -2,6 +2,23 @@
 
 Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own changes come in through regular merges and are not repeated here.
 
+## Unreleased
+
+### Changed
+
+- An asset whose export throws no longer ends the whole export: the failure is logged and the export continues with the next asset. A cancelled export, exhausted memory and a full disk still end it.
+- Cpp2IL is updated to 1.0.10, which reads IL2CPP metadata version 112 (Unity 6000.7) and more kinds of game binaries. Member attributes of IL2CPP games made before Unity 2021.3 are read without analyzing native code, and a member whose attributes cannot be read no longer stops the scripts of the whole game from loading.
+
+### Removed
+
+- **The MCP server**: the `/mcp` endpoint, including the two tools it has in upstream AssetRipper, and the `--mcp-tools` option, which is now rejected as an unknown argument. The local web server and its HTTP endpoints (listed at `/swagger`) are unchanged.
+
+### Fixed
+
+- Resources assets whose names contain a period keep their whole name: `Sample.creature` was exported as `Sample.creature.creature`, which Unity did not import as a text asset.
+- Submeshes with a base vertex are exported correctly to glTF; they were built from the wrong vertices.
+- Loading or exporting on several threads could fail when the temporary directory was used for the first time.
+
 ## 2.0.0-remastered.3 - 2026-12-16
 
 Readable decompiled shaders, compute shader decompilation, geometry and tessellation stages, High Definition Shader Graph reconstruction, decompiled Netcode and Mirror scripts that compile, and fixes for Unity 6 PlayerSettings and rendering layer masks, on AssetRipper 2.0.0 plus the upstream commits up to 2026-12-14. Release notes: [2.0.0-remastered.3.md](Remastered/ReleaseNotes/2.0.0-remastered.3.md).
@@ -62,7 +79,7 @@ The first release: AssetRipper 2.0.0 plus the upstream commits up to 2026-12-13,
 - **Export Unity Package.** A new button next to the other export buttons (and `POST /Export/UnityPackage`) writes the loaded game as one `.unitypackage`. GUIDs, `.meta` files, folder layout and references between assets are kept. Files the project export writes without a `.meta` file (interfaces and helper scripts, assembly definitions, copied streaming assets) get a GUID derived from their path, so the packaged scripts still compile. An existing package is only replaced after you confirm, and only once the new one is complete. See [UnityPackageExport.md](Remastered/Reports/UnityPackageExport.md).
 - **Pause, resume and cancel exports.** Unity project, primary content and Unity package exports started from the Commands page show a progress panel with Pause, Resume and Cancel buttons. Pausing keeps the progress, resuming carries on from the same spot, and cancelling deletes the unfinished export without touching what was already in the destination. Also available over HTTP: `GET /Export/Status`, `POST /Export/Pause`, `POST /Export/Resume`, `POST /Export/Cancel`. The export requests themselves still return when the export is over, so existing scripts keep working. See [ExportControls.md](Remastered/Reports/ExportControls.md).
 - **Unity 7 and CoreCLR games (experimental).** Reads Unity 7's serialized file formats 27 to 29 and type tree blob version 35. Unity 7 Windows games built on CoreCLR are detected as **CoreCLR** (a new scripting backend, not Mono): their scripts are found in the `Managed` folder next to the executable and loaded with the right core library. Unity's generated registration types are left out of decompiled scripts so the project compiles in Unity 7. Loading a Unity 7 game shows a warning, because shaders, compute shaders and animation clips from Unity 7 builds can't be read yet. See [Unity7CoreClrSupport.md](Remastered/Reports/Unity7CoreClrSupport.md).
-- **MCP server tools.** Started with `--mcp-tools`, the local `/mcp` endpoint offers 25 more tools for MCP-compatible coding tools: loading games and APK + OBB sets, a game summary, asset search and inspection by name, class, collection or PathID, GameObject components, scene hierarchies, references in both directions, scripts and their GUIDs, settings including every Remastered feature, asynchronous exports (project, primary content, .unitypackage) with status, pause, resume and cancel, aggregated log summaries, failed files and an actionable recovery report. Responses are compact JSON with paging and size caps. Works fully offline. Setup for Claude Code, Codex and Cursor is in [McpServer.md](Remastered/Reports/McpServer.md). Without the flag, the tools are not registered.
+- **MCP server tools.** Started with `--mcp-tools`, the local `/mcp` endpoint offers 25 more tools for MCP-compatible coding tools: loading games and APK + OBB sets, a game summary, asset search and inspection by name, class, collection or PathID, GameObject components, scene hierarchies, references in both directions, scripts and their GUIDs, settings including every Remastered feature, asynchronous exports (project, primary content, .unitypackage) with status, pause, resume and cancel, aggregated log summaries, failed files and an actionable recovery report. Responses are compact JSON with paging and size caps. Works fully offline. Setup for Claude Code, Codex and Cursor is in [McpServer.md](https://github.com/strokesgames/AssetRipperRemastered/blob/v2.0.0-remastered.1/Remastered/Reports/McpServer.md). Without the flag, the tools are not registered.
 - **Update check.** At startup the app asks GitHub for the newest AssetRipperRemastered release in the background and shows a notice at the top of every page when a newer one exists, with a link to download it. It never slows down startup and never shows an error: offline, timeouts or bad answers just mean no notice. It can be turned off in Settings (`CheckForUpdates`) or with `--no-update-check`, and the privacy page explains it. See [UpdateCheck.md](Remastered/Reports/UpdateCheck.md).
 
 ### Changed

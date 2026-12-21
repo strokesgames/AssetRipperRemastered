@@ -35,7 +35,6 @@ Command-line options:
 | `--port <n>` | Serve the web interface on this port instead of a random free one. |
 | `--log-path <file>` | Write the log to this file instead of next to the executable. |
 | `--no-update-check` | Do not ask GitHub for a newer release at startup. |
-| `--mcp-tools` | Turn on the MCP server tools (see [Using it with coding tools](#using-it-with-coding-tools-mcp)). |
 
 Files the program writes next to the executable:
 
@@ -68,42 +67,10 @@ The version is shown at the bottom of every page, for example "AssetRipperRemast
 | **Export Unity Package** | Exports the game as one `.unitypackage` instead of a project folder. GUIDs, `.meta` files and folders are kept, so references between assets still work after importing it into any Unity project. | [Report](Remastered/Reports/UnityPackageExport.md) |
 | **Pause, resume and cancel exports** | Exports show a progress bar with Pause, Resume and Cancel. Cancelling removes the unfinished export and leaves whatever was already in the destination untouched. | [Report](Remastered/Reports/ExportControls.md) |
 | **Unity 7 and CoreCLR games** (experimental) | Reads Unity 7's new file formats and detects Windows CoreCLR games as CoreCLR, not Mono. Loading a Unity 7 game shows a warning. | [Report](Remastered/Reports/Unity7CoreClrSupport.md) |
-| **MCP server tools** | With `--mcp-tools`, MCP clients can load games, inspect assets, scenes and scripts, look up GUIDs, change settings and run exports. | [Report](Remastered/Reports/McpServer.md) |
 | **Update check** | Shows a bar at the top of the page when a newer release exists. It never delays startup, and if it can't connect, nothing happens. | [Report](Remastered/Reports/UpdateCheck.md) |
 | **Release builds like upstream's** | Six archives with the same layout as AssetRipper's, and a version that names both the AssetRipper version and the Remastered release. | [Report](Remastered/Reports/ReleaseBuild.md) |
 
 The known limitations of the script recovery features are in [ScriptRecovery_KnownLimitations.md](Remastered/Reports/ScriptRecovery_KnownLimitations.md). Every design note and validation report is listed in [Remastered/Reports](Remastered/Reports/README.md).
-
-## Using it with coding tools (MCP)
-
-AssetRipperRemastered can act as a local [Model Context Protocol](https://modelcontextprotocol.io) server. Coding tools that support MCP, such as Claude Code, OpenAI Codex and Cursor, can then load a game (an APK with its OBB files too), inspect its assets, scenes and scripts, look up GUIDs and PathIDs, change settings, and run, pause and cancel exports. Answers are small, paged JSON instead of large logs.
-
-Start the program headless on a fixed port with the tools turned on (any free port works; the client configuration must name the same one):
-
-```
-./AssetRipper.GUI.Free --headless --port 5731 --mcp-tools
-```
-
-On Windows, run `.\AssetRipper.GUI.Free.exe` with the same options.
-
-Claude Code:
-
-```
-claude mcp add --transport http assetripper http://127.0.0.1:5731/mcp
-```
-
-OpenAI Codex (`~/.codex/config.toml`, or `codex mcp add assetripper --url http://127.0.0.1:5731/mcp`):
-
-```toml
-[mcp_servers.assetripper]
-url = "http://127.0.0.1:5731/mcp"
-startup_timeout_sec = 20
-tool_timeout_sec = 130
-```
-
-Cursor and other clients: add a Streamable HTTP server with the URL `http://127.0.0.1:5731/mcp`. The tools, their parameters and typical workflows are described in [McpServer.md](Remastered/Reports/McpServer.md).
-
-Everything runs on your computer and works fully offline: no account, API key or online service is involved. Without `--mcp-tools`, the tools are off. When they are on, they can read and write any file the program can access, without authentication, so turn them on only on a computer where you trust every local program.
 
 ## Unity version support
 
@@ -115,7 +82,7 @@ AssetRipperRemastered reads what AssetRipper reads. AssetRipper states that it s
 
 ## Testing
 
-- 2,989 automated tests (TUnit) run on GitHub Actions on every push to `main` ([remastered-ci.yml](.github/workflows/remastered-ci.yml)).
+- 2,932 automated tests (TUnit) run on GitHub Actions on every push to `main` ([remastered-ci.yml](.github/workflows/remastered-ci.yml)).
 - A test project built with Unity 2021.3, 2022.3, 6000.0 and 6000.3, as Mono and IL2CPP games, is exported and re-imported into the same Unity version, then compared with the original project.
 - The same test project built with Unity 7000.0.0a23 as a CoreCLR game is re-imported into Unity 7 (see above), and an exported `.unitypackage` is imported into a new Unity 6000.0 project with 0 import errors.
 - Real games, including Content Warning, Lethal Company, Among Us and the Shift At Midnight demo.

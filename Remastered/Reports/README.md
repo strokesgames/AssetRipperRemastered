@@ -26,11 +26,10 @@ Design notes, specifications and validation reports for the features AssetRipper
 | [ScriptRecovery_KnownLimitations.md](ScriptRecovery_KnownLimitations.md) | Known limitations of the three script recovery features, and problems found during validation outside them. |
 | [ScriptRecovery_ValidationMatrix.md](ScriptRecovery_ValidationMatrix.md) | Every validation run of the script recovery features: the test corpus, the Unity import matrix and real games. |
 
-## Tools and releases
+## Updates and releases
 
 | Report | Contents |
 |---|---|
-| [McpServer.md](McpServer.md) | The MCP server tools started with `--mcp-tools`: client setup, conventions, every tool and typical workflows. |
 | [UpdateCheck.md](UpdateCheck.md) | The update check at startup: what is sent, version rules, how to turn it off, and failure behavior. |
 | [ReleaseBuild.md](ReleaseBuild.md) | How release archives are built and versioned, how they match AssetRipper's, and how to build one locally. |
 

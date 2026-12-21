@@ -107,7 +107,6 @@ body:
         - Export Unity Package
         - Pause, resume or cancel an export
         - Unity 7 or CoreCLR support
-        - MCP server tools (--mcp-tools)
         - Update check
         - Something else
     validations:

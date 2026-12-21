@@ -17,8 +17,6 @@ public static class GameFileLoader
 	public static bool IsLoaded => GameData is not null;
 	public static GameBundle GameBundle => GameData!.GameBundle;
 	public static IAssemblyManager AssemblyManager => GameData!.AssemblyManager;
-	internal static GameData? LoadedGameData => GameData;
-	internal static ExportHandler LoadedExportHandler => ExportHandler;
 	public static FullConfiguration Settings { get; } = LoadSettings();
 	public static bool Headless { get; set; }
 

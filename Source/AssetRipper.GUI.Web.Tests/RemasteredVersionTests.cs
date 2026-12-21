@@ -1,5 +1,5 @@
-using AssetRipper.GUI.Web.MCP;
 using AssetRipper.GUI.Web.Pages;
+using AssetRipper.Import;
 using System.Reflection;
 
 namespace AssetRipper.GUI.Web.Tests;
@@ -89,35 +89,11 @@ internal class RemasteredVersionTests
 	}
 
 	[Test]
-	public async Task GetVersionStillReturnsAParsableAssemblyVersion()
+	public async Task AssetRipperVersionStaysAPlainVersionNumber()
 	{
-		string version = BuildTools.GetVersion();
+		string? version = AssetRipperRuntimeInformation.Build.Version;
 
-		await Assert.That(System.Version.TryParse(version, out _)).IsTrue().Because("MCP clients may parse get_version as a plain version number");
-	}
-
-	[Test]
-	public async Task GetRemasteredVersionReturnsTheFullVersion()
-	{
-		string version = RemasteredBuildTools.GetRemasteredVersion();
-
-		using (Assert.Multiple())
-		{
-			await Assert.That(version).IsEqualTo(RemasteredVersion.Current.InformationalVersion);
-			await Assert.That(version).StartsWith(RemasteredVersion.Current.UpstreamVersion);
-		}
-	}
-
-	[Test]
-	public async Task GetRemasteredVersionIsAnMcpTool()
-	{
-		MethodInfo method = typeof(RemasteredBuildTools).GetMethod(nameof(RemasteredBuildTools.GetRemasteredVersion))!;
-
-		using (Assert.Multiple())
-		{
-			await Assert.That(typeof(RemasteredBuildTools).GetCustomAttribute<ModelContextProtocol.Server.McpServerToolTypeAttribute>()).IsNotNull();
-			await Assert.That(method.GetCustomAttribute<ModelContextProtocol.Server.McpServerToolAttribute>()).IsNotNull();
-		}
+		await Assert.That(System.Version.TryParse(version, out _)).IsTrue().Because("the log and the HTTP user agent report it without the Remastered suffix");
 	}
 
 	[Test]

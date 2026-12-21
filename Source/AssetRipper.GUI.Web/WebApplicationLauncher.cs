@@ -1,6 +1,5 @@
 using AssetRipper.GUI.Web.Documentation;
 using AssetRipper.GUI.Web.ExportJobs;
-using AssetRipper.GUI.Web.MCP;
 using AssetRipper.GUI.Web.Pages;
 using AssetRipper.GUI.Web.Pages.Assets;
 using AssetRipper.GUI.Web.Pages.Bundles;
@@ -67,7 +66,6 @@ public static class WebApplicationLauncher
 			}
 		}
 
-		RemasteredMcpTools.Enabled = arguments.McpTools;
 		UpdateCheck.UpdateCheckService.DisabledByCommandLine = arguments.NoUpdateCheck;
 		Launch(arguments.Port, arguments.Headless, arguments.Log, arguments.LogPath);
 	}
@@ -122,11 +120,6 @@ public static class WebApplicationLauncher
 		});
 
 		builder.Services.AddEndpointsApiExplorer();
-		builder.Services.AddMcpServer()
-			.WithHttpTransport(options => options.Stateless = true)
-			.WithTools<BuildTools>(AppJsonSerializerContext.Default.Options)
-			.WithTools<RemasteredBuildTools>(AppJsonSerializerContext.Default.Options)
-			.AddRemasteredMcpTools();
 
 		builder.Logging.ConfigureLoggingLevel();
 
@@ -163,8 +156,6 @@ public static class WebApplicationLauncher
 			// Point to the static OpenAPI file
 			c.SwaggerEndpoint(DocumentationPaths.OpenApi, "AssetRipper API");
 		});
-
-		app.MapMcp("/mcp");
 
 		//Static files
 		app.MapStaticFile("/favicon.ico", "image/x-icon");

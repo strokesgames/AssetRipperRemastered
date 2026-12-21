@@ -4,7 +4,7 @@ Thanks for helping. AssetRipperRemastered is a fork of [AssetRipper](https://git
 
 ## What belongs here and what belongs upstream
 
-- **Here:** problems with the fork's own features (Static Mesh Separation, Script Content Level 3, Just Make It Compile, Restore Package Script References, Android APK + OBB import, Unity package export, export pause, resume and cancel, Unity 7 and CoreCLR support, the MCP tools, the update check), fixes found on real games, and support for newer Unity versions.
+- **Here:** problems with the fork's own features (Static Mesh Separation, Script Content Level 3, Just Make It Compile, Restore Package Script References, Android APK + OBB import, Unity package export, export pause, resume and cancel, Unity 7 and CoreCLR support, the update check), fixes found on real games, and support for newer Unity versions.
 - **Upstream too:** a general AssetRipper bug that also happens in [official AssetRipper](https://github.com/AssetRipper/AssetRipper/releases) is welcome here, but please consider also reporting or fixing it [upstream](https://github.com/AssetRipper/AssetRipper/blob/master/.github/CONTRIBUTING.md), under their contributor license agreement. A fix there reaches everyone, and the next merge brings it here.
 - **Not upstream:** please don't report problems with this fork to the AssetRipper maintainers.
 

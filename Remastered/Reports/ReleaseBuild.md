@@ -17,7 +17,7 @@ The release builds come from a fork-only workflow, `.github/workflows/remastered
 
 Every archive is flat (no top-level folder) and holds exactly these three files, like AssetRipper 2.0.0's archives:
 
-- **The executable** is a single Native AOT binary with every library, the web interface, its scripts and styles, the localizations, the OpenAPI and Swagger pages and the MCP server compiled in. It needs no .NET runtime. On Windows it is a console program and is not code-signed; on macOS it has the linker's ad-hoc signature only. Both are the same as upstream.
+- **The executable** is a single Native AOT binary with every library, the web interface, its scripts and styles, the localizations and the OpenAPI and Swagger pages compiled in. It needs no .NET runtime. On Windows it is a console program and is not code-signed; on macOS it has the linker's ad-hoc signature only. Both are the same as upstream.
 - **capstone** is the native disassembler used for IL2CPP analysis. It must stay next to the executable.
 - **`compile_time.txt`** holds the output of `date -u` at build time, for example `Sun Dec 13 22:44:26 UTC 2026`. The log reports it as "UTC Compile Time", and it is "Unknown" without the file.
 
@@ -36,9 +36,9 @@ Nothing else goes in: no `.pdb`, `.dbg` or `.dSYM` symbols, no `appsettings*.jso
 | Linux and macOS archive | `tar cvJf AssetRipper_<name>.tar.xz ...` (xz preset 6) | `tar cvJf AssetRipperRemastered_<name>.tar.xz ...`, the same command |
 | Release | Created by hand on GitHub from the workflow artifacts | The same. An optional draft-release job exists but is off by default (see below). |
 
-Because the archives keep the layout, people use a release the same way: extract it to a writable folder and run the executable. A console window opens, the web interface is served on `http://127.0.0.1:<random port>` and the default browser opens it (unless `--headless` is given; the other options are `--port`, `--log`, `--log-path`, `--local-web-file`, `--mcp-tools` and `--no-update-check`). The program writes `AssetRipper_<date>_<time>.log` (keeping the last five), `AssetRipper.Settings.json` when settings are saved and scratch files in `temp/` next to itself, and exports to `Ripped/` by default. The log reports the build type as "Published". On macOS the quarantine attribute has to be cleared first, as with AssetRipper.
+Because the archives keep the layout, people use a release the same way: extract it to a writable folder and run the executable. A console window opens, the web interface is served on `http://127.0.0.1:<random port>` and the default browser opens it (unless `--headless` is given; the other options are `--port`, `--log`, `--log-path`, `--local-web-file` and `--no-update-check`). The program writes `AssetRipper_<date>_<time>.log` (keeping the last five), `AssetRipper.Settings.json` when settings are saved and scratch files in `temp/` next to itself, and exports to `Ripped/` by default. The log reports the build type as "Published". On macOS the quarantine attribute has to be cleared first, as with AssetRipper.
 
-All fork features are part of the executable and need no extra files: Static Mesh Separation, Script Content Level 3, Just Make It Compile, Restore Package Script References (its package index is embedded), Android APK + OBB import, Unity package export, export pause, resume and cancel, Unity 7 and CoreCLR support, the MCP server tools and the update check.
+All fork features are part of the executable and need no extra files: Static Mesh Separation, Script Content Level 3, Just Make It Compile, Restore Package Script References (its package index is embedded), Android APK + OBB import, Unity package export, export pause, resume and cancel, Unity 7 and CoreCLR support and the update check.
 
 ## Version
 
@@ -55,7 +55,6 @@ So everything that reads or parses the assembly version keeps working, and the R
 |---|---|
 | Log file | "AssetRipper Version: 2.0.0.0" as before, followed by a new line "AssetRipperRemastered Version: 2.0.0-remastered.1+&lt;commit&gt;" |
 | Web interface | The page footer ends with "AssetRipperRemastered 2.0.0-remastered.1 (&lt;short commit&gt;)"; the tooltip has the full version |
-| MCP | `get_version` still returns `2.0.0.0`, so clients that parse it keep working. The new `get_remastered_version` tool returns `2.0.0-remastered.1+<commit>` |
 | Windows file properties | Product version `2.0.0-remastered.1+<commit>`, file version `2.0.0.0` |
 | HTTP user agent | Unchanged (`AssetRipper.GUI.Free/2.0.0.0 ...`) |
 
@@ -96,7 +95,7 @@ Kept on purpose, although they would make the executable smaller:
 
 ## Size results
 
-Measured on win-x64 with the .NET SDK 11.0.101, the SDK upstream's CI uses. "Upstream, same commit" is upstream's CI build of the upstream commit last merged when this was measured (ff89de6ba). The table was measured before the MCP tools, Unity 7 support and the update check were added; the released executable is compared at the end of this section.
+Measured on win-x64 with the .NET SDK 11.0.101, the SDK upstream's CI uses. "Upstream, same commit" is upstream's CI build of the upstream commit last merged when this was measured (ff89de6ba). The table was measured before Unity 7 support and the update check were added; the released executable is compared at the end of this section.
 
 | Build | Executable | Archive |
 |---|---|---|
@@ -111,7 +110,7 @@ Measured on win-x64 with the .NET SDK 11.0.101, the SDK upstream's CI uses. "Ups
 - Packed the same way, the archive is 979,470 B (2.1%) larger than upstream's. `upload-artifact` did not reach that even with `compression-level: 9`: its first win-x64 zip from the workflow was 50,396,159 B, with 49,532,537 B of Deflate data for a 141,573,632 B executable where zlib at level 9 gives 47,488,725 B. The workflow therefore packs the Windows zip with 7-Zip (Deflate, `-mx=9`) and uploads it unchanged. The first run with 7-Zip gave a 46,735,288 B win-x64 zip for a 141,575,168 B executable, smaller than zlib's level 9 and 2,167,078 B smaller than upstream's own level 6 artifact of a smaller executable.
 - The publish folder that goes into the archive now holds the executable, `capstone.dll`, `compile_time.txt` and three small JSON files that are left out (`appsettings.json`, `appsettings.Development.json`, the staticwebassets manifest). No symbol files are written.
 - The Linux and macOS archives cannot be built on Windows. The workflow's runs gave 34.9 MB for linux-x64 (upstream's CI tar.xz for ff89de6ba is 33.7 MB).
-- The released 2.0.0-remastered.1 executable (win-x64, 141,575,168 B, which also has the MCP tools, Unity 7 support and the update check) is 3,026,432 B (2.2%) larger than upstream's code at 65a540749 (the commit before f315c655a, the last one merged) built locally with upstream's own release settings (138,548,736 B). That build keeps the Roslyn message translations that the fork's release leaves out (about 0.45 MB), so the fork's own code and data are about 3.5 MB.
+- The released 2.0.0-remastered.1 executable (win-x64, 141,575,168 B, which also has Unity 7 support, the update check and an MCP server that was removed later) is 3,026,432 B (2.2%) larger than upstream's code at 65a540749 (the commit before f315c655a, the last one merged) built locally with upstream's own release settings (138,548,736 B). That build keeps the Roslyn message translations that the fork's release leaves out (about 0.45 MB), so the fork's own code and data are about 3.5 MB.
 
 ## Building a release on GitHub
 
@@ -164,7 +163,6 @@ A win-x64 archive was built with `package-release.ps1` (suffix `remastered.local
 - **Build warnings.** Only the known ones: SwaggerThemes (IL2026, IL3050) and SharpGLTF (IL2075). The new code adds no trim or AOT warning.
 - **Launch.** The archive was extracted to an empty folder and the executable started with `--headless --port 0` and without `DOTNET_ROOT`. It was listening after 0.5 s and:
   - `GET /` returned 200, and the footer read "AssetRipperRemastered 2.0.0-remastered.local (23dfe53eb)";
-  - MCP `tools/list` returned `get_version`, `is_premium_edition` and `get_remastered_version`; `get_version` returned `2.0.0.0`, `get_remastered_version` the full version and `is_premium_edition` false;
   - `GET /Export/Status` and `POST /Export/Pause`, `/Export/Resume` and `/Export/Cancel` returned the idle job status; `POST /Android/Validate` returned its report (here: file not found); `POST /Export/UnityPackage` with nothing loaded redirected to `/`;
   - `/openapi.json` listed all fork routes, and `/swagger/index.html`, `/Settings/Edit`, `/Commands` and `/Licenses` returned 200;
   - switching the language to German translated the interface;
@@ -177,7 +175,7 @@ The workflow's version step was run locally against these cases: `v2.0.0-remaste
 
 - `AssetRipper.Export.Tests/Release/ReleaseWorkflowTests`: the release matrix equals upstream's `publish.yml` matrix; the packed file list and the tar command equal upstream's apart from the name; the archives are named `AssetRipperRemastered_<name>`; the workflow and the local script pass the same publish properties and compression level; `draft_release` defaults to false and the only release command creates a draft.
 - `AssetRipper.Export.Tests/ScriptRecovery/PackageScriptIndexCompressionTests`: the embedded index is Zstandard and no gzip copy is embedded; it loads and finds `com.unity.ugui`; a compressed index round-trips; the compression stream leaves its destination open.
-- `AssetRipper.GUI.Web.Tests/RemasteredVersionTests`: parsing release, development and malformed versions; the current version matches the assembly version; `get_version` still returns a parsable version; `get_remastered_version` returns the full version and is an MCP tool; the footer shows the version.
+- `AssetRipper.GUI.Web.Tests/RemasteredVersionTests`: parsing release, development and malformed versions; the current version matches the assembly version; the footer shows the version.
 
 ## Limitations
 

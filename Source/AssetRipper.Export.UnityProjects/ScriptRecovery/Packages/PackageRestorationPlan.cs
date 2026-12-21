@@ -153,11 +153,6 @@ public sealed class PackageRestorationPlan
 		return decisionsByAssembly.TryGetValue(assemblyName, out PackageDecision? decision) && decision.Restored;
 	}
 
-	public bool TryGetDecision(string assemblyName, [NotNullWhen(true)] out PackageDecision? decision)
-	{
-		return decisionsByAssembly.TryGetValue(assemblyName, out decision);
-	}
-
 	/// <summary>
 	/// Gets the GUID of the package script for a restored MonoScript.
 	/// </summary>
