@@ -77,7 +77,7 @@ public sealed class OriginalPathProcessor : IAssetProcessor
 			string resourcePath = Path.Join(ResourceFullPath, kvp.Key.String);
 			if (asset.OriginalPath is null)
 			{
-				asset.OriginalPath = resourcePath;
+				SetResourcePath(asset, resourcePath);
 				UndoPathLowercasing(asset);
 				SetOverridePathIfShader(asset);
 			}
@@ -85,11 +85,25 @@ public sealed class OriginalPathProcessor : IAssetProcessor
 			{
 				// for paths like "Resources/inner/resources/extra/file" engine creates 2 resource entries
 				// "inner/resources/extra/file" and "extra/file"
-				asset.OriginalPath = resourcePath;
+				SetResourcePath(asset, resourcePath);
 				UndoPathLowercasing(asset);
 				SetOverridePathIfShader(asset);
 			}
 		}
+	}
+
+	/// <summary>
+	/// Sets the original path of an asset in a Resources folder.
+	/// </summary>
+	/// <remarks>
+	/// Unity stores resource paths without the file extension, so a period in the last segment is part of the asset's name:
+	/// "Sample.creature.txt" is stored as "sample.creature".
+	/// </remarks>
+	private static void SetResourcePath(IUnityObjectBase asset, string resourcePath)
+	{
+		asset.OriginalPath = resourcePath;
+		asset.OriginalName = Path.GetFileName(resourcePath);
+		asset.OriginalExtension = null;
 	}
 
 	/// <summary>
