@@ -90,7 +90,7 @@ When an IL2CPP game ends up with no scripts, `Il2CppMetadataInspector` (in `Asse
 | Missing | The IL2CPP binary (`GameAssembly.dll`, `libil2cpp.so`) is there, but the metadata file is not. Such a game is not treated as IL2CPP, so this warning is the only sign of it. |
 | Could not be read | The file exists but cannot be opened. |
 | Encrypted or obfuscated | The file does not start with IL2CPP's signature `AF 1B B1 FA`. The warning shows the four bytes found instead. |
-| Unsupported version | The signature is right, but the version is outside the range Cpp2IL reads (23 to 108). |
+| Unsupported version | The signature is right, but the version is outside the versions Cpp2IL reads (23 to 108, and 112). |
 | Truncated | The file is shorter than its header, or than the end of the last section its header describes (pairs of offset and size before version 38, triples of offset, size and count from version 38). |
 | Damaged or modified | The header size does not fit the version's layout, or a section has a negative offset or size. |
 

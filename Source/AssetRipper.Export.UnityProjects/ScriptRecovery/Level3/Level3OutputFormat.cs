@@ -69,7 +69,7 @@ public sealed class Level3OutputFormat : AsmResolverDllOutputFormatDefault
 	protected override void FillMethodBody(MethodDefinition methodDefinition, MethodAnalysisContext methodContext)
 	{
 		// The safe stub comes first, so every failure below leaves a valid body.
-		base.FillMethodBody(methodDefinition, methodContext);
+		FillWithStub(methodDefinition, methodContext);
 
 		if (methodDefinition.DeclaringType?.DeclaringModule?.Assembly is not { } assembly || !IsGameAssembly(assembly.Name) || methodDefinition.CilMethodBody is null)
 		{
@@ -121,8 +121,28 @@ public sealed class Level3OutputFormat : AsmResolverDllOutputFormatDefault
 		{
 			// Never let one method break the load: restore the stub.
 			RecoveredBodies.Remove(methodDefinition);
-			base.FillMethodBody(methodDefinition, methodContext);
+			FillWithStub(methodDefinition, methodContext);
 			report.Stubbed(name, $"recovery failed: {ex.GetType().Name}", true);
+		}
+	}
+
+	/// <summary>
+	/// Writes the default stub while no other thread changes the module.
+	/// </summary>
+	/// <remarks>
+	/// Cpp2IL fills the methods of one assembly on several threads. Its stubs import references into the module under a lock
+	/// of its own, which does not exclude the recovery code of this format, so both take the module's lock.
+	/// </remarks>
+	private void FillWithStub(MethodDefinition methodDefinition, MethodAnalysisContext methodContext)
+	{
+		if (methodDefinition.DeclaringModule is not { } module)
+		{
+			base.FillMethodBody(methodDefinition, methodContext);
+			return;
+		}
+		lock (module)
+		{
+			base.FillMethodBody(methodDefinition, methodContext);
 		}
 	}
 

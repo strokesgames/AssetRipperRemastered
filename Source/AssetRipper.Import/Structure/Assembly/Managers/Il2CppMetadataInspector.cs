@@ -27,9 +27,18 @@ public static class Il2CppMetadataInspector
 	public const int MinimumSupportedVersion = 23;
 
 	/// <summary>
-	/// The newest metadata version Cpp2IL's header check accepts.
+	/// The newest metadata version Cpp2IL reads.
 	/// </summary>
-	public const int MaximumSupportedVersion = 108;
+	public const int MaximumSupportedVersion = 112;
+
+	/// <summary>
+	/// The newest version before the gap that ends at <see cref="MaximumSupportedVersion"/>.
+	/// </summary>
+	/// <remarks>
+	/// Cpp2IL's header check accepts versions 109 to 111, but it has no layout for them, so reading the tables fails.
+	/// They only occur in alpha and beta releases of Unity 6000.7.
+	/// </remarks>
+	public const int LastContiguousSupportedVersion = 108;
 
 	/// <summary>
 	/// The number of bytes this inspector reads from the start of the file.
@@ -190,10 +199,10 @@ public static class Il2CppMetadataInspector
 		}
 
 		int version = BinaryPrimitives.ReadInt32LittleEndian(header[sizeof(uint)..]);
-		if (version is < MinimumSupportedVersion or > MaximumSupportedVersion)
+		if (!IsSupported(version))
 		{
 			return new Il2CppMetadataDiagnosis(Il2CppMetadataStatus.UnsupportedVersion, version,
-				$"IL2CPP metadata version {version} is not supported: {fileName} has IL2CPP's signature, but Cpp2IL reads versions {MinimumSupportedVersion} to {MaximumSupportedVersion} only.");
+				$"IL2CPP metadata version {version} is not supported: {fileName} has IL2CPP's signature, but Cpp2IL reads versions {MinimumSupportedVersion} to {LastContiguousSupportedVersion} and {MaximumSupportedVersion} only.");
 		}
 		if (length < PrefixSize + sizeof(int))
 		{
@@ -228,6 +237,11 @@ public static class Il2CppMetadataInspector
 			return Truncated(version, $"{fileName} is {length} bytes long, but its header describes {end} bytes. The file is incomplete, or its header was modified.");
 		}
 		return new Il2CppMetadataDiagnosis(Il2CppMetadataStatus.Readable, version, null);
+	}
+
+	private static bool IsSupported(int version)
+	{
+		return version is (>= MinimumSupportedVersion and <= LastContiguousSupportedVersion) or MaximumSupportedVersion;
 	}
 
 	private static Il2CppMetadataDiagnosis Truncated(int? version, string detail)

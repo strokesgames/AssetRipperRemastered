@@ -5,7 +5,6 @@ using AssetRipper.Import.Structure.Platforms;
 using Cpp2IL.Core.Api;
 using Cpp2IL.Core.InstructionSets;
 using Cpp2IL.Core.OutputFormats;
-using Cpp2IL.Core.ProcessingLayers;
 using LibCpp2IL;
 using Cpp2IlApi = Cpp2IL.Core.Cpp2IlApi;
 
@@ -19,22 +18,14 @@ public sealed class IL2CppManager : BaseManager
 		InstructionSetRegistry.RegisterInstructionSet<X86InstructionSet>(DefaultInstructionSets.X86_64);
 		InstructionSetRegistry.RegisterInstructionSet<WasmInstructionSet>(DefaultInstructionSets.WASM);
 		InstructionSetRegistry.RegisterInstructionSet<ArmV7InstructionSet>(DefaultInstructionSets.ARM_V7);
-		bool useNewArm64 = false;
-		if (useNewArm64)
-		{
-			InstructionSetRegistry.RegisterInstructionSet<NewArmV8InstructionSet>(DefaultInstructionSets.ARM_V8);
-		}
-		else
-		{
-			InstructionSetRegistry.RegisterInstructionSet<Arm64InstructionSet>(DefaultInstructionSets.ARM_V8);
-		}
+		InstructionSetRegistry.RegisterInstructionSet<NewArmV8InstructionSet>(DefaultInstructionSets.ARM_V8);
 
 		LibCpp2IlBinaryRegistry.RegisterBuiltInBinarySupport();
 	}
 
 	public static List<Cpp2IlProcessingLayer> DefaultProcessingLayers { get; } =
 	[
-		new AttributeAnalysisProcessingLayer(),
+		new AttributeReadingLayer(),
 		new MethodOverrideNameFixer(),
 	];
 

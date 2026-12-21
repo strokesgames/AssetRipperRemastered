@@ -67,6 +67,9 @@ internal class Il2CppMetadataInspectorTests
 	[Arguments(0)]
 	[Arguments(22)]
 	[Arguments(109)]
+	[Arguments(110)]
+	[Arguments(111)]
+	[Arguments(113)]
 	[Arguments(int.MaxValue)]
 	public async Task VersionOutsideTheRangeCpp2IlReadsIsUnsupported(int version)
 	{
@@ -79,7 +82,7 @@ internal class Il2CppMetadataInspectorTests
 			await Assert.That(diagnosis.Status).IsEqualTo(Il2CppMetadataStatus.UnsupportedVersion);
 			await Assert.That(diagnosis.Version).IsEqualTo(version);
 			await Assert.That(diagnosis.Problem).IsEqualTo(
-				$"IL2CPP metadata version {version} is not supported: global-metadata.dat has IL2CPP's signature, but Cpp2IL reads versions 23 to 108 only.");
+				$"IL2CPP metadata version {version} is not supported: global-metadata.dat has IL2CPP's signature, but Cpp2IL reads versions 23 to 108 and 112 only.");
 		}
 	}
 
@@ -207,7 +210,8 @@ internal class Il2CppMetadataInspectorTests
 	[Arguments(31)]
 	[Arguments(39)]
 	[Arguments(108)]
-	[Arguments(109)]
+	[Arguments(112)]
+	[Arguments(113)]
 	[NotInParallel(nameof(Cpp2IlMetadata))]
 	public async Task UnsupportedVersionsAreTheOnesCpp2IlRejects(int version)
 	{
