@@ -148,7 +148,7 @@ Bug reports, fixes and features are welcome. Read [CONTRIBUTING.md](.github/CONT
 ## Credits and license
 
 - AssetRipperRemastered is based on [AssetRipper](https://github.com/AssetRipper/AssetRipper) by ds5678 and its [contributors](https://github.com/AssetRipper/AssetRipper/graphs/contributors). If you find it useful, consider [supporting the original project](https://github.com/AssetRipper/AssetRipper#tips).
-- The shader decompiler builds on [USCSandbox](https://github.com/nesrak1/USCSandbox) by nesrak1 and its fork [UnityShaderDecompiler](https://github.com/qfprom/UnityShaderDecompiler) by qfprom with work by Juelz Irons, on uTinyRipper's shader handling, on 3Dmigoto's DXBC disassembler and on SMOL-V by Aras Pranckevičius. Their licenses are in [Source/Licenses](Source/Licenses).
+- The shader decompiler builds on [USCSandbox](https://github.com/nesrak1/USCSandbox) by nesrak1 and its fork [UnityShaderDecompiler](https://github.com/qfprom/UnityShaderDecompiler) by qfprom, on uTinyRipper's shader handling, on 3Dmigoto's DXBC disassembler and on SMOL-V by Aras Pranckevičius. Their licenses are in [Source/Licenses](Source/Licenses).
 - The first `[SerializeReference]` fix for Unity object fields was based on [AssetRipper-OdinInspector](https://github.com/qfprom/AssetRipper-OdinInspector) by qfprom. AssetRipper now has its own fix for it (AssetRipper/AssetRipper#2457), which this fork uses.
 - Licensed under the [GNU General Public License v3.0](LICENSE.md), like AssetRipper. The third-party libraries the program uses and their licenses are listed on the **Licenses** page of the program (linked in the page footer).
 - Not affiliated with AssetRipper's maintainers or with the makers of AssetRipper Premium.
