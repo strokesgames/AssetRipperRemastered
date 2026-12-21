@@ -161,6 +161,7 @@ internal static class GlbSubMeshBuilder
 	{
 		uint firstIndex = subMesh.GetFirstIndex(is16BitIndices);
 
+		uint baseVertex = subMesh.BaseVertex;
 		uint indexCount = subMesh.IndexCount;
 		MeshTopology topology = subMesh.GetTopology();
 
@@ -180,9 +181,9 @@ internal static class GlbSubMeshBuilder
 					for (int i = 0; i < indexCount; i += 3)
 					{
 						primitiveBuilder.AddTriangle(
-							GetVertex<TvG, TvM, TvS>(meshData, meshData.ProcessedIndexBuffer[firstIndex + i + 2], positionTransform, normalTransform, tangentTransform),
-							GetVertex<TvG, TvM, TvS>(meshData, meshData.ProcessedIndexBuffer[firstIndex + i + 1], positionTransform, normalTransform, tangentTransform),
-							GetVertex<TvG, TvM, TvS>(meshData, meshData.ProcessedIndexBuffer[firstIndex + i], positionTransform, normalTransform, tangentTransform));
+							GetVertex<TvG, TvM, TvS>(meshData, GetIndex(i + 2), positionTransform, normalTransform, tangentTransform),
+							GetVertex<TvG, TvM, TvS>(meshData, GetIndex(i + 1), positionTransform, normalTransform, tangentTransform),
+							GetVertex<TvG, TvM, TvS>(meshData, GetIndex(i), positionTransform, normalTransform, tangentTransform));
 					}
 				}
 				break;
@@ -193,9 +194,9 @@ internal static class GlbSubMeshBuilder
 					uint triIndex = 0;
 					for (int i = 0; i < indexCount - 2; i++)
 					{
-						uint a = meshData.ProcessedIndexBuffer[firstIndex + i + 2];
-						uint b = meshData.ProcessedIndexBuffer[firstIndex + i + 1];
-						uint c = meshData.ProcessedIndexBuffer[firstIndex + i];
+						uint a = GetIndex(i + 2);
+						uint b = GetIndex(i + 1);
+						uint c = GetIndex(i);
 
 						// skip degenerates
 						if (a == b || a == c || b == c)
@@ -228,10 +229,10 @@ internal static class GlbSubMeshBuilder
 					for (int q = 0; q < indexCount; q += 4)
 					{
 						primitiveBuilder.AddQuadrangle(
-							GetVertex<TvG, TvM, TvS>(meshData, meshData.ProcessedIndexBuffer[firstIndex + q + 3], positionTransform, normalTransform, tangentTransform),
-							GetVertex<TvG, TvM, TvS>(meshData, meshData.ProcessedIndexBuffer[firstIndex + q + 2], positionTransform, normalTransform, tangentTransform),
-							GetVertex<TvG, TvM, TvS>(meshData, meshData.ProcessedIndexBuffer[firstIndex + q + 1], positionTransform, normalTransform, tangentTransform),
-							GetVertex<TvG, TvM, TvS>(meshData, meshData.ProcessedIndexBuffer[firstIndex + q], positionTransform, normalTransform, tangentTransform));
+							GetVertex<TvG, TvM, TvS>(meshData, GetIndex(q + 3), positionTransform, normalTransform, tangentTransform),
+							GetVertex<TvG, TvM, TvS>(meshData, GetIndex(q + 2), positionTransform, normalTransform, tangentTransform),
+							GetVertex<TvG, TvM, TvS>(meshData, GetIndex(q + 1), positionTransform, normalTransform, tangentTransform),
+							GetVertex<TvG, TvM, TvS>(meshData, GetIndex(q), positionTransform, normalTransform, tangentTransform));
 					}
 				}
 				break;
@@ -241,8 +242,8 @@ internal static class GlbSubMeshBuilder
 					for (int l = 0; l < indexCount; l += 2)
 					{
 						primitiveBuilder.AddLine(
-							GetVertex<TvG, TvM, TvS>(meshData, meshData.ProcessedIndexBuffer[firstIndex + l + 1], positionTransform, normalTransform, tangentTransform),
-							GetVertex<TvG, TvM, TvS>(meshData, meshData.ProcessedIndexBuffer[firstIndex + l], positionTransform, normalTransform, tangentTransform));
+							GetVertex<TvG, TvM, TvS>(meshData, GetIndex(l + 1), positionTransform, normalTransform, tangentTransform),
+							GetVertex<TvG, TvM, TvS>(meshData, GetIndex(l), positionTransform, normalTransform, tangentTransform));
 						//The vertex order is currently flipped because triangle and quad vertices need their order flipped, but is that still true for lines?
 					}
 				}
@@ -253,10 +254,10 @@ internal static class GlbSubMeshBuilder
 				//https://docs.unity3d.com/ScriptReference/MeshTopology.LineStrip.html
 				if (indexCount > 1)
 				{
-					VertexBuilder<TvG, TvM, TvS> previousVertex = GetVertex<TvG, TvM, TvS>(meshData, meshData.ProcessedIndexBuffer[firstIndex], positionTransform, normalTransform, tangentTransform);
+					VertexBuilder<TvG, TvM, TvS> previousVertex = GetVertex<TvG, TvM, TvS>(meshData, GetIndex(0), positionTransform, normalTransform, tangentTransform);
 					for (int l = 1; l < indexCount; l++)
 					{
-						VertexBuilder<TvG, TvM, TvS> currentVertex = GetVertex<TvG, TvM, TvS>(meshData, meshData.ProcessedIndexBuffer[firstIndex + l], positionTransform, normalTransform, tangentTransform);
+						VertexBuilder<TvG, TvM, TvS> currentVertex = GetVertex<TvG, TvM, TvS>(meshData, GetIndex(l), positionTransform, normalTransform, tangentTransform);
 						primitiveBuilder.AddLine(currentVertex, previousVertex);
 						//The vertex order is currently flipped because triangle and quad vertices need their order flipped, but is that still true for lines?
 						previousVertex = currentVertex;
@@ -268,13 +269,16 @@ internal static class GlbSubMeshBuilder
 				{
 					for (int p = 0; p < indexCount; p++)
 					{
-						primitiveBuilder.AddPoint(GetVertex<TvG, TvM, TvS>(meshData, meshData.ProcessedIndexBuffer[firstIndex + p], positionTransform, normalTransform, tangentTransform));
+						primitiveBuilder.AddPoint(GetVertex<TvG, TvM, TvS>(meshData, GetIndex(p), positionTransform, normalTransform, tangentTransform));
 					}
 				}
 				break;
 		}
 
 		return primitiveBuilder;
+
+		// The indices of a submesh are relative to its base vertex, which is usually zero.
+		uint GetIndex(long offset) => unchecked(meshData.ProcessedIndexBuffer[firstIndex + offset] + baseVertex);
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
