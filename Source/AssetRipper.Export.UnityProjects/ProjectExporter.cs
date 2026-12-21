@@ -90,7 +90,16 @@ public sealed partial class ProjectExporter
 			{
 				currentExportable++;
 				Logger.Info(LogCategory.ExportProgress, $"({currentExportable}/{exportableCount}) Exporting '{collection.Name}'");
-				bool exportedSuccessfully = collection.Export(container, options.ProjectRootPath, fileSystem);
+				bool exportedSuccessfully;
+				try
+				{
+					exportedSuccessfully = collection.Export(container, options.ProjectRootPath, fileSystem);
+				}
+				catch (Exception ex) when (ExportFailure.IsLimitedToOneCollection(ex))
+				{
+					Logger.Error(LogCategory.ExportProgress, $"An exception was thrown while exporting '{collection.Name}'", ex);
+					exportedSuccessfully = false;
+				}
 				if (!exportedSuccessfully)
 				{
 					Logger.Warning(LogCategory.ExportProgress, $"Failed to export '{collection.Name}' ({collection.GetType().Name})");

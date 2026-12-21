@@ -149,7 +149,7 @@ public sealed class PrimaryContentExporter
 				{
 					exportedSuccessfully = collection.Export(settings.ExportRootPath, fileSystem);
 				}
-				catch (Exception ex)
+				catch (Exception ex) when (ExportFailure.IsLimitedToOneCollection(ex))
 				{
 					Logger.Error(LogCategory.ExportProgress, $"An exception was thrown while exporting '{collection.Name}'", ex);
 					exportedSuccessfully = false;
