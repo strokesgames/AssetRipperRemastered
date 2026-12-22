@@ -1,4 +1,3 @@
-using AsmResolver.DotNet;
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
@@ -64,9 +63,9 @@ internal static class MemberRules
 			{
 				return null;
 			}
-			if (type.Definition!.Methods.Any(m => MayOverride(m, method.Definition)))
+			if (VirtualMethods.Hides(type.Definition!, method.Definition))
 			{
-				return $"{type} overrides {method}";
+				return $"{type} overrides or hides {method}";
 			}
 		}
 		return $"direct call of {method}, which is not inherited";
@@ -80,15 +79,5 @@ internal static class MemberRules
 		return use.Code is not (CilCode.Stfld or CilCode.Stsfld)
 			|| !field.Definition.IsInitOnly
 			|| (caller.Owner == field.Owner && caller.Definition.IsConstructor && caller.IsStatic == field.IsStatic);
-	}
-
-	/// <summary>
-	/// Whether a method may take the place of an inherited one. Only the number of parameters is compared, so it can say so too often.
-	/// </summary>
-	private static bool MayOverride(MethodDefinition method, MethodDefinition inherited)
-	{
-		return method.IsVirtual
-			&& method.Name == inherited.Name
-			&& method.Signature?.ParameterTypes.Count == inherited.Signature?.ParameterTypes.Count;
 	}
 }

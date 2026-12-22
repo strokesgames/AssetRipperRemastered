@@ -36,7 +36,7 @@ internal static class VirtualMethods
 	/// <param name="caller">The method that contains the call, on its own <c>this</c>.</param>
 	/// <param name="method">The virtual method.</param>
 	/// <returns>
-	/// True if <paramref name="method"/> belongs to a base type and no type between has a method with the same signature.
+	/// True if <paramref name="method"/> belongs to a base type and no type between hides it.
 	/// </returns>
 	public static bool IsBaseCall(ManagedModel model, ManagedMethod caller, ManagedMethod method)
 	{
@@ -46,7 +46,7 @@ internal static class VirtualMethods
 			{
 				return true;
 			}
-			if (type.Definition!.Methods.Any(m => m.IsVirtual && HasSameSignature(model, type, m, method)))
+			if (Hides(type.Definition!, method.Definition))
 			{
 				return false;
 			}
@@ -54,15 +54,33 @@ internal static class VirtualMethods
 		return false;
 	}
 
-	private static bool HasSameSignature(ManagedModel model, ManagedType type, MethodDefinition candidate, ManagedMethod method)
+	/// <summary>
+	/// Whether the name of an inherited method can mean something else in a type and in the types derived from it.
+	/// </summary>
+	/// <remarks>
+	/// If the native compiler puts an override into its caller, what is left is a call of the method that it overrides. <c>base</c>
+	/// cannot name that one any more, and a cast makes a virtual call out of it, which ends in the caller again. The same happens if a
+	/// type hides the method with <c>new</c>, with an overload that comes first or with another member. So one name is enough.
+	/// </remarks>
+	/// <param name="type">A type between the one of the method and the one of the caller.</param>
+	/// <param name="inherited">The method that the source has to name.</param>
+	public static bool Hides(TypeDefinition type, MethodDefinition inherited)
 	{
-		if (candidate.Name != method.Definition.Name
-			|| candidate.Signature!.ParameterTypes.Count != method.Definition.Signature!.ParameterTypes.Count
-			|| candidate.GenericParameters.Count != method.GenericArguments.Length)
-		{
-			return false;
-		}
-		ManagedMethod other = model.GetManagedMethod(type, candidate, method.GenericArguments);
-		return other.ArgumentTypes.Skip(1).SequenceEqual(method.ArgumentTypes.Skip(1));
+		string? name = GetSourceName(inherited);
+		return type.Methods.Any(m => m.Name == inherited.Name)
+			|| type.Properties.Any(p => p.Name == name)
+			|| type.Events.Any(e => e.Name == name)
+			|| type.Fields.Any(f => f.Name == name)
+			|| type.NestedTypes.Any(t => t.Name == name);
+	}
+
+	/// <summary>
+	/// The name by which the source uses a method: that of its property or event if it is an accessor.
+	/// </summary>
+	private static string? GetSourceName(MethodDefinition method)
+	{
+		return method.DeclaringType!.Properties.FirstOrDefault(p => p.GetMethod == method || p.SetMethod == method)?.Name
+			?? method.DeclaringType.Events.FirstOrDefault(e => e.AddMethod == method || e.RemoveMethod == method)?.Name
+			?? method.Name;
 	}
 }

@@ -3,6 +3,7 @@ using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata.Tables;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using Cpp2IL.Core.ISIL;
 using Cpp2IL.Core.InstructionSets;
 using Cpp2IL.Core.Model.Contexts;
@@ -926,28 +927,36 @@ public sealed class NativeMethodRecovery
 	}
 
 	/// <summary>
-	/// <c>base.Method()</c> from an override of the same parameterless method.
+	/// <c>base.Method()</c> from an override of the same parameterless method, if <c>base</c> really means that method.
 	/// </summary>
-	private static bool IsOverriddenBaseMethod(MethodDefinition method, MethodDefinition target)
+	internal static bool IsOverriddenBaseMethod(MethodDefinition method, MethodDefinition target)
 	{
 		return method.IsVirtual && !method.IsNewSlot && !method.IsStatic && !target.IsStatic && !target.IsAbstract
 			&& target.Name == method.Name && target.Parameters.Count == 0 && method.Parameters.Count == 0
 			&& target.Signature!.ReturnType.ElementType == ElementType.Void
-			&& IsBaseTypeOf(target.DeclaringType, method.DeclaringType);
+			&& IsNamedByBase(target, method.DeclaringType);
 	}
 
-	private static bool IsBaseTypeOf(TypeDefinition? candidate, TypeDefinition? type)
+	/// <summary>
+	/// Whether <c>base</c> in a type reaches a method. A type between the two can override or hide it.
+	/// </summary>
+	private static bool IsNamedByBase(MethodDefinition target, TypeDefinition? type)
 	{
-		if (candidate is null || type is null)
+		if (target.DeclaringType is null || type is null)
 		{
 			return false;
 		}
-		for (ITypeDefOrRef? current = type.BaseType; current is not null; current = Resolve(current)?.BaseType)
+		for (ITypeDefOrRef? current = type.BaseType; current is not null;)
 		{
-			if (SignatureComparer.Default.Equals(current, candidate))
+			if (SignatureComparer.Default.Equals(current, target.DeclaringType))
 			{
 				return true;
 			}
+			if (Resolve(current) is not { } between || VirtualMethods.Hides(between, target))
+			{
+				return false;
+			}
+			current = between.BaseType;
 		}
 		return false;
 	}
