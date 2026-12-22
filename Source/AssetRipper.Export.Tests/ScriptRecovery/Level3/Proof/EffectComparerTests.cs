@@ -1,0 +1,140 @@
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
+
+internal class EffectComparerTests
+{
+	private readonly SampleGame game = new();
+	private readonly TermFactory terms = new(EngineLimits.Default);
+
+	private Term First => terms.Argument(0, game.Unit);
+
+	private Term Second => terms.Argument(1, game.Unit);
+
+	[Test]
+	public async Task TheSameEffectsHaveNoDifference()
+	{
+		await Assert.That(Compare(Describe, Describe)).IsNull();
+
+		void Describe(EffectRecorder recorder)
+		{
+			recorder.CheckNotNull(0, First);
+			Store(recorder, First, 1);
+			recorder.Allocate(0, game.Unit);
+			recorder.InitializeClass(0, game.Registry);
+			recorder.MemoryBarrier(0);
+		}
+	}
+
+	[Test]
+	public async Task TheOrderOfStoresCounts()
+	{
+		string? difference = Compare(
+			r =>
+			{
+				Store(r, First, 1);
+				Store(r, Second, 2);
+			},
+			r =>
+			{
+				Store(r, Second, 2);
+				Store(r, First, 1);
+			});
+
+		await Assert.That(difference).StartsWith("effect 0 is Store");
+	}
+
+	[Test]
+	public async Task TheOrderOfArgumentsCounts()
+	{
+		ManagedMethod attack = game.FindMethod("Unit", "Attack");
+
+		string? difference = Compare(r => r.Call(0, attack, [First, Second]), r => r.Call(0, attack, [Second, First]));
+
+		await Assert.That(difference).StartsWith("effect 0 is Call");
+	}
+
+	[Test]
+	public async Task NullChecksInARowAreASet()
+	{
+		string? swapped = Compare(r => Check(r, First, Second), r => Check(r, Second, First));
+		string? missing = Compare(r => Check(r, First, Second), r => Check(r, First));
+		string? separated = Compare(
+			r =>
+			{
+				Check(r, First);
+				Store(r, First, 1);
+				Check(r, Second);
+			},
+			r =>
+			{
+				Check(r, First, Second);
+				Store(r, First, 1);
+			});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(swapped).IsNull();
+			await Assert.That(missing).IsEqualTo("null checks before effect 1 of the IL differ");
+			await Assert.That(separated).IsNotNull().Because("the store would not happen if the second one is null");
+		}
+	}
+
+	[Test]
+	public async Task AMissingOrAdditionalEffectIsNamed()
+	{
+		using (Assert.Multiple())
+		{
+			await Assert.That(Compare(r => Store(r, First, 1), _ => { })).EndsWith("is missing");
+			await Assert.That(Compare(_ => { }, r => Store(r, First, 1))).EndsWith("is not in the machine code");
+		}
+	}
+
+	[Test]
+	public async Task WhatCannotHappenOnThePathDoesNotCount()
+	{
+		PathConditions conditions = new(terms);
+		Term index = terms.Argument(2, game.Int32);
+		conditions.Add(terms.IsZero(First), false);
+		conditions.Add(terms.IsZero(index), false);
+		string? difference = Compare(
+			r =>
+			{
+				r.CheckNotNull(0, First);
+				r.ThrowIf(0, terms.IsZero(index), RuntimeException.DivideByZero);
+			},
+			_ => { }, conditions);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(difference).IsNull();
+			await Assert.That(Compare(r => r.CheckNotNull(0, Second), _ => { }, conditions)).IsNotNull();
+			await Assert.That(Compare(r => r.CheckNotNull(0, terms.StringLiteral("a")), _ => { })).IsNull().Because("a string literal is never null");
+		}
+	}
+
+	private string? Compare(Action<EffectRecorder> expected, Action<EffectRecorder> actual, PathConditions? conditions = null)
+	{
+		EffectRecorder a = new(terms, 0, [], []);
+		EffectRecorder b = new(terms, 0, [], []);
+		expected(a);
+		actual(b);
+		return EffectComparer.FindDifference(conditions ?? new PathConditions(terms), a.Effects, b.Effects);
+	}
+
+	private void Store(EffectRecorder recorder, Term unit, int value)
+	{
+		recorder.Store(0, terms.FieldAddress(unit, game.FindField("Unit", "health")), game.Int32, terms.Constant((UInt128)value, 32));
+	}
+
+	private static void Check(EffectRecorder recorder, params Term[] references)
+	{
+		foreach (Term reference in references)
+		{
+			recorder.CheckNotNull(0, reference);
+		}
+	}
+}

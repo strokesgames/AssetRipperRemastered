@@ -1,0 +1,107 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+
+/// <summary>
+/// Decides whether two lists of effects are the same on a path.
+/// </summary>
+/// <remarks>
+/// The order counts, with one exception: null checks that directly follow each other throw the same exception from the same state,
+/// so it does not matter which one comes first. A check that cannot fail on the path does not count at all.
+/// </remarks>
+internal static class EffectComparer
+{
+	/// <summary>
+	/// Describes the first difference, or returns null if both sides do the same.
+	/// </summary>
+	/// <param name="conditions">What is known on the path.</param>
+	/// <param name="expected">The effects of the machine code.</param>
+	/// <param name="actual">The effects of the IL.</param>
+	public static string? FindDifference(PathConditions conditions, IReadOnlyList<Effect> expected, IReadOnlyList<Effect> actual)
+	{
+		List<KnownEffect> a = Simplify(conditions, expected);
+		List<KnownEffect> b = Simplify(conditions, actual);
+		int i = 0;
+		int j = 0;
+		while (i < a.Count && j < b.Count)
+		{
+			if (a[i].Effect.Kind is EffectKind.NullCheck && b[j].Effect.Kind is EffectKind.NullCheck)
+			{
+				HashSet<Term> checkedInA = TakeNullChecks(a, ref i);
+				HashSet<Term> checkedInB = TakeNullChecks(b, ref j);
+				if (!checkedInA.SetEquals(checkedInB))
+				{
+					return $"null checks before effect {j} of the IL differ";
+				}
+				continue;
+			}
+			if (!a[i].IsSameAs(b[j]))
+			{
+				return $"effect {j} is {b[j]} instead of {a[i]}";
+			}
+			i++;
+			j++;
+		}
+		if (i < a.Count)
+		{
+			return $"{a[i]} is missing";
+		}
+		return j < b.Count ? $"{b[j]} is not in the machine code" : null;
+	}
+
+	/// <summary>
+	/// Applies the conditions and leaves out what does nothing then.
+	/// </summary>
+	private static List<KnownEffect> Simplify(PathConditions conditions, IReadOnlyList<Effect> effects)
+	{
+		List<KnownEffect> result = [];
+		foreach (Effect effect in effects)
+		{
+			ImmutableArray<Term> arguments = [.. effect.Arguments.Select(conditions.Apply)];
+			bool isNothing = effect.Kind switch
+			{
+				EffectKind.NullCheck => conditions.IsNotNull(effect.Arguments[0]),
+				EffectKind.ThrowIf => arguments[0].IsZero,
+				_ => false,
+			};
+			if (!isNothing)
+			{
+				result.Add(new KnownEffect(effect, arguments));
+			}
+		}
+		return result;
+	}
+
+	private static HashSet<Term> TakeNullChecks(List<KnownEffect> effects, ref int position)
+	{
+		HashSet<Term> result = [];
+		while (position < effects.Count && effects[position].Effect.Kind is EffectKind.NullCheck)
+		{
+			result.Add(effects[position++].Arguments[0]);
+		}
+		return result;
+	}
+
+	/// <summary>
+	/// An effect and its arguments on the path.
+	/// </summary>
+	private readonly record struct KnownEffect(Effect Effect, ImmutableArray<Term> Arguments)
+	{
+		public bool IsSameAs(KnownEffect other)
+		{
+			return Effect.Kind == other.Effect.Kind
+				&& Effect.Type == other.Effect.Type
+				&& Effect.Method == other.Effect.Method
+				&& Effect.Exception == other.Effect.Exception
+				&& Effect.Result == other.Effect.Result
+				&& Arguments.SequenceEqual(other.Arguments);
+		}
+
+		public override string ToString()
+		{
+			return Effect.ToString();
+		}
+	}
+}

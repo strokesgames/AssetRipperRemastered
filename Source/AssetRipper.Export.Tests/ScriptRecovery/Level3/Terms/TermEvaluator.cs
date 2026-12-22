@@ -12,7 +12,7 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Terms;
 /// </remarks>
 internal sealed class TermEvaluator
 {
-	private readonly IReadOnlyDictionary<Term, UInt128> inputs;
+	private readonly Func<Term, UInt128?> findInput;
 	private readonly Dictionary<Term, UInt128> values = [];
 
 	/// <summary>
@@ -20,19 +20,24 @@ internal sealed class TermEvaluator
 	/// </summary>
 	/// <param name="inputs">The values of the leaves.</param>
 	public TermEvaluator(IReadOnlyDictionary<Term, UInt128> inputs)
+		: this(term => inputs.TryGetValue(term, out UInt128 value) ? value : null)
 	{
-		this.inputs = inputs;
+	}
+
+	/// <summary>
+	/// Creates an evaluator.
+	/// </summary>
+	/// <param name="findInput">Gives the value of a term that is not computed from its operands, or null. Bits that are too much are cut off.</param>
+	public TermEvaluator(Func<Term, UInt128?> findInput)
+	{
+		this.findInput = findInput;
 	}
 
 	public UInt128 Evaluate(Term term)
 	{
-		if (inputs.TryGetValue(term, out UInt128 input))
-		{
-			return input;
-		}
 		if (!values.TryGetValue(term, out UInt128 value))
 		{
-			value = Compute(term, [.. term.Arguments.Select(Evaluate)]) & Mask(term.Width);
+			value = (findInput(term) ?? Compute(term, [.. term.Arguments.Select(Evaluate)])) & Mask(term.Width);
 			values.Add(term, value);
 		}
 		return value;
@@ -109,6 +114,10 @@ internal sealed class TermEvaluator
 					return a[0] != 0 ? a[1] : a[2];
 				case TermKind.ConvertSignedToFloat:
 					return ConvertToFloat(a[0], argumentWidth, width);
+				case TermKind.ConvertFloat:
+					return FromDouble(ToDouble(a[0], argumentWidth), width);
+				case TermKind.ConvertFloatToSigned:
+					return ConvertToSigned(ToDouble(a[0], argumentWidth), width);
 				default:
 					return ComputeFloat(term.Kind, [.. a.Select(x => ToDouble(x, argumentWidth))], width);
 			}
@@ -147,6 +156,16 @@ internal sealed class TermEvaluator
 		}
 		long signed = (long)number;
 		return width == 32 ? BitConverter.SingleToUInt32Bits(signed) : BitConverter.DoubleToUInt64Bits(signed);
+	}
+
+	/// <summary>
+	/// Rounds towards zero. Whatever does not fit becomes the smallest number.
+	/// </summary>
+	private static UInt128 ConvertToSigned(double value, int width)
+	{
+		double limit = Math.ScaleB(1, width - 1);
+		double rounded = Math.Truncate(value);
+		return unchecked((UInt128)(rounded >= -limit && rounded < limit ? (Int128)rounded : -(Int128.One << (width - 1))));
 	}
 
 	private static double ToDouble(UInt128 bits, int width)

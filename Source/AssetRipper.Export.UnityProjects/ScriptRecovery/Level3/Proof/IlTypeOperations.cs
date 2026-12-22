@@ -1,0 +1,83 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+
+/// <summary>
+/// The meaning of the instructions that test, convert or box objects.
+/// </summary>
+internal sealed class IlTypeOperations
+{
+	private readonly IlContext context;
+
+	public IlTypeOperations(IlContext context)
+	{
+		this.context = context;
+	}
+
+	/// <summary>
+	/// <c>box</c>, which does nothing for a reference.
+	/// </summary>
+	public void Box(IlState state, int index, ManagedType type)
+	{
+		IlValue value = state.Pop();
+		if (type.Kind is ManagedTypeKind.Reference)
+		{
+			state.Push(new IlValue(context.ToLocation(value, type), IlStackKind.Reference, type));
+			return;
+		}
+		if (IsNullable(type))
+		{
+			throw IlEvaluationException.Unknown("boxing a nullable value");
+		}
+		Term result = context.Recorder.Box(index, type, context.ToLocation(value, type), context.Model.ObjectType);
+		state.Push(new IlValue(result, IlStackKind.Reference, type));
+	}
+
+	/// <summary>
+	/// <c>castclass</c>: null passes, and an object of another type throws.
+	/// </summary>
+	public void Cast(IlState state, int index, ManagedType type)
+	{
+		IlValue value = PopReference(state);
+		CheckReferenceType(type);
+		TermFactory terms = context.Terms;
+		Term isWrong = terms.And(terms.Not(terms.IsZero(value.Term)), terms.Not(terms.IsInstance(value.Term, type)));
+		context.Recorder.ThrowIf(index, isWrong, RuntimeException.InvalidCast);
+		state.Push(new IlValue(value.Term, IlStackKind.Reference, type));
+	}
+
+	/// <summary>
+	/// <c>isinst</c>: an object of another type becomes null.
+	/// </summary>
+	public void Test(IlState state, ManagedType type)
+	{
+		IlValue value = PopReference(state);
+		if (IsNullable(type) || type.Kind is ManagedTypeKind.GenericParameter)
+		{
+			throw IlEvaluationException.Unknown($"isinst of {type}");
+		}
+		Term result = context.Terms.IfThenElse(context.Terms.IsInstance(value.Term, type), value.Term, context.Terms.Null());
+		state.Push(new IlValue(result, IlStackKind.Reference, type));
+	}
+
+	private static IlValue PopReference(IlState state)
+	{
+		IlValue value = state.Pop();
+		return value.Kind is IlStackKind.Reference ? value : throw IlEvaluationException.Invalid($"a value of kind {value.Kind} is used as an object");
+	}
+
+	private static void CheckReferenceType(ManagedType type)
+	{
+		if (type.Kind is not ManagedTypeKind.Reference)
+		{
+			// The value inside a box has no address term.
+			throw IlEvaluationException.Unknown($"unboxing {type}");
+		}
+	}
+
+	private static bool IsNullable(ManagedType type)
+	{
+		return type.Definition is { Name.Value: "Nullable`1", Namespace.Value: "System" };
+	}
+}

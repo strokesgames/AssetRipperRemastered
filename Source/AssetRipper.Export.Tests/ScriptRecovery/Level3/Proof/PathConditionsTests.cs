@@ -1,0 +1,133 @@
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Terms;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
+
+internal class PathConditionsTests
+{
+	private readonly TermFactory terms = new(EngineLimits.Default);
+
+	[Test]
+	public async Task AKnownConditionIsConstant()
+	{
+		Term x = terms.Unknown(32);
+		Term y = terms.Unknown(32, 1);
+		Term isLess = terms.Less(true, x, y);
+		PathConditions conditions = new(terms);
+		conditions.Add(terms.Not(isLess), true);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(conditions.Apply(isLess)).IsSameReferenceAs(terms.False);
+			await Assert.That(conditions.Apply(terms.IfThenElse(isLess, x, y))).IsSameReferenceAs(y);
+			await Assert.That(conditions.Apply(terms.Less(true, y, x))).IsNotSameReferenceAs(terms.True).Because("both can be the same");
+		}
+	}
+
+	[Test]
+	public async Task AValueThatEqualsAConstantIsThatConstant()
+	{
+		Term x = terms.Unknown(32);
+		PathConditions conditions = new(terms);
+		conditions.Add(terms.Equal(x, terms.Int32(5)), true);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(conditions.Apply(terms.Add(x, terms.Int32(1)))).IsSameReferenceAs(terms.Int32(6));
+			await Assert.That(conditions.Apply(terms.Less(true, x, terms.Int32(3)))).IsSameReferenceAs(terms.False);
+		}
+	}
+
+	[Test]
+	public async Task PartsOfAConjunctionAreKnownToo()
+	{
+		Term a = terms.Less(true, terms.Unknown(32), terms.Unknown(32, 1));
+		Term b = terms.Less(false, terms.Unknown(32, 2), terms.Unknown(32, 3));
+		PathConditions both = new(terms);
+		both.Add(terms.And(a, b), true);
+		PathConditions neither = new(terms);
+		neither.Add(terms.Or(a, b), false);
+		PathConditions notBoth = new(terms);
+		notBoth.Add(terms.And(a, b), false);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(both.Apply(a)).IsSameReferenceAs(terms.True);
+			await Assert.That(both.Apply(b)).IsSameReferenceAs(terms.True);
+			await Assert.That(neither.Apply(a)).IsSameReferenceAs(terms.False);
+			await Assert.That(neither.Apply(b)).IsSameReferenceAs(terms.False);
+			await Assert.That(notBoth.Apply(a)).IsSameReferenceAs(a);
+			await Assert.That(notBoth.Apply(terms.And(a, b))).IsSameReferenceAs(terms.False);
+		}
+	}
+
+	[Test]
+	public async Task AComparisonWithNullTellsWhatIsNotNull()
+	{
+		SampleGame game = new();
+		Term unit = terms.Argument(0, game.Unit);
+		PathConditions conditions = new(terms);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(conditions.IsNotNull(unit)).IsFalse();
+			await Assert.That(conditions.IsNotNull(terms.StringLiteral("a"))).IsTrue();
+			conditions.Add(terms.IsZero(unit), false);
+			await Assert.That(conditions.IsNotNull(unit)).IsTrue();
+			await Assert.That(conditions.IsNotNull(terms.Argument(1, game.Unit))).IsFalse();
+		}
+	}
+
+	[Test]
+	public async Task EveryCombinationOfBranchesIsVisitedOnce()
+	{
+		Term a = terms.Unknown(1);
+		Term b = terms.Unknown(1, 1);
+		IlPaths paths = new(terms);
+		List<string> visited = [];
+		while (paths.MoveNext())
+		{
+			bool isA = paths.Decide(a);
+			bool isB = isA && paths.Decide(b);
+			// The same condition again is no new branch.
+			visited.Add($"{isA} {isB} {paths.Decide(terms.Not(a))}");
+		}
+
+		await Assert.That(visited).IsEquivalentTo(["True True False", "True False False", "False False True"]);
+	}
+
+	[Test]
+	public async Task TooManyPathsAreAStub()
+	{
+		IlPaths paths = new(terms);
+
+		StubException? exception = await Assert.That(() =>
+		{
+			while (paths.MoveNext())
+			{
+				for (int i = 0; i < 12; i++)
+				{
+					paths.Decide(terms.Unknown(1, i));
+				}
+			}
+		}).Throws<StubException>();
+		StubException? endless = await Assert.That(() =>
+		{
+			IlPaths loop = new(terms);
+			loop.MoveNext();
+			for (int i = 0; i < 1000; i++)
+			{
+				loop.Decide(terms.Unknown(1, i));
+			}
+		}).Throws<StubException>();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(exception!.Reason).IsEqualTo(StubReason.WorkLimit);
+			await Assert.That(endless!.Reason).IsEqualTo(StubReason.WorkLimit);
+		}
+	}
+}
