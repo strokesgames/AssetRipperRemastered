@@ -121,7 +121,8 @@ partial class ProjectExporter
 			OverrideExporter<ITexture2D>(new LightmapTextureAssetExporter(settings.ExportSettings.LightmapTextureExportFormat is LightmapTextureExportFormat.Exr
 				? ImageExportFormat.Exr
 				: settings.ExportSettings.ImageExportFormat,
-				settings.ExportSettings.PreferOriginalTextureExtension));
+				settings.ExportSettings.PreferOriginalTextureExtension,
+				settings.ExportSettings.ExportHdrTexturesAsExr));
 		}
 		NativeTextureExporter nativeTextureExporter = new();
 		OverrideExporter<ITexture2D>(nativeTextureExporter);

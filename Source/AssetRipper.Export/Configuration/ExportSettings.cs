@@ -74,6 +74,12 @@ public sealed record class ExportSettings
 	/// </summary>
 	public bool PreferOriginalTextureExtension { get; set; } = true;
 
+	/// <summary>
+	/// If true, textures stored in an HDR format, such as skies and reflection probes, are exported as EXR files when the
+	/// selected <see cref="ImageExportFormat"/> cannot hold values above 1. All other textures are not affected.
+	/// </summary>
+	public bool ExportHdrTexturesAsExr { get; set; } = false;
+
 	public bool SaveSettingsToDisk { get; set; }
 
 	public string? LanguageCode { get; set; }
@@ -104,6 +110,7 @@ public sealed record class ExportSettings
 		Logger.Info(LogCategory.General, $"{nameof(TextExportMode)}: {TextExportMode}");
 		Logger.Info(LogCategory.General, $"{nameof(ExportUnreadableAssets)}: {ExportUnreadableAssets}");
 		Logger.Info(LogCategory.General, $"{nameof(PreferOriginalTextureExtension)}: {PreferOriginalTextureExtension}");
+		Logger.Info(LogCategory.General, $"{nameof(ExportHdrTexturesAsExr)}: {ExportHdrTexturesAsExr}");
 		Logger.Info(LogCategory.General, $"{nameof(CheckForUpdates)}: {CheckForUpdates}");
 	}
 }

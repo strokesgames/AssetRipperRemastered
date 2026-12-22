@@ -151,6 +151,19 @@ partial class SettingsPage
 			{
 				using (new Div(writer).WithClass("col-12").End())
 				{
+					new H5(writer).Close(Localization.AdditionalFeaturesTextures);
+				}
+				using (new Div(writer).WithClass("col").End())
+				{
+					WriteCheckBoxForExportHdrTexturesAsExr(writer, Localization.ExportHdrTexturesAsExr);
+					WriteDescription(writer, Localization.ExportHdrTexturesAsExrDescription);
+				}
+			}
+
+			using (new Div(writer).WithClass("row mt-3").End())
+			{
+				using (new Div(writer).WithClass("col-12").End())
+				{
 					new H5(writer).Close(Localization.AdditionalFeaturesUpdates);
 				}
 				using (new Div(writer).WithClass("col").End())

@@ -20,6 +20,7 @@ internal partial class AdditionalFeaturesSettingsTests
 		nameof(ExportSettings.JustMakeItCompile),
 		nameof(ExportSettings.RestorePackageScriptReferences),
 		nameof(ProcessingSettings.EnableStaticMeshSeparation),
+		nameof(ExportSettings.ExportHdrTexturesAsExr),
 		nameof(ExportSettings.CheckForUpdates),
 	];
 
@@ -150,6 +151,7 @@ internal partial class AdditionalFeaturesSettingsTests
 				EnableShaderGraphReconstruction = on,
 				JustMakeItCompile = !on,
 				RestorePackageScriptReferences = on,
+				ExportHdrTexturesAsExr = on,
 				CheckForUpdates = !on,
 				ScriptTypesFullyQualified = on,
 				ShaderExportMode = on ? ShaderExportMode.Decompile : ShaderExportMode.Yaml,

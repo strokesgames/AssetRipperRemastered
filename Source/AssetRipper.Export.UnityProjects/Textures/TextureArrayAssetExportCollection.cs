@@ -15,13 +15,13 @@ public sealed class TextureArrayAssetExportCollection : AssetExportCollection<IU
 
 	protected override string GetExportExtension(IUnityObjectBase asset)
 	{
-		return asset.GetTextureExtension(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat);
+		return asset.GetTextureExtension(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat, AssetExporter.ExportHdrTexturesAsExr);
 	}
 
 	protected override IUnityObjectBase CreateImporter(IExportContainer container)
 	{
 		ITextureImporter importer = ImporterFactory.GenerateTextureImporter(container, Asset);
-		HdrImporterSettings.Apply(importer, Asset, Asset.GetTextureExportFormat(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat));
+		HdrImporterSettings.Apply(importer, Asset, Asset.GetTextureExportFormat(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat, AssetExporter.ExportHdrTexturesAsExr));
 		return importer;
 	}
 }

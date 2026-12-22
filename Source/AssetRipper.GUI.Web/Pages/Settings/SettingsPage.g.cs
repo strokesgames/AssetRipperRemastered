@@ -74,6 +74,7 @@ partial class SettingsPage
 		{ nameof(ExportSettings.EnableShaderGraphReconstruction), (value) => { Configuration.ExportSettings.EnableShaderGraphReconstruction = value; } },
 		{ nameof(ExportSettings.ExportUnreadableAssets), (value) => { Configuration.ExportSettings.ExportUnreadableAssets = value; } },
 		{ nameof(ExportSettings.PreferOriginalTextureExtension), (value) => { Configuration.ExportSettings.PreferOriginalTextureExtension = value; } },
+		{ nameof(ExportSettings.ExportHdrTexturesAsExr), (value) => { Configuration.ExportSettings.ExportHdrTexturesAsExr = value; } },
 		{ nameof(ExportSettings.SaveSettingsToDisk), (value) => { Configuration.ExportSettings.SaveSettingsToDisk = value; } },
 		{ nameof(ExportSettings.CheckForUpdates), (value) => { Configuration.ExportSettings.CheckForUpdates = value; } },
 	};
@@ -191,6 +192,11 @@ partial class SettingsPage
 	private static void WriteCheckBoxForPreferOriginalTextureExtension(TextWriter writer, string label, bool disabled = false)
 	{
 		WriteCheckBox(writer, label, Configuration.ExportSettings.PreferOriginalTextureExtension, nameof(ExportSettings.PreferOriginalTextureExtension), disabled);
+	}
+
+	private static void WriteCheckBoxForExportHdrTexturesAsExr(TextWriter writer, string label, bool disabled = false)
+	{
+		WriteCheckBox(writer, label, Configuration.ExportSettings.ExportHdrTexturesAsExr, nameof(ExportSettings.ExportHdrTexturesAsExr), disabled);
 	}
 
 	private static void WriteCheckBoxForSaveSettingsToDisk(TextWriter writer, string label, bool disabled = false)

@@ -40,7 +40,7 @@ public class TextureExportCollection : AssetsExportCollection<ITexture2D>
 		if (m_convert)
 		{
 			ITextureImporter importer = ImporterFactory.GenerateTextureImporter(container, texture);
-			HdrImporterSettings.Apply(importer, texture, texture.GetTextureExportFormat(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat));
+			HdrImporterSettings.Apply(importer, texture, texture.GetTextureExportFormat(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat, AssetExporter.ExportHdrTexturesAsExr));
 			AddSprites(container, importer, ((SpriteInformationObject?)Asset.MainAsset)!.Sprites);
 			return importer;
 		}
@@ -59,7 +59,7 @@ public class TextureExportCollection : AssetsExportCollection<ITexture2D>
 	{
 		if (m_convert)
 		{
-			return asset.GetTextureExtension(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat);
+			return asset.GetTextureExtension(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat, AssetExporter.ExportHdrTexturesAsExr);
 		}
 		return base.GetExportExtension(asset);
 	}

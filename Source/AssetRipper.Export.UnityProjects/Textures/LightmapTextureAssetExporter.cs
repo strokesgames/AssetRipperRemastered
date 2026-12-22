@@ -13,11 +13,13 @@ public class LightmapTextureAssetExporter : BinaryAssetExporter
 {
 	public ImageExportFormat ImageExportFormat { get; }
 	public bool PreferOriginalTextureExtension { get; }
+	public bool ExportHdrTexturesAsExr { get; }
 
-	public LightmapTextureAssetExporter(ImageExportFormat imageExportFormat, bool preferOriginalTextureExtension)
+	public LightmapTextureAssetExporter(ImageExportFormat imageExportFormat, bool preferOriginalTextureExtension, bool exportHdrTexturesAsExr)
 	{
 		ImageExportFormat = imageExportFormat;
 		PreferOriginalTextureExtension = preferOriginalTextureExtension;
+		ExportHdrTexturesAsExr = exportHdrTexturesAsExr;
 	}
 
 	public override bool TryCreateCollection(IUnityObjectBase asset, [NotNullWhen(true)] out IExportCollection? exportCollection)
@@ -43,7 +45,7 @@ public class LightmapTextureAssetExporter : BinaryAssetExporter
 			return false;
 		}
 
-		ImageExportFormat format = texture.GetTextureExportFormat(PreferOriginalTextureExtension, ImageExportFormat);
+		ImageExportFormat format = texture.GetTextureExportFormat(PreferOriginalTextureExtension, ImageExportFormat, ExportHdrTexturesAsExr);
 		if (TextureConverter.TryConvertToBitmap(texture, format, out DirectBitmap bitmap))
 		{
 			using Stream stream = fileSystem.File.Create(path);
@@ -62,13 +64,13 @@ public class LightmapTextureAssetExporter : BinaryAssetExporter
 		private new LightmapTextureAssetExporter AssetExporter => (LightmapTextureAssetExporter)base.AssetExporter;
 		protected override string GetExportExtension(IUnityObjectBase asset)
 		{
-			return asset.GetTextureExtension(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat);
+			return asset.GetTextureExtension(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat, AssetExporter.ExportHdrTexturesAsExr);
 		}
 
 		protected override IUnityObjectBase CreateImporter(IExportContainer container)
 		{
 			ITextureImporter importer = ImporterFactory.GenerateTextureImporter(container, Asset);
-			HdrImporterSettings.Apply(importer, Asset, Asset.GetTextureExportFormat(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat));
+			HdrImporterSettings.Apply(importer, Asset, Asset.GetTextureExportFormat(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat, AssetExporter.ExportHdrTexturesAsExr));
 			return importer;
 		}
 	}

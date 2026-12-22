@@ -1,3 +1,4 @@
+using AssetRipper.Assets;
 using AssetRipper.Export.Configuration;
 using AssetRipper.SourceGenerated.Classes.ClassID_117;
 using AssetRipper.SourceGenerated.Classes.ClassID_187;
@@ -10,7 +11,7 @@ using AssetRipper.SourceGenerated.Extensions;
 namespace AssetRipper.Export.Modules.Textures;
 
 /// <summary>
-/// Recognizes the textures and the file formats that can hold values above 1.
+/// Recognizes the textures that can hold values above 1, and chooses a file format that keeps them.
 /// </summary>
 /// <remarks>
 /// Only the format the pixels are stored in counts. Lightmaps and reflection probes packed as RGBM or doubleLDR are
@@ -107,5 +108,33 @@ public static class HdrTextures
 	public static bool IsHdr(this ImageExportFormat format)
 	{
 		return format is ImageExportFormat.Exr or ImageExportFormat.Hdr;
+	}
+
+	/// <summary>
+	/// Choose the file format of an exported texture.
+	/// </summary>
+	/// <param name="asset">The texture.</param>
+	/// <param name="preferOriginalTextureExtension">Whether the original file extension goes before <paramref name="imageExportFormat"/>.</param>
+	/// <param name="imageExportFormat">The file format for textures in general.</param>
+	/// <param name="exportHdrTexturesAsExr">Whether an HDR texture is an EXR file if the chosen format cannot hold values above 1.</param>
+	public static ImageExportFormat GetTextureExportFormat(this IUnityObjectBase asset, bool preferOriginalTextureExtension, ImageExportFormat imageExportFormat, bool exportHdrTexturesAsExr)
+	{
+		ImageExportFormat format = asset.GetTextureExportFormat(preferOriginalTextureExtension, imageExportFormat);
+		return exportHdrTexturesAsExr && !format.IsHdr() && asset is IImageTexture texture && texture.IsHdr()
+			? ImageExportFormat.Exr
+			: format;
+	}
+
+	/// <summary>
+	/// Get the file extension that belongs to <see cref="GetTextureExportFormat"/>.
+	/// </summary>
+	public static string GetTextureExtension(this IUnityObjectBase asset, bool preferOriginalTextureExtension, ImageExportFormat imageExportFormat, bool exportHdrTexturesAsExr)
+	{
+		ImageExportFormat format = asset.GetTextureExportFormat(preferOriginalTextureExtension, imageExportFormat, exportHdrTexturesAsExr);
+		string extension = asset.GetTextureExtension(preferOriginalTextureExtension, imageExportFormat);
+		// An original extension can differ from the usual one of its format, like jpg from jpeg, so it is kept unless the format changed.
+		return ImageExportFormat.TryGetFromExtension(extension, out ImageExportFormat extensionFormat) && extensionFormat == format
+			? extension
+			: format.GetFileExtension();
 	}
 }

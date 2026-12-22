@@ -1,0 +1,52 @@
+# HDR Texture Export
+
+Some textures hold values above 1: skies, reflection probes, lightmaps, and textures that store data such as positions. Unity keeps them in HDR formats. By default every texture is saved in the Image Export Format, which is PNG unless you change it, and PNG ends at 1, so the bright parts are cut off.
+
+"Save HDR Textures as EXR" on the Additional Features tab (`ExportHdrTexturesAsExr`, off by default) saves exactly these textures as EXR files. It works for the Unity project export and the primary content export. All other textures are not affected.
+
+## Which textures
+
+Only the format in the game counts:
+
+| Format | EXR channels |
+|---|---|
+| BC6H | 16-bit |
+| ASTC HDR | 16-bit |
+| RHalf, RGHalf, RGBAHalf | 16-bit |
+| RGB9e5 | 16-bit, which holds each of its values exactly |
+| RFloat, RGFloat, RGBAFloat | 32-bit |
+
+- Textures, cubemaps, texture arrays, cubemap arrays and 3D textures are covered.
+- RGBM and doubleLDR lightmaps are not HDR textures. They are 8-bit images that a shader unpacks, so they are exported like before.
+- If the texture would be an EXR or HDR file anyway, because of the Image Export Format or because the original file was one and "Prefer Original Texture Extension" is on, it stays that. Both hold values above 1.
+- Lightmaps that belong to a scene follow the Lightmap Texture Export Format in the Unity project export. Yaml, the default, keeps every value. With Image, HDR lightmaps become EXR files if the setting is on.
+- The preview in the web interface is still a PNG. Models still contain PNG textures, because glTF only knows PNG and JPEG.
+
+## The files
+
+The EXR file has the values from the game, without any conversion. Colors are not multiplied by alpha. The file always has red, green and blue, and it has alpha only if at least one pixel is not opaque. The rows are ZIP compressed. The six faces of a cubemap are below each other, like in the PNG files.
+
+Before this, an EXR file of an HDR texture was wrong: BC6H, ASTC HDR and all texture arrays were cut off at 1 first, then the values were treated as sRGB (0.5 became 0.21, 4.0 became 25.3) and multiplied by alpha. This is fixed with the setting off as well.
+
+## Import settings
+
+An HDR texture that is saved as EXR or HDR gets these import settings:
+
+| Setting | Value | Reason |
+|---|---|---|
+| sRGB | Off | The values are the ones the game uses. HDR formats have no sRGB variant. |
+| Alpha Is Transparency | Off | It would recolor transparent pixels. |
+| Format, compressed in the game | Automatic, high quality | This is BC6H on desktop platforms. |
+| Format, not compressed in the game | The format from the game | BC6H has no negative numbers and less precision, which breaks textures that store data. |
+| Texture Type, HDR lightmaps | Lightmap | Unity then stores the lightmap in the encoding that the project uses. |
+
+## How it was tested
+
+- Unit tests build textures with known values in each format, export them and read the EXR files back.
+- The two BC6H reflection probes of Content Warning and one reflection probe and two lightmaps of another game were compared with the texture data in the game, decoded by Blender. All five are identical in every pixel. The brightest value is 48.6.
+- With the setting off, the two reflection probes of Content Warning are the same PNG files as before. With it on, the only other file that changes is a material that refers to one of them.
+
+## Limitations
+
+- An HDR texture whose decoded pixels take more than 2 GB is not exported, for example a BC6H cubemap with 8192 pixels per side.
+- Unity makes new mipmaps on import. The mipmaps of a reflection probe are blurred for rough surfaces, and an imported cubemap does not get that unless Convolution Type is set to Specular (Glossy Reflection). This is the same for PNG files.

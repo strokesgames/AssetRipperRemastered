@@ -14,6 +14,7 @@ public class TextureAssetExporter : BinaryAssetExporter
 	public ImageExportFormat ImageExportFormat { get; }
 	private SpriteExportMode SpriteExportMode { get; }
 	public bool PreferOriginalTextureExtension { get; }
+	public bool ExportHdrTexturesAsExr { get; }
 	private bool ExportSprites => SpriteExportMode is not SpriteExportMode.Yaml;
 
 	public TextureAssetExporter(FullConfiguration configuration)
@@ -21,6 +22,7 @@ public class TextureAssetExporter : BinaryAssetExporter
 		ImageExportFormat = configuration.ExportSettings.ImageExportFormat;
 		SpriteExportMode = configuration.ExportSettings.SpriteExportMode;
 		PreferOriginalTextureExtension = configuration.ExportSettings.PreferOriginalTextureExtension;
+		ExportHdrTexturesAsExr = configuration.ExportSettings.ExportHdrTexturesAsExr;
 	}
 
 	public override bool TryCreateCollection(IUnityObjectBase asset, [NotNullWhen(true)] out IExportCollection? exportCollection)
@@ -46,7 +48,7 @@ public class TextureAssetExporter : BinaryAssetExporter
 			return false;
 		}
 
-		ImageExportFormat format = texture.GetTextureExportFormat(PreferOriginalTextureExtension, ImageExportFormat);
+		ImageExportFormat format = texture.GetTextureExportFormat(PreferOriginalTextureExtension, ImageExportFormat, ExportHdrTexturesAsExr);
 		if (TextureConverter.TryConvertToBitmap(texture, format, out DirectBitmap bitmap))
 		{
 			using Stream stream = fileSystem.File.Create(path);

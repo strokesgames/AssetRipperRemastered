@@ -10,11 +10,13 @@ public sealed class TextureExporter : IContentExtractor
 {
 	public ImageExportFormat ImageFormat { get; }
 	public bool PreferOriginalTextureExtension { get; }
+	public bool ExportHdrTexturesAsExr { get; }
 
-	public TextureExporter(ImageExportFormat imageFormat, bool preferOriginalTextureExtension)
+	public TextureExporter(ImageExportFormat imageFormat, bool preferOriginalTextureExtension, bool exportHdrTexturesAsExr)
 	{
 		ImageFormat = imageFormat;
 		PreferOriginalTextureExtension = preferOriginalTextureExtension;
+		ExportHdrTexturesAsExr = exportHdrTexturesAsExr;
 	}
 
 	public bool TryCreateCollection(IUnityObjectBase asset, [NotNullWhen(true)] out ExportCollectionBase? exportCollection)
@@ -33,7 +35,7 @@ public sealed class TextureExporter : IContentExtractor
 
 	public bool Export(IUnityObjectBase asset, string path, FileSystem fileSystem)
 	{
-		ImageExportFormat format = asset.GetTextureExportFormat(PreferOriginalTextureExtension, ImageFormat);
+		ImageExportFormat format = asset.GetTextureExportFormat(PreferOriginalTextureExtension, ImageFormat, ExportHdrTexturesAsExr);
 		if (TextureConverter.TryConvertToBitmap((IImageTexture)asset, format, out DirectBitmap bitmap))
 		{
 			using Stream stream = fileSystem.File.Create(path);
@@ -50,7 +52,7 @@ public sealed class TextureExporter : IContentExtractor
 	{
 		private new TextureExporter ContentExtractor => (TextureExporter)base.ContentExtractor;
 
-		protected override string ExportExtension => Asset.GetTextureExtension(ContentExtractor.PreferOriginalTextureExtension, ContentExtractor.ImageFormat);
+		protected override string ExportExtension => Asset.GetTextureExtension(ContentExtractor.PreferOriginalTextureExtension, ContentExtractor.ImageFormat, ContentExtractor.ExportHdrTexturesAsExr);
 
 		public ImageExportCollection(IContentExtractor contentExtractor, IImageTexture asset) : base(contentExtractor, asset)
 		{
