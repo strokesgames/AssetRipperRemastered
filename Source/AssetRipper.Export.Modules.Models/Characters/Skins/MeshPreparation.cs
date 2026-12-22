@@ -8,8 +8,8 @@ namespace AssetRipper.Export.Modules.Models.Characters.Skins;
 /// Prepares a mesh so that SharpGLTF keeps everything that can be seen.
 /// </summary>
 /// <remarks>
-/// SharpGLTF stores equal vertices once, and it leaves out every triangle that has two corners at the same place or a tangent
-/// without a direction. That is right for a mesh that never changes. But strands of hair and closed eyelids open when bones or
+/// SharpGLTF stores equal vertices once, and it leaves out every triangle that has two corners at the same place or a corner whose
+/// tangent or normal has no direction. That is right for a mesh that never changes. But strands of hair and closed eyelids open when bones or
 /// blend shapes pull the corners apart, and a blend shape can turn the normals of equal vertices in different ways.
 /// </remarks>
 internal static class MeshPreparation
@@ -18,7 +18,7 @@ internal static class MeshPreparation
 	/// <param name="blendShapes">The blend shapes that the mesh gets in the file.</param>
 	public static MeshData Prepare(MeshData meshData, BlendShapes? blendShapes)
 	{
-		meshData = RepairTangents(meshData);
+		meshData = RepairDirections(meshData);
 		VertexSeparator separator = new(meshData);
 		if (blendShapes is not null)
 		{
@@ -32,15 +32,24 @@ internal static class MeshPreparation
 	}
 
 	/// <summary>
-	/// Gives a direction to every tangent that has none. This is all that a mesh needs that never changes.
+	/// Gives a direction to every tangent and normal that would cost a triangle. This is all that a mesh needs that never changes.
 	/// </summary>
-	public static MeshData RepairTangents(MeshData meshData)
+	/// <remarks>
+	/// SharpGLTF replaces a normal without a direction by the position of the vertex. So only a vertex at the origin needs a normal.
+	/// </remarks>
+	public static MeshData RepairDirections(MeshData meshData)
 	{
-		if (!meshData.HasTangents || meshData.Tangents.All(HasDirection))
+		if (meshData.HasTangents && !meshData.Tangents.All(HasDirection))
 		{
-			return meshData;
+			meshData = meshData with { Tangents = Array.ConvertAll(meshData.Tangents, tangent => HasDirection(tangent) ? tangent : new Vector4(Vector3.UnitX, 1)) };
 		}
-		return meshData with { Tangents = Array.ConvertAll(meshData.Tangents, tangent => HasDirection(tangent) ? tangent : new Vector4(Vector3.UnitX, 1)) };
+		if (meshData.HasNormals && meshData.Normals.Where((normal, i) => IsLost(normal, i)).Any())
+		{
+			meshData = meshData with { Normals = meshData.Normals.Select((normal, i) => IsLost(normal, i) ? Vector3.UnitY : normal).ToArray() };
+		}
+		return meshData;
+
+		bool IsLost(Vector3 normal, int vertex) => !HasDirection(normal) && meshData.Vertices[vertex] == Vector3.Zero;
 	}
 
 	/// <summary>
@@ -100,9 +109,11 @@ internal static class MeshPreparation
 		}
 	}
 
-	private static bool HasDirection(Vector4 tangent)
+	private static bool HasDirection(Vector4 tangent) => HasDirection(tangent.AsVector3()) && float.IsFinite(tangent.W);
+
+	private static bool HasDirection(Vector3 vector)
 	{
-		float length = tangent.AsVector3().Length();
+		float length = vector.Length();
 		return length > 0 && float.IsFinite(length);
 	}
 

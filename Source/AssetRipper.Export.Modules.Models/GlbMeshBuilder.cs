@@ -64,6 +64,10 @@ public static class GlbMeshBuilder
 			{
 				meshData = MeshPreparation.Prepare(meshData, blendShapes);
 			}
+			else
+			{
+				meshData = MeshPreparation.RepairDirections(meshData);
+			}
 			NodeBuilder rootNodeForMesh = new NodeBuilder(mesh.Name);
 			sceneBuilder.AddNode(rootNodeForMesh);
 

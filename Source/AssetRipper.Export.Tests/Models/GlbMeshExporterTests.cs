@@ -2,6 +2,7 @@ using AssetRipper.Export.PrimaryContent.Models;
 using AssetRipper.Export.Tests.Models.Characters.Skins;
 using AssetRipper.IO.Files;
 using AssetRipper.SourceGenerated.Classes.ClassID_43;
+using AssetRipper.SourceGenerated.Extensions;
 using SharpGLTF.Schema2;
 using System.Numerics;
 
@@ -22,6 +23,41 @@ internal class GlbMeshExporterTests
 		ModelRoot file = ModelRoot.ReadGLB(new MemoryStream(Export(CreateFace(), includeBlendShapes)));
 
 		await Assert.That(file.LogicalMeshes.Single().Primitives.Single().MorphTargetsCount).IsEqualTo(expected);
+	}
+
+	/// <summary>
+	/// SharpGLTF leaves out every triangle that has a tangent without a direction.
+	/// </summary>
+	[Test]
+	[Arguments(false, 0f, 0f)]
+	[Arguments(true, 0f, 0f)]
+	[Arguments(false, 1f, float.NaN)]
+	[Arguments(false, float.PositiveInfinity, 1f)]
+	public async Task ATangentWithoutADirectionDoesNotCostTheTriangle(bool includeBlendShapes, float x, float w)
+	{
+		MeshData data = ModelTestGame.CreateTriangles(SkinTestMesh.Triangle) with
+		{
+			Normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ],
+			Tangents = [new(0, 1, 0, 1), new(x, 0, 0, w), new(0, 1, 0, 1)],
+		};
+
+		await Assert.That(CountTriangles(data, includeBlendShapes)).IsEqualTo(1);
+	}
+
+	/// <summary>
+	/// SharpGLTF replaces such a normal by the position of the vertex, which has no direction at the origin either.
+	/// </summary>
+	[Test]
+	[Arguments(0f)]
+	[Arguments(float.NaN)]
+	public async Task ANormalWithoutADirectionDoesNotCostTheTriangle(float value)
+	{
+		MeshData data = ModelTestGame.CreateTriangles(Vector3.Zero, Vector3.UnitY, Vector3.UnitX) with
+		{
+			Normals = [new(value), new(value), new(value)],
+		};
+
+		await Assert.That(CountTriangles(data, false)).IsEqualTo(1);
 	}
 
 	/// <summary>
@@ -61,6 +97,12 @@ internal class GlbMeshExporterTests
 		IMesh mesh = FailingMesh.Create(CreateFace(), new OperationCanceledException());
 
 		await Assert.That(() => Export(mesh, true)).Throws<OperationCanceledException>();
+	}
+
+	private static int CountTriangles(MeshData data, bool includeBlendShapes)
+	{
+		ModelRoot file = ModelRoot.ReadGLB(new MemoryStream(Export(new ModelTestGame().CreateMesh("Water", data), includeBlendShapes)));
+		return file.LogicalMeshes.SelectMany(mesh => mesh.Primitives).Sum(primitive => primitive.GetTriangleIndices().Count());
 	}
 
 	private static IMesh CreateFace()

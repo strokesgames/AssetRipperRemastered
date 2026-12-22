@@ -161,4 +161,4 @@ Some of the files were also played in all of their clips, and compared with the 
 
 The GLB files of all four games are byte-equal to those from before this feature, except for two bug fixes that are not behind the setting: scenes keep the position, rotation and scale of their root objects, and vertices without a stored weight follow their one bone.
 
-One known error is still there with the setting off: triangles are missing when one of their tangents has no direction. In the scene City of Gorilla Tag, that is 4 % of all triangles. With the setting on, prefabs and scenes have them.
+A third bug fix makes no difference in these four games: triangles are no longer missing when a tangent at one of their corners has no direction. Three scenes of Gorilla Tag, City, Metropolis and Bayou, lacked 206,016 of their 3,538,386 triangles because of that, among them the water of the city.

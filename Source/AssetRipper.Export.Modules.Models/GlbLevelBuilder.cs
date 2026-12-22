@@ -222,10 +222,7 @@ public static class GlbLevelBuilder
 			}
 			else if (MeshData.TryMakeFromMesh(mesh, out meshData))
 			{
-				if (Characters is not null)
-				{
-					meshData = MeshPreparation.RepairTangents(meshData);
-				}
+				meshData = MeshPreparation.RepairDirections(meshData);
 				MeshCache.Add(mesh, meshData);
 				return true;
 			}

@@ -49,9 +49,11 @@ internal class RigidMeshesTests
 	/// 25th triangle.
 	/// </summary>
 	[Test]
-	[Arguments(false)]
-	[Arguments(true)]
-	public async Task ATangentWithoutADirectionDoesNotCostTheTriangle(bool isStatic)
+	[Arguments(false, false)]
+	[Arguments(false, true)]
+	[Arguments(true, false)]
+	[Arguments(true, true)]
+	public async Task ATangentWithoutADirectionDoesNotCostTheTriangle(bool isStatic, bool includeCharacters)
 	{
 		ModelTestGame game = new();
 		MeshData data = ModelTestGame.CreateTriangles(new(0, 0, 0), new(0, 1, 0), new(1, 0, 0), new(2, 0, 0), new(2, 1, 0), new(3, 0, 0)) with
@@ -67,7 +69,7 @@ internal class RigidMeshesTests
 		}
 		string name = game.CreatePrefab(water).Name;
 		FullConfiguration settings = new();
-		settings.ExportSettings.IncludeCharactersInModels = true;
+		settings.ExportSettings.IncludeCharactersInModels = includeCharacters;
 
 		ModelRoot file = ModelTestGame.ReadModel(game.Export(settings), name);
 
