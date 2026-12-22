@@ -11,7 +11,6 @@ using Cpp2IL.Core.Utils;
 using LibCpp2IL;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
-using System.Runtime.CompilerServices;
 using Cpp2IlApi = Cpp2IL.Core.Cpp2IlApi;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Native.Corpus;
@@ -78,7 +77,7 @@ internal sealed class CorpusGame : IGameMethods, IMetadataSlots, ITypeLayout
 	/// </summary>
 	public static CorpusGame Load(string binary, string metadata, string version, CorpusImage image)
 	{
-		RuntimeHelpers.RunClassConstructor(typeof(IL2CppManager).TypeHandle);
+		System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(IL2CppManager).TypeHandle);
 		Cpp2IlApi.InitializeLibCpp2Il(binary, metadata, UnityVersion.Parse(version), false);
 		ApplicationAnalysisContext context = Cpp2IlApi.CurrentAppContext!;
 		List<AssemblyDefinition> assemblies = new Level3OutputFormat().BuildAssemblies(context);
