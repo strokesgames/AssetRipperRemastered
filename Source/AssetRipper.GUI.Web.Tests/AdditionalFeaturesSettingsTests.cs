@@ -21,6 +21,7 @@ internal partial class AdditionalFeaturesSettingsTests
 		nameof(ExportSettings.RestorePackageScriptReferences),
 		nameof(ProcessingSettings.EnableStaticMeshSeparation),
 		nameof(ExportSettings.ExportHdrTexturesAsExr),
+		nameof(ExportSettings.IncludeCharactersInModels),
 		nameof(ExportSettings.CheckForUpdates),
 	];
 
@@ -152,6 +153,7 @@ internal partial class AdditionalFeaturesSettingsTests
 				JustMakeItCompile = !on,
 				RestorePackageScriptReferences = on,
 				ExportHdrTexturesAsExr = on,
+				IncludeCharactersInModels = !on,
 				CheckForUpdates = !on,
 				ScriptTypesFullyQualified = on,
 				ShaderExportMode = on ? ShaderExportMode.Decompile : ShaderExportMode.Yaml,

@@ -145,6 +145,11 @@ partial class SettingsPage
 					WriteCheckBoxForEnableStaticMeshSeparation(writer, Localization.EnableStaticMeshSeparation);
 					WriteDescription(writer, Localization.EnableStaticMeshSeparationDescription);
 				}
+				using (new Div(writer).WithClass("col").End())
+				{
+					WriteCheckBoxForIncludeCharactersInModels(writer, Localization.IncludeCharactersInModels);
+					WriteDescription(writer, Localization.IncludeCharactersInModelsDescription);
+				}
 			}
 
 			using (new Div(writer).WithClass("row mt-3").End())

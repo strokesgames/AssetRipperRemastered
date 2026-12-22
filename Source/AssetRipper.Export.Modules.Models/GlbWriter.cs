@@ -1,4 +1,5 @@
 ﻿using SharpGLTF.Scenes;
+using SharpGLTF.Schema2;
 
 namespace AssetRipper.Export.Modules.Models;
 
@@ -6,10 +7,21 @@ public static class GlbWriter
 {
 	public static bool TryWrite(SceneBuilder sceneBuilder, Stream stream, [NotNullWhen(false)] out string? errorMessage)
 	{
+		return TryWrite(sceneBuilder, null, stream, out errorMessage);
+	}
+
+	/// <param name="sceneBuilder">The content of the file.</param>
+	/// <param name="finish">Makes the last changes to the finished model before it is written.</param>
+	/// <param name="stream">The file.</param>
+	/// <param name="errorMessage">Why the file could not be written.</param>
+	internal static bool TryWrite(SceneBuilder sceneBuilder, Action<ModelRoot>? finish, Stream stream, [NotNullWhen(false)] out string? errorMessage)
+	{
 		// Setting MergeBuffers to false doesn't actually do anything because SharpGLTF changes it back to true.
 		try
 		{
-			sceneBuilder.ToGltf2().WriteGLB(stream);
+			ModelRoot model = sceneBuilder.ToGltf2();
+			finish?.Invoke(model);
+			model.WriteGLB(stream);
 			errorMessage = null;
 			return true;
 		}

@@ -72,6 +72,7 @@ partial class SettingsPage
 		{ nameof(ExportSettings.JustMakeItCompile), (value) => { Configuration.ExportSettings.JustMakeItCompile = value; } },
 		{ nameof(ExportSettings.RestorePackageScriptReferences), (value) => { Configuration.ExportSettings.RestorePackageScriptReferences = value; } },
 		{ nameof(ExportSettings.EnableShaderGraphReconstruction), (value) => { Configuration.ExportSettings.EnableShaderGraphReconstruction = value; } },
+		{ nameof(ExportSettings.IncludeCharactersInModels), (value) => { Configuration.ExportSettings.IncludeCharactersInModels = value; } },
 		{ nameof(ExportSettings.ExportUnreadableAssets), (value) => { Configuration.ExportSettings.ExportUnreadableAssets = value; } },
 		{ nameof(ExportSettings.PreferOriginalTextureExtension), (value) => { Configuration.ExportSettings.PreferOriginalTextureExtension = value; } },
 		{ nameof(ExportSettings.ExportHdrTexturesAsExr), (value) => { Configuration.ExportSettings.ExportHdrTexturesAsExr = value; } },
@@ -182,6 +183,11 @@ partial class SettingsPage
 	private static void WriteDropDownForTextExportMode(TextWriter writer)
 	{
 		WriteDropDown(writer, TextExportModeDropDownSetting.Instance, Configuration.ExportSettings.TextExportMode, nameof(ExportSettings.TextExportMode));
+	}
+
+	private static void WriteCheckBoxForIncludeCharactersInModels(TextWriter writer, string label, bool disabled = false)
+	{
+		WriteCheckBox(writer, label, Configuration.ExportSettings.IncludeCharactersInModels, nameof(ExportSettings.IncludeCharactersInModels), disabled);
 	}
 
 	private static void WriteCheckBoxForExportUnreadableAssets(TextWriter writer, string label, bool disabled = false)

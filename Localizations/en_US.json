@@ -172,6 +172,8 @@
     "home": "Home",
     "image_export_title": "Image Export Format",
     "image_format_description": "This affects all exported images.",
+    "include_characters_in_models": "Characters and Animations in GLB Models",
+    "include_characters_in_models_description": "Also put skinned meshes with their skeletons, blend shapes and animations into the GLB files of prefabs and scenes. This only affects Export Primary Content, because Unity projects have them anyway. Scenes leave out the characters that the game hides at the start, and prefabs mark them with (hidden). Some games move their characters with scripts instead of animations, and those characters stand still in the file. The files become larger and the export takes longer.",
     "install_unity_editor": "Install Unity Editor",
     "install_unity_hub": "Install Unity Hub",
     "json": "Json",

@@ -1,6 +1,7 @@
 ﻿using AssetRipper.Assets;
 using AssetRipper.Assets.Collections;
 using AssetRipper.Assets.Generics;
+using AssetRipper.Export.Modules.Models.Characters;
 using AssetRipper.Export.Modules.Textures;
 using AssetRipper.Numerics;
 using AssetRipper.Primitives;
@@ -30,8 +31,23 @@ public static class GlbLevelBuilder
 	public static SceneBuilder Build(IEnumerable<IUnityObjectBase> assets, bool isScene)
 	{
 		SceneBuilder sceneBuilder = new();
-		BuildParameters parameters = new BuildParameters(isScene);
+		AddAssets(sceneBuilder, new BuildParameters(isScene), assets);
+		return sceneBuilder;
+	}
 
+	/// <summary>
+	/// Builds the same hierarchy as <see cref="Build"/> and remembers which node belongs to which Transform.
+	/// </summary>
+	internal static CharacterModel BuildCharacterModel(IEnumerable<IUnityObjectBase> assets, bool isScene)
+	{
+		BuildParameters parameters = new BuildParameters(isScene);
+		CharacterModel model = new(new SceneBuilder(), parameters, isScene);
+		AddAssets(model.Scene, parameters with { Characters = model }, assets);
+		return model;
+	}
+
+	private static void AddAssets(SceneBuilder sceneBuilder, BuildParameters parameters, IEnumerable<IUnityObjectBase> assets)
+	{
 		HashSet<IUnityObjectBase> exportedAssets = new();
 
 		foreach (IUnityObjectBase asset in assets)
@@ -48,8 +64,6 @@ public static class GlbLevelBuilder
 				}
 			}
 		}
-
-		return sceneBuilder;
 	}
 
 	private static void AddGameObjectToScene(SceneBuilder sceneBuilder, BuildParameters parameters, NodeBuilder? parentNode, Transformation parentGlobalTransform, Transformation parentGlobalInverseTransform, ITransform transform)
@@ -65,7 +79,8 @@ public static class GlbLevelBuilder
 		Transformation globalTransform = localTransform * parentGlobalTransform;
 		Transformation globalInverseTransform = parentGlobalInverseTransform * localInverseTransform;
 
-		NodeBuilder node = parentNode is null ? new NodeBuilder(gameObject.Name) : parentNode.CreateNode(gameObject.Name);
+		string nodeName = parameters.Characters?.NodeNames.Add(gameObject.Name) ?? gameObject.Name;
+		NodeBuilder node = parentNode is null ? new NodeBuilder(nodeName) : parentNode.CreateNode(nodeName);
 		if (parentNode is not null || parameters.IsScene)
 		{
 			node.LocalTransform = new SharpGLTF.Transforms.AffineTransform(
@@ -74,6 +89,7 @@ public static class GlbLevelBuilder
 				GlbCoordinateConversion.ToGltfVector3Convert(transform.LocalPosition_C4));
 		}
 		sceneBuilder.AddNode(node);
+		parameters.Characters?.AddNode(transform, node);
 
 		if (gameObject.TryGetComponent(out IMeshFilter? meshFilter)
 			&& meshFilter.TryGetMesh(out IMesh? mesh)
@@ -170,8 +186,13 @@ public static class GlbLevelBuilder
 		Dictionary<ITexture2D, MemoryImage> ImageCache,
 		Dictionary<IMaterial, MaterialBuilder> MaterialCache,
 		Dictionary<IMesh, MeshData> MeshCache,
-		bool IsScene)
+		bool IsScene) : IModelAssets
 	{
+		/// <summary>
+		/// The model that remembers the nodes, or null for a file without characters.
+		/// </summary>
+		public CharacterModel? Characters { get; init; }
+
 		public BuildParameters(bool isScene) : this(new MaterialBuilder("DefaultMaterial"), new(), new(), new(), isScene) { }
 		public bool TryGetOrMakeMeshData(IMesh mesh, out MeshData meshData)
 		{

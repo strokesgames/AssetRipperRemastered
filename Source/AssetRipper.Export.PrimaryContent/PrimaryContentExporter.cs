@@ -108,7 +108,7 @@ public sealed class PrimaryContentExporter
 		RegisterEmptyHandler<RawDataObject>();
 		RegisterEmptyHandler<SpriteInformationObject>();
 
-		GlbModelExporter modelExporter = new();
+		GlbModelExporter modelExporter = new(settings.ExportSettings.IncludeCharactersInModels);
 		RegisterHandler<GameObjectHierarchyObject>(modelExporter);
 		RegisterHandler<IGameObject>(modelExporter);
 		RegisterHandler<IComponent>(modelExporter);

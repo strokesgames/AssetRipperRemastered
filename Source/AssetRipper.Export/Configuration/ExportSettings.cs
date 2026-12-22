@@ -67,6 +67,12 @@ public sealed record class ExportSettings
 	/// </summary>
 	public TextExportMode TextExportMode { get; set; } = TextExportMode.Parse;
 
+	/// <summary>
+	/// If true, the GLB files of prefabs and scenes also have skinned meshes with their skeletons, blend shapes and animations.
+	/// This only changes the export of primary content. A Unity project has all of that as separate assets.
+	/// </summary>
+	public bool IncludeCharactersInModels { get; set; } = false;
+
 	public bool ExportUnreadableAssets { get; set; } = false;
 
 	/// <summary>
@@ -108,6 +114,7 @@ public sealed record class ExportSettings
 		Logger.Info(LogCategory.General, $"{nameof(EnableShaderGraphReconstruction)}: {EnableShaderGraphReconstruction}");
 		Logger.Info(LogCategory.General, $"{nameof(SpriteExportMode)}: {SpriteExportMode}");
 		Logger.Info(LogCategory.General, $"{nameof(TextExportMode)}: {TextExportMode}");
+		Logger.Info(LogCategory.General, $"{nameof(IncludeCharactersInModels)}: {IncludeCharactersInModels}");
 		Logger.Info(LogCategory.General, $"{nameof(ExportUnreadableAssets)}: {ExportUnreadableAssets}");
 		Logger.Info(LogCategory.General, $"{nameof(PreferOriginalTextureExtension)}: {PreferOriginalTextureExtension}");
 		Logger.Info(LogCategory.General, $"{nameof(ExportHdrTexturesAsExr)}: {ExportHdrTexturesAsExr}");
