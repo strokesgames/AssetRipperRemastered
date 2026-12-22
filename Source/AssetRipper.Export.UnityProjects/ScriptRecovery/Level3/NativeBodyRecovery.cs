@@ -128,8 +128,8 @@ internal sealed class NativeBodyRecovery
 				return null;
 			}
 			report.EngineAvailable = true;
-			report.RuntimeOffsets.AddRange(RuntimeSummary.GetOffsets(engine.Runtime));
-			report.RuntimeHelpers.AddRange(RuntimeSummary.GetHelpers(engine.Runtime));
+			report.RuntimeOffsets.AddRange(RuntimeSummary.GetOffsets(engine.Runtime.Layout, engine.Runtime.FoundOffsets));
+			report.RuntimeHelpers.AddRange(RuntimeSummary.GetHelpers(engine.Runtime.Helpers));
 			return engine;
 		}
 		catch (Exception exception) when (exception is not OutOfMemoryException)
