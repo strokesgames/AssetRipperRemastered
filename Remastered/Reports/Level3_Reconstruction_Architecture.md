@@ -38,7 +38,7 @@ IL2CPP binary + global-metadata.dat
   6  Lifting ...................... MethodLifter: machine code -> terms and effects; CalleeResolver names the callees
   7  IL generation ................ BodyPlanner, IlWriter
   8  Proof ........................ BodyChecker evaluates the IL to the same terms and effects  -> High
-  9  Pattern matcher .............. NativeMethodRecovery for what the engine gave up, reviewed by the engine  -> High
+  9  Pattern matcher .............. NativeMethodRecovery for what the engine gave up; the engine has to prove it  -> High
  10  Fallback ..................... anything rejected, or any exception, keeps or restores the stub           -> Stub
  11  Unity serialization check .... Level3Processor: every game MonoBehaviour must read its data exactly
  12  C# generation ................ ILSpy (ScriptDecompiler), with the language version chosen for the Unity version
@@ -94,13 +94,17 @@ What both sides share, and what a proof therefore cannot show, is tested in othe
 - `RuntimeHelpers` finds out what the native functions do that generated code calls: load metadata, run a static constructor, allocate, throw, tell the garbage collector about a reference, and so on. A role needs evidence from the code of the function and from its callers. That a function never returns is proven separately.
 - `GameMethods` lists every method at an address, because linkers fold functions with the same code. `MetadataSlots` reads types, methods, fields and strings that the code refers to. `TypeLayout` and the two calling conventions say where fields and arguments are.
 
-**5. Exception handlers.** A handler is code that nothing in the method jumps to, so a translation without it would look complete. `MethodCodeReader` asks the unwind information first (`.xdata` flags in PE files, the language specific data of `.eh_frame` in ELF files) and refuses every method that has a handler or for which that is not known. Compilers also remove handlers around divisions, because they assume that a division never fails. So a division counts as proven only if its divisor cannot be zero (Android and Linux), or if the method does nothing else that could be observed (Windows).
+**5. Exception handlers.** A handler is code that nothing in the method jumps to, so a translation without it would look complete. `MethodCodeReader` asks the unwind information first (`.xdata` flags in PE files, the language specific data of `.eh_frame` in ELF files) and refuses every method that has a handler or for which that is not known. On Windows, a function without an entry in the exception directory is a leaf function, which cannot have a handler. That is only believed if its code never calls another function and never changes the stack pointer (`LeafFunctions`), and a directory with blank entries is not used at all. Compilers also remove handlers around divisions, because they assume that a division never fails. So a division counts as proven only if its divisor cannot be zero (Android and Linux), or if the method does nothing else that could be observed (Windows).
 
 **6. Lifting** (`Native`, `Terms`). `NativeEvaluator` executes the method symbolically. Values are terms in a normal form, so equal values are the same object. Memory is divided into epochs: a call can change everything, a store through a reference can hit every field of the same type. What IL2CPP adds is recognized and left out, but only if it does nothing else: metadata guards, class initialization, null checks, write barriers, saved registers. The result is a list of effects (stores, calls, allocations, class initializations, null checks) and a return value. A register that nothing has set, a stack address, a pointer of the runtime or a reference used as a number must not occur in it.
 
 `CalleeResolver` names the method behind a call. If several methods share the address, the evidence is, in this order: the `MethodInfo` that the caller passes, the types of the arguments, and that a constructor has to call a constructor of its base class. If only accessibility tells them apart, or nothing does, the method stays a stub.
 
-**7. IL generation** (`Emit`, `Calls`). `BodyPlanner` groups the effects into instructions that cause exactly these effects. A null check needs the member access that does it, and a class initialization needs its trigger. A constructor calls exactly one constructor of its base or its own class before its own code; if the native compiler has removed the call of an empty one, it is added again, but only if the machine code proves that it is empty (`CalleeSummaries`). Members that C# code at that place cannot name lead to a stub.
+A direct call of a method that can be overridden is only accepted as `base.Method()`, and only if no type in between has a member of the same name (`VirtualMethods`). If the native compiler puts an override into its caller, what is left is a call of the method that it overrides. C# has no name for that call: a cast would print `((Base)this).Method()`, which calls the caller again.
+
+**7. IL generation** (`Emit`, `Calls`). `BodyPlanner` groups the effects into instructions that cause exactly these effects. A null check needs the member access that does it, and a class initialization needs its trigger. A constructor calls exactly one constructor of its base or its own class before its own code; if the native compiler has removed the call of an empty one, it is added again, but only if the machine code proves that it is empty (`CalleeSummaries`). Fields only get their values before that call if the type has no other constructor, because the decompiler could not move them back to the fields otherwise. Members that C# code at that place cannot name lead to a stub. So does a number that is not a number, unless it has the bits that IL2CPP gives to `float.NaN` and `double.NaN` (`NumberConstants`): C# has no other constant of that kind.
+
+The members that the instructions name stay the definitions of the module. An export still renames some fields behind properties and events, and a reference with a copy of the name would not follow.
 
 **8. Proof** (`Proof`). `BodyChecker` evaluates the generated IL with its own evaluator and compares both sides. It also checks on its own that the IL is valid, that the constructor chain is right, that every added call is empty and that every member is accessible. If a body uses the accessor of an auto-property and the machine code uses the backing field, the code of the accessor takes the place of the call. Only then does the method get the body.
 
@@ -116,9 +120,10 @@ The engine reviews every body the matcher finds (`NativeBodyEngine.Review`):
 
 | The review says | Result |
 |---|---|
-| The body does the same as the machine code | The body stays |
-| It does something else, or the method has or may have an exception handler | The method is a stub again, and the report lists the body as refused |
-| The engine cannot tell, for example because a parameter has a structure type with an unknown layout | The body stays, because the matcher has checks of its own, and the report lists it with the reason |
+| The body is proven to do the same as the machine code | The body stays |
+| Anything else: it does something else, the method has or may have an exception handler, or the engine cannot tell, for example because a parameter has a structure type with an unknown layout | The method is a stub again, and the report lists the body as refused, with the reason |
+
+So on Windows, Linux and Android every body from native code is proven. Only on macOS do the matcher's own checks have to be enough.
 
 **Eligibility.** Before analysis, a method is skipped if it:
 - is generic, or belongs to a generic type;
@@ -142,8 +147,8 @@ The engine reviews every body the matcher finds (`NativeBodyEngine.Review`):
 | Return value | `Return x`, or `Move returnVal, x; Return returnVal` | `x` is an integer constant that fits the return type (enums use their underlying type), a float or string literal, a parameter of exactly the return type, or a field of `this` of exactly the return type |
 | Field store | `Move this.f, x` | `f` is an instance field declared by this type; not read-only outside constructors; not a struct; `x` as above, with the field's type |
 | Field arithmetic | `Add`/`Subtract this.f, this.f, constant` | `f` is a writable `int` or `long` of this type and not a backing field; the constant fits |
-| Base constructor | `CallVoid Base..ctor, this` | Parameterless constructor of the direct base type. Field initializers before it, constructor statements after it, in native order |
-| Base call | `CallVoid Base.M, this` | Override calling the overridden parameterless void method of a base type (`base.Awake()`) |
+| Base constructor | `CallVoid Base..ctor, this` | Parameterless constructor of the direct base type. Field initializers before it, only if the type has no other constructor; constructor statements after it, in native order |
+| Base call | `CallVoid Base.M, this` | Override calling the overridden parameterless void method of a base type (`base.Awake()`), if no type in between has a member of the same name |
 
 **Parameters.** Cpp2IL lists parameters out of order, so a parameter value is matched by the name Cpp2IL gives it. Cpp2IL also assigns parameters to registers with a simplified calling convention. That convention is wrong for struct parameters on non-Windows platforms (a `Vector3` uses XMM registers, not one integer register) and for parameters on the stack. So the register a value actually came from must equal the register the platform's calling convention gives that parameter:
 - **Windows:** `rcx`, `rdx`, `r8`, `r9` or `xmm0`–`xmm3`, by position, with `this` first.
@@ -167,7 +172,7 @@ Everything outside the accept-list is rejected. This is deliberate: Cpp2IL's gen
 Full reconstruction (Exact or High)  ->  safe method stub  ->  type shell (Just Make It Compile)  ->  diagnostic in the report
 ```
 
-Each method is wrapped in its own `try`/`catch`. A failure restores the stub and is counted under "recovery failed", or under "internal error" if it happens in the engine. If the runtime of a game cannot be analyzed at all, the pattern matcher works as before and the report says so. Assemblies are built independently by Cpp2IL. An assembly that fails to decompile keeps AssetRipper's existing behavior, so the other assemblies are unaffected.
+Each method is wrapped in its own `try`/`catch`. A failure restores the stub and is counted under "recovery failed", or under "internal error" if it happens in the engine. If the engine cannot read a damaged binary at all, no method gets a body from native code, because nothing could be proven, and the report says so. Assemblies are built independently by Cpp2IL. An assembly that fails to decompile keeps AssetRipper's existing behavior, so the other assemblies are unaffected.
 
 ### 11. Unity serialization check
 
@@ -181,7 +186,7 @@ Serialized fields are never renamed, removed or added by Level 3.
 
 ### 12–13. Source generation and compile diagnostics
 
-C# is generated by the existing ILSpy pipeline, with the language version AssetRipper chooses for the Unity version (`ScriptLanguageVersion`). That keeps old Unity projects free of syntax they cannot compile. At Level 3, `StrippedNameTransform` adds an alias such as `using Debug = UnityEngine.Debug;` where a name is only unique because IL2CPP removed the other type from the game. Decompiler errors are collected from ILSpy into the report. In-tool compile validation with a C# compiler is not part of this change. Compile validation is done by importing the exported project in the matching Unity editor (see the validation matrix); that is the final validator.
+C# is generated by the existing ILSpy pipeline, with the language version AssetRipper chooses for the Unity version (`ScriptLanguageVersion`). That keeps old Unity projects free of syntax they cannot compile. At Level 3, `StrippedNameTransform` adds an alias such as `using Debug = UnityEngine.Debug;` where a name is only unique because IL2CPP removed the other type from the game, and calls are written with all their arguments. The decompiler would leave out those that equal the default value, and what is left can fit two overloads. Decompiler errors are collected from ILSpy into the report. In-tool compile validation with a C# compiler is not part of this change. Compile validation is done by importing the exported project in the matching Unity editor (see the validation matrix); that is the final validator.
 
 ### 14. Report
 
@@ -190,7 +195,7 @@ The report section "Level 3 method recovery" contains:
 - methods per confidence class, per recovery pattern, and per stub reason;
 - whether the engine supports the binary, each offset of the runtime with its status, and the proven functions of the runtime;
 - how called methods were identified, and how many methods were given up at a limit;
-- bodies that were refused, and bodies of the pattern matcher that could not be proven, with the reasons;
+- bodies that were refused, with the reasons;
 - the serialization check;
 - the decompiler errors.
 
@@ -201,7 +206,7 @@ Lists are sorted, so the report is deterministic even though bodies are filled i
 | Class | Meaning | Produced by |
 |---|---|---|
 | Exact | Identical to what the compiler generated | Mono IL; compiler patterns |
-| High | The IL is proven to do the same as the machine code, or a native method matched a verified shape and the engine has nothing against it | `GameEngine`; `NativeMethodRecovery` |
+| High | The IL is proven to do the same as the machine code. On macOS, whose files the engine does not support, a native method matched a verified shape. | `GameEngine`; `NativeMethodRecovery` |
 | Medium, Low | Not produced. Such bodies are stubbed rather than guessed. | — |
 | Stub | Safe default body; the reason is recorded | Everything else |
 
@@ -222,7 +227,7 @@ Lists are sorted, so the report is deterministic even though bodies are filled i
 | File | Purpose |
 |---|---|
 | `ScriptRecovery/Level3/Level3OutputFormat.cs` | Cpp2IL output format: stub first, then compiler patterns, then native recovery in a second pass; per-method fault isolation; report |
-| `ScriptRecovery/Level3/NativeBodyRecovery.cs` | Engine first, then the pattern matcher; what happens to bodies the engine refuses or cannot judge |
+| `ScriptRecovery/Level3/NativeBodyRecovery.cs` | Engine first, then the pattern matcher; a body that the engine cannot prove becomes a stub again |
 | `ScriptRecovery/Level3/Engine` | `GameEngine` and `NativeBodyEngine`, the model of types and members, effects, stub reasons, limits |
 | `ScriptRecovery/Level3/Terms` | Terms and their normal form |
 | `ScriptRecovery/Level3/Runtime`, `Layout` | Binary readers, facts about the runtime, addresses of methods, metadata slots, layouts, calling conventions |

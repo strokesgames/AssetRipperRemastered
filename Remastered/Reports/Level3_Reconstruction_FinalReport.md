@@ -18,7 +18,7 @@ Level 3 does not change Mono games, because they already contain the original IL
 
 1. **Compiler patterns (Exact).** `CompilerGeneratedBodies` and `Level3OutputFormat` rebuild what the C# compiler generates from metadata alone. An auto-property accessor counts as Exact only if the native body really accesses the backing field.
 2. **Proven translation (High), x86-64 only.** The engine in `ScriptRecovery/Level3` translates the machine code of a method to IL, evaluates the IL again and accepts it only if both sides have the same results and the same effects in the same order. It handles methods without branches of their own: assignments, arithmetic, direct calls, `new`, strings, static fields, fields of other objects, delegates and constructors. Methods with an exception handler are refused before anything else is looked at. The architecture document describes the steps.
-3. **Native shapes (High), x86-64 only.** `NativeMethodRecovery`, the pattern matcher that was here first, gets the methods that the engine gives up. It reads Cpp2IL's ISIL for methods up to 256 bytes and accepts a few straight-line shapes, which it checks against the machine code with the Iced decoder. The engine reviews every body it finds: a body that does something else than the machine code, or whose method has an exception handler, becomes a stub again.
+3. **Native shapes (High), x86-64 only.** `NativeMethodRecovery`, the pattern matcher that was here first, gets the methods that the engine gives up. It reads Cpp2IL's ISIL for methods up to 256 bytes and accepts a few straight-line shapes, which it checks against the machine code with the Iced decoder. The engine reviews every body it finds, and one that it cannot prove becomes a stub again.
 4. **Everything else is a stub** with the reason recorded. Medium and Low confidence are never emitted: methods that could only be guessed stay stubs.
 
 By design, recovered bodies are replaced with stubs again when Just Make It Compile is on. Compiler-generated accessors are kept exactly.
@@ -45,10 +45,11 @@ A test project has only a few hundred methods. The explicit test `EngineValidati
 
 | Build | Methods | Recovered | Identical | Equivalent | Undecided | Different |
 |---|---|---|---|---|---|---|
-| 2021.3.58f1 Android | 54,876 | 14,354 | 12,839 | 1,398 | 116 | 1 |
-| 2022.3.62f3 Android | 57,513 | 15,072 | 13,454 | 1,443 | 174 | 1 |
-| 2022.3.62f3 Windows | 57,988 | 13,662 | 12,034 | 1,577 | 50 | 1 |
-| 6000.3.1f1 Android | 66,909 | 17,673 | 15,794 | 1,642 | 234 | 3 |
+| 2021.3.58f1 Android | 54,876 | 14,352 | 12,839 | 1,399 | 113 | 1 |
+| 2022.3.62f3 Android | 57,513 | 15,070 | 13,454 | 1,444 | 171 | 1 |
+| 2022.3.62f3 Windows | 57,988 | 13,660 | 12,034 | 1,578 | 47 | 1 |
+| 6000.0.79f1 Android | 63,315 | 16,515 | 14,748 | 1,543 | 222 | 2 |
+| 6000.3.1f1 Android | 66,909 | 17,671 | 15,794 | 1,643 | 231 | 3 |
 
 The bodies called different belong to three methods, and all three are right:
 - `ConfigurationCollectionAttribute..ctor(Type)` has no call of a base constructor in the stripped library. C# needs one, and the added one does nothing.
@@ -60,17 +61,42 @@ Every body that the engine generated in these builds could be proven.
 
 ### Can the checks fail?
 
-Eleven rules were broken on purpose, one at a time. The ordinary unit tests notice ten of them; the eleventh, not using the engine at all, is noticed by `Level3Validation`. That test also notices accepted exception handlers, trusted divisions, a wrong calling convention, an inverted condition, wrong constants and a guessed callee.
+33 rules were broken on purpose, one at a time. The ordinary unit tests notice 32 of them; the last one, not using the engine at all, is noticed by `Level3Validation`. That test also notices accepted exception handlers, trusted divisions, a wrong calling convention, an inverted condition, wrong constants and a guessed callee.
+
+The Windows build was also damaged on purpose. With an exception directory that is blank, has a blank entry, is cut short, is missing or has lost a tenth of its entries, the engine recovers fewer methods, but none that it does not recover from the undamaged file, and no other body. If the file cannot be read at all, no method gets a body from native code.
 
 ### Torture script
 
-`Level3Torture.cs` targets the places where a lifter typically goes wrong. The pattern matcher recovered 14 of its methods and rejected 33. The engine recovers 45 of 48, all of them right, including what had to be rejected before: truncating and converting reads (`Low`, `Lo`, `AsByte`, `AsShort`, `ToInt`, `AsFloat`), narrowing stores, a store that the compiler merged into one wider write (`SetBoth`), a swap, static fields, floating-point constants, shifts, negation and widening. The three that are left use the backing field of an auto-property outside its accessors.
+`Level3Torture.cs` targets the places where a lifter typically goes wrong. The pattern matcher recovered 15 of its 48 methods and rejected 33. The engine recovers 45, all of them right, including what had to be rejected before: truncating and converting reads (`Low`, `Lo`, `AsByte`, `AsShort`, `ToInt`, `AsFloat`), narrowing stores, a store that the compiler merged into one wider write (`SetBoth`), a swap, static fields, floating-point constants, shifts, negation and widening. The three that are left use the backing field of an auto-property outside its accessors.
 
 ### Compiling the result
 
-The corpus builds for 2022.3.62f3 and 6000.0.79f1 were exported at Level 3 in Decompiled mode, before and after this change, and every script assembly was compiled with the C# compiler of the .NET SDK against the assemblies of the Mono player. There are no new errors: the game's own assemblies compile with 0 errors in both, and the errors in `Newtonsoft.Json` (4) and `Unity.InputSystem.ForUI` (2, only 6000.0) were there before. At first, `Debug.Log` was ambiguous in two files; `StrippedNameTransform` was written for that.
+A body can be right and its source still wrong, because C# cannot say everything that IL can. The explicit test `SourceValidation` does with a corpus build what an export does, compiles the scripts against the assemblies of the Mono player and compares the IL that the C# compiler makes of them with the recovered bodies:
 
-The scripts of two games were compiled as well, against the stripped assemblies of each game. In Among Us, `Assembly-CSharp` (1,589 files), `Hazel`, `QRCoder`, `CsvHelper` and `AmongUsCaching` have exactly the errors they had before. In Among Us 3D, 11 assemblies with 4,860 files have 2 more, both on lines that are right: the stripped reference assembly loses the `in` of a delegate's parameter, which the exported source has.
+| Unity | Build | Errors | Identical | Equivalent | Different | Undecided |
+|---|---|---|---|---|---|---|
+| 2021.3.58f1 | Android | 0 | 191 | 9 | 0 | 1 |
+| 2022.3.62f3 | Android | 0 | 191 | 9 | 0 | 1 |
+| 2022.3.62f3 | Windows | 0 | 173 | 6 | 0 | 1 |
+| 6000.0.79f1 | Android | 0 | 190 | 9 | 0 | 1 |
+| 6000.3.1f1 | Android | 0 | 147 | 4 | 0 | 0 |
+
+About 100 more methods per build belong to iterators, closures and anonymous types, which the newer compiler names in another way. The undecided one is the constructor of an anonymous type, for the same reason.
+
+The builds for 2022.3.62f3 and 6000.0.79f1 were also exported with the application at Level 3 in Decompiled mode, before the engine existed and now. The game's own assemblies compile with 0 errors in both, and `Newtonsoft.Json` has the same 4 as before. At Level 2, the export is identical to the one before.
+
+The scripts of three games come from real exports too, of folders with the game's binary, its metadata and the global managers. All game assemblies were compiled against the engine and class library of a Unity 2022.3 editor and the stripped assemblies of the game for everything else:
+
+| Game | Assemblies | Errors before | Errors now | Bodies compared | of these, different |
+|---|---|---|---|---|---|
+| Among Us | 10 | 603 | 597 | 8,793 | 4 |
+| Among Us 3D | 48 | 326 | 328 | 11,821 | 2 |
+| Fall Guys (Unity 2022.3.62, Windows) | 79 | 1,640 | 1,618 | 34,598 | 9 |
+
+- **Errors.** Nearly all were there before and have nothing to do with recovered bodies: obfuscated names, attributes whose setters IL2CPP has removed, and types that two of the references have. Of the 11 that are new, one is real: `GUIText` in a recovered method of Among Us, which is ambiguous in the declaration of its field already (see the limitations). The other ten come from the references of this test: every assembly sees all others, so a type called `Controller` of the game hides the one of Rewired; the stripped assembly loses the `in` of a delegate's parameter; the class libraries of the game and the editor have collections in different assemblies; and the Input System of the test is built without XR.
+- **Differences.** The 15 bodies called different were read. In eleven, the C# compiler joins constant strings, or a number becomes an `IntPtr` through an operator that does the same. In two, the comparison follows calls into two different class libraries. The other two methods have an error of the kind above or are a class that the compiler makes itself.
+
+This comparison found mistakes that the proof cannot see, and all are fixed: a `base` call that skipped an override and called its own method instead, a mask with all bits set that became `float.NaN`, fields that an export renames after the bodies are recovered, field initializers next to a second constructor, and calls that are ambiguous without their optional arguments.
 
 ### ARM64 and other platforms
 
@@ -86,7 +112,9 @@ Neither the engine nor the pattern matcher reads ARM64 code. On the ARM64 corpus
 
 ## Unity import results
 
-See `ScriptRecovery_ValidationMatrix.md`. In the final matrix, every Level 3 export with a new setting imported with 0 compile errors and 0 missing scripts. That covers:
+**These imports were made before the engine existed.** Since then, exports have been compiled with the C# compiler as described above, but not imported into Unity again.
+
+See `ScriptRecovery_ValidationMatrix.md`. In that matrix, every Level 3 export with a new setting imported with 0 compile errors and 0 missing scripts. That covers:
 - ARM64 and x86-64 builds;
 - Unity 2021.3, 2022.3, 6000.0 and 6000.3;
 - Hybrid and Decompiled modes, with and without Just Make It Compile and package restoration.
@@ -99,12 +127,13 @@ Methods with a body in the games' own assemblies, at Level 3:
 
 | Game | Methods | Before | Now | Exact | High |
 |---|---|---|---|---|---|
-| Among Us (Unity 2022.3.44, Windows) | 49,912 | 24.1 % | **35.5 %** | 7,240 | 10,494 (was 4,799) |
-| of these, `Assembly-CSharp` | 18,270 | 30.2 % | **48.8 %** | 2,633 | 6,289 (was 2,889) |
-| Among Us 3D (Unity 2022.3.62, Windows) | 44,510 | 22.9 % | **32.0 %** | 7,476 | 6,750 (was 2,719) |
-| of these, `SG.Airlock` | 10,916 | 21.1 % | **30.9 %** | 1,114 | 2,255 (was 1,191) |
+| Among Us (Unity 2022.3.44, Windows) | 49,912 | 24.1 % | **35.5 %** | 7,240 | 10,489 (was 4,799) |
+| of these, `Assembly-CSharp` | 18,270 | 30.2 % | **48.8 %** | 2,633 | 6,287 (was 2,889) |
+| Among Us 3D (Unity 2022.3.62, Windows) | 44,510 | 22.9 % | **31.9 %** | 7,476 | 6,740 (was 2,719) |
+| of these, `SG.Airlock` | 10,916 | 21.1 % | **30.8 %** | 1,114 | 2,250 (was 1,191) |
+| Fall Guys (Unity 2022.3.62, Windows) | 113,025 | 25.6 % | **36.5 %** | 20,807 | 20,466 (was 8,146) |
 
-No body from before is lost, and all of them have the same instructions as before.
+21 bodies that the pattern matcher alone gave these games are stubs now: 5 in Among Us, 10 in Among Us 3D and 6 in Fall Guys. One of them called itself forever, six did not compile, and the other 14 cannot be proven: 11 are empty methods with a structure of unknown layout as parameter, and 3 call a method that shares its code with others. All other bodies are still there, with the same instructions as before.
 
 How far the engine gets, counted over all of these methods including the ones that compiler patterns already cover:
 
@@ -116,9 +145,9 @@ How far the engine gets, counted over all of these methods including the ones th
 | IL generated | 12,146 | 8,773 |
 | proven | 12,142 | 8,769 |
 
-So 91 % and 85 % of the lifted methods end as proven bodies. Most of the others contain code of another method that the native compiler put into them. They would need a member that C# cannot name at that place (966 and 606 methods), or a class initialization that nothing in the body causes (9 and 571). The proof refused four bodies of Among Us: three call `BitConverter.GetBytes`, for which IL2CPP leaves out a static constructor that the metadata says is there, and one computes with single bits in a way for which the checker has no rule. 2 bodies of the pattern matcher in Among Us and 10 in Among Us 3D could not be judged, mostly because of parameters whose structure has an unknown layout. They are kept and listed in the report.
+So 91 % and 85 % of the lifted methods end as proven bodies. Most of the others contain code of another method that the native compiler put into them. They would need a member that C# cannot name at that place (966 and 606 methods), or a class initialization that nothing in the body causes (9 and 571). The proof refused four bodies of Among Us: three call `BitConverter.GetBytes`, for which IL2CPP leaves out a static constructor that the metadata says is there, and one computes with single bits in a way for which the checker has no rule.
 
-The most common stub reasons in Among Us are control flow (10,173), by-reference values, which includes all methods of structures (8,784), structures passed by value (2,943), ambiguous callees (2,303), generic code (1,792) and exception handlers (1,562).
+The most common stub reasons in Among Us are control flow (10,173), by-reference values, which includes all methods of structures (8,784), structures passed by value (2,943), ambiguous callees (2,305), generic code (1,792) and exception handlers (1,562).
 
 Real games have no original IL, except where they share a library with a Mono game. Among Us 3D shares some with Gorilla Tag, in other versions. Of 2,218 bodies that the engine generated and that exist in both, 1,690 are identical, 459 equivalent, 56 undecided and 13 different. The machine code of these 13 was read: each does exactly what the recovered body says, and the libraries differ, for example in the value of a constant, or in code that a compile-time option removes.
 
@@ -128,16 +157,18 @@ Real games have no original IL, except where they share a library with a Mono ga
 
 ## Performance
 
-Building the assemblies at Level 3, median of three runs on a 16-thread machine that was busy with other work, without loading assets:
+Building the assemblies at Level 3, median of three runs on a 16-thread machine, without loading assets:
 
 | | Before | With the engine |
 |---|---|---|
-| Among Us, time | 8.5 s | 23.3 s |
-| Among Us, processor time of the whole run | 34 s | 111 s |
-| Among Us, largest working set | 1,158 MB | 1,663 MB |
-| Among Us 3D, time | 7.1 s | 23.7 s |
-| Among Us 3D, processor time of the whole run | 26 s | 93 s |
-| Among Us 3D, largest working set | 1,461 MB | 1,876 MB |
+| Among Us, time | 7.4 s | 18.2 s |
+| Among Us, processor time of the whole run | 31 s | 114 s |
+| Among Us, largest working set | 1,159 MB | 1,507 MB |
+| Among Us 3D, time | 5.8 s | 15.8 s |
+| Among Us 3D, processor time of the whole run | 24 s | 89 s |
+| Among Us 3D, largest working set | 1,454 MB | 1,881 MB |
+
+With two threads, one run took 20.8 s and 22.4 s. So more threads help little, and most of the processor time with 16 threads is overhead.
 
 The work per method is limited by counters. One method of Among Us and seven of Among Us 3D have more code than the limit; no other limit was reached.
 

@@ -10,8 +10,8 @@ public enum RecoveryConfidence
 	/// </summary>
 	Exact,
 	/// <summary>
-	/// A body translated from machine code and proven to do the same, or a simple method that matched a strict pattern whose meaning
-	/// is unambiguous.
+	/// A body that is proven to do the same as the machine code. Where no proof is possible, on macOS, a simple method that matched a
+	/// strict pattern whose meaning is unambiguous.
 	/// </summary>
 	High,
 	/// <summary>
