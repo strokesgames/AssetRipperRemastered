@@ -1,0 +1,281 @@
+using AsmResolver.DotNet;
+using AsmResolver.PE.DotNet.Metadata.Tables;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Emit;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using Iced.Intel;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Calls;
+
+internal class CalleeResolverTests
+{
+	private const ulong Address = 0x1000;
+	private readonly EmissionFixture fixture = new();
+	private readonly FixedMethods methods = new();
+	private readonly TermFactory terms = new(EngineLimits.Default);
+	private readonly RegisterArguments arguments;
+	private readonly TypeDefinition tower;
+	private readonly ManagedMethod caller;
+
+	private SampleGame Game => fixture.Game;
+
+	private Term Self => terms.Argument(0, caller.ArgumentTypes[0]);
+
+	public CalleeResolverTests()
+	{
+		arguments = new RegisterArguments(terms);
+		tower = fixture.AddType("Tower", Game.FindType("Entity").Definition!);
+		caller = fixture.AddMethod(tower, "Run", MethodAttributes.Public, null, Game.Unit, Game.Int32, Game.Model.StringType);
+	}
+
+	[Test]
+	public async Task TheOnlyOwnerIsTheCallee()
+	{
+		ManagedMethod setHealth = Game.FindMethod("Unit", "SetHealth");
+		methods.Add(Address, setHealth);
+		Term unit = terms.Argument(1, Game.Unit);
+		arguments.Set(Register.RCX, unit).Set(Register.RDX, terms.Argument(2, Game.Int32));
+
+		CalleeResolution resolution = Resolve(caller);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(resolution.Method).IsSameReferenceAs(setHealth);
+			await Assert.That(resolution.Evidence).IsEqualTo(CalleeEvidence.SoleOwner);
+			await Assert.That(resolution.Arguments.SequenceEqual([unit, terms.Argument(2, Game.Int32)])).IsTrue();
+		}
+	}
+
+	[Test]
+	public async Task AnArgumentThatWasNeverSetIsNoArgument()
+	{
+		methods.Add(Address, Game.FindMethod("Unit", "SetHealth"));
+		arguments.Set(Register.RCX, terms.Argument(1, Game.Unit));
+
+		await Assert.That(FindReason(caller)).IsEqualTo(StubReason.NoMatchingCallee);
+	}
+
+	[Test]
+	public async Task AnAddressWithoutOwnersHasNoCallee()
+	{
+		await Assert.That(FindReason(caller)).IsEqualTo(StubReason.NoMatchingCallee);
+	}
+
+	/// <summary>
+	/// Both methods return a field at the same offset, and the caller passes an object that has both types.
+	/// </summary>
+	[Test]
+	public async Task ThePassedMethodInfoNamesTheCallee()
+	{
+		ManagedMethod first = Game.FindMethod("Unit", "GetHealth");
+		ManagedMethod second = fixture.AddMethod("GetArmor", Game.Int32);
+		methods.Add(Address, first, second);
+		arguments.Set(Register.RCX, terms.Argument(1, Game.Unit));
+
+		StubReason? without = FindReason(caller);
+		arguments.Set(Register.RDX, terms.MethodHandle(second));
+		CalleeResolution resolution = Resolve(caller);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(without).IsEqualTo(StubReason.AmbiguousCallee);
+			await Assert.That(resolution.Method).IsSameReferenceAs(second);
+			await Assert.That(resolution.Evidence).IsEqualTo(CalleeEvidence.MethodInfo);
+			await Assert.That(resolution.Arguments.Length).IsEqualTo(1);
+		}
+	}
+
+	/// <summary>
+	/// The handle is read where each method expects it, so the argument of one is not taken for the handle of another.
+	/// </summary>
+	[Test]
+	public async Task AMethodInfoAtAnotherPlaceSaysNothing()
+	{
+		ManagedMethod first = Game.FindMethod("Unit", "GetHealth");
+		ManagedMethod second = fixture.AddMethod("GetArmor", Game.Int32);
+		methods.Add(Address, first, second);
+		arguments.Set(Register.RCX, terms.Argument(1, Game.Unit)).Set(Register.R8, terms.MethodHandle(second));
+
+		await Assert.That(FindReason(caller)).IsEqualTo(StubReason.AmbiguousCallee);
+	}
+
+	[Test]
+	public async Task TheTypesOfTheArgumentsNameTheCallee()
+	{
+		ManagedMethod takesUnit = AddStatic("Add", Game.Unit);
+		ManagedMethod takesText = AddStatic("Print", Game.Model.StringType);
+		methods.Add(Address, takesUnit, takesText);
+		arguments.Set(Register.RCX, terms.Argument(3, Game.Model.StringType));
+
+		CalleeResolution resolution = Resolve(caller);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(resolution.Method).IsSameReferenceAs(takesText);
+			await Assert.That(resolution.Evidence).IsEqualTo(CalleeEvidence.ArgumentTypes);
+		}
+	}
+
+	/// <summary>
+	/// Nothing may be ruled out that is possible, because the last method that is left counts as proven.
+	/// </summary>
+	[Test]
+	public async Task AMethodIsOnlyRuledOutIfItIsImpossible()
+	{
+		ManagedMethod takesObject = AddStatic("Log", Game.Model.ObjectType);
+		ManagedMethod takesText = AddStatic("Print", Game.Model.StringType);
+		ManagedMethod takesNumber = AddStatic("Count", Game.Int32);
+		ManagedMethod takesReal = AddStatic("Scale", Game.Single);
+		ManagedMethod takesNothing = AddStatic("Clear");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Find([takesObject, takesText], terms.StringLiteral("a"))).IsEqualTo(StubReason.AmbiguousCallee).Because("a string is an object");
+			await Assert.That(Find([Game.FindMethod("Registry", "Register"), takesText], terms.Null())).IsEqualTo(StubReason.AmbiguousCallee).Because("null has every type");
+			await Assert.That(Find([takesNumber, takesText], terms.Null())).IsEqualTo(StubReason.AmbiguousCallee).Because("null is also a number");
+			await Assert.That(Find([takesNumber, takesText], terms.Constant(5, 64))).IsNull().Because("5 is not a string");
+			await Assert.That(Find([takesNumber, takesText], terms.Argument(1, Game.Unit))).IsEqualTo(StubReason.NoMatchingCallee);
+			await Assert.That(Find([takesReal, takesText], terms.StringLiteral("a"))).IsNull().Because("nothing is in the register for real numbers");
+			await Assert.That(Find([takesNothing, takesText], terms.StringLiteral("a"))).IsEqualTo(StubReason.AmbiguousCallee).Because("the register can hold an older value");
+			await Assert.That(Find([Game.FindMethod("Unit", "GetHealth"), takesNumber], terms.Constant(0, 64))).IsNull().Because("no method is called on null");
+		}
+
+		StubReason? Find(ManagedMethod[] owners, Term argument)
+		{
+			FixedMethods addresses = new();
+			addresses.Add(Address, [.. owners]);
+			return FindReason(CreateResolver(addresses), caller, new RegisterArguments(terms).Set(Register.RCX, argument));
+		}
+	}
+
+	[Test]
+	public async Task AMethodWithUnknownArgumentsStaysPossible()
+	{
+		ManagedMethod takesText = AddStatic("Print", Game.Model.StringType);
+		ManagedMethod takesPoint = AddStatic("Move", Game.Point);
+		methods.Add(Address, takesText, takesPoint);
+		arguments.Set(Register.RCX, terms.StringLiteral("a"));
+
+		await Assert.That(FindReason(caller)).IsEqualTo(StubReason.AmbiguousCallee).Because("the convention of the samples has no structures");
+	}
+
+	[Test]
+	public async Task AccessibilityAloneIsNotEnough()
+	{
+		ManagedMethod open = Game.FindMethod("Unit", "GetHealth");
+		ManagedMethod hidden = fixture.AddMethod(Game.Unit.Definition!, "GetArmor", MethodAttributes.Private, Game.Int32);
+		methods.Add(Address, open, hidden);
+		arguments.Set(Register.RCX, terms.Argument(1, Game.Unit));
+
+		await Assert.That(FindReason(caller)).IsEqualTo(StubReason.CalleeKnownOnlyByAccessibility);
+	}
+
+	/// <summary>
+	/// The constructors of <c>Entity</c> and <c>Object</c> have the same code as each other and as an empty method.
+	/// </summary>
+	[Test]
+	public async Task AConstructorCallsTheConstructorOfItsBase()
+	{
+		ManagedMethod constructor = AddConstructor();
+		ManagedMethod entityConstructor = Game.FindMethod("Entity", ".ctor");
+		ManagedMethod reset = fixture.AddMethod(Game.FindType("Entity").Definition!, "Reset", MethodAttributes.Public, null);
+		methods.Add(Address, Game.ObjectConstructor, entityConstructor, reset);
+		arguments.Set(Register.RCX, Self);
+
+		CalleeResolution resolution = Resolve(constructor);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(resolution.Method).IsSameReferenceAs(entityConstructor);
+			await Assert.That(resolution.Evidence).IsEqualTo(CalleeEvidence.BaseConstructor);
+			await Assert.That(FindReason(caller)).IsEqualTo(StubReason.AmbiguousCallee).Because("another method of the class has no such call");
+		}
+	}
+
+	[Test]
+	public async Task AConstructorOfTheSameTypeCompetesWithTheBase()
+	{
+		ManagedMethod sibling = AddConstructor();
+		ManagedMethod constructor = AddConstructor(Game.Int32);
+		methods.Add(Address, Game.FindMethod("Entity", ".ctor"), sibling);
+		arguments.Set(Register.RCX, Self);
+
+		await Assert.That(FindReason(constructor)).IsEqualTo(StubReason.AmbiguousCallee).Because("it could be this() or base()");
+	}
+
+	[Test]
+	public async Task AConstructorForAnotherObjectIsNotTheBase()
+	{
+		ManagedMethod constructor = AddConstructor(Game.FindType("Entity"));
+		methods.Add(Address, Game.ObjectConstructor, Game.FindMethod("Entity", ".ctor"));
+		arguments.Set(Register.RCX, terms.Argument(1, Game.FindType("Entity")));
+
+		await Assert.That(FindReason(constructor)).IsEqualTo(StubReason.AmbiguousCallee);
+	}
+
+	[Test]
+	public async Task AVirtualMethodIsOnlyCalledDirectlyOnTheBase()
+	{
+		TypeDefinition elite = fixture.AddType("Elite", Game.Unit.Definition!);
+		ManagedMethod eliteTick = fixture.AddMethod(elite, "Tick", MethodAttributes.Public | MethodAttributes.Virtual, null);
+		methods.Add(Address, Game.FindMethod("Unit", "Tick"));
+
+		CalleeResolver resolver = CreateResolver(methods);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(FindReason(resolver, eliteTick, new RegisterArguments(terms).Set(Register.RCX, terms.Argument(0, eliteTick.Owner)))).IsNull();
+			await Assert.That(FindReason(resolver, caller, new RegisterArguments(terms).Set(Register.RCX, terms.Argument(1, Game.Unit)))).IsEqualTo(StubReason.DirectCallToOverridableMethod);
+			await Assert.That(FindReason(resolver, Game.FindMethod("Unit", "Enlist"), new RegisterArguments(terms).Set(Register.RCX, terms.Argument(0, Game.Unit)))).IsEqualTo(StubReason.DirectCallToOverridableMethod).Because("a call on this goes through the table");
+		}
+	}
+
+	[Test]
+	public async Task GenericCodeIsNotResolved()
+	{
+		methods.Add(Address, Game.FindMethod("Box`1", "Get"));
+
+		await Assert.That(FindReason(caller)).IsEqualTo(StubReason.GenericCode);
+	}
+
+	private ManagedMethod AddStatic(string name, params ManagedType[] parameters)
+	{
+		return fixture.AddMethod(tower, name, MethodAttributes.Public | MethodAttributes.Static, null, parameters);
+	}
+
+	private ManagedMethod AddConstructor(params ManagedType[] parameters)
+	{
+		return fixture.AddMethod(tower, ".ctor", MethodAttributes.Public, null, parameters);
+	}
+
+	private CalleeResolution Resolve(ManagedMethod from)
+	{
+		return CreateResolver(methods).Resolve(new CallSite(from, 0, Address, arguments));
+	}
+
+	private StubReason? FindReason(ManagedMethod from)
+	{
+		return FindReason(CreateResolver(methods), from, arguments);
+	}
+
+	private static StubReason? FindReason(CalleeResolver resolver, ManagedMethod from, RegisterArguments arguments)
+	{
+		try
+		{
+			resolver.Resolve(new CallSite(from, 0, Address, arguments));
+			return null;
+		}
+		catch (StubException exception)
+		{
+			return exception.Reason;
+		}
+	}
+
+	private CalleeResolver CreateResolver(IGameMethods addresses)
+	{
+		return new CalleeResolver(Game.Model, addresses, new SampleCallingConvention(NativePlatform.Windows), new AccessRules(Game.Model));
+	}
+}
