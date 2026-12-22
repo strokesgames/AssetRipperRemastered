@@ -48,15 +48,14 @@ internal class NativeBodyRecoveryTests
 		{
 			await Assert.That(pattern).IsEqualTo("field store");
 			await Assert.That(method.CilMethodBody).IsSameReferenceAs(matched);
-			await Assert.That(report.UnprovenBodies).IsEmpty();
 			await Assert.That(report.RefusedBodies).IsEmpty();
 		}
 	}
 
 	[Test]
-	public async Task AMatchedBodyThatDoesSomethingElseIsAStubAgain()
+	public async Task AMatchedBodyWithoutAProofIsAStubAgain()
 	{
-		string? pattern = Recover(RecoveryOutcome.Stub(StubReason.ControlFlow, null), new BodyReview(BodyVerdict.Refused, StubReason.ProofFailed, "effects differ"));
+		string? pattern = Recover(RecoveryOutcome.Stub(StubReason.ControlFlow, null), BodyReview.Refused(StubReason.ProofFailed, "effects differ"));
 
 		using (Assert.Multiple())
 		{
@@ -64,20 +63,6 @@ internal class NativeBodyRecoveryTests
 			await Assert.That(method.CilMethodBody).IsSameReferenceAs(stub);
 			await Assert.That(report.RefusedBodies.Single()).IsEqualTo((Name, "field store: proof failed: effects differ"));
 			await Assert.That(report.StubsByReason.Single()).IsEqualTo(new KeyValuePair<string, int>("proof failed", 1));
-		}
-	}
-
-	[Test]
-	public async Task AMatchedBodyThatCannotBeJudgedStaysAndIsListed()
-	{
-		string? pattern = Recover(RecoveryOutcome.Stub(StubReason.UnknownTypeLayout, "A"), new BodyReview(BodyVerdict.Undecided, StubReason.UnknownTypeLayout, "A"));
-
-		using (Assert.Multiple())
-		{
-			await Assert.That(pattern).IsEqualTo("field store");
-			await Assert.That(method.CilMethodBody).IsSameReferenceAs(matched);
-			await Assert.That(report.UnprovenBodies.Single()).IsEqualTo((Name, "unknown type layout: A"));
-			await Assert.That(report.StubsByReason).IsEmpty();
 		}
 	}
 
@@ -128,7 +113,7 @@ internal class NativeBodyRecoveryTests
 			await Assert.That(pattern).IsEqualTo("field store");
 			await Assert.That(none).IsNull();
 			await Assert.That(report.StubsByReason.Single()).IsEqualTo(new KeyValuePair<string, int>("call", 1));
-			await Assert.That(report.UnprovenBodies).IsEmpty();
+			await Assert.That(report.RefusedBodies).IsEmpty();
 		}
 	}
 

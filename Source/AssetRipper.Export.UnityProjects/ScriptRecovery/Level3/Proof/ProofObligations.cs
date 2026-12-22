@@ -6,16 +6,6 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 internal static class ProofObligations
 {
 	/// <summary>
-	/// Whether a body that fails an obligation does something else than the machine code. The other obligations are about IL that the
-	/// checker does not understand, or that C# cannot express.
-	/// </summary>
-	public static bool IsAboutMeaning(ProofObligation obligation)
-	{
-		return obligation is ProofObligation.SameEffects or ProofObligation.SameResult or ProofObligation.SameBranches or ProofObligation.SameLocals
-			or ProofObligation.DefinedValues or ProofObligation.EmptyCall;
-	}
-
-	/// <summary>
 	/// The text of an obligation that could not be shown.
 	/// </summary>
 	public static string GetText(ProofObligation obligation)

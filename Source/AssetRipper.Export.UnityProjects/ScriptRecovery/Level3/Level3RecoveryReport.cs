@@ -104,14 +104,9 @@ public sealed class Level3RecoveryReport
 	public Dictionary<string, int> LimitsHit { get; } = new(StringComparer.Ordinal);
 
 	/// <summary>
-	/// Bodies that were refused because they are not equivalent to the machine code, with the reason. The methods are stubs.
+	/// Bodies that were refused because they are not proven equivalent to the machine code, with the reason. The methods are stubs.
 	/// </summary>
 	public List<(string Method, string Reason)> RefusedBodies { get; } = [];
-
-	/// <summary>
-	/// Bodies that matched a pattern and that the engine could neither prove nor refute, with the reason. The methods keep them.
-	/// </summary>
-	public List<(string Method, string Reason)> UnprovenBodies { get; } = [];
 
 	/// <summary>
 	/// Game MonoBehaviours whose serialized data was read with the recovered types.
@@ -226,17 +221,6 @@ public sealed class Level3RecoveryReport
 		}
 	}
 
-	/// <summary>
-	/// Notes a body that stays although the engine could not judge it.
-	/// </summary>
-	public void NotProven(string method, string reason)
-	{
-		lock (sync)
-		{
-			UnprovenBodies.Add((method, reason));
-		}
-	}
-
 	private static int Compare(string a, string b, string tieA, string tieB)
 	{
 		int comparison = string.CompareOrdinal(a, b);
@@ -253,7 +237,6 @@ public sealed class Level3RecoveryReport
 			RecoveredMethods.Sort((a, b) => Compare(a.Method, b.Method, a.Pattern, b.Pattern));
 			RejectedMethods.Sort((a, b) => Compare(a.Method, b.Method, a.Reason, b.Reason));
 			RefusedBodies.Sort((a, b) => Compare(a.Method, b.Method, a.Reason, b.Reason));
-			UnprovenBodies.Sort((a, b) => Compare(a.Method, b.Method, a.Reason, b.Reason));
 			SerializedLayoutMismatches.Sort(StringComparer.Ordinal);
 			UnresolvedSerializedTypes.Sort(StringComparer.Ordinal);
 		}

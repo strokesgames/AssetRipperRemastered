@@ -13,9 +13,9 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Everything the matcher finds is compared with the machine code by the engine too. A body that does something else, or whose method
-/// has an exception handler, becomes a stub again. A body that the engine cannot judge stays, because the matcher has checks of its
-/// own, and the report lists it.
+/// Everything the matcher finds is compared with the machine code by the engine too. Unless the engine proves that a body does the
+/// same, the method becomes a stub again and the report lists it. Without an engine for the binary, only the checks of the matcher
+/// remain.
 /// </para>
 /// <para>
 /// Safe to use by several threads for different methods. The result for a method does not depend on the others.
@@ -85,17 +85,12 @@ internal sealed class NativeBodyRecovery
 		NativeMethodRecovery.Result matched = match(method, context);
 		if (matched.Pattern is not null)
 		{
-			BodyReview? result = review?.Invoke(method);
-			if (result is { Verdict: BodyVerdict.Refused })
+			if (review?.Invoke(method) is { IsProven: false } result)
 			{
 				method.CilMethodBody = stub;
 				report.Refused(name, $"{matched.Pattern}: {Describe(result.Reason, result.Detail)}");
 				report.Stubbed(name, StubReasons.GetText(result.Reason), true);
 				return null;
-			}
-			if (result is { Verdict: BodyVerdict.Undecided })
-			{
-				report.NotProven(name, Describe(result.Reason, result.Detail));
 			}
 			return matched.Pattern;
 		}

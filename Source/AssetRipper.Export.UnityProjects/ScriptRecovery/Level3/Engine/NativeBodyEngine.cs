@@ -68,8 +68,9 @@ internal sealed class NativeBodyEngine
 	/// Compares a body that the engine did not generate with the machine code. It never throws because of what is in the game.
 	/// </summary>
 	/// <remarks>
-	/// Whoever wrote the body has to know that C# can name its members. The rules of the engine are stricter, for example about the
-	/// backing fields of properties with initializers.
+	/// A body that the engine does not understand is refused like one that is wrong: a reason such as a call that C# cannot express is
+	/// found before the body is even looked at. Only whether C# can name a member is left to whoever wrote the body. The rules of the
+	/// engine are stricter there, for example about the backing fields of properties with initializers.
 	/// </remarks>
 	/// <param name="method">The method.</param>
 	/// <param name="body">A body without branches. Its operands may already be imported.</param>
@@ -81,16 +82,15 @@ internal sealed class NativeBodyEngine
 			CheckResult result = checker.Check(lifted, new GeneratedBody(body, new Witness([new CutPoint(0, 0, [])], [], [])));
 			return result.Obligation is ProofObligation.None or ProofObligation.AccessibleMembers
 				? BodyReview.Proven
-				: new BodyReview(ProofObligations.IsAboutMeaning(result.Obligation) ? BodyVerdict.Refused : BodyVerdict.Undecided, StubReason.ProofFailed, ProofObligations.GetText(result.Obligation));
+				: BodyReview.Refused(StubReason.ProofFailed, ProofObligations.GetText(result.Obligation));
 		}
 		catch (StubException exception)
 		{
-			bool mayHaveHandler = exception.Reason is StubReason.ExceptionHandler or StubReason.UnknownUnwindInformation;
-			return new BodyReview(mayHaveHandler ? BodyVerdict.Refused : BodyVerdict.Undecided, exception.Reason, exception.Detail);
+			return BodyReview.Refused(exception.Reason, exception.Detail);
 		}
 		catch (Exception exception) when (exception is not OutOfMemoryException)
 		{
-			return new BodyReview(BodyVerdict.Undecided, StubReason.InternalError, exception.GetType().Name);
+			return BodyReview.Refused(StubReason.InternalError, exception.GetType().Name);
 		}
 	}
 

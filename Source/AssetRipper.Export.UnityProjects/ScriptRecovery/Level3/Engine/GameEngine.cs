@@ -90,7 +90,7 @@ internal sealed class GameEngine
 	{
 		return Find(method, out StubException? problem) is { } managed
 			? bodies.Review(managed, method.CilMethodBody!)
-			: new BodyReview(BodyVerdict.Undecided, problem!.Reason, problem.Detail);
+			: BodyReview.Refused(problem!.Reason, problem.Detail);
 	}
 
 	/// <summary>

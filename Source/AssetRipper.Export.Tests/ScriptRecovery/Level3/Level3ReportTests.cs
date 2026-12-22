@@ -31,7 +31,6 @@ internal class Level3ReportTests
 		report.LimitHit("too many values");
 		report.Refused("Unit::Heal", "proof failed: effects differ");
 		report.Refused("Unit::Attack", "field store: exception handler");
-		report.NotProven("Unit::Tick", "unknown type layout: Overlay");
 		report.Sort();
 
 		(string markdown, JsonElement json) = Export();
@@ -43,7 +42,6 @@ internal class Level3ReportTests
 			await Assert.That(markdown).Contains($"| SoleOwner | 2 |{Environment.NewLine}| MethodInfo | 1 |");
 			await Assert.That(markdown).Contains("| too many values | 1 |");
 			await Assert.That(markdown).Contains($"- Unit::Attack: field store: exception handler{Environment.NewLine}- Unit::Heal: proof failed: effects differ");
-			await Assert.That(markdown).Contains("- Unit::Tick: unknown type layout: Overlay");
 			await Assert.That(json.GetProperty("engineAvailable").GetBoolean()).IsTrue();
 			await Assert.That(json.TryGetProperty("engineNote", out _)).IsFalse();
 			await Assert.That(json.GetProperty("runtimeOffsets").GetProperty("ClassStaticFields").GetString()).IsEqualTo("proven, 184");
@@ -52,7 +50,6 @@ internal class Level3ReportTests
 			await Assert.That(json.GetProperty("limitsHit").GetProperty("too many values").GetInt32()).IsEqualTo(1);
 			await Assert.That(json.GetProperty("refusedBodiesCount").GetInt32()).IsEqualTo(2);
 			await Assert.That(json.GetProperty("refusedBodies")[0].GetProperty("method").GetString()).IsEqualTo("Unit::Attack");
-			await Assert.That(json.GetProperty("unprovenBodies")[0].GetProperty("reason").GetString()).IsEqualTo("unknown type layout: Overlay");
 		}
 	}
 

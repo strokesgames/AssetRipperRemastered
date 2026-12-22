@@ -97,7 +97,6 @@ internal class Level3Validation
 			summary.AppendLine($"  stub reason: {reason}: {count}");
 		}
 		report.RefusedBodies.ForEach(r => details.AppendLine($"REFUSED {r.Method}: {r.Reason}"));
-		report.UnprovenBodies.ForEach(r => details.AppendLine($"NOT PROVEN {r.Method}: {r.Reason}"));
 		foreach ((string method, string reason) in report.RejectedMethods.Where(m => m.Method.Contains("Level3Torture", StringComparison.Ordinal)))
 		{
 			details.AppendLine($"TORTURE STUB {method}: {reason}");

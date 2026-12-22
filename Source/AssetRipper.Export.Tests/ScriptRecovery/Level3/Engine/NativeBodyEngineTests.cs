@@ -109,8 +109,12 @@ internal class NativeBodyEngineTests
 		}
 	}
 
+	/// <summary>
+	/// What the engine does not understand is refused too. A reason from the lifter can even prove that the body is wrong, for example
+	/// a call that skips an override.
+	/// </summary>
 	[Test]
-	public async Task ABodyFromElsewhereIsProvenRefusedOrLeftOpen()
+	public async Task ABodyFromElsewhereIsProvenOrRefused()
 	{
 		SampleParts parts = new(game);
 
@@ -120,15 +124,13 @@ internal class NativeBodyEngineTests
 			parts.Result = CheckResult.Rejected(ProofObligation.AccessibleMembers, "a hidden member");
 			await Assert.That(Review(parts)).IsSameReferenceAs(BodyReview.Proven).Because("it does the same");
 			parts.Result = CheckResult.Rejected(ProofObligation.SameEffects, "a store is missing");
-			await Assert.That(Review(parts)).IsEqualTo(new BodyReview(BodyVerdict.Refused, StubReason.ProofFailed, "effects differ"));
-			parts.Result = CheckResult.Rejected(ProofObligation.SameResult, "another value");
-			await Assert.That(Review(parts).Verdict).IsEqualTo(BodyVerdict.Refused);
+			await Assert.That(Review(parts)).IsEqualTo(BodyReview.Refused(StubReason.ProofFailed, "effects differ"));
 			parts.Result = CheckResult.Rejected(ProofObligation.KnownInstructions, "cpblk");
-			await Assert.That(Review(parts).Verdict).IsEqualTo(BodyVerdict.Undecided);
-			parts.Failure = new StubException(StubReason.ControlFlow);
-			await Assert.That(Review(parts)).IsEqualTo(new BodyReview(BodyVerdict.Undecided, StubReason.ControlFlow));
+			await Assert.That(Review(parts)).IsEqualTo(BodyReview.Refused(StubReason.ProofFailed, "unknown IL instruction"));
+			parts.Failure = new StubException(StubReason.DirectCallToOverridableMethod, "Unit::Tick");
+			await Assert.That(Review(parts)).IsEqualTo(BodyReview.Refused(StubReason.DirectCallToOverridableMethod, "Unit::Tick"));
 			parts.Failure = new KeyNotFoundException();
-			await Assert.That(Review(parts)).IsEqualTo(new BodyReview(BodyVerdict.Undecided, StubReason.InternalError, nameof(KeyNotFoundException)));
+			await Assert.That(Review(parts)).IsEqualTo(BodyReview.Refused(StubReason.InternalError, nameof(KeyNotFoundException)));
 		}
 	}
 
@@ -140,13 +142,13 @@ internal class NativeBodyEngineTests
 	{
 		SampleParts parts = new(game);
 		parts.Failure = new StubException(StubReason.ExceptionHandler);
-		BodyVerdict withHandler = Review(parts).Verdict;
+		BodyReview withHandler = Review(parts);
 		parts.Failure = new StubException(StubReason.UnknownUnwindInformation);
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(withHandler).IsEqualTo(BodyVerdict.Refused);
-			await Assert.That(Review(parts).Verdict).IsEqualTo(BodyVerdict.Refused);
+			await Assert.That(withHandler.IsProven).IsFalse();
+			await Assert.That(Review(parts).IsProven).IsFalse();
 		}
 	}
 
