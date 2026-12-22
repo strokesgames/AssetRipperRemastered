@@ -244,7 +244,7 @@ internal class SilentDivisionTests
 		public ImmutableArray<ManagedMethod> GetOwners(ulong address)
 		{
 			ulong start = SyntheticUnwindInformation.ImageBase + First;
-			return address >= start && address < start + (ulong)count * FunctionSize ? [game.ObjectConstructor] : [];
+			return address >= start && address < start + (ulong)count * FunctionSize && (address - start) % FunctionSize == 0 ? [game.ObjectConstructor] : [];
 		}
 
 		public ManagedMethod? FindVirtualMethod(ManagedType type, int slot)

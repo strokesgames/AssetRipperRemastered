@@ -53,14 +53,69 @@ internal class RuntimeIdiomTests
 	}
 
 	[Test]
+	public async Task AMetadataGuardMustLoadSomethingAndSetItsVariable()
+	{
+		StubReason? Guard(bool hasLoad, int distance, int value)
+		{
+			return harness.FindReason("Unit", "Enlist", c =>
+			{
+				Label loaded = c.CreateLabel();
+				c.sub(rsp, 0x28);
+				c.AddInstruction(Instruction.Create(Code.Cmp_rm8_imm8, LifterHarness.Global(harness.Binary.GuardFlag), 0));
+				c.jne(loaded);
+				if (hasLoad)
+				{
+					c.AddInstruction(Instruction.Create(Code.Lea_r64_m, rcx, LifterHarness.Global(harness.Binary.GetSlot("unit"))));
+					c.call(harness.Binary.GetHelper(HelperRole.InitializeMetadata));
+				}
+				c.AddInstruction(Instruction.Create(Code.Mov_rm8_imm8, LifterHarness.Global(harness.Binary.GuardFlag + (ulong)distance), value));
+				c.Label(ref loaded);
+				c.add(rsp, 0x28);
+				c.ret();
+			});
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Guard(true, 0, 1)).IsNull();
+			await Assert.That(Guard(false, 0, 1)).IsEqualTo(StubReason.ControlFlow).Because("it loads nothing");
+			await Assert.That(Guard(true, 1, 1)).IsEqualTo(StubReason.ControlFlow).Because("it sets another variable");
+			await Assert.That(Guard(true, 0, 0)).IsEqualTo(StubReason.ControlFlow).Because("it would run again");
+		}
+	}
+
+	[Test]
+	public async Task AClassInitializationIsForTheTestedClass()
+	{
+		await Assert.That(harness.FindReason("Unit", "Enlist", c =>
+		{
+			Label ready = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			harness.LoadMetadata(c, [Game.Registry, Game.Unit]);
+			LifterHarness.LoadGlobal(c, rcx, harness.Binary.GetSlot(Game.Registry));
+			c.cmp(__dword_ptr[rcx + ConstructorFinished], 0);
+			c.jne(ready);
+			LifterHarness.LoadGlobal(c, rcx, harness.Binary.GetSlot(Game.Unit));
+			c.call(harness.Binary.GetHelper(HelperRole.InitializeClass));
+			c.Label(ref ready);
+			c.add(rsp, 0x28);
+			c.ret();
+		})).IsEqualTo(StubReason.ControlFlow);
+	}
+
+	[Test]
 	public async Task RegistersThatOnlyTheGuardChangesAreUndefined()
 	{
 		StubReason? changed = harness.FindReason("Unit", "SetHealth", c =>
 		{
-			// The argument is in a register that the call in the guard overwrites.
+			c.push(rbx);
+			c.sub(rsp, 0x20);
 			c.mov(rbx, rcx);
 			harness.LoadMetadata(c, ["unit"]);
+			// The call in the guard may have overwritten this register.
 			c.mov(__dword_ptr[rbx + 0x10], edx);
+			c.add(rsp, 0x20);
+			c.pop(rbx);
 			c.ret();
 		});
 		StubReason? saved = harness.FindReason("Unit", "SetHealth", c =>
@@ -210,9 +265,7 @@ internal class RuntimeIdiomTests
 	[Test]
 	public async Task AThrowHelperMustNeverReturn()
 	{
-		harness.Services = harness.Services with { Helpers = new ReturningHelpers(harness.Binary) };
-
-		await Assert.That(harness.FindReason("Unit", "Attack", c =>
+		void Assemble(Assembler c)
 		{
 			Label fail = c.CreateLabel();
 			c.sub(rsp, 0x28);
@@ -221,9 +274,19 @@ internal class RuntimeIdiomTests
 			c.add(rsp, 0x28);
 			c.ret();
 			c.Label(ref fail);
+			// Nothing follows, as if the compiler knew that the function does not return.
 			c.call(harness.Binary.GetHelper(HelperRole.ThrowNullReference));
-			c.int3();
-		})).IsEqualTo(StubReason.ControlFlow);
+		}
+
+		StubReason? proven = harness.FindReason("Unit", "Attack", Assemble);
+		harness.Services = harness.Services with { Helpers = new ReturningHelpers(harness.Binary) };
+		StubReason? unproven = harness.FindReason("Unit", "Attack", Assemble);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(proven).IsNull();
+			await Assert.That(unproven).IsEqualTo(StubReason.ControlFlow);
+		}
 	}
 
 	[Test]
