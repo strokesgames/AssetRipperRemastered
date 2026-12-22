@@ -19,6 +19,10 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 /// Allocating memory, a null check and a conditional throw change nothing.
 /// </para>
 /// <para>
+/// Creating an object also runs the static constructor of its class, because the allocation function of the runtime does that itself.
+/// It can change any location too, so it starts a new epoch unless the class is known to be initialized.
+/// </para>
+/// <para>
 /// A null check or class initialization that the block already made, or that a fact on entry makes unnecessary, is left out. One
 /// side may therefore have more of them than the other without a difference.
 /// </para>
@@ -112,7 +116,7 @@ internal sealed class EffectRecorder
 	}
 
 	/// <summary>
-	/// Creates an object without calling a constructor.
+	/// Creates an object without calling a constructor. The class is initialized afterwards.
 	/// </summary>
 	public Term Allocate(long origin, ManagedType type)
 	{
@@ -131,7 +135,7 @@ internal sealed class EffectRecorder
 	}
 
 	/// <summary>
-	/// Copies a value into a new object.
+	/// Copies a value into a new object. The type is initialized afterwards.
 	/// </summary>
 	/// <param name="origin">The address or index of the instruction.</param>
 	/// <param name="type">The type of the value.</param>
@@ -209,6 +213,10 @@ internal sealed class EffectRecorder
 		Term result = terms.Result(block, resultCount++, resultType);
 		effects.Add(new Effect(kind, origin, arguments, type, null, RuntimeException.None, result));
 		nonNull.Add(result);
+		if (kind is not EffectKind.AllocateArray && type.HasStaticConstructor && initialized.Add(type))
+		{
+			StartEpoch();
+		}
 		return result;
 	}
 

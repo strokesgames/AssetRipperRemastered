@@ -28,8 +28,8 @@ internal static class EntryFacts
 	/// </summary>
 	/// <remarks>
 	/// The static constructor of a type that is not marked <c>beforefieldinit</c> runs before a static method or a constructor of the
-	/// type starts. IL2CPP does that at the start of the method and not at the call, so the machine code has an initialization there
-	/// that IL never shows.
+	/// type starts. In IL2CPP the caller does that, or the function that allocates the object. The method itself checks again where it
+	/// uses a static field, and that check can never do anything that IL would show.
 	/// </remarks>
 	public static ImmutableArray<ManagedType> GetInitializedClasses(ManagedMethod method)
 	{
