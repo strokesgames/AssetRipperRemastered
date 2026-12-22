@@ -267,27 +267,6 @@ internal class NativeEvaluatorTests
 	}
 
 	[Test]
-	public async Task AVirtualCallIsRecognized()
-	{
-		harness.Services = harness.Services with { Layout = new VirtualTableLayout(harness.Binary) };
-
-		using (Assert.Multiple())
-		{
-			await Assert.That(harness.FindReason("Unit", "Enlist", c =>
-			{
-				c.mov(rax, __qword_ptr[rcx]);
-				c.jmp(__qword_ptr[rax + 0x138]);
-			})).IsEqualTo(StubReason.VirtualCall);
-			await Assert.That(harness.FindReason("Unit", "Enlist", c =>
-			{
-				c.mov(rax, __qword_ptr[rcx]);
-				c.mov(rax, __qword_ptr[rax + 0x80]);
-				c.ret();
-			})).IsEqualTo(StubReason.TypeTest);
-		}
-	}
-
-	[Test]
 	[Arguments(NativePlatform.Windows)]
 	[Arguments(NativePlatform.SystemV)]
 	public async Task ADivisionByAConstantNeedsNoCheck(NativePlatform platform)
@@ -414,23 +393,6 @@ internal class NativeEvaluatorTests
 		public bool IsPreserved(Register register)
 		{
 			return convention.IsPreserved(register);
-		}
-	}
-
-	/// <summary>
-	/// The offsets of the samples with that of the table of virtual methods.
-	/// </summary>
-	private sealed class VirtualTableLayout(IRuntimeLayout layout) : IRuntimeLayout
-	{
-		public RuntimeOffsetStatus GetStatus(RuntimeOffset offset)
-		{
-			return offset is RuntimeOffset.ClassVirtualTable ? RuntimeOffsetStatus.Proven : layout.GetStatus(offset);
-		}
-
-		public bool TryGet(RuntimeOffset offset, out int value)
-		{
-			value = 0x138;
-			return offset is RuntimeOffset.ClassVirtualTable || layout.TryGet(offset, out value);
 		}
 	}
 }

@@ -56,6 +56,21 @@ internal class StatementTests
 		await Assert.That(source).IsEqualTo("return target = Spawn();");
 	}
 
+	[Test]
+	public async Task VirtualCallsNeedNoCast()
+	{
+		string source = fixture.Print(fixture.AddMethod("Run", null, Game.Unit), (terms, recorder) =>
+		{
+			Term other = terms.Argument(1, Game.Unit);
+			recorder.VirtualCall(0, Game.FindMethod("Unit", "Tick"), [terms.Argument(0, Game.Unit)]);
+			recorder.CheckNotNull(0, other);
+			recorder.VirtualCall(0, Game.FindMethod("Unit", "Tick"), [other]);
+			return null;
+		});
+
+		await Assert.That(source).IsEqualTo("Tick();\nP_0.Tick();");
+	}
+
 	/// <summary>
 	/// The second result is needed again, so neither call can be inside the statement that uses both.
 	/// </summary>

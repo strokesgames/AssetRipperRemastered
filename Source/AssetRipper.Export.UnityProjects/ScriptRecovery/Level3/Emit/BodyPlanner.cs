@@ -53,7 +53,6 @@ internal sealed class BodyPlanner : IBodyPlanner
 	{
 		StubReason? reason = effect.Kind switch
 		{
-			EffectKind.VirtualCall => StubReason.VirtualCall,
 			EffectKind.AllocateArray => StubReason.ArrayAccess,
 			EffectKind.Box => StubReason.Boxing,
 			EffectKind.MemoryBarrier => StubReason.MemoryBarrier,

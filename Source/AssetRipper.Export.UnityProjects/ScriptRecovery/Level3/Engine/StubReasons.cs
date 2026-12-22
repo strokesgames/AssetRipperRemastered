@@ -57,7 +57,6 @@ internal static class StubReasons
 			StubReason.Boxing => "boxing",
 			StubReason.Throw => "throw statement",
 			StubReason.AmbiguousCallee => "ambiguous callee",
-			StubReason.CalleeKnownOnlyByAccessibility => "callee known only by accessibility",
 			StubReason.NoMatchingCallee => "no matching callee",
 			StubReason.DirectCallToOverridableMethod => "direct call to an overridable method",
 			StubReason.NullCheckWithoutSource => "null check without a source",

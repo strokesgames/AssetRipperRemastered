@@ -35,6 +35,11 @@ internal sealed class LiftingContext
 	public SilentDivisions SilentDivisions { get; }
 
 	/// <summary>
+	/// The functions that only find a method and call it.
+	/// </summary>
+	public Invokers Invokers { get; }
+
+	/// <summary>
 	/// The factory of the method.
 	/// </summary>
 	public TermFactory Terms { get; }
@@ -64,11 +69,12 @@ internal sealed class LiftingContext
 	/// </summary>
 	public GuardDecisions Decisions { get; }
 
-	public LiftingContext(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, SilentDivisions silentDivisions, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, FlowOrder order, GuardDecisions decisions)
+	public LiftingContext(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, SilentDivisions silentDivisions, Invokers invokers, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, FlowOrder order, GuardDecisions decisions)
 	{
 		Services = services;
 		WriteBarriers = writeBarriers;
 		SilentDivisions = silentDivisions;
+		Invokers = invokers;
 		Terms = terms;
 		Method = method;
 		Graph = graph;
@@ -134,7 +140,15 @@ internal sealed class LiftingContext
 
 	private bool IsPortable(RuntimeValue value)
 	{
-		return value.Kind is not (RuntimeValueKind.GlobalVariable or RuntimeValueKind.UnloadedSlot or RuntimeValueKind.ConstructorFinished)
-			&& (value.Subject is not Term subject || IsPortable(subject));
+		return value.Kind is not (RuntimeValueKind.GlobalVariable or RuntimeValueKind.UnloadedSlot or RuntimeValueKind.ConstructorFinished
+				or RuntimeValueKind.LoopValue or RuntimeValueKind.ReturnAddress)
+			&& value.Subject switch
+			{
+				Term subject => IsPortable(subject),
+				// The object that a table or a list belongs to is a value of the block, too.
+				InterfaceTable table => IsPortable(table.Instance),
+				InterfacePosition position => IsPortable(position.Instance) && IsPortable(position.Offset),
+				_ => true,
+			};
 	}
 }

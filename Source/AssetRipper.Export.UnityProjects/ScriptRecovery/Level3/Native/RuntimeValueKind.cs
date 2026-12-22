@@ -25,4 +25,32 @@ internal enum RuntimeValueKind
 	GlobalVariable,
 	/// <summary>A metadata slot, read by the instruction at <see cref="RuntimeValue.Origin"/>, which may come before it is loaded.</summary>
 	UnloadedSlot,
+	/// <summary>
+	/// The address of the code in an entry of a virtual table. <see cref="RuntimeValue.Subject"/> is the object, or an
+	/// <see cref="InterfaceTable"/> for the part that belongs to an interface, and <see cref="RuntimeValue.Origin"/> is the number of the
+	/// entry in the table or in that part.
+	/// </summary>
+	VirtualMethodPointer,
+	/// <summary>The <c>MethodInfo*</c> in the same entry.</summary>
+	VirtualMethodInfo,
+	/// <summary>The address of an entry in the <see cref="InterfaceTable"/> in <see cref="RuntimeValue.Subject"/>.</summary>
+	InterfaceEntry,
+	/// <summary>The address of the list of interfaces in the class of the object in <see cref="RuntimeValue.Subject"/>.</summary>
+	InterfaceList,
+	/// <summary>The interface in the element of that list in <see cref="RuntimeValue.Subject"/>, an <see cref="InterfacePosition"/>.</summary>
+	ListedInterface,
+	/// <summary>The number of the first entry of the virtual table for the same interface.</summary>
+	ListedStart,
+	/// <summary>
+	/// A number of 16 bits in the class of the object in <see cref="RuntimeValue.Subject"/>, at the offset in
+	/// <see cref="RuntimeValue.Origin"/>. Only the search for an interface reads one, to know when to stop.
+	/// </summary>
+	ClassNumber,
+	/// <summary>
+	/// What a register holds at the start of a block that several ways lead to. <see cref="RuntimeValue.Subject"/> is the register and
+	/// <see cref="RuntimeValue.Origin"/> the address of the block.
+	/// </summary>
+	LoopValue,
+	/// <summary>The address behind a call, where a function that the lifter enters returns to.</summary>
+	ReturnAddress,
 }

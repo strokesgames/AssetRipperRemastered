@@ -51,7 +51,7 @@ internal sealed class NativeBodyEngine
 			GeneratedBody body = generator.Generate(lifted);
 			CheckResult result = checker.Check(lifted, body);
 			return result.IsAccepted
-				? RecoveryOutcome.Recovered(body, [.. lifted.Blocks.SelectMany(b => b.Effects).Where(e => e.Kind is EffectKind.Call).Select(e => e.Evidence)])
+				? RecoveryOutcome.Recovered(body, [.. lifted.Blocks.SelectMany(b => b.Effects).Where(e => e.Kind is EffectKind.Call or EffectKind.VirtualCall).Select(e => e.Evidence)])
 				: RecoveryOutcome.Stub(StubReason.ProofFailed, ProofObligations.GetText(result.Obligation), lifted);
 		}
 		catch (StubException exception)

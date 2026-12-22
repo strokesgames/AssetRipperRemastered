@@ -89,8 +89,6 @@ internal enum StubReason
 
 	/// <summary>Several methods share the called address and nothing tells them apart.</summary>
 	AmbiguousCallee,
-	/// <summary>Several methods share the called address and only their accessibility tells them apart.</summary>
-	CalleeKnownOnlyByAccessibility,
 	/// <summary>No method at the called address fits the arguments.</summary>
 	NoMatchingCallee,
 	/// <summary>A method that a derived type can override is called directly, and the receiver is not <c>this</c>.</summary>

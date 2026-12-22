@@ -26,6 +26,13 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 		HelperRole.CheckNull, HelperRole.MemoryBarrier, HelperRole.Throw, HelperRole.ComputeNumber,
 	];
 
+	/// <summary>
+	/// The position of <c>Unit.Tick</c> in the virtual table.
+	/// </summary>
+	public const int TickSlot = 4;
+
+	private readonly Dictionary<(ManagedType, int), ManagedMethod> interfaceMethods = [];
+	private readonly SampleGame game;
 	private readonly Dictionary<ulong, byte[]> code = [];
 	private readonly List<(ulong Address, ManagedMethod Method)> addresses = [];
 	private readonly Dictionary<ulong, MetadataSlot> slots = [];
@@ -44,6 +51,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 
 	public SampleBinary(SampleGame game, NativePlatform platform)
 	{
+		this.game = game;
 		Platform = platform;
 		AddSlot(game.Unit, MetadataSlot.ForClass(game.Unit));
 		AddSlot(game.Registry, MetadataSlot.ForClass(game.Registry));
@@ -128,9 +136,13 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 		{
 			RuntimeOffset.ClassStaticFields => 184,
 			RuntimeOffset.ClassConstructorFinished => 224,
+			RuntimeOffset.ClassInterfaceOffsets => 176,
+			RuntimeOffset.ClassVirtualTable => 312,
+			RuntimeOffset.VirtualEntryMethod => 8,
+			RuntimeOffset.VirtualEntrySize => 16,
 			_ => 0,
 		};
-		return value != 0 || offset is RuntimeOffset.ObjectClass;
+		return value != 0 || offset is RuntimeOffset.ObjectClass or RuntimeOffset.VirtualEntryPointer;
 	}
 
 	RuntimeHelper? IRuntimeHelpers.Find(ulong address)
@@ -169,12 +181,26 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 
 	public ManagedMethod? FindVirtualMethod(ManagedType type, int slot)
 	{
-		return null;
+		return slot == TickSlot && type.Definition is { Name.Value: "Unit" } unit ? game.Model.GetManagedMethod(unit.Methods.Single(m => m.Name == "Tick")) : null;
 	}
 
 	public ManagedMethod? FindInterfaceMethod(ManagedType interfaceType, int slot)
 	{
-		return null;
+		return interfaceMethods.GetValueOrDefault((interfaceType, slot));
+	}
+
+	/// <summary>
+	/// Adds a slot for an interface, and one of its methods.
+	/// </summary>
+	/// <param name="method">The method.</param>
+	/// <param name="slot">Its position in the interface.</param>
+	public void AddInterfaceMethod(ManagedMethod method, int slot)
+	{
+		if (!slotAddresses.ContainsKey(method.Owner))
+		{
+			AddSlot(method.Owner, MetadataSlot.ForClass(method.Owner));
+		}
+		interfaceMethods.Add((method.Owner, slot), method);
 	}
 
 	public MethodCode Read(ulong address)

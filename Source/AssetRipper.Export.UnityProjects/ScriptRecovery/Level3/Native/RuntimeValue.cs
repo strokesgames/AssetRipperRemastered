@@ -23,8 +23,10 @@ internal sealed record RuntimeValue(RuntimeValueKind Kind, object? Subject = nul
 	{
 		// Without an offset, this is the address of the first static field.
 		RuntimeValueKind.StaticFields => StubReason.ByReference,
-		RuntimeValueKind.ObjectClass => StubReason.TypeTest,
+		RuntimeValueKind.ObjectClass or RuntimeValueKind.ClassNumber => StubReason.TypeTest,
 		RuntimeValueKind.UnloadedSlot => StubReason.UnresolvedMetadata,
+		RuntimeValueKind.VirtualMethodPointer or RuntimeValueKind.VirtualMethodInfo or RuntimeValueKind.InterfaceEntry or RuntimeValueKind.InterfaceList
+			or RuntimeValueKind.ListedInterface or RuntimeValueKind.ListedStart => StubReason.VirtualCall,
 		_ => StubReason.NotExpressible,
 	};
 

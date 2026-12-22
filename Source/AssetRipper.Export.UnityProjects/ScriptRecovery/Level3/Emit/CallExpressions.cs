@@ -40,7 +40,7 @@ internal sealed class CallExpressions
 		}
 		Term? receiver = callee.IsStatic ? null : call.Arguments[0];
 		rules.CheckCall(callee, receiver is null ? null : builder.GetStaticType(receiver) ?? callee.Owner);
-		CilOpCode opCode = rules.GetCallInstruction(callee, receiver);
+		CilOpCode opCode = call.Kind is EffectKind.VirtualCall ? CilOpCodes.Callvirt : rules.GetCallInstruction(callee, receiver);
 		CilInstruction instruction = new(opCode, MemberReferences.GetOperand(callee));
 		Term? @checked = opCode == CilOpCodes.Callvirt ? receiver : null;
 		return new IlExpression(instruction, BuildArguments(call, 0), @checked, rules.GetInitializedClass(callee), null, call);

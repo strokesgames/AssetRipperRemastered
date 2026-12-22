@@ -147,7 +147,7 @@ internal class CalleeResolverTests
 		{
 			FixedMethods addresses = new();
 			addresses.Add(Address, [.. owners]);
-			return FindReason(CreateResolver(addresses), caller, new RegisterArguments(terms).Set(Register.RCX, argument));
+			return FindReasonWith(CreateResolver(addresses), caller, new RegisterArguments(terms).Set(Register.RCX, argument));
 		}
 	}
 
@@ -186,14 +186,83 @@ internal class CalleeResolverTests
 	}
 
 	[Test]
-	public async Task AccessibilityAloneIsNotEnough()
+	public async Task AMethodThatTheCallerCannotNameIsNotTheCallee()
 	{
 		ManagedMethod open = Game.FindMethod("Unit", "GetHealth");
 		ManagedMethod hidden = fixture.AddMethod(Game.Unit.Definition!, "GetArmor", MethodAttributes.Private, Game.Int32);
 		methods.Add(Address, open, hidden);
 		arguments.Set(Register.RCX, terms.Argument(1, Game.Unit));
 
-		await Assert.That(FindReason(caller)).IsEqualTo(StubReason.CalleeKnownOnlyByAccessibility);
+		CalleeResolution resolution = Resolve(caller);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(resolution.Method).IsSameReferenceAs(open);
+			await Assert.That(resolution.Evidence).IsEqualTo(CalleeEvidence.Accessibility);
+			await Assert.That(FindReason(Game.FindMethod("Unit", "Enlist"))).IsEqualTo(StubReason.AmbiguousCallee).Because("the class itself can name both");
+		}
+	}
+
+	/// <summary>
+	/// The constructor of the type of a new object was put into the caller if only one of a base type is at the address.
+	/// </summary>
+	[Test]
+	public async Task TheFirstCallOnANewObjectIsItsConstructor()
+	{
+		ManagedMethod entityConstructor = Game.FindMethod("Entity", ".ctor");
+		ManagedMethod unitConstructor = Game.FindMethod("Unit", ".ctor");
+		ManagedMethod takesObject = AddStatic("Log", Game.Model.ObjectType);
+		ManagedMethod reset = fixture.AddMethod(Game.FindType("Entity").Definition!, "Reset", MethodAttributes.Public, null);
+		Term unit = terms.Result(0, 0, Game.Unit);
+		arguments.Set(Register.RCX, unit);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Find(unit, takesObject, Game.ObjectConstructor, entityConstructor, unitConstructor)).IsSameReferenceAs(unitConstructor);
+			await Assert.That(Find(unit, takesObject, reset, Game.ObjectConstructor, entityConstructor)).IsSameReferenceAs(entityConstructor);
+			await Assert.That(Find(unit, takesObject, Game.ObjectConstructor)).IsSameReferenceAs(Game.ObjectConstructor);
+			await Assert.That(Find(null, takesObject, Game.ObjectConstructor)).IsNull().Because("the object has been constructed before");
+			await Assert.That(Find(terms.Result(0, 1, Game.Unit), takesObject, Game.ObjectConstructor)).IsNull().Because("that is another object");
+		}
+
+		ManagedMethod? Find(Term? unconstructed, params ManagedMethod[] owners)
+		{
+			FixedMethods addresses = new();
+			addresses.Add(Address, [.. owners]);
+			try
+			{
+				CallSite site = new(caller, 0, Address, arguments) { Unconstructed = unconstructed is null ? [] : [unconstructed] };
+				CalleeResolution resolution = CreateResolver(addresses).Resolve(site);
+				return resolution.Evidence is CalleeEvidence.NewObject ? resolution.Method : null;
+			}
+			catch (StubException exception) when (exception.Reason is StubReason.AmbiguousCallee)
+			{
+				return null;
+			}
+		}
+	}
+
+	[Test]
+	public async Task AConstructorWithUnknownArgumentsLeavesTheCallOpen()
+	{
+		ManagedMethod constructor = Game.FindMethod("Unit", ".ctor");
+		ManagedMethod other = fixture.AddMethod(Game.Unit.Definition!, ".ctor", MethodAttributes.Public, null, Game.Point);
+		Term unit = terms.Result(0, 0, Game.Unit);
+		methods.Add(Address, constructor, other);
+		arguments.Set(Register.RCX, unit);
+		CallSite site = new(caller, 0, Address, arguments) { Unconstructed = [unit] };
+
+		StubException? exception = null;
+		try
+		{
+			CreateResolver(methods).Resolve(site);
+		}
+		catch (StubException thrown)
+		{
+			exception = thrown;
+		}
+
+		await Assert.That(exception?.Reason).IsEqualTo(StubReason.AmbiguousCallee);
 	}
 
 	/// <summary>
@@ -250,9 +319,9 @@ internal class CalleeResolverTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(FindReason(resolver, eliteTick, new RegisterArguments(terms).Set(Register.RCX, terms.Argument(0, eliteTick.Owner)))).IsNull();
-			await Assert.That(FindReason(resolver, caller, new RegisterArguments(terms).Set(Register.RCX, terms.Argument(1, Game.Unit)))).IsEqualTo(StubReason.DirectCallToOverridableMethod);
-			await Assert.That(FindReason(resolver, Game.FindMethod("Unit", "Enlist"), new RegisterArguments(terms).Set(Register.RCX, terms.Argument(0, Game.Unit)))).IsEqualTo(StubReason.DirectCallToOverridableMethod).Because("a call on this goes through the table");
+			await Assert.That(FindReasonWith(resolver, eliteTick, new RegisterArguments(terms).Set(Register.RCX, terms.Argument(0, eliteTick.Owner)))).IsNull();
+			await Assert.That(FindReasonWith(resolver, caller, new RegisterArguments(terms).Set(Register.RCX, terms.Argument(1, Game.Unit)))).IsEqualTo(StubReason.DirectCallToOverridableMethod);
+			await Assert.That(FindReasonWith(resolver, Game.FindMethod("Unit", "Enlist"), new RegisterArguments(terms).Set(Register.RCX, terms.Argument(0, Game.Unit)))).IsEqualTo(StubReason.DirectCallToOverridableMethod).Because("a call on this goes through the table");
 		}
 	}
 
@@ -286,7 +355,7 @@ internal class CalleeResolverTests
 
 		StubReason? FindReason(ManagedType receiver)
 		{
-			return CalleeResolverTests.FindReason(CreateResolver(methods), caller, new RegisterArguments(terms).Set(Register.RCX, terms.Argument(9, receiver)));
+			return FindReasonWith(CreateResolver(methods), caller, new RegisterArguments(terms).Set(Register.RCX, terms.Argument(9, receiver)));
 		}
 	}
 
@@ -377,19 +446,27 @@ internal class CalleeResolverTests
 
 	private CalleeResolution Resolve(ManagedMethod from)
 	{
-		return CreateResolver(methods).Resolve(new CallSite(from, 0, Address, arguments));
+		return CreateResolver(methods).Resolve(CreateSite(from, arguments));
+	}
+
+	/// <summary>
+	/// A call at the start of a method, where a constructor has not called another one yet.
+	/// </summary>
+	private CallSite CreateSite(ManagedMethod from, RegisterArguments passed)
+	{
+		return new CallSite(from, 0, Address, passed) { Unconstructed = from.IsInstanceConstructor ? [terms.Argument(0, from.ArgumentTypes[0])] : [] };
 	}
 
 	private StubReason? FindReason(ManagedMethod from)
 	{
-		return FindReason(CreateResolver(methods), from, arguments);
+		return FindReasonWith(CreateResolver(methods), from, arguments);
 	}
 
-	private static StubReason? FindReason(CalleeResolver resolver, ManagedMethod from, RegisterArguments arguments)
+	private StubReason? FindReasonWith(CalleeResolver resolver, ManagedMethod from, RegisterArguments arguments)
 	{
 		try
 		{
-			resolver.Resolve(new CallSite(from, 0, Address, arguments));
+			resolver.Resolve(CreateSite(from, arguments));
 			return null;
 		}
 		catch (StubException exception)

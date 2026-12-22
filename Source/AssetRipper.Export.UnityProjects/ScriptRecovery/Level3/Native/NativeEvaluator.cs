@@ -32,6 +32,8 @@ internal sealed class NativeEvaluator
 	private readonly EffectRecorder recorder;
 	private readonly ManagedMemory memory;
 	private readonly IdiomPass idioms;
+	private readonly IndirectCalls indirectCalls;
+	private readonly bool isStart;
 	private readonly HashSet<ulong> visited = [];
 	private NativeState state;
 	private int silentCallCount;
@@ -71,6 +73,8 @@ internal sealed class NativeEvaluator
 			: new EffectRecorder(terms, block, start.NonNull, start.InitializedClasses);
 		memory = new ManagedMemory(services, terms, recorder);
 		idioms = new IdiomPass(context, memory, recorder);
+		indirectCalls = new IndirectCalls(services, terms, recorder);
+		isStart = start is null;
 		state = start is null ? entry.CreateState() : start.CreateState(context);
 		if (start is not null)
 		{
@@ -145,6 +149,8 @@ internal sealed class NativeEvaluator
 			case FlowControl.Call when instruction.Op0Kind is OpKind.NearBranch64:
 				Call(instruction.NearBranchTarget, (long)instruction.IP, false);
 				break;
+			case FlowControl.IndirectCall when TryCallIndirectly(instruction, false):
+				break;
 			case FlowControl.Call or FlowControl.IndirectCall:
 				throw RefuseIndirect(instruction, StubReason.VirtualCall);
 			case FlowControl.Interrupt or FlowControl.Exception or FlowControl.XbeginXabortXend:
@@ -176,6 +182,10 @@ internal sealed class NativeEvaluator
 				return 0;
 			// Some returns have the size of the arguments to remove, which is zero in both calling conventions.
 			case FlowControl.Return when last.OpCount == 0 || last.GetImmediate(0) == 0:
+				entry.CheckRestored(state);
+				flow = Return();
+				return 0;
+			case FlowControl.IndirectBranch when TryCallIndirectly(last, true):
 				entry.CheckRestored(state);
 				flow = Return();
 				return 0;
@@ -220,6 +230,8 @@ internal sealed class NativeEvaluator
 		}
 		entry.CheckRestored(state);
 		Call(target, origin, true);
+		// The code of another function can have run as a part of this one, and it must not change more than a call may.
+		entry.CheckRestored(state);
 		return Return();
 	}
 
@@ -311,6 +323,10 @@ internal sealed class NativeEvaluator
 		}
 		if (!services.Methods.HasOwner(target))
 		{
+			if (TryCallInvoker(origin, target, isTailCall))
+			{
+				return;
+			}
 			throw new StubException(StubReason.UnknownNativeFunction, $"0x{target:x}");
 		}
 		bool isSilent = context.SilentDivisions.Contains(target);
@@ -319,27 +335,130 @@ internal sealed class NativeEvaluator
 			// The same holds for a call that can only fail with a division.
 			AddUnprovenDivision("in a called method");
 		}
-		int calleeStackPointer = state.GetStackPointer() - (isTailCall ? 0 : StackFrame.ReturnAddressSize);
-		CallArguments arguments = new(terms, state, services.Types, calleeStackPointer);
-		CalleeResolution callee = services.Resolver.Resolve(new CallSite(method, origin, target, arguments));
-		for (int i = 0; i < callee.Arguments.Length; i++)
+		CalleeResolution callee = services.Resolver.Resolve(new CallSite(method, origin, target, GetArguments(isTailCall)) { Unconstructed = GetUnconstructed() });
+		Call(origin, callee.Method, callee.Arguments, callee.Evidence, false, isTailCall);
+		silentCallCount += isSilent && NumberMethods.Find(callee.Method) is null ? 1 : 0;
+	}
+
+	/// <summary>
+	/// Calls a method through a pointer, or returns false if nothing is known about the pointer.
+	/// </summary>
+	private bool TryCallIndirectly(in Instruction instruction, bool isTailCall)
+	{
+		Term target = new InstructionContext(terms, state, memory, instruction).Read(0);
+		if (indirectCalls.Find(target, GetArguments(isTailCall)) is not { } callee)
 		{
-			CheckValue(callee.Arguments[i], callee.Method.ArgumentTypes[i]);
+			return false;
 		}
-		ManagedType returnType = callee.Method.ReturnType;
+		Call((long)instruction.IP, callee.Method, callee.Arguments, callee.Evidence, callee.IsVirtual, isTailCall);
+		return true;
+	}
+
+	/// <summary>
+	/// Calls the method that a function looks for in the virtual table of an object, or returns false if it does anything else.
+	/// </summary>
+	private bool TryCallInvoker(long origin, ulong target, bool isTailCall)
+	{
+		if (context.Invokers.Find(target) is not { } graph)
+		{
+			return false;
+		}
+		NativeState inner = state.Clone();
+		int stackPointer = inner.GetStackPointer();
+		if (!isTailCall)
+		{
+			stackPointer -= StackFrame.ReturnAddressSize;
+			inner.Write(Register.RSP, terms.Subtract(inner.Read(Register.RSP), terms.Constant(StackFrame.ReturnAddressSize, 64)));
+			inner.Frame.Store(stackPointer, terms.Runtime(new RuntimeValue(RuntimeValueKind.ReturnAddress, null, (ulong)origin), 64));
+		}
+		InvokerRun run = new(services, terms, graph, memory, indirectCalls);
+		if (!run.TryRun(inner))
+		{
+			return false;
+		}
+		IndirectCallee callee = run.Callee;
+		state = run.State;
+		bool isJump = run.Call.FlowControl is FlowControl.IndirectBranch;
+		if (isJump)
+		{
+			// The method returns to the caller of the function.
+			Return(isTailCall);
+			Call(origin, callee.Method, callee.Arguments, callee.Evidence, callee.IsVirtual, isTailCall);
+			return true;
+		}
+		Call(origin, callee.Method, callee.Arguments, callee.Evidence, callee.IsVirtual, false);
+		run.Finish(state);
+		if (state.GetStackPointer() != stackPointer)
+		{
+			throw new StubException(StubReason.VirtualCall, "function that does not restore the stack");
+		}
+		Return(isTailCall);
+		return true;
+
+		void Return(bool isInCaller)
+		{
+			// After a jump to the function, its return is the one of the method, which comes later.
+			if (!isInCaller)
+			{
+				state.Write(Register.RSP, terms.Add(state.Read(Register.RSP), terms.Constant(StackFrame.ReturnAddressSize, 64)));
+			}
+		}
+	}
+
+	/// <summary>
+	/// The objects on which the method has certainly called no constructor so far, in the order in which it got them.
+	/// </summary>
+	/// <remarks>
+	/// A later block does not know what the ways to it have done with the objects of earlier blocks and with <c>this</c>.
+	/// </remarks>
+	private ImmutableArray<Term> GetUnconstructed()
+	{
+		List<Term> result = isStart && method.IsInstanceConstructor ? [terms.Argument(0, method.ArgumentTypes[0])] : [];
+		foreach (Effect effect in recorder.Effects)
+		{
+			if (effect.Kind is EffectKind.Allocate)
+			{
+				result.Add(effect.Result!);
+			}
+			else if (effect.Kind is EffectKind.Call && effect.Method!.IsInstanceConstructor)
+			{
+				result.Remove(effect.Arguments[0]);
+			}
+		}
+		return [.. result];
+	}
+
+	/// <summary>
+	/// What the method passes to a callee at this point.
+	/// </summary>
+	private CallArguments GetArguments(bool isTailCall)
+	{
+		return new CallArguments(terms, state, services.Types, state.GetStackPointer() - (isTailCall ? 0 : StackFrame.ReturnAddressSize));
+	}
+
+	/// <summary>
+	/// Calls a method that is known.
+	/// </summary>
+	private void Call(long origin, ManagedMethod callee, ImmutableArray<Term> values, CalleeEvidence evidence, bool isVirtual, bool isTailCall)
+	{
+		for (int i = 0; i < values.Length; i++)
+		{
+			CheckValue(values[i], callee.ArgumentTypes[i]);
+		}
+		ManagedType returnType = callee.ReturnType;
 		ValueRules.CheckSupported(returnType);
-		MethodPlacement placement = services.Convention.GetPlacement(callee.Method);
+		CallArguments arguments = GetArguments(isTailCall);
+		MethodPlacement placement = services.Convention.GetPlacement(callee);
 		int? returnBuffer = arguments.ReadReturnBuffer(placement);
 		ImmutableArray<(int Offset, int Size)> copies = arguments.FindCopies(placement);
 		Term? result;
-		if (NumberMethods.Find(callee.Method) is { } number)
+		if (NumberMethods.Find(callee) is { } number)
 		{
-			result = terms.FloatFunction(number, callee.Arguments);
+			result = terms.FloatFunction(number, values);
 		}
 		else
 		{
-			result = recorder.Call(origin, callee.Method, callee.Arguments, callee.Evidence);
-			silentCallCount += isSilent ? 1 : 0;
+			result = isVirtual ? recorder.VirtualCall(origin, callee, values, evidence) : recorder.Call(origin, callee, values, evidence);
 		}
 		services.Clobber(terms, state, isTailCall ? 0 : MethodEntry.GetArgumentSize(services.Convention, placement));
 		foreach ((int offset, int size) in copies)

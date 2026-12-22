@@ -208,6 +208,9 @@ internal sealed class BlockTimeline
 			case EffectKind.Call:
 				recorder.Call(effect.Origin, effect.Method!, effect.Arguments);
 				break;
+			case EffectKind.VirtualCall:
+				recorder.VirtualCall(effect.Origin, effect.Method!, effect.Arguments);
+				break;
 			case EffectKind.ClassInitialization:
 				recorder.InitializeClass(effect.Origin, effect.Type!);
 				break;

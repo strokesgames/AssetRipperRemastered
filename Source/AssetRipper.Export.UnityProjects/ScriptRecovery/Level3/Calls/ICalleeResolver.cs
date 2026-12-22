@@ -22,9 +22,8 @@ internal interface ICalleeResolver
 	/// Resolves a call.
 	/// </summary>
 	/// <exception cref="StubException">
-	/// <see cref="StubReason.AmbiguousCallee"/>, <see cref="StubReason.CalleeKnownOnlyByAccessibility"/>,
-	/// <see cref="StubReason.NoMatchingCallee"/>, <see cref="StubReason.DirectCallToOverridableMethod"/> or
-	/// <see cref="StubReason.GenericCode"/>.
+	/// <see cref="StubReason.AmbiguousCallee"/>, <see cref="StubReason.NoMatchingCallee"/>,
+	/// <see cref="StubReason.DirectCallToOverridableMethod"/> or <see cref="StubReason.GenericCode"/>.
 	/// </exception>
 	CalleeResolution Resolve(CallSite site);
 }

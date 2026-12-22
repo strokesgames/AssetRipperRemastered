@@ -73,7 +73,7 @@ internal static class ConstructorRules
 		{
 			return false;
 		}
-		bool hasValue = effect is not ({ Kind: EffectKind.Store } or { Kind: EffectKind.Call, Method: { IsInstanceConstructor: false, ReturnType.Kind: ManagedTypeKind.Void } });
+		bool hasValue = effect is not ({ Kind: EffectKind.Store } or { Kind: EffectKind.Call or EffectKind.VirtualCall, Method: { IsInstanceConstructor: false, ReturnType.Kind: ManagedTypeKind.Void } });
 		return hasValue || (!effect.Arguments.IsEmpty && IsInNewObject(effect.Arguments[0], before));
 	}
 

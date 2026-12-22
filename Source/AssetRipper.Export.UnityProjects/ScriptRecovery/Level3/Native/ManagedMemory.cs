@@ -112,6 +112,10 @@ internal sealed class ManagedMemory : INativeMemory
 		{
 			return terms.Runtime(new RuntimeValue(RuntimeValueKind.ObjectClass, target), 64);
 		}
+		if (target is { Kind: TermKind.Runtime, Tag: RuntimeValue value } && FindDispatchValue(value, offset, width) is { } found)
+		{
+			return terms.Runtime(found, width);
+		}
 		return LoadLeaves(target, offset, width / 8);
 	}
 
@@ -235,6 +239,37 @@ internal sealed class ManagedMemory : INativeMemory
 			return terms.Constant(value, width);
 		}
 		return terms.Runtime(new RuntimeValue(RuntimeValueKind.GlobalVariable, address, origin), width);
+	}
+
+	/// <summary>
+	/// What generated code reads from the class of an object, or from an entry of a virtual table, to find a method. Null for
+	/// everything else.
+	/// </summary>
+	/// <remarks>
+	/// The class of an object never changes, and neither does its table, so the value does not depend on when it is read.
+	/// </remarks>
+	private RuntimeValue? FindDispatchValue(RuntimeValue target, int offset, int width)
+	{
+		if (!services.Layout.TryGet(RuntimeOffset.ClassVirtualTable, out int table) || !services.Layout.TryGet(RuntimeOffset.VirtualEntrySize, out int size))
+		{
+			return null;
+		}
+		return (target.Kind, width) switch
+		{
+			(RuntimeValueKind.InterfaceEntry, 64) when offset >= 0 && offset < size => FindEntryPart(target.Subject, target.Origin, offset),
+			(RuntimeValueKind.ObjectClass, 64) when offset >= table => FindEntryPart(target.Subject, (ulong)((offset - table) / size), (offset - table) % size),
+			(RuntimeValueKind.ObjectClass, 64) when services.Layout.TryGet(RuntimeOffset.ClassInterfaceOffsets, out int list) && offset == list
+				=> new RuntimeValue(RuntimeValueKind.InterfaceList, target.Subject),
+			(RuntimeValueKind.ObjectClass, 16) when offset >= 0 && offset < table => new RuntimeValue(RuntimeValueKind.ClassNumber, target.Subject, (ulong)offset),
+			_ => null,
+		};
+	}
+
+	private RuntimeValue? FindEntryPart(object? subject, ulong number, int offset)
+	{
+		return services.Layout.TryGet(RuntimeOffset.VirtualEntryPointer, out int pointer) && offset == pointer ? new RuntimeValue(RuntimeValueKind.VirtualMethodPointer, subject, number)
+			: services.Layout.TryGet(RuntimeOffset.VirtualEntryMethod, out int method) && offset == method ? new RuntimeValue(RuntimeValueKind.VirtualMethodInfo, subject, number)
+			: null;
 	}
 
 	private Term LoadClass(ManagedType type, int offset, int width)

@@ -2,6 +2,7 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
@@ -71,6 +72,10 @@ internal sealed class IdiomPass
 		{
 			return BranchResolution.Continue(isTrue ? whenTrue : whenFalse, state);
 		}
+		if (InterfaceLookup.IsStart(condition))
+		{
+			return Choose(branch.IP, new InterfaceLookup(services, terms, graph, memory).Run(state, branch));
+		}
 		if (throwBlocks.Find(whenTrue) is { Role: not HelperRole.Throw } helper)
 		{
 			AddCheck((long)branch.IP, helper.Role, condition);
@@ -120,6 +125,27 @@ internal sealed class IdiomPass
 		}
 		region.Skip();
 		return BranchResolution.Continue(end, state);
+	}
+
+	/// <summary>
+	/// Goes on behind a search. If it ends in two places, the method must be followed once from each of them.
+	/// </summary>
+	private BranchResolution Choose(ulong guard, ImmutableArray<(ulong Address, NativeState State)> ways)
+	{
+		if (ways.Length == 1)
+		{
+			return BranchResolution.Continue(ways[0].Address, ways[0].State);
+		}
+		if (ways.Length > 2)
+		{
+			throw new StubException(StubReason.VirtualCall, "search for an interface with many ends");
+		}
+		if (context.Order.IsRepeated(guard))
+		{
+			throw new StubException(StubReason.Loop, "two copies of the code after a search for an interface");
+		}
+		(ulong address, NativeState state) = ways[context.Decisions.IsEntered(guard) ? 1 : 0];
+		return BranchResolution.Continue(address, state);
 	}
 
 	/// <summary>

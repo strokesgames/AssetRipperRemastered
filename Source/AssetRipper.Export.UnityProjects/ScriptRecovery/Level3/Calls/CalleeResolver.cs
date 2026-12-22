@@ -28,6 +28,7 @@ internal sealed class CalleeResolver : ICalleeResolver
 	private readonly ICallingConvention convention;
 	private readonly IAccessRules access;
 	private readonly ConcurrentDictionary<ManagedMethod, MethodPlacement?> placements = new();
+	private readonly ConcurrentDictionary<ulong, FoldedMethods> foldedMethods = new();
 
 	public CalleeResolver(ManagedModel model, IGameMethods methods, ICallingConvention convention, IAccessRules access)
 	{
@@ -45,7 +46,7 @@ internal sealed class CalleeResolver : ICalleeResolver
 		{
 			[] => throw new StubException(StubReason.NoMatchingCallee),
 			[ManagedMethod owner] => ResolveSoleOwner(site, owner),
-			_ => ResolveByMethodInfo(site, owners) ?? ResolveByArguments(site, owners),
+			_ => ResolveOneOf(site, foldedMethods.GetOrAdd(site.Target, _ => new FoldedMethods(owners, GetPlacement))),
 		};
 		ManagedMethod method = resolution.Method;
 		if (VirtualMethods.IsOverridable(method)
@@ -74,36 +75,96 @@ internal sealed class CalleeResolver : ICalleeResolver
 			: throw new StubException(StubReason.NoMatchingCallee, owner.ToString());
 	}
 
-	private CalleeResolution? ResolveByMethodInfo(CallSite site, ImmutableArray<ManagedMethod> owners)
+	/// <summary>
+	/// Decides between several methods. The kinds of evidence are tried from the strongest to the weakest.
+	/// </summary>
+	private CalleeResolution ResolveOneOf(CallSite site, FoldedMethods folded)
 	{
-		foreach (ManagedMethod owner in owners)
+		return ResolveByMethodInfo(site, folded)
+			?? ResolveConstructor(site, folded)
+			?? ResolveByArguments(site, folded);
+	}
+
+	private static CalleeResolution? ResolveByMethodInfo(CallSite site, FoldedMethods folded)
+	{
+		foreach (FoldedMethodGroup group in folded.Groups)
 		{
-			if (GetPlacement(owner) is { } placement
-				&& site.Arguments.ReadMethodInfo(placement) is { Kind: TermKind.MethodHandle } handle
-				&& handle.Tag == owner)
+			if (site.Arguments.ReadMethodInfo(group.Placement) is { Kind: TermKind.MethodHandle, Tag: ManagedMethod method } && group.Contains(method))
 			{
-				return new CalleeResolution(owner, Read(site, owner, placement), CalleeEvidence.MethodInfo);
+				return new CalleeResolution(method, Read(site, method, group.Placement), CalleeEvidence.MethodInfo);
 			}
 		}
 		return null;
 	}
 
-	private CalleeResolution ResolveByArguments(CallSite site, ImmutableArray<ManagedMethod> owners)
+	/// <summary>
+	/// Finds the constructor in a call on an object that has not been constructed yet.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// C# calls nothing else on such an object. If the type of the object has a constructor at the address, it is the one that the source
+	/// names. Otherwise the native compiler has put the constructor of that type into the caller, and what is left is the call of the
+	/// next one, which belongs to the nearest base type that has one here.
+	/// </para>
+	/// <para>
+	/// A constructor calls either <c>this(...)</c> or <c>base(...)</c>. If both are at the address, nothing tells which one it was.
+	/// </para>
+	/// <para>
+	/// A constructor whose arguments cannot be read could be the right one, too, so it leaves the call unresolved.
+	/// </para>
+	/// </remarks>
+	private CalleeResolution? ResolveConstructor(CallSite site, FoldedMethods folded)
 	{
-		List<(ManagedMethod Method, ImmutableArray<Term>? Arguments)> possible = [];
-		HashSet<ManagedMethod> found = [];
-		foreach (ManagedMethod owner in owners)
+		foreach (Term instance in site.Unconstructed)
 		{
-			if (GetPlacement(owner) is not { } placement || !TryRead(site, placement, out ImmutableArray<Term>? read))
+			bool isThis = VirtualMethods.IsThis(site.Caller, instance);
+			IReadOnlyList<ManagedMethod> own = isThis ? folded.GetConstructors(site.Caller.Owner) : [];
+			for (ManagedType? type = isThis ? model.GetBaseType(site.Caller.Owner) : StaticTypes.Find(model, instance); type is not null; type = model.GetBaseType(type))
 			{
-				possible.Add((owner, null));
+				List<(ManagedMethod Method, ImmutableArray<Term>? Arguments)> possible = [];
+				foreach (ManagedMethod constructor in own.Concat(folded.GetConstructors(type)))
+				{
+					if (GetPlacement(constructor) is not { } placement || !TryRead(site, placement, out ImmutableArray<Term>? read))
+					{
+						possible.Add((constructor, null));
+					}
+					else if (read is { } arguments && arguments[0] == instance && ArgumentFit.IsPossible(model, constructor, arguments))
+					{
+						possible.Add((constructor, arguments));
+					}
+				}
+				if (possible is [(ManagedMethod only, { } onlyArguments)])
+				{
+					return new CalleeResolution(only, onlyArguments, isThis ? CalleeEvidence.BaseConstructor : CalleeEvidence.NewObject);
+				}
+				if (possible.Count > 0)
+				{
+					break;
+				}
 			}
-			else if (read is { } arguments
-				&& FindInstance(site, owner, arguments) is { } method
-				&& ArgumentFit.IsPossible(model, method, arguments)
-				&& found.Add(method))
+		}
+		return null;
+	}
+
+	private CalleeResolution ResolveByArguments(CallSite site, FoldedMethods folded)
+	{
+		List<(ManagedMethod Method, ImmutableArray<Term>? Arguments)> possible = [.. folded.Unplaced.Select(m => (m, (ImmutableArray<Term>?)null))];
+		HashSet<ManagedMethod> found = [];
+		foreach (FoldedMethodGroup group in folded.Groups)
+		{
+			if (!TryRead(site, group.Placement, out ImmutableArray<Term>? read))
 			{
-				possible.Add((method, arguments));
+				possible.AddRange(group.GetMethods(model, null).Select(m => (m, (ImmutableArray<Term>?)null)));
+			}
+			else if (read is { } arguments && !arguments.Any(a => a.Contains(TermContents.Undefined)))
+			{
+				foreach (ManagedMethod owner in group.GetMethods(model, arguments.IsEmpty ? null : StaticTypes.Find(model, arguments[0])))
+				{
+					if (FindInstance(site, owner, arguments) is { } method && ArgumentFit.IsPossible(model, method, arguments) && found.Add(method))
+					{
+						possible.Add((method, arguments));
+					}
+				}
 			}
 		}
 		if (possible.Count == 0)
@@ -114,13 +175,10 @@ internal sealed class CalleeResolver : ICalleeResolver
 		{
 			return Accept(only, onlyArguments, CalleeEvidence.ArgumentTypes);
 		}
-		if (possible.Where(p => IsChainedConstructor(site.Caller, p.Method)).ToArray() is [(ManagedMethod constructor, { } constructorArguments)]
-			&& VirtualMethods.IsThis(site.Caller, constructorArguments[0]))
-		{
-			return new CalleeResolution(constructor, constructorArguments, CalleeEvidence.BaseConstructor);
-		}
-		bool isOnlyOneAccessible = possible.Count(p => IsAccessible(site.Caller, p.Method, p.Arguments)) == 1;
-		throw new StubException(isOnlyOneAccessible ? StubReason.CalleeKnownOnlyByAccessibility : StubReason.AmbiguousCallee, $"{possible.Count} methods");
+		(ManagedMethod Method, ImmutableArray<Term>? Arguments)[] accessible = [.. possible.Where(p => IsAccessible(site.Caller, p.Method, p.Arguments))];
+		return accessible is [(ManagedMethod named, { } namedArguments)]
+			? Accept(named, namedArguments, CalleeEvidence.Accessibility)
+			: throw new StubException(StubReason.AmbiguousCallee, $"{possible.Count} methods");
 	}
 
 	/// <summary>
@@ -190,14 +248,6 @@ internal sealed class CalleeResolver : ICalleeResolver
 			arguments = null;
 			return false;
 		}
-	}
-
-	/// <summary>
-	/// Whether a constructor of the caller's type has to call a method before anything else, instead of others like it.
-	/// </summary>
-	private bool IsChainedConstructor(ManagedMethod caller, ManagedMethod method)
-	{
-		return caller.IsInstanceConstructor && method.IsInstanceConstructor && (method.Owner == caller.Owner || method.Owner == model.GetBaseType(caller.Owner));
 	}
 
 	private bool IsAccessible(ManagedMethod caller, ManagedMethod method, ImmutableArray<Term>? arguments)

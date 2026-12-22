@@ -29,7 +29,6 @@ internal class StubReasonTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(Find((t, r) => r.VirtualCall(0, Game.FindMethod("Unit", "Tick"), [Self(t)]))).IsEqualTo(StubReason.VirtualCall);
 			await Assert.That(Find((t, r) => Ignore(r.AllocateArray(0, numbers, t.Constant(1, 32))))).IsEqualTo(StubReason.ArrayAccess);
 			await Assert.That(Find((t, r) => Ignore(r.Box(0, Game.Int32, t.Constant(1, 32), Game.Model.ObjectType)))).IsEqualTo(StubReason.Boxing);
 			await Assert.That(Find((t, r) => Run(() => r.MemoryBarrier(0)))).IsEqualTo(StubReason.MemoryBarrier);
