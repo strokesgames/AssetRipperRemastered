@@ -19,6 +19,7 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 ///     public Unit() { }
 ///     public int GetHealth(); public void SetHealth(int value); public void Attack(Unit other); public Unit Spawn(); public string Describe();
 ///     public virtual void Tick(); public bool IsAlive(); public void Enlist(); public static int GetCount(); public void AddTo(ref int total);
+///     public Point Locate(); public void MoveTo(Point point); public void Turn(Spot spot); public static Spot GetSpot(Unit unit);
 /// }
 /// static class Registry { public static Unit current; public static int size; static Registry(); public static void Register(Unit unit); }
 /// static class Battle
@@ -28,6 +29,7 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 ///     public static int TotalHealth(Unit first);
 /// }
 /// struct Point { public int X; public int Y; public int GetX(); }
+/// struct Spot { public Point place; public float angle; public Unit owner; }
 /// [StructLayout(LayoutKind.Explicit)] struct Overlay { public int Number; public float Real; }
 /// enum Mode : byte { }
 /// class Box&lt;T&gt; { public T value; public T Get(); public U Convert&lt;U&gt;(T input); }
@@ -200,6 +202,15 @@ internal sealed class SampleGame
 		AddMethod(unit, "Enlist", true, types.Void);
 		AddMethod(unit, "GetCount", false, types.Int32);
 		AddMethod(unit, "AddTo", true, types.Void, types.Int32.MakeByReferenceType());
+
+		TypeDefinition spot = AddType(scripts, null, "Spot", valueType);
+		AddField(spot, "place", point.ToTypeSignature());
+		AddField(spot, "angle", types.Single);
+		AddField(spot, "owner", unitType);
+		AddMethod(unit, "Locate", true, point.ToTypeSignature());
+		AddMethod(unit, "MoveTo", true, types.Void, point.ToTypeSignature());
+		AddMethod(unit, "Turn", true, types.Void, spot.ToTypeSignature());
+		AddMethod(unit, "GetSpot", false, spot.ToTypeSignature(), unitType);
 
 		TypeDefinition registry = AddType(scripts, null, "Registry", systemObject);
 		AddField(registry, "current", unitType, true);

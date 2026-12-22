@@ -78,6 +78,15 @@ internal sealed class EmissionRules
 	}
 
 	/// <summary>
+	/// Whether the source can read a field.
+	/// </summary>
+	/// <inheritdoc cref="CheckRead"/>
+	public bool CanRead(ManagedField field, ManagedType? receiver)
+	{
+		return !access.IsCompilerGenerated(method, field) && access.CanAccess(method, field, receiver);
+	}
+
+	/// <summary>
 	/// Checks that the source can read a field.
 	/// </summary>
 	/// <param name="field">The field.</param>

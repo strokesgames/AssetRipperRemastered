@@ -73,7 +73,7 @@ internal sealed class TypeLayout : ITypeLayout
 			return null;
 		}
 		List<LayoutLeaf> leaves = [];
-		if (!AddLeaves(leaves, type, false, 0) || FieldMap.Create(leaves, true) is not { } map)
+		if (!AddLeaves(leaves, [], type, false, 0) || FieldMap.Create(leaves, true, (0, size)) is not { } map)
 		{
 			return null;
 		}
@@ -86,6 +86,7 @@ internal sealed class TypeLayout : ITypeLayout
 	private FieldMap? MapObject(ManagedType type)
 	{
 		List<LayoutLeaf> leaves = [];
+		List<(int, int)> structureFields = [];
 		bool isComplete = true;
 		for (ManagedType? current = type; current is not null; current = model.GetBaseType(current))
 		{
@@ -93,27 +94,29 @@ internal sealed class TypeLayout : ITypeLayout
 			{
 				return null;
 			}
-			isComplete &= !IsGeneric(current) && AddLeaves(leaves, current, false, HeaderSize);
+			isComplete &= !IsGeneric(current) && AddLeaves(leaves, structureFields, current, false, HeaderSize);
 		}
-		return FieldMap.Create(leaves, isComplete);
+		return FieldMap.Create(leaves, isComplete, [.. structureFields]);
 	}
 
 	private FieldMap? MapStatics(ManagedType type)
 	{
 		List<LayoutLeaf> leaves = [];
-		bool isComplete = AddLeaves(leaves, type, true, 0);
-		return FieldMap.Create(leaves, isComplete);
+		List<(int, int)> structureFields = [];
+		bool isComplete = AddLeaves(leaves, structureFields, type, true, 0);
+		return FieldMap.Create(leaves, isComplete, [.. structureFields]);
 	}
 
 	/// <summary>
 	/// Adds the leaves of the fields that a type declares.
 	/// </summary>
 	/// <param name="leaves">The list to add to.</param>
+	/// <param name="structureFields">Gets the offsets and sizes of the fields that are structures.</param>
 	/// <param name="type">The type.</param>
 	/// <param name="isStatic">Whether the static fields are wanted, or those of an instance.</param>
 	/// <param name="minimum">The smallest offset that a field can have.</param>
 	/// <returns>Whether all fields are known. The others are left out.</returns>
-	private bool AddLeaves(List<LayoutLeaf> leaves, ManagedType type, bool isStatic, int minimum)
+	private bool AddLeaves(List<LayoutLeaf> leaves, List<(int Offset, int Size)> structureFields, ManagedType type, bool isStatic, int minimum)
 	{
 		bool isComplete = true;
 		foreach (FieldDefinition definition in type.Definition!.Fields)
@@ -128,6 +131,10 @@ internal sealed class TypeLayout : ITypeLayout
 				continue;
 			}
 			leaves.AddRange(inner.Select(l => new LayoutLeaf([field, .. l.Path], offset + l.Offset, l.Type)));
+			if (field.Type.Kind is ManagedTypeKind.Struct && GetSize(field.Type) is { } size)
+			{
+				structureFields.Add((offset, size));
+			}
 		}
 		return isComplete;
 	}

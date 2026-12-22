@@ -17,6 +17,7 @@ internal class BodyComparerTests
 	{
 		["Narrow: exchange 3"] = "the conversion is never reached, and the return value is cut to 16 bits anyway",
 		["Heal: exchange statements 0 and 3"] = "the stores go to different fields, and nothing looks at them in between",
+		["Place: exchange statements 0 and 4"] = "the stores go to different fields, and nothing looks at them in between",
 		["GreaterWithoutBranch: repeat 4"] = "the second jump is never reached",
 		["TickIfAny: 1 brfalse.s 5 -> brfalse.s 4"] = "both targets are ret",
 		["TickIfAny: remove 4"] = "the next instruction is ret too",

@@ -144,6 +144,10 @@ internal sealed class IlCalls
 	/// <summary>
 	/// The constructor of a structure fills a variable, whose value is the result.
 	/// </summary>
+	/// <remarks>
+	/// IL2CPP does not run the static constructor here, unlike for a <c>call</c> of the same constructor on an existing variable. The C++
+	/// code of the class library shows both for <see cref="DateTime"/>, <see cref="TimeSpan"/> and <see cref="decimal"/>.
+	/// </remarks>
 	private IlExit? CreateStructure(IlState state, int index, ManagedMethod constructor, ImmutableArray<Term> arguments)
 	{
 		if (expansion is null)
@@ -153,10 +157,6 @@ internal sealed class IlCalls
 		ManagedType type = constructor.Owner;
 		Term address = expansion.CreateVariable(type);
 		context.Memory.Store(index, address, type, context.Memory.GetZero(type));
-		if (EmissionRules.GetInitializedClass(state.Method, constructor) is { } initialized)
-		{
-			context.Recorder.InitializeClass(index, initialized);
-		}
 		IlExit? exit = CallDirectly(state, index, constructor, [address, .. arguments]);
 		if (exit is null)
 		{

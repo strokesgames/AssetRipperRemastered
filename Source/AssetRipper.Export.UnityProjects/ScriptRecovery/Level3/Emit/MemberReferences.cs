@@ -9,6 +9,14 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal static class MemberReferences
 {
 	/// <summary>
+	/// The definition of a type, or a specification if it has generic arguments. Nothing is added to a module.
+	/// </summary>
+	public static ITypeDefOrRef GetOperand(ManagedType type)
+	{
+		return type.Definition is { } definition && type.GenericArguments.IsEmpty ? definition : type.Signature.ToTypeDefOrRef();
+	}
+
+	/// <summary>
 	/// The definition of a field, or a reference to it if its type has generic arguments. Nothing is added to a module.
 	/// </summary>
 	public static IFieldDescriptor GetOperand(ManagedField field)

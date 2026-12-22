@@ -20,6 +20,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 /// </remarks>
 internal sealed class IlEvaluator
 {
+	/// <summary>
+	/// No method has that many variables, so the numbers behind it are free for locals that the machine code does not have in memory.
+	/// </summary>
+	private const int PrivateVariableStart = 0x100000;
+
 	private readonly IlContext context;
 	private readonly IIlDecisions decisions;
 	private readonly IReadOnlySet<int> emptyCalls;
@@ -362,8 +367,14 @@ internal sealed class IlEvaluator
 
 	private void LoadSlotAddress(IlState state, IlSlot slot)
 	{
-		Term address = slot.Address ?? throw IlEvaluationException.Unknown("the address of a local or argument that is no variable of the frame");
-		state.Push(new IlValue(address, IlStackKind.ByReference, context.Model.GetByReferenceType(slot.Type)));
+		ManagedType type = context.Model.GetByReferenceType(slot.Type);
+		if (slot.Address is not null)
+		{
+			state.Push(new IlValue(slot.Address, IlStackKind.ByReference, type));
+			return;
+		}
+		int number = PrivateVariableStart + (state.Locals.Contains(slot) ? state.Locals.IndexOf(slot) : state.Locals.Length + state.Arguments.IndexOf(slot));
+		state.Push(new IlValue(context.Terms.VariableAddress(number, slot.Type), IlStackKind.ByReference, type, new IlSlotPart(slot, [])));
 	}
 
 	/// <summary>

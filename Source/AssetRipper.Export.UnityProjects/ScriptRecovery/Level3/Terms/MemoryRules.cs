@@ -100,7 +100,7 @@ internal static class MemoryRules
 	/// <summary>
 	/// Splits an address into where the memory comes from and the fields of nested structures on the way to the leaf.
 	/// </summary>
-	private static (Term Root, List<ManagedField> Path) Split(Term address)
+	internal static (Term Root, List<ManagedField> Path) Split(Term address)
 	{
 		// Nearly all fields are fields of classes, for which there is nothing to remember.
 		List<ManagedField>? path = null;

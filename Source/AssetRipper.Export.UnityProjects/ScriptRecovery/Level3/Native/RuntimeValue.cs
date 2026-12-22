@@ -25,7 +25,6 @@ internal sealed record RuntimeValue(RuntimeValueKind Kind, object? Subject = nul
 		RuntimeValueKind.StaticFields => StubReason.ByReference,
 		RuntimeValueKind.ObjectClass => StubReason.TypeTest,
 		RuntimeValueKind.UnloadedSlot => StubReason.UnresolvedMetadata,
-		RuntimeValueKind.StructureArgument or RuntimeValueKind.ReturnBuffer => StubReason.StructValue,
 		_ => StubReason.NotExpressible,
 	};
 

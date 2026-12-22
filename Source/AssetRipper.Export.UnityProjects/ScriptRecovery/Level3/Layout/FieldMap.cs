@@ -8,15 +8,17 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 internal sealed class FieldMap
 {
 	private readonly bool isComplete;
+	private readonly ImmutableArray<(int Offset, int Size)> fields;
 
 	/// <summary>
 	/// The leaves, sorted by offset. No two of them share a byte.
 	/// </summary>
 	public ImmutableArray<LayoutLeaf> Leaves { get; }
 
-	private FieldMap(ImmutableArray<LayoutLeaf> leaves, bool isComplete)
+	private FieldMap(ImmutableArray<LayoutLeaf> leaves, ImmutableArray<(int Offset, int Size)> fields, bool isComplete)
 	{
 		Leaves = leaves;
+		this.fields = fields;
 		this.isComplete = isComplete;
 	}
 
@@ -25,7 +27,8 @@ internal sealed class FieldMap
 	/// </summary>
 	/// <param name="leaves">The leaves in any order.</param>
 	/// <param name="isComplete">Whether every field is among them, so that a gap between two leaves is certainly padding.</param>
-	public static FieldMap? Create(IEnumerable<LayoutLeaf> leaves, bool isComplete)
+	/// <param name="fields">The extents of the fields that are structures. What no leaf covers in one of them is padding, too.</param>
+	public static FieldMap? Create(IEnumerable<LayoutLeaf> leaves, bool isComplete, params ImmutableArray<(int Offset, int Size)> fields)
 	{
 		ImmutableArray<LayoutLeaf> sorted = [.. leaves.OrderBy(l => l.Offset)];
 		for (int i = 0; i < sorted.Length; i++)
@@ -36,7 +39,7 @@ internal sealed class FieldMap
 				return null;
 			}
 		}
-		return new FieldMap(sorted, isComplete);
+		return new FieldMap(sorted, fields, isComplete);
 	}
 
 	/// <summary>
@@ -63,7 +66,22 @@ internal sealed class FieldMap
 			}
 		}
 		bool hasGap = covered < size;
-		bool isInside = offset >= Leaves[0].Offset && end <= Leaves[^1].Offset + Leaves[^1].Size;
-		return result.Count == 0 || (hasGap && !(isComplete && isInside)) ? null : result.ToImmutable();
+		bool isInside = isComplete && offset >= Leaves[0].Offset && end <= Leaves[^1].Offset + Leaves[^1].Size;
+		return result.Count == 0 || (hasGap && !isInside && !IsCovered(offset, end)) ? null : result.ToImmutable();
+	}
+
+	/// <summary>
+	/// Whether every byte of a range belongs to a leaf or to a field that is a structure.
+	/// </summary>
+	private bool IsCovered(int offset, long end)
+	{
+		for (int position = offset; position < end; position++)
+		{
+			if (!Leaves.Any(l => l.Offset <= position && position < l.Offset + l.Size) && !fields.Any(f => f.Offset <= position && position < f.Offset + f.Size))
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 }

@@ -27,6 +27,26 @@ internal class ComparisonRuleTests
 	}
 
 	[Test]
+	public async Task ManyFieldsCanBeComparedAtOnce()
+	{
+		Term a = factory.Unknown(32);
+		Term b = factory.Unknown(32, 1);
+		Term c = factory.Unknown(32, 2);
+		Term d = factory.Unknown(32, 3);
+		Term differences = factory.Or(factory.Xor(a, b), factory.Xor(c, d));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(factory.IsZero(differences)).IsSameReferenceAs(factory.And(factory.Equal(a, b), factory.Equal(c, d)));
+			await Assert.That(factory.IsZero(factory.Or(differences, factory.Int32(4)))).IsSameReferenceAs(factory.False);
+			await Assert.That(factory.Equal(factory.Xor(a, b), factory.Int32(3)).Kind).IsEqualTo(TermKind.Equal).Because("two bits differ");
+			await Assert.That(factory.Equal(factory.Xor(a, factory.Int32(5)), factory.Int32(3))).IsSameReferenceAs(factory.Equal(a, factory.Int32(6)));
+			await Assert.That(factory.Equal(factory.Or(a, factory.Int32(4)), factory.Int32(6)).IsConstant).IsFalse();
+			await Assert.That(factory.Equal(differences, factory.Int32(1)).Kind).IsEqualTo(TermKind.Equal).Because("each bit can come from either of them");
+		}
+	}
+
+	[Test]
 	public async Task ComparisonsWithConstantsAreNarrow()
 	{
 		Term x = factory.Unknown(8);

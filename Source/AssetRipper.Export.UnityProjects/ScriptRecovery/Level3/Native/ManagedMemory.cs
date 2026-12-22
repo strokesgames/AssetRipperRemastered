@@ -22,6 +22,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 internal sealed class ManagedMemory : INativeMemory
 {
 	private const int MaximumOffset = int.MaxValue / 2;
+	private const int MaximumLeafSize = 8;
 	private readonly LifterServices services;
 	private readonly TermFactory terms;
 	private readonly EffectRecorder recorder;
@@ -127,6 +128,53 @@ internal sealed class ManagedMemory : INativeMemory
 		}
 		(Term target, int offset) = Split(address);
 		StoreLeaves(origin, address, target, offset, value);
+	}
+
+	/// <summary>
+	/// Copies bytes, as the C function <c>memcpy</c> does.
+	/// </summary>
+	public void Copy(NativeState state, ulong origin, Term target, Term source, int size)
+	{
+		// Everything is read first, because the order in which the function does it is not known.
+		List<(int Offset, Term Value)> parts = [];
+		int step;
+		for (int offset = 0; offset < size; offset += step)
+		{
+			step = int.Min(GetStep(target, offset, size), GetStep(source, offset, size));
+			parts.Add((offset, Load(state, origin, terms.Add(source, terms.SignedConstant(offset, 64)), step * 8)));
+		}
+		foreach ((int offset, Term value) in parts)
+		{
+			Store(state, origin, terms.Add(target, terms.SignedConstant(offset, 64)), value);
+		}
+	}
+
+	/// <summary>
+	/// Sets each of some bytes to the same value, as the C function <c>memset</c> does.
+	/// </summary>
+	public void Fill(NativeState state, ulong origin, Term target, Term value, int size)
+	{
+		int step;
+		for (int offset = 0; offset < size; offset += step)
+		{
+			step = GetStep(target, offset, size);
+			Store(state, origin, terms.Add(target, terms.SignedConstant(offset, 64)), terms.Concat([.. Enumerable.Repeat(value, step)]));
+		}
+	}
+
+	/// <summary>
+	/// The number of bytes at an address that can be accessed at once without cutting a value in two. Every value is at a multiple of
+	/// its size, counted from the start of the object, and none has more than eight bytes.
+	/// </summary>
+	private static int GetStep(Term address, int offset, int size)
+	{
+		int start = (NativeState.GetStackOffset(address) ?? Split(address).Offset) + offset;
+		int step = MaximumLeafSize;
+		while (start % step != 0 || step > size - offset)
+		{
+			step /= 2;
+		}
+		return step;
 	}
 
 	/// <summary>

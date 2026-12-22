@@ -60,6 +60,27 @@ internal class TypeLayoutTests
 		}
 	}
 
+	/// <summary>
+	/// A structure is copied with its padding, also at the end of an object, where nothing else is known.
+	/// </summary>
+	[Test]
+	public async Task ThePaddingOfAStructureBelongsToIt()
+	{
+		TypeDefinition pair = game.Scripts.AddStructure("Pair", Types.Int64, Types.Int32);
+		TypeDefinition holder = game.Scripts.AddType(null, "Holder");
+		holder.AddField("pair", GetManaged(pair).Signature);
+		tables.Set(pair, 0, 8).SetSize(pair, 16).Set(holder, 16);
+		TypeLayout layout = Layout;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Describe(layout.FindInstanceLeaves(GetManaged(holder), 24, 8))).IsEqualTo("pair.f1@24");
+			await Assert.That(Describe(layout.FindInstanceLeaves(GetManaged(holder), 16, 16))).IsEqualTo("pair.f0@16 pair.f1@24");
+			await Assert.That(layout.FindInstanceLeaves(GetManaged(holder), 24, 16)).IsNull();
+			await Assert.That(layout.FindInstanceLeaves(GetManaged(holder), 28, 4)).IsNull().Because("no field is there");
+		}
+	}
+
 	[Test]
 	public async Task WhatIsNotCertainlyInTheObjectIsNotKnown()
 	{

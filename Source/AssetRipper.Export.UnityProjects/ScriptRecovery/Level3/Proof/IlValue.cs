@@ -13,7 +13,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 /// a structure; and <see cref="bool"/> for a number that is certainly a bool. For other numbers it is null. A boxed value is a
 /// <see cref="IlStackKind.Reference"/> whose type is the type of the value.
 /// </param>
-internal sealed record IlValue(Term Term, IlStackKind Kind, ManagedType? Type)
+/// <param name="Target">
+/// For the address of a local or argument that is no variable of the frame, what it points to. <paramref name="Term"/> is then an
+/// address that occurs nowhere in the machine code, so nothing can be proven about code that passes it on.
+/// </param>
+internal sealed record IlValue(Term Term, IlStackKind Kind, ManagedType? Type, IlSlotPart? Target = null)
 {
 	/// <summary>
 	/// Whether the value is an integer.

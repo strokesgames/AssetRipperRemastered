@@ -57,7 +57,7 @@ internal sealed class MethodLifter : IMethodLifter
 				pending.Push(others);
 			}
 		}
-		return new LiftedMethod(method, terms, [], result!.Value);
+		return new LiftedMethod(method, terms, [], result!.Value, services.Types);
 	}
 
 	private static bool AreSame(ImmutableArray<LiftedBlock> a, ImmutableArray<LiftedBlock> b)

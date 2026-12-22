@@ -15,7 +15,9 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// </remarks>
 internal sealed class BlockTimeline
 {
+	private readonly TermFactory terms;
 	private readonly LiftedBlock block;
+	private readonly List<Term> memories = [];
 	private readonly Dictionary<Term, int> nonNull = [];
 	private readonly Dictionary<ManagedType, int> initialized = [];
 	private readonly Dictionary<Term, int> results = [];
@@ -40,6 +42,7 @@ internal sealed class BlockTimeline
 	/// <param name="loads">The loads whose lifetimes are wanted.</param>
 	public BlockTimeline(TermFactory terms, LiftedBlock block, IEnumerable<Term> loads)
 	{
+		this.terms = terms;
 		this.block = block;
 		foreach (Term reference in block.KnownNonNull)
 		{
@@ -54,6 +57,7 @@ internal sealed class BlockTimeline
 		Term? lastMemory = null;
 		for (int position = 0; position <= End; position++)
 		{
+			memories.Add(recorder.Memory);
 			bool isMemoryChanged = recorder.Memory != lastMemory;
 			lastMemory = recorder.Memory;
 			foreach (Term load in loadsByEpoch[GetEpoch(lastMemory)])
@@ -110,11 +114,21 @@ internal sealed class BlockTimeline
 	}
 
 	/// <summary>
+	/// The value that reading a location at a position gives.
+	/// </summary>
+	public Term Read(Term address, ManagedType type, int position)
+	{
+		return terms.Load(memories[position], address, type);
+	}
+
+	/// <summary>
 	/// Whether reading the location of a load at a position gives its value.
 	/// </summary>
 	public bool IsAlive(Term load, int position)
 	{
-		return GetLifetime(load).Exists(l => l.Start <= position && position < l.End);
+		return lifetimes.TryGetValue(load, out List<(int Start, int End)>? lifetime)
+			? lifetime.Exists(l => l.Start <= position && position < l.End)
+			: TermLeaves.Unwrap(Read(load.Arguments[1], (ManagedType)load.Tag!, position)) == load;
 	}
 
 	/// <summary>

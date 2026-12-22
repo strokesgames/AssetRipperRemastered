@@ -30,6 +30,11 @@ internal sealed class IlFieldOperations
 			throw IlEvaluationException.Unknown("ldfld of a static field");
 		}
 		Use(state, index, field, container);
+		if (FindPart(container, field) is { } part)
+		{
+			state.Push(context.FromLocation(part.Load(context), field.Type));
+			return;
+		}
 		if (container.Kind is IlStackKind.Struct)
 		{
 			if (container.Type != field.Owner)
@@ -55,6 +60,11 @@ internal sealed class IlFieldOperations
 			throw IlEvaluationException.Unknown("stfld of a static field");
 		}
 		Use(state, index, field, container);
+		if (FindPart(container, field) is { } part)
+		{
+			part.Store(context, value);
+			return;
+		}
 		StoreTo(index, GetAddress(index, container, field), field.Type, value, isVolatile);
 	}
 
@@ -70,7 +80,7 @@ internal sealed class IlFieldOperations
 			throw IlEvaluationException.Unknown("ldflda of a static field");
 		}
 		Use(state, index, field, container);
-		PushAddress(state, GetAddress(index, container, field), field.Type);
+		PushAddress(state, GetAddress(index, container, field), field.Type, FindPart(container, field));
 	}
 
 	/// <summary>
@@ -118,6 +128,11 @@ internal sealed class IlFieldOperations
 	{
 		IlValue pointer = state.Pop();
 		ManagedType target = GetTarget(pointer, access);
+		if (pointer.Target is { } part)
+		{
+			state.Push(context.FromLocation(part.Load(context), target));
+			return;
+		}
 		LoadFrom(state, index, pointer.Term, target, isVolatile);
 	}
 
@@ -130,6 +145,11 @@ internal sealed class IlFieldOperations
 		IlValue value = state.Pop();
 		IlValue pointer = state.Pop();
 		ManagedType target = GetTarget(pointer, access);
+		if (pointer.Target is { } part)
+		{
+			part.Store(context, context.ToLocation(value, target));
+			return;
+		}
 		StoreTo(index, pointer.Term, target, context.ToLocation(value, target), isVolatile);
 	}
 
@@ -140,6 +160,11 @@ internal sealed class IlFieldOperations
 	{
 		IlValue pointer = state.Pop();
 		ManagedType target = GetTarget(pointer, new IlAccess(type));
+		if (pointer.Target is { } part)
+		{
+			part.Store(context, context.Memory.GetZero(target));
+			return;
+		}
 		context.Memory.Store(index, pointer.Term, target, context.Memory.GetZero(target));
 	}
 
@@ -162,9 +187,21 @@ internal sealed class IlFieldOperations
 		context.Memory.Store(index, address, type, value);
 	}
 
-	private void PushAddress(IlState state, Term address, ManagedType type)
+	private void PushAddress(IlState state, Term address, ManagedType type, IlSlotPart? target = null)
 	{
-		state.Push(new IlValue(address, IlStackKind.ByReference, context.Model.GetByReferenceType(type)));
+		state.Push(new IlValue(address, IlStackKind.ByReference, context.Model.GetByReferenceType(type), target));
+	}
+
+	/// <summary>
+	/// A field of a local whose address is used, or null if the container is something else.
+	/// </summary>
+	private static IlSlotPart? FindPart(IlValue container, ManagedField field)
+	{
+		if (container.Target is not { } target)
+		{
+			return null;
+		}
+		return target.Type == field.Owner ? target.GetField(field) : throw IlEvaluationException.Invalid($"{field} is accessed in {target.Type}");
 	}
 
 	/// <summary>

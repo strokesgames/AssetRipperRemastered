@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
@@ -46,8 +47,14 @@ internal sealed class LiftedMethod
 	/// </summary>
 	public ImmutableArray<LiftedBlock> Blocks { get; }
 
-	public LiftedMethod(ManagedMethod method, TermFactory terms, ImmutableArray<FrameVariable> variables, ImmutableArray<LiftedBlock> blocks)
+	/// <summary>
+	/// The layout by which the structures in the terms are divided into leaves, or null if there are none.
+	/// </summary>
+	public ITypeLayout? Types { get; }
+
+	public LiftedMethod(ManagedMethod method, TermFactory terms, ImmutableArray<FrameVariable> variables, ImmutableArray<LiftedBlock> blocks, ITypeLayout? types = null)
 	{
+		Types = types;
 		Method = method;
 		Terms = terms;
 		Variables = variables;

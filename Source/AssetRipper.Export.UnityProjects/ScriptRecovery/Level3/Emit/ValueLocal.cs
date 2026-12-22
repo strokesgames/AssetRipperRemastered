@@ -13,6 +13,14 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal sealed record ValueLocal(int Index, ManagedType Type, CilLocalVariable Variable)
 {
 	/// <summary>
+	/// Creates a local.
+	/// </summary>
+	public static ValueLocal Create(int index, ManagedType type)
+	{
+		return new ValueLocal(index, type, new CilLocalVariable(type.Signature));
+	}
+
+	/// <summary>
 	/// The shortest instruction that puts the value on the stack.
 	/// </summary>
 	public CilInstruction Load()

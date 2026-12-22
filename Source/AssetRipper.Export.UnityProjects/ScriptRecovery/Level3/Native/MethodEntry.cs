@@ -13,31 +13,34 @@ internal sealed class MethodEntry
 	private const int StackSlotSize = 8;
 	private const int NarrowWidth = 32;
 	private readonly ICallingConvention convention;
+	private readonly TermFactory terms;
+	private readonly ManagedType returnType;
+	private readonly StructureValues structures;
 	private readonly NativeState initial;
+	private readonly int? returnBuffer;
 
 	/// <summary>
 	/// How the method takes its arguments and returns its value.
 	/// </summary>
 	public MethodPlacement Placement { get; }
 
-	public MethodEntry(ManagedMethod method, ICallingConvention convention, TermFactory terms)
+	public MethodEntry(ManagedMethod method, ICallingConvention convention, ITypeLayout types, TermFactory terms)
 	{
 		this.convention = convention;
+		this.terms = terms;
+		returnType = method.ReturnType;
+		structures = new StructureValues(terms, types);
 		Placement = convention.GetPlacement(method);
 		initial = new NativeState(terms, new StackFrame(StackFrame.ReturnAddressSize + GetArgumentSize(convention, Placement)));
 		for (int i = 0; i < Placement.Arguments.Length; i++)
 		{
 			ArgumentPlacement argument = Placement.Arguments[i];
+			Term value = terms.Argument(i, argument.Type);
 			if (argument.Type.Kind is ManagedTypeKind.Struct)
 			{
-				foreach (PlacedPiece piece in argument.Pieces)
-				{
-					RuntimeValue part = new(RuntimeValueKind.StructureArgument, i, (ulong)piece.ValueOffset);
-					Set(piece.Location, terms.Runtime(part, argument.IsIndirect ? 64 : piece.Size * 8));
-				}
+				EnterStructure(value, i, argument);
 				continue;
 			}
-			Term value = terms.Argument(i, argument.Type);
 			if (Placement.AreNarrowArgumentsExtended && argument.Type.Kind is ManagedTypeKind.Integer && value.Width < NarrowWidth)
 			{
 				value = argument.Type.IsSigned ? terms.SignExtend(value, NarrowWidth) : terms.ZeroExtend(value, NarrowWidth);
@@ -47,8 +50,29 @@ internal sealed class MethodEntry
 		Set(Placement.MethodInfo, terms.Runtime(new RuntimeValue(RuntimeValueKind.MethodInfo), 64));
 		if (Placement.ReturnBuffer is { } buffer)
 		{
-			Set(buffer, terms.Runtime(new RuntimeValue(RuntimeValueKind.ReturnBuffer), 64));
+			returnBuffer = initial.Frame.AddLentMemory(Placement.Arguments.Length, structures.GetSize(returnType));
+			Set(buffer, GetStackAddress(returnBuffer.Value));
 		}
+	}
+
+	/// <summary>
+	/// The value that the method returns, which is a structure if its return type is one.
+	/// </summary>
+	/// <param name="state">The state at the end of the method.</param>
+	/// <exception cref="StubException">
+	/// The method does not return the address of a large structure, which every compiled method does.
+	/// </exception>
+	public Term ReadReturnValue(NativeState state)
+	{
+		if (returnBuffer is { } buffer)
+		{
+			return state.Read(Register.RAX) == GetStackAddress(buffer)
+				? structures.Read(state.Frame, buffer, returnType)
+				: throw new StubException(StubReason.UndefinedValue, "address of the return value");
+		}
+		return returnType.Kind is ManagedTypeKind.Struct
+			? structures.Read(Placement.ReturnPieces, returnType, p => terms.Truncate(state.Read(p.Location.Register), p.Size * 8))
+			: terms.Truncate(state.Read(Placement.ReturnPieces[0].Location.Register), returnType.Width);
 	}
 
 	/// <summary>
@@ -126,6 +150,29 @@ internal sealed class MethodEntry
 			end = int.Max(end, placement.MethodInfo.StackOffset + StackSlotSize);
 		}
 		return end - StackFrame.ReturnAddressSize;
+	}
+
+	/// <summary>
+	/// Puts the parts of a structure where they are passed, or a copy of it into memory that only its address leads to.
+	/// </summary>
+	private void EnterStructure(Term value, int index, ArgumentPlacement argument)
+	{
+		if (argument.IsIndirect)
+		{
+			int offset = initial.Frame.AddLentMemory(index, structures.GetSize(argument.Type));
+			structures.Write(initial.Frame, offset, value, argument.Type);
+			Set(argument.Pieces[0].Location, GetStackAddress(offset));
+			return;
+		}
+		foreach (PlacedPiece piece in argument.Pieces)
+		{
+			Set(piece.Location, structures.GetBytes(value, argument.Type, piece.ValueOffset, piece.Size));
+		}
+	}
+
+	private Term GetStackAddress(int offset)
+	{
+		return terms.Add(terms.StackPointer(), terms.SignedConstant(offset, 64));
 	}
 
 	private void Set(NativeLocation location, Term value)

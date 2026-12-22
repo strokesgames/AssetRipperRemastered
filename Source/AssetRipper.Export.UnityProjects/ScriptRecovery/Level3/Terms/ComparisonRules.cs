@@ -173,6 +173,15 @@ internal static class ComparisonRules
 			case TermKind.And when TermFacts.TryGetSingleBit(a.Value, out int bit):
 				Term isSet = BitwiseRules.And(factory, 1, a.Arguments.Select(t => factory.Extract(t, bit, 1)).ToArray(), UInt128.One);
 				return constant.IsZero ? factory.Not(isSet) : constant.Value == a.Value ? isSet : factory.False;
+			case TermKind.Xor when a.Arguments.Length == 1:
+				return factory.Equal(a.Arguments[0], factory.Constant(a.Value ^ constant.Value, a.Width));
+			case TermKind.Xor when a.Arguments.Length == 2 && a.Value == constant.Value:
+				return factory.Equal(a.Arguments[0], a.Arguments[1]);
+			case TermKind.Or when (a.Value & ~constant.Value) != UInt128.Zero:
+				return factory.False;
+			case TermKind.Or when constant.IsZero:
+				// Compilers compare the fields of two structures at once: (a.x ^ b.x) | (a.y ^ b.y).
+				return BitwiseRules.And(factory, 1, a.Arguments.Select(t => factory.Equal(t, constant)).ToArray(), UInt128.One);
 			case TermKind.StringLiteral or TermKind.TypeHandle or TermKind.TypeToken or TermKind.MethodHandle or TermKind.FieldHandle or TermKind.VariableAddress when constant.IsZero:
 				return factory.False;
 			default:

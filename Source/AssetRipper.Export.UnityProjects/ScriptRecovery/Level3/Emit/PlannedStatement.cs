@@ -20,6 +20,13 @@ internal abstract record PlannedStatement;
 internal sealed record EvaluateStatement(int Local, Term Value) : PlannedStatement;
 
 /// <summary>
+/// Puts a structure together in a local, field by field, because no expression gives the whole.
+/// </summary>
+/// <param name="Local">The number of the IL local.</param>
+/// <param name="Value">The structure.</param>
+internal sealed record FillStatement(int Local, Term Value) : PlannedStatement;
+
+/// <summary>
 /// Causes some consecutive effects of the block with one IL instruction and its operands.
 /// </summary>
 /// <remarks>

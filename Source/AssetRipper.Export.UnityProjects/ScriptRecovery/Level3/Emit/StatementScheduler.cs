@@ -50,7 +50,7 @@ internal sealed class StatementScheduler
 		returnType = method.Method.ReturnType;
 		values = new SharedValues(block);
 		timeline = new BlockTimeline(method.Terms, block, values.Leaves.Where(l => l.Kind is TermKind.Load));
-		builder = new ExpressionBuilder(model, method.Method, method.Terms, rules, timeline, locals);
+		builder = new ExpressionBuilder(model, method, rules, timeline, locals);
 	}
 
 	/// <summary>
@@ -61,8 +61,8 @@ internal sealed class StatementScheduler
 	{
 		while (position <= timeline.End)
 		{
-			List<int> roots = FindRoots();
-			if (!TryShareValue(roots[0]) && !TryStatement(roots, out List<Term> endangered) && !TryReadAny(endangered, []) && !TryReadAny(FindLoadsBehindCheck(), []))
+			List<StatementRoot> roots = FindRoots();
+			if (!TryShareValue(roots[0].Last) && !TryFill(roots[^1]) && !TryStatement(roots, out List<Term> endangered) && !TryReadAny(endangered, []) && !TryReadAny(FindLoadsBehindCheck(), []))
 			{
 				throw CreateException(roots[0]);
 			}
@@ -74,26 +74,42 @@ internal sealed class StatementScheduler
 	/// The effects whose statements could come next, or the end of the block for its exit. Each one uses the result of the one before
 	/// it, which nothing else does.
 	/// </summary>
-	private List<int> FindRoots()
+	private List<StatementRoot> FindRoots()
 	{
 		int effect = position;
 		while (effect < timeline.End && timeline.Effects[effect].Kind is EffectKind.NullCheck or EffectKind.ClassInitialization)
 		{
 			effect++;
 		}
-		List<int> roots = [];
+		List<StatementRoot> roots = [];
+		int minimum = effect;
 		while (effect < timeline.End)
 		{
+			if (timeline.Effects[effect].Kind is EffectKind.Store)
+			{
+				roots.AddRange(builder.FindStores(effect).Select(g => g.Last).Distinct().Where(l => l >= minimum).Select(l => new StatementRoot(effect, l)));
+				return roots;
+			}
 			int root = builder.GetRoot(effect);
-			roots.Add(root);
-			if (builder.GetResult(root) is not { } result || values.GetUsers(result).Where(u => u > root).ToArray() is not [int user])
+			roots.Add(new StatementRoot(root, root));
+			if (builder.GetResult(root) is not { } result || values.GetUsers(result).Where(u => u > root).ToArray() is not [int user, ..] users
+				|| (users.Length > 1 && !AreTogether(users)))
 			{
 				return roots;
 			}
 			effect = user;
+			minimum = users[^1];
 		}
-		roots.Add(timeline.End);
+		roots.Add(new StatementRoot(timeline.End, timeline.End));
 		return roots;
+	}
+
+	/// <summary>
+	/// Whether some effects are the stores to the parts of one structure, which one statement can do.
+	/// </summary>
+	private bool AreTogether(int[] effects)
+	{
+		return effects[^1] < timeline.End && timeline.Effects[effects[0]].Kind is EffectKind.Store && builder.FindStores(effects[0]).Any(g => g.Last >= effects[^1]);
 	}
 
 	/// <summary>
@@ -101,13 +117,17 @@ internal sealed class StatementScheduler
 	/// </summary>
 	/// <param name="roots">The candidates, the smallest first.</param>
 	/// <param name="endangered">The values that have to be read before the smallest candidate can be the next statement.</param>
-	private bool TryStatement(List<int> roots, out List<Term> endangered)
+	private bool TryStatement(List<StatementRoot> roots, out List<Term> endangered)
 	{
 		endangered = [];
 		for (int i = roots.Count - 1; i >= 0; i--)
 		{
-			int root = roots[i];
+			StatementRoot root = roots[i];
 			endangered = [];
+			if (FindStructureToFill(root) is not null)
+			{
+				continue;
+			}
 			EffectMatcher matcher = new(timeline, position);
 			if (!Matches(root, matcher))
 			{
@@ -117,27 +137,27 @@ internal sealed class StatementScheduler
 				}
 				continue;
 			}
-			if (HasUnsavedResult(root))
+			if (HasUnsavedResult(root.Last))
 			{
 				continue;
 			}
-			endangered = FindEndangered(root + 1, root + 1, null);
+			endangered = FindEndangered(root.Last + 1, root.Last + 1, null);
 			if (endangered.Count == 0)
 			{
-				AddStatement(root);
+				AddStatement(root.Last);
 				return true;
 			}
 		}
 		return false;
 	}
 
-	private bool Matches(int root, EffectMatcher matcher)
+	private bool Matches(StatementRoot root, EffectMatcher matcher)
 	{
-		if (root == timeline.End)
+		if (root.Last == timeline.End)
 		{
 			return (block.Exit.Value is null || matcher.Match(builder.BuildValue(block.Exit.Value, returnType))) && matcher.Position == timeline.End;
 		}
-		return matcher.Match(builder.BuildEffect(root)) && matcher.Position == root + 1;
+		return matcher.Match(builder.BuildEffect(root)) && matcher.Position == root.Last + 1;
 	}
 
 	/// <summary>
@@ -184,7 +204,7 @@ internal sealed class StatementScheduler
 		bool IsEndangered(Term leaf)
 		{
 			return leaf.Kind is TermKind.Load
-				&& locals.Find(leaf) is null
+				&& !locals.Holds(leaf)
 				&& values.GetUsers(leaf).Any(u => u >= firstUser)
 				&& !timeline.IsAliveBetween(leaf, end, values.GetUsers(leaf).First(u => u >= firstUser));
 		}
@@ -208,8 +228,65 @@ internal sealed class StatementScheduler
 	{
 		rules.CheckVariable(type);
 		ValueLocal local = locals.Add(type);
-		locals.Keep(value, local);
+		builder.Keep(value, local);
 		return local.Index;
+	}
+
+	/// <summary>
+	/// Puts the first structure that a statement needs and no expression gives into a local.
+	/// </summary>
+	/// <param name="root">The largest statement that could come next.</param>
+	private bool TryFill(StatementRoot root)
+	{
+		if (FindStructureToFill(root) is not { } value)
+		{
+			return false;
+		}
+		ManagedType type = value.Type!;
+		rules.CheckVariable(type);
+		EffectMatcher matcher = new(timeline, position);
+		// The local only exists if the attempt succeeds.
+		if (!matcher.Match(builder.Structures.Fill(value, ValueLocal.Create(int.MaxValue, type))))
+		{
+			return matcher.DeadLoad is not null && TryReadAny([matcher.DeadLoad], []);
+		}
+		List<Term> endangered = FindEndangered(matcher.Position, matcher.Position, value);
+		if (endangered.Count > 0)
+		{
+			return TryReadAny(endangered, []);
+		}
+		statements.Add(new FillStatement(AddLocal(value, type), value));
+		position = matcher.Position;
+		return true;
+	}
+
+	/// <summary>
+	/// A structure that the statement for an effect uses and that needs a local.
+	/// </summary>
+	private Term? FindStructureToFill(StatementRoot root)
+	{
+		if (root.Last < timeline.End && builder.FindStore(root) is { } store)
+		{
+			return IsToFill(store.Value, store.Type) ? store.Value : null;
+		}
+		if (root.Last == timeline.End)
+		{
+			return block.Exit.Value is { } value && IsToFill(value, returnType) ? value : null;
+		}
+		Effect call = timeline.Effects[root.Last];
+		for (int i = 0; i < call.Arguments.Length; i++)
+		{
+			if (call.Method is not null && IsToFill(call.Arguments[i], call.Method.ArgumentTypes[i]))
+			{
+				return call.Arguments[i];
+			}
+		}
+		return null;
+	}
+
+	private bool IsToFill(Term value, ManagedType type)
+	{
+		return type.Kind is ManagedTypeKind.Struct && !builder.Structures.HasExpression(value, type);
 	}
 
 	/// <summary>
@@ -219,7 +296,17 @@ internal sealed class StatementScheduler
 	/// <param name="attempted">The loads that cannot be read now.</param>
 	private bool TryReadAny(IEnumerable<Term> loads, HashSet<Term> attempted)
 	{
-		return loads.Any(l => attempted.Add(l) && (TryRead(l, l.Type!, out List<Term> endangered) || TryReadAny(endangered, attempted)));
+		return loads.Any(l => attempted.Add(l) && (TryReadAround(l) || TryRead(l, l.Type!, out List<Term> endangered) || TryReadAny(endangered, attempted)));
+	}
+
+	/// <summary>
+	/// Puts the structure around a load into a local, if that is better than the load alone.
+	/// </summary>
+	private bool TryReadAround(Term load)
+	{
+		return builder.Structures.FindStructureAround(load, position, l => values.GetUsers(l).Any(u => u >= position) && !locals.Holds(l)) is { } structure
+			&& !locals.Holds(structure)
+			&& TryRead(structure, structure.Type!, out _);
 	}
 
 	/// <summary>
@@ -257,7 +344,7 @@ internal sealed class StatementScheduler
 
 	private bool TryShareValue(Term term, HashSet<Term> visited)
 	{
-		if (!visited.Add(term) || locals.Find(term) is not null)
+		if (!visited.Add(term) || locals.Holds(term))
 		{
 			return false;
 		}
@@ -288,7 +375,7 @@ internal sealed class StatementScheduler
 	private IEnumerable<Term> FindLoadsBehindCheck()
 	{
 		return values.Leaves
-			.Where(l => l.Kind is TermKind.Load && locals.Find(l) is null && IsBehindCheck(l) && values.GetUsers(l)[^1] > position)
+			.Where(l => l.Kind is TermKind.Load && !locals.Holds(l) && IsBehindCheck(l) && values.GetUsers(l)[^1] > position)
 			.Reverse();
 	}
 
@@ -310,7 +397,7 @@ internal sealed class StatementScheduler
 	/// <summary>
 	/// Says why there is no statement for an effect.
 	/// </summary>
-	private StubException CreateException(int root)
+	private StubException CreateException(StatementRoot root)
 	{
 		EffectMatcher mismatch = new(timeline, position);
 		Matches(root, mismatch);

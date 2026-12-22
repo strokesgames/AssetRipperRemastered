@@ -17,12 +17,18 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// </remarks>
 internal sealed class NativeEvaluator
 {
+	/// <summary>
+	/// The largest number of bytes that are copied one by one. Structures in games are smaller.
+	/// </summary>
+	private const int MaximumCopySize = 0x1000;
+
 	private readonly LiftingContext context;
 	private readonly LifterServices services;
 	private readonly TermFactory terms;
 	private readonly ManagedMethod method;
 	private readonly ControlFlowGraph graph;
 	private readonly MethodEntry entry;
+	private readonly StructureValues structures;
 	private readonly EffectRecorder recorder;
 	private readonly ManagedMemory memory;
 	private readonly IdiomPass idioms;
@@ -59,6 +65,7 @@ internal sealed class NativeEvaluator
 		method = context.Method;
 		graph = context.Graph;
 		entry = context.Entry;
+		structures = new StructureValues(terms, services.Types);
 		recorder = start is null
 			? new EffectRecorder(terms, block, EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method))
 			: new EffectRecorder(terms, block, start.NonNull, start.InitializedClasses);
@@ -317,11 +324,13 @@ internal sealed class NativeEvaluator
 		CalleeResolution callee = services.Resolver.Resolve(new CallSite(method, origin, target, arguments));
 		for (int i = 0; i < callee.Arguments.Length; i++)
 		{
-			ValueRules.Check(callee.Arguments[i], callee.Method.ArgumentTypes[i]);
+			CheckValue(callee.Arguments[i], callee.Method.ArgumentTypes[i]);
 		}
 		ManagedType returnType = callee.Method.ReturnType;
 		ValueRules.CheckSupported(returnType);
 		MethodPlacement placement = services.Convention.GetPlacement(callee.Method);
+		int? returnBuffer = arguments.ReadReturnBuffer(placement);
+		ImmutableArray<(int Offset, int Size)> copies = arguments.FindCopies(placement);
 		Term? result;
 		if (NumberMethods.Find(callee.Method) is { } number)
 		{
@@ -333,9 +342,47 @@ internal sealed class NativeEvaluator
 			silentCallCount += isSilent ? 1 : 0;
 		}
 		services.Clobber(terms, state, isTailCall ? 0 : MethodEntry.GetArgumentSize(services.Convention, placement));
+		foreach ((int offset, int size) in copies)
+		{
+			state.Frame.Forget(offset, size);
+		}
 		if (result is not null)
 		{
-			state.WriteLow(placement.ReturnPieces[0].Location.Register, result);
+			SetResult(placement, returnBuffer, result, returnType);
+		}
+	}
+
+	/// <summary>
+	/// Puts the return value of a call where the callee does.
+	/// </summary>
+	private void SetResult(MethodPlacement placement, int? returnBuffer, Term result, ManagedType type)
+	{
+		if (returnBuffer is { } offset)
+		{
+			structures.Write(state.Frame, offset, result, type);
+			state.Write(Register.RAX, terms.Add(terms.StackPointer(), terms.SignedConstant(offset, 64)));
+			return;
+		}
+		foreach (PlacedPiece piece in placement.ReturnPieces)
+		{
+			state.WriteLow(piece.Location.Register, type.Kind is ManagedTypeKind.Struct ? structures.GetBytes(result, type, piece.ValueOffset, piece.Size) : result);
+		}
+	}
+
+	/// <summary>
+	/// Refuses a value that is not one of a type, or a structure of which a part is not one.
+	/// </summary>
+	private void CheckValue(Term value, ManagedType type)
+	{
+		if (type.Kind is not ManagedTypeKind.Struct)
+		{
+			ValueRules.Check(value, type);
+			return;
+		}
+		ImmutableArray<LayoutLeaf> leaves = structures.GetLeaves(type);
+		for (int i = 0; i < leaves.Length; i++)
+		{
+			ValueRules.Check(terms.Member(value, i, leaves[i].Type), leaves[i].Type);
 		}
 	}
 
@@ -391,6 +438,15 @@ internal sealed class NativeEvaluator
 					throw new StubException(StubReason.UnknownNativeFunction, "write barrier without a store");
 				}
 				break;
+			case HelperRole.CopyMemory:
+				memory.Copy(state, (ulong)origin, argument, services.GetHelperArgument(state, 1), GetSize(services.GetHelperArgument(state, 2)));
+				result = argument;
+				break;
+			case HelperRole.FillMemory:
+				Term filling = terms.Truncate(services.GetHelperArgument(state, 1), 8);
+				memory.Fill(state, (ulong)origin, argument, filling, GetSize(services.GetHelperArgument(state, 2)));
+				result = argument;
+				break;
 			case HelperRole.ProbeStack:
 				state.Flags = NativeFlags.CreateUndefined(terms);
 				return;
@@ -402,6 +458,14 @@ internal sealed class NativeEvaluator
 		{
 			state.Write(Register.RAX, result);
 		}
+	}
+
+	/// <summary>
+	/// The number of bytes that a function of the runtime copies or fills.
+	/// </summary>
+	private static int GetSize(Term argument)
+	{
+		return argument.IsConstant && argument.Value <= MaximumCopySize ? (int)argument.Value : throw new StubException(StubReason.StructValue, "copy of unknown size");
 	}
 
 	private static ManagedType GetClass(Term argument)
@@ -418,7 +482,6 @@ internal sealed class NativeEvaluator
 			HelperRole.Box or HelperRole.Unbox => new StubException(StubReason.Boxing),
 			HelperRole.IsInstance or HelperRole.CastClass => new StubException(StubReason.TypeTest),
 			HelperRole.FindInterfaceMethod => new StubException(StubReason.VirtualCall),
-			HelperRole.FillMemory or HelperRole.CopyMemory => new StubException(StubReason.StructValue, role.ToString()),
 			_ when ThrowBlocks.IsThrow(role) => new StubException(StubReason.Throw),
 			_ => new StubException(StubReason.UnknownNativeFunction, role.ToString()),
 		};
@@ -433,9 +496,8 @@ internal sealed class NativeEvaluator
 		{
 			return new BlockFlow(BlockExitKind.Return, null, []);
 		}
-		ImmutableArray<PlacedPiece> pieces = entry.Placement.ReturnPieces;
-		Term value = terms.Truncate(state.Read(pieces[0].Location.Register), method.ReturnType.Width);
-		ValueRules.Check(value, method.ReturnType);
+		Term value = entry.ReadReturnValue(state);
+		CheckValue(value, method.ReturnType);
 		return new BlockFlow(BlockExitKind.Return, value, []);
 	}
 }

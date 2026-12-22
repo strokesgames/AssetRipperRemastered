@@ -24,49 +24,60 @@ internal sealed class MemoryExpressions
 	/// </summary>
 	public IlExpression BuildLoad(Term load)
 	{
-		Term address = load.Arguments[1];
-		ManagedField field = GetField(address, (ManagedType)load.Tag!);
+		return BuildLoad(load.Arguments[1], (ManagedType)load.Tag!, [load]);
+	}
+
+	/// <summary>
+	/// Reads a field, which can be a structure.
+	/// </summary>
+	/// <param name="address">The address of the field.</param>
+	/// <param name="type">The type of the field.</param>
+	/// <param name="loads">The loads of its parts.</param>
+	public IlExpression BuildLoad(Term address, ManagedType type, ImmutableArray<Term> loads)
+	{
+		ManagedField field = GetField(address, type);
 		if (rules.FindAccessor(field, false) is { } getter)
 		{
-			return BuildAccessorCall(getter, field.IsStatic ? null : address.Arguments[0], [], load);
+			return BuildAccessorCall(getter, field.IsStatic ? null : address.Arguments[0], [], loads);
 		}
 		if (field.IsStatic)
 		{
 			rules.CheckRead(field, null);
-			return new IlExpression(new CilInstruction(CilOpCodes.Ldsfld, MemberReferences.GetOperand(field)), [], null, rules.GetInitializedClass(field), load);
+			return new IlExpression(new CilInstruction(CilOpCodes.Ldsfld, MemberReferences.GetOperand(field)), [], null, rules.GetInitializedClass(field), loads);
 		}
 		Term container = address.Arguments[0];
 		rules.CheckRead(field, GetReceiverType(field, container));
 		CilInstruction instruction = new(CilOpCodes.Ldfld, MemberReferences.GetOperand(field));
 		return field.Owner.Kind is ManagedTypeKind.Reference
-			? new IlExpression(instruction, [builder.BuildReference(container, field.Owner)], container, null, load)
-			: new IlExpression(instruction, [BuildStructure(container, out _)], null, null, load);
+			? new IlExpression(instruction, [builder.BuildReference(container, field.Owner)], container, null, loads)
+			: new IlExpression(instruction, [BuildStructure(container, out _)], null, null, loads);
 	}
 
 	/// <summary>
-	/// Writes a field.
+	/// Writes a field, which can be a structure.
 	/// </summary>
-	public IlExpression BuildStore(Effect store)
+	public IlExpression BuildStore(StoreGroup store)
 	{
-		Term address = store.Arguments[0];
-		ManagedField field = GetField(address, store.Type!);
-		bool isInitializer = IsBeforeConstructorCall(store);
+		Term address = store.Address;
+		ImmutableArray<Effect> effects = builder.Timeline.Effects[store.First..(store.Last + 1)];
+		ManagedField field = GetField(address, store.Type);
+		bool isInitializer = IsBeforeConstructorCall(effects[^1]);
 		if (!isInitializer && rules.FindAccessor(field, true) is { } setter)
 		{
-			return BuildAccessorCall(setter, field.IsStatic ? null : address.Arguments[0], [builder.Build(store.Arguments[1], field.Type)], null, store);
+			return BuildAccessorCall(setter, field.IsStatic ? null : address.Arguments[0], [builder.Build(store.Value, field.Type)], [], effects);
 		}
 		if (field.IsStatic)
 		{
 			rules.CheckWrite(field, null, null);
 			CilInstruction staticInstruction = new(CilOpCodes.Stsfld, MemberReferences.GetOperand(field));
-			return new IlExpression(staticInstruction, [builder.Build(store.Arguments[1], field.Type)], null, rules.GetInitializedClass(field), null, store);
+			return new IlExpression(staticInstruction, [builder.Build(store.Value, field.Type)], null, rules.GetInitializedClass(field), null, effects);
 		}
 		Term container = address.Arguments[0];
 		rules.CheckWrite(field, container, GetReceiverType(field, container), isInitializer);
 		bool isInObject = field.Owner.Kind is ManagedTypeKind.Reference;
 		IlExpression target = isInObject ? builder.BuildReference(container, field.Owner) : BuildAddress(container, true);
 		CilInstruction instruction = new(CilOpCodes.Stfld, MemberReferences.GetOperand(field));
-		return new IlExpression(instruction, [target, builder.Build(store.Arguments[1], field.Type)], isInObject ? container : null, null, null, store);
+		return new IlExpression(instruction, [target, builder.Build(store.Value, field.Type)], isInObject ? container : null, null, null, effects);
 	}
 
 	/// <summary>
@@ -75,9 +86,9 @@ internal sealed class MemoryExpressions
 	/// <param name="accessor">The accessor.</param>
 	/// <param name="container">The object, the address of the structure, or null for a static property.</param>
 	/// <param name="arguments">The value to store, if there is one.</param>
-	/// <param name="load">The value that is read, or null.</param>
-	/// <param name="effects">The store, if there is one.</param>
-	private IlExpression BuildAccessorCall(ManagedMethod accessor, Term? container, ImmutableArray<IlExpression> arguments, Term? load, params ImmutableArray<Effect> effects)
+	/// <param name="loads">The value that is read, or its parts.</param>
+	/// <param name="effects">The stores, if there are any.</param>
+	private IlExpression BuildAccessorCall(ManagedMethod accessor, Term? container, ImmutableArray<IlExpression> arguments, ImmutableArray<Term> loads, params ImmutableArray<Effect> effects)
 	{
 		bool isInObject = container is not null && accessor.Owner.Kind is ManagedTypeKind.Reference;
 		rules.CheckCall(accessor, container is null ? null : isInObject ? builder.GetStaticType(container) ?? accessor.Owner : accessor.Owner);
@@ -87,7 +98,7 @@ internal sealed class MemoryExpressions
 			arguments = arguments.Insert(0, isInObject ? builder.BuildReference(container, accessor.Owner) : BuildAddress(container, !effects.IsEmpty));
 		}
 		InlinedCall instruction = new(opCode, MemberReferences.GetOperand(accessor));
-		return new IlExpression(instruction, arguments, opCode == CilOpCodes.Callvirt ? container : null, rules.GetInitializedClass(accessor), load, effects);
+		return new IlExpression(instruction, arguments, opCode == CilOpCodes.Callvirt ? container : null, rules.GetInitializedClass(accessor), loads, effects);
 	}
 
 	/// <summary>
@@ -120,7 +131,7 @@ internal sealed class MemoryExpressions
 		if (rules.FindAccessor(field, false) is { } getter)
 		{
 			isValue = true;
-			return BuildAccessorCall(getter, container, [], null);
+			return BuildAccessorCall(getter, container, [], []);
 		}
 		if (container is null || field.Owner.Kind is ManagedTypeKind.Reference)
 		{

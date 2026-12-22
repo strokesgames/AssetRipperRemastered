@@ -7,6 +7,7 @@ using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
@@ -40,13 +41,14 @@ internal sealed class EmissionFixture
 	/// <param name="method">The method.</param>
 	/// <param name="lift">Records the effects of the method and returns its return value.</param>
 	/// <param name="factory">The factory for its terms, or null for a new one.</param>
-	public static LiftedMethod Lift(ManagedMethod method, Func<TermFactory, EffectRecorder, Term?> lift, TermFactory? factory = null)
+	/// <param name="types">The layout of structures, or null if there are none.</param>
+	public static LiftedMethod Lift(ManagedMethod method, Func<TermFactory, EffectRecorder, Term?> lift, TermFactory? factory = null, ITypeLayout? types = null)
 	{
 		TermFactory terms = factory ?? new TermFactory(EngineLimits.Default);
 		EffectRecorder recorder = new(terms, 0, EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method));
 		Term? result = lift(terms, recorder);
 		LiftedBlock block = new(0, 0, [], EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method), [.. recorder.Effects], BlockExit.Return(result));
-		return new LiftedMethod(method, terms, [], [block]);
+		return new LiftedMethod(method, terms, [], [block], types);
 	}
 
 	/// <summary>

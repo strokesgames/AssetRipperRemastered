@@ -74,7 +74,7 @@ internal sealed class LiftingContext
 		Graph = graph;
 		Order = order;
 		Decisions = decisions;
-		Entry = new MethodEntry(method, services.Convention, terms);
+		Entry = new MethodEntry(method, services.Convention, services.Types, terms);
 		undefinedOnEntry = Entry.GetUndefinedValues();
 	}
 

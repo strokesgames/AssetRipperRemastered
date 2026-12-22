@@ -55,23 +55,88 @@ internal class MethodEntryTests
 	}
 
 	[Test]
-	public async Task StructuresAndTheMethodInfoAreOnlyRefusedWhenTheyAreUsed()
+	public async Task TheMethodInfoIsOnlyRefusedWhenItIsUsed()
 	{
-		NativeState state = Enter(false, [new ArgumentPlacement(game.Point, [new PlacedPiece(NativeLocation.InRegister(Register.RCX), 0, 8)], false)]);
+		NativeState state = Enter(false, [InRegister(game.Int32, Register.RCX)]);
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(FindReason(state.Read(Register.ECX))).IsEqualTo(StubReason.StructValue);
+			await Assert.That(FindReason(state.Read(Register.ECX))).IsNull();
 			await Assert.That(FindReason(state.Read(Register.R9))).IsEqualTo(StubReason.NotExpressible);
 			await Assert.That(FindReason(state.Read(Register.R8))).IsEqualTo(StubReason.UndefinedValue);
 		}
 	}
 
+	[Test]
+	public async Task AStructureIsDividedIntoItsParts()
+	{
+		NativeState packed = Enter(false, [new ArgumentPlacement(game.Point, [InRegister(Register.RCX, 0, 8)], false)]);
+		NativeState divided = Enter(false, [new ArgumentPlacement(game.Point, [InRegister(Register.RSI, 0, 4), InRegister(Register.XMM0, 4, 4)], false)]);
+		Term point = terms.Argument(0, game.Point);
+		Term x = terms.Member(point, 0, game.Int32);
+		Term y = terms.Member(point, 1, game.Int32);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(packed.Read(Register.ECX)).IsSameReferenceAs(x);
+			await Assert.That(terms.Extract(packed.Read(Register.RCX), 32, 32)).IsSameReferenceAs(y);
+			await Assert.That(divided.Read(Register.ESI)).IsSameReferenceAs(x);
+			await Assert.That(terms.Truncate(divided.Read(Register.XMM0), 32)).IsSameReferenceAs(y);
+			await Assert.That(FindReason(divided.Read(Register.RSI))).IsEqualTo(StubReason.UndefinedValue).Because("only four bytes are passed there");
+		}
+	}
+
+	[Test]
+	public async Task ALargeStructureIsACopyThatBelongsToTheMethod()
+	{
+		NativeState state = Enter(false,
+		[
+			new ArgumentPlacement(game.Point, [InRegister(Register.RCX, 0, 8)], true),
+			new ArgumentPlacement(game.Point, [InRegister(Register.RDX, 0, 8)], true),
+		]);
+		int first = NativeState.GetStackOffset(state.Read(Register.RCX))!.Value;
+		int second = NativeState.GetStackOffset(state.Read(Register.RDX))!.Value;
+		Term y = terms.Member(terms.Argument(0, game.Point), 1, game.Int32);
+		Term beforeStore = state.Frame.Load(terms, first + 4, 4);
+		state.Frame.Store(first, terms.Constant(7, 32));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(beforeStore).IsSameReferenceAs(y);
+			await Assert.That(state.Frame.Load(terms, first, 8)).IsSameReferenceAs(terms.Concat(y, terms.Constant(7, 32)));
+			await Assert.That(state.Frame.Load(terms, second, 4)).IsSameReferenceAs(terms.Member(terms.Argument(1, game.Point), 0, game.Int32));
+			await Assert.That(() => state.Frame.Store(first + 8, terms.Constant(7, 32))).Throws<StubException>().Because("the copy ends there");
+			await Assert.That(state.Clone().Frame.Load(terms, first, 4)).IsSameReferenceAs(terms.Constant(7, 32));
+		}
+	}
+
+	[Test]
+	public async Task ALargeReturnValueIsReadFromTheMemoryOfTheCaller()
+	{
+		FixedConvention convention = new(new MethodPlacement([], NativeLocation.InRegister(Register.R9), [], NativeLocation.InRegister(Register.RCX), false));
+		MethodEntry entry = new(game.FindMethod("Unit", "Locate"), convention, new SampleTypeLayout(game.Model), terms);
+		NativeState state = entry.CreateState();
+		state.Frame.Store(NativeState.GetStackOffset(state.Read(Register.RCX))!.Value, terms.Constant((5ul << 32) | 7, 64));
+		StubReason? withoutAddress = FindReason(() => entry.ReadReturnValue(state));
+		state.Write(Register.RAX, state.Read(Register.RCX));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(withoutAddress).IsEqualTo(StubReason.UndefinedValue).Because("every method returns the address, too");
+			await Assert.That(entry.ReadReturnValue(state)).IsSameReferenceAs(terms.Aggregate(game.Point, [terms.Constant(7, 32), terms.Constant(5, 32)]));
+		}
+	}
+
 	private static StubReason? FindReason(Term value)
+	{
+		return FindReason(() => ValueRules.CheckExpressible(value));
+	}
+
+	private static StubReason? FindReason(Action action)
 	{
 		try
 		{
-			ValueRules.CheckExpressible(value);
+			action();
 			return null;
 		}
 		catch (StubException exception)
@@ -83,12 +148,17 @@ internal class MethodEntryTests
 	private NativeState Enter(bool isExtended, ImmutableArray<ArgumentPlacement> arguments)
 	{
 		FixedConvention convention = new(new MethodPlacement(arguments, NativeLocation.InRegister(Register.R9), [], null, isExtended));
-		return new MethodEntry(game.FindMethod("Unit", "Enlist"), convention, terms).CreateState();
+		return new MethodEntry(game.FindMethod("Unit", "Enlist"), convention, new SampleTypeLayout(game.Model), terms).CreateState();
 	}
 
 	private static ArgumentPlacement InRegister(ManagedType type, Register register)
 	{
-		return new ArgumentPlacement(type, [new PlacedPiece(NativeLocation.InRegister(register), 0, type.Width / 8)], false);
+		return new ArgumentPlacement(type, [InRegister(register, 0, type.Width / 8)], false);
+	}
+
+	private static PlacedPiece InRegister(Register register, int offset, int size)
+	{
+		return new PlacedPiece(NativeLocation.InRegister(register), offset, size);
 	}
 
 	/// <summary>

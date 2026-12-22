@@ -1,3 +1,4 @@
+using AsmResolver.DotNet.Signatures;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Terms;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
@@ -48,7 +49,7 @@ internal class ValueRulesTests
 	{
 		using (Assert.Multiple())
 		{
-			await Assert.That(FindReason(terms.Argument(1, game.Point), game.Point)).IsEqualTo(StubReason.StructValue);
+			await Assert.That(FindReason(terms.Constant(0, 64), game.Model.GetManagedType(game.Int32.Signature.MakePointerType()))).IsEqualTo(StubReason.UnsafeCode);
 			await Assert.That(FindReason(Reference, game.Model.GetByReferenceType(game.Int32))).IsEqualTo(StubReason.ByReference);
 		}
 	}
@@ -57,13 +58,13 @@ internal class ValueRulesTests
 	public async Task TheMostTellingReasonIsGiven()
 	{
 		Term undefined = terms.Undefined(64);
-		Term runtime = terms.Runtime(new RuntimeValue(RuntimeValueKind.StructureArgument, 1), 64);
+		Term runtime = terms.Runtime(new RuntimeValue(RuntimeValueKind.StaticFields, 1), 64);
 
 		using (Assert.Multiple())
 		{
 			await Assert.That(FindReason(undefined, game.Int64)).IsEqualTo(StubReason.UndefinedValue);
 			await Assert.That(FindReason(terms.Add(undefined, terms.StackPointer()), game.Int64)).IsEqualTo(StubReason.StackAddressEscapes);
-			await Assert.That(FindReason(terms.Add(terms.Multiply(undefined, runtime), terms.StackPointer()), game.Int64)).IsEqualTo(StubReason.StructValue);
+			await Assert.That(FindReason(terms.Add(terms.Multiply(undefined, runtime), terms.StackPointer()), game.Int64)).IsEqualTo(StubReason.ByReference);
 		}
 	}
 

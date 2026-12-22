@@ -10,6 +10,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// The return address is at offset 0, arguments and the space for them are above it, and the method's own variables below. Nobody
 /// else can see this memory as long as its address does not leave the method, which the lifter makes sure of. Each byte knows the
 /// value it is a part of, so a value can be read back in any size and at any position.
+/// <para>
+/// The caller also gives a method memory of which only the address is passed: the copies of large structure arguments and the place
+/// for a large return value. Nobody else uses that either while the method runs, so it is treated like a part of the frame, very far
+/// from everything else.
+/// </para>
 /// </remarks>
 internal sealed class StackFrame
 {
@@ -18,7 +23,10 @@ internal sealed class StackFrame
 	/// </summary>
 	public const int ReturnAddressSize = 8;
 
+	private const int LentMemoryStart = 0x10000000;
+	private const int LentMemorySize = 0x100000;
 	private readonly Dictionary<int, (Term Value, int Index)> bytes;
+	private readonly Dictionary<int, int> lentSizes;
 	private readonly int argumentEnd;
 
 	/// <summary>
@@ -26,14 +34,32 @@ internal sealed class StackFrame
 	/// </summary>
 	/// <param name="argumentEnd">The offset after the last byte that belongs to the arguments of the method.</param>
 	public StackFrame(int argumentEnd)
-		: this(argumentEnd, [])
+		: this(argumentEnd, [], [])
 	{
 	}
 
-	private StackFrame(int argumentEnd, Dictionary<int, (Term, int)> bytes)
+	private StackFrame(int argumentEnd, Dictionary<int, (Term, int)> bytes, Dictionary<int, int> lentSizes)
 	{
 		this.argumentEnd = argumentEnd;
 		this.bytes = bytes;
+		this.lentSizes = lentSizes;
+	}
+
+	/// <summary>
+	/// Adds memory that the caller made for this call and whose address it passes.
+	/// </summary>
+	/// <param name="index">A number that no other such memory of the method has.</param>
+	/// <param name="size">The number of bytes.</param>
+	/// <returns>The offset that stands for its address.</returns>
+	/// <exception cref="StubException">It is too large.</exception>
+	public int AddLentMemory(int index, int size)
+	{
+		if (size > LentMemorySize)
+		{
+			throw new StubException(StubReason.UnknownTypeLayout, "huge structure");
+		}
+		lentSizes.Add(index, size);
+		return LentMemoryStart + index * LentMemorySize;
 	}
 
 	/// <summary>
@@ -71,7 +97,8 @@ internal sealed class StackFrame
 	public void Store(int offset, Term value)
 	{
 		int size = value.Width / 8;
-		if ((offset < ReturnAddressSize && offset + size > 0) || offset + size > argumentEnd)
+		bool isOwn = offset + size <= 0 || (offset >= ReturnAddressSize && offset + size <= argumentEnd);
+		if (!isOwn && !IsLent(offset, size))
 		{
 			throw new StubException(StubReason.StackAddressEscapes, "write to the frame of the caller");
 		}
@@ -86,6 +113,17 @@ internal sealed class StackFrame
 		for (int i = 0; i < value.Width / 8; i++)
 		{
 			bytes[offset + i] = (value, i);
+		}
+	}
+
+	/// <summary>
+	/// Forgets the bytes in a range, which are undefined from now on.
+	/// </summary>
+	public void Forget(int offset, int size)
+	{
+		for (int i = 0; i < size; i++)
+		{
+			bytes.Remove(offset + i);
 		}
 	}
 
@@ -142,12 +180,12 @@ internal sealed class StackFrame
 	/// </summary>
 	public StackFrame CreateEmpty()
 	{
-		return new StackFrame(argumentEnd);
+		return new StackFrame(argumentEnd, [], lentSizes);
 	}
 
 	public StackFrame Clone()
 	{
-		return new StackFrame(argumentEnd, new Dictionary<int, (Term, int)>(bytes));
+		return new StackFrame(argumentEnd, new Dictionary<int, (Term, int)>(bytes), lentSizes);
 	}
 
 	/// <summary>
@@ -164,7 +202,13 @@ internal sealed class StackFrame
 				result.Add(offset, entry);
 			}
 		}
-		return new StackFrame(a.argumentEnd, result);
+		return new StackFrame(a.argumentEnd, result, a.lentSizes);
+	}
+
+	private bool IsLent(int offset, int size)
+	{
+		int position = offset - LentMemoryStart;
+		return position >= 0 && lentSizes.TryGetValue(position / LentMemorySize, out int available) && position % LentMemorySize + size <= available;
 	}
 
 	private bool IsContinued(int offset, bool isDefined, Term? value, int index)

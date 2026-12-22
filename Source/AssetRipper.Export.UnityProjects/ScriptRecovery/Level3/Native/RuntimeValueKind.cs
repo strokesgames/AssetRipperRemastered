@@ -25,8 +25,4 @@ internal enum RuntimeValueKind
 	GlobalVariable,
 	/// <summary>A metadata slot, read by the instruction at <see cref="RuntimeValue.Origin"/>, which may come before it is loaded.</summary>
 	UnloadedSlot,
-	/// <summary>A part of a structure argument or the address of one. <see cref="RuntimeValue.Origin"/> tells the parts apart.</summary>
-	StructureArgument,
-	/// <summary>The address of the memory for a structure that the method returns.</summary>
-	ReturnBuffer,
 }

@@ -113,12 +113,27 @@ internal sealed class ConstructorRules
 
 	private static bool IsInitializer(ManagedMethod method, PlannedStatement statement)
 	{
-		return statement is EffectStatement { Effects: [.., { Kind: EffectKind.Store } store] effects }
-			&& store.Arguments[0] is { Kind: TermKind.FieldAddress, Tag: ManagedField { IsStatic: false } field, Arguments: [Term container] }
+		return statement is EffectStatement { Effects: [.., { Kind: EffectKind.Store }] effects }
+			&& effects.All(e => IsStoreToField(method, e) ? !UsesArguments(e.Arguments[1]) : !e.Arguments.Any(UsesArguments));
+	}
+
+	/// <summary>
+	/// Whether an effect stores to a field that the type of a constructor declares, or to a part of the structure in one.
+	/// </summary>
+	private static bool IsStoreToField(ManagedMethod method, Effect effect)
+	{
+		if (effect.Kind is not EffectKind.Store)
+		{
+			return false;
+		}
+		Term address = effect.Arguments[0];
+		while (address is { Kind: TermKind.FieldAddress, Tag: ManagedField { Owner.Kind: ManagedTypeKind.Struct }, Arguments: [Term structure] })
+		{
+			address = structure;
+		}
+		return address is { Kind: TermKind.FieldAddress, Tag: ManagedField { IsStatic: false } field, Arguments: [Term container] }
 			&& field.Owner == method.Owner
-			&& VirtualMethods.IsThis(method, container)
-			&& !UsesArguments(store.Arguments[1])
-			&& effects.SkipLast(1).All(e => !e.Arguments.Any(UsesArguments));
+			&& VirtualMethods.IsThis(method, container);
 	}
 
 	private static bool UsesThis(Term term)

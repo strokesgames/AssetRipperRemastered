@@ -108,7 +108,6 @@ internal sealed class CallExpressions
 	{
 		StubReason? reason = type.Kind switch
 		{
-			ManagedTypeKind.Struct => StubReason.StructValue,
 			ManagedTypeKind.ByReference => StubReason.ByReference,
 			ManagedTypeKind.Pointer => StubReason.UnsafeCode,
 			ManagedTypeKind.GenericParameter => StubReason.GenericCode,

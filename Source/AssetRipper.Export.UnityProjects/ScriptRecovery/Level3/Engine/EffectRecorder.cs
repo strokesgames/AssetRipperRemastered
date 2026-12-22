@@ -26,6 +26,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 /// A null check, class initialization or conditional throw that the block already made, or that a fact on entry makes unnecessary, is
 /// left out. One side may therefore have more of them than the other without a difference.
 /// </para>
+/// <para>
+/// IL stores a structure at once, while a compiler copies it in any order and mixes that with other stores. Nobody can see the order of
+/// stores to different places that directly follow each other, so the stores to one structure are brought together: see
+/// <see cref="StoreOrder"/>.
+/// </para>
 /// </remarks>
 internal sealed class EffectRecorder
 {
@@ -36,6 +41,8 @@ internal sealed class EffectRecorder
 	private readonly HashSet<ManagedType> initialized;
 	private readonly HashSet<Term> refuted;
 	private Term memory;
+	private Term memoryBeforeStores;
+	private int firstStore;
 	private int epoch;
 	private int resultCount;
 
@@ -82,6 +89,7 @@ internal sealed class EffectRecorder
 		initialized = [.. initializedClasses];
 		refuted = knownConditions is null ? [] : [.. knownConditions.Select(terms.Not)];
 		memory = terms.Memory(block, 0);
+		memoryBeforeStores = memory;
 	}
 
 	/// <summary>
@@ -95,7 +103,8 @@ internal sealed class EffectRecorder
 	}
 
 	/// <summary>
-	/// Stores a value.
+	/// Stores a value. It can become a part of the store to a structure that has already begun, or do nothing if the structure already
+	/// got the same value there.
 	/// </summary>
 	/// <param name="origin">The address or index of the instruction.</param>
 	/// <param name="address">The address of a leaf.</param>
@@ -103,8 +112,26 @@ internal sealed class EffectRecorder
 	/// <param name="value">The value, with the width of the type.</param>
 	public void Store(long origin, Term address, ManagedType type, Term value)
 	{
-		memory = terms.MemoryUpdate(memory, address, type, value);
-		effects.Add(new Effect(EffectKind.Store, origin, [address, value], type));
+		if (effects.Count == 0 || effects[^1].Kind is not EffectKind.Store)
+		{
+			firstStore = effects.Count;
+			memoryBeforeStores = memory;
+		}
+		if (StoreOrder.FindPosition(terms, effects, firstStore, address, type, value) is not { } position)
+		{
+			return;
+		}
+		effects.Insert(position, new Effect(EffectKind.Store, origin, [address, value], type));
+		if (position == effects.Count - 1)
+		{
+			memory = terms.MemoryUpdate(memory, address, type, value);
+			return;
+		}
+		memory = memoryBeforeStores;
+		foreach (Effect store in effects.Skip(firstStore))
+		{
+			memory = terms.MemoryUpdate(memory, store.Arguments[0], store.Type!, store.Arguments[1]);
+		}
 	}
 
 	/// <summary>

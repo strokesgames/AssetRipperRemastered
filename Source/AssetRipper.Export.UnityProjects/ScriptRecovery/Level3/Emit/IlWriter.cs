@@ -44,7 +44,7 @@ internal sealed class IlWriter : IBodyWriter
 		body.InitializeLocals = variables.Length > 0;
 		SharedValues values = new(block.Block);
 		BlockTimeline timeline = new(method.Terms, block.Block, values.Leaves.Where(l => l.Kind is TermKind.Load));
-		ExpressionBuilder builder = new(model, method.Method, method.Terms, new EmissionRules(model, access, method.Method), timeline, locals);
+		ExpressionBuilder builder = new(model, method, new EmissionRules(model, access, method.Method), timeline, locals);
 		foreach (PlannedStatement statement in block.Statements)
 		{
 			switch (statement)
@@ -52,17 +52,23 @@ internal sealed class IlWriter : IBodyWriter
 				case EvaluateStatement evaluation:
 					builder.BuildLocal(evaluation.Value, plan.Locals[evaluation.Local]).WriteTo(instructions);
 					instructions.Add(variables[evaluation.Local].Store());
-					locals.Keep(evaluation.Value, variables[evaluation.Local]);
+					builder.Keep(evaluation.Value, variables[evaluation.Local]);
+					break;
+				case FillStatement filling:
+					builder.Structures.Fill(filling.Value, variables[filling.Local]).WriteTo(instructions);
+					builder.Keep(filling.Value, variables[filling.Local]);
 					break;
 				case EffectStatement { Effects: { } effects } effect:
-					int root = timeline.Effects.IndexOf(effects[^1]);
+					int last = timeline.Effects.IndexOf(effects[^1]);
+					// Only the stores to the parts of a structure follow each other in one statement.
+					StatementRoot root = new(last - int.Max(effects.Reverse().TakeWhile(e => e.Kind is EffectKind.Store).Count() - 1, 0), last);
 					builder.BuildEffect(root).WriteTo(instructions);
 					if (effect.ResultLocal is int local)
 					{
 						instructions.Add(variables[local].Store());
-						locals.Keep(builder.GetResult(root)!, variables[local]);
+						locals.Keep(builder.GetResult(last)!, variables[local]);
 					}
-					else if (builder.GetResult(root) is not null)
+					else if (builder.GetResult(last) is not null)
 					{
 						instructions.Add(new CilInstruction(CilOpCodes.Pop));
 					}

@@ -50,7 +50,7 @@ internal sealed class ProofSamples
 		return
 		[
 			.. SampleMethods.GetAll(game).Select(Convert),
-			Subtract(), IsLess(), IsBelow(), IsSmaller(), Narrow(), Divide(), Scale(), Fight(), Heal(), Exchange(), Recruit(), Advance(), Total(),
+			Subtract(), IsLess(), IsBelow(), IsSmaller(), Narrow(), Divide(), Scale(), Fight(), Heal(), Exchange(), Recruit(), Advance(), Total(), Shift(), Place(),
 		];
 	}
 
@@ -239,6 +239,54 @@ internal sealed class ProofSamples
 				return t.Add(count, r.Call(0, getHealth, [t.Argument(0, game.Unit)])!);
 			},
 			new(CilOpCodes.Call, getCount.Definition), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, getHealth.Definition), new(CilOpCodes.Add), new(CilOpCodes.Ret));
+	}
+
+	/// <summary><c>static Point Shift(Unit unit, Point by) { return new Point { X = unit.position.X + by.X, Y = by.Y }; }</c></summary>
+	public ProofSample Shift()
+	{
+		ManagedMethod method = AddMethod("Shift", game.Point, game.Unit, game.Point);
+		ManagedField position = game.FindField("Unit", "position");
+		ManagedField x = game.FindField("Point", "X");
+		ManagedField y = game.FindField("Point", "Y");
+		return OneBlock(method, (t, r) =>
+			{
+				Term unit = t.Argument(0, game.Unit);
+				Term by = t.Argument(1, game.Point);
+				r.CheckNotNull(0, unit);
+				Term sum = t.Add(r.Load(t.FieldAddress(t.FieldAddress(unit, position), x), game.Int32), t.Member(by, 0, game.Int32));
+				return t.Aggregate(game.Point, [sum, t.Member(by, 1, game.Int32)]);
+			},
+			new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Initobj, game.Point.Definition),
+			new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldflda, position.Definition), new(CilOpCodes.Ldfld, x.Definition),
+			new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ldfld, x.Definition), new(CilOpCodes.Add), new(CilOpCodes.Stfld, x.Definition),
+			new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ldfld, y.Definition), new(CilOpCodes.Stfld, y.Definition),
+			new(CilOpCodes.Ldloc_0), new(CilOpCodes.Ret)) with { Locals = [game.Point] };
+	}
+
+	/// <summary><c>static void Place(Unit unit, Spot spot) { unit.position = spot.place; unit.speed = spot.angle; unit.MoveTo(unit.position); }</c></summary>
+	public ProofSample Place()
+	{
+		ManagedType spot = game.FindType("Spot");
+		ManagedMethod method = AddMethod("Place", Void, game.Unit, spot);
+		ManagedField position = game.FindField("Unit", "position");
+		ManagedField speed = game.FindField("Unit", "speed");
+		ManagedMethod moveTo = game.FindMethod("Unit", "MoveTo");
+		return OneBlock(method, (t, r) =>
+			{
+				Term unit = t.Argument(0, game.Unit);
+				Term value = t.Argument(1, spot);
+				Term address = t.FieldAddress(unit, position);
+				r.CheckNotNull(0, unit);
+				// The machine code stores the fields in another order.
+				r.Store(0, t.FieldAddress(address, game.FindField("Point", "Y")), game.Int32, t.Member(value, 1, game.Int32));
+				r.Store(0, t.FieldAddress(unit, speed), game.Single, t.Member(value, 2, game.Single));
+				r.Store(0, t.FieldAddress(address, game.FindField("Point", "X")), game.Int32, t.Member(value, 0, game.Int32));
+				r.Call(0, moveTo, [unit, t.Aggregate(game.Point, [t.Member(value, 0, game.Int32), t.Member(value, 1, game.Int32)])]);
+				return null;
+			},
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ldfld, game.FindField("Spot", "place").Definition), new(CilOpCodes.Stfld, position.Definition),
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ldfld, game.FindField("Spot", "angle").Definition), new(CilOpCodes.Stfld, speed.Definition),
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, position.Definition), new(CilOpCodes.Callvirt, moveTo.Definition), new(CilOpCodes.Ret));
 	}
 
 	/// <summary><c>static int Greater(int a, int b) { if (a &lt; b) { return b; } return a; }</c></summary>

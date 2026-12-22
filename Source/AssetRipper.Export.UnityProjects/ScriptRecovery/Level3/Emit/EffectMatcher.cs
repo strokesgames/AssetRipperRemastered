@@ -51,7 +51,7 @@ internal sealed class EffectMatcher
 		}
 		return MatchCheck(expression.Checked)
 			&& MatchInitialization(expression.Initialized)
-			&& MatchLoad(expression.Loaded)
+			&& expression.Loads.All(MatchLoad)
 			&& expression.Effects.All(MatchEffect);
 	}
 
@@ -84,9 +84,9 @@ internal sealed class EffectMatcher
 		return since == Position + 1 && MatchEffect(timeline.Effects[Position]);
 	}
 
-	private bool MatchLoad(Term? load)
+	private bool MatchLoad(Term load)
 	{
-		if (load is null || timeline.IsAlive(load, Position))
+		if (timeline.IsAlive(load, Position))
 		{
 			return true;
 		}

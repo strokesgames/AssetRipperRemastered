@@ -83,8 +83,10 @@ internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IR
 		{
 			(NativePlatform.Windows, 0) => Register.RCX,
 			(NativePlatform.Windows, 1) => Register.RDX,
+			(NativePlatform.Windows, 2) => Register.R8,
 			(NativePlatform.SystemV, 0) => Register.RDI,
 			(NativePlatform.SystemV, 1) => Register.RSI,
+			(NativePlatform.SystemV, 2) => Register.RDX,
 			_ => throw new ArgumentOutOfRangeException(nameof(index), index, null),
 		};
 	}

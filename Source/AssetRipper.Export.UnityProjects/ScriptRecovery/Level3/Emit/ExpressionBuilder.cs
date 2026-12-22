@@ -1,5 +1,6 @@
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
@@ -22,6 +23,7 @@ internal sealed class ExpressionBuilder
 	private readonly ManagedModel model;
 	private readonly ManagedMethod method;
 	private readonly LocalAllocator locals;
+	private readonly ITypeLayout? types;
 	private readonly EngineLimits limits;
 	private readonly MemoryExpressions memory;
 	private readonly CallExpressions calls;
@@ -43,6 +45,11 @@ internal sealed class ExpressionBuilder
 	public FloatExpressions Floats { get; }
 
 	/// <summary>
+	/// Computes structures.
+	/// </summary>
+	public StructureExpressions Structures { get; }
+
+	/// <summary>
 	/// The factory of the method.
 	/// </summary>
 	public TermFactory Terms { get; }
@@ -52,15 +59,18 @@ internal sealed class ExpressionBuilder
 	/// </summary>
 	public BlockTimeline Timeline { get; }
 
-	public ExpressionBuilder(ManagedModel model, ManagedMethod method, TermFactory terms, EmissionRules rules, BlockTimeline timeline, LocalAllocator locals)
+	public ExpressionBuilder(ManagedModel model, LiftedMethod lifted, EmissionRules rules, BlockTimeline timeline, LocalAllocator locals)
 	{
+		TermFactory terms = lifted.Terms;
+		types = lifted.Types;
+		method = lifted.Method;
 		this.model = model;
-		this.method = method;
 		this.locals = locals;
 		limits = terms.Limits;
 		Terms = terms;
 		Timeline = timeline;
 		memory = new MemoryExpressions(this, rules);
+		Structures = new StructureExpressions(this, rules, memory, locals, types);
 		calls = new CallExpressions(this, rules);
 		Integers = new IntegerExpressions(this);
 		Conditions = new ConditionExpressions(this);
@@ -80,11 +90,32 @@ internal sealed class ExpressionBuilder
 	/// <summary>
 	/// Causes an effect, which is a store, a call or the call of the constructor of a new object.
 	/// </summary>
+	/// <param name="root">The effect, or the stores to all parts of a structure.</param>
 	/// <exception cref="StubException">C# has no such statement.</exception>
-	public IlExpression BuildEffect(int effect)
+	public IlExpression BuildEffect(StatementRoot root)
 	{
 		size = 0;
-		return Timeline.Effects[effect].Kind is EffectKind.Store ? memory.BuildStore(Timeline.Effects[effect]) : calls.Build(effect);
+		return FindStore(root) is { } store ? memory.BuildStore(store) : calls.Build(root.Last);
+	}
+
+	/// <summary>
+	/// What the statement for some stores writes, or null if the effect is no store. Of the locations that these stores fill, it is the
+	/// largest one whose value has an expression.
+	/// </summary>
+	public StoreGroup? FindStore(StatementRoot root)
+	{
+		return Timeline.Effects[root.Last].Kind is EffectKind.Store
+			? FindStores(root.First).Where(g => g.Last == root.Last).LastOrDefault(g => g.Type.Kind is not ManagedTypeKind.Struct || Structures.HasExpression(g.Value, g.Type))
+				?? FindStores(root.First).First(g => g.Last == root.Last)
+			: null;
+	}
+
+	/// <summary>
+	/// The stores that one statement can do together, starting with a store.
+	/// </summary>
+	public IEnumerable<StoreGroup> FindStores(int first)
+	{
+		return StoreGroup.Find(Terms, types, Timeline.Effects, first);
 	}
 
 	/// <summary>
@@ -96,6 +127,21 @@ internal sealed class ExpressionBuilder
 	public IlExpression BuildLocal(Term value, ManagedType type)
 	{
 		return BuildValue(value.Width == 1 ? Terms.ZeroExtend(value, type.Width) : value, type);
+	}
+
+	/// <summary>
+	/// Remembers that a local holds a value from now on.
+	/// </summary>
+	public void Keep(Term value, ValueLocal local)
+	{
+		if (local.Type.Kind is ManagedTypeKind.Struct)
+		{
+			locals.Keep(value, local, Structures.GetLeaves(local.Type));
+		}
+		else
+		{
+			locals.Keep(value, local);
+		}
 	}
 
 	/// <summary>
@@ -132,7 +178,7 @@ internal sealed class ExpressionBuilder
 			case ManagedTypeKind.Reference:
 				return BuildReference(value, type);
 			case ManagedTypeKind.Struct:
-				throw new StubException(StubReason.StructValue, type.ToString());
+				return Structures.Build(value, type);
 			case ManagedTypeKind.ByReference:
 				throw new StubException(StubReason.ByReference, type.ToString());
 			case ManagedTypeKind.Pointer:
@@ -182,6 +228,11 @@ internal sealed class ExpressionBuilder
 			return true;
 		}
 		type = term.Type;
+		if (locals.FindMember(term) is { } member)
+		{
+			expression = Structures.BuildLocalMember(member.Local, member.Path);
+			return true;
+		}
 		switch (term.Kind)
 		{
 			case TermKind.Argument when type is not null:
@@ -189,6 +240,9 @@ internal sealed class ExpressionBuilder
 				return true;
 			case TermKind.Load when type is not null:
 				expression = memory.BuildLoad(term);
+				return true;
+			case TermKind.Member when type is not null:
+				expression = Structures.BuildMember(term);
 				return true;
 			case TermKind.Result when type is not null:
 				expression = calls.Build(GetRoot(Timeline.GetEffect(term)));

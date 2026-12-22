@@ -69,6 +69,16 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 	}
 
 	/// <summary>
+	/// Gives another method an address and code that only returns, so that a method can call it.
+	/// </summary>
+	public void AddMethod(ManagedMethod method)
+	{
+		ulong address = FirstMethod + (ulong)addresses.Count * MethodSize;
+		addresses.Add((address, method));
+		code.Add(address, [0xC3]);
+	}
+
+	/// <summary>
 	/// The address of the slot that holds a type or a string.
 	/// </summary>
 	public ulong GetSlot(object content)

@@ -13,7 +13,7 @@ internal sealed class CallArguments : ICallArguments
 {
 	private readonly TermFactory terms;
 	private readonly NativeState state;
-	private readonly ITypeLayout types;
+	private readonly StructureValues structures;
 	private readonly int calleeStackPointer;
 
 	/// <summary>
@@ -27,7 +27,7 @@ internal sealed class CallArguments : ICallArguments
 	{
 		this.terms = terms;
 		this.state = state;
-		this.types = types;
+		structures = new StructureValues(terms, types);
 		this.calleeStackPointer = calleeStackPointer;
 	}
 
@@ -51,6 +51,29 @@ internal sealed class CallArguments : ICallArguments
 		return Read(new PlacedPiece(placement.MethodInfo, 0, 8));
 	}
 
+	/// <summary>
+	/// Where on the stack a callee puts a large return value, or null if it returns none.
+	/// </summary>
+	/// <exception cref="StubException">
+	/// It goes somewhere else. Then it is not certain that the callee cannot see the place while it still runs.
+	/// </exception>
+	public int? ReadReturnBuffer(MethodPlacement placement)
+	{
+		return placement.ReturnBuffer is { } location
+			? NativeState.GetStackOffset(Read(new PlacedPiece(location, 0, 8))) ?? throw new StubException(StubReason.StructValue, "return value outside the stack")
+			: null;
+	}
+
+	/// <summary>
+	/// The places on the stack of the structures that are passed by their address. They belong to the callee, which can change them.
+	/// </summary>
+	public ImmutableArray<(int Offset, int Size)> FindCopies(MethodPlacement placement)
+	{
+		return [.. placement.Arguments
+			.Where(a => a.IsIndirect)
+			.Select(a => (NativeState.GetStackOffset(Read(a.Pieces[0])) ?? throw new StubException(StubReason.StructValue), structures.GetSize(a.Type)))];
+	}
+
 	private Term Read(PlacedPiece piece)
 	{
 		return piece.Location.IsOnStack
@@ -63,34 +86,21 @@ internal sealed class CallArguments : ICallArguments
 	/// </summary>
 	private Term? ReadStructure(ArgumentPlacement argument)
 	{
-		ImmutableArray<LayoutLeaf> leaves = types.GetLeaves(argument.Type) ?? throw new StubException(StubReason.UnknownTypeLayout, argument.Type.ToString());
 		if (!argument.IsIndirect)
 		{
-			return terms.Aggregate(argument.Type, [.. leaves.Select(l => ReadLeaf(argument, l))]);
+			return structures.Read(argument.Pieces, argument.Type, Read);
 		}
 		Term address = Read(argument.Pieces[0]);
 		if (NativeState.GetStackOffset(address) is { } offset)
 		{
-			return terms.Aggregate(argument.Type, [.. leaves.Select(l => state.Frame.Load(terms, offset + l.Offset, l.Size))]);
+			return structures.Read(state.Frame, offset, argument.Type);
 		}
 		if (address.Contains(TermContents.RuntimeValue))
 		{
-			// This may be a structure that the method itself got as an argument.
+			// This may be an address of which nothing is known.
 			throw new StubException(StubReason.StructValue);
 		}
 		// Every caller copies such a structure to its own stack, so nothing else is the address of one.
 		return null;
-	}
-
-	private Term ReadLeaf(ArgumentPlacement argument, LayoutLeaf leaf)
-	{
-		foreach (PlacedPiece piece in argument.Pieces)
-		{
-			if (leaf.Offset >= piece.ValueOffset && leaf.Offset + leaf.Size <= piece.ValueOffset + piece.Size)
-			{
-				return terms.Extract(Read(piece), (leaf.Offset - piece.ValueOffset) * 8, leaf.Type.Width);
-			}
-		}
-		throw new StubException(StubReason.UnknownTypeLayout, argument.Type.ToString());
 	}
 }

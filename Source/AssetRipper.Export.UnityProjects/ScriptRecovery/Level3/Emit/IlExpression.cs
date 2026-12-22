@@ -10,7 +10,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// </summary>
 /// <remarks>
 /// The operands run first, from left to right. Then the instructions of the expression itself do, in this order: check
-/// <see cref="Checked"/> for null, initialize <see cref="Initialized"/>, read <see cref="Loaded"/>, and cause <see cref="Effects"/>.
+/// <see cref="Checked"/> for null, initialize <see cref="Initialized"/>, read <see cref="Loads"/>, and cause <see cref="Effects"/>.
 /// The scheduler compares this with the effects of the method before it accepts a statement.
 /// </remarks>
 internal sealed class IlExpression
@@ -36,9 +36,9 @@ internal sealed class IlExpression
 	public ManagedType? Initialized { get; }
 
 	/// <summary>
-	/// The <see cref="TermKind.Load"/> whose value the instructions read from memory, or null.
+	/// The <see cref="TermKind.Load"/> terms whose values the instructions read from memory. There is one for each part of a structure.
 	/// </summary>
-	public Term? Loaded { get; }
+	public ImmutableArray<Term> Loads { get; }
 
 	/// <summary>
 	/// What the instructions do besides that.
@@ -49,7 +49,7 @@ internal sealed class IlExpression
 	/// An expression without observable steps of its own.
 	/// </summary>
 	public IlExpression(ImmutableArray<IlExpression> operands, params ImmutableArray<CilInstruction> instructions)
-		: this(operands, instructions, null, null, null, [])
+		: this(operands, instructions, null, null, [], [])
 	{
 	}
 
@@ -57,17 +57,25 @@ internal sealed class IlExpression
 	/// An expression with a single instruction that uses memory or has effects.
 	/// </summary>
 	public IlExpression(CilInstruction instruction, ImmutableArray<IlExpression> operands, Term? @checked, ManagedType? initialized, Term? loaded, params ImmutableArray<Effect> effects)
-		: this(operands, [instruction], @checked, initialized, loaded, effects)
+		: this(operands, [instruction], @checked, initialized, loaded is null ? [] : [loaded], effects)
 	{
 	}
 
-	private IlExpression(ImmutableArray<IlExpression> operands, ImmutableArray<CilInstruction> instructions, Term? @checked, ManagedType? initialized, Term? loaded, ImmutableArray<Effect> effects)
+	/// <summary>
+	/// An expression with a single instruction that uses a location, which can be a structure.
+	/// </summary>
+	public IlExpression(CilInstruction instruction, ImmutableArray<IlExpression> operands, Term? @checked, ManagedType? initialized, ImmutableArray<Term> loads, params ImmutableArray<Effect> effects)
+		: this(operands, [instruction], @checked, initialized, loads, effects)
+	{
+	}
+
+	private IlExpression(ImmutableArray<IlExpression> operands, ImmutableArray<CilInstruction> instructions, Term? @checked, ManagedType? initialized, ImmutableArray<Term> loads, ImmutableArray<Effect> effects)
 	{
 		Operands = operands;
 		Instructions = instructions;
 		Checked = @checked;
 		Initialized = initialized;
-		Loaded = loaded;
+		Loads = loads;
 		Effects = effects;
 	}
 

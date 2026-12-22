@@ -61,7 +61,6 @@ internal class StubReasonTests
 		ManagedType numbers = Game.Model.GetArrayType(Game.Int32);
 		ManagedType reference = Game.Model.GetByReferenceType(Game.Int32);
 		ManagedMethod clear = fixture.AddMethod(Game.FindType("Box`1").Definition!, "Clear", MethodAttributes.Public, null);
-		ManagedMethod useAll = fixture.AddMethod("Use", null, Game.Point);
 		ManagedMethod useReference = Game.FindMethod("Unit", "AddTo");
 
 		using (Assert.Multiple())
@@ -72,7 +71,7 @@ internal class StubReasonTests
 			await Assert.That(Find(Game.Int32, [Game.Int32], (t, r) => t.IfThenElse(t.IsZero(t.Argument(1, Game.Int32)), t.Constant(5, 32), t.Argument(1, Game.Int32)))).IsEqualTo(StubReason.ControlFlow);
 			await Assert.That(Find(Game.Int32, [reference], (t, r) => r.Load(t.Argument(1, reference), Game.Int32))).IsEqualTo(StubReason.ByReference);
 			await Assert.That(Find((t, r) => r.Call(0, useReference, [Self(t), t.FieldAddress(Self(t), Game.FindField("Unit", "health"))]))).IsEqualTo(StubReason.ByReference);
-			await Assert.That(Find(null, [Game.Point], (t, r) => r.Call(0, useAll, [Self(t), t.Argument(1, Game.Point)]))).IsEqualTo(StubReason.StructValue);
+			await Assert.That(Find(Game.Int32, [Game.Point], (t, r) => t.Member(t.Argument(1, Game.Point), 0, Game.Int32))).IsEqualTo(StubReason.UnknownTypeLayout);
 			await Assert.That(Find(Game.Model.GetManagedType(Game.Int32.Signature.MakePointerType()), [], (t, r) => t.Constant(0, 64))).IsEqualTo(StubReason.UnsafeCode);
 			await Assert.That(Find(Game.Model.ObjectType, [], (t, r) => t.TypeHandle(Game.Unit))).IsEqualTo(StubReason.NotExpressible);
 			await Assert.That(Find((t, r) => r.Call(0, clear, [Other(t)]))).IsEqualTo(StubReason.GenericCode);

@@ -435,13 +435,48 @@ internal class IlEvaluatorTests
 		using (Assert.Multiple())
 		{
 			await Refuse(ProofObligation.KnownInstructions, method, new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Stelem_Ref), new(CilOpCodes.Ret));
-			await Refuse(ProofObligation.KnownInstructions, method, new(CilOpCodes.Ldarga_S, (byte)1), new(CilOpCodes.Pop), new(CilOpCodes.Ret));
 			await Refuse(ProofObligation.KnownInstructions, method, new(CilOpCodes.Ldtoken, point.Definition), new(CilOpCodes.Pop), new(CilOpCodes.Ret));
 			await Refuse(ProofObligation.KnownInstructions, method, new(CilOpCodes.Ldstr, "a"), new(CilOpCodes.Unbox_Any, game.Int32.Definition), new(CilOpCodes.Pop), new(CilOpCodes.Ret));
 			await Refuse(ProofObligation.ValidBody, method, new(CilOpCodes.Volatile), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Pop), new(CilOpCodes.Ret));
 			await Refuse(ProofObligation.ValidBody, method, new(CilOpCodes.Ldarg_1), new(CilOpCodes.Callvirt, point.Definition), new(CilOpCodes.Pop), new(CilOpCodes.Ret));
 			await Refuse(ProofObligation.ValidBody, method, new(CilOpCodes.Ldarg_S, (byte)9), new(CilOpCodes.Pop), new(CilOpCodes.Ret));
 			await Refuse(ProofObligation.DefinedValues, method, new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Clt_Un), new(CilOpCodes.Pop), new(CilOpCodes.Ret));
+		}
+	}
+
+	/// <summary>
+	/// A pointer to a local or argument that nobody else sees is only another way to use it.
+	/// </summary>
+	[Test]
+	public async Task AnArgumentCanBeChangedThroughItsAddress()
+	{
+		ManagedType spot = game.FindType("Spot");
+		ManagedMethod method = samples.AddMethod("Change", spot, spot, game.Int32);
+		ManagedField place = game.FindField("Spot", "place");
+		ManagedField x = game.FindField("Point", "X");
+		ManagedField y = game.FindField("Point", "Y");
+
+		using (Assert.Multiple())
+		{
+			// spot.place.Y = number; return spot;
+			await Expect(method, r => terms.Aggregate(spot, [Member(0, game.Int32), terms.Argument(1, game.Int32), Member(2, game.Single), Member(3, game.Unit)]),
+				new(CilOpCodes.Ldarga_S, (byte)0), new(CilOpCodes.Ldflda, place.Definition), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Stfld, y.Definition), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ret));
+			// spot.place = default(Point); return spot;
+			await Expect(method, r => terms.Aggregate(spot, [terms.Constant(0, 32), terms.Constant(0, 32), Member(2, game.Single), Member(3, game.Unit)]),
+				new(CilOpCodes.Ldarga_S, (byte)0), new(CilOpCodes.Ldflda, place.Definition), new(CilOpCodes.Initobj, game.Point.Definition), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ret));
+			// The value on the stack was read before.
+			await Expect(method, r => terms.Argument(0, spot),
+				new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldarga_S, (byte)0), new(CilOpCodes.Initobj, spot.Definition), new(CilOpCodes.Ret));
+			// *&number = 5, and spot.place.X read through the address
+			await Expect(samples.AddMethod("Read", game.Int32, spot, game.Int32), r => terms.Subtract(terms.Constant(5, 32), Member(0, game.Int32)),
+				new(CilOpCodes.Ldarga_S, (byte)1), new(CilOpCodes.Ldc_I4_5), new(CilOpCodes.Stind_I4), new(CilOpCodes.Ldarga_S, (byte)1), new(CilOpCodes.Ldind_I4),
+				new(CilOpCodes.Ldarga_S, (byte)0), new(CilOpCodes.Ldflda, place.Definition), new(CilOpCodes.Ldfld, x.Definition), new(CilOpCodes.Sub), new(CilOpCodes.Ret));
+			await Refuse(ProofObligation.ValidBody, method, new(CilOpCodes.Ldarga_S, (byte)0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Stfld, x.Definition), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ret));
+		}
+
+		Term Member(int index, ManagedType type)
+		{
+			return terms.Member(terms.Argument(0, spot), index, type);
 		}
 	}
 

@@ -38,7 +38,7 @@ internal sealed class FlowSamples
 	/// </summary>
 	public ImmutableArray<ProofSample> GetAll()
 	{
-		return [Fibonacci(), Digits(), Drain(), Serve(), Pairs(), AreBothPositive(), IsNegative(), Finish(), Restore(), Clamp()];
+		return [Fibonacci(), Digits(), Drain(), Serve(), Pairs(), AreBothPositive(), IsNegative(), Finish(), Restore(), Clamp(), Park()];
 	}
 
 	/// <summary><c>static int Fibonacci(int n) { int a = 0, b = 1; for (int i = 0; i &lt; n; i++) { int c = a + b; a = b; b = c; } return a; }</c></summary>
@@ -67,6 +67,44 @@ internal sealed class FlowSamples
 			],
 			[game.Int32, game.Int32, game.Int32],
 			t => [new CutPoint(0, 0, []), new CutPoint(1, 6, [.. Enumerable.Range(0, 3).Select(i => new LocalBinding(i, t.Symbol(1, i, 32, game.Int32)))])],
+			[]);
+	}
+
+	/// <summary><c>static void Park(Unit unit, Spot spot, int count) { Point place = count != 0 ? spot.place : default; unit.position = place; }</c></summary>
+	/// <remarks>
+	/// The machine code has a register for each field of the structure where the ways meet, the IL has one local.
+	/// </remarks>
+	public ProofSample Park()
+	{
+		ManagedType spot = game.FindType("Spot");
+		ManagedMethod method = samples.AddMethod("Park", Void, game.Unit, spot, game.Int32);
+		ManagedField position = game.FindField("Unit", "position");
+		return new ProofSample(method,
+			t =>
+			{
+				Term unit = t.Argument(0, game.Unit);
+				Term x = t.Symbol(3, 0, 32, game.Int32);
+				Term y = t.Symbol(3, 1, 32, game.Int32);
+				return ProofSamples.Method(method, t,
+					Block(t, 0, [], [], r => BlockExit.Branch(t.IsZero(t.Argument(2, game.Int32)), new BlockEdge(2, []), new BlockEdge(1, []))),
+					Block(t, 1, [], [], r => BlockExit.Jump(new BlockEdge(3, [t.Member(t.Argument(1, spot), 0, game.Int32), t.Member(t.Argument(1, spot), 1, game.Int32)]))),
+					Block(t, 2, [], [], r => BlockExit.Jump(new BlockEdge(3, [t.Constant(0, 32), t.Constant(0, 32)]))),
+					Block(t, 3, [x, y], [], r =>
+					{
+						r.CheckNotNull(0, unit);
+						r.Store(0, t.FieldAddress(t.FieldAddress(unit, position), game.FindField("Point", "Y")), game.Int32, y);
+						r.Store(0, t.FieldAddress(t.FieldAddress(unit, position), game.FindField("Point", "X")), game.Int32, x);
+						return BlockExit.Return(null);
+					}));
+			},
+			[
+				new(CilOpCodes.Ldarg_2), new(CilOpCodes.Brfalse_S, 6),
+				new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ldfld, game.FindField("Spot", "place").Definition), new(CilOpCodes.Stloc_0), new(CilOpCodes.Br_S, 8),
+				new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Initobj, game.Point.Definition),
+				new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldloc_0), new(CilOpCodes.Stfld, position.Definition), new(CilOpCodes.Ret),
+			],
+			[game.Point],
+			t => [new CutPoint(0, 0, []), new CutPoint(3, 8, [new LocalBinding(0, t.Aggregate(game.Point, [t.Symbol(3, 0, 32, game.Int32), t.Symbol(3, 1, 32, game.Int32)]))])],
 			[]);
 	}
 

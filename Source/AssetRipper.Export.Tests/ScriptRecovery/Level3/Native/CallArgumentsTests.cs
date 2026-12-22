@@ -92,13 +92,13 @@ internal class CallArgumentsTests
 		Term? copy = Read(placement);
 		state.Write(Register.RDX, terms.Constant(5, 64));
 		Term? number = Read(placement);
-		state.Write(Register.RDX, terms.Runtime(new RuntimeValue(RuntimeValueKind.StructureArgument, 1), 64));
+		state.Write(Register.RDX, terms.Runtime(new RuntimeValue(RuntimeValueKind.StaticFields, game.Unit), 64));
 
 		using (Assert.Multiple())
 		{
 			await Assert.That(copy).IsSameReferenceAs(terms.Aggregate(game.Point, [x, y]));
 			await Assert.That(number).IsNull().Because("a number is not the address of a structure");
-			await Assert.That(() => Read(placement)).Throws<StubException>().Because("it may be one that the caller got itself");
+			await Assert.That(() => Read(placement)).Throws<StubException>().Because("nothing says what is there");
 		}
 	}
 

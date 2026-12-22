@@ -80,6 +80,27 @@ internal sealed class IlMemory
 		return parts.Length == 1 ? parts[0] : throw new StubException(StubReason.UnknownTypeLayout, field.Owner.ToString());
 	}
 
+	/// <summary>
+	/// A structure with another value in one of its fields, or in a field of a structure in it.
+	/// </summary>
+	/// <param name="structure">The structure.</param>
+	/// <param name="path">The fields on the way, at least one.</param>
+	/// <param name="value">The value.</param>
+	public Term SetField(Term structure, ImmutableArray<ManagedField> path, Term value)
+	{
+		ImmutableArray<LayoutLeaf> leaves = GetLeaves(path[0].Owner);
+		ManagedType type = path[^1].Type;
+		int count = 0;
+		ImmutableArray<Term>.Builder parts = ImmutableArray.CreateBuilder<Term>(leaves.Length);
+		for (int i = 0; i < leaves.Length; i++)
+		{
+			bool isInField = leaves[i].Path.AsSpan().StartsWith(path.AsSpan());
+			parts.Add(!isInField ? terms.Member(structure, i, leaves[i].Type) : type.Kind is ManagedTypeKind.Struct ? terms.Member(value, count, leaves[i].Type) : value);
+			count += isInField ? 1 : 0;
+		}
+		return count > 0 ? terms.Aggregate(path[0].Owner, parts.MoveToImmutable()) : throw new StubException(StubReason.UnknownTypeLayout, path[0].Owner.ToString());
+	}
+
 	private Term Create(ManagedType type, Func<int, Term> createLeaf)
 	{
 		return type.Kind is ManagedTypeKind.Struct
