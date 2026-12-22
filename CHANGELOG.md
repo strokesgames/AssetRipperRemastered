@@ -6,7 +6,7 @@ Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own 
 
 ### Changed
 
-- An asset whose export throws no longer ends the whole export: the failure is logged and the export continues with the next asset. A cancelled export, exhausted memory and a full disk still end it.
+- An asset whose export throws no longer ends the whole export: the failure is logged and the export continues with the next asset. The export then says that it is incomplete and how many collections are missing, in the log, on the Commands page and in the `failed` field of the job status; it fails when every collection threw. A cancelled export, exhausted memory and a full disk still end it.
 - Cpp2IL is updated to 1.0.10, which reads IL2CPP metadata version 112 (Unity 6000.7) and more kinds of game binaries. Member attributes of IL2CPP games made before Unity 2021.3 are read without analyzing native code, and a member whose attributes cannot be read no longer stops the scripts of the whole game from loading.
 
 ### Removed
@@ -18,6 +18,7 @@ Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own 
 - Resources assets whose names contain a period keep their whole name: `Sample.creature` was exported as `Sample.creature.creature`, which Unity did not import as a text asset.
 - Submeshes with a base vertex are exported correctly to glTF; they were built from the wrong vertices.
 - Loading or exporting on several threads could fail when the temporary directory was used for the first time.
+- An asset whose exporter gives up after it has created its file no longer leaves an empty or partial file behind, for example an empty `.shader` file for an old shader without a SubShader, or a partial `.glb` file in the primary content export.
 
 ## 2.0.0-remastered.3 - 2026-12-16
 
