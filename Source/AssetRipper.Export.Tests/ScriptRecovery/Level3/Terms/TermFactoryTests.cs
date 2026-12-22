@@ -204,6 +204,27 @@ internal class TermFactoryTests
 		}
 	}
 
+	[Test]
+	public async Task RepeatedSquaringReachesALimit()
+	{
+		// Sixty squarings are sixty instructions, but the product would have 2^60 factors.
+		Term product = factory.Unknown(32);
+		StubReason? reason = null;
+		try
+		{
+			for (int i = 0; i < 60; i++)
+			{
+				product = factory.Multiply(product, product);
+			}
+		}
+		catch (StubException exception)
+		{
+			reason = exception.Reason;
+		}
+
+		await Assert.That(reason).IsEqualTo(StubReason.WorkLimit);
+	}
+
 	private static StubReason? Exceed(EngineLimits limits)
 	{
 		TermFactory factory = new(limits);
