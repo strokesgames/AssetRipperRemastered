@@ -109,6 +109,10 @@ internal sealed class TermEvaluator
 					return a[0] != 0 ? a[1] : a[2];
 				case TermKind.ConvertSignedToFloat:
 					return ConvertToFloat(a[0], argumentWidth, width);
+				case TermKind.ConvertFloatToSigned:
+					return ConvertToInteger(ToDouble(a[0], argumentWidth), width);
+				case TermKind.ConvertFloat:
+					return FromDouble(ToDouble(a[0], argumentWidth), width);
 				default:
 					return ComputeFloat(term.Kind, [.. a.Select(x => ToDouble(x, argumentWidth))], width);
 			}
@@ -147,6 +151,16 @@ internal sealed class TermEvaluator
 		}
 		long signed = (long)number;
 		return width == 32 ? BitConverter.SingleToUInt32Bits(signed) : BitConverter.DoubleToUInt64Bits(signed);
+	}
+
+	/// <summary>
+	/// Rounds towards zero. A number that does not fit gives the smallest integer.
+	/// </summary>
+	private static UInt128 ConvertToInteger(double value, int width)
+	{
+		double limit = Math.Pow(2, width - 1);
+		double integer = Math.Truncate(value);
+		return integer >= -limit && integer < limit ? unchecked((UInt128)(Int128)integer) : UInt128.One << (width - 1);
 	}
 
 	private static double ToDouble(UInt128 bits, int width)
