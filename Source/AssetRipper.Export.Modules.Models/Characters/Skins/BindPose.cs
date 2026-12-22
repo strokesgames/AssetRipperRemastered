@@ -12,41 +12,69 @@ namespace AssetRipper.Export.Modules.Models.Characters.Skins;
 /// Blender takes the original pose of a bone from its bind matrix, but only when the parent of the bone has a bind matrix as well.
 /// Without that, it uses the pose of the file, and puts the vertices between such a bone and another one to a wrong place. It
 /// also has only one bind matrix for each bone, the one of the last mesh, although every mesh has a space of its own. So the
-/// last mesh of an armature gets all bones of it, with matrices for its space.
+/// last mesh of an armature gets all bones of it, with matrices for its space. This includes the nodes that <see cref="SkinBinding"/>
+/// adds for one of the other meshes.
 /// </remarks>
-/// <param name="model">The file, with all its nodes.</param>
-/// <param name="bones">Everything that Blender turns into a bone of the armature.</param>
-internal sealed class BindPose(CharacterModel model, IReadOnlySet<ITransform> bones)
+internal sealed class BindPose
 {
+	private readonly CharacterModel model;
+
+	/// <summary>
+	/// The place of every bone of the armature in their order.
+	/// </summary>
+	private readonly Dictionary<ITransform, int> order = new();
+
+	/// <summary>
+	/// The bones below each bone of the armature.
+	/// </summary>
+	private readonly ILookup<ITransform?, ITransform> children;
+
+	private readonly IReadOnlyList<SkinBones> skeletons;
+
+	/// <summary>
+	/// The indices of the skeletons that name a bone.
+	/// </summary>
+	private readonly ILookup<ITransform, int> skeletonsByBone;
+
 	/// <summary>
 	/// The inverse bind matrices of the bones, for the space of the last mesh.
 	/// </summary>
 	private readonly Dictionary<ITransform, Matrix4x4> matrices = new();
 
+	private readonly HashSet<int> addedSkeletons = [];
+
+	/// <summary>
+	/// The indices of the skeletons that name a bone with a matrix. They can have been added in the meantime.
+	/// </summary>
+	private readonly PriorityQueue<int, int> connectedSkeletons = new();
+
+	/// <summary>
+	/// The bones that got a matrix or whose parents got one. The other side can have got one in the meantime.
+	/// </summary>
+	private readonly PriorityQueue<ITransform, int> openBones = new();
+
+	/// <param name="model">The file, with all its nodes.</param>
+	/// <param name="bones">Everything that Blender turns into a bone of the armature.</param>
+	/// <param name="skeletons">The bones of all meshes of the armature, in the order of the file.</param>
+	private BindPose(CharacterModel model, IEnumerable<ITransform> bones, IReadOnlyList<SkinBones> skeletons)
+	{
+		this.model = model;
+		this.skeletons = skeletons;
+		foreach (ITransform bone in bones)
+		{
+			order.Add(bone, order.Count);
+		}
+		children = order.Keys.ToLookup(bone => bone.Father_C4P);
+		skeletonsByBone = skeletons.SelectMany((skeleton, i) => skeleton.Matrices.Keys.Select(bone => (Bone: bone, Index: i))).ToLookup(pair => pair.Bone, pair => pair.Index);
+	}
+
 	/// <summary>
 	/// Adds the missing bones to the skeleton of the last mesh.
 	/// </summary>
-	/// <param name="skeletons">The bones of all meshes of the armature, in the order of the file.</param>
-	public void Complete(IReadOnlyList<SkinBones> skeletons)
+	/// <inheritdoc cref="BindPose(CharacterModel, IEnumerable{ITransform}, IReadOnlyList{SkinBones})"/>
+	public static void Complete(CharacterModel model, IEnumerable<ITransform> bones, IReadOnlyList<SkinBones> skeletons)
 	{
-		SkinBones last = skeletons[^1];
-		List<IReadOnlyDictionary<ITransform, Matrix4x4>> others = skeletons.SkipLast(1).Select(skeleton => skeleton.Matrices).ToList();
-		IReadOnlyDictionary<ITransform, Matrix4x4> next = last.Matrices;
-		while (true)
-		{
-			Add(next);
-			while (!others.Exists(IsConnected) && TryAddNeighbor())
-			{
-			}
-			if (others.Count == 0)
-			{
-				break;
-			}
-			// Without a connection, no vertex can be between these bones and the ones before.
-			next = others.Find(IsConnected) ?? others[0];
-			others.Remove(next);
-		}
-		last.OtherBones = matrices.Where(pair => !last.Matrices.ContainsKey(pair.Key)).Select(pair => new SkinBone(pair.Key, pair.Value)).ToArray();
+		new BindPose(model, bones, skeletons).Complete();
 	}
 
 	/// <summary>
@@ -56,22 +84,73 @@ internal sealed class BindPose(CharacterModel model, IReadOnlySet<ITransform> bo
 	/// <param name="matrix">The inverse bind matrix of the bone.</param>
 	public static Matrix4x4 GetParentMatrix(NodeBuilder node, Matrix4x4 matrix) => matrix * GetPlace(node);
 
-	private bool IsConnected(IReadOnlyDictionary<ITransform, Matrix4x4> skeleton) => skeleton.Keys.Any(matrices.ContainsKey);
+	private void Complete()
+	{
+		AddSkeleton(skeletons.Count - 1);
+		for (int i = 0; i < skeletons.Count; i++)
+		{
+			while (TryAddConnected() || TryAddNeighbor())
+			{
+			}
+			// Without a connection, no vertex can be between these bones and the ones before.
+			AddSkeleton(i);
+		}
+
+		SkinBones last = skeletons[^1];
+		last.OtherJoints.AddRange(matrices.Where(pair => !last.Matrices.ContainsKey(pair.Key)).Select(pair => (model.GetNode(pair.Key), pair.Value)));
+	}
 
 	/// <summary>
 	/// Adds the bones of a mesh, after a conversion from its space to the space of the last mesh.
 	/// </summary>
-	private void Add(IReadOnlyDictionary<ITransform, Matrix4x4> skeleton)
+	/// <param name="index">The index in <see cref="skeletons"/>. Nothing happens when these bones are there already.</param>
+	private void AddSkeleton(int index)
 	{
+		if (!addedSkeletons.Add(index))
+		{
+			return;
+		}
+
+		SkinBones skeleton = skeletons[index];
 		Matrix4x4 conversion = Matrix4x4.Identity;
-		if (skeleton.Keys.FirstOrDefault(matrices.ContainsKey) is { } shared && Matrix4x4.Invert(skeleton[shared], out Matrix4x4 bindMatrix))
+		if (skeleton.Matrices.Keys.FirstOrDefault(matrices.ContainsKey) is { } shared && Matrix4x4.Invert(skeleton.Matrices[shared], out Matrix4x4 bindMatrix))
 		{
 			conversion = matrices[shared] * bindMatrix;
 		}
-		foreach ((ITransform bone, Matrix4x4 matrix) in skeleton)
+		skeleton.Last = (skeletons[^1], conversion);
+		foreach ((ITransform bone, Matrix4x4 matrix) in skeleton.Matrices)
 		{
-			matrices.TryAdd(bone, conversion * matrix);
+			if (!matrices.ContainsKey(bone))
+			{
+				AddBone(bone, conversion * matrix);
+			}
 		}
+	}
+
+	private void AddBone(ITransform bone, Matrix4x4 matrix)
+	{
+		matrices.Add(bone, matrix);
+		foreach (int skeleton in skeletonsByBone[bone])
+		{
+			connectedSkeletons.Enqueue(skeleton, skeleton);
+		}
+		foreach (ITransform open in children[bone].Append(bone))
+		{
+			openBones.Enqueue(open, order[open]);
+		}
+	}
+
+	/// <summary>
+	/// Adds the bones of a mesh that names one of the bones before.
+	/// </summary>
+	private bool TryAddConnected()
+	{
+		if (!connectedSkeletons.TryDequeue(out int index, out _))
+		{
+			return false;
+		}
+		AddSkeleton(index);
+		return true;
 	}
 
 	/// <summary>
@@ -79,21 +158,21 @@ internal sealed class BindPose(CharacterModel model, IReadOnlySet<ITransform> bo
 	/// </summary>
 	private bool TryAddNeighbor()
 	{
-		foreach (ITransform bone in bones)
+		while (openBones.TryDequeue(out ITransform? bone, out _))
 		{
-			if (bone.Father_C4P is not { } parent || !bones.Contains(parent) || matrices.ContainsKey(bone) == matrices.ContainsKey(parent))
+			if (bone.Father_C4P is not { } parent || !order.ContainsKey(parent) || matrices.ContainsKey(bone) == matrices.ContainsKey(parent))
 			{
 				continue;
 			}
 			NodeBuilder node = model.GetNode(bone);
 			if (matrices.TryGetValue(bone, out Matrix4x4 matrix))
 			{
-				matrices.Add(parent, GetParentMatrix(node, matrix));
+				AddBone(parent, GetParentMatrix(node, matrix));
 				return true;
 			}
 			if (Matrix4x4.Invert(GetPlace(node), out Matrix4x4 inversePlace))
 			{
-				matrices.Add(bone, matrices[parent] * inversePlace);
+				AddBone(bone, matrices[parent] * inversePlace);
 				return true;
 			}
 		}

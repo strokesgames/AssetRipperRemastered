@@ -46,7 +46,7 @@ internal sealed class Armatures
 		ILookup<object, ITransform> bonesByArmature = bones.ToLookup(GetArmature);
 		foreach (IGrouping<object, SkinBones> group in skeletons.GroupBy(skeleton => GetArmature(skeleton.MovedBy[0])))
 		{
-			new BindPose(model, bonesByArmature[group.Key].ToHashSet()).Complete(group.ToArray());
+			BindPose.Complete(model, bonesByArmature[group.Key], group.ToArray());
 		}
 	}
 

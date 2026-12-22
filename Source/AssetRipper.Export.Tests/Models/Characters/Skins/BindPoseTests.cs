@@ -1,7 +1,11 @@
+using AssetRipper.Export.Modules.Models;
+using AssetRipper.Export.Modules.Models.Characters;
 using AssetRipper.Numerics;
 using AssetRipper.SourceGenerated.Classes.ClassID_4;
+using AssetRipper.SourceGenerated.Classes.ClassID_43;
 using AssetRipper.SourceGenerated.Extensions;
 using SharpGLTF.Schema2;
+using System.Diagnostics;
 using System.Numerics;
 
 namespace AssetRipper.Export.Tests.Models.Characters.Skins;
@@ -117,6 +121,41 @@ internal class BindPoseTests
 	}
 
 	/// <summary>
+	/// The nodes for a missing bone and for the second bind matrix of a bone belong to one mesh. Their parents get the matrix of the
+	/// last mesh, whose space is another one, so the last mesh has to name these nodes as well.
+	/// </summary>
+	[Test]
+	[Arguments("missing", "Hips, Belt, Neck, Character, Holder, Spine, Missing bone, Missing bone (2), Missing bone (scale)")]
+	[Arguments("repeated", "Hips, Belt, Neck, Holder, Spine, Neck (2), Neck (3)")]
+	public async Task TheLastMeshAlsoHasTheNodesThatOnlyOneMeshNeeds(string kind, string expected)
+	{
+		ModelTestGame game = new();
+		ITransform root = CreateSkeleton(game, out Dictionary<string, ITransform> objects);
+		ITransform? other = kind == "missing" ? null : objects["Neck"];
+		Matrix4x4 space = Matrix4x4.CreateScale(100) * Matrix4x4.CreateFromYawPitchRoll(1, 2, 3) * Matrix4x4.CreateTranslation(1, 2, 3);
+		MeshData data = SkinTestMesh.CreateSkinned(4, SkinTestMesh.Follow(0, 0.5f, 1), SkinTestMesh.Follow(1, 0.5f, 2), SkinTestMesh.Follow(2, 0.5f, 3)) with
+		{
+			BindPose =
+			[
+				space,
+				space * Matrix4x4.CreateTranslation(0, -4, 0),
+				space * Matrix4x4.CreateFromYawPitchRoll(0, 1, 0) * Matrix4x4.CreateTranslation(0, -5, 0),
+				space * Matrix4x4.CreateFromYawPitchRoll(3, 1, 0) * Matrix4x4.CreateTranslation(0, -6, 0),
+			],
+		};
+		game.AddSkinnedMesh(game.CreateObject("First", root), game.CreateMesh("First", data), objects["Hips"], objects["Neck"], other, other);
+		AddMesh(game, root, objects, "Last", "Hips Belt", Matrix4x4.CreateScale(0.5f));
+
+		SkinTestFile file = SkinTestFile.CreatePrefab(root);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(GetJointNames(file, "Last")).IsEqualTo(expected);
+			await Assert.That(GetLargestError(file.Content)).IsLessThan(1e-3f);
+		}
+	}
+
+	/// <summary>
 	/// Nothing says how the arms and the body stood when they were made, so they stay where they are in the file.
 	/// </summary>
 	[Test]
@@ -191,6 +230,38 @@ internal class BindPoseTests
 		SkinTestFile file = SkinTestFile.CreateScene(level);
 
 		await Assert.That(string.Join(" - ", ((string[])["Body 0", "Head 0", "Body 1", "Head 1"]).Select(name => GetJointNames(file, name)))).IsEqualTo("Hips, Belt - Hips, Belt - Hips, Belt - Hips, Belt");
+	}
+
+	/// <summary>
+	/// The node for a missing bone hangs below the root of the scene, and this makes the whole crowd one armature.
+	/// </summary>
+	[Test]
+	public async Task ALargeCrowdInOneArmatureIsNoProblem()
+	{
+		const int Characters = 800;
+		ModelTestGame game = new();
+		ITransform level = game.CreateObject("Level");
+		IMesh mesh = game.CreateMesh("Body", SkinTestMesh.CreateSkinned(3, SkinTestMesh.Follow(0), SkinTestMesh.Follow(1), SkinTestMesh.Follow(2)));
+		for (int i = 0; i < Characters; i++)
+		{
+			ITransform hips = game.CreateObject("Hips", level);
+			ITransform bone = hips;
+			for (int j = 0; j < 60; j++)
+			{
+				bone = game.CreateObject("Bone", bone);
+			}
+			game.AddSkinnedMesh(game.CreateObject("Body", level), mesh, hips, bone, null);
+		}
+
+		Stopwatch watch = Stopwatch.StartNew();
+		CharacterModel model = GlbLevelBuilder.BuildCharacterModel([level.GameObject_C4P!], true);
+		watch.Stop();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(model.SkinnedRenderers[^1].Bones.OtherJoints.Count).IsEqualTo(Characters * 61 - 1).Because("the last mesh names two of these bones itself, but not the level");
+			await Assert.That(watch.Elapsed.TotalSeconds).IsLessThan(30).Because("a search from the start for each bone takes more than a minute");
+		}
 	}
 
 	/// <summary>

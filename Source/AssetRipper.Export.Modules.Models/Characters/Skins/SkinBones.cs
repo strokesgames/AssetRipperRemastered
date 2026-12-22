@@ -69,9 +69,15 @@ internal sealed class SkinBones
 	public int[]? JointsByBone { get; }
 
 	/// <summary>
-	/// More bones for the skeleton of this renderer, which its mesh does not name, see <see cref="BindPose"/>.
+	/// More joints for the skeleton of this renderer, which its mesh does not name, see <see cref="BindPose"/>.
 	/// </summary>
-	public IReadOnlyList<SkinBone> OtherBones { get; set; } = [];
+	public List<(NodeBuilder Node, Matrix4x4 InverseBindMatrix)> OtherJoints { get; } = [];
+
+	/// <summary>
+	/// The skeleton of the last mesh in the same armature, and what brings a vertex from the space of that mesh into the space of
+	/// this one.
+	/// </summary>
+	public (SkinBones Skeleton, Matrix4x4 Conversion) Last { get; set; }
 
 	/// <summary>
 	/// The Transforms that belong to the bones with weights.
