@@ -2,7 +2,6 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
-using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
@@ -10,8 +9,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// Recognizes the branches that are not in the source: guards around the work of the runtime, and checks that throw.
 /// </summary>
 /// <remarks>
-/// Such a branch has only one way on which the method goes on. Everything else is a branch of the method itself, for which there is
-/// no support yet.
+/// Such a branch has only one way on which the method goes on. Everything else is a branch of the method itself.
 /// </remarks>
 internal sealed class IdiomPass
 {
@@ -20,41 +18,27 @@ internal sealed class IdiomPass
 	/// </summary>
 	private const int MetadataFlagWidth = 8;
 
+	private readonly LiftingContext context;
 	private readonly LifterServices services;
-	private readonly ImmutableArray<WriteBarrierCode> writeBarriers;
 	private readonly TermFactory terms;
 	private readonly ControlFlowGraph graph;
 	private readonly ManagedMemory memory;
 	private readonly EffectRecorder recorder;
 	private readonly ThrowBlocks throwBlocks;
-	private readonly ImmutableArray<bool> decisions;
 	private int count;
 
 	/// <summary>
-	/// The number of guards so far after which the method has two copies of its rest.
+	/// Prepares a block.
 	/// </summary>
-	public int SplitCount { get; private set; }
-
-	/// <summary>
-	/// Prepares a method.
-	/// </summary>
-	/// <param name="services">What is known about the game.</param>
-	/// <param name="writeBarriers">The write barriers of which the method may contain copies.</param>
-	/// <param name="terms">The factory of the method.</param>
-	/// <param name="graph">The code of the method.</param>
-	/// <param name="memory">The memory of the method.</param>
-	/// <param name="recorder">The effects of the method.</param>
-	/// <param name="decisions">
-	/// For the first guards that <see cref="SplitCount"/> counts, whether to follow the way on which the code behind the guard runs.
-	/// All others are skipped.
-	/// </param>
-	public IdiomPass(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, TermFactory terms, ControlFlowGraph graph, ManagedMemory memory, EffectRecorder recorder, ImmutableArray<bool> decisions)
+	/// <param name="context">The method.</param>
+	/// <param name="memory">The memory of the block.</param>
+	/// <param name="recorder">The effects of the block.</param>
+	public IdiomPass(LiftingContext context, ManagedMemory memory, EffectRecorder recorder)
 	{
-		this.decisions = decisions;
-		this.services = services;
-		this.writeBarriers = writeBarriers;
-		this.terms = terms;
-		this.graph = graph;
+		this.context = context;
+		services = context.Services;
+		terms = context.Terms;
+		graph = context.Graph;
 		this.memory = memory;
 		this.recorder = recorder;
 		throwBlocks = new ThrowBlocks(services, graph);
@@ -65,9 +49,8 @@ internal sealed class IdiomPass
 	/// </summary>
 	/// <param name="state">The state at the branch.</param>
 	/// <param name="branch">The branch.</param>
-	/// <returns>The address of the next block, and the state there.</returns>
-	/// <exception cref="StubException">It is a branch of the method itself, or a guard that does something unexpected.</exception>
-	public (ulong Address, NativeState State) Resolve(NativeState state, in Instruction branch)
+	/// <exception cref="StubException">The condition is not understood, or it is a guard that does something unexpected.</exception>
+	public BranchResolution Resolve(NativeState state, in Instruction branch)
 	{
 		if (++count > terms.Limits.Guards)
 		{
@@ -80,55 +63,63 @@ internal sealed class IdiomPass
 		Term condition = X86Conditions.Get(terms, state.Flags, branch.ConditionCode);
 		ulong whenTrue = branch.NearBranchTarget;
 		ulong whenFalse = branch.NextIP;
+		if (whenTrue == whenFalse)
+		{
+			return BranchResolution.Continue(whenTrue, state);
+		}
 		if (TryDecide(condition, out bool isTrue))
 		{
-			return (isTrue ? whenTrue : whenFalse, state);
+			return BranchResolution.Continue(isTrue ? whenTrue : whenFalse, state);
 		}
-		if (throwBlocks.Find(whenTrue) is { } helper)
+		if (throwBlocks.Find(whenTrue) is { Role: not HelperRole.Throw } helper)
 		{
 			AddCheck((long)branch.IP, helper.Role, condition);
-			return (whenFalse, state);
+			return BranchResolution.Continue(whenFalse, state);
 		}
-		if (throwBlocks.Find(whenFalse) is { } otherHelper)
+		if (throwBlocks.Find(whenFalse) is { Role: not HelperRole.Throw } otherHelper)
 		{
 			AddCheck((long)branch.IP, otherHelper.Role, terms.Not(condition));
-			return (whenTrue, state);
+			return BranchResolution.Continue(whenTrue, state);
 		}
 		if (ValueRules.TryGetZeroTest(condition, out Term? tested, out bool isZeroIfTrue) && tested is { Kind: TermKind.Runtime, Tag: RuntimeValue value })
 		{
 			(ulong whenZero, ulong whenSet) = isZeroIfTrue ? (whenTrue, whenFalse) : (whenFalse, whenTrue);
 			switch (value)
 			{
-				case { Kind: RuntimeValueKind.GlobalVariable, Subject: ulong flag } when writeBarriers.FirstOrDefault(b => b.Flag == flag) is { } barrier:
-					return Enter(state, new WriteBarrierCopy(services, terms, graph, memory, barrier), whenSet, whenZero);
+				case { Kind: RuntimeValueKind.GlobalVariable, Subject: ulong flag } when context.WriteBarriers.FirstOrDefault(b => b.Flag == flag) is { } barrier:
+					return Enter(state, branch.IP, new WriteBarrierCopy(services, terms, graph, memory, barrier), whenSet, whenZero);
 				case { Kind: RuntimeValueKind.GlobalVariable, Subject: ulong flag } when tested.Width == MetadataFlagWidth:
-					return Enter(state, new MetadataGuard(services, terms, graph, memory, flag), whenZero, whenSet);
+					return Enter(state, branch.IP, new MetadataGuard(services, terms, graph, memory, flag), whenZero, whenSet);
 				case { Kind: RuntimeValueKind.ConstructorFinished, Subject: ManagedType type }:
-					return Enter(state, new ClassInitialization(services, terms, graph, memory, recorder, type, (long)branch.IP), whenZero, whenSet);
+					return Enter(state, branch.IP, new ClassInitialization(services, terms, graph, memory, recorder, type, (long)branch.IP), whenZero, whenSet);
 			}
 		}
-		throw Refuse(branch, condition);
+		CheckExpressible(condition);
+		return BranchResolution.Choose(condition, (whenTrue, state), (whenFalse, state));
 	}
 
 	/// <summary>
 	/// Goes past code of the runtime.
 	/// </summary>
-	private (ulong Address, NativeState State) Enter(NativeState state, RuntimeRegion region, ulong start, ulong end)
+	private BranchResolution Enter(NativeState state, ulong guard, RuntimeRegion region, ulong start, ulong end)
 	{
 		(ulong address, NativeState inner) = region.Run(state, start, end);
 		if (address == end)
 		{
-			return (end, NativeState.Merge(state, inner));
+			return BranchResolution.Continue(end, NativeState.Merge(state, inner));
 		}
 		// The two ways do not meet again, so the method must be followed once on each of them.
-		bool isEntered = SplitCount < decisions.Length && decisions[SplitCount];
-		SplitCount++;
-		if (isEntered)
+		if (context.Order.IsRepeated(guard))
 		{
-			return (address, inner);
+			// Each repetition could go another way, and nobody compares the states of the copies in between.
+			throw new StubException(StubReason.Loop, "two copies of the code after a guard");
+		}
+		if (context.Decisions.IsEntered(guard))
+		{
+			return BranchResolution.Continue(address, inner);
 		}
 		region.Skip();
-		return (end, state);
+		return BranchResolution.Continue(end, state);
 	}
 
 	/// <summary>
@@ -181,19 +172,16 @@ internal sealed class IdiomPass
 		}
 	}
 
-	private StubException Refuse(in Instruction branch, Term condition)
+	/// <summary>
+	/// Refuses the condition of a branch if IL cannot express it.
+	/// </summary>
+	private static void CheckExpressible(Term condition)
 	{
-		string? detail = null;
-		if (condition.Contains(TermContents.RuntimeValue))
+		if (condition.Contains(TermContents.RuntimeValue) && ValueRules.FindRuntimeValue(condition).ToException() is { Reason: StubReason.NotExpressible } exception)
 		{
-			StubException exception = ValueRules.FindRuntimeValue(condition).ToException();
-			if (exception.Reason is not StubReason.NotExpressible)
-			{
-				return exception;
-			}
-			detail = exception.Detail;
+			// The work of the runtime was not recognized.
+			throw new StubException(StubReason.ControlFlow, exception.Detail);
 		}
-		bool isBackward = graph.TryGetInnerTarget(branch, out ulong target) && target <= branch.IP;
-		return new StubException(isBackward ? StubReason.Loop : StubReason.ControlFlow, detail);
+		ValueRules.CheckExpressible(condition);
 	}
 }

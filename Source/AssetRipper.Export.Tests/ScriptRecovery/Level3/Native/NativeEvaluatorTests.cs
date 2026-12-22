@@ -187,43 +187,10 @@ internal class NativeEvaluatorTests
 	}
 
 	[Test]
-	public async Task ABranchOfTheMethodIsRefused()
+	public async Task CodeWithoutAKnownWayOnIsRefused()
 	{
-		ulong tick = harness.Binary.GetAddress(Game.FindMethod("Unit", "Tick"))!.Value;
 		(StubReason Reason, string Name, Action<Assembler> Assemble)[] samples =
 		[
-			(StubReason.ControlFlow, "forward", c =>
-			{
-				Label end = c.CreateLabel();
-				c.test(edx, edx);
-				c.je(end);
-				c.mov(__dword_ptr[rcx + 0x10], edx);
-				c.Label(ref end);
-				c.ret();
-			}),
-			(StubReason.Loop, "backward", c =>
-			{
-				Label start = c.CreateLabel();
-				c.Label(ref start);
-				c.dec(edx);
-				c.jne(start);
-				c.ret();
-			}),
-			(StubReason.Loop, "forever", c =>
-			{
-				Label start = c.CreateLabel();
-				c.nop();
-				c.Label(ref start);
-				c.nop();
-				c.jmp(start);
-			}),
-			(StubReason.Loop, "to the start", c => c.jmp(LifterHarness.Start)),
-			(StubReason.ControlFlow, "to another method", c =>
-			{
-				c.test(edx, edx);
-				c.je(tick);
-				c.ret();
-			}),
 			(StubReason.UnsupportedInstruction, "by a counter", c =>
 			{
 				Label end = c.CreateLabel();

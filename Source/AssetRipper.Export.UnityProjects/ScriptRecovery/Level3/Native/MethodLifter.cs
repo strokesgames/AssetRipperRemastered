@@ -35,34 +35,43 @@ internal sealed class MethodLifter : IMethodLifter
 	{
 		ValueRules.CheckSupported(method.ReturnType);
 		ControlFlowGraph graph = new(code, terms.Limits, services.IsFunction, services.NeverReturns);
-		LiftedBlock? result = null;
+		FlowOrder order = new(graph);
+		ImmutableArray<LiftedBlock>? result = null;
 		int passes = 0;
-		Stack<ImmutableArray<bool>> pending = new([[]]);
-		while (pending.TryPop(out ImmutableArray<bool> decisions))
+		Stack<GuardDecisions> pending = new([new GuardDecisions()]);
+		while (pending.TryPop(out GuardDecisions? decisions))
 		{
 			if (++passes > terms.Limits.Passes)
 			{
 				throw new StubException(StubReason.PassLimit);
 			}
-			NativeEvaluator evaluator = new(services, writeBarriers, silentDivisions, terms, method, graph, decisions);
-			LiftedBlock block = evaluator.Run();
-			result ??= block;
-			if (!AreSame(result, block))
+			LiftingContext context = new(services, writeBarriers, silentDivisions, terms, method, graph, order, decisions);
+			ImmutableArray<LiftedBlock> blocks = new BlockAssembly(context, new BlockDiscovery(context).Run()).Run();
+			result ??= blocks;
+			if (!AreSame(result.Value, blocks))
 			{
 				throw new StubException(StubReason.ControlFlow, "the ways after a guard differ");
 			}
-			// The guards after the given ones were skipped, so each of them is still to be entered.
-			for (int i = decisions.Length; i < evaluator.SplitCount; i++)
+			foreach (GuardDecisions others in decisions.GetOthers())
 			{
-				pending.Push([.. decisions, .. Enumerable.Repeat(false, i - decisions.Length), true]);
+				pending.Push(others);
 			}
 		}
-		return new LiftedMethod(method, terms, [], [result!]);
+		return new LiftedMethod(method, terms, [], result!.Value);
+	}
+
+	private static bool AreSame(ImmutableArray<LiftedBlock> a, ImmutableArray<LiftedBlock> b)
+	{
+		return a.Length == b.Length && a.Zip(b, AreSame).All(s => s);
 	}
 
 	private static bool AreSame(LiftedBlock a, LiftedBlock b)
 	{
-		return a.Exit.Kind == b.Exit.Kind && a.Exit.Value == b.Exit.Value
-			&& a.Effects.Length == b.Effects.Length && a.Effects.Zip(b.Effects, (x, y) => x.IsSameAs(y)).All(s => s);
+		return a.Parameters.SequenceEqual(b.Parameters)
+			&& a.KnownNonNull.SequenceEqual(b.KnownNonNull)
+			&& a.InitializedClasses.SequenceEqual(b.InitializedClasses)
+			&& a.Effects.Length == b.Effects.Length && a.Effects.Zip(b.Effects, (x, y) => x.IsSameAs(y)).All(s => s)
+			&& a.Exit.Kind == b.Exit.Kind && a.Exit.Value == b.Exit.Value
+			&& a.Exit.Edges.Length == b.Exit.Edges.Length && a.Exit.Edges.Zip(b.Exit.Edges, (x, y) => x.Target == y.Target && x.Arguments.SequenceEqual(y.Arguments)).All(s => s);
 	}
 }

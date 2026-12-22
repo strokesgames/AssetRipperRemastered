@@ -22,7 +22,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 	private static readonly HelperRole[] Roles =
 	[
 		HelperRole.InitializeMetadata, HelperRole.InitializeClass, HelperRole.AllocateObject, HelperRole.WriteBarrier, HelperRole.ThrowNullReference,
-		HelperRole.CheckNull, HelperRole.MemoryBarrier,
+		HelperRole.CheckNull, HelperRole.MemoryBarrier, HelperRole.Throw,
 	];
 
 	private readonly Dictionary<ulong, byte[]> code = [];
@@ -125,7 +125,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 	RuntimeHelper? IRuntimeHelpers.Find(ulong address)
 	{
 		return Roles.Where(r => GetHelper(r) == address)
-			.Select(r => new RuntimeHelper(address, r, r is HelperRole.ThrowNullReference))
+			.Select(r => new RuntimeHelper(address, r, r is HelperRole.ThrowNullReference or HelperRole.Throw))
 			.FirstOrDefault();
 	}
 

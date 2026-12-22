@@ -308,10 +308,10 @@ internal class RuntimeIdiomTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(Check(c => c.mov(__qword_ptr[rsp + 0x20], rcx))).IsNull().Because("the stack of the method is gone anyway");
-			await Assert.That(Check(c => c.mov(__dword_ptr[rcx + 0x10], 0))).IsEqualTo(StubReason.ControlFlow);
-			await Assert.That(Check(c => c.idiv(ecx))).IsEqualTo(StubReason.ControlFlow);
-			await Assert.That(Check(c => c.@lock.or(__dword_ptr[rsp], 0))).IsEqualTo(StubReason.ControlFlow);
-			await Assert.That(Check(c => c.call(harness.Binary.GetAddress(Game.FindMethod("Unit", "Enlist"))!.Value))).IsEqualTo(StubReason.ControlFlow);
+			await Assert.That(Check(c => c.mov(__dword_ptr[rcx + 0x10], 0))).IsEqualTo(StubReason.Throw);
+			await Assert.That(Check(c => c.idiv(ecx))).IsEqualTo(StubReason.UnsupportedInstruction);
+			await Assert.That(Check(c => c.@lock.or(__dword_ptr[rsp], 0))).IsEqualTo(StubReason.Throw);
+			await Assert.That(Check(c => c.call(harness.Binary.GetAddress(Game.FindMethod("Unit", "Enlist"))!.Value))).IsEqualTo(StubReason.Throw);
 		}
 	}
 
@@ -338,7 +338,7 @@ internal class RuntimeIdiomTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(proven).IsNull();
-			await Assert.That(unproven).IsEqualTo(StubReason.ControlFlow);
+			await Assert.That(unproven).IsEqualTo(StubReason.Throw);
 		}
 	}
 

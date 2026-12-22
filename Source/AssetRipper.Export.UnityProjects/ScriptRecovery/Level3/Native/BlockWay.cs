@@ -1,0 +1,143 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using Iced.Intel;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+
+/// <summary>
+/// What one way into a block brings along.
+/// </summary>
+/// <remarks>
+/// What was known about the block before counts as a way too. Then the knowledge about a block can only get less from one pass over
+/// the method to the next, and the passes come to an end.
+/// </remarks>
+internal sealed class BlockWay
+{
+	private readonly LiftingContext context;
+	private readonly NativeState? state;
+	private readonly Dictionary<StateLocation, KnownPart> parts = [];
+	private readonly IReadOnlySet<Term> nonNull;
+
+	/// <summary>
+	/// The bytes on the stack that belong to the same value, from the lower end of the stack.
+	/// </summary>
+	public IReadOnlyList<(int Start, int End)> StackRuns { get; }
+
+	/// <summary>
+	/// What the status flags say.
+	/// </summary>
+	public ComparisonFlags Flags { get; }
+
+	/// <summary>
+	/// The number of bits of the numbers that the flags compare, or 0.
+	/// </summary>
+	public int FlagWidth { get; }
+
+	/// <summary>
+	/// The references that are not null.
+	/// </summary>
+	public IEnumerable<Term> NonNull => nonNull;
+
+	/// <inheritdoc cref="FlowEdge.InitializedClasses"/>
+	public IReadOnlySet<ManagedType> InitializedClasses { get; }
+
+	/// <inheritdoc cref="FlowEdge.LoadedSlots"/>
+	public IReadOnlySet<ulong> LoadedSlots { get; }
+
+	/// <inheritdoc cref="FlowEdge.IsEverythingLoaded"/>
+	public bool IsEverythingLoaded { get; }
+
+	/// <summary>
+	/// A way through the method.
+	/// </summary>
+	public BlockWay(LiftingContext context, FlowEdge edge)
+	{
+		this.context = context;
+		state = edge.State;
+		nonNull = edge.NonNull;
+		InitializedClasses = edge.InitializedClasses;
+		LoadedSlots = edge.LoadedSlots;
+		IsEverythingLoaded = edge.IsEverythingLoaded;
+		// What is below the stack pointer is lost.
+		int lowest = NativeState.GetStackOffset(state.Read(Register.RSP)) is { } stackPointer ? stackPointer - context.RedZone : int.MaxValue;
+		StackRuns = [.. state.Frame.GetRuns().Where(r => r.Start >= lowest)];
+		(Flags, FlagWidth) = state.Flags switch
+		{
+			{ Comparison: { } integers, IsCarryCompared: true } => (ComparisonFlags.Integers, integers.Left.Width),
+			{ Comparison: { } integers } => (ComparisonFlags.IntegersWithoutCarry, integers.Left.Width),
+			{ FloatComparison: { } floats } => (ComparisonFlags.Floats, floats.Left.Width),
+			_ => (ComparisonFlags.None, 0),
+		};
+	}
+
+	/// <summary>
+	/// What was known about the block before.
+	/// </summary>
+	public BlockWay(LiftingContext context, BlockEntry previous)
+	{
+		this.context = context;
+		parts = previous.Parts.ToDictionary(p => p.Location);
+		nonNull = previous.NonNull.ToHashSet();
+		InitializedClasses = previous.InitializedClasses.ToHashSet();
+		LoadedSlots = previous.LoadedSlots.ToHashSet();
+		IsEverythingLoaded = previous.IsEverythingLoaded;
+		StackRuns = [.. previous.Parts.Where(p => p.Location.Kind is StateLocationKind.Stack).Select(p => (p.Location.Position, p.Location.Position + p.Value.Width / 8))];
+		Flags = previous.Flags;
+		FlagWidth = previous.Parts.FirstOrDefault(p => p.Location.Kind is StateLocationKind.Flag)?.Location.Width ?? 0;
+	}
+
+	/// <summary>
+	/// The lower bits of a place, as far as they are defined and can be used in the block, or null.
+	/// </summary>
+	public Term? GetKnown(StateLocation location)
+	{
+		if (state is null)
+		{
+			return FindPart(location);
+		}
+		Term value = location.Read(context.Terms, state);
+		if (context.IsPortable(value))
+		{
+			return value;
+		}
+		for (int width = location.Width; width >= 8; width /= 2)
+		{
+			Term low = context.Terms.Truncate(value, width);
+			if (!low.Contains(TermContents.Inexpressible))
+			{
+				return low;
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// Whether a value is certainly not null.
+	/// </summary>
+	public bool IsNonNull(Term reference)
+	{
+		return nonNull.Contains(reference) || context.Terms.IsZero(reference).IsZero;
+	}
+
+	private Term? FindPart(StateLocation location)
+	{
+		if (parts.TryGetValue(location, out KnownPart? part))
+		{
+			return part.Value;
+		}
+		if (location.Kind is not StateLocationKind.Stack)
+		{
+			return null;
+		}
+		// The place may have been a part of a larger one before.
+		foreach (KnownPart other in parts.Values)
+		{
+			int low = (location.Position - other.Location.Position) * 8;
+			if (other.Location.Kind is StateLocationKind.Stack && low >= 0 && low + location.Width <= other.Value.Width)
+			{
+				return context.Terms.Extract(other.Value, low, location.Width);
+			}
+		}
+		return null;
+	}
+}

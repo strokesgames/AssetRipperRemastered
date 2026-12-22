@@ -65,6 +65,25 @@ internal sealed class ManagedMemory : INativeMemory
 	}
 
 	/// <summary>
+	/// The addresses of the metadata slots that hold their handles.
+	/// </summary>
+	public IReadOnlySet<ulong> LoadedSlots => loadedSlots;
+
+	/// <summary>
+	/// Whether all metadata slots the method uses hold their handles.
+	/// </summary>
+	public bool IsEverythingLoaded => isEverythingLoaded;
+
+	/// <summary>
+	/// Starts with the metadata slots that an earlier block has loaded.
+	/// </summary>
+	public void RestoreLoaded(IEnumerable<ulong> slots, bool isEverything)
+	{
+		loadedSlots.UnionWith(slots);
+		isEverythingLoaded = isEverything;
+	}
+
+	/// <summary>
 	/// Whether a write barrier for an address makes sense: the method has stored a reference there, or it is on its own stack, where
 	/// the generated code has barriers for the fields of structures too.
 	/// </summary>

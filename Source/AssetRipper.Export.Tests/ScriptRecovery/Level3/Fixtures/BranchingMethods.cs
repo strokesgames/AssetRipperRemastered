@@ -325,15 +325,16 @@ internal static class BranchingMethods
 			{
 				Term count = terms.Argument(0, game.Int32);
 				Term zero = terms.Constant(0, 32);
-				Term sum = terms.Symbol(1, 0, 32, null);
-				Term index = terms.Symbol(1, 1, 32, null);
-				Term result = terms.Symbol(2, 0, 32, null);
+				Term sum = terms.Symbol(2, 0, 32, null);
+				Term index = terms.Symbol(2, 1, 32, null);
+				Term result = terms.Symbol(3, 0, 32, null);
 				Term next = terms.Add(index, terms.Constant(1, 32));
 				return
 				[
-					Block(terms, 0, [], [], r => BlockExit.Branch(terms.Not(terms.Less(true, zero, count)), new BlockEdge(2, [zero]), new BlockEdge(1, [zero, zero]))),
-					Block(terms, 1, [sum, index], [], r => BlockExit.Branch(terms.Less(true, next, count), new BlockEdge(1, [terms.Add(sum, index), next]), new BlockEdge(2, [terms.Add(sum, index)]))),
-					Block(terms, 2, [result], [], r => BlockExit.Return(result)),
+					Block(terms, 0, [], [], r => BlockExit.Branch(terms.Not(terms.Less(true, zero, count)), new BlockEdge(3, [zero]), new BlockEdge(1, []))),
+					Block(terms, 1, [], [], r => BlockExit.Jump(new BlockEdge(2, [zero, zero]))),
+					Block(terms, 2, [sum, index], [], r => BlockExit.Branch(terms.Less(true, next, count), new BlockEdge(2, [terms.Add(sum, index), next]), new BlockEdge(3, [terms.Add(sum, index)]))),
+					Block(terms, 3, [result], [], r => BlockExit.Return(result)),
 				];
 			},
 			[
@@ -349,8 +350,9 @@ internal static class BranchingMethods
 			terms =>
 			[
 				new CutPoint(0, 0, []),
-				new CutPoint(1, 7, [new LocalBinding(0, terms.Symbol(1, 0, 32, null)), new LocalBinding(1, terms.Symbol(1, 1, 32, null))]),
-				new CutPoint(2, 18, [new LocalBinding(0, terms.Symbol(2, 0, 32, null))]),
+				new CutPoint(1, 5, [new LocalBinding(0, terms.Constant(0, 32))]),
+				new CutPoint(2, 7, [new LocalBinding(0, terms.Symbol(2, 0, 32, null)), new LocalBinding(1, terms.Symbol(2, 1, 32, null))]),
+				new CutPoint(3, 18, [new LocalBinding(0, terms.Symbol(3, 0, 32, null))]),
 			]);
 	}
 

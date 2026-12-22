@@ -9,16 +9,16 @@ using System.Collections.Immutable;
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
 /// <summary>
-/// Follows the machine code of one method from its entry to its end and records what it does.
+/// Follows the machine code of one block of a method and records what it does.
 /// </summary>
 /// <remarks>
-/// Methods without branches of their own are supported, so there is one way through the code once <see cref="IdiomPass"/> has resolved
-/// the branches that the runtime needs. Every instruction on the way is executed. One that is not understood ends the attempt.
+/// A block goes on as long as there is one way through the code, once <see cref="IdiomPass"/> has resolved the branches that the
+/// runtime needs. Every instruction on the way is executed. One that is not understood ends the attempt for the whole method.
 /// </remarks>
 internal sealed class NativeEvaluator
 {
+	private readonly LiftingContext context;
 	private readonly LifterServices services;
-	private readonly SilentDivisions silentDivisions;
 	private readonly TermFactory terms;
 	private readonly ManagedMethod method;
 	private readonly ControlFlowGraph graph;
@@ -26,49 +26,65 @@ internal sealed class NativeEvaluator
 	private readonly EffectRecorder recorder;
 	private readonly ManagedMemory memory;
 	private readonly IdiomPass idioms;
+	private readonly HashSet<ulong> visited = [];
 	private NativeState state;
-	private bool hasUnprovenDivision;
 	private int silentCallCount;
 
 	/// <summary>
-	/// The number of guards on the way after which the method has two copies of its rest.
+	/// The effects of the block so far.
 	/// </summary>
-	public int SplitCount => idioms.SplitCount;
+	public IReadOnlyList<Effect> Effects => recorder.Effects;
 
 	/// <summary>
-	/// Prepares a method.
+	/// Whether the block can fail at a place where the compiler did not expect it.
 	/// </summary>
-	/// <param name="services">What is known about the game.</param>
-	/// <param name="writeBarriers">The write barriers of which the method may contain copies.</param>
-	/// <param name="silentDivisions">The methods that can fail although their callers do not expect it.</param>
-	/// <param name="terms">The factory of the method.</param>
-	/// <param name="method">The method.</param>
-	/// <param name="graph">Its code.</param>
-	/// <param name="decisions">Which way to go at the first guards that <see cref="SplitCount"/> counts. The others are skipped.</param>
-	public NativeEvaluator(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, SilentDivisions silentDivisions, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, ImmutableArray<bool> decisions)
+	public bool HasUnprovenDivision { get; private set; }
+
+	/// <summary>
+	/// Whether the block does anything across which the compiler could have moved such a failure.
+	/// </summary>
+	public bool HasOtherEffects => recorder.Effects.Count(e => e.Kind is not EffectKind.ThrowIf) > silentCallCount;
+
+	/// <summary>
+	/// Prepares a block.
+	/// </summary>
+	/// <param name="context">The method.</param>
+	/// <param name="block">The number of the block.</param>
+	/// <param name="start">What is known when it starts, or null for the start of the method.</param>
+	public NativeEvaluator(LiftingContext context, int block, BlockEntry? start)
 	{
-		this.services = services;
-		this.silentDivisions = silentDivisions;
-		this.terms = terms;
-		this.method = method;
-		this.graph = graph;
-		entry = new MethodEntry(method, services.Convention, terms);
-		recorder = new EffectRecorder(terms, 0, EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method));
+		this.context = context;
+		services = context.Services;
+		terms = context.Terms;
+		method = context.Method;
+		graph = context.Graph;
+		entry = context.Entry;
+		recorder = start is null
+			? new EffectRecorder(terms, block, EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method))
+			: new EffectRecorder(terms, block, start.NonNull, start.InitializedClasses);
 		memory = new ManagedMemory(services, terms, recorder);
-		idioms = new IdiomPass(services, writeBarriers, terms, graph, memory, recorder, decisions);
-		state = entry.CreateState();
+		idioms = new IdiomPass(context, memory, recorder);
+		state = start is null ? entry.CreateState() : start.CreateState(context);
+		if (start is not null)
+		{
+			memory.RestoreLoaded(start.LoadedSlots, start.IsEverythingLoaded);
+		}
 	}
 
 	/// <summary>
-	/// Lifts the method to its only block.
+	/// Follows the block until it ends. If it ends with a jump to a boundary, it can be continued there.
 	/// </summary>
+	/// <param name="address">Where to start or to continue.</param>
+	/// <param name="isBoundary">Whether another block may start at an address.</param>
 	/// <exception cref="StubException">Something is not understood or not enabled.</exception>
-	public LiftedBlock Run()
+	public BlockFlow Run(ulong address, Func<ulong, bool> isBoundary)
 	{
-		HashSet<ulong> visited = [];
-		ulong address = graph.Address;
-		BlockExit? exit = null;
-		while (exit is null)
+		if (!graph.Contains(address))
+		{
+			// A conditional jump to another method is a call, after which this method returns.
+			return ReturnFrom(address, (long)address);
+		}
+		while (true)
 		{
 			if (!visited.Add(address))
 			{
@@ -79,13 +95,24 @@ internal sealed class NativeEvaluator
 			{
 				Execute(instruction);
 			}
-			address = Leave(block, out exit);
+			address = Leave(block, out BlockFlow? flow);
+			if (flow is not null)
+			{
+				return flow;
+			}
+			if (isBoundary(address))
+			{
+				return Jump(address);
+			}
 		}
-		if (hasUnprovenDivision && recorder.Effects.Count(e => e.Kind is not EffectKind.ThrowIf) > silentCallCount)
-		{
-			throw new StubException(StubReason.UnprovenDivision, "the order of the exception and other effects is not known");
-		}
-		return new LiftedBlock(0, graph.Address, [], EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method), [.. recorder.Effects], exit);
+	}
+
+	/// <summary>
+	/// Ends the block with a jump.
+	/// </summary>
+	public BlockFlow Jump(ulong target)
+	{
+		return new BlockFlow(BlockExitKind.Jump, null, [CreateEdge(target, state, [.. recorder.KnownNonNull])]);
 	}
 
 	/// <summary>
@@ -105,8 +132,11 @@ internal sealed class NativeEvaluator
 			case FlowControl.Next:
 				X86Semantics.Execute(terms, state, memory, instruction);
 				break;
+			case FlowControl.Call when instruction.Op0Kind is OpKind.NearBranch64 && IsThrow(instruction.NearBranchTarget):
+				// This ends the block.
+				break;
 			case FlowControl.Call when instruction.Op0Kind is OpKind.NearBranch64:
-				Call(instruction, false);
+				Call(instruction.NearBranchTarget, (long)instruction.IP, false);
 				break;
 			case FlowControl.Call or FlowControl.IndirectCall:
 				throw RefuseIndirect(instruction, StubReason.VirtualCall);
@@ -119,37 +149,86 @@ internal sealed class NativeEvaluator
 	/// Follows the end of a block.
 	/// </summary>
 	/// <param name="block">The block.</param>
-	/// <param name="exit">How the method ends, or null if it goes on.</param>
-	/// <returns>The address where the method goes on.</returns>
-	private ulong Leave(NativeBlock block, out BlockExit? exit)
+	/// <param name="flow">How the block ends, or null if there is one way on.</param>
+	/// <returns>The address where the block goes on.</returns>
+	private ulong Leave(NativeBlock block, out BlockFlow? flow)
 	{
-		exit = null;
+		flow = null;
 		Instruction last = block.Last;
 		switch (last.FlowControl)
 		{
 			case FlowControl.ConditionalBranch:
-				(ulong next, state) = idioms.Resolve(state, last);
-				return next;
+				BranchResolution resolution = idioms.Resolve(state, last);
+				state = resolution.First.State;
+				flow = resolution.Condition is { } condition ? Branch(condition, resolution) : null;
+				return resolution.First.Address;
 			case FlowControl.UnconditionalBranch when graph.TryGetInnerTarget(last, out ulong target):
 				return target;
 			case FlowControl.UnconditionalBranch when last.Op0Kind is OpKind.NearBranch64:
-				// The callee returns to the caller of this method, which is a call and a return.
-				entry.CheckRestored(state);
-				Call(last, true);
-				exit = Return();
+				flow = ReturnFrom(last.NearBranchTarget, (long)last.IP);
 				return 0;
 			// Some returns have the size of the arguments to remove, which is zero in both calling conventions.
 			case FlowControl.Return when last.OpCount == 0 || last.GetImmediate(0) == 0:
 				entry.CheckRestored(state);
-				exit = Return();
+				flow = Return();
 				return 0;
 			case FlowControl.IndirectBranch:
 				throw RefuseIndirect(last, StubReason.JumpTable);
+			case FlowControl.Call when last.Op0Kind is OpKind.NearBranch64 && IsThrow(last.NearBranchTarget):
+				flow = Throw();
+				return 0;
 			case FlowControl.Next or FlowControl.Call:
 				return block.End;
 			default:
 				throw new StubException(StubReason.UnsupportedInstruction, last.Mnemonic.ToString());
 		}
+	}
+
+	private BlockFlow Branch(Term condition, BranchResolution resolution)
+	{
+		HashSet<Term> whenTrue = [.. recorder.KnownNonNull];
+		HashSet<Term> whenFalse = [.. recorder.KnownNonNull];
+		ImpliedFacts.AddNonNull(whenTrue, condition, true);
+		ImpliedFacts.AddNonNull(whenFalse, condition, false);
+		return new BlockFlow(BlockExitKind.Branch, condition,
+		[
+			CreateEdge(resolution.First.Address, resolution.First.State, whenTrue),
+			CreateEdge(resolution.Second.Address, resolution.Second.State, whenFalse),
+		]);
+	}
+
+	private FlowEdge CreateEdge(ulong target, NativeState end, HashSet<Term> nonNull)
+	{
+		return new FlowEdge(target, end, nonNull, recorder.InitializedClasses, memory.LoadedSlots, memory.IsEverythingLoaded);
+	}
+
+	/// <summary>
+	/// Jumps to another method. It returns to the caller of this one, which is a call and a return.
+	/// </summary>
+	private BlockFlow ReturnFrom(ulong target, long origin)
+	{
+		if (IsThrow(target))
+		{
+			return Throw();
+		}
+		entry.CheckRestored(state);
+		Call(target, origin, true);
+		return Return();
+	}
+
+	/// <summary>
+	/// Whether a function throws the exception object it gets.
+	/// </summary>
+	private bool IsThrow(ulong target)
+	{
+		return services.Helpers.Find(target) is { Role: HelperRole.Throw, NeverReturns: true };
+	}
+
+	private BlockFlow Throw()
+	{
+		Term exception = services.GetHelperArgument(state, 0);
+		ValueRules.CheckExpressible(exception);
+		return exception.IsReference ? new BlockFlow(BlockExitKind.Throw, exception, []) : throw new StubException(StubReason.Throw, "not an object");
 	}
 
 	/// <summary>
@@ -189,7 +268,7 @@ internal sealed class NativeEvaluator
 		{
 			throw new StubException(StubReason.UnprovenDivision, detail);
 		}
-		hasUnprovenDivision = true;
+		HasUnprovenDivision = true;
 	}
 
 	private bool IsImpossible(Term condition)
@@ -211,10 +290,8 @@ internal sealed class NativeEvaluator
 		return new StubException(target.Kind is TermKind.Load ? StubReason.VirtualCall : reason);
 	}
 
-	private void Call(in Instruction instruction, bool isTailCall)
+	private void Call(ulong target, long origin, bool isTailCall)
 	{
-		ulong target = instruction.NearBranchTarget;
-		long origin = (long)instruction.IP;
 		if (services.Helpers.Find(target) is { } helper)
 		{
 			CallHelper(origin, helper);
@@ -224,7 +301,7 @@ internal sealed class NativeEvaluator
 		{
 			throw new StubException(StubReason.UnknownNativeFunction, $"0x{target:x}");
 		}
-		if (silentDivisions.Contains(target))
+		if (context.SilentDivisions.Contains(target))
 		{
 			// The same holds for a call that can only fail with a division.
 			AddUnprovenDivision("in a called method");
@@ -321,15 +398,15 @@ internal sealed class NativeEvaluator
 	/// <summary>
 	/// Returns the value in the return register, cut down to the return type.
 	/// </summary>
-	private BlockExit Return()
+	private BlockFlow Return()
 	{
 		if (method.ReturnType.Kind is ManagedTypeKind.Void)
 		{
-			return BlockExit.Return(null);
+			return new BlockFlow(BlockExitKind.Return, null, []);
 		}
 		ImmutableArray<PlacedPiece> pieces = entry.Placement.ReturnPieces;
 		Term value = terms.Truncate(state.Read(pieces[0].Location.Register), method.ReturnType.Width);
 		ValueRules.Check(value, method.ReturnType);
-		return BlockExit.Return(value);
+		return new BlockFlow(BlockExitKind.Return, value, []);
 	}
 }

@@ -129,6 +129,30 @@ internal sealed class NativeState
 		return GetStackOffset(Read(Register.RSP)) ?? throw new StubException(StubReason.StackAddressEscapes, "variable stack pointer");
 	}
 
+	/// <summary>
+	/// All values in registers and on the stack.
+	/// </summary>
+	public IEnumerable<Term> GetValues()
+	{
+		return [.. generalRegisters, .. vectorRegisters, .. Frame.GetValues()];
+	}
+
+	/// <summary>
+	/// A state of the same method of which nothing is known.
+	/// </summary>
+	/// <param name="getUndefined">The value for each register.</param>
+	public NativeState CreateEmpty(Func<StateLocation, Term> getUndefined)
+	{
+		Term[] general = new Term[RegisterCount];
+		Term[] vector = new Term[RegisterCount];
+		for (int i = 0; i < RegisterCount; i++)
+		{
+			general[i] = getUndefined(StateLocation.ForRegister(StateLocationKind.General, i));
+			vector[i] = getUndefined(StateLocation.ForRegister(StateLocationKind.Vector, i));
+		}
+		return new NativeState(terms, Frame.CreateEmpty(), general, vector, NativeFlags.CreateUndefined(terms));
+	}
+
 	public NativeState Clone()
 	{
 		return new NativeState(terms, Frame.Clone(), [.. generalRegisters], [.. vectorRegisters], Flags);

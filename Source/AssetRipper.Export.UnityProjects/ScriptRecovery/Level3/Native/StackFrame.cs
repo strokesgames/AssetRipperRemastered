@@ -98,6 +98,44 @@ internal sealed class StackFrame
 		}
 	}
 
+	/// <summary>
+	/// All values of which a part is in the frame.
+	/// </summary>
+	public IEnumerable<Term> GetValues()
+	{
+		return bytes.OrderBy(b => b.Key).Select(b => b.Value.Value).Distinct();
+	}
+
+	/// <summary>
+	/// The offsets of neighboring bytes that belong to the same value, from the lower end of the frame.
+	/// </summary>
+	public List<(int Start, int End)> GetRuns()
+	{
+		List<(int Start, int End)> runs = [];
+		(Term? Value, int Index) last = (null, 0);
+		foreach ((int offset, (Term Value, int Index) entry) in bytes.OrderBy(b => b.Key))
+		{
+			if (runs.Count > 0 && runs[^1].End == offset && entry.Value == last.Value && entry.Index == last.Index + 1)
+			{
+				runs[^1] = (runs[^1].Start, offset + 1);
+			}
+			else
+			{
+				runs.Add((offset, offset + 1));
+			}
+			last = entry;
+		}
+		return runs;
+	}
+
+	/// <summary>
+	/// A frame of the same method in which nothing is defined.
+	/// </summary>
+	public StackFrame CreateEmpty()
+	{
+		return new StackFrame(argumentEnd);
+	}
+
 	public StackFrame Clone()
 	{
 		return new StackFrame(argumentEnd, new Dictionary<int, (Term, int)>(bytes));

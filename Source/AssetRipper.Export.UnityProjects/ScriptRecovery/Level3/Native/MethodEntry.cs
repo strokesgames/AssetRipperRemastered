@@ -60,6 +60,39 @@ internal sealed class MethodEntry
 	}
 
 	/// <summary>
+	/// A new state of which nothing is known.
+	/// </summary>
+	/// <param name="getUndefined">The value for each register.</param>
+	public NativeState CreateEmptyState(Func<StateLocation, Term> getUndefined)
+	{
+		return initial.CreateEmpty(getUndefined);
+	}
+
+	/// <summary>
+	/// The undefined values in the registers and on the stack when the method starts.
+	/// </summary>
+	public HashSet<Term> GetUndefinedValues()
+	{
+		HashSet<Term> result = [];
+		Stack<Term> pending = new(initial.GetValues());
+		while (pending.TryPop(out Term? value))
+		{
+			if (value.Kind is TermKind.Undefined)
+			{
+				result.Add(value);
+			}
+			else if (value.Contains(TermContents.Undefined))
+			{
+				foreach (Term argument in value.Arguments)
+				{
+					pending.Push(argument);
+				}
+			}
+		}
+		return result;
+	}
+
+	/// <summary>
 	/// Checks that the method leaves the stack and the registers of its caller as it found them.
 	/// </summary>
 	/// <remarks>

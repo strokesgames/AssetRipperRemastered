@@ -20,6 +20,7 @@ internal sealed class ControlFlowGraph
 	private readonly ByteArrayCodeReader[] readers;
 	private readonly Decoder[] decoders;
 	private readonly Func<ulong, bool> isFunction;
+	private readonly Func<ulong, bool> neverReturns;
 
 	/// <summary>
 	/// The address of the first instruction of the method.
@@ -47,6 +48,7 @@ internal sealed class ControlFlowGraph
 	{
 		this.code = code;
 		this.isFunction = isFunction;
+		this.neverReturns = neverReturns;
 		readers = [.. code.Bytes.Select(b => new ByteArrayCodeReader(ImmutableCollectionsMarshal.AsArray(b) ?? []))];
 		decoders = [.. readers.Select(r => Decoder.Create(64, r))];
 		SortedDictionary<ulong, Instruction> instructions = [];
@@ -76,7 +78,7 @@ internal sealed class ControlFlowGraph
 				{
 					leaders.Add(address);
 				}
-				if (IsEnd(instruction, neverReturns))
+				if (IsEnd(instruction))
 				{
 					break;
 				}
@@ -111,6 +113,14 @@ internal sealed class ControlFlowGraph
 	public NativeBlock? FindBlock(ulong address)
 	{
 		return blocks.GetValueOrDefault(address);
+	}
+
+	/// <summary>
+	/// Whether an address is in the method.
+	/// </summary>
+	public bool Contains(ulong address)
+	{
+		return FindRange(address) >= 0;
 	}
 
 	/// <summary>
@@ -159,7 +169,10 @@ internal sealed class ControlFlowGraph
 		return -1;
 	}
 
-	private static bool IsEnd(in Instruction instruction, Func<ulong, bool> neverReturns)
+	/// <summary>
+	/// Whether the instruction behind another one is not reached from there: after a jump, a return and a call that never comes back.
+	/// </summary>
+	public bool IsEnd(in Instruction instruction)
 	{
 		return instruction.FlowControl switch
 		{

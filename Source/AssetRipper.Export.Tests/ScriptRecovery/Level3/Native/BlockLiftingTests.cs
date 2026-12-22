@@ -1,0 +1,467 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+using Iced.Intel;
+using static Iced.Intel.AssemblerRegisters;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Native;
+
+/// <summary>
+/// What the blocks of a method know about registers, the stack, the flags and the runtime when several ways lead to them.
+/// </summary>
+internal class BlockLiftingTests
+{
+	private readonly LifterHarness harness = new(NativePlatform.Windows);
+
+	private ulong GetHealth => harness.Binary.GetAddress(harness.Game.FindMethod("Unit", "GetHealth"))!.Value;
+
+	[Test]
+	public async Task AConditionalJumpToAnotherMethodIsACall()
+	{
+		ulong tick = harness.Binary.GetAddress(harness.Game.FindMethod("Unit", "Tick"))!.Value;
+
+		await Expect("Unit", "SetHealth", c =>
+		{
+			c.test(edx, edx);
+			c.je(tick);
+			c.ret();
+		},
+			"""
+			0() [arg0]
+			  Branch Equal(arg1, 0:32) -> 2() -> 1()
+			1() [arg0]
+			  Return 
+			2() [arg0]
+			  Call<Unit::Tick()>(arg0)
+			  Return 
+			""");
+	}
+
+	[Test]
+	public async Task AJumpToTheStartIsALoopBehindTheStart()
+	{
+		await Expect("Unit", "SetHealth", c =>
+		{
+			Label end = c.CreateLabel();
+			c.test(edx, edx);
+			c.je(end);
+			c.dec(edx);
+			c.jmp(LifterHarness.Start);
+			c.Label(ref end);
+			c.ret();
+		},
+			"""
+			0() [arg0]
+			  Jump  -> 1(arg1)
+			1(symbol1.0:32 System.Int32) [arg0]
+			  Branch Equal(symbol1.0, 0:32) -> 3() -> 2(symbol1.0)
+			2(symbol2.0:32 System.Int32) [arg0]
+			  Jump  -> 1((symbol2.0 + -1))
+			3() [arg0]
+			  Return 
+			""");
+	}
+
+	[Test]
+	public async Task FlagsAreKeptFromOneBlockToTheNext()
+	{
+		// The second jump looks at the comparison before the first one.
+		await Expect("Battle", "Smaller", c =>
+		{
+			Label equal = c.CreateLabel();
+			Label greater = c.CreateLabel();
+			c.lea(eax, __dword_ptr[rcx + 1]);
+			c.cmp(eax, edx);
+			c.je(equal);
+			c.jg(greater);
+			c.mov(eax, 1);
+			c.ret();
+			c.Label(ref equal);
+			c.mov(eax, 2);
+			c.ret();
+			c.Label(ref greater);
+			c.mov(eax, 3);
+			c.ret();
+		},
+			"""
+			0() []
+			  Branch Equal((arg0 + -1*arg1), -1:32) -> 4() -> 1()
+			1() []
+			  Branch LessSigned(arg1, (arg0 + 1)) -> 3() -> 2()
+			2() []
+			  Return 1:32
+			3() []
+			  Return 3:32
+			4() []
+			  Return 2:32
+			""");
+	}
+
+	[Test]
+	public async Task FlagsOfDifferentWaysAreNotMixed()
+	{
+		// One way compares integers and the other one compares numbers with a point.
+		await Assert.That(harness.FindReason("Battle", "Smaller", c =>
+		{
+			Label other = c.CreateLabel();
+			Label join = c.CreateLabel();
+			Label less = c.CreateLabel();
+			c.test(ecx, ecx);
+			c.je(other);
+			c.cmp(ecx, edx);
+			c.jmp(join);
+			c.Label(ref other);
+			c.xorps(xmm0, xmm0);
+			c.xorps(xmm1, xmm1);
+			c.ucomiss(xmm0, xmm1);
+			c.Label(ref join);
+			c.jb(less);
+			c.mov(eax, 1);
+			c.ret();
+			c.Label(ref less);
+			c.mov(eax, 2);
+			c.ret();
+		})).IsEqualTo(StubReason.UndefinedValue);
+	}
+
+	[Test]
+	public async Task RegistersAreRestoredOnEveryWayOut()
+	{
+		void Assemble(Assembler c, bool restores)
+		{
+			Label other = c.CreateLabel();
+			c.push(rbx);
+			c.sub(rsp, 0x20);
+			c.mov(ebx, edx);
+			c.call(GetHealth);
+			c.test(eax, eax);
+			c.je(other);
+			c.mov(eax, ebx);
+			c.add(rsp, 0x20);
+			c.pop(rbx);
+			c.ret();
+			c.Label(ref other);
+			c.add(rsp, 0x20);
+			if (restores)
+			{
+				c.pop(rbx);
+			}
+			else
+			{
+				c.pop(rcx);
+			}
+			c.ret();
+		}
+
+		using (Assert.Multiple())
+		{
+			await Expect("Battle", "Smaller", c =>
+			{
+				c.mov(rcx, 0);
+				c.xor(ecx, ecx);
+				Assemble(c, true);
+			},
+				"""
+				0() []
+				  result0.0 = Call<Unit::GetHealth()>(0:64)
+				  Branch Equal(result0.0, 0:32) -> 2(result0.0) -> 1()
+				1() []
+				  Return arg1
+				2(symbol2.0:32 System.Int32) []
+				  Return symbol2.0
+				""");
+			await Assert.That(harness.FindReason("Battle", "Smaller", c => Assemble(c, false))).IsEqualTo(StubReason.UndefinedValue);
+		}
+	}
+
+	[Test]
+	public async Task AValueThatIsMissingOnOneWayIsUndefined()
+	{
+		void Assemble(Assembler c, bool uses)
+		{
+			Label skip = c.CreateLabel();
+			c.test(edx, edx);
+			c.je(skip);
+			c.mov(eax, 5);
+			c.Label(ref skip);
+			if (!uses)
+			{
+				c.xor(eax, eax);
+			}
+			c.ret();
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(harness.FindReason("Battle", "Smaller", c => Assemble(c, true))).IsEqualTo(StubReason.UndefinedValue);
+			await Assert.That(harness.FindReason("Battle", "Smaller", c => Assemble(c, false))).IsNull();
+		}
+	}
+
+	[Test]
+	public async Task OnlyTheBitsThatEveryWayDefinesAreThere()
+	{
+		// The upper bits of an argument of type bool are undefined, those of the constant are zero.
+		void Assemble(Assembler c, bool usesAll)
+		{
+			Label skip = c.CreateLabel();
+			c.test(rcx, rcx);
+			c.je(skip);
+			c.mov(edx, 1);
+			c.Label(ref skip);
+			if (usesAll)
+			{
+				c.mov(eax, edx);
+			}
+			else
+			{
+				c.movzx(eax, dl);
+			}
+			c.ret();
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(harness.FindReason("Battle", "Score", c => Assemble(c, true))).IsEqualTo(StubReason.UndefinedValue);
+			await Expect("Battle", "Score", c => Assemble(c, false),
+				"""
+				0() []
+				  Branch Equal(arg0, 0:64) -> 2(arg1) -> 1()
+				1() [arg0]
+				  Jump  -> 2(1:1)
+				2(symbol2.0:1 System.Boolean) []
+				  Return ZeroExtend:32(symbol2.0)
+				""");
+		}
+	}
+
+	[Test]
+	public async Task TwoVariablesCanUseTheSamePlaceOnTheStack()
+	{
+		await Expect("Battle", "Smaller", c =>
+		{
+			Label other = c.CreateLabel();
+			Label join = c.CreateLabel();
+			c.sub(rsp, 0x18);
+			c.test(ecx, ecx);
+			c.je(other);
+			c.mov(__dword_ptr[rsp], ecx);
+			c.mov(__dword_ptr[rsp + 4], edx);
+			c.jmp(join);
+			c.Label(ref other);
+			c.mov(__qword_ptr[rsp], 0x11);
+			c.Label(ref join);
+			c.mov(eax, __dword_ptr[rsp]);
+			c.add(eax, __dword_ptr[rsp + 4]);
+			c.add(rsp, 0x18);
+			c.ret();
+		},
+			"""
+			0() []
+			  Branch Equal(arg0, 0:32) -> 2() -> 1()
+			1() []
+			  Jump  -> 3(arg0, arg1)
+			2() []
+			  Jump  -> 3(17:32, 0:32)
+			3(symbol3.0:32 System.Int32, symbol3.1:32 System.Int32) []
+			  Return (symbol3.0 + symbol3.1)
+			""");
+	}
+
+	[Test]
+	public async Task ALoopCanExchangeItsVariables()
+	{
+		await Expect("Battle", "Smaller", c =>
+		{
+			Label repeat = c.CreateLabel();
+			c.mov(eax, 10);
+			c.Label(ref repeat);
+			c.mov(r8d, ecx);
+			c.mov(ecx, edx);
+			c.mov(edx, r8d);
+			c.dec(eax);
+			c.jne(repeat);
+			c.mov(eax, ecx);
+			c.ret();
+		},
+			"""
+			0() []
+			  Jump  -> 1(10:32, arg0, arg1)
+			1(symbol1.0:32 ?, symbol1.1:32 System.Int32, symbol1.2:32 System.Int32) []
+			  Branch Not(Equal(symbol1.0, 1:32)) -> 1((symbol1.0 + -1), symbol1.2, symbol1.1) -> 2(symbol1.2)
+			2(symbol2.0:32 System.Int32) []
+			  Return symbol2.0
+			""");
+	}
+
+	[Test]
+	public async Task ALoopWithTwoEntriesIsLifted()
+	{
+		await Assert.That(harness.FindReason("Battle", "Smaller", c =>
+		{
+			Label first = c.CreateLabel();
+			Label second = c.CreateLabel();
+			c.xor(eax, eax);
+			c.test(ecx, ecx);
+			c.je(second);
+			c.Label(ref first);
+			c.inc(eax);
+			c.Label(ref second);
+			c.add(eax, 2);
+			c.cmp(eax, edx);
+			c.jl(first);
+			c.ret();
+		})).IsNull();
+	}
+
+	[Test]
+	public async Task MetadataMustBeLoadedOnEveryWay()
+	{
+		void Assemble(Assembler c, bool isLoadedBefore)
+		{
+			Label skip = c.CreateLabel();
+			c.push(rbx);
+			c.sub(rsp, 0x20);
+			c.mov(ebx, ecx);
+			if (isLoadedBefore)
+			{
+				harness.LoadMetadata(c, [harness.Game.Unit]);
+			}
+			c.test(bl, bl);
+			c.je(skip);
+			if (!isLoadedBefore)
+			{
+				harness.LoadMetadata(c, [harness.Game.Unit]);
+				c.nop();
+			}
+			c.Label(ref skip);
+			LifterHarness.LoadGlobal(c, rcx, harness.Binary.GetSlot(harness.Game.Unit));
+			c.mov(rdx, __qword_ptr[rcx + 184]);
+			c.mov(__dword_ptr[rdx], 1);
+			c.add(rsp, 0x20);
+			c.pop(rbx);
+			c.ret();
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(harness.FindReason("Battle", "Clear", c => Assemble(c, false))).IsEqualTo(StubReason.UnresolvedMetadata);
+			await Assert.That(harness.FindReason("Battle", "Clear", c => Assemble(c, true))).IsNull();
+		}
+	}
+
+	[Test]
+	public async Task AClassThatOneWayInitializesIsNotInitialized()
+	{
+		void Initialize(Assembler c)
+		{
+			LifterHarness.LoadGlobal(c, rcx, harness.Binary.GetSlot(harness.Game.Registry));
+			c.call(harness.Binary.GetHelper(HelperRole.InitializeClass));
+		}
+
+		void Assemble(Assembler c, bool both)
+		{
+			Label other = c.CreateLabel();
+			Label join = c.CreateLabel();
+			c.push(rbx);
+			c.sub(rsp, 0x20);
+			c.mov(ebx, ecx);
+			harness.LoadMetadata(c, [harness.Game.Registry]);
+			c.test(bl, bl);
+			c.je(other);
+			Initialize(c);
+			c.jmp(join);
+			c.Label(ref other);
+			if (both)
+			{
+				Initialize(c);
+			}
+			c.nop();
+			c.Label(ref join);
+			Initialize(c);
+			c.add(rsp, 0x20);
+			c.pop(rbx);
+			c.ret();
+		}
+
+		using (Assert.Multiple())
+		{
+			await Expect("Battle", "Clear", c => Assemble(c, true),
+				"""
+				0() []
+				  Branch Not(arg0) -> 2() -> 1()
+				1() []
+				  ClassInitialization<Registry>()
+				  Jump  -> 3()
+				2() []
+				  ClassInitialization<Registry>()
+				  Jump  -> 3()
+				3() [Registry]
+				  Return 
+				""");
+			await Expect("Battle", "Clear", c => Assemble(c, false),
+				"""
+				0() []
+				  Branch Not(arg0) -> 2() -> 1()
+				1() []
+				  ClassInitialization<Registry>()
+				  Jump  -> 3()
+				2() []
+				  Jump  -> 3()
+				3() []
+				  ClassInitialization<Registry>()
+				  Return 
+				""");
+		}
+	}
+
+	[Test]
+	public async Task ADivisionBehindABranchIsRefused()
+	{
+		await Assert.That(harness.FindReason("Battle", "Smaller", c =>
+		{
+			Label skip = c.CreateLabel();
+			c.mov(eax, ecx);
+			c.mov(r8d, edx);
+			c.test(ecx, ecx);
+			c.je(skip);
+			c.cdq();
+			c.idiv(r8d);
+			c.Label(ref skip);
+			c.ret();
+		})).IsEqualTo(StubReason.UnprovenDivision);
+	}
+
+	[Test]
+	public async Task AThrownObjectEndsABlock()
+	{
+		await Expect("Unit", "Attack", c =>
+		{
+			Label other = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.test(rdx, rdx);
+			c.jne(other);
+			c.add(rsp, 0x28);
+			c.ret();
+			c.Label(ref other);
+			c.mov(rcx, rdx);
+			c.xor(edx, edx);
+			c.call(harness.Binary.GetHelper(HelperRole.Throw));
+			c.int3();
+		},
+			"""
+			0() [arg0]
+			  Branch Not(Equal(arg1, 0:64)) -> 2() -> 1()
+			1() [arg0]
+			  Return 
+			2() [arg0, arg1]
+			  Throw arg1
+			""");
+	}
+
+	private async Task Expect(string type, string method, Action<Assembler> assemble, string expected)
+	{
+		string actual = LiftedMethodText.Create(harness.Lift(type, method, assemble));
+
+		await Assert.That(actual).IsEqualTo(expected.ReplaceLineEndings("\n"));
+	}
+}

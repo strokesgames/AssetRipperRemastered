@@ -1,0 +1,140 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+
+/// <summary>
+/// Everything about one method that its blocks have in common.
+/// </summary>
+internal sealed class LiftingContext
+{
+	/// <summary>
+	/// The number of bytes below the stack pointer that belong to a System V function that calls nothing.
+	/// </summary>
+	private const int SystemVRedZone = 128;
+
+	private readonly Dictionary<StateLocation, Term> undefined = [];
+	private readonly Dictionary<Term, bool> portable = [];
+	private readonly HashSet<Term> undefinedOnEntry;
+
+	/// <summary>
+	/// What is known about the game.
+	/// </summary>
+	public LifterServices Services { get; }
+
+	/// <summary>
+	/// The write barriers of which the method may contain copies.
+	/// </summary>
+	public ImmutableArray<WriteBarrierCode> WriteBarriers { get; }
+
+	/// <summary>
+	/// The methods that can fail although their callers do not expect it.
+	/// </summary>
+	public SilentDivisions SilentDivisions { get; }
+
+	/// <summary>
+	/// The factory of the method.
+	/// </summary>
+	public TermFactory Terms { get; }
+
+	/// <summary>
+	/// The method.
+	/// </summary>
+	public ManagedMethod Method { get; }
+
+	/// <summary>
+	/// The code of the method.
+	/// </summary>
+	public ControlFlowGraph Graph { get; }
+
+	/// <summary>
+	/// The order of the code.
+	/// </summary>
+	public FlowOrder Order { get; }
+
+	/// <summary>
+	/// The registers and the stack when the method starts.
+	/// </summary>
+	public MethodEntry Entry { get; }
+
+	/// <summary>
+	/// Which way to go where the compiler made two copies of the rest of the method.
+	/// </summary>
+	public GuardDecisions Decisions { get; }
+
+	public LiftingContext(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, SilentDivisions silentDivisions, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, FlowOrder order, GuardDecisions decisions)
+	{
+		Services = services;
+		WriteBarriers = writeBarriers;
+		SilentDivisions = silentDivisions;
+		Terms = terms;
+		Method = method;
+		Graph = graph;
+		Order = order;
+		Decisions = decisions;
+		Entry = new MethodEntry(method, services.Convention, terms);
+		undefinedOnEntry = Entry.GetUndefinedValues();
+	}
+
+	/// <summary>
+	/// The number of bytes below the stack pointer that keep their values.
+	/// </summary>
+	public int RedZone => Services.Image.Platform is NativePlatform.SystemV ? SystemVRedZone : 0;
+
+	/// <summary>
+	/// A state of which nothing is known.
+	/// </summary>
+	public NativeState CreateEmptyState()
+	{
+		return Entry.CreateEmptyState(GetUndefined);
+	}
+
+	/// <summary>
+	/// The value of a place about which nothing is known when a block starts.
+	/// </summary>
+	/// <remarks>
+	/// It is the same term in every block and stands for another value in each. That is no problem, because such a term never gets from
+	/// one block to the next: see <see cref="IsPortable"/>.
+	/// </remarks>
+	public Term GetUndefined(StateLocation location)
+	{
+		if (!undefined.TryGetValue(location, out Term? value))
+		{
+			value = Terms.Undefined(location.Width);
+			undefined.Add(location, value);
+		}
+		return value;
+	}
+
+	/// <summary>
+	/// Whether a term means the same in every block, so that it can stand for a value of an earlier block.
+	/// </summary>
+	/// <remarks>
+	/// Undefined values are not portable, except for those that the caller has left in registers. A callee-saved register has to get
+	/// its own one back in the end. A variable of the binary can have another value each time it is read.
+	/// </remarks>
+	public bool IsPortable(Term term)
+	{
+		if (portable.TryGetValue(term, out bool result))
+		{
+			return result;
+		}
+		result = term.Kind switch
+		{
+			TermKind.Symbol or TermKind.Result or TermKind.Memory => false,
+			TermKind.Undefined => undefinedOnEntry.Contains(term),
+			TermKind.Runtime => term.Tag is RuntimeValue value && IsPortable(value),
+			_ => term.Arguments.All(IsPortable),
+		};
+		portable.Add(term, result);
+		return result;
+	}
+
+	private bool IsPortable(RuntimeValue value)
+	{
+		return value.Kind is not (RuntimeValueKind.GlobalVariable or RuntimeValueKind.UnloadedSlot or RuntimeValueKind.ConstructorFinished)
+			&& (value.Subject is not Term subject || IsPortable(subject));
+	}
+}

@@ -1,0 +1,103 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using Iced.Intel;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+
+/// <summary>
+/// What is known when a block starts, whichever way led there.
+/// </summary>
+/// <param name="Parameters">The values that differ between the ways.</param>
+/// <param name="Parts">What is in the registers and on the stack, in the order of the places. Everything else is undefined.</param>
+/// <param name="Flags">What the status flags say about the two numbers in <see cref="StateLocationKind.Flag"/>.</param>
+/// <param name="NonNull">The references that are not null, in the order of their <see cref="Term.Id"/>.</param>
+/// <param name="InitializedClasses">The classes whose static constructor has run, by name.</param>
+/// <param name="LoadedSlots">The metadata slots that hold their handles, by address.</param>
+/// <param name="IsEverythingLoaded">Whether all slots of the method do.</param>
+internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, ImmutableArray<KnownPart> Parts, ComparisonFlags Flags, ImmutableArray<Term> NonNull,
+	ImmutableArray<ManagedType> InitializedClasses, ImmutableArray<ulong> LoadedSlots, bool IsEverythingLoaded)
+{
+	/// <summary>
+	/// Whether the same is known.
+	/// </summary>
+	public bool IsSameAs(BlockEntry other)
+	{
+		return Parts.SequenceEqual(other.Parts)
+			&& Parameters.SequenceEqual(other.Parameters)
+			&& Flags == other.Flags
+			&& NonNull.SequenceEqual(other.NonNull)
+			&& InitializedClasses.SequenceEqual(other.InitializedClasses)
+			&& LoadedSlots.SequenceEqual(other.LoadedSlots)
+			&& IsEverythingLoaded == other.IsEverythingLoaded;
+	}
+
+	/// <summary>
+	/// Creates the state in which the block starts.
+	/// </summary>
+	public NativeState CreateState(LiftingContext context)
+	{
+		TermFactory terms = context.Terms;
+		NativeState state = context.CreateEmptyState();
+		Term? left = null;
+		foreach (IGrouping<StateLocation, KnownPart> group in Parts.GroupBy(p => p.Location))
+		{
+			StateLocation location = group.Key;
+			Term value = GetValue(context, location, group);
+			switch (location.Kind)
+			{
+				case StateLocationKind.General:
+					state.Write(Register.RAX + location.Position, value);
+					break;
+				case StateLocationKind.Vector:
+					state.Write(Register.XMM0 + location.Position, value);
+					break;
+				case StateLocationKind.Stack:
+					state.Frame.Initialize(location.Position, value);
+					break;
+				case StateLocationKind.Flag when left is null:
+					left = value;
+					break;
+				case StateLocationKind.Flag:
+					state.Flags = Compare(terms, left, value);
+					break;
+			}
+		}
+		return state;
+	}
+
+	private NativeFlags Compare(TermFactory terms, Term left, Term right)
+	{
+		return Flags switch
+		{
+			ComparisonFlags.Integers => NativeFlags.Compare(terms, left, right),
+			ComparisonFlags.IntegersWithoutCarry => NativeFlags.Compare(terms, left, right).WithCarry(() => terms.Undefined(1)),
+			ComparisonFlags.Floats => NativeFlags.CompareFloats(terms, left, right),
+			_ => NativeFlags.CreateUndefined(terms),
+		};
+	}
+
+	/// <summary>
+	/// Puts the parts of a place together, with undefined bits between them.
+	/// </summary>
+	private static Term GetValue(LiftingContext context, StateLocation location, IEnumerable<KnownPart> parts)
+	{
+		List<Term> pieces = [];
+		int end = 0;
+		foreach (KnownPart part in parts)
+		{
+			if (part.Low > end)
+			{
+				pieces.Add(context.Terms.Extract(context.GetUndefined(location), end, part.Low - end));
+			}
+			pieces.Add(part.Value);
+			end = part.Low + part.Value.Width;
+		}
+		if (end < location.Width)
+		{
+			pieces.Add(context.Terms.Extract(context.GetUndefined(location), end, location.Width - end));
+		}
+		pieces.Reverse();
+		return context.Terms.Concat([.. pieces]);
+	}
+}
