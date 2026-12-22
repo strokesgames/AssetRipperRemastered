@@ -1,0 +1,249 @@
+using AsmResolver.DotNet;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using Cpp2IL.Core.Model.Contexts;
+using LibCpp2IL.BinaryStructures;
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+
+/// <summary>
+/// Reads the addresses of all methods from the registration tables of a game.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The tables only list the instances of generic methods that were compiled. The metadata names more of them, which share the code of a
+/// listed one, and those are owners of the address too: a call that passes one of them could not be told apart otherwise.
+/// </para>
+/// <para>
+/// Cpp2IL has a similar table, but it also lists the generic definition of a method at the address of one of its instances, and
+/// methods that are implemented inside the runtime at the address of that implementation. Neither has its code there.
+/// </para>
+/// <para>
+/// Safe to share between threads.
+/// </para>
+/// </remarks>
+internal sealed class GameMethods : IGameMethods
+{
+	private readonly GameMetadata metadata;
+	private readonly VirtualSlotResolver slots;
+	private readonly GenericSharing sharing;
+	private readonly Dictionary<ulong, List<MethodAnalysisContext>> contexts = [];
+	private readonly Dictionary<MethodAnalysisContext, List<ConcreteGenericMethodAnalysisContext>> instances = [];
+	private readonly ILookup<int, Il2CppMethodSpec> references;
+	private readonly ConcurrentDictionary<ulong, ImmutableArray<ManagedMethod>> owners = new();
+	private readonly ConcurrentDictionary<MethodAnalysisContext, InstanceTable> tables = new();
+
+	/// <summary>
+	/// The addresses at which generated code starts, sorted.
+	/// </summary>
+	public ImmutableArray<ulong> Addresses { get; }
+
+	public GameMethods(GameMetadata metadata)
+	{
+		this.metadata = metadata;
+		slots = new VirtualSlotResolver(metadata.Model, GetSlot);
+		sharing = new GenericSharing(metadata.Model);
+		references = metadata.Context.Metadata.AllGenericMethodSpecs.ToLookup(s => s.methodDefinitionIndex.Value);
+		foreach (MethodAnalysisContext method in metadata.Context.AllTypes.SelectMany(t => t.Methods))
+		{
+			// Generic definitions have no code, only their instances do.
+			if (method.Definition is not null && !IsGeneric(method) && !method.IsAbstract)
+			{
+				Add(method.UnderlyingPointer, method);
+			}
+		}
+		// The dictionary has the order in which the tables of the binary list the instances.
+		foreach (ConcreteGenericMethodAnalysisContext method in metadata.Context.Binary.ConcreteGenericMethods.Values
+			.SelectMany(references => references)
+			.Select(metadata.Context.ResolveContextForMethod)
+			.OfType<ConcreteGenericMethodAnalysisContext>()
+			.OrderBy(m => m.BaseMethodContext.Definition!.MethodIndex.Value))
+		{
+			Add(method.UnderlyingPointer, method);
+			if (!instances.TryGetValue(method.BaseMethodContext, out List<ConcreteGenericMethodAnalysisContext>? list))
+			{
+				list = [];
+				instances.Add(method.BaseMethodContext, list);
+			}
+			list.Add(method);
+		}
+		Addresses = [.. contexts.Keys.Order()];
+	}
+
+	/// <summary>
+	/// Whether a method has its code at an address.
+	/// </summary>
+	public bool IsManaged(ulong address)
+	{
+		return contexts.ContainsKey(address);
+	}
+
+	/// <summary>
+	/// Whether the code of a method is shared with instances for all types, which take their arguments in another way.
+	/// </summary>
+	public bool UsesFullySharedCode(ManagedMethod method)
+	{
+		return IsClosedInstance(method) && metadata.Find(method.Definition) is { } context && FindInstance(GetTable(context), method).Compiled is { } instance && sharing.IsForAllTypes(instance);
+	}
+
+	/// <inheritdoc/>
+	public ulong? GetAddress(ManagedMethod method)
+	{
+		if (metadata.Find(method.Definition) is not { } context)
+		{
+			return null;
+		}
+		if (!IsGeneric(context))
+		{
+			return context.Definition is not null && !context.IsAbstract && context.UnderlyingPointer != 0 ? context.UnderlyingPointer : null;
+		}
+		return IsClosedInstance(method) ? FindInstance(GetTable(context), method).Address : null;
+	}
+
+	/// <inheritdoc/>
+	/// <exception cref="StubException">One of the methods has no counterpart in the model, so the list would not be complete.</exception>
+	public ImmutableArray<ManagedMethod> GetOwners(ulong address)
+	{
+		if (owners.TryGetValue(address, out ImmutableArray<ManagedMethod> result))
+		{
+			return result;
+		}
+		result = contexts.TryGetValue(address, out List<MethodAnalysisContext>? methods)
+			? [.. methods.SelectMany(m => FindOwners(m, address)).Distinct()]
+			: [];
+		return owners.GetOrAdd(address, result);
+	}
+
+	/// <inheritdoc/>
+	public ManagedMethod? FindVirtualMethod(ManagedType type, int slot)
+	{
+		return slots.FindVirtualMethod(type, slot);
+	}
+
+	/// <inheritdoc/>
+	public ManagedMethod? FindInterfaceMethod(ManagedType interfaceType, int slot)
+	{
+		return slots.FindInterfaceMethod(interfaceType, slot);
+	}
+
+	private void Add(ulong address, MethodAnalysisContext method)
+	{
+		if (address == 0)
+		{
+			return;
+		}
+		if (!contexts.TryGetValue(address, out List<MethodAnalysisContext>? list))
+		{
+			list = [];
+			contexts.Add(address, list);
+		}
+		list.Add(method);
+	}
+
+	/// <summary>
+	/// The methods whose code is at an address because an entry of the tables says so.
+	/// </summary>
+	private IEnumerable<ManagedMethod> FindOwners(MethodAnalysisContext method, ulong address)
+	{
+		if (method is not ConcreteGenericMethodAnalysisContext instance)
+		{
+			return [metadata.GetManagedMethod(method)];
+		}
+		InstanceTable table = GetTable(instance.BaseMethodContext);
+		return table.Compiled.Keys.Concat(table.Referenced).Where(m => FindInstance(table, m).Address == address);
+	}
+
+	/// <summary>
+	/// Finds the code of an instance as the runtime does: its own, that of a similar instance, or that for all types.
+	/// </summary>
+	private (ulong? Address, ManagedMethod? Compiled) FindInstance(InstanceTable table, ManagedMethod method)
+	{
+		if (table.Compiled.TryGetValue(method, out ulong address))
+		{
+			return (address, method);
+		}
+		ManagedMethod shared = GetInstance(method.Definition, sharing.GetSharedArguments(method.Owner.GenericArguments), sharing.GetSharedArguments(method.GenericArguments));
+		if (table.Compiled.TryGetValue(shared, out address))
+		{
+			return (address, shared);
+		}
+		return GetFullySharedInstance(method.Definition) is { } any && table.Compiled.TryGetValue(any, out address) ? (address, any) : (null, null);
+	}
+
+	private ManagedMethod? GetFullySharedInstance(MethodDefinition method)
+	{
+		return sharing.GetFullySharedArguments(method.DeclaringType!.GenericParameters) is { } typeArguments
+			&& sharing.GetFullySharedArguments(method.GenericParameters) is { } methodArguments
+				? GetInstance(method, typeArguments, methodArguments)
+				: null;
+	}
+
+	private ManagedMethod GetInstance(MethodDefinition method, ImmutableArray<ManagedType> typeArguments, ImmutableArray<ManagedType> methodArguments)
+	{
+		TypeDefinition type = method.DeclaringType!;
+		ManagedType owner = typeArguments.IsEmpty
+			? metadata.Model.GetManagedType(type)
+			: metadata.Model.GetManagedType(type.MakeGenericInstanceType(type.IsValueType, typeArguments.Select(a => a.Signature)));
+		return metadata.Model.GetManagedMethod(owner, method, methodArguments);
+	}
+
+	private InstanceTable GetTable(MethodAnalysisContext definition)
+	{
+		return tables.GetOrAdd(definition, ReadTable);
+	}
+
+	private InstanceTable ReadTable(MethodAnalysisContext definition)
+	{
+		Dictionary<ManagedMethod, ulong> compiled = [];
+		foreach (ConcreteGenericMethodAnalysisContext instance in instances.GetValueOrDefault(definition) ?? [])
+		{
+			if (instance.UnderlyingPointer != 0)
+			{
+				// If the type of an argument cannot be expressed, the list of owners is not complete, and that must not go unnoticed.
+				compiled.TryAdd(metadata.GetManagedMethod(instance), instance.UnderlyingPointer);
+			}
+		}
+		List<ManagedMethod> referenced = [];
+		foreach (Il2CppMethodSpec reference in references[definition.Definition!.MethodIndex.Value])
+		{
+			// A reference inside generic code can leave out the arguments of the method. Ordinary code never uses it.
+			if (reference.GenericMethodParams.Length != definition.GenericParameters.Count)
+			{
+				continue;
+			}
+			ManagedMethod instance = metadata.GetManagedMethod(reference);
+			if (IsClosedInstance(instance) && !compiled.ContainsKey(instance))
+			{
+				referenced.Add(instance);
+			}
+		}
+		return new InstanceTable(compiled, referenced);
+	}
+
+	/// <summary>
+	/// Whether a method is an instance in which every generic parameter has been replaced.
+	/// </summary>
+	private static bool IsClosedInstance(ManagedMethod method)
+	{
+		return method.IsGeneric && !method.Owner.HasGenericParameters && !method.GenericArguments.Any(a => a.HasGenericParameters)
+			&& method.GenericArguments.Length == method.Definition.GenericParameters.Count;
+	}
+
+	private int? GetSlot(MethodDefinition method)
+	{
+		return metadata.Find(method)?.Definition is { slot: not ushort.MaxValue and { } slot } ? slot : null;
+	}
+
+	private static bool IsGeneric(MethodAnalysisContext method)
+	{
+		return method.GenericParameters.Count > 0 || method.DeclaringType is { GenericParameters.Count: > 0 };
+	}
+
+	/// <summary>
+	/// The instances of a generic method, or of a method of a generic type.
+	/// </summary>
+	/// <param name="Compiled">The instances with code of their own, with its address.</param>
+	/// <param name="Referenced">Other instances that the metadata names.</param>
+	private sealed record InstanceTable(Dictionary<ManagedMethod, ulong> Compiled, List<ManagedMethod> Referenced);
+}

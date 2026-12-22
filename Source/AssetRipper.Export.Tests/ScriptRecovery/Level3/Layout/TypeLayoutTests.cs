@@ -1,0 +1,226 @@
+using AsmResolver.DotNet;
+using AsmResolver.DotNet.Signatures;
+using AsmResolver.PE.DotNet.Metadata.Tables;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Runtime;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Layout;
+
+internal class TypeLayoutTests
+{
+	private readonly SampleGame game = new();
+	private readonly HandmadeFieldTables tables = new();
+
+	private CorLibTypeFactory Types => game.Scripts.CorLibTypeFactory;
+
+	private TypeLayout Layout => new(game.Model, tables);
+
+	private ManagedType GetManaged(TypeDefinition type)
+	{
+		return game.Model.GetManagedType(type);
+	}
+
+	/// <summary>
+	/// The leaves as text, for example <c>position.X@24</c>.
+	/// </summary>
+	private static string? Describe(ImmutableArray<LayoutLeaf>? leaves)
+	{
+		return leaves is { } known ? string.Join(" ", known.Select(l => $"{string.Join(".", l.Path.Select(f => f.Name))}@{l.Offset}")) : null;
+	}
+
+	/// <summary>
+	/// Gives <c>Unit</c> the layout of a real game: 16 bytes of header, a hole after <c>alive</c> and one after <c>level</c>.
+	/// </summary>
+	private void SetUnit()
+	{
+		tables.Set(game.Unit.Definition!, 16, 20, 22, 24, 32, 40, 48, 4).Set(game.Point.Definition!, 0, 4).SetSize(game.Point.Definition!, 8);
+	}
+
+	[Test]
+	public async Task AnObjectHasTheFieldsOfItsClassAndItsBases()
+	{
+		TypeDefinition boss = game.Scripts.AddType(null, "Boss", game.Unit.Definition);
+		boss.AddField("armor", Types.Int32);
+		SetUnit();
+		tables.Set(boss, 56);
+		TypeLayout layout = Layout;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Describe(layout.FindInstanceLeaves(game.Unit, 16, 4))).IsEqualTo("health@16");
+			await Assert.That(Describe(layout.FindInstanceLeaves(GetManaged(boss), 16, 4))).IsEqualTo("health@16");
+			await Assert.That(Describe(layout.FindInstanceLeaves(GetManaged(boss), 56, 4))).IsEqualTo("armor@56");
+			await Assert.That(Describe(layout.FindInstanceLeaves(game.Unit, 48, 8))).IsEqualTo("position.X@48 position.Y@52");
+			await Assert.That(Describe(layout.FindInstanceLeaves(game.Unit, 52, 4))).IsEqualTo("position.Y@52");
+			await Assert.That(Describe(layout.FindInstanceLeaves(game.Unit, 17, 1))).IsEqualTo("health@16").Because("a part of a field is still that field");
+			await Assert.That(Describe(layout.FindInstanceLeaves(game.Unit, 16, 8))).IsEqualTo("health@16 alive@20 level@22").Because("the rest is padding");
+		}
+	}
+
+	[Test]
+	public async Task WhatIsNotCertainlyInTheObjectIsNotKnown()
+	{
+		SetUnit();
+		TypeLayout layout = Layout;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(layout.FindInstanceLeaves(game.Unit, 56, 4)).IsNull().Because("a derived class can have a field there");
+			await Assert.That(layout.FindInstanceLeaves(game.Unit, 52, 8)).IsNull();
+			await Assert.That(layout.FindInstanceLeaves(game.Unit, 0, 8)).IsNull().Because("the header is no field");
+			await Assert.That(layout.FindInstanceLeaves(game.Unit, 12, 8)).IsNull();
+			await Assert.That(layout.FindInstanceLeaves(game.Unit, 21, 1)).IsNull().Because("no field is there");
+			await Assert.That(layout.FindInstanceLeaves(game.Unit, -4, 4)).IsNull();
+			await Assert.That(layout.FindInstanceLeaves(game.Unit, 16, 0)).IsNull();
+			await Assert.That(layout.FindInstanceLeaves(game.Model.ObjectType, 16, 4)).IsNull();
+			await Assert.That(layout.FindInstanceLeaves(game.Point, 0, 4)).IsNull().Because("a structure is no object");
+			await Assert.That(layout.FindInstanceLeaves(game.Model.GetArrayType(game.Int32), 32, 4)).IsNull();
+		}
+	}
+
+	[Test]
+	public async Task AFieldWithoutAnOffsetLeavesAHole()
+	{
+		TypeDefinition type = game.Scripts.AddType(null, "Partial");
+		type.AddField("first", Types.Int32);
+		type.AddField("missing", Types.Int32);
+		type.AddField("last", Types.Int64);
+		tables.Set(type, 16, -1, 24);
+		TypeLayout layout = Layout;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Describe(layout.FindInstanceLeaves(GetManaged(type), 16, 4))).IsEqualTo("first@16");
+			await Assert.That(layout.FindInstanceLeaves(GetManaged(type), 16, 8)).IsNull().Because("the bytes after the first field are not padding");
+		}
+	}
+
+	[Test]
+	public async Task FieldsOfAGenericBaseAreNotKnown()
+	{
+		TypeDefinition derived = game.Scripts.AddType(null, "Numbers", game.FindType("Box`1").Definition!.MakeGenericInstanceType(false, [game.Int32.Signature]).ToTypeDefOrRef());
+		derived.AddField("small", Types.Byte);
+		derived.AddField("own", Types.Int32);
+		tables.Set(game.FindType("Box`1").Definition!, 16).Set(derived, 20, 24);
+		TypeLayout layout = Layout;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Describe(layout.FindInstanceLeaves(GetManaged(derived), 24, 4))).IsEqualTo("own@24");
+			await Assert.That(layout.FindInstanceLeaves(GetManaged(derived), 16, 4)).IsNull();
+			await Assert.That(layout.FindInstanceLeaves(GetManaged(derived), 20, 8)).IsNull();
+		}
+	}
+
+	[Test]
+	public async Task OverlappingFieldsAreNotKnown()
+	{
+		TypeDefinition type = game.Scripts.AddType(null, "Broken");
+		type.AddField("first", Types.Int64);
+		type.AddField("second", Types.Int32);
+		TypeDefinition explicitType = game.Scripts.AddType(null, "Explicit");
+		explicitType.IsExplicitLayout = true;
+		explicitType.AddField("first", Types.Int32);
+		TypeDefinition holder = game.Scripts.AddType(null, "Holder");
+		holder.AddField("overlay", game.FindType("Overlay").Signature);
+		holder.AddField("after", Types.Int32);
+		tables.Set(type, 16, 20).Set(explicitType, 16).Set(holder, 16, 20).Set(game.FindType("Overlay").Definition!, 0, 0).SetSize(game.FindType("Overlay").Definition!, 4);
+		TypeLayout layout = Layout;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(layout.FindInstanceLeaves(GetManaged(type), 16, 8)).IsNull();
+			await Assert.That(layout.FindInstanceLeaves(GetManaged(explicitType), 16, 4)).IsNull();
+			await Assert.That(layout.GetLeaves(game.FindType("Overlay"))).IsNull();
+			await Assert.That(layout.GetSize(game.FindType("Overlay"))).IsEqualTo(4);
+			await Assert.That(layout.FindInstanceLeaves(GetManaged(holder), 16, 4)).IsNull();
+			await Assert.That(Describe(layout.FindInstanceLeaves(GetManaged(holder), 20, 4))).IsEqualTo("after@20");
+		}
+	}
+
+	[Test]
+	public async Task AStructureHasItsLeavesInOrder()
+	{
+		TypeDefinition line = game.Scripts.AddStructure("Line", Types.Byte, game.Point.Signature, game.Point.Signature, Types.Boolean);
+		tables.Set(line, 0, 4, 12, 20).SetSize(line, 24).Set(game.Point.Definition!, 0, 4).SetSize(game.Point.Definition!, 8);
+		TypeLayout layout = Layout;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Describe(layout.GetLeaves(GetManaged(line)))).IsEqualTo("f0@0 f1.X@4 f1.Y@8 f2.X@12 f2.Y@16 f3@20");
+			await Assert.That(layout.GetSize(GetManaged(line))).IsEqualTo(24);
+			await Assert.That(Describe(layout.GetLeaves(game.Int32))).IsEqualTo("@0");
+			await Assert.That(layout.GetSize(game.Unit)).IsEqualTo(8);
+			await Assert.That(layout.GetSize(game.FindType("Mode"))).IsEqualTo(1);
+			await Assert.That(layout.GetSize(game.Model.GetManagedType(Types.Void))).IsNull();
+			await Assert.That(layout.GetLeaves(game.Model.GetManagedType(Types.Void))).IsNull();
+		}
+	}
+
+	[Test]
+	[Arguments(12, true)]
+	[Arguments(8, false)]
+	[Arguments(16, false)]
+	[Arguments(64, false)]
+	public async Task AStructureWhoseSizeDoesNotFitItsFieldsIsNotKnown(int size, bool isKnown)
+	{
+		// A buffer of fixed size is a structure with one element and the size of all of them.
+		TypeDefinition type = game.Scripts.AddStructure("Buffer", Types.Int32, Types.Int32, Types.Byte);
+		tables.Set(type, 0, 4, 8).SetSize(type, size);
+		TypeLayout layout = Layout;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(layout.GetLeaves(GetManaged(type)) is not null).IsEqualTo(isKnown);
+			await Assert.That(layout.GetSize(GetManaged(type))).IsEqualTo(size);
+		}
+	}
+
+	[Test]
+	public async Task AStructureWithoutFieldsOrInformation()
+	{
+		TypeDefinition empty = game.Scripts.AddStructure("Empty");
+		TypeDefinition unknown = game.Scripts.AddStructure("Unknown", Types.Int32);
+		TypeDefinition packed = game.Scripts.AddStructure("Packed", Types.Byte, Types.Int32);
+		TypeDefinition generic = game.Scripts.AddStructure("Pair`1", Types.Int32);
+		generic.AddGenericParameter("T");
+		tables.SetSize(empty, 1).Set(unknown, 0).Set(packed, 0, 1).SetSize(packed, 5).Set(generic, 0).SetSize(generic, 4);
+		TypeLayout layout = Layout;
+		ManagedType instance = game.Model.GetManagedType(generic.MakeGenericInstanceType(true, [game.Int32.Signature]));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(layout.GetLeaves(GetManaged(empty))?.Length).IsEqualTo(0);
+			await Assert.That(layout.GetLeaves(GetManaged(unknown))).IsNull();
+			await Assert.That(layout.GetSize(GetManaged(unknown))).IsNull();
+			await Assert.That(layout.GetLeaves(GetManaged(packed))).IsNull().Because("a number is at an address that no compiler chooses");
+			await Assert.That(layout.GetSize(instance)).IsNull();
+			await Assert.That(layout.GetLeaves(instance)).IsNull();
+		}
+	}
+
+	[Test]
+	public async Task StaticFieldsHaveAStorageOfTheirOwn()
+	{
+		TypeDefinition type = game.Scripts.AddType(null, "Settings");
+		type.AddField("Version", Types.Int32, FieldAttributes.Static | FieldAttributes.Literal);
+		type.AddField("volume", Types.Single, FieldAttributes.Static);
+		type.AddField("perThread", Types.Int32, FieldAttributes.Static);
+		type.AddField("name", Types.String, FieldAttributes.Static);
+		type.AddField("instance", Types.Int32);
+		tables.Set(type, 0, 0, -1, 8, 16);
+		TypeLayout layout = Layout;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Describe(layout.FindStaticLeaves(GetManaged(type), 0, 4))).IsEqualTo("volume@0").Because("a constant has no storage, although it has the offset 0");
+			await Assert.That(Describe(layout.FindStaticLeaves(GetManaged(type), 8, 8))).IsEqualTo("name@8");
+			await Assert.That(layout.FindStaticLeaves(GetManaged(type), 0, 8)).IsNull().Because("one field has no offset");
+			await Assert.That(layout.FindStaticLeaves(GetManaged(type), 16, 4)).IsNull();
+			await Assert.That(layout.FindInstanceLeaves(GetManaged(type), 16, 4) is [{ Path: [{ Name: "instance" }] }]).IsTrue();
+		}
+	}
+}
