@@ -292,6 +292,43 @@ internal class CalleeResolverTests
 	}
 
 	[Test]
+	public async Task EnumsOfOneSizeShareTheirCode()
+	{
+		ManagedMethod create = AddStatic("Create", Game.Int32);
+		create.Definition.GenericParameters.Add(new AsmResolver.DotNet.GenericParameter("T"));
+		methods.Add(Address, Game.Model.GetManagedMethod(create.Owner, create.Definition, [Game.FindType("Mode")]));
+		arguments.Set(Register.RCX, terms.Argument(2, Game.Int32));
+
+		await Assert.That(FindReason(caller)).IsEqualTo(StubReason.AmbiguousCallee).Because("another enum has the same code");
+	}
+
+	/// <summary>
+	/// A static method has no object whose type could tell the instances of its class apart.
+	/// </summary>
+	[Test]
+	public async Task AStaticMethodOfASharedInstanceNeedsAMethodInfo()
+	{
+		TypeDefinition box = Game.FindType("Box`1").Definition!;
+		fixture.AddMethod(box, "Create", MethodAttributes.Public | MethodAttributes.Static, null, Game.Int32);
+		ManagedMethod ofTexts = GetInstance(box, "Create", Game.Model.StringType);
+		ManagedMethod ofNumbers = GetInstance(box, "Create", Game.Int32);
+		methods.Add(Address, ofTexts);
+		methods.Add(Address + 0x10, ofNumbers);
+		arguments.Set(Register.RCX, terms.Argument(2, Game.Int32));
+
+		StubReason? without = FindReason(caller);
+		CalleeResolution number = CreateResolver(methods).Resolve(new CallSite(caller, 0, Address + 0x10, arguments));
+		arguments.Set(Register.RDX, terms.MethodHandle(ofTexts));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(without).IsEqualTo(StubReason.AmbiguousCallee);
+			await Assert.That(number.Method).IsSameReferenceAs(ofNumbers);
+			await Assert.That(Resolve(caller).Method).IsSameReferenceAs(ofTexts);
+		}
+	}
+
+	[Test]
 	public async Task GenericCodeIsNotResolved()
 	{
 		methods.Add(Address, Game.FindMethod("Box`1", "Get"));
