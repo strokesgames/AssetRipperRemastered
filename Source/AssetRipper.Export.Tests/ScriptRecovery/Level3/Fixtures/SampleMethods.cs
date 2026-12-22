@@ -17,10 +17,11 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 /// </remarks>
 internal static class SampleMethods
 {
-	private const int HealthOffset = 0x10;
-	private const int AliveOffset = 0x14;
-	private const int SizeOffset = 8;
-	private const int StaticFieldsOffset = 184;
+	internal const int HealthOffset = 0x10;
+	internal const int AliveOffset = 0x14;
+	internal const int TargetOffset = 0x28;
+	internal const int SizeOffset = 8;
+	internal const int StaticFieldsOffset = 184;
 	private const int ConstructorFinishedOffset = 224;
 
 	/// <summary>
@@ -373,7 +374,7 @@ internal static class SampleMethods
 	/// <summary>
 	/// Loads a metadata usage the first time the method runs.
 	/// </summary>
-	private static void LoadMetadata(Assembler assembler, SampleBinary binary, ulong slot)
+	internal static void LoadMetadata(Assembler assembler, SampleBinary binary, ulong slot)
 	{
 		Label loaded = assembler.CreateLabel();
 		assembler.AddInstruction(Instruction.Create(Code.Cmp_rm8_imm8, Global(binary.GuardFlag), 0));
@@ -387,7 +388,7 @@ internal static class SampleMethods
 	/// <summary>
 	/// Runs the static constructor of a class if it has not run yet.
 	/// </summary>
-	private static void InitializeClass(Assembler assembler, SampleBinary binary, ulong slot)
+	internal static void InitializeClass(Assembler assembler, SampleBinary binary, ulong slot)
 	{
 		Label ready = assembler.CreateLabel();
 		LoadGlobal(assembler, Argument64(binary, 0), slot);
@@ -397,7 +398,7 @@ internal static class SampleMethods
 		assembler.Label(ref ready);
 	}
 
-	private static void LoadGlobal(Assembler assembler, AssemblerRegister64 register, ulong address)
+	internal static void LoadGlobal(Assembler assembler, AssemblerRegister64 register, ulong address)
 	{
 		assembler.AddInstruction(Instruction.Create(Code.Mov_r64_rm64, register, Global(address)));
 	}
@@ -410,14 +411,14 @@ internal static class SampleMethods
 		return new MemoryOperand(Iced.Intel.Register.RIP, (long)address, 8);
 	}
 
-	private static AssemblerRegister64 Argument64(SampleBinary binary, int index)
+	internal static AssemblerRegister64 Argument64(SampleBinary binary, int index)
 	{
 		return binary.Platform is NativePlatform.Windows
 			? index switch { 0 => rcx, 1 => rdx, _ => r8 }
 			: index switch { 0 => rdi, 1 => rsi, _ => rdx };
 	}
 
-	private static AssemblerRegister32 Argument32(SampleBinary binary, int index)
+	internal static AssemblerRegister32 Argument32(SampleBinary binary, int index)
 	{
 		return binary.Platform is NativePlatform.Windows
 			? index switch { 0 => ecx, 1 => edx, _ => r8d }

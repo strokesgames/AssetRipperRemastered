@@ -21,6 +21,12 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 ///     public virtual void Tick(); public bool IsAlive(); public void Enlist(); public static int GetCount(); public void AddTo(ref int total);
 /// }
 /// static class Registry { public static Unit current; public static int size; static Registry(); public static void Register(Unit unit); }
+/// static class Battle
+/// {
+///     public static int Smaller(int value, int limit); public static void Strike(Unit unit); public static int Score(Unit unit, bool half);
+///     public static bool AnyAlive(Unit first, Unit second); public static void Clear(bool all); public static int Sum(int count);
+///     public static int TotalHealth(Unit first);
+/// }
 /// struct Point { public int X; public int Y; public int GetX(); }
 /// [StructLayout(LayoutKind.Explicit)] struct Overlay { public int Number; public float Real; }
 /// enum Mode : byte { }
@@ -166,6 +172,15 @@ internal sealed class SampleGame
 		AddField(registry, "size", types.Int32, true);
 		AddMethod(registry, ".cctor", false, types.Void);
 		AddMethod(registry, "Register", false, types.Void, unitType);
+
+		TypeDefinition battle = AddType(scripts, null, "Battle", systemObject);
+		AddMethod(battle, "Smaller", false, types.Int32, types.Int32, types.Int32);
+		AddMethod(battle, "Strike", false, types.Void, unitType);
+		AddMethod(battle, "Score", false, types.Int32, unitType, types.Boolean);
+		AddMethod(battle, "AnyAlive", false, types.Boolean, unitType, unitType);
+		AddMethod(battle, "Clear", false, types.Void, types.Boolean);
+		AddMethod(battle, "Sum", false, types.Int32, types.Int32);
+		AddMethod(battle, "TotalHealth", false, types.Int32, unitType);
 
 		TypeDefinition box = AddType(scripts, null, "Box`1", systemObject);
 		box.GenericParameters.Add(new GenericParameter("T"));

@@ -7,7 +7,7 @@ using System.Collections.Immutable;
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 
 /// <summary>
-/// A binary made of the <see cref="SampleMethods"/>, for one platform, together with everything that is known about it.
+/// A binary made of the <see cref="SampleMethods"/> and the <see cref="BranchingMethods"/>, for one platform, together with everything that is known about it.
 /// </summary>
 /// <remarks>
 /// It stands in for the runtime part: the image, the proven offsets, the helpers, the metadata slots and the addresses of the
@@ -52,14 +52,18 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 		{
 			addresses.Add((FirstMethod + (ulong)addresses.Count * MethodSize, sample.Method));
 		}
+		ImmutableArray<BranchingMethod> branching = BranchingMethods.GetAll(game);
+		foreach (BranchingMethod sample in branching)
+		{
+			addresses.Add((FirstMethod + (ulong)addresses.Count * MethodSize, sample.Sample.Method));
+		}
 		foreach (SampleMethod sample in SampleMethods.GetAll(game))
 		{
-			ulong address = GetAddress(sample.Method)!.Value;
-			Assembler assembler = new(64);
-			sample.Assemble(assembler, this);
-			using MemoryStream stream = new();
-			assembler.Assemble(new StreamCodeWriter(stream), address);
-			code.Add(address, stream.ToArray());
+			AddCode(sample.Method, sample.Assemble);
+		}
+		foreach (BranchingMethod sample in branching)
+		{
+			AddCode(sample.Sample.Method, sample.Assemble);
 		}
 	}
 
@@ -169,6 +173,16 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 			throw new StubException(StubReason.NoNativeCode);
 		}
 		return new MethodCode(address, [new CodeRange(address, (uint)bytes.Length)], [[.. bytes]], true);
+	}
+
+	private void AddCode(ManagedMethod method, Action<Assembler, SampleBinary> assemble)
+	{
+		ulong address = GetAddress(method)!.Value;
+		Assembler assembler = new(64);
+		assemble(assembler, this);
+		using MemoryStream stream = new();
+		assembler.Assemble(new StreamCodeWriter(stream), address);
+		code.Add(address, stream.ToArray());
 	}
 
 	private void AddSlot(object content, MetadataSlot slot)
