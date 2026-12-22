@@ -48,11 +48,12 @@ internal static class ConstructorRules
 		{
 			return $"{call.Method} is not a constructor to call here";
 		}
-		if (effects.Take(call.EffectCount).FirstOrDefault(e => !MayComeFirst(method, self, e)) is { } effect)
+		Effect[] before = [.. effects.Take(call.EffectCount)];
+		if (before.FirstOrDefault(e => !MayComeFirst(method, self, e, before)) is { } effect)
 		{
 			return $"{effect} comes before the constructor call";
 		}
-		bool hasInitializers = effects.Take(call.EffectCount).Any(e => e.Kind is EffectKind.Store);
+		bool hasInitializers = before.Any(e => e.Kind is EffectKind.Store && GetField(e.Arguments[0], self) is not null);
 		return hasInitializers && (call.Method.Owner == method.Owner || !method.Owner.HasSingleConstructor)
 			? $"a field gets its value before the constructor call, and {method.Owner} has other constructors"
 			: null;
@@ -62,14 +63,31 @@ internal static class ConstructorRules
 	/// Whether an effect can come from the initializer of a field or from an argument of the constructor call. Everything else would be
 	/// a statement before that call.
 	/// </summary>
-	private static bool MayComeFirst(ManagedMethod method, Term self, Effect effect)
+	private static bool MayComeFirst(ManagedMethod method, Term self, Effect effect, Effect[] before)
 	{
-		if (effect.Kind is EffectKind.Store)
+		if (effect.Kind is EffectKind.Store && GetField(effect.Arguments[0], self) is { } field)
 		{
-			return GetField(effect.Arguments[0], self) is { } field && field.Owner == method.Owner && !Mentions(effect.Arguments[1], t => t.Kind is TermKind.Argument);
+			return field.Owner == method.Owner && !Mentions(effect.Arguments[1], t => t.Kind is TermKind.Argument);
 		}
-		bool isStatement = effect is { Kind: EffectKind.Call, Method: { IsInstanceConstructor: false, ReturnType.Kind: ManagedTypeKind.Void } };
-		return !isStatement && !effect.Arguments.Any(a => Mentions(a, t => t == self));
+		if (effect.Arguments.Any(a => Mentions(a, t => t == self)))
+		{
+			return false;
+		}
+		bool hasValue = effect is not ({ Kind: EffectKind.Store } or { Kind: EffectKind.Call, Method: { IsInstanceConstructor: false, ReturnType.Kind: ManagedTypeKind.Void } });
+		return hasValue || (!effect.Arguments.IsEmpty && IsInNewObject(effect.Arguments[0], before));
+	}
+
+	/// <summary>
+	/// Whether an address or a reference belongs to an object that one of the effects creates. Expressions such as
+	/// <c>new Unit { health = 5 }</c> store to such an object and call its methods.
+	/// </summary>
+	private static bool IsInNewObject(Term term, Effect[] effects)
+	{
+		while (term.Kind is TermKind.FieldAddress or TermKind.ElementAddress && !term.Arguments.IsEmpty)
+		{
+			term = term.Arguments[0];
+		}
+		return effects.Any(e => e.Kind is EffectKind.Allocate or EffectKind.AllocateArray && e.Result == term);
 	}
 
 	/// <summary>

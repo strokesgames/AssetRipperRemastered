@@ -124,6 +124,11 @@ internal class OriginalCodeValidation
 						}
 					}
 				}
+				else if (result.Detail!.EndsWith("has other constructors", StringComparison.Ordinal))
+				{
+					// This rule is about stubs, and original code has none.
+					reasons.AddOrUpdate("field initializers in one of several constructors", 1, (_, count) => count + 1);
+				}
 				else
 				{
 					// The first words of the detail tell which rule it was.

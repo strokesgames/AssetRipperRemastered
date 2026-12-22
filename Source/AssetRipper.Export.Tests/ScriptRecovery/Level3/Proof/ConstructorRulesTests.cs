@@ -193,6 +193,33 @@ internal class ConstructorRulesTests
 		await Assert.That(Check(sample).Obligation).IsEqualTo(ProofObligation.ConstructorChain);
 	}
 
+	/// <summary>
+	/// <c>public Unit target = new Unit { health = 5 };</c> and the same with a property.
+	/// </summary>
+	[Test]
+	public async Task AnObjectInitializerIsAnExpression()
+	{
+		ManagedField target = game.FindField("Unit", "target");
+		ManagedMethod setHealth = game.FindMethod("Unit", "SetHealth");
+		CheckResult result = Check((t, r) =>
+			{
+				Term created = r.Allocate(0, game.Unit);
+				r.Call(0, constructor, [created]);
+				r.Store(0, t.FieldAddress(created, health), game.Int32, t.Constant(5, 32));
+				r.Call(0, setHealth, [created, t.Constant(6, 32)]);
+				r.Store(0, t.FieldAddress(t.Argument(0, game.Unit), target), game.Unit, created);
+				CallBase(t, r);
+			},
+			[
+				new(CilOpCodes.Ldarg_0), new(CilOpCodes.Newobj, constructor.Definition),
+				new(CilOpCodes.Dup), new(CilOpCodes.Ldc_I4_5), new(CilOpCodes.Stfld, health.Definition),
+				new(CilOpCodes.Dup), new(CilOpCodes.Ldc_I4_6), new(CilOpCodes.Callvirt, setHealth.Definition),
+				new(CilOpCodes.Stfld, target.Definition), .. BaseCall, new(CilOpCodes.Ret),
+			]);
+
+		await Assert.That(result.IsAccepted).IsTrue().Because(result.Detail ?? "");
+	}
+
 	[Test]
 	public async Task OtherStatementsCannotComeFirst()
 	{
