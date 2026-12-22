@@ -1,3 +1,4 @@
+using AssetRipper.Export.Configuration;
 using AssetRipper.SourceGenerated.Classes.ClassID_23;
 using AssetRipper.SourceGenerated.Classes.ClassID_4;
 using AssetRipper.SourceGenerated.Classes.ClassID_43;
@@ -74,5 +75,27 @@ internal class GlbRootTransformTests
 		ModelRoot model = ModelTestGame.ReadModel(game.Export(), "House");
 
 		await Assert.That(model.LogicalNodes.Single().LocalTransform.Matrix).IsEqualTo(Matrix4x4.Identity).Because("the place of a prefab means nothing without a scene");
+	}
+
+	/// <summary>
+	/// Without them, characters of real games come out up to 5.7 times too large. Only the place of a prefab has no meaning.
+	/// </summary>
+	[Test]
+	public async Task PrefabRootsKeepRotationAndScaleWithCharacters()
+	{
+		ModelTestGame game = new();
+		game.CreatePrefab(game.CreateObject("House", null, Position, Rotation, Scale));
+		FullConfiguration settings = new();
+		settings.ExportSettings.IncludeCharactersInModels = true;
+
+		ModelRoot model = ModelTestGame.ReadModel(game.Export(settings), "House");
+
+		Node house = model.LogicalNodes.Single();
+		using (Assert.Multiple())
+		{
+			await Assert.That(house.LocalTransform.Translation).IsEqualTo(Vector3.Zero);
+			await Assert.That(house.LocalTransform.Rotation).IsEqualTo(new Quaternion(Rotation.X, -Rotation.Y, -Rotation.Z, Rotation.W));
+			await Assert.That(house.LocalTransform.Scale).IsEqualTo(Scale);
+		}
 	}
 }

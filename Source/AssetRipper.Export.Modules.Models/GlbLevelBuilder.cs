@@ -88,6 +88,14 @@ public static class GlbLevelBuilder
 				GlbCoordinateConversion.ToGltfQuaternionConvert(transform.LocalRotation_C4),
 				GlbCoordinateConversion.ToGltfVector3Convert(transform.LocalPosition_C4));
 		}
+		else if (parameters.Characters is not null)
+		{
+			// Without its rotation and scale, a character is turned and has the wrong size. Only the place of a prefab means nothing.
+			node.LocalTransform = new SharpGLTF.Transforms.AffineTransform(
+				transform.LocalScale_C4.CastToStruct(),
+				GlbCoordinateConversion.ToGltfQuaternionConvert(transform.LocalRotation_C4),
+				default);
+		}
 		sceneBuilder.AddNode(node);
 		parameters.Characters?.AddNode(transform, node);
 
