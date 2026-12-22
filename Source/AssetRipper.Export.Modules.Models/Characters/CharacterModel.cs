@@ -14,6 +14,7 @@ internal sealed class CharacterModel(SceneBuilder scene, IModelAssets assets, bo
 {
 	private readonly List<(ITransform Transform, NodeBuilder Node, NodeBuilder? Parent)> hierarchy = [];
 	private readonly Dictionary<ITransform, NodeBuilder> nodes = new();
+	private readonly HashSet<ITransform> transformsInPlace = [];
 	private readonly List<ITransform> transforms = [];
 	private readonly Dictionary<ITransform, CharacterRenderer> renderersByTransform = new();
 	private readonly List<CharacterRenderer> renderers = [];
@@ -60,12 +61,28 @@ internal sealed class CharacterModel(SceneBuilder scene, IModelAssets assets, bo
 	public void AddNode(ITransform transform, NodeBuilder node, NodeBuilder? parent)
 	{
 		hierarchy.Add((transform, node, parent));
-		// In a damaged file, a parent can list the same child twice. The first one is the one that clips and skins use.
+		// In a damaged file, an object can come more than once, and also below another object than the one that it names as its
+		// parent. Clips and skins use its first node that is below the right one.
+		bool isInPlace = transform.Father_C4P is not { } father || IsInPlace(father) && nodes[father] == parent;
 		if (nodes.TryAdd(transform, node))
 		{
 			transforms.Add(transform);
 		}
+		else if (isInPlace && !IsInPlace(transform))
+		{
+			nodes[transform] = node;
+		}
+		if (isInPlace)
+		{
+			transformsInPlace.Add(transform);
+		}
 	}
+
+	/// <summary>
+	/// Whether the node of an object is below those of all its parents. Only then, two objects with the same root are connected in
+	/// the file as well.
+	/// </summary>
+	public bool IsInPlace(ITransform transform) => transformsInPlace.Contains(transform);
 
 	/// <summary>
 	/// Builds the hierarchy when all of its nodes are known.
@@ -80,7 +97,7 @@ internal sealed class CharacterModel(SceneBuilder scene, IModelAssets assets, bo
 		Armatures armatures = new(this, SkinnedRenderers.Select(renderer => renderer.Bones).Where(bones => bones.Problem == SkinProblem.None).ToArray());
 		foreach ((ITransform transform, NodeBuilder node, NodeBuilder? parent) in hierarchy)
 		{
-			if (armatures.TryGetNode(transform, out NodeBuilder? armature))
+			if (nodes[transform] == node && armatures.TryGetNode(transform, out NodeBuilder? armature))
 			{
 				parent?.AddNode(armature);
 				armature.AddNode(node);

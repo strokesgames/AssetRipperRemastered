@@ -113,7 +113,7 @@ internal sealed class SkinBones
 			{
 				bones[i] = new SkinBone(null, matrix);
 			}
-			else if (isMatrixValid && transform is not null && model.TryGetNode(transform, out _) && GetRoot(transform) == root)
+			else if (isMatrixValid && transform is not null && model.IsInPlace(transform) && GetRoot(transform) == root)
 			{
 				bones[i] = new SkinBone(transform, matrix);
 			}
@@ -236,7 +236,7 @@ internal sealed class SkinBones
 	{
 		for (int i = 0; i < used.Length; i++)
 		{
-			if (used[i] && renderer.BonesP[i] is { } bone && model.TryGetNode(bone, out _))
+			if (used[i] && renderer.BonesP[i] is { } bone && model.IsInPlace(bone))
 			{
 				return GetRoot(bone);
 			}
