@@ -132,10 +132,15 @@ public readonly record struct MeshData(
 	public BoneWeight4 TryGetSkinAtIndex(uint index)
 	{
 		BoneWeight4 s = TryGetAtIndex(Skin, index);
-		if (s == default || s.AnyWeightsNegative)
+		if (s.AnyWeightsNegative)
 		{
 			//Invalid bone weights, set to a valid default.
 			return new BoneWeight4(.25f, .25f, .25f, .25f, 0, 0, 0, 0);
+		}
+		else if (s.Sum == 0)
+		{
+			//A mesh with one bone per vertex stores only the index of the bone.
+			return new BoneWeight4(1, 0, 0, 0, s.Index0, 0, 0, 0);
 		}
 		else if (s.Sum != 1)
 		{
