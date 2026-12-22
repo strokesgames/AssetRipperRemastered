@@ -78,6 +78,16 @@ internal sealed class ManagedType
 	public bool HasStaticConstructor => Definition?.GetStaticConstructor() is not null;
 
 	/// <summary>
+	/// Whether there is exactly one instance constructor.
+	/// </summary>
+	/// <remarks>
+	/// The values that the source gives to fields where it declares them are in every constructor that calls one of the base type, before
+	/// that call. The decompiler moves them back to the fields if all of these constructors agree. As long as one can be a stub, that is
+	/// only certain if there is one. Otherwise the call of the base constructor would become a statement, which C# does not have.
+	/// </remarks>
+	public bool HasSingleConstructor => Definition is { } definition && definition.Methods.Count(m => m.IsConstructor && !m.IsStatic) == 1;
+
+	/// <summary>
 	/// Whether a value is a reference to an object or to a location inside one, which must never be used as an integer.
 	/// </summary>
 	public bool IsReference => Kind is ManagedTypeKind.Reference or ManagedTypeKind.ByReference;

@@ -48,21 +48,28 @@ internal static class ConstructorRules
 		{
 			return $"{call.Method} is not a constructor to call here";
 		}
-		return effects.Take(call.EffectCount).FirstOrDefault(e => !MayComeFirst(method, self, e)) is { } effect
-			? $"{effect} comes before the constructor call"
+		if (effects.Take(call.EffectCount).FirstOrDefault(e => !MayComeFirst(method, self, e)) is { } effect)
+		{
+			return $"{effect} comes before the constructor call";
+		}
+		bool hasInitializers = effects.Take(call.EffectCount).Any(e => e.Kind is EffectKind.Store);
+		return hasInitializers && (call.Method.Owner == method.Owner || !method.Owner.HasSingleConstructor)
+			? $"a field gets its value before the constructor call, and {method.Owner} has other constructors"
 			: null;
 	}
 
 	/// <summary>
-	/// Whether an effect can come from the initializer of a field or from an argument of the constructor call.
+	/// Whether an effect can come from the initializer of a field or from an argument of the constructor call. Everything else would be
+	/// a statement before that call.
 	/// </summary>
 	private static bool MayComeFirst(ManagedMethod method, Term self, Effect effect)
 	{
-		if (effect.Kind is EffectKind.Store && GetField(effect.Arguments[0], self) is { } field)
+		if (effect.Kind is EffectKind.Store)
 		{
-			return field.Owner == method.Owner && !Mentions(effect.Arguments[1], t => t.Kind is TermKind.Argument);
+			return GetField(effect.Arguments[0], self) is { } field && field.Owner == method.Owner && !Mentions(effect.Arguments[1], t => t.Kind is TermKind.Argument);
 		}
-		return !effect.Arguments.Any(a => Mentions(a, t => t == self));
+		bool isStatement = effect is { Kind: EffectKind.Call, Method: { IsInstanceConstructor: false, ReturnType.Kind: ManagedTypeKind.Void } };
+		return !isStatement && !effect.Arguments.Any(a => Mentions(a, t => t == self));
 	}
 
 	/// <summary>

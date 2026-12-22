@@ -15,8 +15,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// machine code of the base constructor proves that it is empty.
 /// </para>
 /// <para>
-/// The values that the source gives to fields where it declares them are stored before the call. The decompiler moves them back to
-/// the fields if they are the same in all constructors, which is only certain if there is one constructor.
+/// The values that the source gives to fields where it declares them are stored before the call, which is only allowed if there is
+/// one constructor: see <see cref="ManagedType.HasSingleConstructor"/>.
 /// </para>
 /// </remarks>
 internal sealed class ConstructorRules
@@ -107,7 +107,7 @@ internal sealed class ConstructorRules
 	private static bool CanHaveInitializers(ManagedMethod method, ImmutableArray<PlannedStatement> statements, int call)
 	{
 		return ((EffectStatement)statements[call]).Effects[^1].Method!.Owner != method.Owner
-			&& method.Owner.Definition!.Methods.Count(m => m.IsConstructor && !m.IsStatic) == 1
+			&& method.Owner.HasSingleConstructor
 			&& statements.Take(call).All(s => IsInitializer(method, s));
 	}
 

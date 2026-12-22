@@ -149,6 +149,76 @@ internal class ConstructorRulesTests
 		await Assert.That(Check(sample).Obligation).IsEqualTo(ProofObligation.ConstructorChain);
 	}
 
+	/// <summary>
+	/// If the other constructor stays a stub, the decompiler prints the stores and then <c>base._002Ector();</c>, which is no C#.
+	/// </summary>
+	[Test]
+	public async Task AFieldInitializerNeedsTheOnlyConstructor()
+	{
+		(ManagedMethod copy, _) = AddConstructors();
+		CilInstruction[] code = [.. StoreHealth, .. BaseCall, new(CilOpCodes.Ret)];
+		ProofSample sample = ProofSamples.OneBlock(copy, StoreAndCallBase, [.. code]);
+		CheckResult result = Check((t, r) => StoreAndCallBase(t, r), [.. code]);
+		CheckResult withoutInitializer = Check((t, r) => CallBase(t, r), [.. BaseCall, new(CilOpCodes.Ret)]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Obligation).IsEqualTo(ProofObligation.ConstructorChain);
+			await Assert.That(result.Detail).Contains("has other constructors");
+			await Assert.That(Check(sample).Obligation).IsEqualTo(ProofObligation.ConstructorChain);
+			await Assert.That(withoutInitializer.IsAccepted).IsTrue();
+		}
+
+		Term? StoreAndCallBase(TermFactory terms, EffectRecorder recorder)
+		{
+			Store(terms, recorder);
+			return CallBase(terms, recorder);
+		}
+	}
+
+	/// <summary>
+	/// The initializers are in the constructor that <c>this(...)</c> calls, so nothing can come before it.
+	/// </summary>
+	[Test]
+	public async Task AConstructorThatCallsASiblingHasNoInitializers()
+	{
+		(ManagedMethod copy, ManagedMethod withHealth) = AddConstructors();
+		ProofSample sample = ProofSamples.OneBlock(copy, (t, r) =>
+			{
+				Store(t, r);
+				return r.Call(0, withHealth, [t.Argument(0, game.Unit), t.Constant(1, 32)]);
+			},
+			[.. StoreHealth, new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Call, withHealth.Definition), new(CilOpCodes.Ret)]);
+
+		await Assert.That(Check(sample).Obligation).IsEqualTo(ProofObligation.ConstructorChain);
+	}
+
+	[Test]
+	public async Task OtherStatementsCannotComeFirst()
+	{
+		ManagedField count = game.FindField("Unit", "count");
+		ManagedMethod register = game.FindMethod("Registry", "Register");
+		CheckResult store = Check((t, r) =>
+			{
+				r.Store(0, t.FieldAddress(null, count), game.Int32, t.Constant(5, 32));
+				CallBase(t, r);
+			},
+			[new(CilOpCodes.Ldc_I4_5), new(CilOpCodes.Stsfld, count.Definition), .. BaseCall, new(CilOpCodes.Ret)]);
+		CheckResult call = Check((t, r) =>
+			{
+				r.InitializeClass(0, game.Registry);
+				r.Call(0, register, [t.Constant(0, 64)]);
+				CallBase(t, r);
+			},
+			[new(CilOpCodes.Ldnull), new(CilOpCodes.Call, register.Definition), .. BaseCall, new(CilOpCodes.Ret)]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(store.Obligation).IsEqualTo(ProofObligation.ConstructorChain).Because(store.Detail ?? "");
+			await Assert.That(call.Obligation).IsEqualTo(ProofObligation.ConstructorChain).Because(call.Detail ?? "");
+		}
+	}
+
 	[Test]
 	public async Task OtherMethodsCallNoConstructorOnAnExistingObject()
 	{

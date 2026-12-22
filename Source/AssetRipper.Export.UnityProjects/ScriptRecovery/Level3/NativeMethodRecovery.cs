@@ -211,6 +211,11 @@ public sealed class NativeMethodRecovery
 							return Reject(reason);
 						}
 						bool initializer = method.IsConstructor && !calledBaseConstructor;
+						if (initializer && method.DeclaringType!.Methods.Count(m => m.IsConstructor && !m.IsStatic) != 1)
+						{
+							// If another constructor stays a stub, the decompiler cannot move the values back to the fields.
+							return Reject("field initializers in one of several constructors");
+						}
 						if (!TryEmitStore(method, field, initializer, il, out reason))
 						{
 							return Reject(reason);
