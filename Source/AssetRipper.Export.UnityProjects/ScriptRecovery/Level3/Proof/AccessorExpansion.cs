@@ -22,20 +22,16 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 internal sealed class AccessorExpansion : IIlExpansion
 {
 	private readonly IlContext context;
-	private readonly IReadOnlySet<int>? calls;
 
-	/// <param name="context">What the path is evaluated with.</param>
-	/// <param name="calls">The indices of the calls to replace, or null for every call of an accessor.</param>
-	public AccessorExpansion(IlContext context, IReadOnlySet<int>? calls)
+	public AccessorExpansion(IlContext context)
 	{
 		this.context = context;
-		this.calls = calls;
 	}
 
 	/// <inheritdoc/>
 	public IlExit? Evaluate(IlState caller, int index, ManagedMethod method, ImmutableArray<Term> arguments, Func<IlState, IlExit> evaluate)
 	{
-		return (calls is null || calls.Contains(index)) && Enter(method, arguments) is { } state ? evaluate(state) : null;
+		return Enter(method, arguments) is { } state ? evaluate(state) : null;
 	}
 
 	private IlState? Enter(ManagedMethod method, ImmutableArray<Term> arguments)

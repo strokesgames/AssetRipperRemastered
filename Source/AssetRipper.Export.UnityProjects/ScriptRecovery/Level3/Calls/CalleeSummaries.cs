@@ -15,11 +15,14 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 /// </remarks>
 internal sealed class CalleeSummaries : ICalleeSummaries
 {
+	private const int MaximumCodeBytes = 1024;
+	private const int MaximumBlocks = 16;
 	private readonly IGameMethods methods;
 	private readonly IMethodCodeReader codeReader;
 	private readonly IMethodLifter lifter;
 	private readonly EngineLimits limits;
 	private readonly ConcurrentDictionary<ManagedMethod, bool> empty = new();
+	private readonly ConcurrentDictionary<ManagedMethod, CalleeMeaning?> meanings = new();
 
 	public CalleeSummaries(IGameMethods methods, IMethodCodeReader codeReader, IMethodLifter lifter, EngineLimits limits)
 	{
@@ -62,6 +65,35 @@ internal sealed class CalleeSummaries : ICalleeSummaries
 			}
 		}
 		return true;
+	}
+
+	/// <inheritdoc/>
+	public CalleeMeaning? FindMeaning(ManagedMethod method)
+	{
+		return meanings.GetOrAdd(method, LiftMeaning);
+	}
+
+	private CalleeMeaning? LiftMeaning(ManagedMethod method)
+	{
+		if (method.Owner.HasGenericParameters || method.Definition.GenericParameters.Count > 0 || methods.GetAddress(method) is not { } address)
+		{
+			return null;
+		}
+		try
+		{
+			MethodCode code = codeReader.Read(address);
+			// Without unwind information, the size is only a limit.
+			if (code.IsExact && code.Ranges.Sum(r => (long)r.Length) > MaximumCodeBytes)
+			{
+				return null;
+			}
+			LiftedMethod lifted = lifter.Lift(method, code, new TermFactory(limits));
+			return lifted.Blocks.Length <= MaximumBlocks && LiftedMethodValidator.FindProblem(lifted) is null ? new CalleeMeaning(lifted) : null;
+		}
+		catch (StubException)
+		{
+			return null;
+		}
 	}
 
 	private bool RejectAll(Stack<Search> path)

@@ -25,6 +25,11 @@ internal sealed class SampleRules : IAccessRules, ICalleeSummaries
 	public HashSet<ManagedMethod> Empty { get; } = [];
 
 	/// <summary>
+	/// What methods do whose code can be in their callers.
+	/// </summary>
+	public Dictionary<ManagedMethod, CalleeMeaning> Meanings { get; } = [];
+
+	/// <summary>
 	/// The static types of the receivers that were asked about, with the member. Null if nobody wants to know, which is necessary with
 	/// several threads.
 	/// </summary>
@@ -66,5 +71,10 @@ internal sealed class SampleRules : IAccessRules, ICalleeSummaries
 	public bool IsEmpty(ManagedMethod method)
 	{
 		return Empty.Contains(method);
+	}
+
+	public CalleeMeaning? FindMeaning(ManagedMethod method)
+	{
+		return Meanings.GetValueOrDefault(method);
 	}
 }

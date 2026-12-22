@@ -1,3 +1,4 @@
+using AsmResolver.DotNet;
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
@@ -34,7 +35,7 @@ internal sealed class CallExpressions
 		if (FindAllocation(effect) is { } allocation)
 		{
 			rules.CheckCall(callee, allocation.Type);
-			CilInstruction creation = new(CilOpCodes.Newobj, MemberReferences.GetOperand(callee));
+			CilInstruction creation = CreateInstruction(CilOpCodes.Newobj, call);
 			ImmutableArray<IlExpression> arguments = call.Arguments is [_, Term target, { Kind: TermKind.MethodHandle, Tag: ManagedMethod function }] && callee.Owner.Definition!.IsDelegate
 				? [BuildDelegateTarget(target, function), new IlExpression([], new CilInstruction(CilOpCodes.Ldftn, MemberReferences.GetOperand(function)))]
 				: BuildArguments(call, 1);
@@ -43,9 +44,15 @@ internal sealed class CallExpressions
 		Term? receiver = callee.IsStatic ? null : call.Arguments[0];
 		rules.CheckCall(callee, receiver is null ? null : builder.GetStaticType(receiver, callee.ArgumentTypes[0]) ?? callee.Owner);
 		CilOpCode opCode = call.Kind is EffectKind.VirtualCall ? CilOpCodes.Callvirt : rules.GetCallInstruction(callee, receiver);
-		CilInstruction instruction = new(opCode, MemberReferences.GetOperand(callee));
+		CilInstruction instruction = CreateInstruction(opCode, call);
 		Term? @checked = opCode == CilOpCodes.Callvirt ? receiver : null;
 		return new IlExpression(instruction, objects.TryBuildInitialization(effect) ?? BuildArguments(call, 0), @checked, rules.GetInitializedClass(callee), null, call);
+	}
+
+	private static CilInstruction CreateInstruction(CilOpCode opCode, Effect call)
+	{
+		IMethodDescriptor operand = MemberReferences.GetOperand(call.Method!);
+		return call.Evidence is CalleeEvidence.InlinedCode or CalleeEvidence.InlinedValue ? new InlinedCall(opCode, operand) : new CilInstruction(opCode, operand);
 	}
 
 	/// <summary>

@@ -248,7 +248,7 @@ internal sealed class BlockTimeline
 				recorder.Store(effect.Origin, effect.Arguments[0], effect.Type!, effect.Arguments[1]);
 				break;
 			case EffectKind.Call:
-				recorder.Call(effect.Origin, effect.Method!, effect.Arguments);
+				recorder.Call(effect.Origin, effect.Method!, effect.Arguments, effect.Evidence);
 				break;
 			case EffectKind.VirtualCall:
 				recorder.VirtualCall(effect.Origin, effect.Method!, effect.Arguments);

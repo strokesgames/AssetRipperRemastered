@@ -7,8 +7,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Produced by the calls part with the lifter. Consumed by the planner and, independently, by the checker. Summaries of whole bodies,
-/// with which calls that the compiler inlined can be found again, belong here too.
+/// Produced by the calls part with the lifter. Consumed by the planner and, independently, by the checker.
 /// </para>
 /// <para>
 /// A summary is computed on demand and kept. It depends only on the method, never on who asks or when. Methods that call each other
@@ -25,4 +24,12 @@ internal interface ICalleeSummaries
 	/// have native code of its own; what its name or metadata suggest does not count.
 	/// </remarks>
 	bool IsEmpty(ManagedMethod method);
+
+	/// <summary>
+	/// Everything that calling a method does, or null if that is not known or too much to look for it in other methods.
+	/// </summary>
+	/// <remarks>
+	/// A native compiler can put this code into the callers of the method.
+	/// </remarks>
+	CalleeMeaning? FindMeaning(ManagedMethod method);
 }

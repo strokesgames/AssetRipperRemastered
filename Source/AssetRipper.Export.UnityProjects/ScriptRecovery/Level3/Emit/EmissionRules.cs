@@ -64,6 +64,63 @@ internal sealed class EmissionRules
 	}
 
 	/// <summary>
+	/// Whether the source can use a field, through its property if it has one.
+	/// </summary>
+	/// <param name="field">The field.</param>
+	/// <param name="receiver">The static type of the object, or null for a static field.</param>
+	/// <param name="isWritten">Whether the field is written and not read.</param>
+	/// <param name="container">The object, the address of the structure, or null for a static field.</param>
+	public bool CanUse(ManagedField field, ManagedType? receiver, bool isWritten, Term? container)
+	{
+		if (isWritten)
+		{
+			bool isConstructing = method.Owner == field.Owner
+				&& method.Definition.IsConstructor
+				&& (container is null ? method.IsStatic : VirtualMethods.IsThis(method, container));
+			if (isConstructing && AutoProperties.Find(field.Definition) is not null)
+			{
+				return true;
+			}
+			if (field.Definition.IsInitOnly && !isConstructing)
+			{
+				return false;
+			}
+		}
+		return FindAccessor(field, isWritten) is { } accessor
+			? CanUse(accessor, receiver)
+			: access.CanAccess(method, field, receiver) && !access.IsCompilerGenerated(method, field);
+	}
+
+	/// <summary>
+	/// Whether the source can name a method.
+	/// </summary>
+	/// <param name="callee">The method.</param>
+	/// <param name="receiver">The static type of the object, or null for a static method.</param>
+	public bool CanUse(ManagedMethod callee, ManagedType? receiver)
+	{
+		return access.CanAccess(method, callee, receiver) && !access.IsCompilerGenerated(method, callee);
+	}
+
+	/// <summary>
+	/// Whether the source can call a method directly.
+	/// </summary>
+	/// <param name="callee">The method.</param>
+	/// <param name="receiver">The object, or null for a static method.</param>
+	public bool CanCall(ManagedMethod callee, Term? receiver)
+	{
+		try
+		{
+			CheckCall(callee, receiver is null ? null : StaticTypes.Find(model, receiver) ?? callee.Owner);
+			GetCallInstruction(callee, receiver);
+			return true;
+		}
+		catch (StubException)
+		{
+			return false;
+		}
+	}
+
+	/// <summary>
 	/// The accessor of an auto-property that the source has to use in place of its field, or null if the method uses the field itself.
 	/// </summary>
 	/// <param name="field">The field.</param>

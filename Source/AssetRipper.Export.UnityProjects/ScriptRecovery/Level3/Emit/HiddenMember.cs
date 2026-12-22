@@ -1,0 +1,100 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+
+/// <summary>
+/// A place where a method uses a member that its source cannot name.
+/// </summary>
+/// <param name="Block">The number of the block.</param>
+/// <param name="Effect">The number of the effect that uses it, or the number of effects if the exit does.</param>
+/// <param name="Owner">The type that declares it.</param>
+/// <param name="Member">The field, method or class.</param>
+/// <param name="Load">The value that is read from the field, or null if the effect itself uses the member.</param>
+internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, object Member, Term? Load)
+{
+	/// <summary>
+	/// The first such place in a method, or null.
+	/// </summary>
+	public static HiddenMember? Find(ManagedModel model, EmissionRules rules, LiftedMethod method)
+	{
+		HashSet<Term> visited = [];
+		foreach (LiftedBlock block in method.Blocks)
+		{
+			for (int i = 0; i <= block.Effects.Length; i++)
+			{
+				if (Find(model, rules, block, i, visited) is { } found)
+				{
+					return found;
+				}
+			}
+		}
+		return null;
+	}
+
+	private static HiddenMember? Find(ManagedModel model, EmissionRules rules, LiftedBlock block, int index, HashSet<Term> visited)
+	{
+		if (index == block.Effects.Length)
+		{
+			IEnumerable<Term> values = block.Exit.Edges.SelectMany(e => e.Arguments);
+			return FindLoads(block.Exit.Value is null ? values : values.Prepend(block.Exit.Value));
+		}
+		Effect effect = block.Effects[index];
+		if (FindLoads(effect.Arguments) is { } inside)
+		{
+			return inside;
+		}
+		switch (effect.Kind)
+		{
+			case EffectKind.Store when FindField(effect.Arguments[0], true) is { } field:
+				return new HiddenMember(block.Index, index, field.Owner, field, null);
+			case EffectKind.Call or EffectKind.VirtualCall when effect.Method is { } callee
+				&& !rules.CanUse(callee, callee.IsStatic ? null : StaticTypes.Find(model, effect.Arguments[0]) ?? callee.Owner):
+				return new HiddenMember(block.Index, index, callee.Owner, callee, null);
+			default:
+				return null;
+		}
+
+		HiddenMember? FindLoads(IEnumerable<Term> values)
+		{
+			return values.Select(FindLoad).FirstOrDefault(m => m is not null);
+		}
+
+		HiddenMember? FindLoad(Term term)
+		{
+			if (!visited.Add(term))
+			{
+				return null;
+			}
+			foreach (Term operand in TermLeaves.GetOperands(term))
+			{
+				if (FindLoad(operand) is { } inside)
+				{
+					return inside;
+				}
+			}
+			return term.Kind is TermKind.Load && FindField(term.Arguments[1], false) is { } field
+				? new HiddenMember(block.Index, index, field.Owner, field, term)
+				: null;
+		}
+
+		// The first field on the way to a location that the source cannot name.
+		ManagedField? FindField(Term address, bool isWritten)
+		{
+			for (Term current = address; current is { Kind: TermKind.FieldAddress, Tag: ManagedField field }; current = current.Arguments[0])
+			{
+				bool isInObject = field.Owner.Kind is ManagedTypeKind.Reference;
+				ManagedType? receiver = field.IsStatic ? null : isInObject ? StaticTypes.Find(model, current.Arguments[0]) ?? field.Owner : field.Owner;
+				if (!rules.CanUse(field, receiver, isWritten, current.Arguments.IsEmpty ? null : current.Arguments[0]))
+				{
+					return field;
+				}
+				if (field.IsStatic || isInObject)
+				{
+					break;
+				}
+			}
+			return null;
+		}
+	}
+}

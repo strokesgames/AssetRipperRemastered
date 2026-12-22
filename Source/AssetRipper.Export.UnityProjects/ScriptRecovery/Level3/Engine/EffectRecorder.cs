@@ -316,7 +316,10 @@ internal sealed class EffectRecorder
 		}
 		Term? result = method.ReturnType.Kind is ManagedTypeKind.Void ? null : terms.Result(block, resultCount++, method.ReturnType);
 		effects.Add(new Effect(kind, origin, arguments, null, method, RuntimeException.None, result, evidence));
-		StartEpoch();
+		if (evidence is not CalleeEvidence.InlinedValue)
+		{
+			StartEpoch();
+		}
 		return result;
 	}
 

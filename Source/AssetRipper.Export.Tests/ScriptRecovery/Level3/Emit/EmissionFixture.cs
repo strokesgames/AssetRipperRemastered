@@ -36,6 +36,13 @@ internal sealed class EmissionFixture
 	public List<ManagedMethod> EmptyMethods { get; } = [];
 
 	/// <summary>
+	/// What methods do whose code can be in their callers.
+	/// </summary>
+	public Dictionary<ManagedMethod, CalleeMeaning> Meanings { get; } = [];
+
+	private FixedSummaries Summaries => new(EmptyMethods) { Meanings = Meanings };
+
+	/// <summary>
 	/// Writes what a method means.
 	/// </summary>
 	/// <param name="method">The method.</param>
@@ -52,12 +59,22 @@ internal sealed class EmissionFixture
 	}
 
 	/// <summary>
+	/// Adds a method to a type and says what its machine code does.
+	/// </summary>
+	public ManagedMethod Define(ManagedType type, string name, MethodAttributes attributes, ManagedType? returnType, ManagedType[] parameters, Func<TermFactory, EffectRecorder, Term?> lift)
+	{
+		ManagedMethod method = AddMethod(type.Definition!, name, attributes, returnType, parameters);
+		Meanings[method] = new CalleeMeaning(Lift(method, lift));
+		return method;
+	}
+
+	/// <summary>
 	/// Generates a body.
 	/// </summary>
 	public GeneratedBody Generate(LiftedMethod method)
 	{
 		AccessRules access = new(Game.Model);
-		return new BodyGenerator(new BodyPlanner(Game.Model, access, new FixedSummaries(EmptyMethods)), new IlWriter(Game.Model, access)).Generate(method);
+		return new BodyGenerator(new BodyPlanner(Game.Model, access, Summaries), new IlWriter(Game.Model, access)).Generate(method);
 	}
 
 	/// <summary>
@@ -120,7 +137,7 @@ internal sealed class EmissionFixture
 	/// </summary>
 	public CheckResult Check(LiftedMethod method, GeneratedBody body)
 	{
-		return new BodyChecker(Game.Model, new SampleTypeLayout(Game.Model), new AccessRules(Game.Model), new FixedSummaries(EmptyMethods)).Check(method, body);
+		return new BodyChecker(Game.Model, new SampleTypeLayout(Game.Model), new AccessRules(Game.Model), Summaries).Check(method, body);
 	}
 
 	/// <summary>

@@ -1,0 +1,194 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+
+/// <summary>
+/// Writes a block again with a call in place of the code of the callee.
+/// </summary>
+/// <remarks>
+/// The numbers of results and memories change behind the call, so every value is translated. A value that is read from memory is read at
+/// the last moment at which that is still possible.
+/// </remarks>
+internal sealed class CallInsertion
+{
+	private readonly TermFactory terms;
+	private readonly LiftedBlock block;
+	private readonly InlinedCode code;
+	private readonly EffectRecorder original;
+	private readonly EffectRecorder changed;
+	private readonly List<Term> loads = [];
+	private readonly Dictionary<Term, Term> values = [];
+	private Term? result;
+
+	private CallInsertion(LiftedMethod method, InlinedCode code)
+	{
+		terms = method.Terms;
+		block = method.Blocks[code.Block];
+		this.code = code;
+		original = new EffectRecorder(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		changed = new EffectRecorder(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		HashSet<Term> visited = [];
+		foreach (Term value in block.Effects.SelectMany(e => e.Arguments).Concat(GetExitValues(block.Exit)).Concat(code.Arguments))
+		{
+			FindLoads(value, visited);
+		}
+	}
+
+	/// <summary>
+	/// Puts a call into a method.
+	/// </summary>
+	public static LiftedMethod Insert(LiftedMethod method, InlinedCode code)
+	{
+		LiftedBlock block = new CallInsertion(method, code).Run();
+		return new LiftedMethod(method.Method, method.Terms, method.Variables, method.Blocks.SetItem(block.Index, block), method.Types);
+	}
+
+	private LiftedBlock Run()
+	{
+		ReadLoads();
+		HashSet<Term> added = [];
+		for (int i = 0; i <= block.Effects.Length; i++)
+		{
+			if (i == code.Start)
+			{
+				AddCall();
+			}
+			if (i == block.Effects.Length)
+			{
+				break;
+			}
+			if (i < code.Start || i >= code.End)
+			{
+				RepeatEffect(block.Effects[i]);
+				continue;
+			}
+			HashSet<Term> before = [.. original.KnownNonNull];
+			EffectRepetition.Repeat(original, block.Effects[i], block.Effects[i].Arguments);
+			added.UnionWith(original.KnownNonNull.Except(before));
+			if (i == code.End - 1)
+			{
+				ReadLoads();
+				SetResult();
+			}
+		}
+		// What the callee has checked needs no check behind the call. The block says so at its start, where nobody asks.
+		IEnumerable<Term> known = added.OrderBy(t => t.Id).Select(Translate).Where(t => !changed.KnownNonNull.Contains(t));
+		return new LiftedBlock(block.Index, block.Address, block.Parameters, [.. block.KnownNonNull.Union(known)], block.InitializedClasses, [.. changed.Effects], TranslateExit(), block.KnownConditions);
+	}
+
+	/// <summary>
+	/// Calls the method with the values that its arguments have here.
+	/// </summary>
+	private void AddCall()
+	{
+		bool isValue = code.Start == code.End;
+		long origin = code.Start < block.Effects.Length ? block.Effects[code.Start].Origin : 0;
+		ImmutableArray<Term> arguments = [.. code.Arguments.Select(Translate)];
+		result = changed.Call(origin, code.Callee.Method.Method, arguments, isValue ? CalleeEvidence.InlinedValue : CalleeEvidence.InlinedCode);
+		if (isValue)
+		{
+			SetResult();
+		}
+	}
+
+	/// <summary>
+	/// Uses the result of the call wherever the block has computed the same value.
+	/// </summary>
+	private void SetResult()
+	{
+		if (code.Value is null)
+		{
+			return;
+		}
+		foreach ((Term form, bool isOpposite) in InlinedCode.GetForms(code.Value))
+		{
+			Term value = form.Width == result!.Width ? result : terms.Truncate(result, form.Width);
+			values[form] = isOpposite ? terms.Not(value) : value;
+			loads.Remove(form);
+		}
+		ReadLoads();
+	}
+
+	private void RepeatEffect(Effect effect)
+	{
+		Term? here = EffectRepetition.Repeat(changed, effect, [.. effect.Arguments.Select(Translate)]);
+		EffectRepetition.Repeat(original, effect, effect.Arguments);
+		if (effect.Result is not null)
+		{
+			values[TermLeaves.Unwrap(effect.Result)] = TermLeaves.Unwrap(here!);
+		}
+		ReadLoads();
+	}
+
+	/// <summary>
+	/// Reads everything from memory that the block could read at this point.
+	/// </summary>
+	private void ReadLoads()
+	{
+		foreach (Term load in loads)
+		{
+			ManagedType type = (ManagedType)load.Tag!;
+			if (TermLeaves.Unwrap(original.Load(load.Arguments[1], type)) == load && CanTranslate(load.Arguments[1]))
+			{
+				values[load] = TermLeaves.Unwrap(changed.Load(Translate(load.Arguments[1]), type));
+			}
+		}
+	}
+
+	/// <summary>
+	/// Whether the results that a value depends on exist already.
+	/// </summary>
+	private bool CanTranslate(Term term)
+	{
+		return values.ContainsKey(term) || (term.Kind is not (TermKind.Result or TermKind.Load) && TermLeaves.GetOperands(term).ToArray().All(CanTranslate));
+	}
+
+	private BlockExit TranslateExit()
+	{
+		BlockExit exit = block.Exit;
+		ImmutableArray<BlockEdge> edges = [.. exit.Edges.Select(e => new BlockEdge(e.Target, [.. e.Arguments.Select(Translate)]))];
+		Term? value = exit.Value is null ? null : Translate(exit.Value);
+		return exit.Kind switch
+		{
+			BlockExitKind.Return => BlockExit.Return(value),
+			BlockExitKind.Throw => BlockExit.Throw(value!),
+			BlockExitKind.Jump => BlockExit.Jump(edges[0]),
+			BlockExitKind.Branch => BlockExit.Branch(value!, edges[0], edges[1]),
+			_ => BlockExit.Switch(value!, edges[..^1], edges[^1]),
+		};
+	}
+
+	private Term Translate(Term term)
+	{
+		return terms.Substitute(term, values);
+	}
+
+	private static IEnumerable<Term> GetExitValues(BlockExit exit)
+	{
+		IEnumerable<Term> values = exit.Edges.SelectMany(e => e.Arguments);
+		return exit.Value is null ? values : values.Prepend(exit.Value);
+	}
+
+	/// <summary>
+	/// Lists all values that are read from memory, the inner ones first.
+	/// </summary>
+	private void FindLoads(Term term, HashSet<Term> visited)
+	{
+		if (!visited.Add(term))
+		{
+			return;
+		}
+		foreach (Term operand in TermLeaves.GetOperands(term))
+		{
+			FindLoads(operand, visited);
+		}
+		if (term.Kind is TermKind.Load)
+		{
+			loads.Add(term);
+		}
+	}
+}

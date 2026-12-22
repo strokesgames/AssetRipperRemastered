@@ -361,5 +361,10 @@ internal class OriginalCodeValidation
 		{
 			return false;
 		}
+
+		public CalleeMeaning? FindMeaning(ManagedMethod method)
+		{
+			return null;
+		}
 	}
 }

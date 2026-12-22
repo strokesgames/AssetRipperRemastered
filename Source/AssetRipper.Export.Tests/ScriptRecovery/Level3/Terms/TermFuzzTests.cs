@@ -91,6 +91,35 @@ internal class TermFuzzTests
 					return problem;
 				}
 			}
+			return Move();
+		}
+
+		/// <summary>
+		/// Builds all terms again in another factory, where some of the unknowns are constants.
+		/// </summary>
+		private string? Move()
+		{
+			TermFactory other = new(EngineLimits.Default);
+			TermTransfer transfer = new(other);
+			Dictionary<Term, UInt128> otherInputs = [];
+			foreach ((Term leaf, UInt128 value) in inputs)
+			{
+				Term unknown = random.Next(3) == 0 ? other.Constant(value, leaf.Width) : other.Symbol(1, otherInputs.Count, leaf.Width, null);
+				if (!unknown.IsConstant)
+				{
+					otherInputs.Add(unknown, value);
+				}
+				transfer.Set(leaf, unknown);
+			}
+			TermEvaluator evaluator = new(otherInputs);
+			foreach ((Term term, UInt128 value) in pool.Where(p => !ContainsFloat(p.Term)))
+			{
+				Term moved = transfer.Get(term);
+				if (evaluator.Evaluate(moved) != value)
+				{
+					return $"{term} becomes {moved}, which is not {value:x}";
+				}
+			}
 			return null;
 		}
 

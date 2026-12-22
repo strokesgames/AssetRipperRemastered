@@ -15,16 +15,38 @@ internal sealed class BodyPlanner : IBodyPlanner
 	private readonly ManagedModel model;
 	private readonly IAccessRules access;
 	private readonly ConstructorRules constructors;
+	private readonly InlinedCallFinder inlinedCalls;
 
 	public BodyPlanner(ManagedModel model, IAccessRules access, ICalleeSummaries summaries)
 	{
 		this.model = model;
 		this.access = access;
 		constructors = new ConstructorRules(model, access, summaries);
+		inlinedCalls = new InlinedCallFinder(model, access, summaries);
 	}
 
 	/// <inheritdoc/>
 	public BodyPlan Plan(LiftedMethod method)
+	{
+		method = inlinedCalls.Restore(method);
+		while (true)
+		{
+			try
+			{
+				return PlanStatements(method);
+			}
+			catch (StubException exception) when (exception.Reason is StubReason.ClassInitializationWithoutSource)
+			{
+				if (inlinedCalls.RestoreInitialization(method, exception.Detail) is not { } restored)
+				{
+					throw;
+				}
+				method = restored;
+			}
+		}
+	}
+
+	private BodyPlan PlanStatements(LiftedMethod method)
 	{
 		if (method.Blocks is not [LiftedBlock block])
 		{

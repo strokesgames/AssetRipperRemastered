@@ -1,0 +1,348 @@
+using AsmResolver.DotNet;
+using AsmResolver.DotNet.Code.Cil;
+using AsmResolver.PE.DotNet.Cil;
+using AsmResolver.PE.DotNet.Metadata.Tables;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Emit;
+
+/// <summary>
+/// Calls whose place the code of the callee has taken.
+/// </summary>
+internal class InlinedCallTests
+{
+	private const MethodAttributes Public = MethodAttributes.Public;
+	private const MethodAttributes PublicStatic = MethodAttributes.Public | MethodAttributes.Static;
+	private const FieldAttributes PrivateStatic = FieldAttributes.Private | FieldAttributes.Static;
+
+	private readonly EmissionFixture fixture = new();
+	private readonly ManagedType bank;
+	private readonly ManagedField gold;
+	private readonly ManagedField silver;
+
+	/// <summary>
+	/// <c>public class Bank { private int gold; private int silver; }</c>
+	/// </summary>
+	public InlinedCallTests()
+	{
+		TypeDefinition definition = fixture.AddType("Bank", Game.Scripts.CorLibTypeFactory.Object.Type);
+		bank = Game.Model.GetManagedType(definition);
+		gold = fixture.AddField(definition, "gold", Game.Int32, FieldAttributes.Private);
+		silver = fixture.AddField(definition, "silver", Game.Int32, FieldAttributes.Private);
+	}
+
+	private SampleGame Game => fixture.Game;
+
+	[Test]
+	public async Task AValueOfAPrivateFieldComesFromAMethod()
+	{
+		DefineGetGold();
+		string source = fixture.Print(fixture.AddMethod("Run", Game.Int32, bank), (t, r) =>
+		{
+			r.CheckNotNull(0, Bank(t));
+			return t.Add(Load(r, t, Bank(t), gold), t.Constant(1, 32));
+		});
+
+		await Assert.That(source).IsEqualTo("return P_0.GetGold() + 1;");
+	}
+
+	[Test]
+	public async Task ACalculationIsRecognizedWithItsArguments()
+	{
+		fixture.Define(bank, "GetTotal", Public, Game.Int32, [Game.Int32], (t, r) =>
+			t.Add(Load(r, t, t.Argument(0, bank), gold), t.Multiply(Load(r, t, t.Argument(0, bank), silver), t.Argument(1, Game.Int32))));
+		string source = fixture.Print(fixture.AddMethod("Run", Game.Int32, bank), (t, r) =>
+		{
+			r.CheckNotNull(0, Bank(t));
+			return t.Add(Load(r, t, Bank(t), gold), t.Multiply(Load(r, t, Bank(t), silver), Load(r, t, t.Argument(0, Game.Unit), Game.FindField("Unit", "health"))));
+		});
+
+		await Assert.That(source).IsEqualTo("return P_0.GetTotal(health);");
+	}
+
+	[Test]
+	public async Task AMethodThatWritesTakesThePlaceOfItsStores()
+	{
+		DefineSpend();
+		string source = fixture.Print(fixture.AddMethod("Run", null, bank), (t, r) =>
+		{
+			r.Store(0, t.FieldAddress(t.Argument(0, Game.Unit), Game.FindField("Unit", "health")), Game.Int32, t.Constant(1, 32));
+			r.CheckNotNull(0, Bank(t));
+			r.Store(0, t.FieldAddress(Bank(t), gold), Game.Int32, t.Subtract(Load(r, t, Bank(t), gold), t.Constant(5, 32)));
+			r.Store(0, t.FieldAddress(Bank(t), silver), Game.Int32, t.Constant(0, 32));
+			return null;
+		});
+
+		await Assert.That(source).IsEqualTo("health = 1;\nP_0.Spend(5);");
+	}
+
+	/// <summary>
+	/// The result of a call behind the other code has another number, and the fields are read again.
+	/// </summary>
+	[Test]
+	public async Task CodeBehindTheCallStaysTheSame()
+	{
+		DefineGetGold();
+		DefineSpend();
+		ManagedMethod getHealth = Game.FindMethod("Unit", "GetHealth");
+		string source = fixture.Print(fixture.AddMethod("Run", Game.Int32, bank), (t, r) =>
+		{
+			Term self = t.Argument(0, Game.Unit);
+			Term before = r.Call(0, getHealth, [self])!;
+			r.CheckNotNull(0, Bank(t));
+			r.Store(0, t.FieldAddress(Bank(t), gold), Game.Int32, t.Subtract(Load(r, t, Bank(t), gold), before));
+			r.Store(0, t.FieldAddress(Bank(t), silver), Game.Int32, t.Constant(0, 32));
+			Term after = r.Call(0, getHealth, [self])!;
+			return t.Add(after, Load(r, t, Bank(t), gold));
+		});
+
+		await Assert.That(source).IsEqualTo("P_0.Spend(GetHealth());\nreturn GetHealth() + P_0.GetGold();");
+	}
+
+	/// <summary>
+	/// <c>private static int limit; public static int Limit => limit;</c> of a class with a static constructor.
+	/// </summary>
+	[Test]
+	public async Task AStaticPropertyExplainsTheInitializationOfItsClass()
+	{
+		TypeDefinition registry = Game.Registry.Definition!;
+		ManagedField limit = fixture.AddField(registry, "limit", Game.Int32, PrivateStatic);
+		fixture.Define(Game.Registry, "GetLimit", PublicStatic, Game.Int32, [], (t, r) => r.Load(t.FieldAddress(null, limit), Game.Int32));
+		string source = fixture.Print(fixture.AddMethod("Run", Game.Int32), (t, r) =>
+		{
+			r.InitializeClass(0, Game.Registry);
+			return r.Load(t.FieldAddress(null, limit), Game.Int32);
+		});
+
+		await Assert.That(source).IsEqualTo("return Registry.GetLimit();");
+	}
+
+	/// <summary>
+	/// The static method uses nothing of its class, but calling it runs the static constructor.
+	/// </summary>
+	[Test]
+	public async Task AnInitializationWithoutAReasonComesFromAStaticMethod()
+	{
+		ManagedField health = Game.FindField("Unit", "health");
+		fixture.Define(Game.Registry, "Cure", PublicStatic, null, [Game.Unit], (t, r) =>
+		{
+			r.CheckNotNull(0, t.Argument(0, Game.Unit));
+			r.Store(0, t.FieldAddress(t.Argument(0, Game.Unit), health), Game.Int32, t.Constant(100, 32));
+			return null;
+		});
+		string source = fixture.Print(fixture.AddMethod("Run", null, Game.Unit), (t, r) =>
+		{
+			r.InitializeClass(0, Game.Registry);
+			r.CheckNotNull(0, t.Argument(1, Game.Unit));
+			r.Store(0, t.FieldAddress(t.Argument(1, Game.Unit), health), Game.Int32, t.Constant(100, 32));
+			return null;
+		});
+
+		await Assert.That(source).IsEqualTo("Registry.Cure(P_0);");
+	}
+
+	[Test]
+	public async Task ABoolCanBeUsedAsItsOpposite()
+	{
+		fixture.Define(bank, "IsEmpty", Public, Game.Boolean, [], (t, r) => t.ZeroExtend(t.Equal(Load(r, t, t.Argument(0, bank), gold), t.Constant(0, 32)), 8));
+		string source = fixture.Print(fixture.AddMethod("Run", Game.Boolean, bank), (t, r) =>
+		{
+			r.CheckNotNull(0, Bank(t));
+			return t.ZeroExtend(t.Not(t.Equal(Load(r, t, Bank(t), gold), t.Constant(0, 32))), 8);
+		});
+
+		await Assert.That(source).IsEqualTo("return !P_0.IsEmpty();");
+	}
+
+	/// <summary>
+	/// Two methods with the same code: nothing tells which one the source has called.
+	/// </summary>
+	[Test]
+	public async Task TwoMethodsThatDoTheSameAreAmbiguous()
+	{
+		DefineGetGold();
+		fixture.Define(bank, "GetMoney", Public, Game.Int32, [], (t, r) => Load(r, t, t.Argument(0, bank), gold));
+
+		await Assert.That(FindReasonToReadGold()).IsEqualTo(StubReason.InaccessibleMember);
+	}
+
+	[Test]
+	public async Task AMethodThatTheSourceCannotNameIsNoSolution()
+	{
+		fixture.Define(bank, "GetGold", MethodAttributes.Private, Game.Int32, [], (t, r) => Load(r, t, t.Argument(0, bank), gold));
+
+		await Assert.That(FindReasonToReadGold()).IsEqualTo(StubReason.InaccessibleMember);
+	}
+
+	/// <summary>
+	/// Another type could have another method in its place, and the caller does not look at the type.
+	/// </summary>
+	[Test]
+	public async Task AVirtualMethodIsNoSolution()
+	{
+		fixture.Define(bank, "GetGold", Public | MethodAttributes.Virtual | MethodAttributes.NewSlot, Game.Int32, [], (t, r) => Load(r, t, t.Argument(0, bank), gold));
+
+		await Assert.That(FindReasonToReadGold()).IsEqualTo(StubReason.InaccessibleMember);
+	}
+
+	[Test]
+	public async Task AMethodThatDoesMoreIsNoSolution()
+	{
+		fixture.Define(bank, "TakeGold", Public, Game.Int32, [], (t, r) =>
+		{
+			Term address = t.FieldAddress(t.Argument(0, bank), gold);
+			Term value = r.Load(address, Game.Int32);
+			r.Store(0, address, Game.Int32, t.Constant(0, 32));
+			return value;
+		});
+
+		await Assert.That(FindReasonToReadGold()).IsEqualTo(StubReason.InaccessibleMember);
+	}
+
+	/// <summary>
+	/// The object was not checked, so a call on it could throw where the machine code does not.
+	/// </summary>
+	[Test]
+	public async Task AnObjectThatCouldBeNullIsNoObjectOfACall()
+	{
+		DefineGetGold();
+		StubReason? reason = fixture.FindReason(fixture.AddMethod("Run", Game.Int32, bank), (t, r) => Load(r, t, Bank(t), gold));
+
+		await Assert.That(reason).IsEqualTo(StubReason.InaccessibleMember);
+	}
+
+	/// <summary>
+	/// The checker finds out by itself what a method does. The generator can only say where to look.
+	/// </summary>
+	[Test]
+	public async Task AWrongCallIsRefused()
+	{
+		MethodDefinition get = DefineGetGold().Definition;
+		MethodDefinition spend = DefineSpend().Definition;
+		MethodDefinition getSilver = fixture.Define(bank, "GetSilver", Public, Game.Int32, [], (t, r) => Load(r, t, t.Argument(0, bank), silver)).Definition;
+		MethodDefinition waste = fixture.Define(bank, "Waste", Public, null, [Game.Int32], (t, r) =>
+		{
+			Term address = t.FieldAddress(t.Argument(0, bank), gold);
+			r.Store(0, t.FieldAddress(t.Argument(0, bank), silver), Game.Int32, t.Constant(0, 32));
+			r.Store(0, address, Game.Int32, t.Subtract(r.Load(address, Game.Int32), t.Argument(1, Game.Int32)));
+			return null;
+		}).Definition;
+		MethodDefinition unknown = fixture.AddMethod(bank.Definition!, "Unknown", Public, null, Game.Int32).Definition;
+		MethodDefinition replaced = fixture.Define(bank, "Replaced", Public | MethodAttributes.Virtual | MethodAttributes.NewSlot, null, [Game.Int32], SpendGold).Definition;
+		MethodDefinition hidden = fixture.Define(bank, "Hidden", MethodAttributes.Private, null, [Game.Int32], SpendGold).Definition;
+		LiftedMethod method = EmissionFixture.Lift(fixture.AddMethod("Run", Game.Int32, bank, Game.Int32), (t, r) =>
+		{
+			r.CheckNotNull(0, Bank(t));
+			Term before = Load(r, t, Bank(t), gold);
+			r.Store(0, t.FieldAddress(Bank(t), gold), Game.Int32, t.Subtract(before, t.Argument(2, Game.Int32)));
+			r.Store(0, t.FieldAddress(Bank(t), silver), Game.Int32, t.Constant(0, 32));
+			return before;
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Check([1, 4], get, spend)).IsEqualTo(ProofObligation.None);
+			await Assert.That(Check([1], get, spend)).IsEqualTo(ProofObligation.SameEffects).Because("a call that is not claimed stays a call");
+			await Assert.That(Check([4], get, spend)).IsEqualTo(ProofObligation.SameEffects).Because("a call that is not claimed stays a call");
+			await Assert.That(Check([1, 4], getSilver, spend)).IsNotEqualTo(ProofObligation.None).Because("it returns the other field");
+			await Assert.That(Check([1, 4], get, waste)).IsEqualTo(ProofObligation.SameEffects).Because("it writes the fields the other way round");
+			await Assert.That(Check([1, 4], get, unknown)).IsEqualTo(ProofObligation.SameEffects).Because("nobody knows what it does");
+			await Assert.That(Check([1, 4], get, replaced)).IsEqualTo(ProofObligation.SameEffects).Because("the object can have another method in its place");
+			await Assert.That(Check([1, 4], get, hidden)).IsEqualTo(ProofObligation.AccessibleMembers).Because("C# cannot name it here");
+			await Assert.That(CheckCode([1, 3], Ldarg1(), new(CilOpCodes.Callvirt, get), Ldarg1(), new(CilOpCodes.Callvirt, get), new(CilOpCodes.Pop), new(CilOpCodes.Ret))).IsNotEqualTo(ProofObligation.None).Because("nothing is written");
+			await Assert.That(CheckCode([3, 5], Ldarg1(), new(CilOpCodes.Ldarg_2), new(CilOpCodes.Nop), new(CilOpCodes.Callvirt, spend), Ldarg1(), new(CilOpCodes.Callvirt, get), new(CilOpCodes.Ret))).IsNotEqualTo(ProofObligation.None).Because("the value is read too late");
+			await Assert.That(CheckCode([1, 4, 7], Ldarg1(), new(CilOpCodes.Callvirt, get), Ldarg1(), new(CilOpCodes.Ldarg_2), new(CilOpCodes.Callvirt, spend), Ldarg1(), new(CilOpCodes.Ldarg_2), new(CilOpCodes.Callvirt, spend), new(CilOpCodes.Ret))).IsEqualTo(ProofObligation.SameEffects).Because("it is called twice");
+			await Assert.That(CheckCode([1, 4], Ldarg1(), new(CilOpCodes.Callvirt, get), Ldarg1(), new(CilOpCodes.Ldc_I4_5), new(CilOpCodes.Callvirt, spend), new(CilOpCodes.Ret))).IsEqualTo(ProofObligation.SameEffects).Because("it is another number");
+		}
+
+		ProofObligation Check(int[] inlined, MethodDefinition getter, MethodDefinition writer)
+		{
+			return CheckCode(inlined, Ldarg1(), new(CilOpCodes.Callvirt, getter), Ldarg1(), new(CilOpCodes.Ldarg_2), new(CilOpCodes.Callvirt, writer), new(CilOpCodes.Ret));
+		}
+
+		ProofObligation CheckCode(int[] inlined, params CilInstruction[] code)
+		{
+			CilMethodBody body = new();
+			body.Instructions.AddRange(code);
+			return fixture.Check(method, new GeneratedBody(body, new Witness([new CutPoint(0, 0, [])], [], [], [.. inlined]))).Obligation;
+		}
+
+		static CilInstruction Ldarg1()
+		{
+			return new CilInstruction(CilOpCodes.Ldarg_1);
+		}
+	}
+
+	/// <summary>
+	/// A call of a static method initializes its class, but the code of the method alone does not.
+	/// </summary>
+	[Test]
+	public async Task AMissingInitializationIsNoticed()
+	{
+		ManagedField limit = fixture.AddField(Game.Registry.Definition!, "limit", Game.Int32, PrivateStatic);
+		MethodDefinition get = fixture.Define(Game.Registry, "GetLimit", PublicStatic, Game.Int32, [], (t, r) => r.Load(t.FieldAddress(null, limit), Game.Int32)).Definition;
+		CilMethodBody body = new();
+		body.Instructions.Add(CilOpCodes.Call, get);
+		body.Instructions.Add(CilOpCodes.Ret);
+		GeneratedBody generated = new(body, new Witness([new CutPoint(0, 0, [])], [], [], [0]));
+		LiftedMethod with = EmissionFixture.Lift(fixture.AddMethod("With", Game.Int32), (t, r) =>
+		{
+			r.InitializeClass(0, Game.Registry);
+			return r.Load(t.FieldAddress(null, limit), Game.Int32);
+		});
+		LiftedMethod without = EmissionFixture.Lift(fixture.AddMethod("Without", Game.Int32), (t, r) => r.Load(t.FieldAddress(null, limit), Game.Int32));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.Check(with, generated).Obligation).IsEqualTo(ProofObligation.None);
+			await Assert.That(fixture.Check(without, generated).Obligation).IsEqualTo(ProofObligation.SameEffects);
+		}
+	}
+
+	private ManagedMethod DefineGetGold()
+	{
+		return fixture.Define(bank, "GetGold", Public, Game.Int32, [], (t, r) => Load(r, t, t.Argument(0, bank), gold));
+	}
+
+	private ManagedMethod DefineSpend()
+	{
+		return fixture.Define(bank, "Spend", Public, null, [Game.Int32], SpendGold);
+	}
+
+	/// <summary>
+	/// <c>gold -= amount; silver = 0;</c>
+	/// </summary>
+	private Term? SpendGold(TermFactory terms, EffectRecorder recorder)
+	{
+		Term address = terms.FieldAddress(terms.Argument(0, bank), gold);
+		recorder.Store(0, address, Game.Int32, terms.Subtract(recorder.Load(address, Game.Int32), terms.Argument(1, Game.Int32)));
+		recorder.Store(0, terms.FieldAddress(terms.Argument(0, bank), silver), Game.Int32, terms.Constant(0, 32));
+		return null;
+	}
+
+	/// <summary>
+	/// The reason why <c>return bank.gold;</c> cannot be written.
+	/// </summary>
+	private StubReason? FindReasonToReadGold()
+	{
+		return fixture.FindReason(fixture.AddMethod("Run", Game.Int32, bank), (t, r) =>
+		{
+			r.CheckNotNull(0, Bank(t));
+			return Load(r, t, Bank(t), gold);
+		});
+	}
+
+	private Term Bank(TermFactory terms)
+	{
+		return terms.Argument(1, bank);
+	}
+
+	private static Term Load(EffectRecorder recorder, TermFactory terms, Term container, ManagedField field)
+	{
+		return recorder.Load(terms.FieldAddress(container, field), field.Type);
+	}
+}
