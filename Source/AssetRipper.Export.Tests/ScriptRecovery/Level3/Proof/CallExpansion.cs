@@ -55,7 +55,7 @@ internal sealed class CallExpansion : IIlExpansion
 		}
 		entered[method] = previous + 1;
 		count++;
-		return CreateState(method, body, [.. body.LocalVariables.Select(l => context.Members.GetType(l.VariableType, method))], arguments);
+		return CreateState(method, body, [.. body.LocalVariables.Select(l => context.Members.GetType(l.VariableType, method))], arguments, true);
 	}
 
 	public Term CreateVariable(ManagedType type)
@@ -66,7 +66,12 @@ internal sealed class CallExpansion : IIlExpansion
 	/// <summary>
 	/// The state at the start of a method.
 	/// </summary>
-	public IlState CreateState(ManagedMethod method, CilMethodBody body, ImmutableArray<ManagedType> locals, ImmutableArray<Term> arguments)
+	/// <param name="method">The method.</param>
+	/// <param name="body">Its code.</param>
+	/// <param name="locals">The types of the locals.</param>
+	/// <param name="arguments">The arguments.</param>
+	/// <param name="isOriginal">Whether the code is original code.</param>
+	public IlState CreateState(ManagedMethod method, CilMethodBody body, ImmutableArray<ManagedType> locals, ImmutableArray<Term> arguments, bool isOriginal)
 	{
 		IlCode code = new(body);
 		ImmutableArray<ManagedType> types = method.ArgumentTypes;
@@ -86,7 +91,7 @@ internal sealed class CallExpansion : IIlExpansion
 		}
 		return new IlState(method, code, 0,
 			[.. types.Select((t, i) => CreateSlot(t, arguments[i], addressed.Contains(names.Arguments[i])))],
-			[.. locals.Select((t, i) => CreateSlot(t, context.Memory.GetZero(t), addressed.Contains(names.Locals[i])))]);
+			[.. locals.Select((t, i) => CreateSlot(t, context.Memory.GetZero(t), addressed.Contains(names.Locals[i])))], isOriginal);
 	}
 
 	private IlSlot CreateSlot(ManagedType type, Term value, bool isVariable)

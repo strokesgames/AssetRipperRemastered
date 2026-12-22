@@ -469,7 +469,7 @@ internal sealed class IlEvaluator
 			throw IlEvaluationException.Invalid($"instruction {index} names no type");
 		}
 		ManagedType type = context.Members.GetType(operand, state.Method);
-		context.Trace.Members.Add(new IlMemberUse(index, instruction.OpCode.Code, type, null));
+		context.Trace.Members.Add(new IlMemberUse(state.Method, index, instruction.OpCode.Code, type, null));
 		return type;
 	}
 

@@ -35,11 +35,24 @@ internal sealed class BodyProof
 	private readonly ImmutableArray<ManagedType> locals;
 	private readonly Dictionary<int, int> blocks = [];
 	private readonly HashSet<int> emptyCalls;
+	private readonly bool expandsAccessors;
 	private readonly HashSet<int> visited = [];
+	private CheckResult? nameProblem;
 
+	/// <summary>
+	/// Prepares the proof.
+	/// </summary>
+	/// <param name="model">The types and members of the game.</param>
+	/// <param name="layout">The leaves of structures.</param>
+	/// <param name="accessRules">Which members C# code may name.</param>
+	/// <param name="summaries">Which methods do nothing.</param>
+	/// <param name="method">The machine code.</param>
+	/// <param name="body">The IL.</param>
+	/// <param name="expandsAccessors">Whether the code of auto-property accessors takes the place of their calls in the IL.</param>
 	/// <exception cref="IlEvaluationException">The IL is not valid.</exception>
-	public BodyProof(ManagedModel model, ITypeLayout layout, IAccessRules accessRules, ICalleeSummaries summaries, LiftedMethod method, GeneratedBody body)
+	public BodyProof(ManagedModel model, ITypeLayout layout, IAccessRules accessRules, ICalleeSummaries summaries, LiftedMethod method, GeneratedBody body, bool expandsAccessors)
 	{
+		this.expandsAccessors = expandsAccessors;
 		this.model = model;
 		this.layout = layout;
 		this.accessRules = accessRules;
@@ -53,6 +66,10 @@ internal sealed class BodyProof
 		emptyCalls = [.. witness.EmptyCalls];
 	}
 
+	/// <summary>
+	/// Shows everything or says what cannot be shown. <see cref="ProofObligation.AccessibleMembers"/> comes last: a body that only fails
+	/// that one does the same as the machine code.
+	/// </summary>
 	/// <exception cref="IlEvaluationException">The IL is not valid or not understood.</exception>
 	public CheckResult Run()
 	{
@@ -75,7 +92,7 @@ internal sealed class BodyProof
 		}
 		if (locals.FirstOrDefault(t => !accessRules.CanAccess(method.Method, t)) is { } local)
 		{
-			return CheckResult.Rejected(ProofObligation.AccessibleMembers, local.ToString());
+			nameProblem = CheckResult.Rejected(ProofObligation.AccessibleMembers, local.ToString());
 		}
 		foreach (LiftedBlock block in method.Blocks)
 		{
@@ -95,7 +112,7 @@ internal sealed class BodyProof
 				return CheckResult.Rejected(ProofObligation.ValidBody, $"instruction {i} is never reached");
 			}
 		}
-		return CheckResult.Accepted;
+		return nameProblem ?? CheckResult.Accepted;
 	}
 
 	/// <summary>
@@ -106,7 +123,7 @@ internal sealed class BodyProof
 		EffectRecorder recorder = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses);
 		IlContext context = new(model, members, layout, terms, recorder);
 		IlState state = CreateState(block, context);
-		IlExit exit = new IlEvaluator(context, paths, emptyCalls).Run(state, cutPoints, visited);
+		IlExit exit = new IlEvaluator(context, paths, emptyCalls, expandsAccessors ? new AccessorExpansion(context) : null).Run(state, cutPoints, visited);
 
 		if (CheckMembers(block, context, paths.Conditions) is { } memberProblem)
 		{
@@ -167,11 +184,12 @@ internal sealed class BodyProof
 	{
 		foreach (IlMemberUse use in context.Trace.Members)
 		{
-			if (!MemberRules.IsAccessible(accessRules, method.Method, use))
+			if (!MemberRules.IsAccessible(accessRules, use))
 			{
-				return CheckResult.Rejected(ProofObligation.AccessibleMembers, use.Member.ToString()!);
+				// This says nothing about what the body does, so whoever asks gets to know everything else first.
+				nameProblem ??= CheckResult.Rejected(ProofObligation.AccessibleMembers, use.Member.ToString()!);
 			}
-			if (MemberRules.FindProblemWithDirectCall(model, terms, conditions, method.Method, use) is { } callProblem)
+			if (MemberRules.FindProblemWithDirectCall(model, terms, conditions, use) is { } callProblem)
 			{
 				return CheckResult.Rejected(ProofObligation.ValidBody, callProblem);
 			}

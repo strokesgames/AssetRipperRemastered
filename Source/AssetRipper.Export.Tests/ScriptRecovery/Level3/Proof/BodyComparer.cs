@@ -67,8 +67,8 @@ internal sealed class BodyComparer : IBodyComparer
 		try
 		{
 			ManagedMethod counterpart = this.recovered == this.original ? method : map.Find(method) ?? throw new StubException(StubReason.UnresolvedMetadata, $"{method} is not in the original build");
-			Side a = new(recovered, [.. recovered.LocalVariables.Select(l => this.recovered == this.original ? members.GetType(l.VariableType, counterpart) : members.GetRecoveredType(l.VariableType))]);
-			Side b = new(original, [.. original.LocalVariables.Select(l => members.GetType(l.VariableType, counterpart))]);
+			Side a = new(recovered, false, [.. recovered.LocalVariables.Select(l => this.recovered == this.original ? members.GetType(l.VariableType, counterpart) : members.GetRecoveredType(l.VariableType))]);
+			Side b = new(original, true, [.. original.LocalVariables.Select(l => members.GetType(l.VariableType, counterpart))]);
 			if (compareInstructions && IlInstructionComparer.FindDifference(members, counterpart, (a.Body, a.Locals), (b.Body, b.Locals)) is null)
 			{
 				detail = null;
@@ -258,7 +258,7 @@ internal sealed class BodyComparer : IBodyComparer
 		EffectRecorder recorder = new(terms, 0, EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method));
 		IlContext context = new(original, members, layout, terms, recorder);
 		CallExpansion expansion = new(context, isExpanded);
-		IlState state = expansion.CreateState(method, side.Body, side.Locals, [.. method.ArgumentTypes.Select((t, i) => terms.Argument(i, t))]);
+		IlState state = expansion.CreateState(method, side.Body, side.Locals, [.. method.ArgumentTypes.Select((t, i) => terms.Argument(i, t))], side.IsOriginal);
 		IlExit exit = new IlEvaluator(context, createDecisions(recorder), new HashSet<int>(), expansion).Run(state, new HashSet<int>());
 		return new Run(recorder, expansion, exit);
 	}
@@ -276,7 +276,7 @@ internal sealed class BodyComparer : IBodyComparer
 		}
 	}
 
-	private sealed record Side(CilMethodBody Body, ImmutableArray<ManagedType> Locals);
+	private sealed record Side(CilMethodBody Body, bool IsOriginal, ImmutableArray<ManagedType> Locals);
 
 	private sealed record Run(EffectRecorder Recorder, CallExpansion Expansion, IlExit Exit);
 }

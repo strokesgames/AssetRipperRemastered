@@ -523,6 +523,67 @@ internal class BodyCheckerTests
 		}
 	}
 
+	/// <summary>
+	/// A body that uses a hidden member but also does something else has the worse problem of the two.
+	/// </summary>
+	[Test]
+	public async Task WhatABodyDoesCountsBeforeItsNames()
+	{
+		ProofSample sample = Samples.Heal();
+		rules.Hidden.Add(game.FindField("Unit", "alive"));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Check(sample).Obligation).IsEqualTo(ProofObligation.AccessibleMembers);
+			await Assert.That(Check(sample with { Code = [new(CilOpCodes.Nop), .. sample.Code[3..]] }).Obligation).IsEqualTo(ProofObligation.SameEffects);
+		}
+	}
+
+	/// <summary>
+	/// Native compilers put the accessors of properties into their callers.
+	/// </summary>
+	[Test]
+	public async Task AnAccessorCanBeACallOrItsCode()
+	{
+		(ManagedField rank, ManagedMethod getRank, ManagedMethod setRank) = AddProperty();
+		ManagedMethod method = Samples.AddMethod("Promote", setRank.ReturnType, game.Unit);
+		ImmutableArray<CilInstruction> code =
+		[
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, getRank.Definition), new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Add),
+			new(CilOpCodes.Callvirt, setRank.Definition), new(CilOpCodes.Ret),
+		];
+		ProofSample called = ProofSamples.OneBlock(method, (t, r) =>
+			{
+				Term unit = t.Argument(0, game.Unit);
+				r.CheckNotNull(0, unit);
+				Term old = r.Call(0, getRank, [unit])!;
+				return r.Call(0, setRank, [unit, t.Add(old, t.Constant(1, 32))]);
+			}, code);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Check(called).IsAccepted).IsTrue();
+			await Assert.That(Check(Inlined(rank, 1)).IsAccepted).IsTrue();
+			await Assert.That(Check(Inlined(rank, 2)).Obligation).IsEqualTo(ProofObligation.SameEffects);
+			await Assert.That(Check(Inlined(game.FindField("Unit", "health"), 1)).Obligation).IsEqualTo(ProofObligation.SameEffects).Because("it is another field");
+			// Any other body of an accessor stays behind its call.
+			getRank.Definition.CilMethodBody!.Instructions.Insert(0, new CilInstruction(CilOpCodes.Nop));
+			await Assert.That(Check(Inlined(rank, 1)).Obligation).IsEqualTo(ProofObligation.SameEffects);
+		}
+
+		ProofSample Inlined(ManagedField field, uint amount)
+		{
+			return ProofSamples.OneBlock(method, (t, r) =>
+				{
+					Term unit = t.Argument(0, game.Unit);
+					Term address = t.FieldAddress(unit, field);
+					r.CheckNotNull(0, unit);
+					r.Store(0, address, game.Int32, t.Add(r.Load(address, game.Int32), t.Constant(amount, 32)));
+					return null;
+				}, code);
+		}
+	}
+
 	[Test]
 	public async Task OnlyAConstructorWritesAReadOnlyField()
 	{
@@ -559,6 +620,27 @@ internal class BodyCheckerTests
 			await Assert.That(checker.Check(method, body).IsAccepted).IsTrue();
 			await Assert.That(() => checker.Check(limited, sample.Generate(small))).Throws<StubException>();
 		}
+	}
+
+	/// <summary>
+	/// Adds <c>public int Rank { get; set; }</c> to Unit.
+	/// </summary>
+	private (ManagedField Field, ManagedMethod Getter, ManagedMethod Setter) AddProperty()
+	{
+		TypeSignature number = game.Int32.Signature;
+		TypeDefinition unit = game.Unit.Definition!;
+		FieldDefinition field = new("<Rank>k__BackingField", FieldAttributes.Private, new FieldSignature(number));
+		unit.Fields.Add(field);
+		MethodDefinition getter = new("get_Rank", MethodAttributes.Public | MethodAttributes.SpecialName, MethodSignature.CreateInstance(number));
+		getter.CilMethodBody = ProofSample.CreateBody([new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, field), new(CilOpCodes.Ret)], []);
+		unit.Methods.Add(getter);
+		MethodDefinition setter = new("set_Rank", MethodAttributes.Public | MethodAttributes.SpecialName, MethodSignature.CreateInstance(game.Scripts.CorLibTypeFactory.Void, [number]));
+		setter.CilMethodBody = ProofSample.CreateBody([new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Stfld, field), new(CilOpCodes.Ret)], []);
+		unit.Methods.Add(setter);
+		PropertyDefinition property = new("Rank", PropertyAttributes.None, PropertySignature.CreateInstance(number));
+		property.SetSemanticMethods(getter, setter);
+		unit.Properties.Add(property);
+		return (game.Model.GetManagedField(field), game.Model.GetManagedMethod(getter), game.Model.GetManagedMethod(setter));
 	}
 
 	/// <summary>

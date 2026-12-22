@@ -25,6 +25,11 @@ internal sealed class IlState
 	public IlCode Code { get; }
 
 	/// <summary>
+	/// Whether the IL is original code, of which the question is what IL2CPP makes of it. Generated IL has to do the same by itself.
+	/// </summary>
+	public bool IsInputOfIl2Cpp { get; }
+
+	/// <summary>
 	/// The index of the instruction that comes next. A branch changes it.
 	/// </summary>
 	public int Next { get; set; }
@@ -44,13 +49,14 @@ internal sealed class IlState
 	/// </summary>
 	public int StackDepth => stack.Count;
 
-	public IlState(ManagedMethod method, IlCode code, int next, ImmutableArray<IlSlot> arguments, ImmutableArray<IlSlot> locals)
+	public IlState(ManagedMethod method, IlCode code, int next, ImmutableArray<IlSlot> arguments, ImmutableArray<IlSlot> locals, bool isInputOfIl2Cpp = false)
 	{
 		Method = method;
 		Code = code;
 		Next = next;
 		Arguments = arguments;
 		Locals = locals;
+		IsInputOfIl2Cpp = isInputOfIl2Cpp;
 	}
 
 	/// <summary>

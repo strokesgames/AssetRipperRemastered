@@ -138,12 +138,7 @@ internal class GeneratedCodeValidation
 				}
 				CilFlowControl flow = code.Instructions[last].OpCode.FlowControl;
 				EffectRecorder recorder = new(terms, index, method.HasThis ? [terms.Argument(0, method.ArgumentTypes[0])] : [], []);
-				ImmutableArray<IlValue> before = stack;
 				stack = Evaluate(recorder, index, stack);
-				if (IsCheckedByIl2Cpp(code.Instructions[last], before))
-				{
-					result.Add(GeneratedCode.NullCheck);
-				}
 				foreach (Effect effect in recorder.Effects)
 				{
 					switch (effect.Kind)
@@ -189,20 +184,6 @@ internal class GeneratedCodeValidation
 		}
 
 		/// <summary>
-		/// Whether IL2CPP checks an object that IL does not check: that of a <c>call</c>, unless it is <c>this</c>.
-		/// </summary>
-		private bool IsCheckedByIl2Cpp(CilInstruction instruction, ImmutableArray<IlValue> stack)
-		{
-			if (instruction.OpCode.Code is not CilCode.Call)
-			{
-				return false;
-			}
-			ManagedMethod callee = members.GetMethod((IMethodDescriptor)instruction.Operand!, method);
-			return callee.HasThis && callee.Owner.Kind is ManagedTypeKind.Reference
-				&& !(method.HasThis && stack[^callee.ArgumentTypes.Length].Term == terms.Argument(0, method.ArgumentTypes[0]));
-		}
-
-		/// <summary>
 		/// Evaluates one instruction and forgets everything about the values it leaves on the stack except for their types.
 		/// </summary>
 		private ImmutableArray<IlValue> Evaluate(EffectRecorder recorder, int index, ImmutableArray<IlValue> stack)
@@ -217,7 +198,7 @@ internal class GeneratedCodeValidation
 				arguments = [.. method.ArgumentTypes.Select((t, i) => new IlSlot(t, terms.VariableAddress(i, t)))];
 				slots = [.. locals.Select((t, i) => new IlSlot(t, terms.VariableAddress(1000 + i, t)))];
 			}
-			IlState state = new(method, code, index, arguments, slots);
+			IlState state = new(method, code, index, arguments, slots, true);
 			foreach (IlValue value in stack)
 			{
 				state.Push(value);

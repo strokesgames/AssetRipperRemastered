@@ -12,10 +12,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 internal static class MemberRules
 {
 	/// <summary>
-	/// Whether C# code in a method may name the member of an instruction.
+	/// Whether C# code in the method of an instruction may name the member of the instruction.
 	/// </summary>
-	public static bool IsAccessible(IAccessRules rules, ManagedMethod caller, IlMemberUse use)
+	public static bool IsAccessible(IAccessRules rules, IlMemberUse use)
 	{
+		ManagedMethod caller = use.Caller;
 		ManagedType? receiver = use.Receiver?.Kind is IlStackKind.ByReference ? use.Receiver.Type?.ElementType : use.Receiver?.Type;
 		return use.Member switch
 		{
@@ -36,10 +37,10 @@ internal static class MemberRules
 	/// <param name="model">The types.</param>
 	/// <param name="terms">The factory of the method.</param>
 	/// <param name="conditions">What is known on the path.</param>
-	/// <param name="caller">The method that contains the instruction.</param>
 	/// <param name="use">The instruction and the member it names.</param>
-	public static string? FindProblemWithDirectCall(ManagedModel model, TermFactory terms, PathConditions conditions, ManagedMethod caller, IlMemberUse use)
+	public static string? FindProblemWithDirectCall(ManagedModel model, TermFactory terms, PathConditions conditions, IlMemberUse use)
 	{
+		ManagedMethod caller = use.Caller;
 		if (use is not { Code: CilCode.Call, Member: ManagedMethod { HasThis: true } method, Receiver: { Kind: IlStackKind.Reference } receiver })
 		{
 			return null;

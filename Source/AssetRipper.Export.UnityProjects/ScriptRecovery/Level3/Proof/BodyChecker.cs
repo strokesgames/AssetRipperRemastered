@@ -1,3 +1,4 @@
+using AsmResolver.DotNet;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
@@ -30,11 +31,32 @@ internal sealed class BodyChecker : IBodyChecker
 		this.summaries = summaries;
 	}
 
+	/// <inheritdoc/>
+	/// <remarks>
+	/// A call of the accessor of an auto-property is first taken as a call. If the machine code does not have it, the code of the
+	/// accessor takes its place.
+	/// </remarks>
 	public CheckResult Check(LiftedMethod method, GeneratedBody body)
+	{
+		CheckResult result = Check(method, body, false);
+		if (result.IsAccepted || !body.Body.Instructions.Any(i => i.Operand is IMethodDescriptor { Name: { } name } && IsAccessorName(name)))
+		{
+			return result;
+		}
+		CheckResult expanded = Check(method, body, true);
+		return expanded.IsAccepted ? expanded : result;
+	}
+
+	private static bool IsAccessorName(string name)
+	{
+		return name.Contains("get_", StringComparison.Ordinal) || name.Contains("set_", StringComparison.Ordinal);
+	}
+
+	private CheckResult Check(LiftedMethod method, GeneratedBody body, bool expandsAccessors)
 	{
 		try
 		{
-			return new BodyProof(model, layout, accessRules, summaries, method, body).Run();
+			return new BodyProof(model, layout, accessRules, summaries, method, body, expandsAccessors).Run();
 		}
 		catch (IlEvaluationException exception)
 		{

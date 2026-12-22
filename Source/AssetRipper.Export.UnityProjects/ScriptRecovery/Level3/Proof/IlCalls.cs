@@ -31,7 +31,7 @@ internal sealed class IlCalls
 	/// <c>call</c>: initializes the class if it has to and calls exactly the method that is named.
 	/// </summary>
 	/// <remarks>
-	/// The object is not checked for null.
+	/// The object is not checked for null, except by IL2CPP, which adds a check for every object except <c>this</c>.
 	/// </remarks>
 	/// <param name="state">The state.</param>
 	/// <param name="index">The index of the instruction.</param>
@@ -48,6 +48,10 @@ internal sealed class IlCalls
 		ImmutableArray<IlValue> values = PopArguments(state, method, method.ArgumentTypes);
 		ImmutableArray<Term> arguments = Convert(values, method.ArgumentTypes);
 		Use(state, index, method, method.HasThis ? values[0] : null, method.HasThis && context.Recorder.KnownNonNull.Contains(arguments[0]));
+		if (state.IsInputOfIl2Cpp && method.HasThis && method.Owner.Kind is ManagedTypeKind.Reference)
+		{
+			context.Recorder.CheckNotNull(index, arguments[0]);
+		}
 		if (method.IsInstanceConstructor && method.Owner.Kind is ManagedTypeKind.Reference)
 		{
 			context.Trace.ConstructorCalls.Add(new IlConstructorCall(method, arguments, context.Recorder.Effects.Count, hasBranchBefore));
@@ -278,6 +282,6 @@ internal sealed class IlCalls
 	private void Use(IlState state, int index, ManagedMethod method, IlValue? receiver, bool isChecked = false)
 	{
 		CilCode code = state.Code.Instructions[index].OpCode.Code;
-		context.Trace.Members.Add(new IlMemberUse(index, code, method, receiver, isChecked));
+		context.Trace.Members.Add(new IlMemberUse(state.Method, index, code, method, receiver, isChecked));
 	}
 }

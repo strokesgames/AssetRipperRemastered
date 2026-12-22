@@ -1,5 +1,6 @@
 using AsmResolver.DotNet;
 using AsmResolver.PE.DotNet.Cil;
+using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
@@ -75,9 +76,18 @@ internal sealed class IlFieldOperations
 	/// <summary>
 	/// <c>ldsfld</c>: initializes the class and loads the field.
 	/// </summary>
+	/// <remarks>
+	/// IL2CPP puts the constant in place of <see cref="IntPtr.Zero"/>.
+	/// </remarks>
 	public void LoadStatic(IlState state, int index, bool isVolatile)
 	{
 		ManagedField field = GetField(state, index);
+		if (field is { IsStatic: true, Definition.Name.Value: nameof(IntPtr.Zero), Type.Signature.ElementType: ElementType.I } && field.Owner.Definition == field.Type.Definition)
+		{
+			Use(state, index, field, null);
+			state.Push(context.FromLocation(context.Memory.GetZero(field.Type), field.Type));
+			return;
+		}
 		LoadFrom(state, index, GetStaticAddress(state, index, field), field.Type, isVolatile);
 	}
 
@@ -224,6 +234,6 @@ internal sealed class IlFieldOperations
 	private void Use(IlState state, int index, ManagedField field, IlValue? receiver)
 	{
 		CilCode code = state.Code.Instructions[index].OpCode.Code;
-		context.Trace.Members.Add(new IlMemberUse(index, code, field, receiver));
+		context.Trace.Members.Add(new IlMemberUse(state.Method, index, code, field, receiver));
 	}
 }

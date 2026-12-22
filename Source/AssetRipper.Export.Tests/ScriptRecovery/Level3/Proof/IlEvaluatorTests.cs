@@ -19,6 +19,7 @@ internal class IlEvaluatorTests
 	private readonly SampleGame game = new();
 	private readonly ProofSamples samples;
 	private readonly TermFactory terms = new(EngineLimits.Default);
+	private bool isInputOfIl2Cpp;
 
 	public IlEvaluatorTests()
 	{
@@ -319,6 +320,46 @@ internal class IlEvaluatorTests
 		}
 	}
 
+	/// <summary>
+	/// IL2CPP checks the object of a <c>call</c>, although IL does not.
+	/// </summary>
+	[Test]
+	public async Task OnlyIl2CppChecksTheObjectOfADirectCall()
+	{
+		ManagedMethod getHealth = game.FindMethod("Unit", "GetHealth");
+		ManagedMethod method = samples.AddMethod("GetOther", game.Int32, game.Unit);
+		ImmutableArray<CilInstruction> code = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Call, getHealth.Definition), new(CilOpCodes.Ret)];
+
+		EffectRecorder generated = Evaluate(method, code).Recorder;
+		isInputOfIl2Cpp = true;
+		EffectRecorder original = Evaluate(method, code).Recorder;
+		EffectRecorder onItself = Evaluate(getHealth, code).Recorder;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(generated.Effects.Select(e => e.Kind).SequenceEqual([EffectKind.Call])).IsTrue();
+			await Assert.That(original.Effects.Select(e => e.Kind).SequenceEqual([EffectKind.NullCheck, EffectKind.Call])).IsTrue();
+			await Assert.That(onItself.Effects.Select(e => e.Kind).SequenceEqual([EffectKind.Call])).IsTrue();
+		}
+	}
+
+	[Test]
+	public async Task TheZeroOfNativeIntegersIsAConstant()
+	{
+		ManagedType nativeInteger = game.Model.GetManagedType(game.Scripts.CorLibTypeFactory.IntPtr);
+		FieldDefinition zero = new("Zero", FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.InitOnly, new FieldSignature(nativeInteger.Signature));
+		FieldDefinition other = new("One", FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.InitOnly, new FieldSignature(nativeInteger.Signature));
+		nativeInteger.Definition!.Fields.Add(zero);
+		nativeInteger.Definition.Fields.Add(other);
+
+		using (Assert.Multiple())
+		{
+			await Expect(samples.AddMethod("GetZero", nativeInteger), r => terms.Constant(0, 64), new(CilOpCodes.Ldsfld, zero), new(CilOpCodes.Ret));
+			await Expect(samples.AddMethod("GetOne", nativeInteger), r => r.Load(terms.FieldAddress(null, game.Model.GetManagedField(other)), nativeInteger),
+				new(CilOpCodes.Ldsfld, other), new(CilOpCodes.Ret));
+		}
+	}
+
 	[Test]
 	public async Task AThrownObjectIsCheckedForNull()
 	{
@@ -386,7 +427,7 @@ internal class IlEvaluatorTests
 		IlPaths paths = new(terms);
 		paths.MoveNext();
 		ImmutableArray<IlSlot> arguments = [.. method.ArgumentTypes.Select((t, i) => new IlSlot(t, IlConversions.FromLocation(terms, terms.Argument(i, t), t)))];
-		IlState state = new(method, new IlCode(body), 0, arguments, []);
+		IlState state = new(method, new IlCode(body), 0, arguments, [], isInputOfIl2Cpp);
 		return (recorder, new IlEvaluator(context, paths, new HashSet<int>()).Run(state, new HashSet<int>()));
 	}
 
