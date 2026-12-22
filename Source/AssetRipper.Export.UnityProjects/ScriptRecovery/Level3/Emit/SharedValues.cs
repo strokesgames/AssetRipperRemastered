@@ -76,7 +76,7 @@ internal sealed class SharedValues
 	public ManagedType? GetSharedType(ManagedModel model, Term term)
 	{
 		bool isInteger = term.Kind is (>= TermKind.Linear and <= TermKind.ShiftRightSigned) or TermKind.ConvertFloatToSigned;
-		bool isFloat = term.Kind is (>= TermKind.FloatAdd and <= TermKind.FloatSquareRoot) or TermKind.ConvertFloat or TermKind.ConvertSignedToFloat;
+		bool isFloat = term.Kind is (>= TermKind.FloatAdd and <= TermKind.FloatFunction) or TermKind.ConvertFloat or TermKind.ConvertSignedToFloat;
 		if (uses.GetValueOrDefault(term) < 2 || (!isInteger && !isFloat))
 		{
 			return null;

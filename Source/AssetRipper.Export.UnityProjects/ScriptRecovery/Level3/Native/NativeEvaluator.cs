@@ -294,6 +294,11 @@ internal sealed class NativeEvaluator
 	{
 		if (services.Helpers.Find(target) is { } helper)
 		{
+			if (helper.Function is { } function)
+			{
+				Compute(function);
+				return;
+			}
 			CallHelper(origin, helper);
 			return;
 		}
@@ -301,11 +306,11 @@ internal sealed class NativeEvaluator
 		{
 			throw new StubException(StubReason.UnknownNativeFunction, $"0x{target:x}");
 		}
-		if (context.SilentDivisions.Contains(target))
+		bool isSilent = context.SilentDivisions.Contains(target);
+		if (isSilent)
 		{
 			// The same holds for a call that can only fail with a division.
 			AddUnprovenDivision("in a called method");
-			silentCallCount++;
 		}
 		int calleeStackPointer = state.GetStackPointer() - (isTailCall ? 0 : StackFrame.ReturnAddressSize);
 		CallArguments arguments = new(terms, state, services.Types, calleeStackPointer);
@@ -317,12 +322,36 @@ internal sealed class NativeEvaluator
 		ManagedType returnType = callee.Method.ReturnType;
 		ValueRules.CheckSupported(returnType);
 		MethodPlacement placement = services.Convention.GetPlacement(callee.Method);
-		Term? result = recorder.Call(origin, callee.Method, callee.Arguments, callee.Evidence);
+		Term? result;
+		if (NumberMethods.Find(callee.Method) is { } number)
+		{
+			result = terms.FloatFunction(number, callee.Arguments);
+		}
+		else
+		{
+			result = recorder.Call(origin, callee.Method, callee.Arguments, callee.Evidence);
+			silentCallCount += isSilent ? 1 : 0;
+		}
 		services.Clobber(terms, state, isTailCall ? 0 : MethodEntry.GetArgumentSize(services.Convention, placement));
 		if (result is not null)
 		{
 			state.WriteLow(placement.ReturnPieces[0].Location.Register, result);
 		}
+	}
+
+	/// <summary>
+	/// Calls a function of the C library that computes a number and does nothing else.
+	/// </summary>
+	private void Compute(NativeNumberFunction function)
+	{
+		// Both conventions pass the first two floating-point numbers and return one in these registers.
+		ImmutableArray<Term> operands = [.. Enumerable.Range(0, function.OperandCount).Select(i => terms.Truncate(state.Read(Register.XMM0 + i), function.Width))];
+		foreach (Term operand in operands)
+		{
+			ValueRules.CheckExpressible(operand);
+		}
+		services.Clobber(terms, state, 0);
+		state.WriteLow(Register.XMM0, terms.FloatFunction(function.Function, operands));
 	}
 
 	/// <summary>

@@ -247,7 +247,9 @@ internal sealed class StraightLineEvaluator
 			// IL2CPP checks the object for "call" as well.
 			CheckNotNull(index, arguments[0]);
 		}
-		Term? result = isVirtual ? recorder.VirtualCall(index, callee, arguments) : recorder.Call(index, callee, arguments);
+		Term? result = isVirtual ? recorder.VirtualCall(index, callee, arguments)
+			: NumberMethods.Find(callee) is { } function ? terms.FloatFunction(function, arguments)
+			: recorder.Call(index, callee, arguments);
 		if (result is not null)
 		{
 			Push(result, callee.ReturnType);
@@ -296,6 +298,15 @@ internal sealed class StraightLineEvaluator
 				return;
 			case CilCode.Conv_I4 or CilCode.Conv_I8 when slot.IsFloat:
 				Push(terms.ConvertFloatToSigned(b, code is CilCode.Conv_I4 ? 32 : 64));
+				return;
+			case CilCode.Conv_U4 when slot.IsFloat:
+				Push(terms.Truncate(terms.ConvertFloatToSigned(b, 64), 32));
+				return;
+			case CilCode.Conv_I1 or CilCode.Conv_I2 when slot.IsFloat:
+				Push(terms.SignExtend(terms.Truncate(terms.ConvertFloatToSigned(b, 32), code is CilCode.Conv_I1 ? 8 : 16), 32));
+				return;
+			case CilCode.Conv_U1 or CilCode.Conv_U2 when slot.IsFloat:
+				Push(terms.ZeroExtend(terms.Truncate(terms.ConvertFloatToSigned(b, 32), code is CilCode.Conv_U1 ? 8 : 16), 32));
 				return;
 			case CilCode.Conv_R4 or CilCode.Conv_R8:
 				int width = code is CilCode.Conv_R4 ? 32 : 64;

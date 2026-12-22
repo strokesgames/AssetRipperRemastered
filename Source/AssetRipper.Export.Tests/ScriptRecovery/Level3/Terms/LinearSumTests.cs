@@ -7,6 +7,27 @@ internal class LinearSumTests
 {
 	private readonly TermFactory factory = new(EngineLimits.Default);
 
+	/// <summary>
+	/// Compilers invert a Boolean by subtracting it from one or by comparing it with zero.
+	/// </summary>
+	[Test]
+	public async Task OneMinusAConditionIsItsOpposite()
+	{
+		Term condition = factory.Unknown(1);
+		Term x = factory.Unknown(32);
+		Term opposite = factory.ZeroExtend(factory.Not(condition), 32);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(factory.Subtract(factory.Int32(1), factory.ZeroExtend(condition, 32))).IsSameReferenceAs(opposite);
+			await Assert.That(factory.Xor(factory.ZeroExtend(condition, 32), factory.Int32(1))).IsSameReferenceAs(opposite);
+			await Assert.That(factory.IfThenElse(condition, factory.Int32(0), factory.Int32(1))).IsSameReferenceAs(opposite);
+			await Assert.That(factory.Add(x, opposite)).IsSameReferenceAs(factory.Subtract(factory.Add(x, factory.Int32(1)), factory.ZeroExtend(condition, 32)));
+			await Assert.That(factory.Subtract(factory.Int32(1), opposite)).IsSameReferenceAs(factory.ZeroExtend(condition, 32));
+			await Assert.That(factory.Subtract(factory.Int32(2), factory.ZeroExtend(condition, 32)).Kind).IsEqualTo(TermKind.Linear);
+		}
+	}
+
 	[Test]
 	public async Task TheOrderOfAdditionsDoesNotMatter()
 	{

@@ -25,6 +25,11 @@ internal sealed class EmissionFixture
 	public SampleGame Game { get; } = new();
 
 	/// <summary>
+	/// The type <see cref="double"/>.
+	/// </summary>
+	public ManagedType Double => Game.Model.GetManagedType(Game.Scripts.CorLibTypeFactory.Double);
+
+	/// <summary>
 	/// The methods that do nothing.
 	/// </summary>
 	public List<ManagedMethod> EmptyMethods { get; } = [];

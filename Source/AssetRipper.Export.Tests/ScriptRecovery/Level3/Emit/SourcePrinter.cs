@@ -1,4 +1,5 @@
 using AsmResolver.DotNet;
+using AssetRipper.Export.UnityProjects.Scripts;
 using ICSharpCode.Decompiler;
 using ICSharpCode.Decompiler.CSharp;
 using ICSharpCode.Decompiler.Metadata;
@@ -68,6 +69,7 @@ internal sealed class SourcePrinter : ICSharpCode.Decompiler.Metadata.IAssemblyR
 		DecompilerSettings settings = new(LanguageVersion.CSharp7_3);
 		settings.ThrowOnAssemblyResolveErrors = false;
 		CSharpDecompiler decompiler = new(files[assembly], this, settings);
+		decompiler.AstTransforms.Add(new NegatedNumberTransform());
 		string text = print(decompiler);
 		Errors.AddRange(decompiler.Errors.Select(e => e.ToString()!));
 		return text.ReplaceLineEndings("\n");

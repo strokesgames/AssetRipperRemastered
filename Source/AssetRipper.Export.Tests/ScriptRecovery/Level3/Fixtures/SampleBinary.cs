@@ -1,6 +1,7 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
 using System.Collections.Immutable;
 
@@ -22,7 +23,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 	private static readonly HelperRole[] Roles =
 	[
 		HelperRole.InitializeMetadata, HelperRole.InitializeClass, HelperRole.AllocateObject, HelperRole.WriteBarrier, HelperRole.ThrowNullReference,
-		HelperRole.CheckNull, HelperRole.MemoryBarrier, HelperRole.Throw,
+		HelperRole.CheckNull, HelperRole.MemoryBarrier, HelperRole.Throw, HelperRole.ComputeNumber,
 	];
 
 	private readonly Dictionary<ulong, byte[]> code = [];
@@ -125,7 +126,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 	RuntimeHelper? IRuntimeHelpers.Find(ulong address)
 	{
 		return Roles.Where(r => GetHelper(r) == address)
-			.Select(r => new RuntimeHelper(address, r, r is HelperRole.ThrowNullReference or HelperRole.Throw))
+			.Select(r => new RuntimeHelper(address, r, r is HelperRole.ThrowNullReference or HelperRole.Throw, r is HelperRole.ComputeNumber ? new NativeNumberFunction(NumberFunction.Power, 32) : null))
 			.FirstOrDefault();
 	}
 

@@ -98,6 +98,10 @@ internal static class TermRules
 				return factory.IfThenElse(arguments[0], arguments[1], arguments[2]);
 			case >= TermKind.FloatAdd and <= TermKind.FloatSquareRoot:
 				return factory.FloatOperation(term.Kind, arguments);
+			case TermKind.FloatRound:
+				return factory.FloatRound((FloatRounding)(int)term.Value, arguments[0]);
+			case TermKind.FloatFunction:
+				return factory.FloatFunction((NumberFunction)(int)term.Value, arguments);
 			case >= TermKind.FloatEqual and <= TermKind.FloatUnordered:
 				return factory.FloatCompare(term.Kind, arguments[0], arguments[1]);
 			case TermKind.ConvertSignedToFloat:

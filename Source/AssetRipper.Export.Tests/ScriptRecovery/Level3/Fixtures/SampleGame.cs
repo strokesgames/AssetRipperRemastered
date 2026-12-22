@@ -107,6 +107,40 @@ internal sealed class SampleGame
 		return Model.GetManagedMethod(FindType(type).Definition!.Methods.Single(m => m.Name == name));
 	}
 
+	/// <summary>
+	/// Adds <c>System.Math</c> and <c>UnityEngine.Mathf</c> with some of the methods that IL2CPP replaces by C functions, and one method
+	/// each that it does not replace. <c>Math</c> has a static constructor.
+	/// </summary>
+	/// <returns>The module of the assembly of Unity.</returns>
+	public ModuleDefinition AddNumberMethods()
+	{
+		CorLibTypeFactory types = core.CorLibTypeFactory;
+		TypeDefinition math = AddType(core, "System", "Math", Model.ObjectType.Definition);
+		AddMethod(math, ".cctor", false, types.Void);
+		AddMethod(math, "Abs", false, types.Double, types.Double);
+		AddMethod(math, "Abs", false, types.Single, types.Single);
+		AddMethod(math, "Abs", false, types.Int32, types.Int32);
+		foreach (string name in new[] { "Sqrt", "Floor", "Ceiling", "Round", "Sin", "Log" })
+		{
+			AddMethod(math, name, false, types.Double, types.Double);
+		}
+		AddMethod(math, "Log", false, types.Double, types.Double, types.Double);
+		AddMethod(math, "Pow", false, types.Double, types.Double, types.Double);
+
+		AssemblyDefinition engineAssembly = new("UnityEngine.CoreModule", new Version(0, 0, 0, 0));
+		ModuleDefinition engine = new("UnityEngine.CoreModule.dll", new AssemblyReference(core.Assembly!));
+		engineAssembly.Modules.Add(engine);
+		CorLibTypeFactory engineTypes = engine.CorLibTypeFactory;
+		TypeDefinition mathf = AddType(engine, "UnityEngine", "Mathf", new TypeReference(engine, engineTypes.CorLibScope, "System", "ValueType"));
+		foreach (string name in new[] { "Abs", "Sqrt", "Floor", "Ceil", "Round", "Sin", "Sign" })
+		{
+			AddMethod(mathf, name, false, engineTypes.Single, engineTypes.Single);
+		}
+		AddMethod(mathf, "Pow", false, engineTypes.Single, engineTypes.Single, engineTypes.Single);
+		Model.Context.AddAssembly(engineAssembly);
+		return engine;
+	}
+
 	private void AddCoreTypes()
 	{
 		TypeDefinition systemObject = AddType(core, "System", "Object", null);

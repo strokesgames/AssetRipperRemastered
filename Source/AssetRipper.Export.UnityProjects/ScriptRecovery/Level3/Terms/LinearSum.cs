@@ -58,6 +58,11 @@ internal sealed class LinearSum
 					Constant = (Constant + (TermFactory.SignBit(width) * factor)) & mask;
 					Add(BitwiseRules.Xor(factory, width, term.Arguments.AsSpan(), term.Value ^ TermFactory.SignBit(width)), factor);
 					break;
+				case TermKind.ZeroExtend when term.Arguments[0].Kind is TermKind.Not:
+					// One if a condition does not hold is one minus one if it does.
+					Constant = (Constant + factor) & mask;
+					Add(factory.ZeroExtend(term.Arguments[0].Arguments[0], width), UInt128.Zero - factor);
+					break;
 				default:
 					AddPart(term, factor);
 					break;
@@ -116,6 +121,10 @@ internal sealed class LinearSum
 			{
 				return BitwiseRules.Xor(factory, width, [parts[0]], constant);
 			}
+		}
+		if (parts.Length == 1 && constant == UInt128.One && factors[0] == TermFactory.Mask(width) && parts[0].Kind is TermKind.ZeroExtend && parts[0].Arguments[0].Width == 1)
+		{
+			return factory.ZeroExtend(factory.Not(parts[0].Arguments[0]), width);
 		}
 		return factory.Intern(TermKind.Linear, width, constant, null, parts, factors);
 	}

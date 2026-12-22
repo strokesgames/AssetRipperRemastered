@@ -159,7 +159,6 @@ internal class ExpressionTests
 			await Assert.That(fixture.FindReason(AddMethod(real, unsigned), (t, r) => t.ConvertIntegerToFloat(false, t.Argument(1, unsigned), 32))).IsEqualTo(StubReason.NotExpressible).Because("IL rounds an unsigned 64-bit number twice");
 			await Assert.That(Print(Game.Boolean, [real, real], t => t.ZeroExtend(t.FloatCompare(TermKind.FloatGreaterOrEqual, t.Argument(1, real), t.Argument(2, real)), 8))).IsEqualTo("P_0 >= P_1");
 			await Assert.That(Print(Game.Boolean, [real, real], t => t.ZeroExtend(t.Not(t.FloatCompare(TermKind.FloatGreater, t.Argument(1, real), t.Argument(2, real))), 8))).IsEqualTo("!(P_0 > P_1)").Because("that is not the same for a value that is not a number");
-			await Assert.That(fixture.FindReason(AddMethod(real, real), (t, r) => t.Xor(t.Argument(1, real), t.Constant(0x80000000, 32)))).IsEqualTo(StubReason.NotExpressible).Because("the decompiler would print another number for zero");
 			await Assert.That(fixture.FindReason(AddMethod(Game.Int32, real), (t, r) => t.Argument(1, real))).IsEqualTo(StubReason.NotExpressible).Because("the bits of a number are not a conversion");
 			await Assert.That(fixture.FindReason(AddMethod(real, Game.Int32), (t, r) => t.Argument(1, Game.Int32))).IsEqualTo(StubReason.NotExpressible);
 		}

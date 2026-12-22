@@ -641,6 +641,26 @@ internal sealed class TermFactory
 		return FloatRules.Operation(this, kind, operands);
 	}
 
+	/// <inheritdoc cref="TermKind.FloatRound"/>
+	/// <param name="rounding">Which integer is taken.</param>
+	/// <param name="a">The number.</param>
+	public Term FloatRound(FloatRounding rounding, Term a)
+	{
+		CheckFloats([a]);
+		return FloatRules.Round(this, rounding, a);
+	}
+
+	/// <summary>
+	/// The result of a function of the C library, which is a <see cref="TermKind.FloatFunction"/> unless the function is exact.
+	/// </summary>
+	/// <param name="function">The function.</param>
+	/// <param name="operands">Its one or two operands.</param>
+	public Term FloatFunction(NumberFunction function, params ImmutableArray<Term> operands)
+	{
+		CheckFloats(operands);
+		return FloatRules.Function(this, function, operands);
+	}
+
 	/// <summary>
 	/// A comparison of two numbers of the same width.
 	/// </summary>
@@ -685,14 +705,14 @@ internal sealed class TermFactory
 	{
 		CheckFloats([a]);
 		CheckWidth(width);
-		return Intern(TermKind.ConvertFloatToSigned, width, [a]);
+		return FloatRules.ConvertToSigned(this, a, width);
 	}
 
 	/// <inheritdoc cref="TermKind.ConvertFloat"/>
 	public Term ConvertFloat(Term a, int width)
 	{
 		CheckFloats([a]);
-		return a.Width == width ? a : Intern(TermKind.ConvertFloat, width, [a]);
+		return a.Width == width ? a : FloatRules.Convert(this, a, width);
 	}
 
 	// Objects

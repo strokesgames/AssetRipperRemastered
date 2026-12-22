@@ -376,7 +376,7 @@ internal class RuntimeHelpersTests
 	public async Task ImportedFunctionsAreKnownByName()
 	{
 		HandmadeLibrary library = new(NativePlatform.SystemV);
-		(string Name, HelperRole? Role)[] imports = [("memcpy", HelperRole.CopyMemory), ("memset", HelperRole.FillMemory), ("fmodf", HelperRole.FloatRemainder), ("__stack_chk_fail", HelperRole.StackCheckFailed), ("puts", null)];
+		(string Name, HelperRole? Role)[] imports = [("memcpy", HelperRole.CopyMemory), ("memset", HelperRole.FillMemory), ("fmodf", HelperRole.ComputeNumber), ("sin", HelperRole.ComputeNumber), ("__stack_chk_fail", HelperRole.StackCheckFailed), ("puts", null)];
 		for (int i = 0; i < imports.Length; i++)
 		{
 			ulong pointer = library.Image.AddImport(imports[i].Name);

@@ -9,6 +9,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// </summary>
 /// <remarks>
 /// Only the original SSE encodings are here. Those of AVX have other names, and they also clear the upper halves of the registers.
+/// Integers in lanes are in <see cref="X86VectorIntegerSemantics"/>, single lanes and masks in <see cref="X86VectorSelection"/>.
 /// </remarks>
 internal static class X86VectorSemantics
 {
@@ -23,7 +24,8 @@ internal static class X86VectorSemantics
 		{
 			return false;
 		}
-		return TryMove(context) || TryCombine(context) || TryShuffle(context) || TryCompute(context) || TryConvert(context) || TryCompare(context);
+		return TryMove(context) || TryCombine(context) || TryShuffle(context) || TryCompute(context) || TryConvert(context) || TryCompare(context)
+			|| X86VectorIntegerSemantics.TryExecute(context) || X86VectorSelection.TryExecute(context);
 	}
 
 	/// <summary>
@@ -32,8 +34,8 @@ internal static class X86VectorSemantics
 	/// </summary>
 	private static bool IsSupported(in Instruction instruction)
 	{
-		// These two read a floating-point number from memory without any vector register.
-		bool hasVector = instruction.Mnemonic is Mnemonic.Cvttss2si or Mnemonic.Cvttsd2si;
+		// These read a floating-point number from memory without any vector register.
+		bool hasVector = instruction.Mnemonic is Mnemonic.Cvttss2si or Mnemonic.Cvttsd2si or Mnemonic.Cvtss2si or Mnemonic.Cvtsd2si;
 		for (int i = 0; i < instruction.OpCount; i++)
 		{
 			if (instruction.GetOpKind(i) is OpKind.Register)
@@ -61,7 +63,8 @@ internal static class X86VectorSemantics
 		bool isToRegister = instruction.Op0Kind is OpKind.Register;
 		switch (instruction.Mnemonic)
 		{
-			case Mnemonic.Movups or Mnemonic.Movaps or Mnemonic.Movupd or Mnemonic.Movapd or Mnemonic.Movdqu or Mnemonic.Movdqa or Mnemonic.Lddqu:
+			case Mnemonic.Movups or Mnemonic.Movaps or Mnemonic.Movupd or Mnemonic.Movapd or Mnemonic.Movdqu or Mnemonic.Movdqa or Mnemonic.Lddqu
+				or Mnemonic.Movntps or Mnemonic.Movntpd or Mnemonic.Movntdq:
 				Move(context, VectorWidth);
 				return true;
 			case Mnemonic.Movss when isFromRegister && isToRegister:
@@ -124,21 +127,6 @@ internal static class X86VectorSemantics
 				return true;
 			case Mnemonic.Andnps or Mnemonic.Andnpd or Mnemonic.Pandn:
 				context.Write(0, terms.And(terms.Complement(context.Read(0)), context.Read(1, VectorWidth)));
-				return true;
-			case Mnemonic.Paddd:
-				ForEachLane(context, 32, terms.Add);
-				return true;
-			case Mnemonic.Psubd:
-				ForEachLane(context, 32, terms.Subtract);
-				return true;
-			case Mnemonic.Paddq:
-				ForEachLane(context, 64, terms.Add);
-				return true;
-			case Mnemonic.Psubq:
-				ForEachLane(context, 64, terms.Subtract);
-				return true;
-			case Mnemonic.Pcmpeqd:
-				ForEachLane(context, 32, (a, b) => terms.SignExtend(terms.Equal(a, b), 32));
 				return true;
 			case Mnemonic.Psrldq when context.Instruction.Op1Kind is OpKind.Immediate8:
 				context.Write(0, terms.ShiftRight(context.Read(0), terms.Constant((UInt128)context.Instruction.Immediate8 * 8, 16)));
@@ -219,6 +207,16 @@ internal static class X86VectorSemantics
 			case Mnemonic.Sqrtss or Mnemonic.Sqrtsd or Mnemonic.Sqrtps or Mnemonic.Sqrtpd:
 				Compute(context, (_, b) => terms.FloatOperation(TermKind.FloatSquareRoot, b));
 				return true;
+			case Mnemonic.Roundss or Mnemonic.Roundsd or Mnemonic.Roundps or Mnemonic.Roundpd:
+				FloatRounding rounding = GetRounding(context.Instruction.Immediate8);
+				Compute(context, (_, b) => terms.FloatRound(rounding, b));
+				return true;
+			case Mnemonic.Haddps:
+				AddNeighbors(context, 32);
+				return true;
+			case Mnemonic.Haddpd:
+				AddNeighbors(context, 64);
+				return true;
 			case Mnemonic.Cmpss or Mnemonic.Cmpsd or Mnemonic.Cmpps or Mnemonic.Cmppd when context.Instruction.Immediate8 < 8:
 				int predicate = context.Instruction.Immediate8;
 				Compute(context, (a, b) => terms.SignExtend(Compare(terms, a, b, predicate), a.Width));
@@ -245,6 +243,12 @@ internal static class X86VectorSemantics
 			case Mnemonic.Cvttsd2si:
 				context.Write(0, terms.ConvertFloatToSigned(context.Read(1, 64), context.GetWidth(0)));
 				return true;
+			case Mnemonic.Cvtss2si:
+				context.Write(0, terms.ConvertFloatToSigned(terms.FloatRound(FloatRounding.ToEven, context.Read(1, 32)), context.GetWidth(0)));
+				return true;
+			case Mnemonic.Cvtsd2si:
+				context.Write(0, terms.ConvertFloatToSigned(terms.FloatRound(FloatRounding.ToEven, context.Read(1, 64)), context.GetWidth(0)));
+				return true;
 			case Mnemonic.Cvtss2sd:
 				context.WriteLow(0, terms.ConvertFloat(context.Read(1, 32), 64));
 				return true;
@@ -265,6 +269,15 @@ internal static class X86VectorSemantics
 				return true;
 			case Mnemonic.Cvttps2dq:
 				ConvertLanes(context, 4, 32, a => terms.ConvertFloatToSigned(a, 32));
+				return true;
+			case Mnemonic.Cvttpd2dq:
+				ConvertLanes(context, 2, 64, a => terms.ConvertFloatToSigned(a, 32));
+				return true;
+			case Mnemonic.Cvtps2dq:
+				ConvertLanes(context, 4, 32, a => terms.ConvertFloatToSigned(terms.FloatRound(FloatRounding.ToEven, a), 32));
+				return true;
+			case Mnemonic.Cvtpd2dq:
+				ConvertLanes(context, 2, 64, a => terms.ConvertFloatToSigned(terms.FloatRound(FloatRounding.ToEven, a), 32));
 				return true;
 			default:
 				return false;
@@ -307,15 +320,52 @@ internal static class X86VectorSemantics
 	{
 		return mnemonic switch
 		{
-			Mnemonic.Addss or Mnemonic.Subss or Mnemonic.Mulss or Mnemonic.Divss or Mnemonic.Minss or Mnemonic.Maxss or Mnemonic.Sqrtss or Mnemonic.Cmpss => (32, true),
-			Mnemonic.Addsd or Mnemonic.Subsd or Mnemonic.Mulsd or Mnemonic.Divsd or Mnemonic.Minsd or Mnemonic.Maxsd or Mnemonic.Sqrtsd or Mnemonic.Cmpsd => (64, true),
-			Mnemonic.Addps or Mnemonic.Subps or Mnemonic.Mulps or Mnemonic.Divps or Mnemonic.Minps or Mnemonic.Maxps or Mnemonic.Sqrtps or Mnemonic.Cmpps => (32, false),
-			Mnemonic.Addpd or Mnemonic.Subpd or Mnemonic.Mulpd or Mnemonic.Divpd or Mnemonic.Minpd or Mnemonic.Maxpd or Mnemonic.Sqrtpd or Mnemonic.Cmppd => (64, false),
+			Mnemonic.Addss or Mnemonic.Subss or Mnemonic.Mulss or Mnemonic.Divss or Mnemonic.Minss or Mnemonic.Maxss or Mnemonic.Sqrtss or Mnemonic.Cmpss or Mnemonic.Roundss => (32, true),
+			Mnemonic.Addsd or Mnemonic.Subsd or Mnemonic.Mulsd or Mnemonic.Divsd or Mnemonic.Minsd or Mnemonic.Maxsd or Mnemonic.Sqrtsd or Mnemonic.Cmpsd or Mnemonic.Roundsd => (64, true),
+			Mnemonic.Addps or Mnemonic.Subps or Mnemonic.Mulps or Mnemonic.Divps or Mnemonic.Minps or Mnemonic.Maxps or Mnemonic.Sqrtps or Mnemonic.Cmpps or Mnemonic.Roundps => (32, false),
+			Mnemonic.Addpd or Mnemonic.Subpd or Mnemonic.Mulpd or Mnemonic.Divpd or Mnemonic.Minpd or Mnemonic.Maxpd or Mnemonic.Sqrtpd or Mnemonic.Cmppd or Mnemonic.Roundpd => (64, false),
 			_ => throw new ArgumentOutOfRangeException(nameof(mnemonic), mnemonic, null),
 		};
 	}
 
-	private static void ForEachLane(InstructionContext context, int lane, Func<Term, Term, Term> operation)
+	/// <summary>
+	/// The rounding that the constant of a <c>round</c> instruction asks for. If it leaves the choice to the control register, that is
+	/// the nearest number, which is also what all arithmetic uses.
+	/// </summary>
+	private static FloatRounding GetRounding(int control)
+	{
+		return (control & 7) switch
+		{
+			1 => FloatRounding.Floor,
+			2 => FloatRounding.Ceiling,
+			3 => FloatRounding.TowardsZero,
+			_ => FloatRounding.ToEven,
+		};
+	}
+
+	/// <summary>
+	/// Adds the two lanes of each pair, first those of the first operand.
+	/// </summary>
+	private static void AddNeighbors(InstructionContext context, int lane)
+	{
+		TermFactory terms = context.Terms;
+		Term first = context.Read(0);
+		Term second = context.Read(1, VectorWidth);
+		List<Term> lanes = [];
+		foreach (Term source in new[] { second, first })
+		{
+			for (int low = VectorWidth - (2 * lane); low >= 0; low -= 2 * lane)
+			{
+				lanes.Add(terms.FloatOperation(TermKind.FloatAdd, terms.Extract(source, low, lane), terms.Extract(source, low + lane, lane)));
+			}
+		}
+		context.Write(0, terms.Concat([.. lanes]));
+	}
+
+	/// <summary>
+	/// Combines each lane of the two operands and writes the results to the first one.
+	/// </summary>
+	internal static void ForEachLane(InstructionContext context, int lane, Func<Term, Term, Term> operation)
 	{
 		TermFactory terms = context.Terms;
 		Term a = context.Read(0);

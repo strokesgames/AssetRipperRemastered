@@ -1,6 +1,7 @@
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 
@@ -10,10 +11,14 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal sealed class FloatExpressions
 {
 	private readonly ExpressionBuilder builder;
+	private readonly NumberMethods methods;
+	private readonly EmissionRules rules;
 
-	public FloatExpressions(ExpressionBuilder builder)
+	public FloatExpressions(ExpressionBuilder builder, NumberMethods methods, EmissionRules rules)
 	{
 		this.builder = builder;
+		this.methods = methods;
+		this.rules = rules;
 	}
 
 	/// <summary>
@@ -37,7 +42,7 @@ internal sealed class FloatExpressions
 		switch (term.Kind)
 		{
 			case TermKind.FloatAdd:
-				return BuildOperation(term, CilOpCodes.Add, true);
+				return BuildSum(term);
 			case TermKind.FloatSubtract:
 				return BuildOperation(term, CilOpCodes.Sub, false);
 			case TermKind.FloatMultiply:
@@ -47,8 +52,21 @@ internal sealed class FloatExpressions
 			case TermKind.FloatRemainder:
 				return BuildOperation(term, CilOpCodes.Rem, false);
 			case TermKind.Xor when term.Arguments.Length == 1 && term.Value == TermFactory.SignBit(term.Width):
-				// The decompiler prints "neg" as "0f - x", which gives 0 instead of -0 for x = 0.
-				throw new StubException(StubReason.NotExpressible, "negated floating-point number");
+				return Build(term.Arguments[0]).Then(CilOpCodes.Neg);
+			case TermKind.ZeroExtend when FloatFacts.FindAbsolute(term) is { } number:
+				return BuildCall([number], NumberFunction.Absolute);
+			case TermKind.FloatSquareRoot:
+				return BuildCall(term.Arguments, NumberFunction.SquareRoot);
+			case TermKind.FloatRound:
+				return BuildCall(term.Arguments, (FloatRounding)(int)term.Value switch
+				{
+					FloatRounding.Floor => NumberFunction.Floor,
+					FloatRounding.Ceiling => NumberFunction.Ceiling,
+					FloatRounding.ToEven => NumberFunction.RoundToEven,
+					_ => throw ExpressionBuilder.NotExpressible(term),
+				});
+			case TermKind.FloatFunction:
+				return BuildCall(term.Arguments, (NumberFunction)(int)term.Value);
 			case TermKind.ConvertFloat:
 				return Build(term.Arguments[0]).Then(term.Width == 32 ? CilOpCodes.Conv_R4 : CilOpCodes.Conv_R8);
 			case TermKind.ConvertSignedToFloat:
@@ -71,9 +89,52 @@ internal sealed class FloatExpressions
 				return BuildOperation(term, CilOpCodes.Cgt, false);
 			case TermKind.FloatGreaterOrEqual:
 				return ConditionExpressions.Negate(BuildOperation(term, CilOpCodes.Clt_Un, false));
+			case TermKind.FloatUnordered when term.Arguments[0] == term.Arguments[1]:
+				// Only a value that is not a number differs from itself.
+				return ConditionExpressions.Negate(BuildOperation(term, CilOpCodes.Ceq, false));
 			default:
 				throw ExpressionBuilder.NotExpressible(term);
 		}
+	}
+
+	/// <summary>
+	/// Adds two numbers, or subtracts a constant if the second one is negative.
+	/// </summary>
+	private IlExpression BuildSum(Term term)
+	{
+		Term? constant = term.Arguments.FirstOrDefault(FloatFacts.IsNumber);
+		if (constant is null || constant.Value < TermFactory.SignBit(term.Width))
+		{
+			return BuildOperation(term, CilOpCodes.Add, true);
+		}
+		Term other = term.Arguments[0] == constant ? term.Arguments[1] : term.Arguments[0];
+		Term opposite = builder.Terms.Constant(constant.Value ^ TermFactory.SignBit(term.Width), term.Width);
+		return new IlExpression([Build(other), Build(opposite)], new CilInstruction(CilOpCodes.Sub));
+	}
+
+	/// <summary>
+	/// Calls the method that stands for a function of the C library.
+	/// </summary>
+	/// <remarks>
+	/// If the machine code initializes the class of one of the possible methods, that is the one that the source calls. The exact functions
+	/// give the same result with 64 bits, and older scripts use those of <c>System.Math</c> with conversions.
+	/// </remarks>
+	private IlExpression BuildCall(ImmutableArray<Term> arguments, NumberFunction function)
+	{
+		int width = arguments[0].Width;
+		List<ManagedMethod> candidates = [.. methods.FindAll(function, width)];
+		if (width == 32 && function < NumberFunction.Sine)
+		{
+			candidates.AddRange(methods.FindAll(function, 64));
+		}
+		ManagedMethod method = candidates.Find(m => rules.GetInitializedClass(m) is { } type && builder.Timeline.GetInitialization(type) > 0)
+			?? candidates.FirstOrDefault()
+			?? throw new StubException(StubReason.NotExpressible, $"{function} without a method");
+		rules.CheckCall(method, null);
+		bool isWidened = method.ReturnType.Width != width;
+		ImmutableArray<IlExpression> operands = [.. arguments.Select(a => isWidened ? Build(a).Then(CilOpCodes.Conv_R8) : Build(a))];
+		IlExpression call = new(new CilInstruction(CilOpCodes.Call, MemberReferences.GetOperand(method)), operands, null, rules.GetInitializedClass(method), null);
+		return isWidened ? call.Then(CilOpCodes.Conv_R4) : call;
 	}
 
 	private IlExpression BuildOperation(Term term, CilOpCode opCode, bool isCommutative)
@@ -97,6 +158,10 @@ internal sealed class FloatExpressions
 		if (term.Width == 64 && integer.Width == 65 && integer.Kind is TermKind.ZeroExtend)
 		{
 			return builder.Integers.Build(integer.Arguments[0], 64, false, true).Then(CilOpCodes.Conv_R_Un).Then(conversion);
+		}
+		if (integer.Kind is TermKind.ZeroExtend && integer.Arguments[0].Width == 32)
+		{
+			return builder.Integers.Build(integer.Arguments[0], 32, false, true).Then(CilOpCodes.Conv_R_Un).Then(conversion);
 		}
 		return builder.Integers.Build(integer, integer.Width <= 32 ? 32 : 64, true, true).Then(conversion);
 	}

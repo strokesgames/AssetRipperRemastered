@@ -60,6 +60,6 @@ internal enum HelperRole
 	FillMemory,
 	/// <summary>The C functions <c>memcpy</c> and <c>memmove</c>.</summary>
 	CopyMemory,
-	/// <summary>The C functions <c>fmod</c> and <c>fmodf</c>.</summary>
-	FloatRemainder,
+	/// <summary>A C function such as <c>sinf</c>. Takes and returns floating-point numbers, and <see cref="RuntimeHelper.Function"/> says which.</summary>
+	ComputeNumber,
 }

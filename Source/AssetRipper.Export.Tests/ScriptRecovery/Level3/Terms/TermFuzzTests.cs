@@ -20,7 +20,8 @@ internal class TermFuzzTests
 	[
 		0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 20, 24, 31, 32, 33, 63, 64, 0x7F, 0x80, 0x81, 0xFF, 0x100, 0xFF00, 0x7FFF, 0x8000, 0xFFFF, 0x10000,
 		0x7FFFFFFF, 0x80000000, 0x80000001, 0xFFFFFF00, 0xFFFFFFFF, 0x100000000, 0x7FFFFFFFFFFFFFFF, 0x8000000000000000, 0xFFFFFFFF00000000,
-		ulong.MaxValue - 1, ulong.MaxValue, 0x3F800000, 0x7FC00000, 0x7F800000,
+		ulong.MaxValue - 1, ulong.MaxValue, 0x3F800000, 0x7FC00000, 0x7F800000, 0x40000000, 0xBF000000, 0x40400000, 0x3DCCCCCD,
+		0x3FF0000000000000, 0x4000000000000000, 0xBFE0000000000000, 0x3FB999999999999A, 0x7FF8000000000000, 0x40DFFFFFFFC00000,
 	];
 
 	[Test]
@@ -227,9 +228,13 @@ internal class TermFuzzTests
 				double expected = isSigned ? (long)TermEvaluator.Signed(x, width) : (ulong)x;
 				return Check(number, BitConverter.DoubleToUInt64Bits(expected), 31, a, a);
 			}
+			if (random.Next(2) == 0)
+			{
+				return ComputeFloat(a, x, b, y, width);
+			}
 			bool isUnordered = IsNaN(x, width) || IsNaN(y, width);
-			bool isEqual = !isUnordered && ToDouble(x, width) == ToDouble(y, width);
-			bool isGreater = !isUnordered && ToDouble(x, width) > ToDouble(y, width);
+			bool isEqual = !isUnordered && ReadNumber(x, width) == ReadNumber(y, width);
+			bool isGreater = !isUnordered && ReadNumber(x, width) > ReadNumber(y, width);
 			Term unordered = factory.FloatCompare(TermKind.FloatUnordered, a, b);
 			Term equalOrUnordered = factory.FloatCompare(TermKind.FloatEqualOrUnordered, b, a);
 			(Term result, bool isTrue) = random.Next(6) switch
@@ -242,6 +247,51 @@ internal class TermFuzzTests
 				_ => (factory.And(equalOrUnordered, factory.Not(unordered)), isEqual),
 			};
 			return Check(result, isTrue ? 1u : 0u, 32, a, b);
+		}
+
+		/// <summary>
+		/// Applies an operation with the arithmetic of the width of its operands.
+		/// </summary>
+		private string? ComputeFloat(Term a, UInt128 x, Term b, UInt128 y, int width)
+		{
+			(double p, double q) = (ReadNumber(x, width), ReadNumber(y, width));
+			(float r, float s) = ((float)p, (float)q);
+			bool isSingle = width == 32;
+			switch (random.Next(9))
+			{
+				case 0:
+					return Check(factory.FloatOperation(TermKind.FloatAdd, a, b), ToBits(isSingle ? r + s : p + q, width), 33, a, b);
+				case 1:
+					return Check(factory.FloatOperation(TermKind.FloatSubtract, a, b), ToBits(isSingle ? r - s : p - q, width), 34, a, b);
+				case 2:
+					return Check(factory.FloatOperation(TermKind.FloatMultiply, a, b), ToBits(isSingle ? r * s : p * q, width), 35, a, b);
+				case 3:
+					return Check(factory.FloatOperation(TermKind.FloatDivide, a, b), ToBits(isSingle ? r / s : p / q, width), 36, a, b);
+				case 4:
+					return Check(factory.FloatOperation(TermKind.FloatSquareRoot, a), ToBits(isSingle ? MathF.Sqrt(r) : Math.Sqrt(p), width), 37, a, a);
+				case 5:
+					return random.Next(2) == 0
+						? Check(factory.FloatRound(FloatRounding.Floor, a), ToBits(Math.Floor(p), width), 38, a, a)
+						: Check(factory.FloatRound(FloatRounding.TowardsZero, a), ToBits(Math.Truncate(p), width), 38, a, a);
+				case 6:
+					return Check(factory.ConvertFloatToSigned(a, 32), !(p > -2147483649.0 && p < 2147483648.0) ? 0x80000000 : unchecked((uint)(int)p), 39, a, a);
+				case 7:
+					bool isSigned = random.Next(2) == 0;
+					float nearest = isSigned ? (long)TermEvaluator.Signed(x, width) : (ulong)x;
+					return Check(factory.ConvertIntegerToFloat(isSigned, a, 32), BitConverter.SingleToUInt32Bits(nearest), 40, a, a);
+				default:
+					int other = isSingle ? 64 : 32;
+					return Check(factory.ConvertFloat(a, other), ToBits(p, other), 41, a, a);
+			}
+		}
+
+		/// <summary>
+		/// The bits of a result, which are the same for everything that is not a number.
+		/// </summary>
+		private static UInt128 ToBits(double value, int width)
+		{
+			value = double.IsNaN(value) ? double.NaN : value;
+			return width == 32 ? BitConverter.SingleToUInt32Bits((float)value) : BitConverter.DoubleToUInt64Bits(value);
 		}
 
 		/// <summary>
@@ -321,10 +371,10 @@ internal class TermFuzzTests
 
 		private static bool IsNaN(UInt128 bits, int width)
 		{
-			return double.IsNaN(ToDouble(bits, width));
+			return double.IsNaN(ReadNumber(bits, width));
 		}
 
-		private static double ToDouble(UInt128 bits, int width)
+		private static double ReadNumber(UInt128 bits, int width)
 		{
 			return width == 32 ? BitConverter.UInt32BitsToSingle((uint)bits) : BitConverter.UInt64BitsToDouble((ulong)bits);
 		}

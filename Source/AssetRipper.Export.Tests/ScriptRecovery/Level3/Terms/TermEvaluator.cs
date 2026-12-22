@@ -115,11 +115,13 @@ internal sealed class TermEvaluator
 				case TermKind.ConvertSignedToFloat:
 					return ConvertToFloat(a[0], argumentWidth, width);
 				case TermKind.ConvertFloat:
-					return FromDouble(ToDouble(a[0], argumentWidth), width);
+					return FromDouble(ReadNumber(a[0], argumentWidth), width);
 				case TermKind.ConvertFloatToSigned:
-					return ConvertToSigned(ToDouble(a[0], argumentWidth), width);
+					return ConvertToSigned(ReadNumber(a[0], argumentWidth), width);
+				case TermKind.FloatRound:
+					return FromDouble(Round((FloatRounding)(int)term.Value, ReadNumber(a[0], width)), width);
 				default:
-					return ComputeFloat(term.Kind, [.. a.Select(x => ToDouble(x, argumentWidth))], width);
+					return ComputeFloat(term.Kind, [.. a.Select(x => ReadNumber(x, argumentWidth))], width);
 			}
 		}
 	}
@@ -146,6 +148,17 @@ internal sealed class TermEvaluator
 		};
 	}
 
+	private static double Round(FloatRounding rounding, double value)
+	{
+		return rounding switch
+		{
+			FloatRounding.Floor => Math.Floor(value),
+			FloatRounding.Ceiling => Math.Ceiling(value),
+			FloatRounding.TowardsZero => Math.Truncate(value),
+			_ => Math.Round(value, MidpointRounding.ToEven),
+		};
+	}
+
 	private static UInt128 ConvertToFloat(UInt128 value, int argumentWidth, int width)
 	{
 		Int128 number = Signed(value, argumentWidth);
@@ -168,7 +181,7 @@ internal sealed class TermEvaluator
 		return unchecked((UInt128)(rounded >= -limit && rounded < limit ? (Int128)rounded : -(Int128.One << (width - 1))));
 	}
 
-	private static double ToDouble(UInt128 bits, int width)
+	private static double ReadNumber(UInt128 bits, int width)
 	{
 		return width == 32 ? BitConverter.UInt32BitsToSingle((uint)bits) : BitConverter.UInt64BitsToDouble((ulong)bits);
 	}

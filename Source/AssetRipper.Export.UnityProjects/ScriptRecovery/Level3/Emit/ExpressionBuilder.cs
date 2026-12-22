@@ -64,7 +64,7 @@ internal sealed class ExpressionBuilder
 		calls = new CallExpressions(this, rules);
 		Integers = new IntegerExpressions(this);
 		Conditions = new ConditionExpressions(this);
-		Floats = new FloatExpressions(this);
+		Floats = new FloatExpressions(this, model.NumberMethods, rules);
 	}
 
 	/// <summary>
@@ -202,6 +202,14 @@ internal sealed class ExpressionBuilder
 				type = null;
 				return false;
 		}
+	}
+
+	/// <summary>
+	/// Whether a local holds a value.
+	/// </summary>
+	internal bool HasLocal(Term term)
+	{
+		return locals.Find(term) is not null;
 	}
 
 	/// <summary>

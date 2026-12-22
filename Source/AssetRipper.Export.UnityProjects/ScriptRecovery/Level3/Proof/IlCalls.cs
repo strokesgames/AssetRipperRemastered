@@ -231,6 +231,12 @@ internal sealed class IlCalls
 
 	private IlExit? CallDirectly(IlState state, int index, ManagedMethod method, ImmutableArray<Term> arguments)
 	{
+		if (NumberMethods.Find(method) is { } function)
+		{
+			// IL2CPP writes a function of the C library here, which is an operation on numbers like any other.
+			PushResult(state, method, context.Terms.FloatFunction(function, arguments));
+			return null;
+		}
 		if (expansion?.Evaluate(state, index, method, arguments, evaluate) is not { } exit)
 		{
 			PushResult(state, method, context.Recorder.Call(index, method, arguments));

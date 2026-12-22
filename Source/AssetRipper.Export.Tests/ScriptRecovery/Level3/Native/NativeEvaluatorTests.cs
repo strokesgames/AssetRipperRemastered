@@ -33,6 +33,38 @@ internal class NativeEvaluatorTests
 		await Assert.That(lifted.Blocks[0].Exit.Value).IsSameReferenceAs(Terms.Truncate(health, 8));
 	}
 
+	/// <summary>
+	/// Such a call is an operation: nothing before it has to be read again, and it is no effect.
+	/// </summary>
+	[Test]
+	public async Task AFunctionOfTheCLibraryComputesANumber()
+	{
+		ManagedField speed = Game.FindField("Unit", "speed");
+		LiftedMethod lifted = harness.Lift("Unit", "Enlist", c =>
+		{
+			c.push(rbx);
+			c.sub(rsp, 0x20);
+			c.mov(rbx, rcx);
+			c.movss(xmm1, __dword_ptr[rbx + 0x18]);
+			c.movaps(xmm0, xmm1);
+			c.call(harness.Binary.GetHelper(HelperRole.ComputeNumber));
+			c.movss(__dword_ptr[rbx + 0x18], xmm0);
+			c.add(rsp, 0x20);
+			c.pop(rbx);
+			c.ret();
+		});
+		Term address = Terms.FieldAddress(Terms.Argument(0, Game.Unit), speed);
+		Term before = new EffectRecorder(Terms, 0, [], []).Load(address, Game.Single);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks[0].Effects).HasSingleItem();
+			await Assert.That(lifted.Blocks[0].Effects[0].Kind).IsEqualTo(EffectKind.Store);
+			await Assert.That(lifted.Blocks[0].Effects[0].Arguments[1]).IsSameReferenceAs(Terms.FloatFunction(NumberFunction.Power, before, before));
+			await Assert.That(harness.FindReason("Unit", "Enlist", c => c.jmp(harness.Binary.GetHelper(HelperRole.ComputeNumber)))).IsEqualTo(StubReason.UndefinedValue).Because("nothing has set the operands");
+		}
+	}
+
 	[Test]
 	public async Task AReturnCanHaveASizeOfZero()
 	{

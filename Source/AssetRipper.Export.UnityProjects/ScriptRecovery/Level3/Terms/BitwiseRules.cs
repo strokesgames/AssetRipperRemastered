@@ -273,6 +273,33 @@ internal static class BitwiseRules
 	}
 
 	/// <summary>
+	/// What a comparison that also holds for two values without an order says if they have one. Null if that is not known.
+	/// </summary>
+	/// <param name="factory">The factory.</param>
+	/// <param name="condition">The comparison.</param>
+	/// <param name="unordered">The condition that does not hold. Only one of the two values is in it if the other one is always a number.</param>
+	private static Term? FindOrdered(TermFactory factory, Term condition, Term unordered)
+	{
+		Term comparison = condition.Kind is TermKind.Not ? condition.Arguments[0] : condition;
+		if (comparison.Kind is not (TermKind.FloatEqualOrUnordered or TermKind.FloatGreater or TermKind.FloatGreaterOrEqual))
+		{
+			return null;
+		}
+		(Term a, Term b) = (comparison.Arguments[0], comparison.Arguments[1]);
+		if (factory.FloatCompare(TermKind.FloatUnordered, a, b) != unordered)
+		{
+			return null;
+		}
+		return (comparison.Kind, comparison == condition) switch
+		{
+			(TermKind.FloatEqualOrUnordered, true) => factory.FloatCompare(TermKind.FloatEqual, a, b),
+			(TermKind.FloatGreater, false) => factory.FloatCompare(TermKind.FloatGreaterOrEqual, b, a),
+			(TermKind.FloatGreaterOrEqual, false) => factory.FloatCompare(TermKind.FloatGreater, b, a),
+			_ => null,
+		};
+	}
+
+	/// <summary>
 	/// The normal form of several conditions that must all hold.
 	/// </summary>
 	private static Term JoinConditions(TermFactory factory, List<Term> conditions)
@@ -300,11 +327,11 @@ internal static class BitwiseRules
 				return factory.False;
 			}
 			if (opposite.Kind is TermKind.FloatUnordered
-				&& all.FirstOrDefault(c => c.Kind is TermKind.FloatEqualOrUnordered && c.Arguments.SequenceEqual(opposite.Arguments)) is { } comparison)
+				&& all.FirstOrDefault(c => FindOrdered(factory, c, opposite) is not null) is { } comparison)
 			{
 				all.Remove(condition);
 				all.Remove(comparison);
-				all.Add(factory.FloatCompare(TermKind.FloatEqual, opposite.Arguments[0], opposite.Arguments[1]));
+				all.Add(FindOrdered(factory, comparison, opposite)!);
 				return And(factory, 1, all.ToArray(), UInt128.One);
 			}
 			if (opposite.Kind is TermKind.And)

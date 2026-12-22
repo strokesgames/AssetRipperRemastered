@@ -247,7 +247,7 @@ internal sealed class Term
 		{
 			builder.Append(CultureInfo.InvariantCulture, $"<{Tag}>");
 		}
-		bool hasValue = Kind is TermKind.VariableAddress or TermKind.Undefined or TermKind.Extract or TermKind.Member
+		bool hasValue = Kind is TermKind.VariableAddress or TermKind.Undefined or TermKind.Extract or TermKind.Member or TermKind.FloatRound or TermKind.FloatFunction
 			|| (Kind is TermKind.And && Value != TermFactory.Mask(Width))
 			|| (Kind is TermKind.Or or TermKind.Xor && Value != UInt128.Zero);
 		if (hasValue)

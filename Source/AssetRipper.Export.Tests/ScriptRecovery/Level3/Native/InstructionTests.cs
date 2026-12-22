@@ -96,6 +96,8 @@ internal class InstructionTests
 			("a population count", c => c.popcnt(eax, ecx)),
 			("a bit outside its operand", c => c.bt(__dword_ptr[rax], ecx)),
 			("a wide dividend", c => c.idiv(ecx)),
+			("an approximation", c => c.rsqrtss(xmm0, xmm1)),
+			("bytes in an unknown order", c => c.pshufb(xmm0, xmm1)),
 			("a processor identification", c => c.cpuid()),
 		];
 

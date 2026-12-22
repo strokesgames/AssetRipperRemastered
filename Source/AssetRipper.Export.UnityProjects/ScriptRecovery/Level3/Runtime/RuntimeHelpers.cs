@@ -29,8 +29,6 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 		["memset"] = HelperRole.FillMemory,
 		["memcpy"] = HelperRole.CopyMemory,
 		["memmove"] = HelperRole.CopyMemory,
-		["fmod"] = HelperRole.FloatRemainder,
-		["fmodf"] = HelperRole.FloatRemainder,
 		["__stack_chk_fail"] = HelperRole.StackCheckFailed,
 	}.ToFrozenDictionary(StringComparer.Ordinal);
 
@@ -101,17 +99,36 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 		// A helper that no method calls in the usual way has no evidence from its callers.
 		return !isManaged(address)
 			&& census.Calls.TryGetValue(address, out CallTargetUse? use)
-			&& FindRole(address) is { } role
+			&& (FindNumberFunction(address) is null ? FindRole(address) : HelperRole.ComputeNumber) is { } role
 			&& IsUsedAs(role, use)
-				? new RuntimeHelper(address, role, returns.NeverReturns(address))
+				? new RuntimeHelper(address, role, returns.NeverReturns(address), role is HelperRole.ComputeNumber ? FindNumberFunction(address) : null)
 				: null;
+	}
+
+	/// <summary>
+	/// The function of the C library that computes a number and that the loader finds by its name.
+	/// </summary>
+	private NativeNumberFunction? FindNumberFunction(ulong address)
+	{
+		return FindImport(address) is { Length: > 0 } name ? NativeNumberFunction.Find(name) : null;
+	}
+
+	/// <summary>
+	/// The name of the function of another binary to which an address jumps, or an empty text if it has none. Null if the address is not
+	/// such a jump.
+	/// </summary>
+	private string? FindImport(ulong address)
+	{
+		return code.Read(address) is { End: CodeRunEnd.JumpThroughPointer, Instructions.Length: 1 } jump
+			? symbols.FindImport(jump.Last.IPRelativeMemoryAddress) ?? ""
+			: null;
 	}
 
 	private HelperRole? FindRole(ulong address)
 	{
-		if (code.Read(address) is { End: CodeRunEnd.JumpThroughPointer, Instructions.Length: 1 } jump)
+		if (FindImport(address) is { } name)
 		{
-			return symbols.FindImport(jump.Last.IPRelativeMemoryAddress) is { } name && ImportedRoles.TryGetValue(name, out HelperRole imported) ? imported : null;
+			return ImportedRoles.TryGetValue(name, out HelperRole imported) ? imported : null;
 		}
 		if (forwarded.Find(address) is { } role)
 		{

@@ -164,6 +164,20 @@ internal sealed class IntegerExpressions
 		int sourceSlot = source.Width <= 32 ? 32 : 64;
 		int slot = term.Width <= 32 ? 32 : 64;
 		bool isTop = low + term.Width == source.Width;
+		if (low == 0 && source.Kind is TermKind.ConvertFloatToSigned && !builder.HasLocal(source))
+		{
+			CilOpCode? conversion = (source.Width, term.Width) switch
+			{
+				(64, 32) when !isSigned => CilOpCodes.Conv_U4,
+				(32, 16) => isSigned ? CilOpCodes.Conv_I2 : CilOpCodes.Conv_U2,
+				(32, 8) => isSigned ? CilOpCodes.Conv_I1 : CilOpCodes.Conv_U1,
+				_ => null,
+			};
+			if (conversion is { } found)
+			{
+				return builder.Floats.Build(source.Arguments[0]).Then(found);
+			}
+		}
 		if (low == 0 && source.Width == 64 && term.Width == 32)
 		{
 			return Build(source, 64, isSigned, false).Then(CilOpCodes.Conv_I4);

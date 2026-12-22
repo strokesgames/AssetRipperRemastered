@@ -94,6 +94,12 @@ internal static class IlNumbers
 				CilCode.Conv_R8 => Number(terms.ConvertFloat(term, 64), IlStackKind.Float64),
 				CilCode.Conv_I4 => Number(terms.ConvertFloatToSigned(term, 32), IlStackKind.Int32),
 				CilCode.Conv_I8 => Number(terms.ConvertFloatToSigned(term, 64), IlStackKind.Int64),
+				// The processor has no conversions to these. Compilers take the lower bits of the next larger signed number.
+				CilCode.Conv_U4 => Number(terms.Truncate(terms.ConvertFloatToSigned(term, 64), 32), IlStackKind.Int32),
+				CilCode.Conv_I1 => Cut(terms, Number(terms.ConvertFloatToSigned(term, 32), IlStackKind.Int32), 8, true),
+				CilCode.Conv_U1 => Cut(terms, Number(terms.ConvertFloatToSigned(term, 32), IlStackKind.Int32), 8, false),
+				CilCode.Conv_I2 => Cut(terms, Number(terms.ConvertFloatToSigned(term, 32), IlStackKind.Int32), 16, true),
+				CilCode.Conv_U2 => Cut(terms, Number(terms.ConvertFloatToSigned(term, 32), IlStackKind.Int32), 16, false),
 				_ => throw IlEvaluationException.Unknown($"{code} of {value.Kind}"),
 			};
 		}

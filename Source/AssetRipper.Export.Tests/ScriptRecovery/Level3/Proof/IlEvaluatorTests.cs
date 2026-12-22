@@ -73,6 +73,47 @@ internal class IlEvaluatorTests
 			new(CilOpCodes.Ldsfld, size.Definition), new(CilOpCodes.Ret));
 	}
 
+	/// <summary>
+	/// IL2CPP writes a C function there, and still initializes the class of the method.
+	/// </summary>
+	[Test]
+	public async Task AMethodThatStandsForACFunctionIsAnOperation()
+	{
+		ManagedType real = game.Model.GetManagedType(game.Scripts.CorLibTypeFactory.Double);
+		ManagedMethod method = samples.AddMethod("Compute", real, real);
+		game.AddNumberMethods();
+		ManagedMethod sine = game.Model.NumberMethods.FindAll(NumberFunction.Sine, 64)[0];
+
+		await Expect(method, r =>
+			{
+				r.InitializeClass(0, sine.Owner);
+				return terms.FloatFunction(NumberFunction.Sine, terms.Argument(0, real));
+			},
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Call, sine.Definition), new(CilOpCodes.Ret));
+	}
+
+	/// <summary>
+	/// The processor converts to signed numbers of 32 and 64 bits, and the others are parts of these.
+	/// </summary>
+	[Test]
+	public async Task NumbersAreConvertedToNarrowAndUnsignedIntegers()
+	{
+		ManagedType real = game.Single;
+		Term argument = terms.Argument(0, real);
+		(CilOpCode OpCode, Term Expected)[] conversions =
+		[
+			(CilOpCodes.Conv_U4, terms.Truncate(terms.ConvertFloatToSigned(argument, 64), 32)),
+			(CilOpCodes.Conv_I1, terms.SignExtend(terms.Truncate(terms.ConvertFloatToSigned(argument, 32), 8), 32)),
+			(CilOpCodes.Conv_U1, terms.ZeroExtend(terms.Truncate(terms.ConvertFloatToSigned(argument, 32), 8), 32)),
+			(CilOpCodes.Conv_I2, terms.SignExtend(terms.Truncate(terms.ConvertFloatToSigned(argument, 32), 16), 32)),
+			(CilOpCodes.Conv_U2, terms.ZeroExtend(terms.Truncate(terms.ConvertFloatToSigned(argument, 32), 16), 32)),
+		];
+		foreach ((CilOpCode opCode, Term expected) in conversions)
+		{
+			await Expect(samples.AddMethod($"Convert{opCode.Mnemonic}", game.Int32, real), _ => expected, new(CilOpCodes.Ldarg_0), new(opCode), new(CilOpCodes.Ret));
+		}
+	}
+
 	[Test]
 	public async Task AStaticCallInitializesTheClassAfterItsArguments()
 	{

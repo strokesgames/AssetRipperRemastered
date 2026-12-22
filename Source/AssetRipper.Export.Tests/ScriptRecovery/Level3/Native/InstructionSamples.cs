@@ -41,6 +41,8 @@ internal static class InstructionSamples
 		AddBits(samples);
 		AddVectorMoves(samples);
 		AddVectorArithmetic(samples);
+		AddVectorIntegers(samples);
+		AddVectorSelection(samples);
 		return samples;
 	}
 
@@ -381,9 +383,9 @@ internal static class InstructionSamples
 			"Movups_xmm_xmmm128", "Movaps_xmm_xmmm128", "Movupd_xmm_xmmm128", "Movapd_xmm_xmmm128", "Movdqu_xmm_xmmm128", "Movdqa_xmm_xmmm128",
 			"Movss_xmm_xmmm32", "Movsd_xmm_xmmm64", "Movq_xmm_xmmm64", "Xorps_xmm_xmmm128", "Xorpd_xmm_xmmm128", "Pxor_xmm_xmmm128",
 			"Andps_xmm_xmmm128", "Andpd_xmm_xmmm128", "Pand_xmm_xmmm128", "Orps_xmm_xmmm128", "Orpd_xmm_xmmm128", "Por_xmm_xmmm128",
-			"Andnps_xmm_xmmm128", "Andnpd_xmm_xmmm128", "Pandn_xmm_xmmm128", "Paddd_xmm_xmmm128", "Psubd_xmm_xmmm128", "Paddq_xmm_xmmm128",
-			"Psubq_xmm_xmmm128", "Unpcklps_xmm_xmmm128", "Unpckhps_xmm_xmmm128", "Unpcklpd_xmm_xmmm128", "Unpckhpd_xmm_xmmm128",
-			"Pcmpeqd_xmm_xmmm128", "Punpckldq_xmm_xmmm128", "Punpckhdq_xmm_xmmm128", "Punpcklqdq_xmm_xmmm128", "Punpckhqdq_xmm_xmmm128",
+			"Andnps_xmm_xmmm128", "Andnpd_xmm_xmmm128", "Pandn_xmm_xmmm128",
+			"Unpcklps_xmm_xmmm128", "Unpckhps_xmm_xmmm128", "Unpcklpd_xmm_xmmm128", "Unpckhpd_xmm_xmmm128",
+			"Punpckldq_xmm_xmmm128", "Punpckhdq_xmm_xmmm128", "Punpcklqdq_xmm_xmmm128", "Punpckhqdq_xmm_xmmm128",
 			"Movshdup_xmm_xmmm128", "Movsldup_xmm_xmmm128", "Movddup_xmm_xmmm64",
 		})
 		{
@@ -394,6 +396,7 @@ internal static class InstructionSamples
 		{
 			"Movups_xmmm128_xmm", "Movaps_xmmm128_xmm", "Movdqu_xmmm128_xmm", "Movss_xmmm32_xmm", "Movsd_xmmm64_xmm", "Movq_xmmm64_xmm",
 			"Movlps_m64_xmm", "Movlpd_m64_xmm", "Movhps_m64_xmm", "Movhpd_m64_xmm", "Movd_rm32_xmm", "Movq_rm64_xmm",
+			"Movntps_m128_xmm", "Movntpd_m128_xmm", "Movntdq_m128_xmm",
 		})
 		{
 			Add(samples, name, "memory", c => Instruction.Create(c, Memory(), Register.XMM0));
@@ -441,9 +444,19 @@ internal static class InstructionSamples
 		foreach (string code in new[]
 		{
 			"Cvtss2sd_xmm_xmmm32", "Cvtsd2ss_xmm_xmmm64", "Cvtps2pd_xmm_xmmm64", "Cvtpd2ps_xmm_xmmm128", "Cvtdq2ps_xmm_xmmm128", "Cvtdq2pd_xmm_xmmm64", "Cvttps2dq_xmm_xmmm128",
+			"Cvtps2dq_xmm_xmmm128", "Cvtpd2dq_xmm_xmmm128", "Cvttpd2dq_xmm_xmmm128", "Haddps_xmm_xmmm128", "Haddpd_xmm_xmmm128",
 		})
 		{
 			AddFloat(samples, code);
+		}
+		foreach ((string format, string operand) in formats)
+		{
+			for (int i = 0; i < 16; i++)
+			{
+				int control = i;
+				Add(samples, $"Round{format}_xmm_{operand}_imm8", $"control {i}", c => Instruction.Create(c, Register.XMM0, Register.XMM1, control), "", true);
+			}
+			Add(samples, $"Round{format}_xmm_{operand}_imm8", "memory", c => Instruction.Create(c, Register.XMM0, Memory(), 9), "", true);
 		}
 		foreach (int width in new[] { 32, 64 })
 		{
@@ -454,8 +467,107 @@ internal static class InstructionSamples
 				Add(samples, $"Cvtsi2{format}_xmm_rm{width}", "memory", c => Instruction.Create(c, Register.XMM0, Memory()));
 				Add(samples, $"Cvtt{format}2si_r{width}_{operand}", integer, Register.XMM0);
 				Add(samples, $"Cvtt{format}2si_r{width}_{operand}", "memory", c => Instruction.Create(c, integer, Memory()));
+				Add(samples, $"Cvt{format}2si_r{width}_{operand}", integer, Register.XMM0);
+				Add(samples, $"Cvt{format}2si_r{width}_{operand}", "memory", c => Instruction.Create(c, integer, Memory()));
 			}
 		}
+	}
+
+	/// <summary>
+	/// The operations on the integers in the lanes of a register.
+	/// </summary>
+	private static void AddVectorIntegers(SortedDictionary<string, InstructionSample> samples)
+	{
+		foreach (string name in new[]
+		{
+			"Paddb", "Paddw", "Paddd", "Paddq", "Psubb", "Psubw", "Psubd", "Psubq", "Pmullw", "Pmulld", "Pmulhw", "Pmulhuw", "Pmuludq", "Pmuldq",
+			"Pcmpeqb", "Pcmpeqw", "Pcmpeqd", "Pcmpeqq", "Pcmpgtb", "Pcmpgtw", "Pcmpgtd", "Pcmpgtq",
+			"Pminsb", "Pminsw", "Pminsd", "Pminub", "Pminuw", "Pminud", "Pmaxsb", "Pmaxsw", "Pmaxsd", "Pmaxub", "Pmaxuw", "Pmaxud",
+			"Packsswb", "Packssdw", "Packuswb", "Packusdw", "Punpcklbw", "Punpckhbw", "Punpcklwd", "Punpckhwd",
+		})
+		{
+			Add(samples, $"{name}_xmm_xmmm128", Register.XMM0, Register.XMM1);
+			Add(samples, $"{name}_xmm_xmmm128", "memory", c => Instruction.Create(c, Register.XMM0, Memory()));
+		}
+		foreach ((string name, int width) in new[] { ("Psllw", 16), ("Pslld", 32), ("Psllq", 64), ("Psrlw", 16), ("Psrld", 32), ("Psrlq", 64), ("Psraw", 16), ("Psrad", 32) })
+		{
+			foreach (int count in new[] { 0, 1, width / 2, width - 1, width, 255 })
+			{
+				Add(samples, $"{name}_xmm_imm8", $"by {count}", c => Instruction.Create(c, Register.XMM0, count));
+			}
+			Add(samples, $"{name}_xmm_xmmm128", Register.XMM0, Register.XMM1);
+			AddCode(samples, $"{name} by a small count", c =>
+			{
+				c.and(eax, width - 1);
+				c.movd(xmm1, eax);
+				c.AddInstruction(Instruction.Create(ParseCode($"{name}_xmm_xmmm128"), Register.XMM0, Register.XMM1));
+			});
+		}
+		foreach (string sign in new[] { "zx", "sx" })
+		{
+			foreach ((string lanes, int size) in new[] { ("bw", 64), ("bd", 32), ("bq", 16), ("wd", 64), ("wq", 32), ("dq", 64) })
+			{
+				Add(samples, $"Pmov{sign}{lanes}_xmm_xmmm{size}", Register.XMM0, Register.XMM1);
+				Add(samples, $"Pmov{sign}{lanes}_xmm_xmmm{size}", "memory", c => Instruction.Create(c, Register.XMM0, Memory()));
+			}
+		}
+	}
+
+	/// <summary>
+	/// Everything that moves or chooses single lanes.
+	/// </summary>
+	private static void AddVectorSelection(SortedDictionary<string, InstructionSample> samples)
+	{
+		foreach (int i in new[] { 0, 1, 2, 3, 7, 13, 0x1D, 0x4A, 0x90, 0xF0, 0xFF })
+		{
+			Add(samples, "Insertps_xmm_xmmm32_imm8", $"{i:x}", c => Instruction.Create(c, Register.XMM0, Register.XMM1, i));
+			Add(samples, "Insertps_xmm_xmmm32_imm8", $"{i:x} memory", c => Instruction.Create(c, Register.XMM0, Memory(), i));
+			Add(samples, "Extractps_rm32_xmm_imm8", $"{i:x}", c => Instruction.Create(c, Register.EAX, Register.XMM0, i));
+			Add(samples, "Extractps_rm32_xmm_imm8", $"{i:x} memory", c => Instruction.Create(c, Memory(), Register.XMM0, i));
+			Add(samples, "Pinsrb_xmm_r32m8_imm8", $"{i:x}", c => Instruction.Create(c, Register.XMM0, Register.EAX, i));
+			Add(samples, "Pinsrb_xmm_r32m8_imm8", $"{i:x} memory", c => Instruction.Create(c, Register.XMM0, Memory(), i));
+			Add(samples, "Pinsrw_xmm_r32m16_imm8", $"{i:x}", c => Instruction.Create(c, Register.XMM0, Register.EAX, i));
+			Add(samples, "Pinsrw_xmm_r32m16_imm8", $"{i:x} memory", c => Instruction.Create(c, Register.XMM0, Memory(), i));
+			Add(samples, "Pinsrd_xmm_rm32_imm8", $"{i:x}", c => Instruction.Create(c, Register.XMM0, Register.EAX, i));
+			Add(samples, "Pinsrq_xmm_rm64_imm8", $"{i:x}", c => Instruction.Create(c, Register.XMM0, Register.RAX, i));
+			Add(samples, "Pextrb_r32m8_xmm_imm8", $"{i:x}", c => Instruction.Create(c, Register.EAX, Register.XMM0, i));
+			Add(samples, "Pextrb_r32m8_xmm_imm8", $"{i:x} memory", c => Instruction.Create(c, Memory(), Register.XMM0, i));
+			Add(samples, "Pextrw_r32_xmm_imm8", $"{i:x}", c => Instruction.Create(c, Register.EAX, Register.XMM0, i));
+			Add(samples, "Pextrw_r32m16_xmm_imm8", $"{i:x} memory", c => Instruction.Create(c, Memory(), Register.XMM0, i));
+			Add(samples, "Pextrd_rm32_xmm_imm8", $"{i:x}", c => Instruction.Create(c, Register.EAX, Register.XMM0, i));
+			Add(samples, "Pextrq_rm64_xmm_imm8", $"{i:x}", c => Instruction.Create(c, Register.RAX, Register.XMM0, i));
+			foreach (string name in new[] { "Pblendw", "Blendps", "Blendpd", "Pshuflw", "Pshufhw", "Palignr" })
+			{
+				Add(samples, $"{name}_xmm_xmmm128_imm8", $"{i:x}", c => Instruction.Create(c, Register.XMM0, Register.XMM1, i));
+			}
+		}
+		foreach (string name in new[] { "Pblendvb", "Blendvps", "Blendvpd" })
+		{
+			Add(samples, $"{name}_xmm_xmmm128", Register.XMM1, Register.XMM2);
+			Add(samples, $"{name}_xmm_xmmm128", "memory", c => Instruction.Create(c, Register.XMM1, Memory()));
+		}
+		foreach (string name in new[] { "Pmovmskb", "Movmskps", "Movmskpd" })
+		{
+			Add(samples, $"{name}_r32_xmm", Register.EAX, Register.XMM0);
+		}
+		AddCode(samples, "bytes in a constant order", c =>
+		{
+			c.mov(rax, 0x0F00_80FF_0302_0100);
+			c.mov(rcx, 0x0706_0504_9A0B_0C1D);
+			c.movq(xmm1, rax);
+			c.movq(xmm2, rcx);
+			c.punpcklqdq(xmm1, xmm2);
+			c.pshufb(xmm0, xmm1);
+		});
+		Add(samples, "Ptest_xmm_xmmm128", Register.XMM0, Register.XMM1);
+		AddCode(samples, "test bits of vectors", c =>
+		{
+			c.pand(xmm0, xmm1);
+			c.ptest(xmm0, xmm1);
+			c.ptest(xmm2, xmm2);
+			c.sete(al);
+			c.ptest(xmm1, xmm0);
+		});
 	}
 
 	private static MemoryOperand Memory()

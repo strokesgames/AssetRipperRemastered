@@ -36,9 +36,15 @@ internal sealed class ManagedModel
 	/// </summary>
 	public ManagedType StringType => GetManagedType(Context.CorLibTypeFactory.String);
 
+	/// <summary>
+	/// The methods that compute with floating-point numbers.
+	/// </summary>
+	public NumberMethods NumberMethods { get; }
+
 	public ManagedModel(RuntimeContext context)
 	{
 		Context = context;
+		NumberMethods = new NumberMethods(this);
 	}
 
 	/// <summary>

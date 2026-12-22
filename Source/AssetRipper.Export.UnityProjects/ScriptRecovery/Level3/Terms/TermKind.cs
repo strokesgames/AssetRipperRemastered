@@ -137,6 +137,10 @@ internal enum TermKind
 	FloatRemainder,
 	/// <summary>The square root.</summary>
 	FloatSquareRoot,
+	/// <summary>The number rounded to an integer in the way that <see cref="Term.Value"/> says, which is a <see cref="FloatRounding"/>.</summary>
+	FloatRound,
+	/// <summary>The result of the function of the C library that <see cref="Term.Value"/> says, which is a <see cref="NumberFunction"/>.</summary>
+	FloatFunction,
 	/// <summary>Whether two numbers are equal. False if one is not a number.</summary>
 	FloatEqual,
 	/// <summary>Whether two numbers are equal or one is not a number, which is what a machine comparison reports as "zero".</summary>

@@ -129,6 +129,7 @@ internal class ScriptDecompiler
 			if (hasStrippedNames)
 			{
 				decompiler.AstTransforms.Add(new StrippedNameTransform());
+				decompiler.AstTransforms.Add(new NegatedNumberTransform());
 			}
 			if (shelled)
 			{
