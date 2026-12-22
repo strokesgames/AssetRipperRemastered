@@ -1,0 +1,144 @@
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+
+/// <summary>
+/// Finds the functions inside the runtime that its exported functions pass their arguments on to.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The exported functions are the documented interface between the engine and the runtime, so their meaning is known. Generated code
+/// does not call them. It calls small functions of its own that lead to the same places, and those places are what this class finds:
+/// it follows an exported function as long as all it does is to hand over what it got.
+/// </para>
+/// <para>
+/// Immutable and safe to share between threads.
+/// </para>
+/// </remarks>
+internal sealed class RuntimeFunctions
+{
+	private const int MaximumHops = 8;
+
+	private static readonly (RuntimeFunction Function, string Export, int ArgumentCount)[] Exports =
+	[
+		(RuntimeFunction.NewObject, "il2cpp_object_new", 1),
+		(RuntimeFunction.NewArray, "il2cpp_array_new_specific", 2),
+		(RuntimeFunction.BoxValue, "il2cpp_value_box", 2),
+		(RuntimeFunction.InitializeClass, "il2cpp_runtime_class_init", 1),
+		(RuntimeFunction.RaiseException, "il2cpp_raise_exception", 1),
+		(RuntimeFunction.ResolveInternalCall, "il2cpp_resolve_icall", 1),
+	];
+
+	private readonly Dictionary<ulong, RuntimeFunction> functions = [];
+	private readonly CodeRunReader code;
+	private readonly NativeTracer tracer;
+
+	/// <param name="code">The code of the image.</param>
+	/// <param name="symbols">The exported functions.</param>
+	/// <param name="tracer">Shows what a function does.</param>
+	/// <param name="isManaged">Whether an address belongs to a managed method, which is never a function of the runtime.</param>
+	public RuntimeFunctions(CodeRunReader code, IImageSymbols symbols, NativeTracer tracer, Func<ulong, bool> isManaged)
+	{
+		this.code = code;
+		this.tracer = tracer;
+		HashSet<ulong> ambiguous = [];
+		foreach ((RuntimeFunction function, string export, int argumentCount) in Exports)
+		{
+			AddChain(symbols.FindExport(export), function, argumentCount);
+		}
+		AddChain(FindWriteBarrier(symbols.FindExport("il2cpp_gc_wbarrier_set_field")), RuntimeFunction.WriteBarrier, 1);
+		// The linker can fold two functions that do the same, and then neither name is right for the other's callers.
+		foreach (ulong address in ambiguous)
+		{
+			functions.Remove(address);
+		}
+
+		void AddChain(ulong? address, RuntimeFunction function, int argumentCount)
+		{
+			for (int i = 0; i < MaximumHops && address is { } current && !isManaged(current); i++)
+			{
+				if (!functions.TryAdd(current, function) && functions[current] != function)
+				{
+					ambiguous.Add(current);
+				}
+				address = FindReceiver(current, argumentCount);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Whether an address is one of the functions.
+	/// </summary>
+	public bool Contains(ulong address)
+	{
+		return functions.ContainsKey(address);
+	}
+
+	/// <summary>
+	/// The function at an address, or null.
+	/// </summary>
+	public RuntimeFunction? Find(ulong address)
+	{
+		return functions.TryGetValue(address, out RuntimeFunction function) ? function : null;
+	}
+
+	/// <summary>
+	/// The function to which another one passes on its arguments and whose result it returns, or null if it does more than that.
+	/// </summary>
+	private ulong? FindReceiver(ulong address, int argumentCount)
+	{
+		CodeRun run = code.Read(address);
+		if (run.End is not (CodeRunEnd.Jump or CodeRunEnd.Call))
+		{
+			return null;
+		}
+		ulong receiver = run.Last.NearBranchTarget;
+		NativeFunctionTrace trace = tracer.Trace(address, a => a == receiver);
+		if (trace.Paths is not [{ Events: [NativeCall call] } path] || call.Target != receiver || path.End is NativePathEnd.Unknown)
+		{
+			return null;
+		}
+		for (int i = 0; i < argumentCount; i++)
+		{
+			if (!NativeFunctionTrace.IsEntry(call.Arguments[i], tracer.ArgumentRegisters[i]))
+			{
+				return null;
+			}
+		}
+		return NativeFunctionTrace.IsWithoutResult(path) ? receiver : null;
+	}
+
+	/// <summary>
+	/// The function that is called after storing the third argument at the address in the second one, or null.
+	/// </summary>
+	private ulong? FindWriteBarrier(ulong? export)
+	{
+		// The exported function either does it itself or passes both on to one that does.
+		int address = 1;
+		int value = 2;
+		ulong? current = export;
+		for (int i = 0; i < 2 && current is { } start; i++)
+		{
+			CodeRun run = code.Read(start);
+			if (run.End is not (CodeRunEnd.Jump or CodeRunEnd.Call))
+			{
+				return null;
+			}
+			ulong receiver = run.Last.NearBranchTarget;
+			if (tracer.Trace(start, a => a == receiver).Paths is not [{ End: not NativePathEnd.Unknown } path] || path.Calls.ToArray() is not [NativeCall call])
+			{
+				return null;
+			}
+			bool passesAddress = NativeFunctionTrace.IsEntry(call.Arguments[0], tracer.ArgumentRegisters[address]);
+			if (passesAddress && path.Events is [NativeStore { Size: 8 } store, NativeCall]
+				&& NativeFunctionTrace.IsEntry(store.Address, tracer.ArgumentRegisters[address])
+				&& NativeFunctionTrace.IsEntry(store.Value, tracer.ArgumentRegisters[value]))
+			{
+				return receiver;
+			}
+			bool passesValue = NativeFunctionTrace.IsEntry(call.Arguments[1], tracer.ArgumentRegisters[value]);
+			current = passesAddress && passesValue && path.Events.Length == 1 ? receiver : null;
+			address = 0;
+			value = 1;
+		}
+		return null;
+	}
+}

@@ -1,0 +1,442 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+using Iced.Intel;
+using static AssetRipper.Export.Tests.ScriptRecovery.Level3.Runtime.HandmadeLibrary;
+using static Iced.Intel.AssemblerRegisters;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Runtime;
+
+internal class RuntimeHelpersTests
+{
+	private static readonly (int Number, HelperRole Role, bool NeverReturns)[] Expected =
+	[
+		(Functions.InitializeMetadataAndWait, HelperRole.InitializeMetadata, false),
+		(Functions.InitializeMetadata, HelperRole.InitializeMetadata, false),
+		(Functions.InitializeClassHelper, HelperRole.InitializeClass, false),
+		(Functions.InitializeClassInline, HelperRole.InitializeClass, false),
+		(Functions.NewObjectHelper, HelperRole.AllocateObject, false),
+		(Functions.NewArrayHelper, HelperRole.AllocateArray, false),
+		(Functions.BoxHelper, HelperRole.Box, false),
+		(Functions.WriteBarrierHelper, HelperRole.WriteBarrier, false),
+		(Functions.ThrowNullReference, HelperRole.ThrowNullReference, true),
+		(Functions.CheckNull, HelperRole.CheckNull, false),
+		(Functions.MemoryBarrier, HelperRole.MemoryBarrier, false),
+		(Functions.ResolveInternalCallHelper, HelperRole.ResolveInternalCall, false),
+		(Functions.Throw, HelperRole.Throw, true),
+		(Functions.ThrowIndexOutOfRange, HelperRole.ThrowIndexOutOfRange, true),
+		(Functions.ThrowInvalidCast, HelperRole.ThrowInvalidCast, true),
+	];
+
+	[Test]
+	[Arguments(NativePlatform.Windows)]
+	[Arguments(NativePlatform.SystemV)]
+	public async Task EveryHelperIsRecognized(NativePlatform platform)
+	{
+		HandmadeRuntime runtime = new HandmadeLibrary(platform).Build();
+
+		using (Assert.Multiple())
+		{
+			foreach ((int number, HelperRole role, bool neverReturns) in Expected)
+			{
+				await Assert.That(runtime.Helpers.Find(AddressOf(number))).IsEqualTo(new RuntimeHelper(AddressOf(number), role, neverReturns)).Because(role.ToString());
+			}
+			await Assert.That(runtime.Helpers.Find(AddressOf(Functions.Unknown))).IsNull();
+		}
+	}
+
+	[Test]
+	public async Task AllHelpersWithARoleAreListedInOrder()
+	{
+		HandmadeRuntime runtime = new HandmadeLibrary(NativePlatform.Windows).Build();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(runtime.Helpers.GetAll(HelperRole.InitializeClass).Select(h => h.Address))
+				.IsEquivalentTo([AddressOf(Functions.InitializeClassHelper), AddressOf(Functions.InitializeClassInline)]);
+			await Assert.That(runtime.Helpers.GetAll(HelperRole.ThrowOverflow)).IsEmpty();
+		}
+	}
+
+	[Test]
+	public async Task AFunctionOfAManagedMethodHasNoRole()
+	{
+		HandmadeLibrary library = new(NativePlatform.Windows);
+		library.Image.Managed.Add(AddressOf(Functions.NewObjectHelper));
+		HandmadeRuntime runtime = library.Build();
+
+		await Assert.That(runtime.Helpers.Find(AddressOf(Functions.NewObjectHelper))).IsNull();
+	}
+
+	[Test]
+	public async Task AFunctionThatNoMethodCallsHasNoRole()
+	{
+		HandmadeRuntime runtime = new HandmadeLibrary(NativePlatform.Windows).Build();
+
+		await Assert.That(runtime.Helpers.Find(AddressOf(Functions.NewObject))).IsNull();
+	}
+
+	[Test]
+	[Arguments(NativePlatform.Windows)]
+	[Arguments(NativePlatform.SystemV)]
+	public async Task AnAllocationThatCanThrowIsNotTakenForAThrowHelper(NativePlatform platform)
+	{
+		// Allocating can fail with an exception whose name is in the code, but the function returns in general.
+		HandmadeLibrary library = new(platform);
+		library.Replace(Functions.NewObject, c =>
+		{
+			Label isFull = c.CreateLabel();
+			c.test(rax, rax);
+			c.je(isFull);
+			c.ret();
+			c.Label(ref isFull);
+			c.call(AddressOf(Functions.RaiseNullReference));
+			c.int3();
+		});
+		HandmadeRuntime runtime = library.Build();
+
+		await Assert.That(runtime.Helpers.Find(AddressOf(Functions.NewObjectHelper))).IsEqualTo(new RuntimeHelper(AddressOf(Functions.NewObjectHelper), HelperRole.AllocateObject, false));
+	}
+
+	/// <summary>
+	/// Functions that look like a helper and do something more or something else.
+	/// </summary>
+	public static IEnumerable<(string Name, int Number, Action<Assembler> Body)> NearMisses()
+	{
+		yield return ("allocation with a store", Functions.NewObjectHelper, c =>
+		{
+			c.sub(rsp, 40);
+			c.call(AddressOf(Functions.NewObject));
+			c.mov(__dword_ptr[rax + 16], 1);
+			c.add(rsp, 40);
+			c.ret();
+		});
+		yield return ("allocation of another class", Functions.NewObjectHelper, c =>
+		{
+			c.mov(rcx, __[rcx + 64]);
+			c.jmp(AddressOf(Functions.NewObject));
+		});
+		yield return ("allocation with a changed result", Functions.NewObjectHelper, c =>
+		{
+			c.sub(rsp, 40);
+			c.call(AddressOf(Functions.NewObject));
+			c.add(rax, 16);
+			c.add(rsp, 40);
+			c.ret();
+		});
+		yield return ("array of another length", Functions.NewArrayHelper, c =>
+		{
+			c.lea(edx, __[rdx + 1]);
+			c.jmp(AddressOf(Functions.NewArray));
+		});
+		yield return ("box of another address", Functions.BoxHelper, c =>
+		{
+			c.add(rdx, 8);
+			c.jmp(AddressOf(Functions.BoxValue));
+		});
+		yield return ("initialization that returns the static fields", Functions.InitializeClassHelper, c =>
+		{
+			c.push(rbx);
+			c.mov(rbx, rcx);
+			c.call(AddressOf(Functions.InitializeClass));
+			c.mov(rax, __[rbx + 184]);
+			c.pop(rbx);
+			c.ret();
+		});
+		yield return ("initialization that looks at another field", Functions.InitializeClassInline, c =>
+		{
+			c.cmp(__dword_ptr[rcx + 228], 0);
+			c.je(AddressOf(Functions.InitializeClassHelper));
+			c.ret();
+		});
+		yield return ("initialization if it has run", Functions.InitializeClassInline, c =>
+		{
+			c.cmp(__dword_ptr[rcx + 224], 0);
+			c.jne(AddressOf(Functions.InitializeClassHelper));
+			c.ret();
+		});
+		yield return ("check of another reference", Functions.CheckNull, c =>
+		{
+			Label isNull = c.CreateLabel();
+			c.test(rdx, rdx);
+			c.je(isNull);
+			c.ret();
+			c.Label(ref isNull);
+			c.call(AddressOf(Functions.ThrowNullReference));
+			c.int3();
+		});
+		yield return ("check with another exception", Functions.CheckNull, c =>
+		{
+			Label isNull = c.CreateLabel();
+			c.test(rcx, rcx);
+			c.je(isNull);
+			c.ret();
+			c.Label(ref isNull);
+			c.call(AddressOf(Functions.ThrowIndexOutOfRange));
+			c.int3();
+		});
+		yield return ("check that returns a field", Functions.CheckNull, c =>
+		{
+			Label isNull = c.CreateLabel();
+			c.test(rcx, rcx);
+			c.je(isNull);
+			c.mov(rax, __[rcx + 16]);
+			c.ret();
+			c.Label(ref isNull);
+			c.call(AddressOf(Functions.ThrowNullReference));
+			c.int3();
+		});
+		yield return ("volatile read", Functions.MemoryBarrier, c =>
+		{
+			c.mfence();
+			c.mov(rax, __[rcx]);
+			c.ret();
+		});
+		yield return ("barrier with a store", Functions.MemoryBarrier, c =>
+		{
+			c.@lock.or(__dword_ptr[rsp], 0);
+			c.mov(__dword_ptr[rcx], 0);
+			c.ret();
+		});
+		yield return ("metadata that is not looked at", Functions.InitializeMetadata, c =>
+		{
+			c.mov(rax, __[rcx]);
+			c.ret();
+		});
+		yield return ("metadata with another bit", Functions.InitializeMetadata, c =>
+		{
+			Label isReference = c.CreateLabel();
+			c.mov(rax, __[rcx]);
+			c.test(al, 2);
+			c.jne(isReference);
+			c.ret();
+			c.Label(ref isReference);
+			c.jmp(rax);
+		});
+		yield return ("throwing another object", Functions.Throw, c =>
+		{
+			c.sub(rsp, 40);
+			c.mov(rcx, rdx);
+			c.call(AddressOf(Functions.Raise));
+			c.int3();
+		});
+		yield return ("throwing after changing something else", Functions.Throw, c =>
+		{
+			c.sub(rsp, 40);
+			c.mov(__qword_ptr[rdx], 0);
+			c.call(AddressOf(Functions.Raise));
+			c.int3();
+		});
+		yield return ("throwing sometimes", Functions.ThrowIndexOutOfRange, c =>
+		{
+			Label isFine = c.CreateLabel();
+			c.cmp(ecx, edx);
+			c.jb(isFine);
+			c.call(AddressOf(Functions.RaiseNullReference));
+			c.int3();
+			c.Label(ref isFine);
+			c.ret();
+		});
+		yield return ("throwing after a store", Functions.ThrowNullReference, c =>
+		{
+			c.sub(rsp, 40);
+			c.mov(__dword_ptr[rcx + 16], 0);
+			c.call(AddressOf(Functions.RaiseNullReference));
+			c.int3();
+		});
+		yield return ("throwing after calling a method", Functions.ThrowNullReference, c =>
+		{
+			c.sub(rsp, 40);
+			c.call(AddressOf(Functions.FirstMethod));
+			c.call(AddressOf(Functions.RaiseNullReference));
+			c.int3();
+		});
+		yield return ("throwing after changing a variable of the caller", Functions.ThrowNullReference, c =>
+		{
+			c.mov(__dword_ptr[rsp + 64], 1);
+			c.call(AddressOf(Functions.RaiseNullReference));
+			c.int3();
+		});
+		yield return ("throwing after passing on a variable of the caller", Functions.ThrowNullReference, c =>
+		{
+			c.lea(rcx, __[rsp + 64]);
+			c.call(AddressOf(Functions.NewObject));
+			c.call(AddressOf(Functions.RaiseNullReference));
+			c.int3();
+		});
+		yield return ("throwing after calling a helper", Functions.ThrowIndexOutOfRange, c =>
+		{
+			c.sub(rsp, 40);
+			c.call(AddressOf(Functions.InitializeClassHelper));
+			c.call(AddressOf(Functions.GetIndexOutOfRange));
+			c.mov(rcx, rax);
+			c.call(AddressOf(Functions.Raise));
+			c.int3();
+		});
+		yield return ("barrier for another address", Functions.WriteBarrierHelper, c =>
+		{
+			c.add(rcx, 8);
+			c.jmp(AddressOf(Functions.WriteBarrier));
+		});
+		yield return ("lookup that returns nothing", Functions.ResolveInternalCallHelper, c =>
+		{
+			c.sub(rsp, 40);
+			c.call(AddressOf(Functions.ResolveInternalCall));
+			c.xor(eax, eax);
+			c.add(rsp, 40);
+			c.ret();
+		});
+	}
+
+	[Test]
+	[MethodDataSource(nameof(NearMisses))]
+	public async Task AFunctionThatDoesMoreHasNoRole(string name, int number, Action<Assembler> body)
+	{
+		HandmadeRuntime runtime = new HandmadeLibrary(NativePlatform.Windows).Replace(number, body).Build();
+
+		await Assert.That(runtime.Helpers.Find(AddressOf(number))).IsNull().Because(name);
+	}
+
+	[Test]
+	public async Task PreparingALocalVariableDoesNotHideAnException()
+	{
+		// The runtime can pass a text to the function that throws, which is built on the stack first.
+		HandmadeLibrary library = new(NativePlatform.Windows);
+		ulong constructor = library.Image.AddFunction(210, c =>
+		{
+			c.xor(eax, eax);
+			c.mov(__[rcx], rax);
+			c.mov(__[rcx + 8], rax);
+			c.mov(rax, rcx);
+			c.ret();
+		});
+		library.Replace(Functions.ThrowNullReference, c =>
+		{
+			c.sub(rsp, 56);
+			c.lea(rcx, __[rsp + 32]);
+			c.call(constructor);
+			c.mov(rcx, rax);
+			c.call(AddressOf(Functions.RaiseNullReference));
+			c.int3();
+		});
+
+		await Assert.That(library.Build().Helpers.Find(AddressOf(Functions.ThrowNullReference))?.Role).IsEqualTo(HelperRole.ThrowNullReference);
+	}
+
+	[Test]
+	public async Task AClassInitializationWithoutAProvenOffsetHasNoRole()
+	{
+		// The field is where the code says, but not where the version of Unity has it.
+		HandmadeRuntime runtime = new HandmadeLibrary(NativePlatform.Windows).Move(RuntimeOffset.ClassConstructorFinished, 240).Build();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(runtime.Helpers.Find(AddressOf(Functions.InitializeClassInline))).IsNull();
+			await Assert.That(runtime.Helpers.Find(AddressOf(Functions.InitializeClassHelper))?.Role).IsEqualTo(HelperRole.InitializeClass);
+		}
+	}
+
+	[Test]
+	public async Task CallersThatPassSomethingElseDisproveARole()
+	{
+		HandmadeLibrary library = new(NativePlatform.Windows);
+		ulong text = library.Image.AddSlot(MetadataUsageKind.String, 3);
+		library.Image.AddManaged(200, c =>
+		{
+			c.LoadGlobal(rcx, text);
+			c.jmp(AddressOf(Functions.NewObjectHelper));
+		});
+		library.Image.AddManaged(201, c =>
+		{
+			c.LoadAddress(rcx, text + 4);
+			c.jmp(AddressOf(Functions.InitializeMetadata));
+		});
+		HandmadeRuntime runtime = library.Build();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(runtime.Helpers.Find(AddressOf(Functions.NewObjectHelper))).IsNull().Because("a string is no class");
+			await Assert.That(runtime.Helpers.Find(AddressOf(Functions.InitializeMetadata))).IsNull().Because("there is no slot at this address");
+			await Assert.That(runtime.Helpers.Find(AddressOf(Functions.InitializeMetadataAndWait))).IsNotNull();
+		}
+	}
+
+	[Test]
+	public async Task WithoutTheExportedNameThereIsNoRole()
+	{
+		HandmadeRuntime runtime = new HandmadeLibrary(NativePlatform.Windows).RemoveExport("il2cpp_object_new").RemoveExport("il2cpp_raise_exception").Build();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(runtime.Helpers.Find(AddressOf(Functions.NewObjectHelper))).IsNull();
+			await Assert.That(runtime.Helpers.Find(AddressOf(Functions.ThrowNullReference))).IsNull();
+			await Assert.That(runtime.Helpers.Find(AddressOf(Functions.BoxHelper))).IsNotNull();
+		}
+	}
+
+	[Test]
+	public async Task ImportedFunctionsAreKnownByName()
+	{
+		HandmadeLibrary library = new(NativePlatform.SystemV);
+		(string Name, HelperRole? Role)[] imports = [("memcpy", HelperRole.CopyMemory), ("memset", HelperRole.FillMemory), ("fmodf", HelperRole.FloatRemainder), ("__stack_chk_fail", HelperRole.StackCheckFailed), ("puts", null)];
+		for (int i = 0; i < imports.Length; i++)
+		{
+			ulong pointer = library.Image.AddImport(imports[i].Name);
+			ulong stub = library.Image.AddFunction(210 + i, c => c.JumpThrough(pointer));
+			library.Image.AddManaged(220 + i, c => c.jmp(stub));
+		}
+		HandmadeRuntime runtime = library.Build();
+
+		using (Assert.Multiple())
+		{
+			for (int i = 0; i < imports.Length; i++)
+			{
+				RuntimeHelper? helper = runtime.Helpers.Find(AddressOf(210 + i));
+				await Assert.That(helper?.Role).IsEqualTo(imports[i].Role).Because(imports[i].Name);
+				await Assert.That(helper?.NeverReturns ?? false).IsEqualTo(imports[i].Name == "__stack_chk_fail");
+			}
+		}
+	}
+
+	[Test]
+	public async Task TheStackProbeOfTheMicrosoftLibraryIsRecognized()
+	{
+		HandmadeLibrary library = new(NativePlatform.Windows);
+		ulong probe = library.Image.AddFunction(210, c => WriteStackProbe(c, r11));
+		ulong other = library.Image.AddFunction(211, c => WriteStackProbe(c, r9));
+		library.Image.AddManaged(220, c => c.jmp(probe));
+		library.Image.AddManaged(221, c => c.jmp(other));
+		HandmadeRuntime runtime = library.Build();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(runtime.Helpers.Find(probe)?.Role).IsEqualTo(HelperRole.ProbeStack);
+			await Assert.That(runtime.Helpers.Find(other)).IsNull().Because("it changes a register that the caller does not expect");
+		}
+	}
+
+	private static void WriteStackProbe(Assembler c, AssemblerRegister64 limit)
+	{
+		Label isDone = c.CreateLabel();
+		Label next = c.CreateLabel();
+		c.sub(rsp, 16);
+		c.mov(__[rsp], r10);
+		c.mov(__[rsp + 8], r11);
+		c.xor(r11, r11);
+		c.lea(r10, __[rsp + 24]);
+		c.sub(r10, rax);
+		c.cmovb(r10, r11);
+		c.mov(limit, __qword_ptr.gs[0x10]);
+		c.cmp(r10, limit);
+		c.jae(isDone);
+		c.and(r10w, 0xF000);
+		c.Label(ref next);
+		c.lea(limit, __[limit - 0x1000]);
+		c.mov(__byte_ptr[limit], 0);
+		c.cmp(r10, limit);
+		c.jne(next);
+		c.Label(ref isDone);
+		c.mov(r10, __[rsp]);
+		c.mov(r11, __[rsp + 8]);
+		c.add(rsp, 16);
+		c.ret();
+	}
+}

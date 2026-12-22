@@ -1,0 +1,223 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Text;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+
+/// <summary>
+/// Finds out which exception a function of the runtime throws.
+/// </summary>
+/// <remarks>
+/// The runtime looks up an exception class by its namespace and name, creates an object and raises it. The proof goes backwards: the
+/// function must end in raising an object on every path, and the object must come from a call that got <c>"System"</c> and the
+/// name of the class. A name that only occurs somewhere in the code proves nothing, because nearly every function can throw something.
+/// Nothing else may happen on the way, because compilers also move the ends of methods away, and such a piece of code can do some of
+/// the method's work before it throws.
+/// </remarks>
+internal sealed class ExceptionNames
+{
+	private const int MaximumDepth = 6;
+	private const int MaximumNameLength = 64;
+	private const string ExceptionNamespace = "System";
+	private const string ExceptionSuffix = "Exception";
+
+	private readonly INativeImage image;
+	private readonly ICatchTable catches;
+	private readonly NativeTracer tracer;
+	private readonly NoReturnAnalysis returns;
+	private readonly RuntimeFunctions functions;
+	private readonly Func<ulong, bool> isManaged;
+
+	/// <param name="image">The image, in which the names are.</param>
+	/// <param name="catches">Tells functions apart.</param>
+	/// <param name="tracer">Shows what a function does.</param>
+	/// <param name="returns">Tells which functions do not return.</param>
+	/// <param name="functions">The functions inside the runtime.</param>
+	/// <param name="isManaged">Whether an address belongs to a managed method.</param>
+	public ExceptionNames(INativeImage image, ICatchTable catches, NativeTracer tracer, NoReturnAnalysis returns, RuntimeFunctions functions, Func<ulong, bool> isManaged)
+	{
+		this.image = image;
+		this.catches = catches;
+		this.tracer = tracer;
+		this.returns = returns;
+		this.functions = functions;
+		this.isManaged = isManaged;
+	}
+
+	/// <summary>
+	/// The name without namespace of the exception that a function throws whenever it is called, or null.
+	/// </summary>
+	public string? FindThrown(ulong address)
+	{
+		return returns.NeverReturns(address) ? FindThrown(address, MaximumDepth) : null;
+	}
+
+	private string? FindThrown(ulong address, int depth)
+	{
+		NativeFunctionTrace trace = tracer.Trace(address, IsOtherFunction);
+		if (depth == 0 || !trace.IsComplete || trace.ReturningPaths.Any())
+		{
+			return null;
+		}
+		return FindCommon(trace.Paths.Select(path => FindThrown(path, depth)));
+	}
+
+	private string? FindThrown(NativePath path, int depth)
+	{
+		if (path.Events is not [.. { } before, NativeCall { Target: not 0, Name: null } last])
+		{
+			return null;
+		}
+		if (!ThrowsArgument(last.Target, depth - 1))
+		{
+			return before.All(e => IsHarmless(e, null)) ? FindThrown(last.Target, depth - 1) : null;
+		}
+		Term exception = last.Arguments[0];
+		return before.All(e => IsHarmless(e, exception)) ? FindName(path, exception, depth) : null;
+	}
+
+	/// <summary>
+	/// Whether something that happens before an exception is thrown has no effect outside of the function.
+	/// </summary>
+	/// <param name="action">What happens.</param>
+	/// <param name="exception">The exception, whose creation is part of throwing it, or null.</param>
+	private bool IsHarmless(NativeEvent action, Term? exception)
+	{
+		return action is NativeCondition
+			|| (action is NativeCall { Target: not 0 } call && (call.Result == exception || (IsOwnVariable(call.Arguments[0]) && !isManaged(call.Target))));
+	}
+
+	/// <summary>
+	/// Whether a term is the address of a variable in the function's own stack frame, for example of the message that it writes.
+	/// </summary>
+	/// <remarks>
+	/// The end of a method that was moved away has no frame of its own. It uses the one of the method, which is not below the stack
+	/// pointer it starts with.
+	/// </remarks>
+	private static bool IsOwnVariable(Term address)
+	{
+		return NativeFunctionTrace.TryGetOffset(address, out Term? start, out long offset) && start.Kind is TermKind.StackPointer && offset < 0;
+	}
+
+	/// <summary>
+	/// Whether a function throws the exception object in its first argument whenever it is called.
+	/// </summary>
+	public bool ThrowsArgument(ulong address)
+	{
+		return returns.NeverReturns(address) && ThrowsArgument(address, MaximumDepth);
+	}
+
+	private bool ThrowsArgument(ulong address, int depth)
+	{
+		if (functions.Find(address) is RuntimeFunction.RaiseException)
+		{
+			return true;
+		}
+		NativeFunctionTrace trace = tracer.Trace(address, IsOtherFunction);
+		return depth > 0 && trace.IsComplete && !trace.ReturningPaths.Any() && trace.Paths.All(path => path.Events is [.., NativeCall { Target: not 0, Name: null } last]
+			&& NativeFunctionTrace.IsEntry(last.Arguments[0], tracer.ArgumentRegisters[0])
+			&& path.Events.SkipLast(1).All(OnlyChangesArgument)
+			&& ThrowsArgument(last.Target, depth - 1));
+	}
+
+	/// <summary>
+	/// Whether something that happens before the exception is thrown concerns only the exception object: the runtime removes what is
+	/// left in it from the last time it was thrown.
+	/// </summary>
+	private bool OnlyChangesArgument(NativeEvent action)
+	{
+		return action switch
+		{
+			NativeStore store => NativeFunctionTrace.TryGetEntryOffset(store.Address, tracer.ArgumentRegisters[0], out long offset) && offset > 0 && store.Value.IsZero,
+			NativeCall { Target: not 0 } call => NativeFunctionTrace.TryGetEntryOffset(call.Arguments[0], tracer.ArgumentRegisters[0], out long offset) && offset > 0
+				&& ClearsArgument(call.Target),
+			_ => false,
+		};
+	}
+
+	/// <summary>
+	/// Whether all that a function does is to store zero at the address in its first argument.
+	/// </summary>
+	private bool ClearsArgument(ulong address)
+	{
+		NativeFunctionTrace trace = tracer.Trace(address, functions.Contains);
+		return trace.Paths is [{ End: NativePathEnd.Returns } path]
+			&& path.Events.All(e => e is NativeStore store ? store.Value.IsZero && NativeFunctionTrace.IsEntry(store.Address, tracer.ArgumentRegisters[0])
+				: e is NativeCall call && functions.Find(call.Target) is RuntimeFunction.WriteBarrier);
+	}
+
+	/// <summary>
+	/// The name of the exception object that a function returns, or null.
+	/// </summary>
+	private string? FindReturned(ulong address, int depth)
+	{
+		NativeFunctionTrace trace = tracer.Trace(address, IsOtherFunction);
+		return depth == 0 || !trace.IsComplete || trace.Paths.Any(path => path.Calls.Any(c => c.Target == 0 || isManaged(c.Target)))
+			? null
+			: FindCommon(trace.ReturningPaths.Select(path => FindName(path, path.Value!, depth)));
+	}
+
+	/// <summary>
+	/// The name of the class of a value: an exception object, or the class itself.
+	/// </summary>
+	private string? FindName(NativePath path, Term value, int depth)
+	{
+		if (value.Tag is not CallOutcome outcome || path.Events[outcome.Position] is not NativeCall call)
+		{
+			return null;
+		}
+		if (functions.Find(call.Target) is RuntimeFunction.NewObject)
+		{
+			return FindName(path, call.Arguments[0], depth);
+		}
+		for (int i = 0; i + 1 < call.Arguments.Length; i++)
+		{
+			if (ReadText(call.Arguments[i]) == ExceptionNamespace && ReadText(call.Arguments[i + 1]) is { } name && name.EndsWith(ExceptionSuffix, StringComparison.Ordinal))
+			{
+				return name;
+			}
+		}
+		return call is { Target: not 0, Name: null } ? FindReturned(call.Target, depth - 1) : null;
+	}
+
+	/// <summary>
+	/// Reads the text at a constant address.
+	/// </summary>
+	private string? ReadText(Term address)
+	{
+		if (!address.IsConstant || address.IsZero)
+		{
+			return null;
+		}
+		Span<byte> bytes = stackalloc byte[MaximumNameLength];
+		for (int length = 0; length < bytes.Length; length++)
+		{
+			ulong position = (ulong)address.Value + (ulong)length;
+			if (!image.IsReadOnly(position, 1) || !image.TryRead(position, bytes.Slice(length, 1)))
+			{
+				return null;
+			}
+			if (bytes[length] == 0)
+			{
+				return Encoding.ASCII.GetString(bytes[..length]);
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// Whether a jump goes to the start of another function, so that its arguments can be seen.
+	/// </summary>
+	private bool IsOtherFunction(ulong address)
+	{
+		return functions.Contains(address) || (catches.TryGetHandlers(address, out ulong function, out _) && function == address);
+	}
+
+	/// <summary>
+	/// The name if all paths have the same one.
+	/// </summary>
+	private static string? FindCommon(IEnumerable<string?> names)
+	{
+		string?[] different = [.. names.Distinct(StringComparer.Ordinal)];
+		return different is [{ } name] ? name : null;
+	}
+}
