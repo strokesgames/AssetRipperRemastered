@@ -239,8 +239,10 @@ public readonly record struct MeshData(
 				MeshTopology.Quads => subMesh.IndexCount - subMesh.IndexCount % 4,
 				_ => subMesh.IndexCount,
 			};
-			foreach ((uint ia, uint ib, uint ic) in new TriangleEnumerable(subMesh.Topology, new ArraySegment<uint>(indexBuffer, subMesh.FirstIndex, indexCount)))
+			foreach ((uint a, uint b, uint c) in new TriangleEnumerable(subMesh.Topology, new ArraySegment<uint>(indexBuffer, subMesh.FirstIndex, indexCount)))
 			{
+				// The indices of a submesh are relative to its base vertex, which is usually zero.
+				(uint ia, uint ib, uint ic) = unchecked((a + subMesh.BaseVertex, b + subMesh.BaseVertex, c + subMesh.BaseVertex));
 				if (ia >= vertexBuffer.Length || ib >= vertexBuffer.Length || ic >= vertexBuffer.Length)
 				{
 					continue;
