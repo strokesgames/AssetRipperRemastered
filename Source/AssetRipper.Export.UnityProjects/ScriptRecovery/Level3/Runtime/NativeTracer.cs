@@ -1,0 +1,179 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using Iced.Intel;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+
+/// <summary>
+/// Follows a small native function of the runtime along all paths, to see what it does with its arguments.
+/// </summary>
+/// <remarks>
+/// <para>
+/// This is not the lifter: nothing here ends up in generated code. It only has to be right about what it claims, so an instruction
+/// it does not know gives undefined values, and a loop or a function with many branches gives unknown paths. A proof that
+/// needs such a value then fails.
+/// </para>
+/// <para>
+/// A jump to a function that the caller asks about counts as a call, because compilers turn a call at the end into a jump. All other
+/// jumps are followed, which has the same meaning.
+/// </para>
+/// </remarks>
+internal sealed class NativeTracer
+{
+	private const int MaximumPaths = 64;
+	private const int MaximumRuns = 300;
+
+	private readonly CodeRunReader code;
+	private readonly IImageSymbols symbols;
+	private readonly NoReturnAnalysis returns;
+	private readonly NativePlatform platform;
+
+	/// <summary>
+	/// The registers that pass integers and pointers, in order.
+	/// </summary>
+	public ImmutableArray<Register> ArgumentRegisters { get; }
+
+	public NativeTracer(CodeRunReader code, IImageSymbols symbols, NoReturnAnalysis returns, NativePlatform platform)
+	{
+		this.code = code;
+		this.symbols = symbols;
+		this.returns = returns;
+		this.platform = platform;
+		ArgumentRegisters = platform is NativePlatform.Windows
+			? [Register.RCX, Register.RDX, Register.R8, Register.R9]
+			: [Register.RDI, Register.RSI, Register.RDX, Register.RCX, Register.R8, Register.R9];
+	}
+
+	/// <summary>
+	/// Follows a function.
+	/// </summary>
+	/// <param name="address">The address of the function.</param>
+	/// <param name="isFunction">Whether a jump to an address counts as a call.</param>
+	public NativeFunctionTrace Trace(ulong address, Func<ulong, bool> isFunction)
+	{
+		TermFactory terms = new(EngineLimits.Default);
+		ImmutableArray<NativePath>.Builder paths = ImmutableArray.CreateBuilder<NativePath>();
+		Stack<TraceState> pending = new([new TraceState(terms, address, platform)]);
+		int runs = 0;
+		try
+		{
+			while (pending.TryPop(out TraceState? state))
+			{
+				if (paths.Count + pending.Count >= MaximumPaths || ++runs > MaximumRuns)
+				{
+					return new NativeFunctionTrace(terms, []);
+				}
+				if (Follow(state, isFunction, pending) is { } path)
+				{
+					paths.Add(path);
+				}
+			}
+		}
+		catch (StubException)
+		{
+			// The function computes values that are too large to handle.
+			return new NativeFunctionTrace(terms, []);
+		}
+		return new NativeFunctionTrace(terms, paths.ToImmutable());
+	}
+
+	/// <summary>
+	/// Follows the next run of a path. Returns the path if it ends there.
+	/// </summary>
+	private NativePath? Follow(TraceState state, Func<ulong, bool> isFunction, Stack<TraceState> pending)
+	{
+		if (!state.Visited.Add(state.Position))
+		{
+			return state.Finish(NativePathEnd.Unknown);
+		}
+		CodeRun run = code.Read(state.Position);
+		int ordinary = run.End is CodeRunEnd.Continues or CodeRunEnd.Unreadable ? run.Instructions.Length : run.Instructions.Length - 1;
+		for (int i = 0; i < ordinary; i++)
+		{
+			NativeTraceSemantics.Execute(state, run.Instructions[i]);
+		}
+		state.Position = run.Next;
+		switch (run.End)
+		{
+			case CodeRunEnd.Continues:
+				pending.Push(state);
+				return null;
+			case CodeRunEnd.Return:
+				return state.Finish(state.IsStackBalanced ? NativePathEnd.Returns : NativePathEnd.Unknown);
+			case CodeRunEnd.Trap:
+				return state.Finish(NativePathEnd.NeverReturns);
+			case CodeRunEnd.Jump:
+				return Jump(state, run.Last.NearBranchTarget, isFunction, pending);
+			case CodeRunEnd.ConditionalJump:
+				Term condition = NativeTraceSemantics.GetCondition(state, run.Last.ConditionCode);
+				return Branch(state, condition, run.Last.NearBranchTarget, isFunction, pending);
+			case CodeRunEnd.Call:
+				ulong target = run.Last.NearBranchTarget;
+				Call(state, target, null);
+				return Continue(state, returns.NeverReturns(target), pending);
+			case CodeRunEnd.CallThroughPointer:
+				ulong pointer = run.Last.IPRelativeMemoryAddress;
+				Call(state, pointer, symbols.FindImport(pointer));
+				return Continue(state, returns.NeverReturnsThroughPointer(pointer), pending);
+			case CodeRunEnd.ComputedCall:
+				Call(state, 0, null);
+				return Continue(state, false, pending);
+			case CodeRunEnd.JumpThroughPointer when state.IsStackBalanced && symbols.FindImport(run.Last.IPRelativeMemoryAddress) is { } name:
+				Call(state, run.Last.IPRelativeMemoryAddress, name);
+				return state.Finish(returns.NeverReturnsThroughPointer(run.Last.IPRelativeMemoryAddress) ? NativePathEnd.NeverReturns : NativePathEnd.Returns);
+			default:
+				return state.Finish(NativePathEnd.Unknown);
+		}
+	}
+
+	private static NativePath? Continue(TraceState state, bool neverReturns, Stack<TraceState> pending)
+	{
+		if (neverReturns)
+		{
+			return state.Finish(NativePathEnd.NeverReturns);
+		}
+		pending.Push(state);
+		return null;
+	}
+
+	private NativePath? Jump(TraceState state, ulong target, Func<ulong, bool> isFunction, Stack<TraceState> pending)
+	{
+		if (state.IsStackBalanced && isFunction(target))
+		{
+			Call(state, target, null);
+			return state.Finish(returns.NeverReturns(target) ? NativePathEnd.NeverReturns : NativePathEnd.Returns);
+		}
+		state.Position = target;
+		pending.Push(state);
+		return null;
+	}
+
+	private NativePath? Branch(TraceState state, Term condition, ulong target, Func<ulong, bool> isFunction, Stack<TraceState> pending)
+	{
+		if (condition.IsConstant)
+		{
+			if (!condition.IsZero)
+			{
+				return Jump(state, target, isFunction, pending);
+			}
+			pending.Push(state);
+			return null;
+		}
+		TraceState taken = state.Clone();
+		taken.Events.Add(new NativeCondition(condition));
+		state.Events.Add(new NativeCondition(state.Terms.Not(condition)));
+		pending.Push(state);
+		// The state goes on the stack in any case, so that a path is lost neither here nor there.
+		return Jump(taken, target, isFunction, pending);
+	}
+
+	private void Call(TraceState state, ulong target, string? name)
+	{
+		ImmutableArray<Term> arguments = [.. ArgumentRegisters.Select(state.Get)];
+		Term result = state.Terms.Runtime(new CallOutcome(state.Events.Count), 64);
+		state.Events.Add(new NativeCall(target, name, arguments, result));
+		state.LeaveForCall(arguments);
+		state.Set(Register.RAX, result);
+	}
+}

@@ -1,0 +1,410 @@
+using Iced.Intel;
+using System.Collections.Frozen;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+
+/// <summary>
+/// Counts what generated code does with the runtime, one method after the other.
+/// </summary>
+/// <remarks>
+/// It reads the instructions in the order of their addresses. Where a jump leads to, it takes over the registers of the jump if that is
+/// the only way to get there, and otherwise forgets them. What it knows about a register is therefore true whichever way the code
+/// got there.
+/// </remarks>
+internal sealed class GeneratedCodeScanner
+{
+	private const int RegisterCount = 16;
+	private const int MaximumInstructionLength = 15;
+
+	private readonly InstructionInfoFactory information = new();
+	private readonly INativeImage image;
+	private readonly IMetadataUsages usages;
+	private readonly FrozenSet<ulong> managed;
+	private readonly bool isWindows;
+	private readonly int[] registers = new int[RegisterCount];
+	private readonly List<Origin> values = [];
+	private readonly List<Instruction> instructions = [];
+	private readonly Dictionary<ulong, int> jumpTargets = [];
+	private readonly Dictionary<ulong, Snapshot> snapshots = [];
+	private (int Value, int Offset)? flagTest;
+	private (int Base, long Offset)? lastStore;
+
+	/// <summary>
+	/// The numbers so far.
+	/// </summary>
+	public GeneratedCodeCounts Counts { get; } = new();
+
+	/// <param name="image">The image.</param>
+	/// <param name="usages">The metadata slots.</param>
+	/// <param name="managed">The addresses at which methods start.</param>
+	public GeneratedCodeScanner(INativeImage image, IMetadataUsages usages, FrozenSet<ulong> managed)
+	{
+		this.image = image;
+		this.usages = usages;
+		this.managed = managed;
+		isWindows = image.Platform is NativePlatform.Windows;
+	}
+
+	/// <summary>
+	/// Reads one method.
+	/// </summary>
+	/// <param name="start">The address of its first instruction.</param>
+	/// <param name="maximumLength">The number of bytes after which something else begins.</param>
+	public void Scan(ulong start, int maximumLength)
+	{
+		ulong end = Decode(start, maximumLength);
+		values.Clear();
+		snapshots.Clear();
+		ForgetAll();
+		bool isReachedFromAbove = true;
+		foreach (Instruction instruction in instructions)
+		{
+			if (jumpTargets.TryGetValue(instruction.IP, out int jumps))
+			{
+				if (jumps == 1 && !isReachedFromAbove && snapshots.TryGetValue(instruction.IP, out Snapshot snapshot))
+				{
+					snapshot.Registers.CopyTo(registers, 0);
+					flagTest = snapshot.FlagTest;
+					lastStore = snapshot.LastStore;
+				}
+				else
+				{
+					ForgetAll();
+				}
+			}
+			isReachedFromAbove = true;
+			CountMemoryAccess(instruction);
+			switch (instruction.FlowControl)
+			{
+				case FlowControl.Next:
+					Follow(instruction);
+					break;
+				case FlowControl.Call or FlowControl.IndirectCall:
+					CountCall(instruction, start, end);
+					ForgetAfterCall();
+					break;
+				case FlowControl.ConditionalBranch:
+					(int, int)? test = flagTest;
+					flagTest = instruction.ConditionCode is ConditionCode.e ? test : null;
+					CountCall(instruction, start, end);
+					TakeSnapshot(instruction);
+					flagTest = instruction.ConditionCode is ConditionCode.ne ? test : null;
+					break;
+				default:
+					CountCall(instruction, start, end);
+					TakeSnapshot(instruction);
+					ForgetAll();
+					isReachedFromAbove = false;
+					break;
+			}
+		}
+	}
+
+	/// <summary>
+	/// Keeps the registers for the place that a jump leads to.
+	/// </summary>
+	private void TakeSnapshot(in Instruction jump)
+	{
+		if (jump.Op0Kind is OpKind.NearBranch64 && jump.NearBranchTarget > jump.IP && jumpTargets[jump.NearBranchTarget] == 1)
+		{
+			snapshots.Add(jump.NearBranchTarget, new Snapshot([.. registers], flagTest, lastStore));
+		}
+	}
+
+	/// <summary>
+	/// Decodes a method up to the padding behind it, and collects the targets of its jumps.
+	/// </summary>
+	private ulong Decode(ulong start, int maximumLength)
+	{
+		instructions.Clear();
+		jumpTargets.Clear();
+		byte[] bytes = image.ReadAvailable(start, maximumLength + MaximumInstructionLength);
+		Decoder decoder = Decoder.Create(64, new ByteArrayCodeReader(bytes));
+		decoder.IP = start;
+		ulong end = start + (ulong)int.Min(maximumLength, bytes.Length);
+		while (decoder.IP < end)
+		{
+			decoder.Decode(out Instruction instruction);
+			if (instruction.IsInvalid || instruction.Mnemonic is Mnemonic.Int3)
+			{
+				return instruction.IP;
+			}
+			instructions.Add(instruction);
+			if (instruction.Op0Kind is OpKind.NearBranch64)
+			{
+				jumpTargets[instruction.NearBranchTarget] = jumpTargets.GetValueOrDefault(instruction.NearBranchTarget) + 1;
+			}
+		}
+		return end;
+	}
+
+	/// <summary>
+	/// Updates the registers after an ordinary instruction.
+	/// </summary>
+	private void Follow(in Instruction instruction)
+	{
+		bool isWholeRegister = instruction.Op0Kind is OpKind.Register && instruction.Op0Register.IsGPR64();
+		if (isWholeRegister && instruction.Mnemonic is Mnemonic.Mov && instruction.Op1Kind is OpKind.Register)
+		{
+			registers[instruction.Op0Register - Register.RAX] = Get(instruction.Op1Register);
+			return;
+		}
+		if (isWholeRegister && instruction.Mnemonic is Mnemonic.Mov && instruction.Op1Kind is OpKind.Memory)
+		{
+			SetNew(instruction.Op0Register, GetLoadOrigin(instruction));
+			return;
+		}
+		if (isWholeRegister && instruction.Mnemonic is Mnemonic.Lea)
+		{
+			SetNew(instruction.Op0Register, GetAddressOrigin(instruction));
+			return;
+		}
+		if (isWholeRegister && instruction.Mnemonic is Mnemonic.Add && instruction.Op1Kind is OpKind.Immediate8to64 or OpKind.Immediate32to64)
+		{
+			SetNew(instruction.Op0Register, new Origin(OriginKind.Address, 0, Get(instruction.Op0Register), unchecked((int)instruction.GetImmediate(1))));
+			flagTest = null;
+			return;
+		}
+		if (instruction.Mnemonic is Mnemonic.Mov && instruction.Op0Kind is OpKind.Register && instruction.Op1Kind is OpKind.Immediate32 or OpKind.Immediate64)
+		{
+			SetNew(instruction.Op0Register, new Origin(OriginKind.Constant, 0, 0, 0));
+			return;
+		}
+		if (instruction.Mnemonic is Mnemonic.Cmp)
+		{
+			flagTest = instruction is { Op0Kind: OpKind.Memory, MemorySize: MemorySize.UInt32 or MemorySize.Int32 } && IsPlainOffset(instruction)
+				&& instruction.GetOpKind(1) is not OpKind.Register && instruction.GetImmediate(1) == 0
+					? (Get(instruction.MemoryBase), GetOffset(instruction))
+					: null;
+			return;
+		}
+		InstructionInfo info = information.GetInfo(instruction);
+		foreach (UsedRegister used in info.GetUsedRegisters())
+		{
+			if (used.Access is OpAccess.Write or OpAccess.CondWrite or OpAccess.ReadWrite or OpAccess.ReadCondWrite && used.Register.IsGPR())
+			{
+				SetNew(used.Register, default);
+			}
+		}
+		if (instruction.RflagsModified != RflagsBits.None)
+		{
+			flagTest = null;
+		}
+	}
+
+	private Origin GetLoadOrigin(in Instruction instruction)
+	{
+		if (instruction.IsIPRelativeMemoryOperand)
+		{
+			return usages.Find(instruction.IPRelativeMemoryAddress) is { } usage
+				? new Origin(usage.Kind is MetadataUsageKind.Class ? OriginKind.Class : OriginKind.OtherMetadata, instruction.IPRelativeMemoryAddress, 0, 0)
+				: default;
+		}
+		return IsPlainOffset(instruction)
+			? new Origin(OriginKind.Load, 0, Get(instruction.MemoryBase), GetOffset(instruction))
+			: default;
+	}
+
+	private Origin GetAddressOrigin(in Instruction instruction)
+	{
+		if (instruction.IsIPRelativeMemoryOperand)
+		{
+			OriginKind kind = usages.Find(instruction.IPRelativeMemoryAddress) is null ? OriginKind.Constant : OriginKind.SlotAddress;
+			return new Origin(kind, instruction.IPRelativeMemoryAddress, 0, 0);
+		}
+		return IsPlainOffset(instruction)
+			? new Origin(OriginKind.Address, 0, Get(instruction.MemoryBase), GetOffset(instruction))
+			: default;
+	}
+
+	/// <summary>
+	/// Counts an access through a pointer that comes from a class, and remembers where the last reference was stored.
+	/// </summary>
+	private void CountMemoryAccess(in Instruction instruction)
+	{
+		if (instruction.Op0Kind is not OpKind.Memory && instruction.Op1Kind is not OpKind.Memory || instruction.Mnemonic is Mnemonic.Lea or Mnemonic.Nop)
+		{
+			return;
+		}
+		if (IsPlainOffset(instruction))
+		{
+			int offset = GetOffset(instruction);
+			Origin pointer = values[Get(instruction.MemoryBase)];
+			if (pointer.Kind is OriginKind.Load && values[pointer.Base].Kind is OriginKind.Class)
+			{
+				GeneratedCodeCounts.Increase(Counts.StaticAccesses, new StaticAccess(values[pointer.Base].Address, pointer.Offset, offset, instruction.MemorySize.GetSize()));
+			}
+			if (instruction.Mnemonic is Mnemonic.Mov && instruction.Op0Kind is OpKind.Memory && instruction.MemorySize is MemorySize.UInt64)
+			{
+				lastStore = GetLocation(Get(instruction.MemoryBase), offset);
+			}
+		}
+	}
+
+	private void CountCall(in Instruction instruction, ulong start, ulong end)
+	{
+		if (instruction.Op0Kind is not OpKind.NearBranch64)
+		{
+			CountVirtualCall(instruction);
+			return;
+		}
+		ulong target = instruction.NearBranchTarget;
+		if (managed.Contains(target) || (instruction.FlowControl is not FlowControl.Call && target >= start && target < end))
+		{
+			return;
+		}
+		CallTargetUse use = Counts.GetCall(target);
+		use.Calls++;
+		int argument = Get(isWindows ? Register.RCX : Register.RDI);
+		Origin origin = values[argument];
+		switch (origin.Kind)
+		{
+			case OriginKind.SlotAddress:
+				use.SlotAddresses++;
+				break;
+			case OriginKind.Constant:
+				use.OtherConstants++;
+				break;
+			case OriginKind.Class:
+				use.Classes++;
+				break;
+			case OriginKind.OtherMetadata:
+				use.OtherMetadata++;
+				break;
+		}
+		if (GetLocation(argument, 0) == lastStore)
+		{
+			use.StoredAddresses++;
+		}
+		if (flagTest is { } test && test.Value == argument)
+		{
+			use.SkippedByOffset[test.Offset] = use.SkippedByOffset.GetValueOrDefault(test.Offset) + 1;
+		}
+	}
+
+	/// <summary>
+	/// Writes an address as an offset from a value that is not itself such a sum.
+	/// </summary>
+	private (int Base, long Offset) GetLocation(int value, long offset)
+	{
+		while (values[value].Kind is OriginKind.Address)
+		{
+			offset += values[value].Offset;
+			value = values[value].Base;
+		}
+		return (value, offset);
+	}
+
+	/// <summary>
+	/// Counts a call through a pointer that comes from the same structure as another argument.
+	/// </summary>
+	private void CountVirtualCall(in Instruction instruction)
+	{
+		Origin pointer = instruction.Op0Kind switch
+		{
+			OpKind.Register when instruction.Op0Register.IsGPR64() => values[Get(instruction.Op0Register)],
+			OpKind.Memory when IsPlainOffset(instruction) => new Origin(OriginKind.Load, 0, Get(instruction.MemoryBase), GetOffset(instruction)),
+			_ => default,
+		};
+		// The class itself is the first field of the object.
+		if (pointer.Kind is not OriginKind.Load || values[pointer.Base] is not { Kind: OriginKind.Load, Offset: 0 })
+		{
+			return;
+		}
+		foreach (int argument in registers.Distinct())
+		{
+			Origin other = values[argument];
+			if (other.Kind is OriginKind.Load && other.Base == pointer.Base && other.Offset != pointer.Offset)
+			{
+				GeneratedCodeCounts.Increase(Counts.VirtualEntries, pointer.Offset);
+				GeneratedCodeCounts.Increase(Counts.VirtualMethodDistances, other.Offset - pointer.Offset);
+			}
+		}
+	}
+
+	private void ForgetAll()
+	{
+		for (int i = 0; i < RegisterCount; i++)
+		{
+			SetNew(Register.RAX + i, default);
+		}
+		flagTest = null;
+		lastStore = null;
+	}
+
+	private void ForgetAfterCall()
+	{
+		for (int i = 0; i < RegisterCount; i++)
+		{
+			Register register = Register.RAX + i;
+			bool isPreserved = register is Register.RBX or Register.RBP or Register.RSP or (>= Register.R12 and <= Register.R15)
+				|| (isWindows && register is Register.RSI or Register.RDI);
+			if (!isPreserved)
+			{
+				SetNew(register, default);
+			}
+		}
+		flagTest = null;
+		lastStore = null;
+	}
+
+	private int Get(Register register)
+	{
+		return registers[register.GetFullRegister() - Register.RAX];
+	}
+
+	private void SetNew(Register register, Origin origin)
+	{
+		values.Add(origin);
+		registers[register.GetFullRegister() - Register.RAX] = values.Count - 1;
+	}
+
+	private static bool IsPlainOffset(in Instruction instruction)
+	{
+		return instruction.MemoryBase.IsGPR64() && instruction.MemoryIndex is Register.None && instruction.SegmentPrefix is not (Register.FS or Register.GS)
+			&& instruction.MemoryBase is not Register.RSP;
+	}
+
+	/// <summary>
+	/// The constant part of an address, which can be negative.
+	/// </summary>
+	private static int GetOffset(in Instruction instruction)
+	{
+		return unchecked((int)instruction.MemoryDisplacement64);
+	}
+
+	/// <summary>
+	/// Where a value comes from.
+	/// </summary>
+	private enum OriginKind : byte
+	{
+		/// <summary>Not known.</summary>
+		Unknown,
+		/// <summary>The address of a metadata slot.</summary>
+		SlotAddress,
+		/// <summary>A number, or an address in the image that is no metadata slot.</summary>
+		Constant,
+		/// <summary>A class from a metadata slot.</summary>
+		Class,
+		/// <summary>Anything else from a metadata slot.</summary>
+		OtherMetadata,
+		/// <summary>Eight bytes read at an offset from another value.</summary>
+		Load,
+		/// <summary>An offset from another value.</summary>
+		Address,
+	}
+
+	/// <summary>
+	/// Where a value comes from.
+	/// </summary>
+	/// <param name="Kind">What it is.</param>
+	/// <param name="Address">The metadata slot.</param>
+	/// <param name="Base">The number of the other value.</param>
+	/// <param name="Offset">The offset from the other value.</param>
+	private readonly record struct Origin(OriginKind Kind, ulong Address, int Base, int Offset);
+
+	/// <summary>
+	/// What is known at a jump.
+	/// </summary>
+	private readonly record struct Snapshot(int[] Registers, (int, int)? FlagTest, (int, long)? LastStore);
+}

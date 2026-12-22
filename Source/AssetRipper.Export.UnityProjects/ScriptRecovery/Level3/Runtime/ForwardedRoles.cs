@@ -1,0 +1,97 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using Iced.Intel;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+
+/// <summary>
+/// Finds the roles of functions that only pass their arguments on to one of the <see cref="RuntimeFunctions"/>.
+/// </summary>
+/// <remarks>
+/// Every path through the function is looked at, so a function that does anything else besides has no role.
+/// </remarks>
+internal sealed class ForwardedRoles
+{
+	private readonly NativeTracer tracer;
+	private readonly RuntimeFunctions functions;
+	private readonly Register first;
+	private readonly Register second;
+
+	public ForwardedRoles(NativeTracer tracer, RuntimeFunctions functions)
+	{
+		this.tracer = tracer;
+		this.functions = functions;
+		first = tracer.ArgumentRegisters[0];
+		second = tracer.ArgumentRegisters[1];
+	}
+
+	/// <summary>
+	/// The role of a function, or null if this class cannot tell.
+	/// </summary>
+	public HelperRole? Find(ulong address)
+	{
+		if (functions.Find(address) is { } function)
+		{
+			return GetRole(function);
+		}
+		NativeFunctionTrace trace = tracer.Trace(address, functions.Contains);
+		if (!trace.IsComplete)
+		{
+			return null;
+		}
+		ImmutableArray<NativePath> returning = [.. trace.ReturningPaths];
+		if (returning is not [NativePath path] || path.Calls.ToArray() is not [NativeCall call] || functions.Find(call.Target) is not { } target
+			|| !NativeFunctionTrace.IsEntry(call.Arguments[0], first))
+		{
+			return null;
+		}
+		bool isOnlyCall = trace.Paths.Length == 1 && path.Events.Length == 1;
+		bool returnsResult = path.Value == call.Result;
+		return target switch
+		{
+			RuntimeFunction.NewObject when isOnlyCall && returnsResult => HelperRole.AllocateObject,
+			RuntimeFunction.NewArray when isOnlyCall && returnsResult && IsLength(trace.Terms, call.Arguments[1]) => HelperRole.AllocateArray,
+			RuntimeFunction.BoxValue when isOnlyCall && returnsResult && NativeFunctionTrace.IsEntry(call.Arguments[1], second) => HelperRole.Box,
+			RuntimeFunction.InitializeClass when isOnlyCall && NativeFunctionTrace.IsWithoutResult(path) => HelperRole.InitializeClass,
+			RuntimeFunction.WriteBarrier when isOnlyCall && NativeFunctionTrace.IsWithoutResult(path) => HelperRole.WriteBarrier,
+			RuntimeFunction.ResolveInternalCall when returnsResult && IsCheckedResult(trace, path, call) => HelperRole.ResolveInternalCall,
+			_ => null,
+		};
+	}
+
+	private static HelperRole GetRole(RuntimeFunction function)
+	{
+		return function switch
+		{
+			RuntimeFunction.NewObject => HelperRole.AllocateObject,
+			RuntimeFunction.NewArray => HelperRole.AllocateArray,
+			RuntimeFunction.BoxValue => HelperRole.Box,
+			RuntimeFunction.InitializeClass => HelperRole.InitializeClass,
+			RuntimeFunction.RaiseException => HelperRole.Throw,
+			RuntimeFunction.ResolveInternalCall => HelperRole.ResolveInternalCall,
+			RuntimeFunction.WriteBarrier => HelperRole.WriteBarrier,
+			_ => throw new ArgumentOutOfRangeException(nameof(function), function, null),
+		};
+	}
+
+	/// <summary>
+	/// Whether a value is the length in the second argument, which generated code passes with 32 bits and the runtime takes with 64.
+	/// </summary>
+	private bool IsLength(TermFactory terms, Term value)
+	{
+		Term length = terms.Truncate(terms.Runtime(new EntryRegister(second), 64), 32);
+		return NativeFunctionTrace.IsEntry(value, second) || value == terms.ZeroExtend(length, 64) || value == terms.SignExtend(length, 64);
+	}
+
+	/// <summary>
+	/// Whether a function returns the result of its only call unless it is null, and otherwise throws.
+	/// </summary>
+	private static bool IsCheckedResult(NativeFunctionTrace trace, NativePath returning, NativeCall call)
+	{
+		Term isMissing = trace.Terms.IsZero(call.Result);
+		return trace.Paths.Length == 1
+			? returning.Events.Length == 1
+			: returning.Events is [NativeCall, NativeCondition condition] && condition.Condition == trace.Terms.Not(isMissing)
+				&& trace.Paths.Where(p => p != returning).All(p => p.Events is [NativeCall, NativeCondition other, ..] && other.Condition == isMissing);
+	}
+}

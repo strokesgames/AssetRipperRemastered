@@ -1,0 +1,188 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using Iced.Intel;
+using System.Collections.Concurrent;
+using System.Collections.Frozen;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+
+/// <summary>
+/// Proves what the native functions do that generated code calls.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A proof starts from something with a name: a function that the runtime exports, a C function that the loader finds by name, or the
+/// name of an exception class. It needs the whole code of the helper, and nothing that generated code does with the helper may
+/// speak against it.
+/// </para>
+/// <para>
+/// The answer for an address depends only on the binary. Answers are computed on demand and kept.
+/// </para>
+/// </remarks>
+internal sealed class RuntimeHelpers : IRuntimeHelpers
+{
+	/// <summary>
+	/// The C functions that generated code uses, by the name under which the loader finds them.
+	/// </summary>
+	private static readonly FrozenDictionary<string, HelperRole> ImportedRoles = new Dictionary<string, HelperRole>(StringComparer.Ordinal)
+	{
+		["memset"] = HelperRole.FillMemory,
+		["memcpy"] = HelperRole.CopyMemory,
+		["memmove"] = HelperRole.CopyMemory,
+		["fmod"] = HelperRole.FloatRemainder,
+		["fmodf"] = HelperRole.FloatRemainder,
+		["__stack_chk_fail"] = HelperRole.StackCheckFailed,
+	}.ToFrozenDictionary(StringComparer.Ordinal);
+
+	private static readonly FrozenDictionary<string, HelperRole> ExceptionRoles = new Dictionary<string, HelperRole>(StringComparer.Ordinal)
+	{
+		[nameof(NullReferenceException)] = HelperRole.ThrowNullReference,
+		[nameof(IndexOutOfRangeException)] = HelperRole.ThrowIndexOutOfRange,
+		[nameof(DivideByZeroException)] = HelperRole.ThrowDivideByZero,
+		[nameof(OverflowException)] = HelperRole.ThrowOverflow,
+		[nameof(InvalidCastException)] = HelperRole.ThrowInvalidCast,
+		[nameof(ArrayTypeMismatchException)] = HelperRole.ThrowArrayTypeMismatch,
+	}.ToFrozenDictionary(StringComparer.Ordinal);
+
+	private readonly ConcurrentDictionary<ulong, RuntimeHelper?> helpers = new();
+	private readonly Lazy<ILookup<HelperRole, RuntimeHelper>> helpersByRole;
+	private readonly CodeRunReader code;
+	private readonly IImageSymbols symbols;
+	private readonly NativeTracer tracer;
+	private readonly NoReturnAnalysis returns;
+	private readonly RuntimeFunctions functions;
+	private readonly ForwardedRoles forwarded;
+	private readonly ExceptionNames exceptions;
+	private readonly GeneratedCodeCensus census;
+	private readonly IRuntimeLayout layout;
+	private readonly Func<ulong, bool> isManaged;
+	private readonly Register first;
+
+	/// <param name="code">The code of the image.</param>
+	/// <param name="symbols">The names of imported functions.</param>
+	/// <param name="tracer">Shows what a function does.</param>
+	/// <param name="returns">Tells which functions do not return.</param>
+	/// <param name="functions">The functions inside the runtime.</param>
+	/// <param name="exceptions">Tells which exception a function throws.</param>
+	/// <param name="census">How generated code calls the functions.</param>
+	/// <param name="layout">The proven offsets.</param>
+	/// <param name="isManaged">Whether an address belongs to a managed method.</param>
+	public RuntimeHelpers(CodeRunReader code, IImageSymbols symbols, NativeTracer tracer, NoReturnAnalysis returns, RuntimeFunctions functions,
+		ExceptionNames exceptions, GeneratedCodeCensus census, IRuntimeLayout layout, Func<ulong, bool> isManaged)
+	{
+		this.code = code;
+		this.symbols = symbols;
+		this.tracer = tracer;
+		this.returns = returns;
+		this.functions = functions;
+		this.exceptions = exceptions;
+		this.census = census;
+		this.layout = layout;
+		this.isManaged = isManaged;
+		forwarded = new ForwardedRoles(tracer, functions);
+		first = tracer.ArgumentRegisters[0];
+		helpersByRole = new Lazy<ILookup<HelperRole, RuntimeHelper>>(() => census.Calls.Keys.Order().AsParallel().AsOrdered().Select(Find).OfType<RuntimeHelper>().ToLookup(h => h.Role));
+	}
+
+	/// <inheritdoc/>
+	public RuntimeHelper? Find(ulong address)
+	{
+		return helpers.GetOrAdd(address, Prove);
+	}
+
+	/// <inheritdoc/>
+	public IReadOnlyList<RuntimeHelper> GetAll(HelperRole role)
+	{
+		return [.. helpersByRole.Value[role]];
+	}
+
+	private RuntimeHelper? Prove(ulong address)
+	{
+		// A helper that no method calls in the usual way has no evidence from its callers.
+		return !isManaged(address)
+			&& census.Calls.TryGetValue(address, out CallTargetUse? use)
+			&& FindRole(address) is { } role
+			&& IsUsedAs(role, use)
+				? new RuntimeHelper(address, role, returns.NeverReturns(address))
+				: null;
+	}
+
+	private HelperRole? FindRole(ulong address)
+	{
+		if (code.Read(address) is { End: CodeRunEnd.JumpThroughPointer, Instructions.Length: 1 } jump)
+		{
+			return symbols.FindImport(jump.Last.IPRelativeMemoryAddress) is { } name && ImportedRoles.TryGetValue(name, out HelperRole imported) ? imported : null;
+		}
+		if (forwarded.Find(address) is { } role)
+		{
+			return role;
+		}
+		if (exceptions.ThrowsArgument(address))
+		{
+			return HelperRole.Throw;
+		}
+		if (exceptions.FindThrown(address) is { } exception)
+		{
+			return ExceptionRoles.TryGetValue(exception, out HelperRole thrown) ? thrown : null;
+		}
+		NativeFunctionTrace trace = tracer.Trace(address, a => functions.Contains(a) || exceptions.FindThrown(a) is not null);
+		return IsConditionalClassInitialization(trace) ? HelperRole.InitializeClass
+			: IsNullCheck(trace) ? HelperRole.CheckNull
+			: IsMemoryBarrier(trace) ? HelperRole.MemoryBarrier
+			: StackProbe.IsMatch(code, address) ? HelperRole.ProbeStack
+			: MetadataInitialization.IsMatch(tracer, address) ? HelperRole.InitializeMetadata
+			: null;
+	}
+
+	/// <summary>
+	/// Whether the calls in generated code fit a role.
+	/// </summary>
+	private static bool IsUsedAs(HelperRole role, CallTargetUse use)
+	{
+		return role switch
+		{
+			HelperRole.InitializeMetadata => use.SlotAddresses > 0 && use.Classes == 0 && use.OtherMetadata == 0 && use.OtherConstants == 0,
+			HelperRole.InitializeClass or HelperRole.AllocateObject or HelperRole.AllocateArray or HelperRole.Box
+				=> use.SlotAddresses == 0 && use.OtherMetadata == 0 && use.OtherConstants == 0,
+			HelperRole.WriteBarrier => use.StoredAddresses > 0 && use.SlotAddresses == 0 && use.Classes == 0 && use.OtherMetadata == 0 && use.OtherConstants == 0,
+			_ => true,
+		};
+	}
+
+	/// <summary>
+	/// Whether a function runs a static constructor unless the class says that it has run.
+	/// </summary>
+	private bool IsConditionalClassInitialization(NativeFunctionTrace trace)
+	{
+		if (!trace.IsComplete || trace.Paths.Length != 2 || !trace.Paths.All(p => p.End is NativePathEnd.Returns && NativeFunctionTrace.IsWithoutResult(p))
+			|| !layout.TryGet(RuntimeOffset.ClassConstructorFinished, out int offset))
+		{
+			return false;
+		}
+		TermFactory terms = trace.Terms;
+		Term type = terms.Runtime(new EntryRegister(first), 64);
+		Term finished = terms.Runtime(new LoadedValue(terms.Add(type, terms.Constant((UInt128)offset, 64)), 4, 0), 32);
+		Term isUnfinished = terms.IsZero(finished);
+		return trace.Paths.Any(p => p.Events is [NativeCondition condition] && condition.Condition == terms.Not(isUnfinished))
+			&& trace.Paths.Any(p => p.Events is [NativeCondition condition, NativeCall call] && condition.Condition == isUnfinished
+				&& functions.Find(call.Target) is RuntimeFunction.InitializeClass && call.Arguments[0] == type);
+	}
+
+	private bool IsNullCheck(NativeFunctionTrace trace)
+	{
+		if (!trace.IsComplete || trace.Paths.Length != 2)
+		{
+			return false;
+		}
+		Term isNull = trace.Terms.IsZero(trace.Terms.Runtime(new EntryRegister(first), 64));
+		return trace.Paths.Any(p => p is { End: NativePathEnd.Returns, Events: [NativeCondition condition] } && condition.Condition == trace.Terms.Not(isNull)
+				&& NativeFunctionTrace.IsWithoutResult(p))
+			&& trace.Paths.Any(p => p is { End: NativePathEnd.NeverReturns, Events: [NativeCondition condition, NativeCall call] } && condition.Condition == isNull
+				&& exceptions.FindThrown(call.Target) == nameof(NullReferenceException));
+	}
+
+	private static bool IsMemoryBarrier(NativeFunctionTrace trace)
+	{
+		return trace.Paths is [{ End: NativePathEnd.Returns, Events: [NativeBarrier] } path] && NativeFunctionTrace.IsWithoutResult(path);
+	}
+}

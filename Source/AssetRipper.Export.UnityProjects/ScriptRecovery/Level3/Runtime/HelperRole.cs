@@ -34,6 +34,10 @@ internal enum HelperRole
 	ResolveInternalCall,
 	/// <summary>Tells the garbage collector about a stored reference. Takes the address and maybe the reference. The generated code does not show it.</summary>
 	WriteBarrier,
+	/// <summary>Throws a <see cref="NullReferenceException"/> if a reference is null. Takes the reference and returns nothing.</summary>
+	CheckNull,
+	/// <summary>Keeps memory accesses before the call from moving behind it and the other way round. Takes nothing.</summary>
+	MemoryBarrier,
 	/// <summary>Throws an exception object. Takes the exception.</summary>
 	Throw,
 	/// <summary>Throws a <see cref="NullReferenceException"/>.</summary>

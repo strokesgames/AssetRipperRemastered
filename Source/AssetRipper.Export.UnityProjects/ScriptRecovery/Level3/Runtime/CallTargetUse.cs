@@ -1,0 +1,63 @@
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+
+/// <summary>
+/// How generated code calls one native function.
+/// </summary>
+/// <remarks>
+/// Only what is certain at a call is counted, so most calls add to <see cref="Calls"/> alone.
+/// </remarks>
+internal sealed class CallTargetUse
+{
+	/// <summary>
+	/// The number of calls.
+	/// </summary>
+	public int Calls { get; set; }
+
+	/// <summary>
+	/// The number of calls whose first argument is the address of a metadata slot.
+	/// </summary>
+	public int SlotAddresses { get; set; }
+
+	/// <summary>
+	/// The number of calls whose first argument is a constant that is no metadata slot, or an address in the image of something else.
+	/// </summary>
+	public int OtherConstants { get; set; }
+
+	/// <summary>
+	/// The number of calls whose first argument is a class from a metadata slot.
+	/// </summary>
+	public int Classes { get; set; }
+
+	/// <summary>
+	/// The number of calls whose first argument is a string, method, field or type from a metadata slot.
+	/// </summary>
+	public int OtherMetadata { get; set; }
+
+	/// <summary>
+	/// The number of calls whose first argument is the address to which the caller has just stored eight bytes.
+	/// </summary>
+	public int StoredAddresses { get; set; }
+
+	/// <summary>
+	/// The number of calls that a caller skips if a number in the structure in the first argument is not zero, by the offset of the
+	/// number.
+	/// </summary>
+	public Dictionary<int, int> SkippedByOffset { get; } = [];
+
+	/// <summary>
+	/// Adds the numbers of another part of the code.
+	/// </summary>
+	public void Add(CallTargetUse other)
+	{
+		Calls += other.Calls;
+		SlotAddresses += other.SlotAddresses;
+		OtherConstants += other.OtherConstants;
+		Classes += other.Classes;
+		OtherMetadata += other.OtherMetadata;
+		StoredAddresses += other.StoredAddresses;
+		foreach ((int offset, int count) in other.SkippedByOffset)
+		{
+			SkippedByOffset[offset] = SkippedByOffset.GetValueOrDefault(offset) + count;
+		}
+	}
+}
