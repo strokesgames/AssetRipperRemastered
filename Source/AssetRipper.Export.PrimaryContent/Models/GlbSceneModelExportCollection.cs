@@ -10,4 +10,9 @@ public sealed class GlbSceneModelExportCollection : MultipleExportCollection<Sce
 	}
 
 	protected override string ExportExtension => "glb";
+
+	protected override bool ExportInner(string filePath, string dirPath, FileSystem fileSystem)
+	{
+		return GlbModelExporter.ExportModel(Assets, filePath, true, fileSystem);
+	}
 }
