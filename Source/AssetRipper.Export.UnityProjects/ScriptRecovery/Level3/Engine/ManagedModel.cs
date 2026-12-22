@@ -83,6 +83,24 @@ internal sealed class ManagedModel
 	}
 
 	/// <summary>
+	/// The interfaces that a type names itself, with its generic arguments applied. Those of its base types are not among them.
+	/// </summary>
+	public IEnumerable<ManagedType> GetInterfaces(ManagedType type)
+	{
+		if (type.Definition is null)
+		{
+			yield break;
+		}
+		foreach (InterfaceImplementation implementation in type.Definition.Interfaces)
+		{
+			if (implementation.Interface is { } declared)
+			{
+				yield return Convert(declared, type, []);
+			}
+		}
+	}
+
+	/// <summary>
 	/// The field a definition or reference names.
 	/// </summary>
 	/// <param name="field">The field.</param>
@@ -167,7 +185,7 @@ internal sealed class ManagedModel
 	/// </summary>
 	public bool IsAssignable(ManagedType from, ManagedType to)
 	{
-		return ReferenceEquals(from, to) || from.Signature.IsAssignableTo(to.Signature, Context);
+		return TypeAssignability.IsAssignable(this, from, to);
 	}
 
 	private ManagedType Convert(ITypeDefOrRef type, ManagedType? owner, ImmutableArray<ManagedType> methodArguments)

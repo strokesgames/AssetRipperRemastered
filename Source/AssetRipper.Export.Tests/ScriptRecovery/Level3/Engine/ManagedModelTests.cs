@@ -1,8 +1,10 @@
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
+using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using GenericParameter = AsmResolver.DotNet.GenericParameter;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Engine;
 
@@ -155,6 +157,76 @@ internal class ManagedModelTests
 			await Assert.That(game.Model.GetBaseType(game.Model.GetArrayType(game.Unit))).IsNull();
 			await Assert.That(game.Model.IsAssignable(game.Unit, entity)).IsTrue();
 			await Assert.That(game.Model.IsAssignable(entity, game.Unit)).IsFalse();
+		}
+	}
+
+	[Test]
+	public async Task EveryObjectIsAssignableToObject()
+	{
+		ManagedModel model = game.Model;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(model.IsAssignable(model.StringType, model.ObjectType)).IsTrue();
+			await Assert.That(model.IsAssignable(game.Int32, model.ObjectType)).IsTrue().Because("a value stands for its box");
+			await Assert.That(model.IsAssignable(game.Point, model.ObjectType)).IsTrue();
+			await Assert.That(model.IsAssignable(model.GetArrayType(game.Int32), model.ObjectType)).IsTrue();
+			await Assert.That(model.IsAssignable(model.ObjectType, model.StringType)).IsFalse();
+			await Assert.That(model.IsAssignable(game.Int32, game.Int64)).IsFalse();
+			await Assert.That(model.IsAssignable(game.FindType("Mode"), game.Byte)).IsTrue().Because("an enum is a number to IL");
+			await Assert.That(model.IsAssignable(game.Single, game.Int32)).IsFalse();
+			await Assert.That(model.IsAssignable(model.GetByReferenceType(game.Int32), model.ObjectType)).IsFalse();
+		}
+	}
+
+	[Test]
+	public async Task ArraysOfReferencesFollowTheirElements()
+	{
+		ManagedModel model = game.Model;
+		ManagedType entities = model.GetArrayType(game.FindType("Entity"));
+		ManagedType units = model.GetArrayType(game.Unit);
+		ManagedType array = model.GetManagedType(model.ObjectType.Definition!.DeclaringModule!.TopLevelTypes.Single(t => t.Name == "Array"));
+		ManagedType grid = model.GetManagedType(game.Unit.Signature.MakeArrayType(2));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(model.IsAssignable(units, entities)).IsTrue();
+			await Assert.That(model.IsAssignable(entities, units)).IsFalse();
+			await Assert.That(model.IsAssignable(units, array)).IsTrue();
+			await Assert.That(model.IsAssignable(array, units)).IsFalse();
+			await Assert.That(model.IsAssignable(grid, units)).IsFalse();
+			await Assert.That(model.IsAssignable(model.GetArrayType(game.Int32), model.GetArrayType(model.ObjectType))).IsFalse().Because("numbers in an array are not boxed");
+			await Assert.That(model.IsAssignable(model.GetArrayType(units), model.GetArrayType(entities))).IsTrue();
+		}
+	}
+
+	[Test]
+	[Arguments(GenericParameterAttributes.NonVariant, false, false)]
+	[Arguments(GenericParameterAttributes.Covariant, true, false)]
+	[Arguments(GenericParameterAttributes.Contravariant, false, true)]
+	public async Task InterfacesFollowTheVarianceOfTheirParameters(GenericParameterAttributes variance, bool isAssignableToBase, bool isAssignableToDerived)
+	{
+		TypeDefinition source = new(null, "ISource`1", TypeAttributes.Interface | TypeAttributes.Abstract | TypeAttributes.Public);
+		source.GenericParameters.Add(new GenericParameter("T", variance));
+		game.Scripts.TopLevelTypes.Add(source);
+		TypeDefinition unit = game.Unit.Definition!;
+		TypeDefinition entity = game.FindType("Entity").Definition!;
+		unit.Interfaces.Add(new InterfaceImplementation(new TypeSpecification(source.MakeGenericInstanceType(false, [unit.ToTypeSignature()]))));
+		TypeDefinition elite = new(null, "Elite", TypeAttributes.Public, unit);
+		game.Scripts.TopLevelTypes.Add(elite);
+		ManagedType eliteType = game.Model.GetManagedType(elite);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(game.Model.IsAssignable(eliteType, SourceOf(unit))).IsTrue().Because("the interface of the base type counts too");
+			await Assert.That(game.Model.IsAssignable(eliteType, SourceOf(entity))).IsEqualTo(isAssignableToBase);
+			await Assert.That(game.Model.IsAssignable(eliteType, SourceOf(elite))).IsEqualTo(isAssignableToDerived);
+			await Assert.That(game.Model.IsAssignable(SourceOf(unit), eliteType)).IsFalse();
+		}
+
+		ManagedType SourceOf(TypeDefinition argument)
+		{
+			return game.Model.GetManagedType(source.MakeGenericInstanceType(false, [argument.ToTypeSignature()]));
 		}
 	}
 
