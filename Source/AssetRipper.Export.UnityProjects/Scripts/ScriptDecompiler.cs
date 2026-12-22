@@ -63,7 +63,9 @@ internal class ScriptDecompiler
 		}
 
 		bool shelled = assembly.Name is not null && ShelledAssemblies.Contains(assembly.Name.ToString());
-		CustomWholeProjectDecompiler decompiler = new(settings, assemblyResolver, fileSystem, shelled, IsDecompiledAssembly);
+		// Level 3 fills methods with code that names types of Unity, which games compiled with IL2CPP can have more than one of.
+		bool hasStrippedNames = ScriptContentLevel is ScriptContentLevel.Level3 && ScriptingBackend is ScriptingBackend.IL2Cpp;
+		CustomWholeProjectDecompiler decompiler = new(settings, assemblyResolver, fileSystem, shelled, hasStrippedNames, IsDecompiledAssembly);
 		if (fileSystem is VirtualFileSystem)
 		{
 			// The decompiler writes files in parallel, and the in-memory file system is not thread-safe.
@@ -112,13 +114,17 @@ internal class ScriptDecompiler
 		return names;
 	}
 
-	private sealed class CustomWholeProjectDecompiler(DecompilerSettings settings, ILSpyAssemblyResolver assemblyResolver, FileSystem fileSystem, bool shelled, Func<string, bool> isDecompiledAssembly) : ILSpyWholeProjectDecompiler(settings, assemblyResolver, NullProjectFileWriter.Instance, fileSystem)
+	private sealed class CustomWholeProjectDecompiler(DecompilerSettings settings, ILSpyAssemblyResolver assemblyResolver, FileSystem fileSystem, bool shelled, bool hasStrippedNames, Func<string, bool> isDecompiledAssembly) : ILSpyWholeProjectDecompiler(settings, assemblyResolver, NullProjectFileWriter.Instance, fileSystem)
 	{
 		protected override CSharpDecompiler CreateDecompiler(ICSharpCode.Decompiler.TypeSystem.DecompilerTypeSystem ts)
 		{
 			CSharpDecompiler decompiler = base.CreateDecompiler(ts);
 			decompiler.AstTransforms.Add(new OverrideAccessibilityTransform(isDecompiledAssembly));
 			decompiler.AstTransforms.Add(new ProtectedAccessTransform());
+			if (hasStrippedNames)
+			{
+				decompiler.AstTransforms.Add(new StrippedNameTransform());
+			}
 			if (shelled)
 			{
 				decompiler.AstTransforms.Add(new ShellBodyTransform());
