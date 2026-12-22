@@ -29,7 +29,8 @@ internal class BlendShapeLayoutTests
 	}
 
 	/// <summary>
-	/// The deltas of a frame count fully at the weight of the frame, and Unity goes from frame to frame in a straight line.
+	/// The deltas of a frame count fully at the weight of the frame, and Unity goes from frame to frame in a straight line. A built
+	/// game stops at 0 and at the last frame, which was measured with sliders at -20 and 130.
 	/// </summary>
 	[Test]
 	[Arguments(0, "0 0 0")]
@@ -39,8 +40,9 @@ internal class BlendShapeLayoutTests
 	[Arguments(60, "0 1 0")]
 	[Arguments(70, "0 0.75 0.25")]
 	[Arguments(100, "0 0 1")]
-	[Arguments(120, "0 -0.5 1.5")]
-	[Arguments(-20, "-0.5 0 0")]
+	[Arguments(130, "0 0 1")]
+	[Arguments(-20, "0 0 0")]
+	[Arguments(float.NaN, "0 0 0")]
 	public async Task WeightsGoFromFrameToFrame(float weight, string expected)
 	{
 		float[] targets = [9, 9, 9, 9, 9];
@@ -63,6 +65,7 @@ internal class BlendShapeLayoutTests
 			await Assert.That(string.Join(' ', Layout.GetTargetWeights([50, 60]))).IsEqualTo("0.5 0 1 0 0");
 			await Assert.That(string.Join(' ', Layout.GetTargetWeights([]))).IsEqualTo("0 0 0 0 0");
 			await Assert.That(string.Join(' ', Layout.GetTargetWeights([0, 0, 25, 70]))).IsEqualTo("0 0 0 0 0.5");
+			await Assert.That(string.Join(' ', Layout.GetTargetWeights([130, -20, 60]))).IsEqualTo("1 0 0 0 1");
 		}
 	}
 

@@ -60,7 +60,8 @@ internal sealed class BlendShapeLayout
 	/// Calculates the target weights for one slider position of one channel.
 	/// </summary>
 	/// <remarks>
-	/// Beyond the last frame, the line through the last two frames goes on.
+	/// A slider can be anywhere, but a built game takes everything below 0 as 0 and everything beyond the last frame as the last
+	/// frame. The editor does not, so a mesh can look different there.
 	/// </remarks>
 	/// <param name="channel">The index of the channel.</param>
 	/// <param name="weight">The slider position, usually from 0 to 100.</param>
@@ -75,18 +76,27 @@ internal sealed class BlendShapeLayout
 
 		Span<float> targets = targetWeights.Slice(firstTargets[channel], frames.Count);
 		targets.Clear();
-		if (frames.Count == 1 || weight <= frames[0])
+		if (!(weight > 0))
 		{
-			targets[0] = Divide(weight, frames[0]);
+			return;
+		}
+		if (weight >= frames[^1])
+		{
+			targets[^1] = 1;
+			return;
+		}
+		if (weight <= frames[0])
+		{
+			targets[0] = weight / frames[0];
 			return;
 		}
 
 		int upper = 1;
-		while (upper < frames.Count - 1 && weight > frames[upper])
+		while (weight > frames[upper])
 		{
 			upper++;
 		}
-		float share = Divide(weight - frames[upper - 1], frames[upper] - frames[upper - 1]);
+		float share = (weight - frames[upper - 1]) / (frames[upper] - frames[upper - 1]);
 		targets[upper - 1] = 1 - share;
 		targets[upper] = share;
 	}
@@ -103,13 +113,5 @@ internal sealed class BlendShapeLayout
 			SetWeight(i, channelWeights[i], result);
 		}
 		return result;
-	}
-
-	/// <summary>
-	/// Divides, but takes a frame without a distance to the one before it as a switch.
-	/// </summary>
-	private static float Divide(float value, float distance)
-	{
-		return distance == 0 ? (value > 0 ? 1 : 0) : value / distance;
 	}
 }
