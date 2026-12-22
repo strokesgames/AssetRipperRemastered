@@ -137,9 +137,13 @@ public static class GlbLevelBuilder
 			subMeshArray[i] = (subMeshes[i], materialBuilder);
 		}
 		ArraySegment<(ISubMesh, MaterialBuilder)> arraySegment = new ArraySegment<(ISubMesh, MaterialBuilder)>(subMeshArray, 0, subMeshes.Count);
-		IMeshBuilder<MaterialBuilder> subMeshBuilder = GlbSubMeshBuilder.BuildSubMeshes(arraySegment, mesh.Is16BitIndices(), meshData, Transformation.Identity, Transformation.Identity);
+		IMeshBuilder<MaterialBuilder> subMeshBuilder = parameters.Characters is null
+			? Build()
+			: parameters.Characters.RigidMeshes.GetOrMake(mesh, arraySegment.Select(subMesh => subMesh.Item2), Build);
 		sceneBuilder.AddRigidMesh(subMeshBuilder, node);
 		ArrayPool<(ISubMesh, MaterialBuilder)>.Shared.Return(subMeshArray);
+
+		IMeshBuilder<MaterialBuilder> Build() => GlbSubMeshBuilder.BuildSubMeshes(arraySegment, mesh.Is16BitIndices(), meshData, Transformation.Identity, Transformation.Identity);
 	}
 
 	private static void AddStaticMeshToScene(SceneBuilder sceneBuilder, BuildParameters parameters, NodeBuilder node, IMesh mesh, MeshData meshData, int[] subsetIndices, MaterialList materialList, Transformation globalTransform, Transformation globalInverseTransform)

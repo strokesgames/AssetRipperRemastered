@@ -25,6 +25,11 @@ internal sealed class CharacterModel(SceneBuilder scene, IModelAssets assets, bo
 	public bool IsScene { get; } = isScene;
 
 	/// <summary>
+	/// The meshes that have no skeleton in the game.
+	/// </summary>
+	public RigidMeshes RigidMeshes { get; } = new();
+
+	/// <summary>
 	/// The working names of the nodes and mesh instances.
 	/// </summary>
 	public ModelNodeNames NodeNames { get; } = new();
