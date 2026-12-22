@@ -1,0 +1,280 @@
+using AsmResolver.PE.DotNet.Cil;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+
+/// <summary>
+/// Finds the IL that computes a term.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The planner builds expressions to see what they would do, and the writer builds the same ones again to write them. Both see the
+/// same locals, so both get the same instructions.
+/// </para>
+/// <para>
+/// A term only has bits. Whether they are a number, a <see cref="bool"/>, a <see cref="float"/> or a reference comes from the place
+/// where the value goes, and that decides which of the other classes computes it.
+/// </para>
+/// </remarks>
+internal sealed class ExpressionBuilder
+{
+	private readonly ManagedModel model;
+	private readonly ManagedMethod method;
+	private readonly LocalAllocator locals;
+	private readonly EngineLimits limits;
+	private readonly MemoryExpressions memory;
+	private readonly CallExpressions calls;
+	private int size;
+
+	/// <summary>
+	/// Computes integers.
+	/// </summary>
+	public IntegerExpressions Integers { get; }
+
+	/// <summary>
+	/// Computes conditions.
+	/// </summary>
+	public ConditionExpressions Conditions { get; }
+
+	/// <summary>
+	/// Computes floating-point numbers.
+	/// </summary>
+	public FloatExpressions Floats { get; }
+
+	/// <summary>
+	/// The factory of the method.
+	/// </summary>
+	public TermFactory Terms { get; }
+
+	/// <summary>
+	/// The effects of the block and when they happen.
+	/// </summary>
+	public BlockTimeline Timeline { get; }
+
+	public ExpressionBuilder(ManagedModel model, ManagedMethod method, TermFactory terms, EmissionRules rules, BlockTimeline timeline, LocalAllocator locals)
+	{
+		this.model = model;
+		this.method = method;
+		this.locals = locals;
+		limits = terms.Limits;
+		Terms = terms;
+		Timeline = timeline;
+		memory = new MemoryExpressions(this, rules);
+		calls = new CallExpressions(this, rules);
+		Integers = new IntegerExpressions(this);
+		Conditions = new ConditionExpressions(this);
+		Floats = new FloatExpressions(this);
+	}
+
+	/// <summary>
+	/// Computes a value for a location, argument or return value of a type.
+	/// </summary>
+	/// <exception cref="StubException">C# has no such expression.</exception>
+	public IlExpression BuildValue(Term value, ManagedType type)
+	{
+		size = 0;
+		return Build(value, type);
+	}
+
+	/// <summary>
+	/// Causes an effect, which is a store, a call or the call of the constructor of a new object.
+	/// </summary>
+	/// <exception cref="StubException">C# has no such statement.</exception>
+	public IlExpression BuildEffect(int effect)
+	{
+		size = 0;
+		return Timeline.Effects[effect].Kind is EffectKind.Store ? memory.BuildStore(Timeline.Effects[effect]) : calls.Build(effect);
+	}
+
+	/// <summary>
+	/// Computes a value for a local.
+	/// </summary>
+	/// <param name="value">The value. For a <see cref="bool"/> it is the single bit.</param>
+	/// <param name="type">The type of the local.</param>
+	/// <exception cref="StubException">C# has no such expression.</exception>
+	public IlExpression BuildLocal(Term value, ManagedType type)
+	{
+		return BuildValue(value.Width == 1 ? Terms.ZeroExtend(value, type.Width) : value, type);
+	}
+
+	/// <summary>
+	/// The number of the effect that ends the statement for an effect. For a new object that is the call of the constructor, which
+	/// comes right behind.
+	/// </summary>
+	public int GetRoot(int effect)
+	{
+		return Timeline.Effects[effect].Kind is EffectKind.Allocate ? calls.FindConstructorCall(effect) : effect;
+	}
+
+	/// <summary>
+	/// The value that the statement for an effect yields, or null: the result of a call or the new object.
+	/// </summary>
+	public Term? GetResult(int root)
+	{
+		Term? result = calls.FindAllocation(root)?.Result ?? Timeline.Effects[root].Result;
+		return result is null ? null : TermLeaves.Unwrap(result);
+	}
+
+	/// <inheritdoc cref="BuildValue"/>
+	internal IlExpression Build(Term value, ManagedType type)
+	{
+		switch (type.Kind)
+		{
+			case ManagedTypeKind.Integer when type.IsBoolean:
+				return Conditions.BuildBoolean(value);
+			case ManagedTypeKind.Integer when IsNativeInteger(type):
+				return BuildNativeInteger(value, type);
+			case ManagedTypeKind.Integer:
+				return Integers.Build(value, type.Width <= 32 ? 32 : 64, type.IsSigned, false);
+			case ManagedTypeKind.Float:
+				return Floats.Build(value);
+			case ManagedTypeKind.Reference:
+				return BuildReference(value, type);
+			case ManagedTypeKind.Struct:
+				throw new StubException(StubReason.StructValue, type.ToString());
+			case ManagedTypeKind.ByReference:
+				throw new StubException(StubReason.ByReference, type.ToString());
+			case ManagedTypeKind.Pointer:
+				throw new StubException(StubReason.UnsafeCode, type.ToString());
+			default:
+				throw new StubException(StubReason.GenericCode, type.ToString());
+		}
+	}
+
+	/// <summary>
+	/// Computes a reference.
+	/// </summary>
+	/// <param name="value">The value.</param>
+	/// <param name="type">The type that is needed, or null if any reference will do.</param>
+	internal IlExpression BuildReference(Term value, ManagedType? type)
+	{
+		if (value.IsZero)
+		{
+			return new IlExpression([], new CilInstruction(CilOpCodes.Ldnull));
+		}
+		if (!TryBuildLeaf(value, out IlExpression? leaf, out ManagedType? actual))
+		{
+			throw NotExpressible(value);
+		}
+		if (actual.Kind is not ManagedTypeKind.Reference)
+		{
+			throw new StubException(actual.Kind is ManagedTypeKind.ByReference ? StubReason.ByReference : StubReason.NotExpressible, value.Kind.ToString());
+		}
+		return type is null || model.IsAssignable(actual, type)
+			? leaf
+			: throw new StubException(StubReason.NotExpressible, $"{actual} as {type}");
+	}
+
+	/// <summary>
+	/// Reads a value from a local, an argument, memory, a literal or an effect, if it comes from one of these.
+	/// </summary>
+	/// <param name="term">The value.</param>
+	/// <param name="expression">The expression, or null.</param>
+	/// <param name="type">The type that the IL gives the value, or null.</param>
+	internal bool TryBuildLeaf(Term term, [NotNullWhen(true)] out IlExpression? expression, [NotNullWhen(true)] out ManagedType? type)
+	{
+		CountNode();
+		if (locals.Find(term) is { } local)
+		{
+			expression = new IlExpression([], local.Load());
+			type = local.Type;
+			return true;
+		}
+		type = term.Type;
+		switch (term.Kind)
+		{
+			case TermKind.Argument when type is not null:
+				expression = new IlExpression([], LoadArgument((int)term.Value));
+				return true;
+			case TermKind.Load when type is not null:
+				expression = memory.BuildLoad(term);
+				return true;
+			case TermKind.Result when type is not null:
+				expression = calls.Build(GetRoot(Timeline.GetEffect(term)));
+				return true;
+			case TermKind.StringLiteral:
+				expression = new IlExpression([], new CilInstruction(CilOpCodes.Ldstr, (string)term.Tag!));
+				type = model.StringType;
+				return true;
+			default:
+				expression = null;
+				type = null;
+				return false;
+		}
+	}
+
+	/// <summary>
+	/// The static type of a reference as the IL sees it.
+	/// </summary>
+	internal ManagedType? GetStaticType(Term reference)
+	{
+		return locals.Find(reference)?.Type ?? StaticTypes.Find(model, reference);
+	}
+
+	/// <summary>
+	/// The exception for a value that no expression computes.
+	/// </summary>
+	internal static StubException NotExpressible(Term term)
+	{
+		StubReason reason = term.Kind switch
+		{
+			TermKind.Undefined => StubReason.UndefinedValue,
+			TermKind.StackPointer => StubReason.StackAddressEscapes,
+			TermKind.IfThenElse or TermKind.Symbol => StubReason.ControlFlow,
+			TermKind.ArrayLength or TermKind.ElementAddress => StubReason.ArrayAccess,
+			TermKind.IsInstance => StubReason.TypeTest,
+			TermKind.Aggregate or TermKind.Member => StubReason.StructValue,
+			TermKind.FieldAddress or TermKind.VariableAddress => StubReason.ByReference,
+			_ => StubReason.NotExpressible,
+		};
+		return new StubException(reason, term.Kind.ToString());
+	}
+
+	/// <summary>
+	/// Whether a type is <see cref="nint"/> or <see cref="nuint"/>, for which IL has a type of its own on the stack.
+	/// </summary>
+	internal static bool IsNativeInteger(ManagedType type)
+	{
+		return type is { Kind: ManagedTypeKind.Integer, IsEnum: false, Width: 64 } && type.Definition is { Name.Value: "IntPtr" or "UIntPtr" };
+	}
+
+	/// <summary>
+	/// Counts a part of an expression. A value that is shared inside a term is written once for each use, which could be a lot.
+	/// </summary>
+	/// <exception cref="StubException">The expression is too large.</exception>
+	private void CountNode()
+	{
+		if (++size > limits.Instructions)
+		{
+			throw new StubException(StubReason.WorkLimit);
+		}
+	}
+
+	/// <summary>
+	/// The shortest instruction that puts an argument on the stack.
+	/// </summary>
+	private CilInstruction LoadArgument(int index)
+	{
+		return index switch
+		{
+			0 => new CilInstruction(CilOpCodes.Ldarg_0),
+			1 => new CilInstruction(CilOpCodes.Ldarg_1),
+			2 => new CilInstruction(CilOpCodes.Ldarg_2),
+			3 => new CilInstruction(CilOpCodes.Ldarg_3),
+			_ => new CilInstruction(index <= byte.MaxValue ? CilOpCodes.Ldarg_S : CilOpCodes.Ldarg, method.Definition.Parameters[method.HasThis ? index - 1 : index]),
+		};
+	}
+
+	private IlExpression BuildNativeInteger(Term value, ManagedType type)
+	{
+		if (value.IsConstant && TermFactory.ToSigned(value.Value, value.Width) is Int128 number && number >= int.MinValue && number <= int.MaxValue
+			&& (type.IsSigned || number >= Int128.Zero))
+		{
+			return new IlExpression([], CilInstruction.CreateLdcI4((int)number), new CilInstruction(CilOpCodes.Conv_I));
+		}
+		return TryBuildLeaf(value, out IlExpression? leaf, out ManagedType? actual) && actual == type
+			? leaf
+			: throw new StubException(StubReason.NotExpressible, type.ToString());
+	}
+}

@@ -1,0 +1,138 @@
+using AsmResolver.DotNet;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+
+/// <summary>
+/// Makes sure that a constructor calls exactly one constructor of its base or its own type before its own code.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Native compilers remove the call if the other constructor does nothing. IL needs it, so it is added again, but only if the
+/// machine code of the base constructor proves that it is empty.
+/// </para>
+/// <para>
+/// The values that the source gives to fields where it declares them are stored before the call. The decompiler moves them back to
+/// the fields if they are the same in all constructors, which is only certain if there is one constructor.
+/// </para>
+/// </remarks>
+internal sealed class ConstructorRules
+{
+	private readonly ManagedModel model;
+	private readonly IAccessRules access;
+	private readonly ICalleeSummaries summaries;
+
+	public ConstructorRules(ManagedModel model, IAccessRules access, ICalleeSummaries summaries)
+	{
+		this.model = model;
+		this.access = access;
+		this.summaries = summaries;
+	}
+
+	/// <summary>
+	/// Checks the statements of a method and adds the call if it is missing.
+	/// </summary>
+	/// <param name="method">The method, which may be anything.</param>
+	/// <param name="statements">The statements of its entry block.</param>
+	/// <exception cref="StubException">C# has no such constructor.</exception>
+	public ImmutableArray<PlannedStatement> Apply(ManagedMethod method, ImmutableArray<PlannedStatement> statements)
+	{
+		if (!method.IsInstanceConstructor)
+		{
+			return statements;
+		}
+		if (method.Owner.Kind is not ManagedTypeKind.Reference)
+		{
+			// It has no such call, but it has to fill all fields of the structure.
+			throw new StubException(StubReason.ByReference, "constructor of a structure");
+		}
+		if (model.GetBaseType(method.Owner) is not { } baseType)
+		{
+			return statements;
+		}
+		int[] calls = [.. Enumerable.Range(0, statements.Length).Where(i => IsChainCall(method, statements[i]))];
+		switch (calls)
+		{
+			case []:
+				return statements.Insert(0, new EmptyConstructorStatement(FindEmptyConstructor(method, baseType)));
+			case [int call]:
+				bool hasInitializers = call > 0;
+				if (hasInitializers && !CanHaveInitializers(method, statements, call))
+				{
+					throw new StubException(StubReason.ConstructorChain, "code before the call of the other constructor");
+				}
+				if (((EffectStatement)statements[call]).Effects[^1].Arguments.Skip(1).Any(UsesThis))
+				{
+					throw new StubException(StubReason.ConstructorChain, "this is used before the call of the other constructor");
+				}
+				return statements;
+			default:
+				throw new StubException(StubReason.ConstructorChain, "two calls of other constructors");
+		}
+	}
+
+	/// <summary>
+	/// Whether a statement is a call of another constructor for the same object. Whether it is one of the right type was already
+	/// decided when its instruction was chosen.
+	/// </summary>
+	private static bool IsChainCall(ManagedMethod method, PlannedStatement statement)
+	{
+		return statement is EffectStatement { Effects: [.., { Kind: EffectKind.Call, Method.IsInstanceConstructor: true } call] }
+			&& VirtualMethods.IsThis(method, call.Arguments[0]);
+	}
+
+	private ManagedMethod FindEmptyConstructor(ManagedMethod method, ManagedType baseType)
+	{
+		MethodDefinition? definition = baseType.Definition?.Methods.FirstOrDefault(m => m.IsConstructor && !m.IsStatic && m.Signature!.ParameterTypes.Count == 0);
+		if (definition is null)
+		{
+			throw new StubException(StubReason.ConstructorChain, $"{baseType} has no constructor without parameters");
+		}
+		ManagedMethod constructor = model.GetManagedMethod(baseType, definition, []);
+		if (!access.CanAccess(method, constructor, method.Owner))
+		{
+			throw new StubException(StubReason.InaccessibleMember, constructor.ToString());
+		}
+		return summaries.IsEmpty(constructor)
+			? constructor
+			: throw new StubException(StubReason.ConstructorChain, $"{constructor} is not known to be empty");
+	}
+
+	/// <summary>
+	/// Whether everything before the call of the base constructor gives values to fields where they are declared.
+	/// </summary>
+	private static bool CanHaveInitializers(ManagedMethod method, ImmutableArray<PlannedStatement> statements, int call)
+	{
+		return ((EffectStatement)statements[call]).Effects[^1].Method!.Owner != method.Owner
+			&& method.Owner.Definition!.Methods.Count(m => m.IsConstructor && !m.IsStatic) == 1
+			&& statements.Take(call).All(s => IsInitializer(method, s));
+	}
+
+	private static bool IsInitializer(ManagedMethod method, PlannedStatement statement)
+	{
+		return statement is EffectStatement { Effects: [.., { Kind: EffectKind.Store } store] effects }
+			&& store.Arguments[0] is { Kind: TermKind.FieldAddress, Tag: ManagedField { IsStatic: false } field, Arguments: [Term container] }
+			&& field.Owner == method.Owner
+			&& VirtualMethods.IsThis(method, container)
+			&& !UsesArguments(store.Arguments[1])
+			&& effects.SkipLast(1).All(e => !e.Arguments.Any(UsesArguments));
+	}
+
+	private static bool UsesThis(Term term)
+	{
+		return Uses(term, a => a.Value == UInt128.Zero);
+	}
+
+	private static bool UsesArguments(Term term)
+	{
+		return Uses(term, a => true);
+	}
+
+	private static bool Uses(Term term, Predicate<Term> isWanted)
+	{
+		return term.Kind is TermKind.Argument ? isWanted(term) : TermLeaves.GetOperands(term).ToArray().Any(a => Uses(a, isWanted));
+	}
+}

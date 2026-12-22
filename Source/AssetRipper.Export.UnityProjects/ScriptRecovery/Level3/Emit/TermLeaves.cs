@@ -1,0 +1,84 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+
+/// <summary>
+/// The values inside a term that come from elsewhere: from memory or from an effect.
+/// </summary>
+internal static class TermLeaves
+{
+	/// <summary>
+	/// The single bit inside a value of type <see cref="bool"/>, which is the leaf that the rules work with, or the term itself.
+	/// </summary>
+	public static Term Unwrap(Term term)
+	{
+		return term.Kind is TermKind.ZeroExtend && term.Arguments[0] is { Width: 1, Type: not null } leaf ? leaf : term;
+	}
+
+	/// <summary>
+	/// The operands that have to be computed to get a value. The memory of a load is not one of them.
+	/// </summary>
+	public static ReadOnlySpan<Term> GetOperands(Term term)
+	{
+		return term.Kind is TermKind.Load ? term.Arguments.AsSpan()[1..] : term.Arguments.AsSpan();
+	}
+
+	/// <summary>
+	/// Adds the loads and results that are needed to compute a value, each once and the inner ones first.
+	/// </summary>
+	/// <param name="term">The value.</param>
+	/// <param name="locals">The locals, whose values need nothing.</param>
+	/// <param name="visited">The terms that were already looked at.</param>
+	/// <param name="found">The list to add to.</param>
+	public static void Collect(Term term, LocalAllocator? locals, HashSet<Term> visited, List<Term> found)
+	{
+		if (!visited.Add(term) || locals?.Find(term) is not null)
+		{
+			return;
+		}
+		foreach (Term operand in GetOperands(term))
+		{
+			Collect(operand, locals, visited, found);
+		}
+		if (term.Kind is TermKind.Load or TermKind.Result)
+		{
+			found.Add(term);
+		}
+	}
+
+	/// <summary>
+	/// The object through which a load reads: the container of the field of a class on the way to the value. Null if it reads a static
+	/// field or something that is not a field.
+	/// </summary>
+	public static Term? GetObject(Term load)
+	{
+		Term address = load.Arguments[1];
+		while (address.Kind is TermKind.FieldAddress && address.Tag is ManagedField { IsStatic: false } field)
+		{
+			address = address.Arguments[0];
+			if (field.Owner.Kind is ManagedTypeKind.Reference)
+			{
+				return address;
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// The class whose static field a load reads, or null.
+	/// </summary>
+	public static ManagedType? GetStaticOwner(Term load)
+	{
+		Term address = load.Arguments[1];
+		while (address.Kind is TermKind.FieldAddress)
+		{
+			if (address.Tag is ManagedField { IsStatic: true } field)
+			{
+				return field.Owner;
+			}
+			address = address.Arguments[0];
+		}
+		return null;
+	}
+}
