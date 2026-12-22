@@ -65,6 +65,11 @@ internal class ScriptDecompiler
 		bool shelled = assembly.Name is not null && ShelledAssemblies.Contains(assembly.Name.ToString());
 		// Level 3 fills methods with code that names types of Unity, which games compiled with IL2CPP can have more than one of.
 		bool hasStrippedNames = ScriptContentLevel is ScriptContentLevel.Level3 && ScriptingBackend is ScriptingBackend.IL2Cpp;
+		if (hasStrippedNames)
+		{
+			// Without the arguments that equal the default values, a call can fit two overloads, and -0 would become 0.
+			settings.OptionalArguments = false;
+		}
 		CustomWholeProjectDecompiler decompiler = new(settings, assemblyResolver, fileSystem, shelled, hasStrippedNames, IsDecompiledAssembly);
 		if (fileSystem is VirtualFileSystem)
 		{
