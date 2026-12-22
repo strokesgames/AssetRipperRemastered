@@ -1,0 +1,331 @@
+using AsmResolver.DotNet;
+using AsmResolver.DotNet.Code.Cil;
+using AsmResolver.DotNet.Signatures;
+using AsmResolver.PE.DotNet.Cil;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
+
+internal class BodyComparerTests
+{
+	/// <summary>
+	/// The changes that the checker rejects although they make no difference, each with its reason.
+	/// </summary>
+	private static readonly Dictionary<string, string> Equivalent = new(StringComparer.Ordinal)
+	{
+		["Narrow: exchange 3"] = "the conversion is never reached, and the return value is cut to 16 bits anyway",
+		["Heal: exchange statements 0 and 3"] = "the stores go to different fields, and nothing looks at them in between",
+		["GreaterWithoutBranch: repeat 4"] = "the second jump is never reached",
+		["TickIfAny: 1 brfalse.s 5 -> brfalse.s 4"] = "both targets are ret",
+		["TickIfAny: remove 4"] = "the next instruction is ret too",
+	};
+
+	private readonly SampleGame game = new();
+	private readonly ProofSamples samples;
+
+	public BodyComparerTests()
+	{
+		samples = new ProofSamples(game);
+	}
+
+	private MethodDefinition GetHealth => game.FindMethod("Unit", "GetHealth").Definition;
+
+	private FieldDefinition Health => game.FindField("Unit", "health").Definition;
+
+	private FieldDefinition Speed => game.FindField("Unit", "speed").Definition;
+
+	[Test]
+	public async Task EverySampleIsIdenticalToItself()
+	{
+		using (Assert.Multiple())
+		{
+			foreach (ProofSample sample in samples.GetStraightLine().Concat(samples.GetBranching()))
+			{
+				await Expect(BodyComparison.Identical, sample.Method, sample.Locals, [.. sample.Code], [.. sample.Code]);
+			}
+		}
+	}
+
+	[Test]
+	public async Task NothingAndShortFormsMakeNoDifference()
+	{
+		ProofSample sample = samples.Greater();
+
+		await Expect(BodyComparison.Identical, sample.Method, [],
+			[new(CilOpCodes.Nop), new(CilOpCodes.Ldarg, (short)0), new(CilOpCodes.Ldarg_S, (byte)1), new(CilOpCodes.Bge, 6), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ret), new(CilOpCodes.Nop), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ret)],
+			[.. sample.Code]);
+	}
+
+	[Test]
+	public async Task TheOrderOfASumIsEquivalent()
+	{
+		ManagedMethod method = samples.AddMethod("Add", game.Int32, game.Int32, game.Int32);
+
+		await Expect(BodyComparison.Equivalent, method, [],
+			[new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Add), new(CilOpCodes.Ret)],
+			[new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Add), new(CilOpCodes.Ret)]);
+	}
+
+	[Test]
+	public async Task ABranchAndAnInvertedBranchAreEquivalent()
+	{
+		ProofSample sample = samples.Greater();
+
+		await Expect(BodyComparison.Equivalent, sample.Method, [],
+			[new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Bgt_S, 5), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ret), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ret)],
+			[.. sample.Code]);
+	}
+
+	[Test]
+	public async Task StoresToDifferentFieldsCanBeReordered()
+	{
+		ManagedMethod method = samples.AddMethod("StoreBoth", GetVoid(), game.Unit);
+		CilInstruction[] health = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Stfld, Health)];
+		CilInstruction[] speed = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_R4, 2f), new(CilOpCodes.Stfld, Speed)];
+		CilInstruction end = new(CilOpCodes.Ret);
+
+		await Expect(BodyComparison.Equivalent, method, [], [.. health, .. speed, end], [.. speed, .. health, end]);
+	}
+
+	[Test]
+	public async Task StoresToObjectsThatCanBeTheSameCannotBeReordered()
+	{
+		ManagedMethod method = samples.AddMethod("StoreInBoth", GetVoid(), game.Unit, game.Unit);
+		// Both objects are used first, so that the null checks do not matter.
+		CilInstruction[] use = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, GetHealth), new(CilOpCodes.Pop), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Callvirt, GetHealth), new(CilOpCodes.Pop)];
+		CilInstruction[] first = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Stfld, Health)];
+		CilInstruction[] second = [new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ldc_I4_2), new(CilOpCodes.Stfld, Health)];
+		CilInstruction end = new(CilOpCodes.Ret);
+
+		await Expect(BodyComparison.Different, method, [], [.. use, .. first, .. second, end], [.. use, .. second, .. first, end]);
+	}
+
+	[Test]
+	public async Task AStoreCannotMoveBehindACall()
+	{
+		ManagedMethod method = samples.AddMethod("StoreAndCall", GetVoid(), game.Unit);
+		CilInstruction[] store = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_R4, 2f), new(CilOpCodes.Stfld, Speed)];
+		CilInstruction[] call = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, game.FindMethod("Unit", "Tick").Definition)];
+		CilInstruction end = new(CilOpCodes.Ret);
+
+		await Expect(BodyComparison.Different, method, [], [.. store, .. call, end], [.. call, .. store, end]);
+	}
+
+	[Test]
+	public async Task AMissingNullCheckIsADifference()
+	{
+		ManagedMethod method = samples.AddMethod("HealthOrZero", game.Int32, game.Unit);
+
+		await Expect(BodyComparison.Different, method, [],
+			[new(CilOpCodes.Ldc_I4_0), new(CilOpCodes.Ret)],
+			[new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, Health), new(CilOpCodes.Pop), new(CilOpCodes.Ldc_I4_0), new(CilOpCodes.Ret)]);
+	}
+
+	[Test]
+	public async Task ASmallMethodInsideItsCallerIsEquivalentAndNamed()
+	{
+		SetBody(GetHealth, new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, Health), new(CilOpCodes.Ret));
+		ManagedMethod method = samples.AddMethod("ReadHealth", game.Int32, game.Unit);
+
+		(BodyComparison result, string? detail) = Compare(method, [],
+			[new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, Health), new(CilOpCodes.Ret)],
+			[new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, GetHealth), new(CilOpCodes.Ret)]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result).IsEqualTo(BodyComparison.Equivalent);
+			await Assert.That(detail).IsEqualTo("expanded: Unit::GetHealth()");
+		}
+	}
+
+	[Test]
+	public async Task OneOfTwoCallsCanBeInsideTheCaller()
+	{
+		SetBody(GetHealth, new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, Health), new(CilOpCodes.Ret));
+		ManagedMethod method = samples.AddMethod("ReadHealthTwice", game.Int32, game.Unit);
+		CilInstruction[] call = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, GetHealth)];
+
+		await Expect(BodyComparison.Equivalent, method, [],
+			[.. call, new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, Health), new(CilOpCodes.Sub), new(CilOpCodes.Ret)],
+			[.. call, .. call, new(CilOpCodes.Sub), new(CilOpCodes.Ret)]);
+	}
+
+	[Test]
+	public async Task AnotherMethodWithTheSameCodeIsADifference()
+	{
+		// The linker can put both at one address, and only the name in the original tells which one was meant.
+		ManagedMethod other = samples.AddMethod("GetHealthOf", game.Int32, game.Unit);
+		SetBody(GetHealth, new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, Health), new(CilOpCodes.Ret));
+		SetBody(other.Definition, new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, Health), new(CilOpCodes.Ret));
+		ManagedMethod method = samples.AddMethod("ReadHealth", game.Int32, game.Unit);
+
+		(BodyComparison result, string? detail) = Compare(method, [],
+			[new(CilOpCodes.Ldarg_0), new(CilOpCodes.Call, other.Definition), new(CilOpCodes.Ret)],
+			[new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, GetHealth), new(CilOpCodes.Ret)]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result).IsEqualTo(BodyComparison.Different);
+			await Assert.That(detail).IsEqualTo("the original does not call Arena::GetHealthOf(Unit)");
+		}
+	}
+
+	[Test]
+	public async Task AnotherOverloadIsADifference()
+	{
+		ManagedMethod first = samples.AddMethod("Log", GetVoid(), game.Int32);
+		ManagedMethod second = samples.AddMethod("Log", GetVoid(), game.Int64);
+		ManagedMethod method = samples.AddMethod("Report", GetVoid(), game.Int32);
+
+		await Expect(BodyComparison.Different, method, [],
+			[new(CilOpCodes.Ldarg_0), new(CilOpCodes.Conv_I8), new(CilOpCodes.Call, second.Definition), new(CilOpCodes.Ret)],
+			[new(CilOpCodes.Ldarg_0), new(CilOpCodes.Call, first.Definition), new(CilOpCodes.Ret)]);
+	}
+
+	[Test]
+	public async Task AMissingRuleIsUndecided()
+	{
+		ManagedMethod method = samples.AddMethod("Third", game.Int32, game.Int32);
+
+		// How compilers divide by three: multiply with 2^32 / 3 rounded up, take the upper half and add the sign.
+		(BodyComparison result, string? detail) = Compare(method, [],
+			[
+				new(CilOpCodes.Ldarg_0), new(CilOpCodes.Conv_I8), new(CilOpCodes.Ldc_I8, 0x55555556L), new(CilOpCodes.Mul), new(CilOpCodes.Ldc_I4_S, (sbyte)32), new(CilOpCodes.Shr), new(CilOpCodes.Conv_I4),
+				new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_S, (sbyte)31), new(CilOpCodes.Shr_Un), new(CilOpCodes.Add), new(CilOpCodes.Ret),
+			],
+			[new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_3), new(CilOpCodes.Div), new(CilOpCodes.Ret)]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result).IsEqualTo(BodyComparison.Undecided);
+			await Assert.That(detail).IsNotNull();
+		}
+	}
+
+	[Test]
+	public async Task ALoopIsOnlyDecidedIfItIsWrong()
+	{
+		ProofSample sum = samples.Sum();
+		CilInstruction[] reordered = [.. sum.Code.SetItem(7, sum.Code[8]).SetItem(8, sum.Code[7])];
+		CilInstruction[] wrong = [.. sum.Code.SetItem(12, new(CilOpCodes.Ldc_I4_2))];
+
+		using (Assert.Multiple())
+		{
+			await Expect(BodyComparison.Undecided, sum.Method, sum.Locals, reordered, [.. sum.Code]);
+			await Expect(BodyComparison.Different, sum.Method, sum.Locals, wrong, [.. sum.Code]);
+		}
+	}
+
+	[Test]
+	public async Task AnInstructionWithoutAMeaningIsUndecided()
+	{
+		ManagedMethod method = samples.AddMethod("Size", game.Int32, game.Int32);
+
+		await Expect(BodyComparison.Undecided, method, [],
+			[new(CilOpCodes.Ldc_I4_8), new(CilOpCodes.Ret)],
+			[new(CilOpCodes.Sizeof, game.Point.Definition), new(CilOpCodes.Ret)]);
+	}
+
+	[Test]
+	public async Task MembersOfAnotherBuildAreFoundByTheirSignature()
+	{
+		SampleGame other = new();
+		MemberMap map = new(other.Model);
+		ManagedType boxOfUnits = game.Model.GetManagedType(game.FindType("Box`1").Definition!.MakeGenericInstanceType(false, [game.Unit.Signature]));
+		ManagedType otherBoxOfUnits = other.Model.GetManagedType(other.FindType("Box`1").Definition!.MakeGenericInstanceType(false, [other.Unit.Signature]));
+		TypeDefinition changed = other.Unit.Definition!;
+		changed.Fields.Single(f => f.Name == "speed").Signature = new FieldSignature(other.Scripts.CorLibTypeFactory.Double);
+		changed.Methods.Single(m => m.Name == "SetHealth").Signature!.ParameterTypes[0] = other.Scripts.CorLibTypeFactory.UInt32;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(map.Find(game.Unit)).IsSameReferenceAs(other.Unit);
+			await Assert.That(map.Find(game.Model.GetArrayType(game.Int32))).IsSameReferenceAs(other.Model.GetArrayType(other.Int32));
+			await Assert.That(map.Find(game.Model.GetByReferenceType(game.Unit))).IsSameReferenceAs(other.Model.GetByReferenceType(other.Unit));
+			await Assert.That(map.Find(game.Model.GetManagedType(game.Unit.Signature.MakeArrayType(2)))).IsSameReferenceAs(other.Model.GetManagedType(other.Unit.Signature.MakeArrayType(2)));
+			await Assert.That(map.Find(boxOfUnits)).IsSameReferenceAs(otherBoxOfUnits);
+			await Assert.That(map.Find(game.FindField("Unit", "health"))).IsSameReferenceAs(other.FindField("Unit", "health"));
+			await Assert.That(map.Find(game.FindField("Unit", "speed"))).IsNull().Because("it has another type there");
+			await Assert.That(map.Find(game.FindMethod("Unit", "Attack"))).IsSameReferenceAs(other.FindMethod("Unit", "Attack"));
+			await Assert.That(map.Find(game.FindMethod("Unit", "SetHealth"))).IsNull().Because("it has another parameter there");
+			await Assert.That(map.Find(game.FindMethod("Box`1", "Convert"))).IsSameReferenceAs(other.FindMethod("Box`1", "Convert"));
+			await Assert.That(map.Find(samples.Subtract().Method)).IsNull().Because("the other game does not have the type");
+		}
+	}
+
+	[Test]
+	public async Task BodiesOfTwoBuildsAreCompared()
+	{
+		SampleGame other = new();
+		BodyComparer comparer = new(game.Model, other.Model);
+		CilMethodBody recovered = ProofSample.CreateBody([new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, Health), new(CilOpCodes.Ret)], []);
+		CilMethodBody same = ProofSample.CreateBody([new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, other.FindField("Unit", "health").Definition), new(CilOpCodes.Ret)], []);
+		CilMethodBody different = ProofSample.CreateBody([new(CilOpCodes.Ldarg_0), new(CilOpCodes.Call, other.FindMethod("Unit", "GetHealth").Definition), new(CilOpCodes.Ret)], []);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(comparer.Compare(game.FindMethod("Unit", "GetHealth"), recovered, same, out _)).IsEqualTo(BodyComparison.Identical);
+			await Assert.That(comparer.Compare(game.FindMethod("Unit", "GetHealth"), recovered, different, out _)).IsEqualTo(BodyComparison.Different);
+		}
+	}
+
+	[Test]
+	public async Task NoSampleWithAMistakeCountsAsCorrect()
+	{
+		List<string> accepted = [];
+		SortedDictionary<BodyComparison, int> results = [];
+		BodyComparer comparer = new(game.Model, game.Model);
+		foreach (ProofSample sample in samples.GetStraightLine().Concat(samples.GetBranching()).ToList())
+		{
+			CilMethodBody original = ProofSample.CreateBody(sample.Code, sample.Locals);
+			foreach ((string description, ProofSample mutant) in IlMutations.GetAll(game, sample))
+			{
+				if (sample.Code.Where((instruction, i) => instruction.OpCode == CilOpCodes.Ret && description == $"repeat {i}").Any())
+				{
+					// Nothing runs after a return.
+					continue;
+				}
+				BodyComparison result = comparer.Compare(sample.Method, ProofSample.CreateBody(mutant.Code, mutant.Locals), original, out _);
+				results[result] = results.GetValueOrDefault(result) + 1;
+				if (result is BodyComparison.Identical or BodyComparison.Equivalent)
+				{
+					accepted.Add($"{sample.Method.Name}: {description}");
+				}
+			}
+		}
+
+		Console.WriteLine(string.Join(", ", results.Select(r => $"{r.Key} {r.Value}")));
+		Console.WriteLine(string.Join("; ", accepted));
+		using (Assert.Multiple())
+		{
+			await Assert.That(accepted.Except([.. BodyMutationTests.Harmless.Keys, .. Equivalent.Keys])).IsEmpty();
+			await Assert.That(Equivalent.Keys.Except(accepted)).IsEmpty();
+			await Assert.That(results[BodyComparison.Different]).IsGreaterThan(200);
+		}
+	}
+
+	private ManagedType GetVoid()
+	{
+		return game.Model.GetManagedType(game.Scripts.CorLibTypeFactory.Void);
+	}
+
+	private static void SetBody(MethodDefinition method, params CilInstruction[] code)
+	{
+		method.CilMethodBody = ProofSample.CreateBody(code, []);
+	}
+
+	private async Task Expect(BodyComparison expected, ManagedMethod method, IEnumerable<ManagedType> locals, CilInstruction[] recovered, CilInstruction[] original)
+	{
+		(BodyComparison result, string? detail) = Compare(method, locals, recovered, original);
+		await Assert.That(result).IsEqualTo(expected).Because($"{method}: {detail}");
+	}
+
+	private (BodyComparison Result, string? Detail) Compare(ManagedMethod method, IEnumerable<ManagedType> locals, CilInstruction[] recovered, CilInstruction[] original)
+	{
+		BodyComparer comparer = new(game.Model, game.Model);
+		BodyComparison result = comparer.Compare(method, ProofSample.CreateBody(recovered, locals), ProofSample.CreateBody(original, locals), out string? detail);
+		return (result, detail);
+	}
+}
