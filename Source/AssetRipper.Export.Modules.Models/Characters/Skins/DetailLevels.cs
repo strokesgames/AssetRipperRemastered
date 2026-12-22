@@ -14,7 +14,8 @@ internal static class DetailLevels
 	/// Finds the renderers that are not in the most detailed version of any object.
 	/// </summary>
 	/// <param name="transforms">The objects of a scene.</param>
-	public static HashSet<IRenderer> FindLower(IEnumerable<ITransform> transforms)
+	/// <param name="isInFile">Whether the file gets a mesh for a renderer. This is only asked when it makes a difference.</param>
+	public static HashSet<IRenderer> FindLower(IEnumerable<ITransform> transforms, Func<IRenderer, bool> isInFile)
 	{
 		HashSet<IRenderer> first = [];
 		HashSet<IRenderer> lower = [];
@@ -26,10 +27,11 @@ internal static class DetailLevels
 				continue;
 			}
 
-			// A version whose renderers are all off or missing shows nothing, so the next one is the best that there is.
+			// A script can set the mesh of the first version later, or it is made of particles. A version of which nothing is in the
+			// file cannot stand for the others, so the next one is the best that there is.
 			IRenderer[][] levels = group.LODs
 				.Select(level => level.Renderers.Select(renderer => renderer.Renderer.TryGetAsset(group.Collection)).WhereNotNull().Where(renderer => renderer.IsShown()).ToArray())
-				.Where(level => level.Length > 0)
+				.SkipWhile(level => !level.Any(isInFile))
 				.ToArray();
 			first.UnionWith(levels.Take(1).SelectMany(level => level));
 			lower.UnionWith(levels.Skip(1).SelectMany(level => level));

@@ -11,7 +11,7 @@ namespace AssetRipper.Export.Modules.Models.Characters.Skins;
 /// <param name="Sliders">The positions of the blend shapes. SharpGLTF stores them in the mesh, so renderers with different ones cannot share it.</param>
 /// <param name="IsHidden">Whether the name of the mesh says that the game does not show it.</param>
 /// <param name="IsSkinned">Whether the vertices have weights.</param>
-/// <param name="JointsByBone"><inheritdoc cref="SkinBinding.JointsByBone" path="/summary"/></param>
+/// <param name="JointsByBone"><inheritdoc cref="SkinBones.JointsByBone" path="/summary"/></param>
 internal sealed record class MeshVariant(IMaterial?[] Materials, float[] Sliders, bool IsHidden, bool IsSkinned, int[]? JointsByBone)
 {
 	public bool IsEqualTo(MeshVariant other)

@@ -13,14 +13,13 @@ namespace AssetRipper.Export.Modules.Models.Characters.Skins;
 /// </summary>
 internal sealed class SkinBones
 {
-	private readonly SkinBone?[] bones;
-
 	private SkinBones(SkinBone?[] bones, IReadOnlyList<ITransform> movedBy, ITransform root, HashSet<(int First, int Second)> neighbors)
 	{
-		this.bones = bones;
 		MovedBy = movedBy;
 		Root = root;
-		Matrices = GetMatrices(bones);
+		Joints = FindJoints(bones, out int[]? jointsByBone);
+		JointsByBone = jointsByBone;
+		Matrices = GetMatrices(Joints);
 		Top = HasMissingBones ? root : FindCommonParent(Matrices.Keys);
 		NeedsTop = !Matrices.ContainsKey(Top) && (HasMissingBones || neighbors.Any(pair => FindCommonParent([bones[pair.First]!.Value.Transform!, bones[pair.Second]!.Value.Transform!]) == Top));
 	}
@@ -28,8 +27,8 @@ internal sealed class SkinBones
 	private SkinBones(SkinProblem problem)
 	{
 		Problem = problem;
-		bones = [];
 		MovedBy = [];
+		Joints = [];
 		Matrices = new Dictionary<ITransform, Matrix4x4>();
 	}
 
@@ -58,9 +57,16 @@ internal sealed class SkinBones
 	public bool NeedsTop { get; }
 
 	/// <summary>
-	/// The bone of every index in the mesh. It is null for a bone without weights that cannot be used.
+	/// The bones that the mesh names, each of them once. A renderer can use an object for two bones, and with the same bind matrix
+	/// they are one.
 	/// </summary>
-	public IReadOnlyList<SkinBone?> Bones => bones;
+	public IReadOnlyList<SkinBone> Joints { get; }
+
+	/// <summary>
+	/// The index in <see cref="Joints"/> of every bone of the mesh, or null when they are the same. A bone without weights that
+	/// cannot be used has the index 0.
+	/// </summary>
+	public int[]? JointsByBone { get; }
 
 	/// <summary>
 	/// More bones for the skeleton of this renderer, which its mesh does not name, see <see cref="BindPose"/>.
@@ -75,7 +81,7 @@ internal sealed class SkinBones
 	/// <summary>
 	/// Whether vertices belong to a bone that does not exist any more. They are not at a sensible place, but the game shows them there.
 	/// </summary>
-	public bool HasMissingBones => bones.Any(bone => bone is { Transform: null });
+	public bool HasMissingBones => Joints.Any(joint => joint.Transform is null);
 
 	/// <summary>
 	/// The bones that the mesh names, each object once with its first bind matrix.
@@ -154,17 +160,41 @@ internal sealed class SkinBones
 		return common![0];
 	}
 
-	private static Dictionary<ITransform, Matrix4x4> GetMatrices(SkinBone?[] bones)
+	private static Dictionary<ITransform, Matrix4x4> GetMatrices(IEnumerable<SkinBone> joints)
 	{
 		Dictionary<ITransform, Matrix4x4> result = new();
-		foreach (SkinBone? bone in bones)
+		foreach (SkinBone joint in joints)
 		{
-			if (bone is { Transform: { } transform })
+			if (joint.Transform is not null)
 			{
-				result.TryAdd(transform, bone.Value.InverseBindMatrix);
+				result.TryAdd(joint.Transform, joint.InverseBindMatrix);
 			}
 		}
 		return result;
+	}
+
+	private static List<SkinBone> FindJoints(SkinBone?[] bones, out int[]? jointsByBone)
+	{
+		List<SkinBone> joints = [];
+		Dictionary<SkinBone, int> indices = new();
+		jointsByBone = new int[bones.Length];
+		for (int i = 0; i < bones.Length; i++)
+		{
+			if (bones[i] is not { } bone)
+			{
+				continue;
+			}
+			if (indices.TryAdd(bone, joints.Count))
+			{
+				joints.Add(bone);
+			}
+			jointsByBone[i] = indices[bone];
+		}
+		if (joints.Count == bones.Length)
+		{
+			jointsByBone = null;
+		}
+		return joints;
 	}
 
 	/// <summary>

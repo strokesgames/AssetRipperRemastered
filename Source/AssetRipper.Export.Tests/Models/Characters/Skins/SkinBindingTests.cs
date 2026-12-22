@@ -222,7 +222,9 @@ internal class SkinBindingTests
 	/// glTF wants a common parent for all bones, and the objects at the top of a scene do not have one.
 	/// </summary>
 	[Test]
-	public async Task BonesOfDifferentRootsLeaveThePoseFromTheGame()
+	[Arguments(true, "(0 1 4) (0 3 8) (0 2.5 4)")]
+	[Arguments(false, "(0 1 0) (0 3 0) (0 2.5 0)")]
+	public async Task BonesOfDifferentRootsLeaveThePoseFromTheGame(bool isScene, string corners)
 	{
 		ModelTestGame game = new();
 		ITransform root = game.CreateObject("Character", null, new Vector3(0, 0, 4));
@@ -238,12 +240,12 @@ internal class SkinBindingTests
 		ISkinnedMeshRenderer renderer = game.AddSkinnedMesh(body, mesh, hand, rope);
 		renderer.BlendShapeWeights!.Add(50);
 
-		SkinTestFile file = SkinTestFile.CreateScene(root, rope);
+		SkinTestFile file = isScene ? SkinTestFile.CreateScene(root, rope) : SkinTestFile.CreatePrefab(root);
 
 		Node node = file.Content.LogicalNodes.Single(node => node.Mesh is not null);
 		using (Assert.Multiple())
 		{
-			await Assert.That(Describe(SkinTestFile.GetCorners(node))).IsEqualTo("(0 1 4) (0 3 8) (0 2.5 4)");
+			await Assert.That(Describe(SkinTestFile.GetCorners(node))).IsEqualTo(corners);
 			await Assert.That(Describe(node.Mesh.Primitives.Single().GetVertexAccessor("NORMAL").AsVector3Array())).IsEqualTo("(0 1 0) (-1 0 0) (0 1 0)").Because("the normals turn with the vertices");
 			await Assert.That(node.VisualParent).IsNull();
 			await Assert.That(file.Content.LogicalSkins.Count).IsEqualTo(0);

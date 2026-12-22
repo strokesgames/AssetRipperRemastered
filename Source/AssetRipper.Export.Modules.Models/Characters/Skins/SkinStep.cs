@@ -10,51 +10,38 @@ internal sealed class SkinStep : ICharacterStep
 {
 	public void AddTo(CharacterModel model)
 	{
-		CharacterMeshes meshes = new(model.Assets);
 		foreach (SkinnedRenderer renderer in model.SkinnedRenderers)
 		{
-			SkinnedRendererFinder.TryRun(model, renderer.Transform, () => Add(model, meshes, renderer));
+			SkinnedRendererFinder.TryRun(model, renderer.Transform, () => Add(model, renderer));
 		}
 	}
 
-	private static void Add(CharacterModel model, CharacterMeshes meshes, SkinnedRenderer skinned)
+	private static void Add(CharacterModel model, SkinnedRenderer skinned)
 	{
 		SkinBones bones = skinned.Bones;
-		SkinBinding? binding = bones.Problem == SkinProblem.None ? new SkinBinding(model, bones) : null;
-		CharacterMesh characterMesh = bones.Problem switch
-		{
-			SkinProblem.None => meshes.GetSkinned(skinned, binding!),
-			SkinProblem.SeveralRoots => meshes.MakeBaked(skinned, model.IsScene),
-			_ => meshes.GetRigid(skinned),
-		};
-		if (characterMesh.Builder.IsEmpty)
-		{
-			model.Report.Add(CharacterFinding.LeftOutMesh, skinned.Name, "the mesh has nothing to draw");
-			return;
-		}
-
+		CharacterMesh mesh = skinned.Mesh;
 		string instanceName = skinned.IsHidden ? skinned.Name + SkinnedRenderer.HiddenSuffix : skinned.Name;
 		InstanceBuilder instance;
 		IReadOnlyList<ITransform> movedBy;
-		if (binding is not null)
+		if (bones.Problem == SkinProblem.None)
 		{
-			instance = model.Scene.AddSkinnedMesh(characterMesh.Builder, binding.Joints).WithName(model.NodeNames.Add(instanceName));
+			instance = model.Scene.AddSkinnedMesh(mesh.Builder, SkinBinding.CreateJoints(model, bones)).WithName(model.NodeNames.Add(instanceName));
 			movedBy = bones.MovedBy;
 		}
 		else
 		{
 			NodeBuilder node = GetRigidNode(model, skinned.Transform, bones.Problem);
 			node.Name = model.NodeNames.Add(instanceName);
-			instance = model.Scene.AddRigidMesh(characterMesh.Builder, node);
+			instance = model.Scene.AddRigidMesh(mesh.Builder, node);
 			// In its pose from the game, the mesh is in the space of the scene, and nothing moves it.
 			movedBy = bones.Problem == SkinProblem.SeveralRoots ? [] : [skinned.Transform];
 		}
-		if (characterMesh.BlendShapes is not null)
+		if (mesh.BlendShapes is not null)
 		{
-			instance.Content.UseMorphing().SetValue(characterMesh.BlendShapes.GetTargetWeights(CharacterMeshes.GetSliders(skinned.Renderer)));
+			instance.Content.UseMorphing().SetValue(mesh.BlendShapes.GetTargetWeights(CharacterMeshes.GetSliders(skinned.Renderer)));
 		}
-		model.AddRenderer(new CharacterRenderer(skinned.Transform, skinned.Renderer, instance, movedBy, characterMesh.BlendShapes, skinned.IsHidden));
-		Report(model.Report, skinned, characterMesh);
+		model.AddRenderer(new CharacterRenderer(skinned.Transform, skinned.Renderer, instance, movedBy, mesh.BlendShapes, skinned.IsHidden));
+		Report(model.Report, skinned);
 	}
 
 	/// <summary>
@@ -65,7 +52,7 @@ internal sealed class SkinStep : ICharacterStep
 		return problem != SkinProblem.SeveralRoots && model.TryGetNode(transform, out NodeBuilder? node) ? node : new NodeBuilder();
 	}
 
-	private static void Report(CharacterReport report, SkinnedRenderer renderer, CharacterMesh mesh)
+	private static void Report(CharacterReport report, SkinnedRenderer renderer)
 	{
 		if (renderer.Bones.Problem != SkinProblem.None)
 		{
@@ -75,9 +62,9 @@ internal sealed class SkinStep : ICharacterStep
 		{
 			report.Add(CharacterFinding.IncompleteSkeleton, renderer.Name, "a bone does not exist any more");
 		}
-		if (mesh.BlendShapeProblem is not null)
+		if (renderer.Mesh.BlendShapeProblem is not null)
 		{
-			report.Add(CharacterFinding.LeftOutBlendShapes, renderer.Name, mesh.BlendShapeProblem);
+			report.Add(CharacterFinding.LeftOutBlendShapes, renderer.Name, renderer.Mesh.BlendShapeProblem);
 		}
 		if (renderer.IsHidden)
 		{

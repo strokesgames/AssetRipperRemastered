@@ -12,43 +12,46 @@ namespace AssetRipper.Export.Modules.Models.Characters.Skins;
 /// <summary>
 /// Makes the meshes of the skinned renderers in one file. Equal renderers share one mesh.
 /// </summary>
-internal sealed class CharacterMeshes(IModelAssets assets)
+/// <param name="assets">The meshes and materials of the file.</param>
+/// <param name="isScene">Whether the file is a scene, and not a prefab.</param>
+internal sealed class CharacterMeshes(IModelAssets assets, bool isScene)
 {
 	private readonly Dictionary<IMesh, List<(MeshVariant Variant, CharacterMesh Mesh)>> meshes = new();
 	private readonly Dictionary<IMesh, (BlendShapes? Shapes, string? Problem)> blendShapes = new();
 
 	/// <summary>
-	/// The mesh of a renderer with a skeleton.
+	/// Makes the mesh of a renderer, or takes that of an equal one.
 	/// </summary>
-	public CharacterMesh GetSkinned(SkinnedRenderer renderer, SkinBinding binding) => GetOrMake(renderer, true, binding.JointsByBone);
-
-	/// <summary>
-	/// The mesh of a renderer without a skeleton, in the space of the renderer.
-	/// </summary>
-	public CharacterMesh GetRigid(SkinnedRenderer renderer) => GetOrMake(renderer, false, null);
-
-	/// <summary>
-	/// The mesh of a renderer without a skeleton, in its pose from the game and in the space of the file. No other renderer shares it.
-	/// </summary>
-	public CharacterMesh MakeBaked(SkinnedRenderer renderer, bool isScene)
+	/// <remarks>
+	/// Without a skeleton, the mesh is in the space of the renderer. Only when the bones have several roots, it is in its pose from
+	/// the game and in the space of the file.
+	/// </remarks>
+	/// <param name="renderer">The renderer, which has a mesh.</param>
+	/// <param name="meshData">The mesh of the renderer.</param>
+	/// <param name="bones">What moves the mesh.</param>
+	/// <param name="isHidden">Whether the game does not show the renderer.</param>
+	public CharacterMesh GetOrMake(ISkinnedMeshRenderer renderer, MeshData meshData, SkinBones bones, bool isHidden)
 	{
-		(BlendShapes? shapes, string? problem) = GetBlendShapes(renderer.Renderer.MeshP!, renderer.MeshData);
-		MeshData baked = PoseBaker.Bake(renderer.Renderer, renderer.MeshData, isScene, ref shapes);
-		return Make(renderer.Renderer.MeshP!, baked, CreateVariant(renderer, false, null), shapes, problem);
-	}
-
-	private static MeshVariant CreateVariant(SkinnedRenderer renderer, bool isSkinned, int[]? jointsByBone)
-	{
+		IMesh mesh = renderer.MeshP!;
 		// When a clip moves the shapes of a skinned mesh, Blender gives the object the name of the mesh. So the mesh needs the mark
 		// of a hidden object as well.
-		bool isMarked = renderer.IsHidden && BlendShapes.AreIn(renderer.Renderer.MeshP!);
-		return new MeshVariant(renderer.Renderer.MaterialsP.ToArray(), GetSliders(renderer.Renderer), isMarked, isSkinned, jointsByBone);
+		bool isMarked = isHidden && BlendShapes.AreIn(mesh);
+		MeshVariant variant = new(renderer.MaterialsP.ToArray(), GetSliders(renderer), isMarked, bones.Problem == SkinProblem.None, bones.JointsByBone);
+		return bones.Problem == SkinProblem.SeveralRoots ? MakeBaked(renderer, meshData, variant) : GetOrMake(mesh, meshData, variant);
 	}
 
-	private CharacterMesh GetOrMake(SkinnedRenderer renderer, bool isSkinned, int[]? jointsByBone)
+	/// <summary>
+	/// Makes a mesh in its pose from the game, which no other renderer shares.
+	/// </summary>
+	private CharacterMesh MakeBaked(ISkinnedMeshRenderer renderer, MeshData meshData, MeshVariant variant)
 	{
-		MeshVariant variant = CreateVariant(renderer, isSkinned, jointsByBone);
-		IMesh mesh = renderer.Renderer.MeshP!;
+		(BlendShapes? shapes, string? problem) = GetBlendShapes(renderer.MeshP!, meshData);
+		MeshData baked = PoseBaker.Bake(renderer, meshData, isScene, ref shapes);
+		return Make(renderer.MeshP!, baked, variant, shapes, problem);
+	}
+
+	private CharacterMesh GetOrMake(IMesh mesh, MeshData meshData, MeshVariant variant)
+	{
 		if (!meshes.TryGetValue(mesh, out List<(MeshVariant Variant, CharacterMesh Mesh)>? variants))
 		{
 			variants = [];
@@ -62,8 +65,8 @@ internal sealed class CharacterMeshes(IModelAssets assets)
 			}
 		}
 
-		(BlendShapes? shapes, string? problem) = GetBlendShapes(mesh, renderer.MeshData);
-		CharacterMesh result = Make(mesh, variant.ApplyTo(renderer.MeshData), variant, shapes, problem);
+		(BlendShapes? shapes, string? problem) = GetBlendShapes(mesh, meshData);
+		CharacterMesh result = Make(mesh, variant.ApplyTo(meshData), variant, shapes, problem);
 		variants.Add((variant, result));
 		return result;
 	}

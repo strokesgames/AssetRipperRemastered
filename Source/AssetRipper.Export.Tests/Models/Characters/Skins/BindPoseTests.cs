@@ -84,6 +84,39 @@ internal class BindPoseTests
 	}
 
 	/// <summary>
+	/// The mesh that has all bones of the armature must not be one that the file does not have.
+	/// </summary>
+	[Test]
+	[Arguments("nothing to draw")]
+	[Arguments("damaged")]
+	public async Task AMeshThatIsLeftOutIsNotTheLastOne(string flaw)
+	{
+		ModelTestGame game = new();
+		ITransform root = CreateSkeleton(game, out Dictionary<string, ITransform> objects);
+		AddMesh(game, root, objects, "First", "Hips Belt", Matrix4x4.CreateScale(100));
+		AddMesh(game, root, objects, "Second", "Hips Neck", Matrix4x4.Identity);
+		MeshData leftOut = SkinTestMesh.CreateSkinned();
+		if (flaw == "damaged")
+		{
+			leftOut.ProcessedIndexBuffer[2] = 1000;
+		}
+		else
+		{
+			leftOut = leftOut with { SubMeshes = [] };
+		}
+		game.AddSkinnedMesh(game.CreateObject("Last", root), game.CreateMesh("Last", leftOut), objects["Hips"]);
+
+		SkinTestFile file = SkinTestFile.CreatePrefab(root);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(file.Content.LogicalSkins.Count).IsEqualTo(2);
+			await Assert.That(GetJointNames(file, "Second")).IsEqualTo("Hips, Neck, Belt, Holder, Spine");
+			await Assert.That(GetLargestError(file.Content)).IsLessThan(1e-3f);
+		}
+	}
+
+	/// <summary>
 	/// Nothing says how the arms and the body stood when they were made, so they stay where they are in the file.
 	/// </summary>
 	[Test]

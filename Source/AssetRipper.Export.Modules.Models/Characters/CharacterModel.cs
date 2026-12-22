@@ -93,7 +93,7 @@ internal sealed class CharacterModel(SceneBuilder scene, IModelAssets assets, bo
 	/// </remarks>
 	public void ConnectNodes()
 	{
-		SkinnedRenderers = SkinnedRendererFinder.Find(this);
+		SkinnedRenderers = new SkinnedRendererFinder(this).Find();
 		Armatures armatures = new(this, SkinnedRenderers.Select(renderer => renderer.Bones).Where(bones => bones.Problem == SkinProblem.None).ToArray());
 		foreach ((ITransform transform, NodeBuilder node, NodeBuilder? parent) in hierarchy)
 		{

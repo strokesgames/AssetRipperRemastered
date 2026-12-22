@@ -1,7 +1,4 @@
 using AssetRipper.Export.Configuration;
-using AssetRipper.Export.Modules.Models;
-using AssetRipper.Export.Modules.Models.Characters;
-using AssetRipper.Export.Modules.Models.Characters.Skins;
 using AssetRipper.SourceGenerated;
 using AssetRipper.SourceGenerated.Classes.ClassID_137;
 using AssetRipper.SourceGenerated.Classes.ClassID_205;
@@ -288,14 +285,14 @@ internal class SkinStepTests
 		damaged.ProcessedIndexBuffer[2] = 1000;
 		game.AddSkinnedMesh(game.CreateObject("Damaged", root), game.CreateMesh("Damaged", damaged), hips);
 		game.AddSkinnedMesh(game.CreateObject("Body", root), CreateMesh(game, "Body"), hips);
-		CharacterModel model = GlbLevelBuilder.BuildCharacterModel([root.GameObject_C4P!], false);
+		SkinTestFile? file = null;
 
-		List<string> log = CapturedLog.Run(() => new SkinStep().AddTo(model));
+		List<string> log = CapturedLog.Run(() => file = SkinTestFile.CreatePrefab(root));
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(model.Renderers.Single().Transform.GameObject_C4P!.Name.String).IsEqualTo("Body");
-			await Assert.That(string.Join('\n', model.Report.GetLines())).IsEqualTo("1 skinned mesh is left out because of an error: Damaged");
+			await Assert.That(GetMeshNodeNames(file!.Content)).IsEqualTo("Body");
+			await Assert.That(file.Report).IsEqualTo("1 skinned mesh is left out because of an error: Damaged");
 			await Assert.That(string.Join('\n', log)).Contains("Error: The skinned mesh of 'Damaged' could not be converted.");
 		}
 	}
