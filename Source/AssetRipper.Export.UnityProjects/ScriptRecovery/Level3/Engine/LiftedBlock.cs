@@ -52,6 +52,16 @@ internal sealed class LiftedBlock
 	public ImmutableArray<ManagedType> InitializedClasses { get; }
 
 	/// <summary>
+	/// Conditions that hold on entry, on every way into the block, because of a branch or because an exception would have been thrown
+	/// before. One that does not hold is stated as its <see cref="TermKind.Not"/>.
+	/// </summary>
+	/// <remarks>
+	/// They matter where a compiler has left out a check that IL always makes, for example of an index that was compared with the length
+	/// before. The checker proves them like the other facts. The entry has none.
+	/// </remarks>
+	public ImmutableArray<Term> KnownConditions { get; }
+
+	/// <summary>
 	/// What the block does, in order.
 	/// </summary>
 	public ImmutableArray<Effect> Effects { get; }
@@ -61,13 +71,14 @@ internal sealed class LiftedBlock
 	/// </summary>
 	public BlockExit Exit { get; }
 
-	public LiftedBlock(int index, ulong address, ImmutableArray<Term> parameters, ImmutableArray<Term> knownNonNull, ImmutableArray<ManagedType> initializedClasses, ImmutableArray<Effect> effects, BlockExit exit)
+	public LiftedBlock(int index, ulong address, ImmutableArray<Term> parameters, ImmutableArray<Term> knownNonNull, ImmutableArray<ManagedType> initializedClasses, ImmutableArray<Effect> effects, BlockExit exit, ImmutableArray<Term> knownConditions = default)
 	{
 		Index = index;
 		Address = address;
 		Parameters = parameters;
 		KnownNonNull = knownNonNull;
 		InitializedClasses = initializedClasses;
+		KnownConditions = knownConditions.IsDefault ? [] : knownConditions;
 		Effects = effects;
 		Exit = exit;
 	}

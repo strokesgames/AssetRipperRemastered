@@ -389,7 +389,10 @@ internal sealed class ProofSamples
 			code, [], _ => [new CutPoint(0, 0, [])], []);
 	}
 
-	private static LiftedMethod Method(ManagedMethod method, TermFactory terms, params ImmutableArray<LiftedBlock> blocks)
+	/// <summary>
+	/// A method without variables whose blocks are well formed.
+	/// </summary>
+	public static LiftedMethod Method(ManagedMethod method, TermFactory terms, params ImmutableArray<LiftedBlock> blocks)
 	{
 		LiftedMethod result = new(method, terms, [], blocks);
 		return LiftedMethodValidator.FindProblem(result) is { } problem ? throw new InvalidOperationException($"{method}: {problem}") : result;

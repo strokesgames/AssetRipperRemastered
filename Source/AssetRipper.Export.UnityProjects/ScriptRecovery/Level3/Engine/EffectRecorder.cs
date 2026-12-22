@@ -34,7 +34,7 @@ internal sealed class EffectRecorder
 	private readonly List<Effect> effects = [];
 	private readonly HashSet<Term> nonNull;
 	private readonly HashSet<ManagedType> initialized;
-	private readonly HashSet<Term> refuted = [];
+	private readonly HashSet<Term> refuted;
 	private Term memory;
 	private int epoch;
 	private int resultCount;
@@ -61,7 +61,8 @@ internal sealed class EffectRecorder
 	public IReadOnlySet<ManagedType> InitializedClasses => initialized;
 
 	/// <summary>
-	/// The conditions that certainly do not hold at this point, because the block would have thrown an exception. They have no order.
+	/// The conditions that certainly do not hold at this point, because the block would have thrown an exception or because of a fact on
+	/// entry. They have no order.
 	/// </summary>
 	public IReadOnlySet<Term> RefutedConditions => refuted;
 
@@ -72,12 +73,14 @@ internal sealed class EffectRecorder
 	/// <param name="block">The number of the block.</param>
 	/// <param name="knownNonNull">The references that are not null on entry, from <see cref="LiftedBlock.KnownNonNull"/>.</param>
 	/// <param name="initializedClasses">The classes that are initialized on entry, from <see cref="LiftedBlock.InitializedClasses"/>.</param>
-	public EffectRecorder(TermFactory terms, int block, IEnumerable<Term> knownNonNull, IEnumerable<ManagedType> initializedClasses)
+	/// <param name="knownConditions">The conditions that hold on entry, from <see cref="LiftedBlock.KnownConditions"/>.</param>
+	public EffectRecorder(TermFactory terms, int block, IEnumerable<Term> knownNonNull, IEnumerable<ManagedType> initializedClasses, IEnumerable<Term>? knownConditions = null)
 	{
 		this.terms = terms;
 		this.block = block;
 		nonNull = [.. knownNonNull];
 		initialized = [.. initializedClasses];
+		refuted = knownConditions is null ? [] : [.. knownConditions.Select(terms.Not)];
 		memory = terms.Memory(block, 0);
 	}
 

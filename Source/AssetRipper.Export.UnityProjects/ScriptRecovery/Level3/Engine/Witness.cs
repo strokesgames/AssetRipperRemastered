@@ -14,18 +14,24 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 /// the proof fail and can never make a wrong body pass.
 /// </para>
 /// <para>
-/// The proof goes from cut point to cut point. For each block, the checker evaluates the IL from the cut point of the block with the
-/// claimed locals until every path reaches another cut point or leaves the method, and shows that this has the effects of the
-/// block, takes the same exits under the same conditions, and arrives with the locals that the other cut point claims once its
-/// parameters are replaced by the arguments of the edge. The checker itself makes sure that every cycle of the IL contains a cut
-/// point, because evaluation would not end otherwise.
+/// The proof goes from cut point to cut point. For each of them, the checker evaluates the IL with the claimed locals until every path
+/// reaches the instruction of another cut point or leaves the method, and shows that this has the effects of the block, takes the
+/// same exits under the same conditions, and arrives with the locals that the other cut point claims once its parameters are
+/// replaced by the arguments of the edge. The checker itself makes sure that every cycle of the IL contains a cut point, because
+/// evaluation would not end otherwise.
+/// </para>
+/// <para>
+/// Normally each block has one cut point. A block can have several, if the IL has its code more than once, for example to return in
+/// several places. Several blocks can share an instruction, if the machine code has the same code more than once. A block without a
+/// cut point belongs to the blocks before it: the checker follows the machine code through it (<see cref="MachineWalk"/>). So only
+/// loops need cut points. Everywhere else they save work, because the checker goes through all paths from one cut point to the next.
 /// </para>
 /// </remarks>
 internal sealed class Witness
 {
 	/// <summary>
-	/// One cut point for each block of the <see cref="LiftedMethod"/>, in the same order. The first one is at instruction 0 and
-	/// claims nothing about locals.
+	/// The cut points. The first one is the start of block 0 at instruction 0 and claims nothing about locals. The order of the others
+	/// does not matter.
 	/// </summary>
 	public ImmutableArray<CutPoint> CutPoints { get; }
 

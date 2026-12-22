@@ -46,7 +46,7 @@ internal class BodyCheckerTests
 	{
 		using (Assert.Multiple())
 		{
-			foreach (ProofSample sample in Samples.GetStraightLine().Concat(Samples.GetBranching()))
+			foreach (ProofSample sample in Samples.GetStraightLine().Concat(Samples.GetBranching()).Concat(new FlowSamples(game, Samples).GetAll()))
 			{
 				CheckResult result = Check(sample);
 
@@ -245,11 +245,15 @@ internal class BodyCheckerTests
 
 		using (Assert.Multiple())
 		{
-			await RejectWitness(sum, points => points.RemoveAt(2));
+			await RejectWitness(sum, points => []);
+			await RejectWitness(sum, points => points.RemoveAt(0));
 			await RejectWitness(sum, points => points.SetItem(0, new CutPoint(0, 1, [])));
+			await RejectWitness(sum, points => points.Add(new CutPoint(0, 4, [])));
+			await RejectWitness(sum, points => points.Add(points[1]));
+			await RejectWitness(sum, points => points.SetItem(2, points[2] with { Block = 3 }));
+			await RejectWitness(sum, points => points.SetItem(2, points[2] with { Block = -1 }));
 			await RejectWitness(sum, points => points.SetItem(2, points[2] with { Block = 1 }));
 			await RejectWitness(sum, points => points.SetItem(2, points[2] with { Instruction = 100 }));
-			await RejectWitness(sum, points => points.SetItem(2, points[2] with { Instruction = 4 }));
 			await RejectWitness(sum, points => points.SetItem(0, points[0] with { Locals = [new LocalBinding(0, points[1].Locals[0].Value)] }));
 			await RejectWitness(sum, points => points.SetItem(1, points[1] with { Locals = [new LocalBinding(2, points[1].Locals[0].Value)] }));
 			await RejectWitness(sum, points => points.SetItem(1, points[1] with { Locals = [points[1].Locals[0], points[1].Locals[0]] }));
@@ -415,7 +419,7 @@ internal class BodyCheckerTests
 		ProofSample withoutCall = sample with { Lift = WithoutEffects, Code = [.. sample.Code[..2], new(CilOpCodes.Nop), new(CilOpCodes.Nop), .. sample.Code[4..]] };
 
 		await Assert.That(Check(withoutCall).IsAccepted).IsTrue();
-		await Reject(ProofObligation.SameBranches, "goes from block 0 to block", withoutCall, withoutCall.Code.SetItem(1, new(CilOpCodes.Brtrue_S, 5)));
+		await Reject(ProofObligation.SameBranches, "block 1 ends with Return, the IL goes on at instruction 5", withoutCall, withoutCall.Code.SetItem(1, new(CilOpCodes.Brtrue_S, 5)));
 
 		LiftedMethod WithoutEffects(TermFactory terms)
 		{

@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 
@@ -15,6 +16,7 @@ internal sealed class IlPaths : IIlDecisions
 {
 	private const int MaximumCount = 256;
 	private readonly TermFactory terms;
+	private readonly ImmutableArray<Term> knownConditions;
 	private readonly List<bool> choices = [];
 	private int position;
 	private int count;
@@ -24,10 +26,13 @@ internal sealed class IlPaths : IIlDecisions
 	/// </summary>
 	public PathConditions Conditions { get; private set; }
 
-	public IlPaths(TermFactory terms)
+	/// <param name="terms">The factory of the method.</param>
+	/// <param name="knownConditions">What holds at the start of every path.</param>
+	public IlPaths(TermFactory terms, params ImmutableArray<Term> knownConditions)
 	{
 		this.terms = terms;
-		Conditions = new PathConditions(terms);
+		this.knownConditions = knownConditions;
+		Conditions = CreateConditions();
 	}
 
 	/// <summary>
@@ -54,7 +59,7 @@ internal sealed class IlPaths : IIlDecisions
 			throw new StubException(StubReason.WorkLimit);
 		}
 		position = 0;
-		Conditions = new PathConditions(terms);
+		Conditions = CreateConditions();
 		return true;
 	}
 
@@ -77,5 +82,15 @@ internal sealed class IlPaths : IIlDecisions
 		bool choice = choices[position++];
 		Conditions.Add(known, choice);
 		return choice;
+	}
+
+	private PathConditions CreateConditions()
+	{
+		PathConditions conditions = new(terms);
+		foreach (Term condition in knownConditions)
+		{
+			conditions.Add(conditions.Apply(condition), true);
+		}
+		return conditions;
 	}
 }

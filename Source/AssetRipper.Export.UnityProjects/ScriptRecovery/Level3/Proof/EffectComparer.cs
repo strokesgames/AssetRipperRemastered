@@ -21,6 +21,15 @@ internal static class EffectComparer
 	/// <param name="actual">The effects of the IL.</param>
 	public static string? FindDifference(PathConditions conditions, IReadOnlyList<Effect> expected, IReadOnlyList<Effect> actual)
 	{
+		return Compare(conditions, expected, actual).Difference;
+	}
+
+	/// <summary>
+	/// Compares effects of which the expected ones may still go on.
+	/// </summary>
+	/// <inheritdoc cref="FindDifference"/>
+	public static EffectComparison Compare(PathConditions conditions, IReadOnlyList<Effect> expected, IReadOnlyList<Effect> actual)
+	{
 		List<KnownEffect> a = Simplify(conditions, expected);
 		List<KnownEffect> b = Simplify(conditions, actual);
 		int i = 0;
@@ -33,22 +42,24 @@ internal static class EffectComparer
 				HashSet<Term> checkedInB = TakeNullChecks(b, ref j);
 				if (!checkedInA.SetEquals(checkedInB))
 				{
-					return $"null checks before effect {j} of the IL differ";
+					return new EffectComparison($"null checks before effect {j} of the IL differ", i == a.Count && checkedInA.IsSubsetOf(checkedInB), a.Count);
 				}
 				continue;
 			}
 			if (!a[i].IsSameAs(b[j]))
 			{
-				return $"effect {j} is {b[j]} instead of {a[i]}";
+				return new EffectComparison($"effect {j} is {b[j]} instead of {a[i]}", false, a.Count);
 			}
 			i++;
 			j++;
 		}
 		if (i < a.Count)
 		{
-			return $"{a[i]} is missing";
+			return new EffectComparison($"{a[i]} is missing", false, a.Count);
 		}
-		return j < b.Count ? $"{b[j]} is not in the machine code" : null;
+		return j < b.Count
+			? new EffectComparison($"{b[j]} is not in the machine code", true, a.Count)
+			: new EffectComparison(null, false, a.Count);
 	}
 
 	/// <summary>

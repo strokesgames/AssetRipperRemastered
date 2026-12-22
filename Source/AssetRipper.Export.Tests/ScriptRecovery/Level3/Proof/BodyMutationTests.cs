@@ -26,10 +26,29 @@ internal class BodyMutationTests
 		["Scale: exchange 0"] = "the order of the operands of a product does not matter",
 		["Heal: 8 callvirt Unit.SetHealth -> call Unit.SetHealth"] = "the object was checked before",
 		["Recruit: 3 callvirt Unit.SetHealth -> call Unit.SetHealth"] = "a new object is not null",
+		["TickIfAny: 1 brfalse.s 5 -> brfalse.s 4"] = "both targets are ret",
 		["TickIfAny: exchange 4"] = "both instructions are ret",
 		["Sum: exchange 1"] = "both locals start with 0",
 		["Sum: exchange 7"] = "the order of the operands of an addition does not matter",
 		["Sum: exchange 11"] = "the order of the operands of an addition does not matter",
+		["Fibonacci: exchange 10"] = "the order of the operands of an addition does not matter",
+		["Fibonacci: exchange 15"] = "the order of the operands of an addition does not matter",
+		["Digits: exchange 4"] = "the order of the operands of an addition does not matter",
+		["Drain: remove 0"] = "nothing is removed, and the loop can start at the first instruction",
+		["Drain: repeat 0"] = "nothing is repeated",
+		["Pairs: exchange 1"] = "both locals start with 0",
+		["Pairs: exchange 12"] = "the order of the operands of an addition does not matter",
+		["Pairs: exchange 16"] = "the order of the operands of an addition does not matter",
+		["Pairs: exchange 21"] = "the order of the operands of an addition does not matter",
+		["Finish: 7 callvirt Unit.SetHealth -> call Unit.SetHealth"] = "the object was checked before",
+		["Finish: exchange 9"] = "both instructions are ldarg.0",
+		["Finish: 14 callvirt Unit.SetHealth -> call Unit.SetHealth"] = "the object was checked before",
+		["Clamp: exchange 5"] = "the instruction that does nothing comes before the branch",
+		["Clamp: remove 6"] = "nothing is removed",
+		["Clamp: repeat 6"] = "nothing is repeated",
+		["Clamp: exchange 6"] = "the instruction that does nothing comes later",
+		["Clamp: 8 br.s 12 -> br.s 10"] = "the target is a jump to 12",
+		["Clamp: 10 br.s 12 -> br.s 8"] = "the target is a jump to 12",
 	};
 
 	[Test]
@@ -41,7 +60,7 @@ internal class BodyMutationTests
 		ProofSamples samples = new(game);
 		SortedDictionary<string, int> rejected = new(StringComparer.Ordinal);
 		List<string> accepted = [];
-		foreach (ProofSample sample in samples.GetStraightLine().Concat(samples.GetBranching()).ToList())
+		foreach (ProofSample sample in samples.GetStraightLine().Concat(samples.GetBranching()).Concat(new FlowSamples(game, samples).GetAll()).ToList())
 		{
 			foreach ((string description, ProofSample mutant) in IlMutations.GetAll(game, sample))
 			{

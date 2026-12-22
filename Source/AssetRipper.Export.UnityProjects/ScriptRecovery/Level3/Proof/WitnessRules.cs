@@ -48,19 +48,16 @@ internal static class WitnessRules
 
 	private static string? FindProblemWithCutPoints(LiftedMethod method, IlCode code, ImmutableArray<ManagedType> locals, Witness witness)
 	{
-		if (witness.CutPoints.Length != method.Blocks.Length)
-		{
-			return $"{witness.CutPoints.Length} cut points for {method.Blocks.Length} blocks";
-		}
-		if (witness.CutPoints[0] is not { Instruction: 0, Locals.IsEmpty: true })
+		if (witness.CutPoints is not [{ Block: 0, Instruction: 0, Locals.IsEmpty: true }, ..])
 		{
 			return "the first cut point is not the start of the method";
 		}
-		HashSet<int> instructions = [];
+		HashSet<(int, int)> places = [];
 		for (int i = 0; i < witness.CutPoints.Length; i++)
 		{
 			CutPoint cutPoint = witness.CutPoints[i];
-			if (cutPoint.Block != i || !code.IsStart(cutPoint.Instruction) || !instructions.Add(cutPoint.Instruction))
+			bool isBlock = i == 0 || (cutPoint.Block > 0 && cutPoint.Block < method.Blocks.Length);
+			if (!isBlock || !code.IsStart(cutPoint.Instruction) || !places.Add((cutPoint.Block, cutPoint.Instruction)))
 			{
 				return $"cut point {i} is at instruction {cutPoint.Instruction} for block {cutPoint.Block}";
 			}
@@ -73,7 +70,7 @@ internal static class WitnessRules
 				}
 				ManagedType type = locals[binding.Local];
 				bool fits = type.Kind is ManagedTypeKind.Struct ? binding.Value.Type == type : binding.Value.Width == type.Width;
-				if (!fits || !IsKnownOnEntry(i, binding.Value, []))
+				if (!fits || !IsKnownOnEntry(cutPoint.Block, binding.Value, []))
 				{
 					return $"cut point {i} claims that local {binding.Local} holds {binding.Value}";
 				}

@@ -73,7 +73,8 @@ internal static class LiftedMethodValidator
 			{
 				return "the entry has parameters";
 			}
-			if (block.KnownNonNull.Except(EntryFacts.GetNonNull(method.Method, method.Terms)).Any()
+			if (!block.KnownConditions.IsEmpty
+				|| block.KnownNonNull.Except(EntryFacts.GetNonNull(method.Method, method.Terms)).Any()
 				|| block.InitializedClasses.Except(EntryFacts.GetInitializedClasses(method.Method)).Any())
 			{
 				return "the entry states facts that nothing proves";
@@ -92,6 +93,17 @@ internal static class LiftedMethodValidator
 		foreach (Term fact in block.KnownNonNull)
 		{
 			if (FindProblem(block.Index, fact, visited) is { } problem)
+			{
+				return problem;
+			}
+		}
+		foreach (Term condition in block.KnownConditions)
+		{
+			if (condition is not { Width: 1, IsConstant: false })
+			{
+				return $"the condition {condition}";
+			}
+			if (FindProblem(block.Index, condition, visited) is { } problem)
 			{
 				return problem;
 			}

@@ -13,9 +13,10 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 /// </summary>
 /// <remarks>
 /// <para>
-/// It shows, for every block and every path through its IL, that both sides have the same effects, leave the block the same way and
-/// arrive at the next cut point in the state that it claims. By induction over the cut points, both sides then do the same forever:
-/// each step starts in a state that the step before has shown.
+/// It shows, for every cut point and every path through the IL behind it, that both sides have the same effects, leave the block the
+/// same way and arrive at the next cut point in the state that it claims. By induction over the cut points, both sides then do the
+/// same forever: each step starts in a state that the step before has shown. A step goes through at least one instruction and one
+/// block and through finitely many of both, so one side never ends exactly if the other one never ends.
 /// </para>
 /// <para>
 /// The IL runs with the facts and the parameters of the machine code block, and both evaluators number their results in the same way.
@@ -34,7 +35,6 @@ internal sealed class BodyProof
 	private readonly Witness witness;
 	private readonly ModelMembers members;
 	private readonly ImmutableArray<ManagedType> locals;
-	private readonly Dictionary<int, int> blocks = [];
 	private readonly HashSet<int> emptyCalls;
 	private readonly HashSet<int> inlinedCalls;
 	private readonly bool expandsAccessors;
@@ -80,12 +80,8 @@ internal sealed class BodyProof
 		{
 			return CheckResult.Rejected(ProofObligation.WitnessShape, witnessProblem);
 		}
-		foreach (CutPoint cutPoint in witness.CutPoints)
-		{
-			blocks.Add(cutPoint.Instruction, cutPoint.Block);
-		}
-		HashSet<int> cutPoints = [.. blocks.Keys];
-		if (IlCycles.FindUncut(code, cutPoints) is { } instruction)
+		CutPointMap cutPoints = new(witness.CutPoints);
+		if (IlCycles.FindUncut(code, cutPoints.Instructions) is { } instruction)
 		{
 			return CheckResult.Rejected(ProofObligation.CutCycles, $"instruction {instruction} repeats without a cut point");
 		}
@@ -97,12 +93,12 @@ internal sealed class BodyProof
 		{
 			nameProblem = CheckResult.Rejected(ProofObligation.AccessibleMembers, local.ToString());
 		}
-		foreach (LiftedBlock block in method.Blocks)
+		foreach (CutPoint start in witness.CutPoints)
 		{
-			IlPaths paths = new(terms);
+			IlPaths paths = new(terms, method.Blocks[start.Block].KnownConditions);
 			while (paths.MoveNext())
 			{
-				if (CheckPath(block, paths, cutPoints) is { } problem)
+				if (CheckPath(start, paths, cutPoints) is { } problem)
 				{
 					return problem;
 				}
@@ -119,15 +115,19 @@ internal sealed class BodyProof
 	}
 
 	/// <summary>
-	/// Shows everything about one path from the cut point of a block, or returns what cannot be shown.
+	/// Shows everything about one path from a cut point, or returns what cannot be shown.
 	/// </summary>
-	private CheckResult? CheckPath(LiftedBlock block, IlPaths paths, HashSet<int> cutPoints)
+	private CheckResult? CheckPath(CutPoint start, IlPaths paths, CutPointMap cutPoints)
 	{
-		EffectRecorder recorder = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses);
+		LiftedBlock block = method.Blocks[start.Block];
+		EffectRecorder recorder = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
 		IlContext context = new(model, members, layout, terms, recorder);
-		IlState state = CreateState(block, context);
+		IlState state = CreateState(start, context);
 		AccessorExpansion? expansion = expandsAccessors || inlinedCalls.Count > 0 ? new AccessorExpansion(context, expandsAccessors ? null : inlinedCalls) : null;
-		IlExit exit = new IlEvaluator(context, paths, emptyCalls, expansion).Run(state, cutPoints, visited);
+		IlExit exit = new IlEvaluator(context, paths, emptyCalls, expansion).Run(state, cutPoints.Instructions, visited);
+		// This can add conditions to the path, so it comes before everything that uses them.
+		MachineWalk walk = new(method, block.Index, cutPoints, paths);
+		CheckResult? walkProblem = walk.Run(recorder.Effects, exit);
 
 		if (CheckMembers(block, context, paths.Conditions) is { } memberProblem)
 		{
@@ -137,24 +137,19 @@ internal sealed class BodyProof
 		{
 			return CheckResult.Rejected(ProofObligation.DefinedValues, undefined);
 		}
-		if (EffectComparer.FindDifference(paths.Conditions, block.Effects, recorder.Effects) is { } difference)
-		{
-			return CheckResult.Rejected(ProofObligation.SameEffects, difference);
-		}
-		return exit.Kind is IlExitKind.CutPoint
-			? CheckArrival(block, paths.Conditions, recorder, state, exit)
-			: CheckEnd(block, paths.Conditions, exit);
+		return walkProblem ?? (walk.Arrival is null
+			? CheckEnd(paths.Conditions, walk, exit)
+			: CheckArrival(paths.Conditions, walk, state, exit));
 	}
 
 	/// <summary>
 	/// The state in which the IL starts a block: what the witness claims, and nothing else.
 	/// </summary>
-	private IlState CreateState(LiftedBlock block, IlContext context)
+	private IlState CreateState(CutPoint cutPoint, IlContext context)
 	{
-		CutPoint cutPoint = witness.CutPoints[block.Index];
 		Dictionary<int, Term> claims = cutPoint.Locals.ToDictionary(b => b.Local, b => b.Value);
 		Dictionary<int, int> variables = witness.Variables.ToDictionary(b => b.Local, b => b.Variable);
-		bool isZero = block.Index == 0 && code.Body.InitializeLocals;
+		bool isZero = cutPoint.Block == 0 && code.Body.InitializeLocals;
 		ImmutableArray<IlSlot>.Builder slots = ImmutableArray.CreateBuilder<IlSlot>(locals.Length);
 		for (int i = 0; i < locals.Length; i++)
 		{
@@ -216,39 +211,24 @@ internal sealed class BodyProof
 	/// <summary>
 	/// Compares a return or a throw.
 	/// </summary>
-	private static CheckResult? CheckEnd(LiftedBlock block, PathConditions conditions, IlExit exit)
+	private static CheckResult? CheckEnd(PathConditions conditions, MachineWalk walk, IlExit exit)
 	{
 		BlockExitKind kind = exit.Kind is IlExitKind.Return ? BlockExitKind.Return : BlockExitKind.Throw;
-		if (block.Exit.Kind is not (BlockExitKind.Return or BlockExitKind.Throw))
-		{
-			return CheckResult.Rejected(ProofObligation.SameBranches, $"block {block.Index} ends with {block.Exit.Kind}, the IL leaves the method");
-		}
-		Term? expected = block.Exit.Value is null ? null : conditions.Apply(block.Exit.Value);
+		Term? expected = walk.Result is null ? null : conditions.Apply(walk.Result);
 		Term? actual = exit.Value is null ? null : conditions.Apply(exit.Value);
-		return kind == block.Exit.Kind && expected == actual
+		return kind == walk.Ending && expected == actual
 			? null
-			: CheckResult.Rejected(ProofObligation.SameResult, $"{kind} {actual?.ToString() ?? "nothing"} instead of {block.Exit.Kind} {expected?.ToString() ?? "nothing"}");
+			: CheckResult.Rejected(ProofObligation.SameResult, $"{kind} {actual?.ToString() ?? "nothing"} instead of {walk.Ending} {expected?.ToString() ?? "nothing"}");
 	}
 
 	/// <summary>
-	/// Shows that the IL arrives at the right cut point and that everything it claims holds.
+	/// Shows that everything holds that the next cut point claims about the IL.
 	/// </summary>
-	private CheckResult? CheckArrival(LiftedBlock block, PathConditions conditions, EffectRecorder recorder, IlState state, IlExit exit)
+	private CheckResult? CheckArrival(PathConditions conditions, MachineWalk walk, IlState state, IlExit exit)
 	{
 		if (state.StackDepth > 0)
 		{
 			return CheckResult.Rejected(ProofObligation.WitnessShape, $"{state.StackDepth} values on the stack at instruction {exit.Instruction}");
-		}
-		int next = blocks[exit.Instruction];
-		if (FindEdge(block.Exit, conditions) is not { } edge || edge.Target != next)
-		{
-			return CheckResult.Rejected(ProofObligation.SameBranches, $"the IL goes from block {block.Index} to block {next}");
-		}
-		LiftedBlock target = method.Blocks[next];
-		Dictionary<Term, Term> values = [];
-		for (int i = 0; i < target.Parameters.Length; i++)
-		{
-			values.Add(target.Parameters[i], edge.Arguments[i]);
 		}
 		for (int i = 0; i < state.Arguments.Length; i++)
 		{
@@ -257,65 +237,25 @@ internal sealed class BodyProof
 				return CheckResult.Rejected(ProofObligation.SameLocals, $"argument {i} is changed at instruction {exit.Instruction}");
 			}
 		}
-		foreach (LocalBinding binding in witness.CutPoints[next].Locals)
+		foreach (LocalBinding binding in walk.Arrival!.Locals)
 		{
 			ManagedType type = locals[binding.Local];
-			IlValue expected = IlConversions.FromLocation(terms, terms.Substitute(binding.Value, values), type);
+			IlValue expected = IlConversions.FromLocation(terms, walk.Resolve(binding.Value), type);
 			IlValue actual = state.Locals[binding.Local].Value!;
 			if (conditions.Apply(actual.Term) != conditions.Apply(expected.Term))
 			{
 				return CheckResult.Rejected(ProofObligation.SameLocals, $"local {binding.Local} holds {actual.Term} instead of {expected.Term} at instruction {exit.Instruction}");
 			}
 		}
-		foreach (Term fact in target.KnownNonNull)
-		{
-			Term reference = terms.Substitute(fact, values);
-			if (!recorder.KnownNonNull.Contains(reference) && !conditions.IsNotNull(reference))
-			{
-				return CheckResult.Rejected(ProofObligation.EntryFacts, $"{reference} may be null on the way to block {next}");
-			}
-		}
-		return target.InitializedClasses.FirstOrDefault(t => !recorder.InitializedClasses.Contains(t)) is { } uninitialized
-			? CheckResult.Rejected(ProofObligation.EntryFacts, $"{uninitialized} may not be initialized on the way to block {next}")
-			: null;
-	}
-
-	/// <summary>
-	/// The edge that the machine code takes on a path, or null if the path does not decide it.
-	/// </summary>
-	private BlockEdge? FindEdge(BlockExit exit, PathConditions conditions)
-	{
-		switch (exit.Kind)
-		{
-			case BlockExitKind.Jump:
-				return exit.Edges[0];
-			case BlockExitKind.Branch:
-				Term condition = conditions.Apply(exit.Value!);
-				return condition.IsConstant ? exit.Edges[condition.IsZero ? 1 : 0] : null;
-			case BlockExitKind.Switch:
-				for (int i = 0; i < exit.Edges.Length - 1; i++)
-				{
-					Term isCase = conditions.Apply(terms.Equal(exit.Value!, terms.Constant((UInt128)i, exit.Value!.Width)));
-					if (!isCase.IsConstant)
-					{
-						return null;
-					}
-					if (!isCase.IsZero)
-					{
-						return exit.Edges[i];
-					}
-				}
-				return exit.Edges[^1];
-			default:
-				return null;
-		}
+		return null;
 	}
 
 	private string? FindUnknownFactOnEntry()
 	{
 		LiftedBlock entry = method.Blocks[0];
 		return entry.KnownNonNull.Except(EntryFacts.GetNonNull(method.Method, terms)).FirstOrDefault()?.ToString()
-			?? entry.InitializedClasses.Except(EntryFacts.GetInitializedClasses(method.Method)).FirstOrDefault()?.ToString();
+			?? entry.InitializedClasses.Except(EntryFacts.GetInitializedClasses(method.Method)).FirstOrDefault()?.ToString()
+			?? entry.KnownConditions.FirstOrDefault()?.ToString();
 	}
 
 	private static string? FindUndefined(IReadOnlyList<Effect> effects, IlExit exit)
