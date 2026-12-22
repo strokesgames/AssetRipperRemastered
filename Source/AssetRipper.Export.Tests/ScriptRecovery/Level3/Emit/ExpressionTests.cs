@@ -119,6 +119,7 @@ internal class ExpressionTests
 	public async Task RealNumbersKeepTheirBits()
 	{
 		ManagedType real = Game.Single;
+		ManagedType unsigned = Game.Model.GetManagedType(Game.Scripts.CorLibTypeFactory.UInt64);
 
 		using (Assert.Multiple())
 		{
@@ -127,6 +128,8 @@ internal class ExpressionTests
 			await Assert.That(PrintSingle((t, a, b) => t.FloatOperation(TermKind.FloatSubtract, b, a))).IsEqualTo("P_1 - P_0");
 			await Assert.That(Print(real, [Game.Int32], t => t.ConvertIntegerToFloat(true, t.Argument(1, Game.Int32), 32))).IsEqualTo("P_0");
 			await Assert.That(Print(Game.Int32, [real], t => t.ConvertFloatToSigned(t.Argument(1, real), 32))).IsEqualTo("(int)P_0");
+			await Assert.That(Print(real, [unsigned], t => t.ConvertFloat(t.ConvertIntegerToFloat(false, t.Argument(1, unsigned), 64), 32))).IsEqualTo("(float)(double)P_0");
+			await Assert.That(fixture.FindReason(AddMethod(real, unsigned), (t, r) => t.ConvertIntegerToFloat(false, t.Argument(1, unsigned), 32))).IsEqualTo(StubReason.NotExpressible).Because("IL rounds an unsigned 64-bit number twice");
 			await Assert.That(Print(Game.Boolean, [real, real], t => t.ZeroExtend(t.FloatCompare(TermKind.FloatGreaterOrEqual, t.Argument(1, real), t.Argument(2, real)), 8))).IsEqualTo("P_0 >= P_1");
 			await Assert.That(Print(Game.Boolean, [real, real], t => t.ZeroExtend(t.Not(t.FloatCompare(TermKind.FloatGreater, t.Argument(1, real), t.Argument(2, real))), 8))).IsEqualTo("!(P_0 > P_1)").Because("that is not the same for a value that is not a number");
 			await Assert.That(fixture.FindReason(AddMethod(real, real), (t, r) => t.Xor(t.Argument(1, real), t.Constant(0x80000000, 32)))).IsEqualTo(StubReason.NotExpressible).Because("the decompiler would print another number for zero");

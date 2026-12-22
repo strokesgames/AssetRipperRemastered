@@ -85,13 +85,13 @@ internal sealed class FloatExpressions
 	}
 
 	/// <summary>
-	/// Converts an integer. One of 65 bits is an unsigned number of 64.
+	/// Converts an integer. One of 65 bits is an unsigned number of 64, which IL only converts to 64 bits in one step.
 	/// </summary>
 	private IlExpression BuildConversion(Term term)
 	{
 		Term integer = term.Arguments[0];
 		CilOpCode conversion = term.Width == 32 ? CilOpCodes.Conv_R4 : CilOpCodes.Conv_R8;
-		if (integer.Width == 65 && integer.Kind is TermKind.ZeroExtend)
+		if (term.Width == 64 && integer.Width == 65 && integer.Kind is TermKind.ZeroExtend)
 		{
 			return builder.Integers.Build(integer.Arguments[0], 64, false, true).Then(CilOpCodes.Conv_R_Un).Then(conversion);
 		}

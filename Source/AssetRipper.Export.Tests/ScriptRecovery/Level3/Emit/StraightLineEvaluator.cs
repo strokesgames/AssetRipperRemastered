@@ -215,8 +215,9 @@ internal sealed class StraightLineEvaluator
 
 	private void Initialize(int index, ManagedType type)
 	{
-		// A static constructor does not run itself again.
-		if (type.HasStaticConstructor && !(method.Owner == type && method.Definition is { IsStatic: true, IsConstructor: true }))
+		// A static constructor does not run itself again, and Unity runs some before all other code.
+		bool isRunning = method.Owner == type && method.Definition is { IsStatic: true, IsConstructor: true };
+		if (type.HasStaticConstructor && !isRunning && !type.Definition!.CustomAttributes.Any(a => a.Constructor?.DeclaringType?.Name == "Il2CppEagerStaticClassConstructionAttribute"))
 		{
 			recorder.InitializeClass(index, type);
 		}
@@ -298,11 +299,10 @@ internal sealed class StraightLineEvaluator
 				return;
 			case CilCode.Conv_R4 or CilCode.Conv_R8:
 				int width = code is CilCode.Conv_R4 ? 32 : 64;
-				PushFloat(slot.IsFloat ? terms.ConvertFloat(b, width) : terms.ConvertIntegerToFloat(!slot.IsUnsigned, b, width));
+				PushFloat(slot.IsFloat ? terms.ConvertFloat(b, width) : terms.ConvertIntegerToFloat(true, b, width));
 				return;
 			case CilCode.Conv_R_Un when !slot.IsFloat:
-				// A conversion to a real width always follows, and there is only one rounding.
-				stack.Push(new Slot(b, false, true));
+				PushFloat(terms.ConvertIntegerToFloat(false, b, 64));
 				return;
 			case CilCode.Conv_I1 or CilCode.Conv_I2 or CilCode.Conv_I4 when !slot.IsFloat:
 				Push(terms.SignExtend(terms.Truncate(b, code switch { CilCode.Conv_I1 => 8, CilCode.Conv_I2 => 16, _ => 32 }), 32));
@@ -324,7 +324,7 @@ internal sealed class StraightLineEvaluator
 	{
 		Term a = first.Value;
 		Term b = second.Value;
-		if (first.IsUnsigned || second.IsUnsigned || first.IsFloat != second.IsFloat)
+		if (first.IsFloat != second.IsFloat)
 		{
 			throw new NotSupportedException(code.ToString());
 		}
@@ -420,7 +420,7 @@ internal sealed class StraightLineEvaluator
 	{
 		CheckType(type);
 		Slot slot = stack.Pop();
-		if (slot.IsUnsigned || slot.IsFloat != type.Kind is ManagedTypeKind.Float || slot.Value.Width < type.Width || (type.Kind is ManagedTypeKind.Float && slot.Value.Width != type.Width))
+		if (slot.IsFloat != type.Kind is ManagedTypeKind.Float || slot.Value.Width < type.Width || (type.Kind is ManagedTypeKind.Float && slot.Value.Width != type.Width))
 		{
 			throw new NotSupportedException($"{slot.Value} as {type}");
 		}
@@ -455,12 +455,12 @@ internal sealed class StraightLineEvaluator
 
 	private void Push(Term value)
 	{
-		stack.Push(new Slot(value, false, false));
+		stack.Push(new Slot(value, false));
 	}
 
 	private void PushFloat(Term value)
 	{
-		stack.Push(new Slot(value, true, false));
+		stack.Push(new Slot(value, true));
 	}
 
 	/// <summary>
@@ -468,6 +468,5 @@ internal sealed class StraightLineEvaluator
 	/// </summary>
 	/// <param name="Value">The value.</param>
 	/// <param name="IsFloat">Whether it is a floating-point number.</param>
-	/// <param name="IsUnsigned">Whether it is an integer that becomes a floating-point number as an unsigned one.</param>
-	private readonly record struct Slot(Term Value, bool IsFloat, bool IsUnsigned);
+	private readonly record struct Slot(Term Value, bool IsFloat);
 }
