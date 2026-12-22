@@ -173,7 +173,8 @@ Lists are sorted, so the report is deterministic even though bodies are filled i
 
 ## Extension points used
 
-- `IL2CppManager.RecoveryOutputFormat` is set in `ExportHandler`'s static constructor with `??=`, so a host that installs its own format keeps it.
+- `IL2CppManager.RecoveryOutputFormat` is a factory that creates one output format per load. `ExportHandler`'s static constructor sets it with `??=`, so a host that installs its own factory keeps it. The factory must return a new format every time: Cpp2IL's output formats remember every module they built, so a shared format would keep every loaded game in memory.
+- After the assemblies are built, `Cpp2IlStaticCaches` removes the game from the private static cache of Cpp2IL's `WriteBarrierRecovery`, which native analysis fills and never clears. The cache is reached by reflection. If a later version of Cpp2IL renames it, loading still works, but games stay in memory again, and a test fails.
 - `Level3Processor` is added to `ExportHandler.GetProcessors()` at Level 3, before Just Make It Compile.
 - `Level3OutputFormat.TryGetRecoveredBody` and `GetReport` expose the results by assembly and method.
 
@@ -187,4 +188,5 @@ Lists are sorted, so the report is deterministic even though bodies are filled i
 | `ScriptRecovery/Level3/Level3Processor.cs` | Report completion, Mono handling, serialization check |
 | `ScriptRecovery/Level3/Level3RecoveryReport.cs` | Confidence classes and thread-safe statistics |
 | `ScriptRecovery/CompilerPatterns.cs` | Shared compiler pattern helpers (auto-properties, field-like events, state machines) |
+| `Import/Structure/Assembly/Managers/Cpp2IlStaticCaches.cs` | Releases a loaded game from Cpp2IL's private static cache |
 | `Processing/Assemblies/NullRefReturnProcessor.cs` | Now also patches by-reference return stubs at Level 3 |

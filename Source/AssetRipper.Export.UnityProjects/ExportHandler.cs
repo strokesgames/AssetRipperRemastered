@@ -31,7 +31,7 @@ public class ExportHandler
 	static ExportHandler()
 	{
 		// Level 3 method recovery for IL2CPP games. A host that installs its own recovery format keeps it.
-		IL2CppManager.RecoveryOutputFormat ??= new Level3OutputFormat();
+		IL2CppManager.RecoveryOutputFormat ??= () => new Level3OutputFormat();
 	}
 
 	protected FullConfiguration Settings { get; }

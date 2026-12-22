@@ -29,11 +29,20 @@ public sealed class IL2CppManager : BaseManager
 		new MethodOverrideNameFixer(),
 	];
 
-	public static AsmResolverDllOutputFormatDefault DefaultOutputFormat { get; } = new();
+	/// <summary>
+	/// A new output format on every access, because a format keeps the modules it built in memory.
+	/// </summary>
+	public static AsmResolverDllOutputFormatDefault DefaultOutputFormat => new();
 
 	public static List<Cpp2IlProcessingLayer>? RecoveryProcessingLayers { get; set; }
 
-	public static AsmResolverDllOutputFormat? RecoveryOutputFormat { get; set; }
+	/// <summary>
+	/// Creates the output format of one load at <see cref="ScriptContentLevel.Level3"/>.
+	/// </summary>
+	/// <remarks>
+	/// It must return a new format every time, because a format keeps the modules it built in memory.
+	/// </remarks>
+	public static Func<AsmResolverDllOutputFormat>? RecoveryOutputFormat { get; set; }
 
 	public static event Action? ClearStaticState;
 
@@ -101,10 +110,18 @@ public sealed class IL2CppManager : BaseManager
 		}
 
 		AsmResolverDllOutputFormat outputFormat = contentLevel == ScriptContentLevel.Level3
-			? RecoveryOutputFormat ?? DefaultOutputFormat
+			? RecoveryOutputFormat?.Invoke() ?? DefaultOutputFormat
 			: DefaultOutputFormat;
 
-		List<AssemblyDefinition> assemblies = outputFormat.BuildAssemblies(Cpp2IlApi.CurrentAppContext);
+		List<AssemblyDefinition> assemblies;
+		try
+		{
+			assemblies = outputFormat.BuildAssemblies(Cpp2IlApi.CurrentAppContext);
+		}
+		finally
+		{
+			Cpp2IlStaticCaches.Forget(Cpp2IlApi.CurrentAppContext);
+		}
 
 		foreach (AssemblyDefinition assembly in assemblies)
 		{
