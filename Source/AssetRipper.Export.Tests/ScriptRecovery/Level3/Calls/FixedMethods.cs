@@ -10,6 +10,7 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Calls;
 internal sealed class FixedMethods : IGameMethods
 {
 	private readonly SortedDictionary<ulong, ImmutableArray<ManagedMethod>> owners = [];
+	private readonly Dictionary<ManagedMethod, ulong> unlisted = [];
 
 	/// <summary>
 	/// Puts methods at an address.
@@ -19,8 +20,20 @@ internal sealed class FixedMethods : IGameMethods
 		owners.Add(address, methods);
 	}
 
+	/// <summary>
+	/// Puts an instance of a generic method at an address without listing it there, because the metadata never names it.
+	/// </summary>
+	public void AddUnlisted(ulong address, ManagedMethod method)
+	{
+		unlisted.Add(method, address);
+	}
+
 	public ulong? GetAddress(ManagedMethod method)
 	{
+		if (unlisted.TryGetValue(method, out ulong shared))
+		{
+			return shared;
+		}
 		foreach ((ulong address, ImmutableArray<ManagedMethod> methods) in owners)
 		{
 			if (methods.Contains(method))

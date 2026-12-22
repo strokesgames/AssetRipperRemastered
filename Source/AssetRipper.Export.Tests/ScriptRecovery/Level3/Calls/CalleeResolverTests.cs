@@ -233,12 +233,76 @@ internal class CalleeResolverTests
 		}
 	}
 
+	/// <summary>
+	/// Instances for reference types share their code, and only the ones that the metadata names are listed as owners.
+	/// </summary>
+	[Test]
+	public async Task TheObjectTellsWhichInstanceOfSharedCodeItIs()
+	{
+		TypeDefinition box = Game.FindType("Box`1").Definition!;
+		// With this, a box of units can be used as a box of objects, as it is for many delegates.
+		box.GenericParameters[0].Attributes = GenericParameterAttributes.Covariant;
+		ManagedMethod ofObjects = GetInstance(box, "Get", Game.Model.ObjectType);
+		ManagedMethod ofUnits = GetInstance(box, "Get", Game.Unit);
+		ManagedMethod ofTexts = GetInstance(box, "Get", Game.Model.StringType);
+		methods.Add(Address, ofObjects);
+		methods.AddUnlisted(Address, ofUnits);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Resolve(ofUnits.Owner).Method).IsSameReferenceAs(ofUnits);
+			await Assert.That(Resolve(ofObjects.Owner).Method).IsSameReferenceAs(ofObjects);
+			await Assert.That(FindReason(ofTexts.Owner)).IsEqualTo(StubReason.NoMatchingCallee).Because("the code for texts is somewhere else");
+			await Assert.That(FindReason(Game.Unit)).IsEqualTo(StubReason.NoMatchingCallee);
+		}
+
+		CalleeResolution Resolve(ManagedType receiver)
+		{
+			return CreateResolver(methods).Resolve(new CallSite(caller, 0, Address, new RegisterArguments(terms).Set(Register.RCX, terms.Argument(9, receiver))));
+		}
+
+		StubReason? FindReason(ManagedType receiver)
+		{
+			return CalleeResolverTests.FindReason(CreateResolver(methods), caller, new RegisterArguments(terms).Set(Register.RCX, terms.Argument(9, receiver)));
+		}
+	}
+
+	[Test]
+	public async Task SharedCodeWithoutAnObjectNeedsAMethodInfo()
+	{
+		ManagedMethod create = AddStatic("Create", Game.Int32);
+		create.Definition.GenericParameters.Add(new AsmResolver.DotNet.GenericParameter("T"));
+		ManagedMethod ofObjects = Game.Model.GetManagedMethod(create.Owner, create.Definition, [Game.Model.ObjectType]);
+		ManagedMethod ofNumbers = Game.Model.GetManagedMethod(create.Owner, create.Definition, [Game.Int32]);
+		methods.Add(Address, ofObjects);
+		methods.Add(Address + 0x10, ofNumbers);
+		CalleeResolver resolver = CreateResolver(methods);
+		arguments.Set(Register.RCX, terms.Argument(2, Game.Int32));
+
+		StubReason? without = FindReason(caller);
+		CalleeResolution number = resolver.Resolve(new CallSite(caller, 0, Address + 0x10, arguments));
+		arguments.Set(Register.RDX, terms.MethodHandle(ofObjects));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(without).IsEqualTo(StubReason.AmbiguousCallee).Because("it could be the instance for any class");
+			await Assert.That(number.Method).IsSameReferenceAs(ofNumbers).Because("every value type has code of its own");
+			await Assert.That(Resolve(caller).Method).IsSameReferenceAs(ofObjects);
+		}
+	}
+
 	[Test]
 	public async Task GenericCodeIsNotResolved()
 	{
 		methods.Add(Address, Game.FindMethod("Box`1", "Get"));
 
 		await Assert.That(FindReason(caller)).IsEqualTo(StubReason.GenericCode);
+	}
+
+	private ManagedMethod GetInstance(TypeDefinition type, string name, ManagedType argument)
+	{
+		ManagedType owner = Game.Model.GetManagedType(type.MakeGenericInstanceType(false, [argument.Signature]));
+		return Game.Model.GetManagedMethod(owner, type.Methods.Single(m => m.Name == name), []);
 	}
 
 	private ManagedMethod AddStatic(string name, params ManagedType[] parameters)

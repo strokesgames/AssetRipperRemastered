@@ -11,9 +11,15 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 /// Resolves direct calls with the evidence at the call site.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The rules are tried in the order of <see cref="CalleeEvidence"/>, and the first one that leaves exactly one method decides. A
 /// method whose arguments cannot be read, for example because the layout of a structure is not known, is never ruled out, so it
 /// keeps the call unresolved unless the caller passes the <c>MethodInfo</c> of another one.
+/// </para>
+/// <para>
+/// The instances of a generic method for reference types and enums share their code, and the owners of an address only include the
+/// instances that the metadata names. Without a <c>MethodInfo</c>, the type of the object has to say which instance it is.
+/// </para>
 /// </remarks>
 internal sealed class CalleeResolver : ICalleeResolver
 {
@@ -58,7 +64,14 @@ internal sealed class CalleeResolver : ICalleeResolver
 		}
 		// The convention says why it cannot place the arguments, which is the better reason.
 		MethodPlacement placement = GetPlacement(owner) ?? convention.GetPlacement(owner);
-		return new CalleeResolution(owner, Read(site, owner, placement), CalleeEvidence.SoleOwner);
+		ImmutableArray<Term> arguments = Read(site, owner, placement);
+		if (site.Arguments.ReadMethodInfo(placement) is { Kind: TermKind.MethodHandle } handle && handle.Tag == owner)
+		{
+			return new CalleeResolution(owner, arguments, CalleeEvidence.SoleOwner);
+		}
+		return FindInstance(site, owner, arguments) is { } instance
+			? Accept(instance, arguments, CalleeEvidence.SoleOwner)
+			: throw new StubException(StubReason.NoMatchingCallee, owner.ToString());
 	}
 
 	private CalleeResolution? ResolveByMethodInfo(CallSite site, ImmutableArray<ManagedMethod> owners)
@@ -78,15 +91,19 @@ internal sealed class CalleeResolver : ICalleeResolver
 	private CalleeResolution ResolveByArguments(CallSite site, ImmutableArray<ManagedMethod> owners)
 	{
 		List<(ManagedMethod Method, ImmutableArray<Term>? Arguments)> possible = [];
+		HashSet<ManagedMethod> found = [];
 		foreach (ManagedMethod owner in owners)
 		{
 			if (GetPlacement(owner) is not { } placement)
 			{
 				possible.Add((owner, null));
 			}
-			else if (site.Arguments.Read(placement) is { } arguments && ArgumentFit.IsPossible(model, owner, arguments))
+			else if (site.Arguments.Read(placement) is { } arguments
+				&& FindInstance(site, owner, arguments) is { } method
+				&& ArgumentFit.IsPossible(model, method, arguments)
+				&& found.Add(method))
 			{
-				possible.Add((owner, arguments));
+				possible.Add((method, arguments));
 			}
 		}
 		if (possible.Count == 0)
@@ -95,7 +112,7 @@ internal sealed class CalleeResolver : ICalleeResolver
 		}
 		if (possible is [(ManagedMethod only, { } onlyArguments)])
 		{
-			return new CalleeResolution(only, onlyArguments, CalleeEvidence.ArgumentTypes);
+			return Accept(only, onlyArguments, CalleeEvidence.ArgumentTypes);
 		}
 		if (possible.Where(p => IsChainedConstructor(site.Caller, p.Method)).ToArray() is [(ManagedMethod constructor, { } constructorArguments)]
 			&& VirtualMethods.IsThis(site.Caller, constructorArguments[0]))
@@ -104,6 +121,47 @@ internal sealed class CalleeResolver : ICalleeResolver
 		}
 		bool isOnlyOneAccessible = possible.Count(p => IsAccessible(site.Caller, p.Method, p.Arguments)) == 1;
 		throw new StubException(isOnlyOneAccessible ? StubReason.CalleeKnownOnlyByAccessibility : StubReason.AmbiguousCallee, $"{possible.Count} methods");
+	}
+
+	/// <summary>
+	/// The instance of a method for the type that the object really has. Null if the object has no such method, or if the code of its
+	/// method is somewhere else.
+	/// </summary>
+	private ManagedMethod? FindInstance(CallSite site, ManagedMethod owner, ImmutableArray<Term> arguments)
+	{
+		if (!owner.HasThis || owner.Owner is not { Kind: ManagedTypeKind.Reference, GenericArguments.IsEmpty: false } || StaticTypes.Find(model, arguments[0]) is not { } type)
+		{
+			return owner;
+		}
+		for (ManagedType? current = type; current is not null; current = model.GetBaseType(current))
+		{
+			if (current.Definition == owner.Owner.Definition)
+			{
+				ManagedMethod instance = current == owner.Owner ? owner : model.GetManagedMethod(current, owner.Definition, owner.GenericArguments);
+				return instance == owner || methods.GetAddress(instance) == site.Target ? instance : null;
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// Accepts a method that nothing names directly, unless it could just as well be another instance with the same code.
+	/// </summary>
+	private CalleeResolution Accept(ManagedMethod method, ImmutableArray<Term> arguments, CalleeEvidence evidence)
+	{
+		// FindInstance has already found the arguments of the type if the type of the object is known.
+		bool isTypeKnown = method.HasThis && StaticTypes.Find(model, arguments[0]) is not null;
+		return method.GenericArguments.Any(IsShared) || (!isTypeKnown && method.Owner.GenericArguments.Any(IsShared))
+			? throw new StubException(StubReason.AmbiguousCallee, "shared generic code")
+			: new CalleeResolution(method, arguments, evidence);
+	}
+
+	/// <summary>
+	/// Whether instances for a type share their code with instances for other types.
+	/// </summary>
+	private static bool IsShared(ManagedType argument)
+	{
+		return argument.Kind is ManagedTypeKind.Reference || argument.IsEnum || argument.GenericArguments.Any(IsShared);
 	}
 
 	private static ImmutableArray<Term> Read(CallSite site, ManagedMethod method, MethodPlacement placement)
