@@ -1,5 +1,7 @@
+using AssetRipper.Export.Modules.Models;
 using AssetRipper.Export.Modules.Models.Characters;
 using AssetRipper.Export.Modules.Models.Characters.Skins;
+using AssetRipper.Numerics;
 using AssetRipper.Primitives;
 using AssetRipper.SourceGenerated.Classes.ClassID_137;
 using AssetRipper.SourceGenerated.Classes.ClassID_4;
@@ -7,6 +9,7 @@ using AssetRipper.SourceGenerated.Classes.ClassID_43;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Subclasses.MeshBlendShape;
 using AssetRipper.SourceGenerated.Subclasses.MeshBlendShapeVertex;
+using SharpGLTF.Materials;
 using SharpGLTF.Schema2;
 using System.Numerics;
 using Mesh = SharpGLTF.Schema2.Mesh;
@@ -106,19 +109,19 @@ internal class BlendShapesTests
 	}
 
 	/// <summary>
-	/// The file stores equal vertices once. When only a blend shape tells them apart, one of the movements is lost, and that is reported.
+	/// The file stores equal vertices once. The mesh is prepared so that this costs nothing, and if it ever does, it is not silent.
 	/// </summary>
 	[Test]
-	public async Task LostMovementIsReported()
+	public async Task LostMovementIsNoticed()
 	{
-		ModelTestGame game = new();
-		IMesh mesh = game.CreateMesh("Face", ModelTestGame.CreateTriangles(new(0, 0, 0), new(0, 1, 0), new(1, 0, 0), new(0, 0, 0), new(1, 0, 0), new(0, -1, 0)));
+		IMesh mesh = new ModelTestGame().CreateMesh("Face", ModelTestGame.CreateTriangles(new(0, 0, 0), new(0, 1, 0), new(1, 0, 0), new(0, 0, 0), new(1, 0, 0), new(0, -1, 0)));
 		mesh.AddBlendShape("Open", (3, -Up));
-		AddCharacter(game, mesh, out ITransform root);
+		MeshData.TryMakeFromMesh(mesh, out MeshData data);
+		MorphTargetWriter writer = new(BlendShapes.Read(mesh, 6, out _)!);
 
-		SkinTestFile file = SkinTestFile.CreatePrefab(root);
+		GlbSubMeshBuilder.BuildSubMeshes(new[] { (mesh.SubMeshes[0], new MaterialBuilder()) }, mesh.Is16BitIndices(), data, Transformation.Identity, Transformation.Identity, writer);
 
-		await Assert.That(file.Report).Contains("1 skinned mesh lacks blend shapes because some vertices are equal at rest but move differently: Body");
+		await Assert.That(writer.Problem).IsEqualTo("some vertices are equal at rest but move differently");
 	}
 
 	[Test]

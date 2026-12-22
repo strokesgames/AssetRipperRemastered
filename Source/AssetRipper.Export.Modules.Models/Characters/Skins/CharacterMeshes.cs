@@ -73,7 +73,7 @@ internal sealed class CharacterMeshes(IModelAssets assets)
 		IMaterial?[] materials = variant.Materials;
 		(ISubMesh, MaterialBuilder)[] subMeshes = mesh.SubMeshes.Select((subMesh, i) => (subMesh, assets.GetOrMakeMaterial(i < materials.Length ? materials[i] : null))).ToArray();
 		MorphTargetWriter? writer = shapes is null ? null : new(shapes);
-		IMeshBuilder<MaterialBuilder> builder = GlbSubMeshBuilder.BuildSubMeshes(subMeshes, mesh.Is16BitIndices(), TriangleKeeper.Prepare(meshData, shapes), Transformation.Identity, Transformation.Identity, writer);
+		IMeshBuilder<MaterialBuilder> builder = GlbSubMeshBuilder.BuildSubMeshes(subMeshes, mesh.Is16BitIndices(), MeshPreparation.Prepare(meshData, shapes), Transformation.Identity, Transformation.Identity, writer);
 		builder.Name = variant.IsHidden ? mesh.Name + SkinnedRenderer.HiddenSuffix : mesh.Name;
 		if (writer is null || !writer.TryFinish(builder))
 		{

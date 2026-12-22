@@ -3,14 +3,15 @@ using AssetRipper.SourceGenerated.Classes.ClassID_137;
 using AssetRipper.SourceGenerated.Classes.ClassID_4;
 using AssetRipper.SourceGenerated.Classes.ClassID_43;
 using AssetRipper.SourceGenerated.Extensions;
+using SharpGLTF.Schema2;
 using System.Numerics;
 
 namespace AssetRipper.Export.Tests.Models.Characters.Skins;
 
 /// <summary>
-/// Triangles that SharpGLTF drops although the game shows them.
+/// Vertices that SharpGLTF merges and triangles that it drops, although the game shows a difference.
 /// </summary>
-internal class TriangleKeeperTests
+internal class MeshPreparationTests
 {
 	/// <summary>
 	/// The mesh "Hair2" of a real game has 112 such triangles among its 682.
@@ -49,7 +50,8 @@ internal class TriangleKeeperTests
 	{
 		ModelTestGame game = new();
 		ITransform root = game.CreateObject("Character");
-		IMesh mesh = game.CreateMesh("Eyelid", ModelTestGame.CreateTriangles(new(-3, 1, 0), new(-3, 1, 0), new(5, 0, 0)));
+		// The corners are at one place, but not equal.
+		IMesh mesh = game.CreateMesh("Eyelid", ModelTestGame.CreateTriangles(new(-3, 1, 0), new(-3, 1, 0), new(5, 0, 0)) with { UV0 = [new(0, 0), new(0, 1), new(1, 0)] });
 		mesh.AddBlendShape("Close", (movingCorner, new Vector3(0, -2, 0)));
 		ISkinnedMeshRenderer renderer = game.AddSkinnedMesh(game.CreateObject("Body", root), mesh);
 		renderer.BlendShapeWeights!.Add(100);
@@ -84,6 +86,55 @@ internal class TriangleKeeperTests
 		SkinTestFile file = SkinTestFile.CreatePrefab(root);
 
 		await Assert.That(file.GetCorners("Body")).IsEquivalentTo(SkinTestMesh.Triangle);
+	}
+
+	/// <summary>
+	/// 28 meshes of one installed game have equal vertices whose normals a blend shape turns in different ways.
+	/// </summary>
+	[Test]
+	public async Task EqualVerticesKeepTheirOwnBlendShapes()
+	{
+		ModelTestGame game = new();
+		ITransform root = game.CreateObject("Character");
+		MeshData data = ModelTestGame.CreateTriangles(new(0, 0, 0), new(0, 1, 0), new(1, 0, 0), new(0, 0, 0), new(1, 0, 0), new(0, -1, 0)) with
+		{
+			Normals = Enumerable.Repeat(Vector3.UnitZ, 6).ToArray(),
+		};
+		IMesh mesh = game.CreateMesh("Face", data);
+		mesh.AddBlendShape("Open", (0, new Vector3(0, 0, 1)), (3, new Vector3(0, 0, 1)), (4, new Vector3(0, 0, 2)));
+		mesh.Shapes!.Vertices[0].Normal.CopyValues(new Vector3(0, 0.5f, 0));
+		mesh.Shapes.Vertices[1].Normal.CopyValues(new Vector3(0, -0.5f, 0));
+		game.AddSkinnedMesh(game.CreateObject("Body", root), mesh).BlendShapeWeights!.Add(100);
+
+		SkinTestFile file = SkinTestFile.CreatePrefab(root);
+
+		MeshPrimitive primitive = file.Content.LogicalMeshes.Single().Primitives.Single();
+		Vector3[] corners = file.GetCorners("Body");
+		Vector3[] expected = [new(0, 0, 1), new(0, 1, 0), new(1, 0, 0), new(0, 0, 1), new(1, 0, 2), new(0, -1, 0)];
+		using (Assert.Multiple())
+		{
+			await Assert.That(corners.Zip(expected, Vector3.Distance).Max()).IsLessThan(0.000001f);
+			// The exporter turns the triangles around, so the vertices come out in the opposite order.
+			await Assert.That(string.Join(' ', primitive.GetMorphTargetAccessors(0)["NORMAL"].AsVector3Array().Select(normal => normal.Y))).IsEqualTo("0 0 0.5 0 0 -0.5");
+			await Assert.That(file.Report).IsEqualTo("1 skinned mesh has no skeleton because the mesh has no weights: Body");
+		}
+	}
+
+	/// <summary>
+	/// Only vertices that would lose something are kept apart.
+	/// </summary>
+	[Test]
+	public async Task EqualVerticesThatMoveTogetherAreStoredOnce()
+	{
+		ModelTestGame game = new();
+		ITransform root = game.CreateObject("Character");
+		IMesh mesh = game.CreateMesh("Face", ModelTestGame.CreateTriangles(new(0, 0, 0), new(0, 1, 0), new(1, 0, 0), new(0, 0, 0), new(1, 0, 0), new(0, -1, 0)));
+		mesh.AddBlendShape("Open", (0, new Vector3(0, 0, 1)), (3, new Vector3(0, 0, 1)));
+		game.AddSkinnedMesh(game.CreateObject("Body", root), mesh);
+
+		SkinTestFile file = SkinTestFile.CreatePrefab(root);
+
+		await Assert.That(file.Content.LogicalMeshes.Single().Primitives.Single().GetVertexAccessor("POSITION").Count).IsEqualTo(4);
 	}
 
 	[Test]
