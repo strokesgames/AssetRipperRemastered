@@ -8,6 +8,7 @@ Design notes, specifications and validation reports for the features AssetRipper
 |---|---|
 | [AndroidApkObbImport.md](AndroidApkObbImport.md) | Loading an APK with its main and patch OBB files: the GUI, the HTTP API, the validation rules and the tests with a real split build. |
 | [UnityPackageExport.md](UnityPackageExport.md) | Exporting a game as one `.unitypackage`: the package format, GUID handling, limitations and the import check in Unity. |
+| [CharactersInGlbModels.md](CharactersInGlbModels.md) | Skeletons, skins, blend shapes and animations in the GLB files of Export Primary Content: what is exported, how to use the files in Blender, the log lines, the limits and the comparison with Unity. |
 | [ExportControls.md](ExportControls.md) | Pausing, resuming and cancelling exports, the staging folder that makes cancelling safe, and the HTTP API. |
 | [Unity7CoreClrSupport.md](Unity7CoreClrSupport.md) | Unity 7's new file formats, CoreCLR game detection and loading, the Unity 7 warning, and the re-import into Unity 7 (experimental). |
 | [Unity6PlayerSettings.md](Unity6PlayerSettings.md) | Reading PlayerSettings (ProjectSettings.asset) from Unity 6 players: the release-only field that the type trees lack, the iOS thermal settings in newer 6000.3 releases, and how the corrected layouts are chosen. |
