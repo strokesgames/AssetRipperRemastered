@@ -54,6 +54,7 @@ internal sealed class CharacterReport
 		return finding switch
 		{
 			CharacterFinding.RigidMesh => count == 1 ? "1 skinned mesh has no skeleton" : $"{count} skinned meshes have no skeleton",
+			CharacterFinding.IncompleteSkeleton => count == 1 ? "1 skinned mesh has an incomplete skeleton" : $"{count} skinned meshes have an incomplete skeleton",
 			CharacterFinding.LeftOutMesh => count == 1 ? "1 skinned mesh is left out" : $"{count} skinned meshes are left out",
 			CharacterFinding.HiddenMesh => count == 1 ? "1 skinned mesh is marked as hidden" : $"{count} skinned meshes are marked as hidden",
 			CharacterFinding.LeftOutBlendShapes => count == 1 ? "1 skinned mesh lacks blend shapes" : $"{count} skinned meshes lack blend shapes",

@@ -1,4 +1,5 @@
 using AssetRipper.Assets;
+using AssetRipper.Export.Modules.Models.Characters.Skins;
 using AssetRipper.Import.Logging;
 using AssetRipper.IO.Files;
 
@@ -17,7 +18,7 @@ public static class CharacterModelExporter
 	/// <summary>
 	/// What is added to the hierarchy of a file, in this order. Clips come after the meshes, because they look for them.
 	/// </summary>
-	private static readonly ICharacterStep[] DefaultSteps = [];
+	private static readonly ICharacterStep[] DefaultSteps = [new SkinStep()];
 
 	/// <summary>
 	/// Exports the hierarchies of some assets into one file.

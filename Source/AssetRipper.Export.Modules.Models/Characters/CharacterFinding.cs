@@ -10,6 +10,10 @@ internal enum CharacterFinding
 	/// </summary>
 	RigidMesh,
 	/// <summary>
+	/// A skinned mesh has vertices whose bone does not exist any more. They are at the origin of the scene, as in the game.
+	/// </summary>
+	IncompleteSkeleton,
+	/// <summary>
 	/// A skinned mesh is not in the file.
 	/// </summary>
 	LeftOutMesh,

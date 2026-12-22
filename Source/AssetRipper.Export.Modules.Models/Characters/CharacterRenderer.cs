@@ -14,7 +14,7 @@ namespace AssetRipper.Export.Modules.Models.Characters;
 /// </param>
 /// <param name="MovedBy">
 /// The Transforms that move the mesh directly: the bones that it uses, or <paramref name="Transform"/> when it became a rigid
-/// mesh. A clip also moves the mesh when it moves a parent of one of them.
+/// mesh. A clip also moves the mesh when it moves a parent of one of them. Empty when nothing in the file moves the mesh.
 /// </param>
 /// <param name="BlendShapes">The morph targets of the mesh in the file, or null when it has none.</param>
 /// <param name="IsHidden">Whether the game does not show the renderer, because it or its object is off.</param>

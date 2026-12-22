@@ -6,6 +6,7 @@ using AssetRipper.Export.Modules.Textures;
 using AssetRipper.Numerics;
 using AssetRipper.Primitives;
 using AssetRipper.SourceGenerated.Classes.ClassID_1;
+using AssetRipper.SourceGenerated.Classes.ClassID_137;
 using AssetRipper.SourceGenerated.Classes.ClassID_18;
 using AssetRipper.SourceGenerated.Classes.ClassID_2;
 using AssetRipper.SourceGenerated.Classes.ClassID_21;
@@ -43,6 +44,7 @@ public static class GlbLevelBuilder
 		BuildParameters parameters = new BuildParameters(isScene);
 		CharacterModel model = new(new SceneBuilder(), parameters, isScene);
 		AddAssets(model.Scene, parameters with { Characters = model }, assets);
+		model.ConnectNodes();
 		return model;
 	}
 
@@ -80,7 +82,7 @@ public static class GlbLevelBuilder
 		Transformation globalInverseTransform = parentGlobalInverseTransform * localInverseTransform;
 
 		string nodeName = parameters.Characters?.NodeNames.Add(gameObject.Name) ?? gameObject.Name;
-		NodeBuilder node = parentNode is null ? new NodeBuilder(nodeName) : parentNode.CreateNode(nodeName);
+		NodeBuilder node = parentNode is null || parameters.Characters is not null ? new NodeBuilder(nodeName) : parentNode.CreateNode(nodeName);
 		if (parentNode is not null || parameters.IsScene)
 		{
 			node.LocalTransform = new SharpGLTF.Transforms.AffineTransform(
@@ -97,14 +99,14 @@ public static class GlbLevelBuilder
 				default);
 		}
 		sceneBuilder.AddNode(node);
-		parameters.Characters?.AddNode(transform, node);
+		parameters.Characters?.AddNode(transform, node, parentNode);
 
 		if (gameObject.TryGetComponent(out IMeshFilter? meshFilter)
 			&& meshFilter.TryGetMesh(out IMesh? mesh)
 			&& mesh.IsSet()
 			&& parameters.TryGetOrMakeMeshData(mesh, out MeshData meshData))
 		{
-			if (gameObject.TryGetComponent(out IRenderer? meshRenderer))
+			if (gameObject.TryGetComponent(out IRenderer? meshRenderer) && !parameters.IsCharacter(meshRenderer))
 			{
 				if (ReferencesDynamicMesh(meshRenderer))
 				{
@@ -200,6 +202,11 @@ public static class GlbLevelBuilder
 		/// The model that remembers the nodes, or null for a file without characters.
 		/// </summary>
 		public CharacterModel? Characters { get; init; }
+
+		/// <summary>
+		/// Whether a renderer comes later with its skeleton. It does not use the mesh of the object's MeshFilter.
+		/// </summary>
+		public bool IsCharacter(IRenderer renderer) => Characters is not null && renderer is ISkinnedMeshRenderer { MeshP: not null };
 
 		public BuildParameters(bool isScene) : this(new MaterialBuilder("DefaultMaterial"), new(), new(), new(), isScene) { }
 		public bool TryGetOrMakeMeshData(IMesh mesh, out MeshData meshData)

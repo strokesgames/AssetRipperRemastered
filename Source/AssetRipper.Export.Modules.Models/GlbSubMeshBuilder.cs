@@ -1,4 +1,5 @@
-﻿using AssetRipper.Numerics;
+﻿using AssetRipper.Export.Modules.Models.Characters.Skins;
+using AssetRipper.Numerics;
 using AssetRipper.SourceGenerated.Enums;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Subclasses.SubMesh;
@@ -13,9 +14,9 @@ namespace AssetRipper.Export.Modules.Models;
 
 internal static class GlbSubMeshBuilder
 {
-	public static IMeshBuilder<MaterialBuilder> BuildSubMeshes(ArraySegment<ValueTuple<ISubMesh, MaterialBuilder>> subMeshes, bool is16BitIndices, MeshData meshData, Transformation transform, Transformation inverseTransform)
+	public static IMeshBuilder<MaterialBuilder> BuildSubMeshes(ArraySegment<ValueTuple<ISubMesh, MaterialBuilder>> subMeshes, bool is16BitIndices, MeshData meshData, Transformation transform, Transformation inverseTransform, MorphTargetWriter? morphTargets = null)
 	{
-		BuildSubMeshParameters parameters = new BuildSubMeshParameters(subMeshes, is16BitIndices, meshData, transform, inverseTransform);
+		BuildSubMeshParameters parameters = new BuildSubMeshParameters(subMeshes, is16BitIndices, meshData, transform, inverseTransform, morphTargets);
 		switch (meshData.GetMeshType())
 		{
 			case GlbMeshType.Position | GlbMeshType.Empty | GlbMeshType.Empty:
@@ -140,7 +141,12 @@ internal static class GlbSubMeshBuilder
 		for (int i = 0; i < parameters.SubMeshes.Count; i++)
 		{
 			(ISubMesh subMesh, MaterialBuilder material) = parameters.SubMeshes[i];
-			BuildSubMesh(meshBuilder, subMesh, material, parameters.Is16BitIndices, parameters.MeshData, positionTransform, tangentTransform, normalTransform);
+			PrimitiveBuilder<MaterialBuilder, TvG, TvM, TvS> primitiveBuilder = BuildSubMesh(meshBuilder, subMesh, material, parameters.Is16BitIndices, parameters.MeshData, positionTransform, tangentTransform, normalTransform);
+			parameters.MorphTargets?.Write(
+				primitiveBuilder,
+				meshBuilder.VertexPreprocessor,
+				GetIndices(subMesh, parameters.Is16BitIndices, parameters.MeshData),
+				index => GetVertex<TvG, TvM, TvS>(parameters.MeshData, index, positionTransform, normalTransform, tangentTransform));
 		}
 
 		return meshBuilder;
@@ -281,6 +287,18 @@ internal static class GlbSubMeshBuilder
 		uint GetIndex(long offset) => unchecked(meshData.ProcessedIndexBuffer[firstIndex + offset] + baseVertex);
 	}
 
+	/// <summary>
+	/// The vertices that a submesh uses, most of them several times.
+	/// </summary>
+	private static IEnumerable<uint> GetIndices(ISubMesh subMesh, bool is16BitIndices, MeshData meshData)
+	{
+		uint firstIndex = subMesh.GetFirstIndex(is16BitIndices);
+		for (uint i = 0; i < subMesh.IndexCount; i++)
+		{
+			yield return unchecked(meshData.ProcessedIndexBuffer[firstIndex + i] + subMesh.BaseVertex);
+		}
+	}
+
 	[MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
 	private static VertexBuilder<TvG, TvM, TvS> GetVertex<TvG, TvM, TvS>(MeshData meshData, uint index,
 		Transformation positionTransform, Transformation normalTransform, Transformation tangentTransform)
@@ -404,7 +422,8 @@ internal static class GlbSubMeshBuilder
 		bool Is16BitIndices,
 		MeshData MeshData,
 		Transformation Transform,
-		Transformation InverseTransform)
+		Transformation InverseTransform,
+		MorphTargetWriter? MorphTargets)
 	{
 	}
 }
