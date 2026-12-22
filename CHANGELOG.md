@@ -7,6 +7,13 @@ Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own 
 ### Added
 
 - **Save HDR Textures as EXR** (Additional Features tab, off by default): textures that the game stores in an HDR format (BC6H, ASTC HDR, half, float, RGB9e5), such as skies and reflection probes, are saved as EXR files, so parts brighter than white are no longer cut off. Works for the Unity project export and the primary content export. All other textures are not affected. See [HdrTextureExport.md](Remastered/Reports/HdrTextureExport.md).
+- **Characters and Animations in GLB Models** (Additional Features tab, off by default, for Export Primary Content): the GLB files of prefabs and scenes also get skinned meshes with their skeletons, weights, blend shapes and slider positions, and the clips of their Animators and Animation components, including those of override controllers. Before, a character was only a tree of empty objects.
+  - Animations are written with straight lines between keys, accurate to 0.2 mm and 0.05 degrees per bone, because Blender ignores curved ones. Every clip has keys for everything that the other clips of its object move, so switching between clips in Blender does not mix poses.
+  - The skeletons are built so that Blender's importer puts them, and everything that hangs on their bones, in the right place with its default options.
+  - Equal objects share one set of animations, and objects with the same mesh and materials share one mesh, which makes files with many equal objects smaller.
+  - Scenes leave out the skinned meshes that the game hides and the lower levels of detail. Prefabs mark hidden ones with "(hidden)". Single meshes get their blend shapes.
+  - Humanoid clips are not supported. The log lists everything that is left out, shared or stands still, with the reason. When a file with characters cannot be written, it is exported without them.
+  - See [CharactersInGlbModels.md](Remastered/Reports/CharactersInGlbModels.md).
 
 ### Changed
 
@@ -23,6 +30,9 @@ Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own 
 
 - Resources assets whose names contain a period keep their whole name: `Sample.creature` was exported as `Sample.creature.creature`, which Unity did not import as a text asset.
 - Submeshes with a base vertex are exported correctly to glTF; they were built from the wrong vertices.
+- GLB files of scenes keep the position, rotation and scale of their root objects. Every root object was placed at the origin.
+- GLB files keep triangles that have a tangent without a direction, as in many combined meshes. In three scenes of Gorilla Tag, 206,016 of 3,538,386 triangles were missing, among them water that was gone completely.
+- Meshes with one bone per vertex get the full weight on that bone in GLB files. Three quarters of every vertex hung on the first bone of the mesh.
 - Loading or exporting on several threads could fail when the temporary directory was used for the first time.
 - An asset whose exporter gives up after it has created its file no longer leaves an empty or partial file behind, for example an empty `.shader` file for an old shader without a SubShader, or a partial `.glb` file in the primary content export.
 - Loud sounds stored as IMA ADPCM, which many games use for short sound effects, no longer crackle. Samples past the 16-bit range wrapped around instead of stopping at the limit. In Content Warning this affected 109 of 472 WAV files; all of them now match FMOD's own output sample for sample.
