@@ -1,3 +1,6 @@
+using AsmResolver.DotNet;
+using AsmResolver.DotNet.Signatures;
+using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
@@ -53,6 +56,43 @@ internal class EffectRecorderTests
 		recorder.AllocateArray(0, game.Model.GetArrayType(game.Int32), terms.Constant(3, 32));
 
 		await Assert.That(recorder.Load(Health, game.Int32)).IsSameReferenceAs(before);
+	}
+
+	[Test]
+	public async Task CreatingAnObjectRunsItsStaticConstructor()
+	{
+		EffectRecorder recorder = Create();
+		Term before = recorder.Load(Health, game.Int32);
+		recorder.Allocate(0, game.Registry);
+		Term after = recorder.Load(Health, game.Int32);
+		recorder.InitializeClass(0, game.Registry);
+		recorder.Allocate(0, game.Registry);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(after).IsNotSameReferenceAs(before).Because("the static constructor can change any field");
+			await Assert.That(recorder.Effects.Select(e => e.Kind)).IsEquivalentTo([EffectKind.Allocate, EffectKind.Allocate]).Because("the class is initialized already");
+			await Assert.That(recorder.Load(Health, game.Int32)).IsSameReferenceAs(after);
+		}
+	}
+
+	[Test]
+	public async Task BoxingAValueRunsItsStaticConstructorButAnArrayDoesNot()
+	{
+		TypeDefinition point = game.Point.Definition!;
+		point.Methods.Add(new MethodDefinition(".cctor", MethodAttributes.Static | MethodAttributes.SpecialName | MethodAttributes.RuntimeSpecialName, MethodSignature.CreateStatic(game.Scripts.CorLibTypeFactory.Void)));
+		EffectRecorder recorder = Create();
+		Term before = recorder.Load(Health, game.Int32);
+		recorder.AllocateArray(0, game.Model.GetArrayType(game.Point), terms.Constant(3, 32));
+		Term afterArray = recorder.Load(Health, game.Int32);
+		recorder.Box(0, game.Point, terms.Argument(1, game.Point), game.Model.ObjectType);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(afterArray).IsSameReferenceAs(before);
+			await Assert.That(recorder.Load(Health, game.Int32)).IsNotSameReferenceAs(before);
+			await Assert.That(recorder.InitializedClasses.Contains(game.Point)).IsTrue();
+		}
 	}
 
 	[Test]

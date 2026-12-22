@@ -1,0 +1,118 @@
+using AsmResolver.PE.DotNet.Cil;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+
+/// <summary>
+/// Checks that a witness fits a body, so that the proof can use it without looking again.
+/// </summary>
+internal static class WitnessRules
+{
+	/// <summary>
+	/// Describes the first claim that makes no sense, or returns null.
+	/// </summary>
+	/// <param name="method">The machine code.</param>
+	/// <param name="code">The IL.</param>
+	/// <param name="locals">The types of the IL locals.</param>
+	/// <param name="witness">The witness.</param>
+	public static string? FindProblem(LiftedMethod method, IlCode code, ImmutableArray<ManagedType> locals, Witness witness)
+	{
+		return FindProblemWithVariables(method, locals, witness)
+			?? FindProblemWithCutPoints(method, code, locals, witness)
+			?? FindProblemWithEmptyCalls(code, witness);
+	}
+
+	private static string? FindProblemWithVariables(LiftedMethod method, ImmutableArray<ManagedType> locals, Witness witness)
+	{
+		HashSet<int> usedLocals = [];
+		HashSet<int> usedVariables = [];
+		foreach (VariableBinding binding in witness.Variables)
+		{
+			if (binding.Local < 0 || binding.Local >= locals.Length || binding.Variable < 0 || binding.Variable >= method.Variables.Length)
+			{
+				return $"local {binding.Local} or variable {binding.Variable} does not exist";
+			}
+			if (!usedLocals.Add(binding.Local) || !usedVariables.Add(binding.Variable))
+			{
+				return $"local {binding.Local} or variable {binding.Variable} is bound twice";
+			}
+			if (locals[binding.Local] != method.Variables[binding.Variable].Type)
+			{
+				return $"local {binding.Local} does not have the type of variable {binding.Variable}";
+			}
+		}
+		return null;
+	}
+
+	private static string? FindProblemWithCutPoints(LiftedMethod method, IlCode code, ImmutableArray<ManagedType> locals, Witness witness)
+	{
+		if (witness.CutPoints.Length != method.Blocks.Length)
+		{
+			return $"{witness.CutPoints.Length} cut points for {method.Blocks.Length} blocks";
+		}
+		if (witness.CutPoints[0] is not { Instruction: 0, Locals.IsEmpty: true })
+		{
+			return "the first cut point is not the start of the method";
+		}
+		HashSet<int> instructions = [];
+		for (int i = 0; i < witness.CutPoints.Length; i++)
+		{
+			CutPoint cutPoint = witness.CutPoints[i];
+			if (cutPoint.Block != i || !code.IsStart(cutPoint.Instruction) || !instructions.Add(cutPoint.Instruction))
+			{
+				return $"cut point {i} is at instruction {cutPoint.Instruction} for block {cutPoint.Block}";
+			}
+			HashSet<int> used = [.. witness.Variables.Select(v => v.Local)];
+			foreach (LocalBinding binding in cutPoint.Locals)
+			{
+				if (binding.Local < 0 || binding.Local >= locals.Length || !used.Add(binding.Local))
+				{
+					return $"cut point {i} claims something about local {binding.Local}";
+				}
+				ManagedType type = locals[binding.Local];
+				bool fits = type.Kind is ManagedTypeKind.Struct ? binding.Value.Type == type : binding.Value.Width == type.Width;
+				if (!fits || !IsKnownOnEntry(i, binding.Value, []))
+				{
+					return $"cut point {i} claims that local {binding.Local} holds {binding.Value}";
+				}
+			}
+		}
+		return null;
+	}
+
+	private static string? FindProblemWithEmptyCalls(IlCode code, Witness witness)
+	{
+		HashSet<int> used = [];
+		foreach (int index in witness.EmptyCalls)
+		{
+			if (index < 0 || index >= code.Instructions.Length || code.Instructions[index].OpCode.Code is not CilCode.Call || !used.Add(index))
+			{
+				return $"instruction {index} is no call";
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// Whether a value depends only on the parameters of a block and on what never changes.
+	/// </summary>
+	private static bool IsKnownOnEntry(int block, Term term, HashSet<Term> visited)
+	{
+		if (term.Contains(TermContents.Inexpressible | TermContents.Load))
+		{
+			return false;
+		}
+		if (!visited.Add(term))
+		{
+			return true;
+		}
+		return term.Kind switch
+		{
+			TermKind.Result or TermKind.Memory => false,
+			TermKind.Symbol => term.Value >> 32 == (UInt128)block,
+			_ => term.Arguments.All(a => IsKnownOnEntry(block, a, visited)),
+		};
+	}
+}

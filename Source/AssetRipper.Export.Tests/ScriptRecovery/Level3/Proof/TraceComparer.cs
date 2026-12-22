@@ -1,0 +1,93 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
+
+/// <summary>
+/// Decides whether two lists of effects certainly do the same for another method, which is less than being the same.
+/// </summary>
+/// <remarks>
+/// A native compiler may reorder and join stores as long as nothing can look at the memory in between. So between two other effects
+/// only the last value of each location counts, unless two of the locations can be the same one.
+/// </remarks>
+internal static class TraceComparer
+{
+	/// <summary>
+	/// Describes the first difference, or returns null.
+	/// </summary>
+	public static string? FindDifference(TermFactory terms, PathConditions conditions, IReadOnlyList<Effect> recovered, IReadOnlyList<Effect> original)
+	{
+		int i = 0;
+		int j = 0;
+		while (true)
+		{
+			List<Effect> storesA = TakeStores(recovered, ref i);
+			List<Effect> storesB = TakeStores(original, ref j);
+			if (FindDifference(terms, conditions, storesA, storesB) is { } difference)
+			{
+				return difference;
+			}
+			List<Effect> otherA = TakeOthers(recovered, ref i);
+			List<Effect> otherB = TakeOthers(original, ref j);
+			if (EffectComparer.FindDifference(conditions, otherB, otherA) is { } other)
+			{
+				return other;
+			}
+			if (i == recovered.Count && j == original.Count)
+			{
+				return null;
+			}
+		}
+	}
+
+	private static string? FindDifference(TermFactory terms, PathConditions conditions, List<Effect> a, List<Effect> b)
+	{
+		if (EffectComparer.FindDifference(conditions, b, a) is not { } difference)
+		{
+			return null;
+		}
+		return Collect(terms, conditions, a) is { } valuesA && Collect(terms, conditions, b) is { } valuesB
+			&& valuesA.Count == valuesB.Count && valuesA.All(p => valuesB.TryGetValue(p.Key, out Term? value) && value == p.Value)
+			? null
+			: difference;
+	}
+
+	/// <summary>
+	/// The last value of each location, or null if two of them may be the same.
+	/// </summary>
+	private static Dictionary<Term, Term>? Collect(TermFactory terms, PathConditions conditions, List<Effect> stores)
+	{
+		Dictionary<Term, Term> result = [];
+		foreach (Effect store in stores)
+		{
+			Term address = conditions.Apply(store.Arguments[0]);
+			if (result.Keys.Any(k => k != address && MemoryRules.MayAlias(terms, k, address)))
+			{
+				return null;
+			}
+			result[address] = conditions.Apply(store.Arguments[1]);
+		}
+		return result;
+	}
+
+	private static List<Effect> TakeStores(IReadOnlyList<Effect> effects, ref int position)
+	{
+		List<Effect> result = [];
+		while (position < effects.Count && effects[position].Kind is EffectKind.Store)
+		{
+			result.Add(effects[position++]);
+		}
+		return result;
+	}
+
+	private static List<Effect> TakeOthers(IReadOnlyList<Effect> effects, ref int position)
+	{
+		List<Effect> result = [];
+		while (position < effects.Count && effects[position].Kind is not EffectKind.Store)
+		{
+			result.Add(effects[position++]);
+		}
+		return result;
+	}
+}
