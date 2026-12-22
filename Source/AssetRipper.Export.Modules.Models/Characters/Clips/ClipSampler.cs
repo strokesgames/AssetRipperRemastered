@@ -82,7 +82,7 @@ internal sealed class ClipSampler(ClipReader reader)
 
 			TransformCurve? position = group.FirstOrDefault(curve => curve.Property is TransformType.Translation);
 			TransformCurve? rotation = group.FirstOrDefault(curve => curve.IsRotation);
-			VectorTolerance positionTolerance = VectorTolerance.CreateForPosition(GetScale(target.Father_C4P, scales));
+			float parentScale = GetScale(target.Father_C4P, scales);
 			KeyedTrack<Vector3>? scaleTrack = scales.GetValueOrDefault(target);
 			if (hasRootMotion && target == targets.AnimatedObject)
 			{
@@ -91,7 +91,7 @@ internal sealed class ClipSampler(ClipReader reader)
 				RootMotion motion = new(RestPose.FromNode(node), positions?.Evaluate(0) ?? Vector3.Zero, rotations?.Evaluate(0) ?? Quaternion.Identity);
 				result.Add(new SampledTransform(
 					target,
-					positions is null ? null : TrackSampler.Sample(motion.Apply(positions), curves.Length, positionTolerance),
+					positions is null ? null : TrackSampler.Sample(motion.Apply(positions), curves.Length, VectorTolerance.CreateForPosition(parentScale, motion.RoundedNumber)),
 					rotations is null ? null : TrackSampler.Sample(motion.Apply(rotations), curves.Length, RotationTolerance.Default),
 					scaleTrack));
 			}
@@ -99,7 +99,7 @@ internal sealed class ClipSampler(ClipReader reader)
 			{
 				result.Add(new SampledTransform(
 					target,
-					position is null ? null : Sample(position, curves.Length, positionTolerance),
+					position is null ? null : Sample(position, curves.Length, VectorTolerance.CreateForPosition(parentScale)),
 					rotation is null ? null : Sample(rotation, curves.Length),
 					scaleTrack));
 			}
@@ -194,19 +194,13 @@ internal sealed class ClipSampler(ClipReader reader)
 		float result = 1;
 		for (ITransform? current = transform; current is not null; current = current.Father_C4P)
 		{
-			float largest = GetLargest(current.LocalScale_C4.CastToStruct());
+			float largest = VectorTolerance.GetLargestNumber(current.LocalScale_C4.CastToStruct());
 			if (scales is not null && scales.TryGetValue(current, out KeyedTrack<Vector3>? track))
 			{
-				largest = track.Values.Select(GetLargest).Append(largest).Max();
+				largest = track.Values.Select(VectorTolerance.GetLargestNumber).Append(largest).Max();
 			}
 			result *= largest;
 		}
 		return result;
-
-		static float GetLargest(Vector3 scale)
-		{
-			Vector3 size = Vector3.Abs(scale);
-			return Math.Max(size.X, Math.Max(size.Y, size.Z));
-		}
 	}
 }

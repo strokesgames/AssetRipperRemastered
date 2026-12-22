@@ -17,7 +17,7 @@ internal class TrackSamplerTests
 	/// </summary>
 	private const int CheckCount = 23;
 
-	private static readonly VectorTolerance PositionTolerance = VectorTolerance.CreateForPosition(1);
+	private static readonly VectorTolerance PositionTolerance = VectorTolerance.CreateForPosition(1, 1);
 
 	[Test]
 	[Arguments(false)]
@@ -123,6 +123,25 @@ internal class TrackSamplerTests
 	}
 
 	/// <summary>
+	/// The last digit of a large number is coarser than the limit. When the limit is smaller than that, a curve gets a key for almost
+	/// every millisecond.
+	/// </summary>
+	[Test]
+	[Arguments(10000f)]
+	[Arguments(100000f)]
+	public async Task LargeNumbersNeedNoMoreKeysThanSmallerOnes(float size)
+	{
+		static int GetKeyCount(float size)
+		{
+			ScalarCurve growth = LegacyKey.CreateCurve([new LegacyKey(0, 1, 0, 0), new LegacyKey(10, size, 0, 0)], true);
+			VectorCurve curve = new([growth, ScalarCurve.Constant(1), ScalarCurve.Constant(1)]);
+			return TrackSampler.Sample(curve, 10, VectorTolerance.CreateForScale(size)).Count;
+		}
+
+		await Assert.That(GetKeyCount(size)).IsBetween(GetKeyCount(1000) / 2, GetKeyCount(1000) * 3);
+	}
+
+	/// <summary>
 	/// These numbers are in the documentation. The errors of all bones of an arm add up, so they have to be this small.
 	/// </summary>
 	[Test]
@@ -130,7 +149,8 @@ internal class TrackSamplerTests
 	{
 		using (Assert.Multiple())
 		{
-			await Assert.That(VectorTolerance.CreateForPosition(1).Limit).IsEqualTo(0.0002f);
+			await Assert.That(VectorTolerance.CreateForPosition(1, 1).Limit).IsEqualTo(0.0002f);
+			await Assert.That(VectorTolerance.CreateForPosition(1, 399).Limit).IsEqualTo(0.0002f).Because("a float can hold such a number much more exactly");
 			await Assert.That(RotationTolerance.Default.Limit).IsEqualTo(0.05f);
 			await Assert.That(VectorTolerance.CreateForScale(1).Limit).IsEqualTo(0.0005f);
 			await Assert.That(VectorTolerance.CreateForScale(100).Limit).IsEqualTo(0.0005f);

@@ -16,6 +16,11 @@ internal sealed class RootMotion(RestPose rest, Vector3 startPosition, Quaternio
 {
 	private readonly Quaternion inverseStartRotation = Quaternion.Conjugate(startRotation);
 
+	/// <summary>
+	/// The size of the numbers that are rounded for every position, see <see cref="Apply(ValueCurve{Vector3})"/>.
+	/// </summary>
+	public float RoundedNumber => Math.Max(VectorTolerance.GetLargestNumber(rest.Position), 2 * VectorTolerance.GetLargestNumber(startPosition) * VectorTolerance.GetLargestNumber(rest.Scale));
+
 	public ValueCurve<Vector3> Apply(ValueCurve<Vector3> positions)
 	{
 		return new AdjustedCurve<Vector3>(positions, (_, position) =>

@@ -23,6 +23,14 @@ internal sealed class VectorTolerance(float limit) : SampleTolerance<Vector3>(li
 	private const float SmallestScale = 0.001f;
 
 	/// <summary>
+	/// The smallest limit, as a share of the largest number. These are a few steps of a float.
+	/// </summary>
+	/// <remarks>
+	/// With a smaller limit, rounded numbers look like a movement, and even a straight line gets a key for almost every millisecond.
+	/// </remarks>
+	private const float RoundingShare = 5e-7f;
+
+	/// <summary>
 	/// The tolerance for the scales of an object.
 	/// </summary>
 	/// <param name="largestScale">
@@ -38,10 +46,28 @@ internal sealed class VectorTolerance(float limit) : SampleTolerance<Vector3>(li
 	/// The tolerance for the local positions of an object.
 	/// </summary>
 	/// <param name="parentScale">How much larger an error gets on the way to the scene, because the parents are scaled.</param>
-	public static VectorTolerance CreateForPosition(float parentScale)
+	/// <param name="roundedNumber">The largest number that was rounded on the way to every position, also to those near 0.</param>
+	public static VectorTolerance CreateForPosition(float parentScale, float roundedNumber = 0)
 	{
-		return new VectorTolerance(PositionLimit / Math.Max(parentScale, SmallestScale));
+		return new VectorTolerance(Math.Max(PositionLimit / Math.Max(parentScale, SmallestScale), roundedNumber * RoundingShare));
 	}
 
-	public override float GetDistance(Vector3 left, Vector3 right) => Vector3.Distance(left, right);
+	/// <summary>
+	/// The largest distance of any number of a vector from 0.
+	/// </summary>
+	public static float GetLargestNumber(Vector3 vector)
+	{
+		Vector3 size = Vector3.Abs(vector);
+		return Math.Max(size.X, Math.Max(size.Y, size.Z));
+	}
+
+	/// <remarks>
+	/// Where the numbers are so large that the limit is less than their last digits, the distance counts less. The rest of the curve
+	/// stays as exact as it is without them.
+	/// </remarks>
+	public override float GetDistance(Vector3 left, Vector3 right)
+	{
+		float rounding = Math.Max(GetLargestNumber(left), GetLargestNumber(right)) * RoundingShare;
+		return Vector3.Distance(left, right) * (rounding > Limit ? Limit / rounding : 1);
+	}
 }

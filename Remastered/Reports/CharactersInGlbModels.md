@@ -41,10 +41,12 @@ Blender ignores the slopes of glTF curves, so animations are written with straig
 
 | | Largest error |
 |---|---|
-| Position | 0.2 mm in the scene, also below an object that a clip makes larger |
+| Position | 0.2 mm in the scene, also below an object that a clip makes larger. Hundreds of meters away from the parent, up to a millionth of the distance |
 | Rotation | 0.05 degrees for each bone |
-| Scale | 0.0005, and less for objects that are smaller than 1 |
+| Scale | 0.0005, and less for objects that are smaller than 1. Above 1,000, half a millionth of the scale |
 | Blend shape | 0.1 % |
+
+Far away and at large scales, the game itself only has about seven digits. A smaller limit would add nothing but keys for rounded digits.
 
 glTF turns along the sphere between two keys and Blender in a straight line. The rotation limit holds for both. Steps stay steps: a value that jumps gets a second key one millisecond before the jump, which Blender keeps apart at every usual frame rate.
 

@@ -151,6 +151,51 @@ internal class ClipSamplerTests
 	}
 
 	/// <summary>
+	/// Games hide an object by moving it far away. Until then, it can be right in front of the camera.
+	/// </summary>
+	[Test]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task APlaceFarAwayDoesNotMakeTheOthersLessExact(bool hasRootMotion)
+	{
+		ModelTestGame game = new();
+		ITransform root = game.CreateObject("Gun");
+		TestClip clip = new TestClip(game, "Clip", 3).AddLines("", TransformType.Translation, (0, default), (1, new(0.003f, 0, 0, 0)), (2, default), (2.1f, new(10000, 0, 0, 0)), (3, new(10000, 0, 0, 0)));
+
+		KeyedTrack<Vector3> track = Sample(game, root, root, clip.Clip, hasRootMotion).Transforms.Single().Position!;
+
+		await Assert.That(Vector3.Distance(track.GetPoint(1), track.GetPoint(0))).IsBetween(0.0028f, 0.0032f);
+	}
+
+	/// <summary>
+	/// The beam of a gun can be thousands of times longer in a clip than at rest, and some objects are very far away from their
+	/// parents. An error that nobody can see is then smaller than the last digit of the numbers.
+	/// </summary>
+	[Test]
+	[Arguments(1f, 0f, false)]
+	[Arguments(10000f, 0f, false)]
+	[Arguments(1f, 123456f, false)]
+	[Arguments(10000f, 0f, true)]
+	[Arguments(1f, 123456f, true)]
+	public async Task RoundedNumbersDoNotNeedMoreKeys(float parentScale, float distance, bool hasRootMotion)
+	{
+		ModelTestGame game = new();
+		ITransform root = game.CreateObject("Gun");
+		ITransform beam = game.CreateObject("Beam", root, default, null, new Vector3(1, 1, parentScale));
+		ITransform tip = game.CreateObject("Tip", beam, new Vector3(distance, 0, 0));
+		Vector4 start = new(hasRootMotion ? 0.31f : 0.31f + distance, 0.77f, 1, 0);
+		TestClip clip = new TestClip(game, "Clip", 10).AddLines("", TransformType.Translation, (0, start), (10, start + new Vector4(0.57f, -0.61f, 0.1f, 0)));
+
+		KeyedTrack<Vector3> track = Sample(game, root, tip, clip.Clip, hasRootMotion).Transforms.Single().Position!;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(track.Count).IsLessThanOrEqualTo(3);
+			await Assert.That(Vector3.Distance(track.GetPoint(10), track.GetPoint(0))).IsBetween(0.8f, 0.9f).Because("the movement is still there");
+		}
+	}
+
+	/// <summary>
 	/// A skeleton with a scale of 0.01 has its parts a hundred meters away in its own space, so a small change is easy to see.
 	/// </summary>
 	[Test]
