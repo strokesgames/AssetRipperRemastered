@@ -147,10 +147,10 @@ internal sealed class StraightLineEvaluator
 				Push(terms.SignedConstant((long)instruction.Operand!, 64));
 				break;
 			case CilCode.Ldc_R4:
-				PushFloat(terms.Constant(BitConverter.SingleToUInt32Bits((float)instruction.Operand!), 32));
+				PushFloat(terms.Constant(NumberConstants.GetNativeBits((float)instruction.Operand!), 32));
 				break;
 			case CilCode.Ldc_R8:
-				PushFloat(terms.Constant(BitConverter.DoubleToUInt64Bits((double)instruction.Operand!), 64));
+				PushFloat(terms.Constant(NumberConstants.GetNativeBits((double)instruction.Operand!), 64));
 				break;
 			case CilCode.Ldfld or CilCode.Ldsfld:
 				ManagedField loaded = GetField(instruction);

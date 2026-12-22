@@ -166,10 +166,10 @@ internal sealed class IlEvaluator
 				state.Push(new IlValue(terms.SignedConstant((long)instruction.Operand!, 64), IlStackKind.Int64, null));
 				return null;
 			case CilCode.Ldc_R4:
-				state.Push(new IlValue(terms.Constant(BitConverter.SingleToUInt32Bits((float)instruction.Operand!), 32), IlStackKind.Float32, null));
+				state.Push(new IlValue(terms.Constant(NumberConstants.GetNativeBits((float)instruction.Operand!), 32), IlStackKind.Float32, null));
 				return null;
 			case CilCode.Ldc_R8:
-				state.Push(new IlValue(terms.Constant(BitConverter.DoubleToUInt64Bits((double)instruction.Operand!), 64), IlStackKind.Float64, null));
+				state.Push(new IlValue(terms.Constant(NumberConstants.GetNativeBits((double)instruction.Operand!), 64), IlStackKind.Float64, null));
 				return null;
 			case CilCode.Ldstr:
 				string text = instruction.Operand as string ?? throw IlEvaluationException.Invalid("ldstr without a string");

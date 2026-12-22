@@ -176,6 +176,77 @@ internal class CompiledCodeTests
 	}
 
 	/// <summary>
+	/// Prints and compiles methods that return a constant. The decompiler writes many numbers as fractions or as parts of pi.
+	/// </summary>
+	[Test]
+	[Explicit]
+	public async Task ConstantsCompileToThemselves()
+	{
+		int rounds = int.TryParse(Environment.GetEnvironmentVariable(RoundsVariable), out int value) ? value : 2000;
+		string folder = GetFolder();
+		string output = Path.Combine(GetOutput(), "constants");
+		EmissionFixture fixture = new();
+		fixture.Game.FindType("Overlay").Definition!.IsExplicitLayout = false;
+		ManagedType single = fixture.Game.Single;
+		ManagedType real = fixture.Game.Model.GetManagedType(fixture.Game.Scripts.CorLibTypeFactory.Double);
+		Dictionary<string, string> meanings = new(StringComparer.Ordinal);
+		double[] numbers =
+		[
+			0, -0.0, 1, -1, double.NaN, double.PositiveInfinity, double.NegativeInfinity, double.Epsilon, double.MaxValue, double.MinValue, float.Epsilon, float.MaxValue,
+			Math.PI, Math.PI / 180, 180 / Math.PI, -Math.PI / 2, Math.Tau, Math.E, 1.0 / 3, 0.1, 1e-7, 1e10, 16777217, 9007199254740993,
+		];
+		foreach (double number in numbers)
+		{
+			Add(single, t => t.Constant(NumberConstants.GetNativeBits((float)number), 32));
+			Add(real, t => t.Constant(NumberConstants.GetNativeBits(number), 64));
+			Add(real, t => t.Constant(NumberConstants.GetNativeBits((double)(float)number), 64));
+		}
+		foreach (string text in new string[] { "", " ", "\"quoted\"", "back\\slash", "line\r\nline\nline\rline", "\0\a\b\t\v\f\u001b", "{0:X} {{", "\u0085\u2028\u2029\u200B\uFEFF", "\U0001F600", "e\u0301" })
+		{
+			Add(fixture.Game.Model.StringType, t => t.StringLiteral(text));
+		}
+		Random random = new(1);
+		for (int i = 0; i < rounds; i++)
+		{
+			ulong bits = unchecked((ulong)random.NextInt64(long.MinValue, long.MaxValue));
+			uint half = unchecked((uint)bits);
+			Add(fixture.Game.Int64, t => t.Constant(bits >> (i % 64), 64));
+			if (NumberConstants.FindSingle(half) is not null)
+			{
+				Add(single, t => t.Constant(half, 32));
+			}
+			if (NumberConstants.FindDouble(bits) is not null)
+			{
+				Add(real, t => t.Constant(bits, 64));
+			}
+			// Numbers that a person would write.
+			double simple = random.Next(-1000, 1000) / (double)random.Next(1, 1000);
+			Add(single, t => t.Constant(NumberConstants.GetNativeBits((float)simple), 32));
+			Add(real, t => t.Constant(NumberConstants.GetNativeBits(simple), 64));
+		}
+		MissingBodies.Add(fixture.Game);
+
+		SourcePrinter printer = new(fixture.Game.Scripts, fixture.Game.ObjectConstructor.Definition.DeclaringModule!);
+		List<string> problems = await SourceCompiler.Compile(printer.Print("Assembly-CSharp"), [Path.Combine(folder, "mscorlib.dll")], output, "Assembly-CSharp");
+		problems.AddRange(printer.Errors);
+		if (problems.Count == 0)
+		{
+			problems.AddRange(FindDifferences(new CompiledCode(folder, Path.Combine(output, "Assembly-CSharp.dll")), "Assembly-CSharp", meanings));
+		}
+
+		Report("constants.txt", $"{meanings.Count} constants, {problems.Count} problems\n{string.Join('\n', problems)}");
+		await Assert.That(problems).IsEmpty();
+
+		void Add(ManagedType type, Func<TermFactory, Term> create)
+		{
+			ManagedMethod method = fixture.AddMethod($"Constant{meanings.Count}", type);
+			LiftedMethod lifted = EmissionFixture.Lift(method, (terms, _) => create(terms));
+			new GeneratedBodyImporter().Attach(method.Definition, fixture.Generate(lifted));
+			meanings.Add(GetKey(method), MeaningText.Describe(lifted));
+		}
+	}
+
+	/// <summary>
 	/// The methods of an assembly that do not do what they should.
 	/// </summary>
 	private static IEnumerable<string> FindDifferences(CompiledCode code, string assembly, Dictionary<string, string> meanings)

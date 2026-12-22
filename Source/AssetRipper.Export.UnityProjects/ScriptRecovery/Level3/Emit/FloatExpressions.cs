@@ -23,9 +23,12 @@ internal sealed class FloatExpressions
 	{
 		if (term.IsConstant)
 		{
-			return new IlExpression([], term.Width == 32
-				? new CilInstruction(CilOpCodes.Ldc_R4, BitConverter.UInt32BitsToSingle((uint)term.Value))
-				: new CilInstruction(CilOpCodes.Ldc_R8, BitConverter.UInt64BitsToDouble((ulong)term.Value)));
+			CilInstruction? constant = term.Width == 32
+				? NumberConstants.FindSingle((uint)term.Value) is { } single ? new CilInstruction(CilOpCodes.Ldc_R4, single) : null
+				: NumberConstants.FindDouble((ulong)term.Value) is { } number ? new CilInstruction(CilOpCodes.Ldc_R8, number) : null;
+			return constant is null
+				? throw new StubException(StubReason.NotExpressible, "NaN with other bits than the constant of C#")
+				: new IlExpression([], constant);
 		}
 		if (builder.TryBuildLeaf(term, out IlExpression? leaf, out ManagedType? type))
 		{

@@ -115,6 +115,33 @@ internal class ExpressionTests
 		}
 	}
 
+	/// <summary>
+	/// IL2CPP gives the same bits to every constant that is not a number, and C# has only one of them. Other bits come from code such as
+	/// a mask with all bits set, and <c>float.NaN</c> would be something else.
+	/// </summary>
+	[Test]
+	public async Task OnlyOneConstantIsNotANumber()
+	{
+		ManagedType real = Game.Model.GetManagedType(Game.Scripts.CorLibTypeFactory.Double);
+
+		using (Assert.Multiple())
+		{
+			// The sample has no Single.NaN. All of these are constants for a compiler too.
+			await Assert.That(PrintSingle((t, a, b) => t.Constant(0x7FC00000, 32))).IsEqualTo("0f / 0f");
+			await Assert.That(Print(real, [], t => t.Constant(0x7FF8000000000000, 64))).IsEqualTo("0.0 / 0.0");
+			await Assert.That(PrintSingle((t, a, b) => t.Constant(0xFF800000, 32))).IsEqualTo("-1f / 0f");
+			await Assert.That(PrintSingle((t, a, b) => t.Constant(0x80000000, 32))).IsEqualTo("-0f");
+			foreach (uint bits in new uint[] { 0xFFFFFFFF, 0x7FFFFFFF, 0xFFC00000, 0x7F800001 })
+			{
+				await Assert.That(fixture.FindReason(AddMethod(Game.Single), (t, r) => t.Constant(bits, 32))).IsEqualTo(StubReason.NotExpressible).Because($"{bits:x}");
+			}
+			foreach (ulong bits in new ulong[] { 0xFFFFFFFFFFFFFFFF, 0xFFF8000000000000, 0x7FF8000000000001 })
+			{
+				await Assert.That(fixture.FindReason(AddMethod(real), (t, r) => t.Constant(bits, 64))).IsEqualTo(StubReason.NotExpressible).Because($"{bits:x}");
+			}
+		}
+	}
+
 	[Test]
 	public async Task RealNumbersKeepTheirBits()
 	{

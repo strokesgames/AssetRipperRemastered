@@ -198,6 +198,21 @@ internal class BodyCheckerTests
 		await Reject(ProofObligation.KnownInstructions, "sizeof", sample, [new(CilOpCodes.Sizeof, game.Point.Definition), new(CilOpCodes.Pop), .. sample.Code]);
 	}
 
+	/// <summary>
+	/// IL could load the bits, but the exported source would only say <c>float.NaN</c>.
+	/// </summary>
+	[Test]
+	[Arguments(0x7FC00000u, true)]
+	[Arguments(0xFFFFFFFFu, false)]
+	[Arguments(0xFFC00000u, false)]
+	public async Task AConstantThatIsNotANumberHasTheBitsOfIl2Cpp(uint bits, bool isAccepted)
+	{
+		ManagedMethod method = Samples.AddMethod("GetSpeed", game.Single);
+		ProofSample sample = ProofSamples.OneBlock(method, (t, r) => t.Constant(bits, 32), new(CilOpCodes.Ldc_R4, BitConverter.UInt32BitsToSingle(bits)), new(CilOpCodes.Ret));
+
+		await Assert.That(Check(sample).IsAccepted).IsEqualTo(isAccepted);
+	}
+
 	[Test]
 	public async Task AShiftByAnUnlimitedCountIsUnknown()
 	{

@@ -4,6 +4,7 @@ using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using Cpp2IL.Core.ISIL;
 using Cpp2IL.Core.InstructionSets;
 using Cpp2IL.Core.Model.Contexts;
@@ -659,7 +660,12 @@ public sealed class NativeMethodRecovery
 				reason = "constant does not fit the type";
 				return false;
 			case FloatLiteral single when type.ElementType == ElementType.R4:
-				il.Add(new CilInstruction(CilOpCodes.Ldc_R4, single.Value));
+				if (NumberConstants.FindSingle(BitConverter.SingleToUInt32Bits(single.Value)) is not { } number)
+				{
+					reason = "constant that C# does not have";
+					return false;
+				}
+				il.Add(new CilInstruction(CilOpCodes.Ldc_R4, number));
 				return true;
 			case StringLiteral text when type.ElementType == ElementType.String:
 				il.Add(new CilInstruction(CilOpCodes.Ldstr, text.Value));
