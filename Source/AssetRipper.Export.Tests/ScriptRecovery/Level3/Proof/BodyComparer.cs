@@ -52,24 +52,24 @@ internal sealed class BodyComparer : IBodyComparer
 	}
 
 	/// <summary>
-	/// Compares only what two bodies do, even if they have the same instructions.
+	/// Compares only what two original bodies do, even if they have the same instructions.
 	/// </summary>
 	/// <remarks>
 	/// A body that is compared with itself in this way shows whether the evaluator gives the same answer twice.
 	/// </remarks>
-	public BodyComparison CompareMeaning(ManagedMethod method, CilMethodBody recovered, CilMethodBody original, out string? detail)
+	public BodyComparison CompareMeaning(ManagedMethod method, CilMethodBody first, CilMethodBody second, out string? detail)
 	{
-		return Compare(method, recovered, original, false, out detail);
+		return Compare(method, first, second, false, out detail);
 	}
 
-	private BodyComparison Compare(ManagedMethod method, CilMethodBody recovered, CilMethodBody original, bool compareInstructions, out string? detail)
+	private BodyComparison Compare(ManagedMethod method, CilMethodBody recovered, CilMethodBody original, bool isRecovered, out string? detail)
 	{
 		try
 		{
 			ManagedMethod counterpart = this.recovered == this.original ? method : map.Find(method) ?? throw new StubException(StubReason.UnresolvedMetadata, $"{method} is not in the original build");
-			Side a = new(recovered, false, [.. recovered.LocalVariables.Select(l => this.recovered == this.original ? members.GetType(l.VariableType, counterpart) : members.GetRecoveredType(l.VariableType))]);
+			Side a = new(recovered, !isRecovered, [.. recovered.LocalVariables.Select(l => this.recovered == this.original ? members.GetType(l.VariableType, counterpart) : members.GetRecoveredType(l.VariableType))]);
 			Side b = new(original, true, [.. original.LocalVariables.Select(l => members.GetType(l.VariableType, counterpart))]);
-			if (compareInstructions && IlInstructionComparer.FindDifference(members, counterpart, (a.Body, a.Locals), (b.Body, b.Locals)) is null)
+			if (isRecovered && IlInstructionComparer.FindDifference(members, counterpart, (a.Body, a.Locals), (b.Body, b.Locals)) is null)
 			{
 				detail = null;
 				return BodyComparison.Identical;
