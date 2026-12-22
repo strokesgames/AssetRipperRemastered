@@ -87,7 +87,7 @@ internal static class AssetAPI
 
 		if (TryGetImageExtensionFromQuery(context, out string? extension, out ImageExportFormat format))
 		{
-			DirectBitmap bitmap = GetImageBitmap(asset);
+			DirectBitmap bitmap = GetImageBitmap(asset, format);
 			if (bitmap.IsEmpty)
 			{
 				return context.Response.NotFound("Image data could not be decoded.");
@@ -112,20 +112,20 @@ internal static class AssetAPI
 		_ => false,
 	};
 
-	private static DirectBitmap GetImageBitmap(IUnityObjectBase asset)
+	private static DirectBitmap GetImageBitmap(IUnityObjectBase asset, ImageExportFormat format)
 	{
 		return asset switch
 		{
-			IImageTexture texture => TextureToBitmap(texture),
-			SpriteInformationObject spriteInformationObject => TextureToBitmap(spriteInformationObject.Texture),
+			IImageTexture texture => TextureToBitmap(texture, format),
+			SpriteInformationObject spriteInformationObject => TextureToBitmap(spriteInformationObject.Texture, format),
 			ISprite sprite => SpriteToBitmap(sprite),
 			ITerrainData terrainData => TerrainHeatmap.GetBitmap(terrainData),
 			_ => DirectBitmap.Empty,
 		};
 
-		static DirectBitmap TextureToBitmap(IImageTexture texture)
+		static DirectBitmap TextureToBitmap(IImageTexture texture, ImageExportFormat format)
 		{
-			return TextureConverter.TryConvertToBitmap(texture, out DirectBitmap bitmap) ? bitmap : DirectBitmap.Empty;
+			return TextureConverter.TryConvertToBitmap(texture, format, out DirectBitmap bitmap) ? bitmap : DirectBitmap.Empty;
 		}
 
 		static DirectBitmap SpriteToBitmap(ISprite sprite)

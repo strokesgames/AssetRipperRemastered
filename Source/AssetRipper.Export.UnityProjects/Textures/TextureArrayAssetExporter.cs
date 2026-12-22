@@ -34,6 +34,7 @@ public sealed class TextureArrayAssetExporter : BinaryAssetExporter
 
 	public override bool Export(IExportContainer container, IUnityObjectBase asset, string path, FileSystem fileSystem)
 	{
+		ImageExportFormat format = asset.GetTextureExportFormat(PreferOriginalTextureExtension, ImageExportFormat);
 		bool success;
 		DirectBitmap bitmap;
 		switch (asset)
@@ -45,7 +46,7 @@ public sealed class TextureArrayAssetExporter : BinaryAssetExporter
 						WarnResourceFileNotFound(cubemapArray.Name, cubemapArray.StreamData);
 						return false;
 					}
-					success = TextureConverter.TryConvertToBitmap(cubemapArray, out bitmap);
+					success = TextureConverter.TryConvertToBitmap(cubemapArray, format, out bitmap);
 				}
 				break;
 			case ITexture2DArray texture2DArray:
@@ -55,7 +56,7 @@ public sealed class TextureArrayAssetExporter : BinaryAssetExporter
 						WarnResourceFileNotFound(texture2DArray.Name, texture2DArray.StreamData);
 						return false;
 					}
-					success = TextureConverter.TryConvertToBitmap(texture2DArray, out bitmap);
+					success = TextureConverter.TryConvertToBitmap(texture2DArray, format, out bitmap);
 				}
 				break;
 			case ITexture3D texture3D:
@@ -65,7 +66,7 @@ public sealed class TextureArrayAssetExporter : BinaryAssetExporter
 						WarnResourceFileNotFound(texture3D.Name, texture3D.StreamData);
 						return false;
 					}
-					success = TextureConverter.TryConvertToBitmap(texture3D, out bitmap);
+					success = TextureConverter.TryConvertToBitmap(texture3D, format, out bitmap);
 				}
 				break;
 			default:
@@ -78,7 +79,7 @@ public sealed class TextureArrayAssetExporter : BinaryAssetExporter
 		if (success)
 		{
 			using Stream stream = fileSystem.File.Create(path);
-			bitmap.Save(stream, asset.GetTextureExportFormat(PreferOriginalTextureExtension, ImageExportFormat));
+			bitmap.Save(stream, format);
 			return true;
 		}
 		else

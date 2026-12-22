@@ -2,6 +2,7 @@
 using AssetRipper.Export.Configuration;
 using AssetRipper.Export.Modules.Textures;
 using AssetRipper.Import.Logging;
+using AssetRipper.SourceGenerated.Classes.ClassID_1006;
 using AssetRipper.SourceGenerated.Classes.ClassID_1120;
 using AssetRipper.SourceGenerated.Classes.ClassID_28;
 using AssetRipper.SourceGenerated.Extensions;
@@ -42,10 +43,11 @@ public class LightmapTextureAssetExporter : BinaryAssetExporter
 			return false;
 		}
 
-		if (TextureConverter.TryConvertToBitmap(texture, out DirectBitmap bitmap))
+		ImageExportFormat format = texture.GetTextureExportFormat(PreferOriginalTextureExtension, ImageExportFormat);
+		if (TextureConverter.TryConvertToBitmap(texture, format, out DirectBitmap bitmap))
 		{
 			using Stream stream = fileSystem.File.Create(path);
-			bitmap.Save(stream, texture.GetTextureExportFormat(PreferOriginalTextureExtension, ImageExportFormat));
+			bitmap.Save(stream, format);
 			return true;
 		}
 		else
@@ -65,7 +67,9 @@ public class LightmapTextureAssetExporter : BinaryAssetExporter
 
 		protected override IUnityObjectBase CreateImporter(IExportContainer container)
 		{
-			return ImporterFactory.GenerateTextureImporter(container, Asset);
+			ITextureImporter importer = ImporterFactory.GenerateTextureImporter(container, Asset);
+			HdrImporterSettings.Apply(importer, Asset, Asset.GetTextureExportFormat(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat));
+			return importer;
 		}
 	}
 }

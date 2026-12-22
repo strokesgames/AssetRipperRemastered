@@ -46,10 +46,11 @@ public class TextureAssetExporter : BinaryAssetExporter
 			return false;
 		}
 
-		if (TextureConverter.TryConvertToBitmap(texture, out DirectBitmap bitmap))
+		ImageExportFormat format = texture.GetTextureExportFormat(PreferOriginalTextureExtension, ImageExportFormat);
+		if (TextureConverter.TryConvertToBitmap(texture, format, out DirectBitmap bitmap))
 		{
 			using Stream stream = fileSystem.File.Create(path);
-			bitmap.Save(stream, texture.GetTextureExportFormat(PreferOriginalTextureExtension, ImageExportFormat));
+			bitmap.Save(stream, format);
 			return true;
 		}
 		else

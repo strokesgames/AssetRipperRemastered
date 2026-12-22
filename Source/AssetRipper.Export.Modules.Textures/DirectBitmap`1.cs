@@ -152,6 +152,12 @@ public sealed class DirectBitmap<TColor, TChannel> : DirectBitmap
 
 	public override void SaveAsExr(Stream stream)
 	{
+		if (LinearExrWriter.Supports<TChannel>())
+		{
+			LinearExrWriter.Write<TColor, TChannel>(stream, Width, Height * Depth, Pixels);
+			return;
+		}
+
 		ExrWriter.Write<TColor, TChannel>(stream, Width, Height * Depth, Pixels);
 	}
 

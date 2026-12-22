@@ -21,7 +21,7 @@ using System.Runtime.CompilerServices;
 
 namespace AssetRipper.Export.Modules.Textures;
 
-public static class TextureConverter
+public static partial class TextureConverter
 {
 	private readonly record struct Options(TextureFormat TextureFormat, GraphicsFormat GraphicsFormat, int Width, int Height, int Depth, int ImageSize, UnityVersion Version)
 	{
@@ -435,6 +435,7 @@ public static class TextureConverter
 				GraphicsFormat.R32G32B32A32_SFloat => RgbConverter.Convert<ColorRGBA<float>, float, TColor, TChannelValue>(inputSpan, width, height, outputSpan),
 				GraphicsFormat.A8_UNorm => RgbConverter.Convert<ColorA<byte>, byte, TColor, TChannelValue>(inputSpan, width, height, outputSpan),
 				GraphicsFormat.A16_UNorm => RgbConverter.Convert<ColorA<ushort>, ushort, TColor, TChannelValue>(inputSpan, width, height, outputSpan),
+				GraphicsFormat.E5B9G9R9_UFloatPack32 => RgbConverter.Convert<ColorRGB9e5, double, TColor, TChannelValue>(inputSpan, width, height, outputSpan),
 				GraphicsFormat.B8G8R8_SRGB => RgbConverter.Convert<ColorBGR<byte>, byte, TColor, TChannelValue>(inputSpan, width, height, outputSpan),
 				GraphicsFormat.B8G8R8A8_SRGB => RgbConverter.Convert<ColorBGRA<byte>, byte, TColor, TChannelValue>(inputSpan, width, height, outputSpan),
 				GraphicsFormat.B8G8R8_UNorm => RgbConverter.Convert<ColorBGR<byte>, byte, TColor, TChannelValue>(inputSpan, width, height, outputSpan),

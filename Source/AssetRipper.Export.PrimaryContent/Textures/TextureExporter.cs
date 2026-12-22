@@ -33,10 +33,11 @@ public sealed class TextureExporter : IContentExtractor
 
 	public bool Export(IUnityObjectBase asset, string path, FileSystem fileSystem)
 	{
-		if (TextureConverter.TryConvertToBitmap((IImageTexture)asset, out DirectBitmap bitmap))
+		ImageExportFormat format = asset.GetTextureExportFormat(PreferOriginalTextureExtension, ImageFormat);
+		if (TextureConverter.TryConvertToBitmap((IImageTexture)asset, format, out DirectBitmap bitmap))
 		{
 			using Stream stream = fileSystem.File.Create(path);
-			bitmap.Save(stream, asset.GetTextureExportFormat(PreferOriginalTextureExtension, ImageFormat));
+			bitmap.Save(stream, format);
 			return true;
 		}
 		else

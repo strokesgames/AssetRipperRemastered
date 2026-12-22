@@ -1,6 +1,7 @@
 using AssetRipper.Assets;
 using AssetRipper.Assets.Generics;
 using AssetRipper.Export.Configuration;
+using AssetRipper.Export.Modules.Textures;
 using AssetRipper.Export.UnityProjects.Project;
 using AssetRipper.Processing.Textures;
 using AssetRipper.SourceGenerated;
@@ -39,6 +40,7 @@ public class TextureExportCollection : AssetsExportCollection<ITexture2D>
 		if (m_convert)
 		{
 			ITextureImporter importer = ImporterFactory.GenerateTextureImporter(container, texture);
+			HdrImporterSettings.Apply(importer, texture, texture.GetTextureExportFormat(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat));
 			AddSprites(container, importer, ((SpriteInformationObject?)Asset.MainAsset)!.Sprites);
 			return importer;
 		}

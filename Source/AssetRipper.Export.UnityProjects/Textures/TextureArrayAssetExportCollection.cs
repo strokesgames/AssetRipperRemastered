@@ -1,5 +1,7 @@
 ﻿using AssetRipper.Assets;
 using AssetRipper.Export.Configuration;
+using AssetRipper.Export.Modules.Textures;
+using AssetRipper.SourceGenerated.Classes.ClassID_1006;
 
 namespace AssetRipper.Export.UnityProjects.Textures;
 
@@ -18,6 +20,8 @@ public sealed class TextureArrayAssetExportCollection : AssetExportCollection<IU
 
 	protected override IUnityObjectBase CreateImporter(IExportContainer container)
 	{
-		return ImporterFactory.GenerateTextureImporter(container, Asset);
+		ITextureImporter importer = ImporterFactory.GenerateTextureImporter(container, Asset);
+		HdrImporterSettings.Apply(importer, Asset, Asset.GetTextureExportFormat(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat));
+		return importer;
 	}
 }

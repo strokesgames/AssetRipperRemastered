@@ -38,6 +38,14 @@ internal sealed partial class ExportedProject
 	}
 
 	/// <summary>
+	/// The bytes of the only file with this name.
+	/// </summary>
+	public byte[] ReadBytes(string name)
+	{
+		return fileSystem.File.ReadAllBytes(files.Single(path => Path.GetFileName(path) == name));
+	}
+
+	/// <summary>
 	/// The GUID in the .meta file of the only file with this name.
 	/// </summary>
 	public string ReadGuid(string name)
