@@ -15,6 +15,11 @@ internal sealed class EmissionRules
 	private readonly ManagedMethod method;
 
 	/// <summary>
+	/// Whether the method is a constructor of a class.
+	/// </summary>
+	public bool IsInConstructor => method.IsInstanceConstructor && method.Owner.Kind is ManagedTypeKind.Reference;
+
+	/// <summary>
 	/// Creates the rules for one method.
 	/// </summary>
 	/// <param name="model">The model of the game.</param>
@@ -59,6 +64,20 @@ internal sealed class EmissionRules
 	}
 
 	/// <summary>
+	/// The accessor of an auto-property that the source has to use in place of its field, or null if the method uses the field itself.
+	/// </summary>
+	/// <param name="field">The field.</param>
+	/// <param name="isWritten">Whether the field is written and not read.</param>
+	public ManagedMethod? FindAccessor(ManagedField field, bool isWritten)
+	{
+		return access.IsCompilerGenerated(method, field)
+			&& !(isWritten && AutoProperties.IsAssignedDirectly(method, field, false))
+			&& AutoProperties.FindAccessor(field.Definition, isWritten) is { } accessor
+			? model.GetManagedMethod(field.Owner, accessor, [])
+			: null;
+	}
+
+	/// <summary>
 	/// Checks that the source can read a field.
 	/// </summary>
 	/// <param name="field">The field.</param>
@@ -81,12 +100,16 @@ internal sealed class EmissionRules
 	/// <param name="field">The field.</param>
 	/// <param name="container">The object, the address of the structure, or null for a static field.</param>
 	/// <param name="receiver">The static type of the object, or null for a static field.</param>
-	public void CheckWrite(ManagedField field, Term? container, ManagedType? receiver)
+	/// <param name="isInitializer">Whether the value comes from where the field or its property is declared.</param>
+	public void CheckWrite(ManagedField field, Term? container, ManagedType? receiver, bool isInitializer = false)
 	{
-		CheckRead(field, receiver);
 		bool isConstructing = method.Owner == field.Owner
 			&& method.Definition.IsConstructor
 			&& (container is null ? method.IsStatic : VirtualMethods.IsThis(method, container));
+		if (!isConstructing || !AutoProperties.IsAssignedDirectly(method, field, isInitializer))
+		{
+			CheckRead(field, receiver);
+		}
 		if (field.Definition.IsInitOnly && !isConstructing)
 		{
 			throw new StubException(StubReason.InaccessibleMember, $"{field} is read-only");
@@ -146,6 +169,15 @@ internal sealed class EmissionRules
 		}
 		return isOnThis ? CilOpCodes.Call : CilOpCodes.Callvirt;
 	}
+
+	/// <summary>
+	/// Whether an effect is the call of another constructor for the object that the method constructs.
+	/// </summary>
+	public bool IsConstructorChain(Effect effect)
+	{
+		return IsInConstructor && effect is { Kind: EffectKind.Call, Method.IsInstanceConstructor: true } && VirtualMethods.IsThis(method, effect.Arguments[0]);
+	}
+
 	private ManagedType? GetInitializedClass(ManagedType type)
 	{
 		bool isRunning = method.Owner == type && method is { IsStatic: true, Definition.IsConstructor: true };

@@ -21,7 +21,7 @@ internal static class WitnessRules
 	{
 		return FindProblemWithVariables(method, locals, witness)
 			?? FindProblemWithCutPoints(method, code, locals, witness)
-			?? FindProblemWithEmptyCalls(code, witness);
+			?? FindProblemWithCalls(code, witness);
 	}
 
 	private static string? FindProblemWithVariables(LiftedMethod method, ImmutableArray<ManagedType> locals, Witness witness)
@@ -82,7 +82,7 @@ internal static class WitnessRules
 		return null;
 	}
 
-	private static string? FindProblemWithEmptyCalls(IlCode code, Witness witness)
+	private static string? FindProblemWithCalls(IlCode code, Witness witness)
 	{
 		HashSet<int> used = [];
 		foreach (int index in witness.EmptyCalls)
@@ -90,6 +90,13 @@ internal static class WitnessRules
 			if (index < 0 || index >= code.Instructions.Length || code.Instructions[index].OpCode.Code is not CilCode.Call || !used.Add(index))
 			{
 				return $"instruction {index} is no call";
+			}
+		}
+		foreach (int index in witness.InlinedCalls)
+		{
+			if (index < 0 || index >= code.Instructions.Length || code.Instructions[index].OpCode.Code is not (CilCode.Call or CilCode.Callvirt or CilCode.Newobj) || !used.Add(index))
+			{
+				return $"instruction {index} is no call that can be inlined";
 			}
 		}
 		return null;

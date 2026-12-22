@@ -43,10 +43,19 @@ internal sealed class Witness
 	/// </remarks>
 	public ImmutableArray<int> EmptyCalls { get; }
 
-	public Witness(ImmutableArray<CutPoint> cutPoints, ImmutableArray<VariableBinding> variables, ImmutableArray<int> emptyCalls)
+	/// <summary>
+	/// The indices of IL call instructions whose callee the native compiler put into the machine code of the method.
+	/// </summary>
+	/// <remarks>
+	/// The checker does the same: it evaluates the code of the callee in place of the call and shows that both sides do the same then.
+	/// </remarks>
+	public ImmutableArray<int> InlinedCalls { get; }
+
+	public Witness(ImmutableArray<CutPoint> cutPoints, ImmutableArray<VariableBinding> variables, ImmutableArray<int> emptyCalls, ImmutableArray<int> inlinedCalls = default)
 	{
 		CutPoints = cutPoints;
 		Variables = variables;
 		EmptyCalls = emptyCalls;
+		InlinedCalls = inlinedCalls.IsDefault ? [] : inlinedCalls;
 	}
 }

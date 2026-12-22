@@ -1,3 +1,4 @@
+using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
@@ -35,6 +36,7 @@ internal sealed class BodyProof
 	private readonly ImmutableArray<ManagedType> locals;
 	private readonly Dictionary<int, int> blocks = [];
 	private readonly HashSet<int> emptyCalls;
+	private readonly HashSet<int> inlinedCalls;
 	private readonly bool expandsAccessors;
 	private readonly HashSet<int> visited = [];
 	private CheckResult? nameProblem;
@@ -48,7 +50,7 @@ internal sealed class BodyProof
 	/// <param name="summaries">Which methods do nothing.</param>
 	/// <param name="method">The machine code.</param>
 	/// <param name="body">The IL.</param>
-	/// <param name="expandsAccessors">Whether the code of auto-property accessors takes the place of their calls in the IL.</param>
+	/// <param name="expandsAccessors">Whether the code of auto-property accessors takes the place of all their calls in the IL.</param>
 	/// <exception cref="IlEvaluationException">The IL is not valid.</exception>
 	public BodyProof(ManagedModel model, ITypeLayout layout, IAccessRules accessRules, ICalleeSummaries summaries, LiftedMethod method, GeneratedBody body, bool expandsAccessors)
 	{
@@ -64,6 +66,7 @@ internal sealed class BodyProof
 		members = new ModelMembers(model);
 		locals = [.. body.Body.LocalVariables.Select(l => members.GetType(l.VariableType, method.Method))];
 		emptyCalls = [.. witness.EmptyCalls];
+		inlinedCalls = [.. witness.InlinedCalls];
 	}
 
 	/// <summary>
@@ -123,7 +126,8 @@ internal sealed class BodyProof
 		EffectRecorder recorder = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses);
 		IlContext context = new(model, members, layout, terms, recorder);
 		IlState state = CreateState(block, context);
-		IlExit exit = new IlEvaluator(context, paths, emptyCalls, expandsAccessors ? new AccessorExpansion(context) : null).Run(state, cutPoints, visited);
+		AccessorExpansion? expansion = expandsAccessors || inlinedCalls.Count > 0 ? new AccessorExpansion(context, expandsAccessors ? null : inlinedCalls) : null;
+		IlExit exit = new IlEvaluator(context, paths, emptyCalls, expansion).Run(state, cutPoints, visited);
 
 		if (CheckMembers(block, context, paths.Conditions) is { } memberProblem)
 		{
@@ -182,9 +186,15 @@ internal sealed class BodyProof
 	/// </summary>
 	private CheckResult? CheckMembers(LiftedBlock block, IlContext context, PathConditions conditions)
 	{
+		bool isInitializer = block.Index == 0 && method.Method.IsInstanceConstructor && method.Method.Owner.Kind is ManagedTypeKind.Reference;
 		foreach (IlMemberUse use in context.Trace.Members)
 		{
-			if (!MemberRules.IsAccessible(accessRules, use))
+			bool isOwn = use.Caller == method.Method;
+			if (isOwn && use is { Code: CilCode.Call, Member: ManagedMethod { IsInstanceConstructor: true, Owner.Kind: ManagedTypeKind.Reference } })
+			{
+				isInitializer = false;
+			}
+			if (!MemberRules.IsAccessible(accessRules, use, isInitializer && isOwn))
 			{
 				// This says nothing about what the body does, so whoever asks gets to know everything else first.
 				nameProblem ??= CheckResult.Rejected(ProofObligation.AccessibleMembers, use.Member.ToString()!);

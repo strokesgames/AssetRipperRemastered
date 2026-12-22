@@ -80,6 +80,6 @@ internal sealed class IlWriter : IBodyWriter
 		}
 		instructions.Add(new CilInstruction(CilOpCodes.Ret));
 		body.Instructions.AddRange(instructions);
-		return new GeneratedBody(body, new Witness([new CutPoint(0, 0, [])], plan.Variables, [.. emptyCalls]));
+		return new GeneratedBody(body, new Witness([new CutPoint(0, 0, [])], plan.Variables, [.. emptyCalls], [.. Enumerable.Range(0, instructions.Count).Where(i => instructions[i] is InlinedCall)]));
 	}
 }

@@ -13,14 +13,17 @@ internal static class MemberRules
 	/// <summary>
 	/// Whether C# code in the method of an instruction may name the member of the instruction.
 	/// </summary>
-	public static bool IsAccessible(IAccessRules rules, IlMemberUse use)
+	/// <param name="rules">What C# allows.</param>
+	/// <param name="use">The instruction and the member it names.</param>
+	/// <param name="isInitializer">Whether a constructor runs the instruction before it calls the one of its base type.</param>
+	public static bool IsAccessible(IAccessRules rules, IlMemberUse use, bool isInitializer)
 	{
 		ManagedMethod caller = use.Caller;
 		ManagedType? receiver = use.Receiver?.Kind is IlStackKind.ByReference ? use.Receiver.Type?.ElementType : use.Receiver?.Type;
 		return use.Member switch
 		{
 			ManagedType type => rules.CanAccess(caller, type),
-			ManagedField field => rules.CanAccess(caller, field, field.IsStatic ? null : receiver ?? field.Owner) && !rules.IsCompilerGenerated(caller, field) && MayWrite(caller, use, field),
+			ManagedField field => rules.CanAccess(caller, field, field.IsStatic ? null : receiver ?? field.Owner) && (!rules.IsCompilerGenerated(caller, field) || IsAssignment(caller, use, field, isInitializer)) && MayWrite(caller, use, field),
 			ManagedMethod method => rules.CanAccess(caller, method, method.IsStatic ? null : receiver ?? method.Owner) && !rules.IsCompilerGenerated(caller, method),
 			_ => false,
 		};
@@ -69,6 +72,17 @@ internal static class MemberRules
 			}
 		}
 		return $"direct call of {method}, which is not inherited";
+	}
+
+	/// <summary>
+	/// Whether an instruction gives a value to a property of the object that a constructor constructs, in a way for which the C# compiler
+	/// uses the field.
+	/// </summary>
+	private static bool IsAssignment(ManagedMethod caller, IlMemberUse use, ManagedField field, bool isInitializer)
+	{
+		return use.Code is CilCode.Stfld or CilCode.Stsfld
+			&& AutoProperties.IsAssignedDirectly(caller, field, isInitializer)
+			&& (use.Receiver is null || VirtualMethods.IsThis(caller, use.Receiver.Term));
 	}
 
 	/// <summary>

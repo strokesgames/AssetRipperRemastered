@@ -8,18 +8,21 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 /// Lets the evaluator look into called methods.
 /// </summary>
 /// <remarks>
-/// Only the comparison with original IL needs this, because a native compiler can put the code of a small method into its callers.
-/// The checker works without it: there, a call is always a call.
+/// A native compiler can put the code of a small method into its callers. The comparison with original IL has to find such calls, and the
+/// checker knows from the <see cref="Engine.Witness"/> which ones they are.
 /// </remarks>
 internal interface IIlExpansion
 {
 	/// <summary>
-	/// Starts to evaluate a method in place of its call.
+	/// Evaluates a method in place of its call.
 	/// </summary>
+	/// <param name="caller">The state of the method that contains the call.</param>
+	/// <param name="index">The index of the call.</param>
 	/// <param name="method">The method that is called directly.</param>
 	/// <param name="arguments">The IL arguments.</param>
-	/// <returns>The state at the start of the method, or null if the call stays a call.</returns>
-	IlState? Enter(ManagedMethod method, ImmutableArray<Term> arguments);
+	/// <param name="evaluate">Evaluates IL from a state until it returns or throws.</param>
+	/// <returns>How the method ends, or null if the call stays a call.</returns>
+	IlExit? Evaluate(IlState caller, int index, ManagedMethod method, ImmutableArray<Term> arguments, Func<IlState, IlExit> evaluate);
 
 	/// <summary>
 	/// Creates a variable for the structure that a constructor fills.

@@ -231,12 +231,11 @@ internal sealed class IlCalls
 
 	private IlExit? CallDirectly(IlState state, int index, ManagedMethod method, ImmutableArray<Term> arguments)
 	{
-		if (expansion?.Enter(method, arguments) is not { } inner)
+		if (expansion?.Evaluate(state, index, method, arguments, evaluate) is not { } exit)
 		{
 			PushResult(state, method, context.Recorder.Call(index, method, arguments));
 			return null;
 		}
-		IlExit exit = evaluate(inner);
 		if (exit.Kind is not IlExitKind.Return)
 		{
 			return exit;

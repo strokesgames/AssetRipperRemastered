@@ -41,7 +41,12 @@ internal sealed class CallExpansion : IIlExpansion
 		this.isExpanded = isExpanded;
 	}
 
-	public IlState? Enter(ManagedMethod method, ImmutableArray<Term> arguments)
+	public IlExit? Evaluate(IlState caller, int index, ManagedMethod method, ImmutableArray<Term> arguments, Func<IlState, IlExit> evaluate)
+	{
+		return Enter(method, arguments) is { } state ? evaluate(state) : null;
+	}
+
+	private IlState? Enter(ManagedMethod method, ImmutableArray<Term> arguments)
 	{
 		Callees.Add(method);
 		if (method.Definition.CilMethodBody is not { ExceptionHandlers.Count: 0, Instructions.Count: > 0 } body || !isExpanded(method))

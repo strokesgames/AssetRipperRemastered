@@ -1,10 +1,13 @@
 using AsmResolver.DotNet;
+using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.DotNet.Signatures;
+using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Emit;
@@ -83,13 +86,34 @@ internal sealed class EmissionFixture
 	{
 		LiftedMethod lifted = Lift(method, lift);
 		GeneratedBody body = Generate(lifted);
-		LiftedMethod actual = StraightLineEvaluator.Read(Game.Model, method, body.Body, lifted.Terms, body.Witness.EmptyCalls);
-		if (StraightLineEvaluator.FindDifference(lifted, actual) is { } difference)
+		if (FindProblem(lifted, body) is { } problem)
 		{
-			throw new InvalidOperationException(difference);
+			throw new InvalidOperationException(problem);
 		}
 		new GeneratedBodyImporter().Attach(method.Definition, body);
 		return PrintType(method.Owner, method.Name);
+	}
+
+	/// <summary>
+	/// Describes what is wrong with a body, or returns null.
+	/// </summary>
+	private string? FindProblem(LiftedMethod lifted, GeneratedBody body)
+	{
+		if (body.Witness.InlinedCalls.IsEmpty)
+		{
+			LiftedMethod actual = StraightLineEvaluator.Read(Game.Model, lifted.Method, body.Body, lifted.Terms, body.Witness.EmptyCalls);
+			return StraightLineEvaluator.FindDifference(lifted, actual);
+		}
+		CheckResult result = Check(lifted, body);
+		return result.IsAccepted ? null : $"{result.Obligation}: {result.Detail}";
+	}
+
+	/// <summary>
+	/// Proves a body with the checker that the engine uses.
+	/// </summary>
+	public CheckResult Check(LiftedMethod method, GeneratedBody body)
+	{
+		return new BodyChecker(Game.Model, new SampleTypeLayout(Game.Model), new AccessRules(Game.Model), new FixedSummaries(EmptyMethods)).Check(method, body);
 	}
 
 	/// <summary>
@@ -159,6 +183,62 @@ internal sealed class EmissionFixture
 		FieldDefinition field = new(name, attributes, new FieldSignature(fieldType.Signature));
 		type.Fields.Add(field);
 		return Game.Model.GetManagedField(Game.Model.GetManagedType(type), field);
+	}
+
+	/// <summary>
+	/// Adds an auto-property with the field and the accessors that the C# compiler makes for it.
+	/// </summary>
+	/// <param name="type">The type that declares it.</param>
+	/// <param name="name">The name of the property.</param>
+	/// <param name="propertyType">The type of the property.</param>
+	/// <param name="attributes">The attributes of the accessors.</param>
+	/// <param name="hasSetter">Whether there is a setter.</param>
+	/// <returns>The field.</returns>
+	public ManagedField AddProperty(TypeDefinition type, string name, ManagedType propertyType, MethodAttributes attributes = MethodAttributes.Public, bool hasSetter = true)
+	{
+		bool isStatic = (attributes & MethodAttributes.Static) != 0;
+		FieldAttributes fieldAttributes = FieldAttributes.Private | (isStatic ? FieldAttributes.Static : 0) | (hasSetter ? 0 : FieldAttributes.InitOnly);
+		ManagedField field = AddField(type, $"<{name}>k__BackingField", propertyType, fieldAttributes);
+		ManagedMethod getter = AddMethod(type, $"get_{name}", attributes | MethodAttributes.SpecialName, propertyType);
+		getter.Definition.CilMethodBody = CreateAccessor(field.Definition, isStatic ? [CilOpCodes.Ldsfld] : [CilOpCodes.Ldarg_0, CilOpCodes.Ldfld]);
+		MethodDefinition? setter = null;
+		if (hasSetter)
+		{
+			setter = AddMethod(type, $"set_{name}", attributes | MethodAttributes.SpecialName, null, propertyType).Definition;
+			setter.ParameterDefinitions.Add(new ParameterDefinition(1, "value", default));
+			setter.CilMethodBody = CreateAccessor(field.Definition, isStatic ? [CilOpCodes.Ldarg_0, CilOpCodes.Stsfld] : [CilOpCodes.Ldarg_0, CilOpCodes.Ldarg_1, CilOpCodes.Stfld]);
+		}
+		PropertyDefinition property = new(name, PropertyAttributes.None, isStatic ? PropertySignature.CreateStatic(propertyType.Signature) : PropertySignature.CreateInstance(propertyType.Signature));
+		property.SetSemanticMethods(getter.Definition, setter);
+		type.Properties.Add(property);
+		MarkAsGenerated(field.Definition);
+		MarkAsGenerated(getter.Definition);
+		if (setter is not null)
+		{
+			MarkAsGenerated(setter);
+		}
+		return field;
+	}
+
+	/// <summary>
+	/// The C# compiler marks what it adds, and the decompiler looks for the mark.
+	/// </summary>
+	private void MarkAsGenerated(IHasCustomAttribute member)
+	{
+		TypeReference attribute = new(Game.Scripts, Game.Scripts.CorLibTypeFactory.CorLibScope, "System.Runtime.CompilerServices", "CompilerGeneratedAttribute");
+		MemberReference constructor = new(attribute, ".ctor", MethodSignature.CreateInstance(Game.Scripts.CorLibTypeFactory.Void));
+		member.CustomAttributes.Add(new CustomAttribute(constructor, new CustomAttributeSignature()));
+	}
+
+	private static CilMethodBody CreateAccessor(FieldDefinition field, CilOpCode[] opCodes)
+	{
+		CilMethodBody body = new();
+		foreach (CilOpCode opCode in opCodes)
+		{
+			body.Instructions.Add(new CilInstruction(opCode, opCode.OperandType is CilOperandType.InlineField ? field : null));
+		}
+		body.Instructions.Add(new CilInstruction(CilOpCodes.Ret));
+		return body;
 	}
 
 	private static string FindBody(string text, string method)

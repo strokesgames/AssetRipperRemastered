@@ -33,13 +33,14 @@ internal sealed class BodyChecker : IBodyChecker
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// A call of the accessor of an auto-property is first taken as a call. If the machine code does not have it, the code of the
-	/// accessor takes its place.
+	/// The witness of a generated body says which calls the machine code does not have. For a body without a witness, the calls of the
+	/// accessors of auto-properties are first taken as calls. If the machine code does not have them, the code of the accessors takes
+	/// their place.
 	/// </remarks>
 	public CheckResult Check(LiftedMethod method, GeneratedBody body)
 	{
 		CheckResult result = Check(method, body, false);
-		if (result.IsAccepted || !body.Body.Instructions.Any(i => i.Operand is IMethodDescriptor { Name: { } name } && IsAccessorName(name)))
+		if (result.IsAccepted || !body.Witness.InlinedCalls.IsEmpty || !body.Body.Instructions.Any(i => i.Operand is IMethodDescriptor { Name: { } name } && IsAccessorName(name)))
 		{
 			return result;
 		}
