@@ -16,7 +16,10 @@ internal sealed class RotationTolerance(float limit) : SampleTolerance<Quaternio
 	/// <summary>
 	/// The tolerance for every rotation.
 	/// </summary>
-	public static RotationTolerance Default { get; } = new(0.1f);
+	/// <remarks>
+	/// The errors of all bones between the root and a hand add up, and at the end of a long arm they are the largest ones.
+	/// </remarks>
+	public static RotationTolerance Default { get; } = new(0.05f);
 
 	public override float MaxKeyDistance => 45;
 

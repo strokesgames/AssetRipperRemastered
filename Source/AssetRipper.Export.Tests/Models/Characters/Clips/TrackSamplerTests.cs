@@ -141,7 +141,7 @@ internal class TrackSamplerTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(worst).IsLessThanOrEqualTo(45);
-			await Assert.That(worst).IsGreaterThan(35).Because("more keys than needed make the file larger");
+			await Assert.That(worst).IsGreaterThan(30).Because("more keys than needed make the file larger");
 		}
 	}
 
