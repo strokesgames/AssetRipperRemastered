@@ -122,6 +122,24 @@ internal class TrackSamplerTests
 		await Assert.That(worst).IsLessThanOrEqualTo(WeightsTolerance.Default.Limit);
 	}
 
+	/// <summary>
+	/// These numbers are in the documentation. The errors of all bones of an arm add up, so they have to be this small.
+	/// </summary>
+	[Test]
+	public async Task TheLimitsAreSmall()
+	{
+		using (Assert.Multiple())
+		{
+			await Assert.That(VectorTolerance.CreateForPosition(1).Limit).IsEqualTo(0.0002f);
+			await Assert.That(RotationTolerance.Default.Limit).IsEqualTo(0.05f);
+			await Assert.That(VectorTolerance.CreateForScale(1).Limit).IsEqualTo(0.0005f);
+			await Assert.That(VectorTolerance.CreateForScale(100).Limit).IsEqualTo(0.0005f);
+			await Assert.That(VectorTolerance.CreateForScale(0.01f).Limit).IsEqualTo(0.000005f).Within(1e-9f);
+			await Assert.That(VectorTolerance.CreateForScale(0).Limit).IsGreaterThan(0).Because("no number of keys would be enough");
+			await Assert.That(WeightsTolerance.Default.Limit).IsEqualTo(0.001f);
+		}
+	}
+
 	[Test]
 	public async Task NoTwoKeysAreFurtherApartThan45Degrees()
 	{

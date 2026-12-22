@@ -549,6 +549,20 @@ internal class ClipStepTests
 		}
 	}
 
+	[Test]
+	public async Task NothingIsSharedWhenTheAnimationsAreTooLarge()
+	{
+		ModelTestGame game = new();
+		ITransform level = game.CreateObject("Level");
+		IAnimationClip walk = CreateWalk(game);
+		CreateCharacter(game, "First", level, walk);
+		CreateCharacter(game, "Second", level, walk);
+
+		ClipTestFile file = ClipTestFile.Create(false, new ClipStep(0), level);
+
+		await Assert.That(file.Report).IsEqualTo("1 clip is left out because the file would become too large: Walk");
+	}
+
 	/// <summary>
 	/// In some games the clips move a second skeleton, and a script copies its pose to the visible one. Shapes for the physics that
 	/// hang on the second one do not hide this.
@@ -579,6 +593,36 @@ internal class ClipStepTests
 			await Assert.That(file.AnimationNames).IsEqualTo("Walk, Run");
 			await Assert.That(file.Report).IsEqualTo(expected);
 		}
+	}
+
+	[Test]
+	[Arguments("", true)]
+	[Arguments("the mesh is hidden", false)]
+	[Arguments("the rig is another root object", false)]
+	[Arguments("most of what moves is not in the skeleton", false)]
+	public async Task OnlyACopyOfAVisibleSkeletonIsReported(string difference, bool isReported)
+	{
+		ModelTestGame game = new();
+		ITransform character = game.CreateObject("Character");
+		ITransform hips = game.CreateObject("Hips", character);
+		ISkinnedMeshRenderer renderer = game.AddSkinnedMesh(game.CreateObject("Body", character), game.CreateMesh("Body", SkinTestMesh.CreateSkinned(2, SkinTestMesh.Follow(0), SkinTestMesh.Follow(1), SkinTestMesh.Follow(1))), hips, game.CreateObject("Spine", hips));
+		renderer.Enabled = difference != "the mesh is hidden";
+		ITransform rig = game.CreateObject("Rig", difference == "the rig is another root object" ? null : character);
+		game.CreateObject("Spine", game.CreateObject("Hips", rig));
+		List<string> paths = ["Hips", "Hips/Spine"];
+		if (difference == "most of what moves is not in the skeleton")
+		{
+			foreach (string name in (string[])["Door", "Lamp"])
+			{
+				game.CreateObject(name, rig);
+				paths.Add(name);
+			}
+		}
+		game.AddAnimator(rig, paths.Select(path => CreateClip(game, "Walk", path)).ToArray());
+
+		ClipTestFile file = character == rig.Father_C4P ? ClipTestFile.CreatePrefab(character) : ClipTestFile.CreateScene(character, rig);
+
+		await Assert.That(file.Model.Report.GetCount(CharacterFinding.StillMesh)).IsEqualTo(isReported ? 1 : 0);
 	}
 
 	[Test]
@@ -649,6 +693,21 @@ internal class ClipStepTests
 			await Assert.That(file.AnimationNames).IsEqualTo("Open");
 			await Assert.That(file.Report).IsEqualTo("");
 		}
+	}
+
+	[Test]
+	public async Task AMeshBesideTheMovementStandsStill()
+	{
+		ModelTestGame game = new();
+		ITransform room = game.CreateObject("Room");
+		game.AddMesh(game.CreateObject("Wall", room), game.CreateMesh("Wall", ModelTestGame.CreateTriangles(SkinTestMesh.Triangle)));
+		ITransform lights = game.CreateObject("Lights", room);
+		game.CreateObject("Lamp", lights);
+		game.AddAnimator(lights, CreateClip(game, "Swing", "Lamp"));
+
+		ClipTestFile file = ClipTestFile.CreatePrefab(room);
+
+		await Assert.That(file.Report).IsEqualTo("1 animated object stands still because the clips move no visible mesh: Lights");
 	}
 
 	[Test]
