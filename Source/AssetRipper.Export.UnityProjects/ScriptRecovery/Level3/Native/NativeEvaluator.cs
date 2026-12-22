@@ -271,6 +271,13 @@ internal sealed class NativeEvaluator
 				ManagedType type = GetClass(argument);
 				result = type.Kind is ManagedTypeKind.Reference ? recorder.Allocate(origin, type) : throw new StubException(StubReason.Boxing);
 				break;
+			case HelperRole.CheckNull:
+				ValueRules.CheckExpressible(argument);
+				recorder.CheckNotNull(origin, argument.IsReference ? argument : throw new StubException(StubReason.NotExpressible, "null check of a number"));
+				break;
+			case HelperRole.MemoryBarrier:
+				recorder.MemoryBarrier(origin);
+				break;
 			case HelperRole.WriteBarrier:
 				// Some variants take the address first, others the object that contains it.
 				if (!memory.CanHaveBarrier(argument) && !memory.CanHaveBarrier(services.GetHelperArgument(state, 1)))

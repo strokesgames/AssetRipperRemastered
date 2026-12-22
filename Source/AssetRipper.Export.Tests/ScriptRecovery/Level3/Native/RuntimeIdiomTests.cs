@@ -103,6 +103,59 @@ internal class RuntimeIdiomTests
 		})).IsEqualTo(StubReason.ControlFlow);
 	}
 
+	/// <summary>
+	/// Some builds call a function for the check instead of testing the reference in the method.
+	/// </summary>
+	[Test]
+	public async Task AFunctionCanCheckForNull()
+	{
+		LiftedMethod lifted = harness.Lift("Unit", "Attack", c =>
+		{
+			c.push(rbx);
+			c.sub(rsp, 0x20);
+			c.mov(rbx, rdx);
+			c.mov(rcx, rdx);
+			c.call(harness.Binary.GetHelper(HelperRole.CheckNull));
+			c.mov(__dword_ptr[rbx + 0x10], 3);
+			c.add(rsp, 0x20);
+			c.pop(rbx);
+			c.ret();
+		});
+		StubReason? number = harness.FindReason("Unit", "SetHealth", c =>
+		{
+			c.sub(rsp, 0x28);
+			c.mov(ecx, edx);
+			c.call(harness.Binary.GetHelper(HelperRole.CheckNull));
+			c.add(rsp, 0x28);
+			c.ret();
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks[0].Effects.Select(e => e.Kind).SequenceEqual([EffectKind.NullCheck, EffectKind.Store])).IsTrue();
+			await Assert.That(lifted.Blocks[0].Effects[0].Arguments[0]).IsSameReferenceAs(Terms.Argument(1, Game.Unit));
+			await Assert.That(number).IsEqualTo(StubReason.NotExpressible);
+		}
+	}
+
+	[Test]
+	public async Task AFunctionCanBeAMemoryBarrier()
+	{
+		LiftedMethod lifted = harness.Lift("Unit", "Enlist", c =>
+		{
+			c.push(rbx);
+			c.sub(rsp, 0x20);
+			c.mov(rbx, rcx);
+			c.mov(__dword_ptr[rbx + 0x10], 3);
+			c.call(harness.Binary.GetHelper(HelperRole.MemoryBarrier));
+			c.add(rsp, 0x20);
+			c.pop(rbx);
+			c.ret();
+		});
+
+		await Assert.That(lifted.Blocks[0].Effects.Select(e => e.Kind).SequenceEqual([EffectKind.Store, EffectKind.MemoryBarrier])).IsTrue();
+	}
+
 	[Test]
 	public async Task RegistersThatOnlyTheGuardChangesAreUndefined()
 	{

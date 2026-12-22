@@ -22,6 +22,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 	private static readonly HelperRole[] Roles =
 	[
 		HelperRole.InitializeMetadata, HelperRole.InitializeClass, HelperRole.AllocateObject, HelperRole.WriteBarrier, HelperRole.ThrowNullReference,
+		HelperRole.CheckNull, HelperRole.MemoryBarrier,
 	];
 
 	private readonly Dictionary<ulong, byte[]> code = [];
