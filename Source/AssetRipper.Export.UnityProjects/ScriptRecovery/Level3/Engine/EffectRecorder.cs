@@ -23,8 +23,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 /// It can change any location too, so it starts a new epoch unless the class is known to be initialized.
 /// </para>
 /// <para>
-/// A null check or class initialization that the block already made, or that a fact on entry makes unnecessary, is left out. One
-/// side may therefore have more of them than the other without a difference.
+/// A null check, class initialization or conditional throw that the block already made, or that a fact on entry makes unnecessary, is
+/// left out. One side may therefore have more of them than the other without a difference.
 /// </para>
 /// </remarks>
 internal sealed class EffectRecorder
@@ -34,6 +34,7 @@ internal sealed class EffectRecorder
 	private readonly List<Effect> effects = [];
 	private readonly HashSet<Term> nonNull;
 	private readonly HashSet<ManagedType> initialized;
+	private readonly HashSet<Term> refuted = [];
 	private Term memory;
 	private int epoch;
 	private int resultCount;
@@ -53,6 +54,11 @@ internal sealed class EffectRecorder
 	/// The classes whose static constructor has run at this point. They have no order.
 	/// </summary>
 	public IReadOnlySet<ManagedType> InitializedClasses => initialized;
+
+	/// <summary>
+	/// The conditions that certainly do not hold at this point, because the block would have thrown an exception. They have no order.
+	/// </summary>
+	public IReadOnlySet<Term> RefutedConditions => refuted;
 
 	/// <summary>
 	/// Starts a block.
@@ -174,7 +180,7 @@ internal sealed class EffectRecorder
 	/// </summary>
 	public void ThrowIf(long origin, Term condition, RuntimeException exception)
 	{
-		if (!condition.IsZero)
+		if (!condition.IsZero && refuted.Add(condition))
 		{
 			effects.Add(new Effect(EffectKind.ThrowIf, origin, [condition], exception: exception));
 		}

@@ -43,7 +43,7 @@ internal sealed class TermFactory
 	public int Count => terms.Count;
 
 	/// <summary>
-	/// The number of term constructions so far, counting those that returned an existing term.
+	/// The number of term constructions and of their operands so far, counting those that returned an existing term.
 	/// </summary>
 	public int Work { get; private set; }
 
@@ -93,7 +93,9 @@ internal sealed class TermFactory
 	/// <exception cref="StubException">The method exceeds a limit.</exception>
 	public Term Intern(TermKind kind, int width, UInt128 value, object? tag, ImmutableArray<Term> arguments, ImmutableArray<UInt128> factors)
 	{
-		if (++Work > Limits.TermWork)
+		// A product keeps all its factors, so squaring a number again and again doubles the operands each time.
+		Work += 1 + arguments.Length;
+		if (Work > Limits.TermWork)
 		{
 			throw new StubException(StubReason.WorkLimit);
 		}

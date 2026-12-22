@@ -1,0 +1,91 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using Iced.Intel;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+
+/// <summary>
+/// What the lifter knows about the game. All of it is shared by the threads that lift methods.
+/// </summary>
+/// <param name="Model">The types and members.</param>
+/// <param name="Image">The bytes of the binary.</param>
+/// <param name="Layout">The offsets in the structures of the runtime.</param>
+/// <param name="Helpers">The functions of the runtime.</param>
+/// <param name="Slots">The metadata slots.</param>
+/// <param name="Methods">The addresses of the methods.</param>
+/// <param name="Types">The offsets of fields.</param>
+/// <param name="Convention">The calling convention.</param>
+/// <param name="Resolver">Finds the method that a call means.</param>
+internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IRuntimeLayout Layout, IRuntimeHelpers Helpers, IMetadataSlots Slots,
+	IGameMethods Methods, ITypeLayout Types, ICallingConvention Convention, ICalleeResolver Resolver)
+{
+	/// <summary>
+	/// Whether a known function starts at an address: a managed method or a helper of the runtime.
+	/// </summary>
+	public bool IsFunction(ulong address)
+	{
+		return Helpers.Find(address) is not null || !Methods.GetOwners(address).IsEmpty;
+	}
+
+	/// <summary>
+	/// Whether a call of an address certainly does not return.
+	/// </summary>
+	public bool NeverReturns(ulong address)
+	{
+		return Helpers.Find(address) is { NeverReturns: true };
+	}
+
+	/// <summary>
+	/// An argument of a helper of the runtime. All of them take numbers and addresses only.
+	/// </summary>
+	public Term GetHelperArgument(NativeState state, int index)
+	{
+		return state.Read(GetHelperRegister(index));
+	}
+
+	/// <summary>
+	/// Sets an argument of a helper of the runtime.
+	/// </summary>
+	public void SetHelperArgument(NativeState state, int index, Term value)
+	{
+		state.Write(GetHelperRegister(index), value);
+	}
+
+	/// <summary>
+	/// Forgets what a callee may change: registers, flags and the lower end of the stack.
+	/// </summary>
+	/// <param name="terms">The factory of the method.</param>
+	/// <param name="state">The state.</param>
+	/// <param name="argumentSize">The number of bytes of arguments on the stack.</param>
+	public void Clobber(TermFactory terms, NativeState state, int argumentSize)
+	{
+		for (int i = 0; i < NativeState.RegisterCount; i++)
+		{
+			if (!Convention.IsPreserved(Register.RAX + i))
+			{
+				state.Write(Register.RAX + i, terms.Undefined(64));
+			}
+			if (!Convention.IsPreserved(Register.XMM0 + i))
+			{
+				state.Write(Register.XMM0 + i, terms.Undefined(128));
+			}
+		}
+		state.Flags = NativeFlags.CreateUndefined(terms);
+		state.Frame.Clobber(state.GetStackPointer(), int.Max(Convention.ShadowSpace, argumentSize));
+	}
+
+	private Register GetHelperRegister(int index)
+	{
+		return (Image.Platform, index) switch
+		{
+			(NativePlatform.Windows, 0) => Register.RCX,
+			(NativePlatform.Windows, 1) => Register.RDX,
+			(NativePlatform.SystemV, 0) => Register.RDI,
+			(NativePlatform.SystemV, 1) => Register.RSI,
+			_ => throw new ArgumentOutOfRangeException(nameof(index), index, null),
+		};
+	}
+}

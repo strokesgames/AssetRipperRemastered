@@ -1,0 +1,59 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Native;
+
+/// <summary>
+/// An image made of a few pieces of memory.
+/// </summary>
+internal sealed class SyntheticImage : INativeImage
+{
+	private readonly List<Segment> segments = [];
+
+	public NativePlatform Platform { get; }
+
+	public ulong BaseAddress { get; }
+
+	public CodeRange? UnwindTable { get; set; }
+
+	public SyntheticImage(NativePlatform platform, ulong baseAddress)
+	{
+		Platform = platform;
+		BaseAddress = baseAddress;
+	}
+
+	/// <summary>
+	/// Adds memory. The bytes are not copied, so they can still be changed.
+	/// </summary>
+	public void Add(ulong address, byte[] bytes, bool isExecutable = false, bool isReadOnly = true)
+	{
+		segments.Add(new Segment(address, bytes, isExecutable, isReadOnly));
+	}
+
+	public bool TryRead(ulong address, Span<byte> destination)
+	{
+		if (Find(address, destination.Length) is not { } segment)
+		{
+			return false;
+		}
+		segment.Bytes.AsSpan((int)(address - segment.Address), destination.Length).CopyTo(destination);
+		return true;
+	}
+
+	public bool IsExecutable(ulong address)
+	{
+		return Find(address, 1) is { IsExecutable: true };
+	}
+
+	public bool IsReadOnly(ulong address, int length)
+	{
+		return Find(address, length) is { IsReadOnly: true };
+	}
+
+	private Segment? Find(ulong address, int length)
+	{
+		return segments.FirstOrDefault(s => address >= s.Address && address + (ulong)length <= s.Address + (ulong)s.Bytes.Length);
+	}
+
+	private sealed record Segment(ulong Address, byte[] Bytes, bool IsExecutable, bool IsReadOnly);
+}
