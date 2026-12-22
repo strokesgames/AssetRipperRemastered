@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
@@ -13,6 +14,7 @@ internal sealed class RegisterArguments : ICallArguments
 {
 	private readonly TermFactory terms;
 	private readonly Dictionary<Register, Term> registers = [];
+	private readonly HashSet<ManagedType> unknownTypes = [];
 
 	public RegisterArguments(TermFactory terms)
 	{
@@ -28,8 +30,21 @@ internal sealed class RegisterArguments : ICallArguments
 		return this;
 	}
 
+	/// <summary>
+	/// Makes it impossible to read arguments of a type.
+	/// </summary>
+	public RegisterArguments Hide(ManagedType type)
+	{
+		unknownTypes.Add(type);
+		return this;
+	}
+
 	public ImmutableArray<Term>? Read(MethodPlacement placement)
 	{
+		if (placement.Arguments.FirstOrDefault(a => unknownTypes.Contains(a.Type)) is { Type: { } type })
+		{
+			throw new StubException(StubReason.UnknownTypeLayout, type.ToString());
+		}
 		return [.. placement.Arguments.Select(a => Read(a.Pieces[0].Location.Register, a.Type.Width))];
 	}
 

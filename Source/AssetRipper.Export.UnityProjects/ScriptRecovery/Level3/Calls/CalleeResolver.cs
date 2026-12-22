@@ -94,11 +94,11 @@ internal sealed class CalleeResolver : ICalleeResolver
 		HashSet<ManagedMethod> found = [];
 		foreach (ManagedMethod owner in owners)
 		{
-			if (GetPlacement(owner) is not { } placement)
+			if (GetPlacement(owner) is not { } placement || !TryRead(site, placement, out ImmutableArray<Term>? read))
 			{
 				possible.Add((owner, null));
 			}
-			else if (site.Arguments.Read(placement) is { } arguments
+			else if (read is { } arguments
 				&& FindInstance(site, owner, arguments) is { } method
 				&& ArgumentFit.IsPossible(model, method, arguments)
 				&& found.Add(method))
@@ -169,6 +169,27 @@ internal sealed class CalleeResolver : ICalleeResolver
 		return site.Arguments.Read(placement) is { } arguments && !arguments.Any(a => a.Contains(TermContents.Undefined))
 			? arguments
 			: throw new StubException(StubReason.NoMatchingCallee, method.ToString());
+	}
+
+	/// <summary>
+	/// Reads the arguments as one of several candidates would see them.
+	/// </summary>
+	/// <param name="site">The call.</param>
+	/// <param name="placement">Where the candidate expects its arguments.</param>
+	/// <param name="arguments">The arguments, or null if the caller certainly passes something else.</param>
+	/// <returns>Whether that is known. Otherwise the candidate stays possible, for example because of a structure with an unknown layout.</returns>
+	private static bool TryRead(CallSite site, MethodPlacement placement, out ImmutableArray<Term>? arguments)
+	{
+		try
+		{
+			arguments = site.Arguments.Read(placement);
+			return true;
+		}
+		catch (StubException)
+		{
+			arguments = null;
+			return false;
+		}
 	}
 
 	/// <summary>

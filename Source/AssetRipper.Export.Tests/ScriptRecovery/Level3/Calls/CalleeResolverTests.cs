@@ -162,6 +162,29 @@ internal class CalleeResolverTests
 		await Assert.That(FindReason(caller)).IsEqualTo(StubReason.AmbiguousCallee).Because("the convention of the samples has no structures");
 	}
 
+	/// <summary>
+	/// A method with an argument that cannot be read may be the callee. That is no reason to give up on calls that something else
+	/// decides.
+	/// </summary>
+	[Test]
+	public async Task ACandidateWhoseArgumentsCannotBeReadStaysPossible()
+	{
+		ManagedMethod constructor = AddConstructor();
+		ManagedMethod entityConstructor = Game.FindMethod("Entity", ".ctor");
+		ManagedMethod takesNumber = AddStatic("Count", Game.Int32);
+		methods.Add(Address, entityConstructor, takesNumber);
+		arguments.Set(Register.RCX, Self).Hide(Game.Int32);
+
+		CalleeResolution resolution = Resolve(constructor);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(resolution.Method).IsSameReferenceAs(entityConstructor);
+			await Assert.That(resolution.Evidence).IsEqualTo(CalleeEvidence.BaseConstructor).Because("the types of the arguments do not rule out the other method");
+			await Assert.That(FindReason(caller)).IsEqualTo(StubReason.AmbiguousCallee);
+		}
+	}
+
 	[Test]
 	public async Task AccessibilityAloneIsNotEnough()
 	{
