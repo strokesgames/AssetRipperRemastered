@@ -21,13 +21,25 @@ internal class CharacterReportTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(report.GetCount(CharacterFinding.RigidMesh)).IsEqualTo(8);
-			await Assert.That(report.GetCount(CharacterFinding.StillCharacter)).IsEqualTo(0);
+			await Assert.That(report.GetCount(CharacterFinding.StillObject)).IsEqualTo(0);
 			await Assert.That(string.Join('\n', report.GetLines())).IsEqualTo("""
 				7 skinned meshes have no skeleton because a bind matrix cannot be inverted: Body0, Body1, Body2, Body3, Body4 and 2 more
 				1 skinned mesh has no skeleton because it has no bones: Hat
 				1 clip is left out because it moves nothing in this file: Fly
 				""".ReplaceLineEndings("\n"));
 		}
+	}
+
+	[Test]
+	public async Task EveryNameIsListedOnce()
+	{
+		CharacterReport report = new();
+		foreach (string name in (string[])["Lamp", "Lamp", "Chair", "Lamp"])
+		{
+			report.Add(CharacterFinding.SharedClips, name, "of a test");
+		}
+
+		await Assert.That(report.GetLines().Single()).IsEqualTo("4 animated objects have no animations of their own because of a test: Lamp, Chair");
 	}
 
 	[Test]

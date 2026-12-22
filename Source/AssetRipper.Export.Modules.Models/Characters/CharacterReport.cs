@@ -59,14 +59,21 @@ internal sealed class CharacterReport
 			CharacterFinding.HiddenMesh => count == 1 ? "1 skinned mesh is marked as hidden" : $"{count} skinned meshes are marked as hidden",
 			CharacterFinding.LeftOutBlendShapes => count == 1 ? "1 skinned mesh lacks blend shapes" : $"{count} skinned meshes lack blend shapes",
 			CharacterFinding.LeftOutClip => count == 1 ? "1 clip is left out" : $"{count} clips are left out",
-			CharacterFinding.StillCharacter => count == 1 ? "1 animated object stands still" : $"{count} animated objects stand still",
+			CharacterFinding.LeftOutRootMotion => count == 1 ? "1 clip has no root motion" : $"{count} clips have no root motion",
+			CharacterFinding.SharedClips => count == 1 ? "1 animated object has no animations of its own" : $"{count} animated objects have no animations of their own",
+			CharacterFinding.StillObject => count == 1 ? "1 animated object stands still" : $"{count} animated objects stand still",
+			CharacterFinding.StillMesh => count == 1 ? "1 skinned mesh stands still" : $"{count} skinned meshes stand still",
 			_ => throw new ArgumentOutOfRangeException(nameof(finding), finding, null),
 		};
 	}
 
+	/// <summary>
+	/// A few of the names, each one once, because many objects of a scene can have the same name.
+	/// </summary>
 	private static string ListNames(List<string> list)
 	{
-		string shown = string.Join(", ", list.Take(MaxNameCount));
-		return list.Count > MaxNameCount ? $"{shown} and {list.Count - MaxNameCount} more" : shown;
+		string[] different = list.Distinct(StringComparer.Ordinal).ToArray();
+		string shown = string.Join(", ", different.Take(MaxNameCount));
+		return different.Length > MaxNameCount ? $"{shown} and {different.Length - MaxNameCount} more" : shown;
 	}
 }

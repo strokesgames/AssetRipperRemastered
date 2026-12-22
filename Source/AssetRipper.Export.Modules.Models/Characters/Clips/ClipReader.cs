@@ -15,10 +15,26 @@ internal sealed class ClipReader
 	public const string DamagedReason = "the data is damaged";
 	public const string HumanoidReason = "humanoid clips are not supported";
 	public const string NoCurvesReason = "there are no curves";
+	public const string NotForAnimationReason = "an Animation component only plays legacy clips";
+	public const string NotForAnimatorReason = "an Animator does not play legacy clips";
 	public const string OldVersionReason = "clips from before Unity 4.3 are not supported";
 	public const string OtherPropertiesReason = "a GLB file cannot hold the changed properties";
 
 	private readonly Dictionary<IAnimationClip, (ClipCurves? Curves, string? Reason)> cache = new();
+
+	/// <param name="played">The clip and the kind of component that plays it.</param>
+	/// <param name="curves">The curves, of which there is at least one.</param>
+	/// <param name="reason">Why there are no curves.</param>
+	public bool TryRead(PlayedClip played, [NotNullWhen(true)] out ClipCurves? curves, [NotNullWhen(false)] out string? reason)
+	{
+		if (played.Clip.GetLegacy() == played.IsForAnimator)
+		{
+			curves = null;
+			reason = played.IsForAnimator ? NotForAnimatorReason : NotForAnimationReason;
+			return false;
+		}
+		return TryRead(played.Clip, out curves, out reason);
+	}
 
 	/// <param name="clip">The clip.</param>
 	/// <param name="curves">The curves, of which there is at least one.</param>

@@ -30,7 +30,19 @@ internal enum CharacterFinding
 	/// </summary>
 	LeftOutClip,
 	/// <summary>
+	/// A clip is in the file without the movement of the whole character.
+	/// </summary>
+	LeftOutRootMotion,
+	/// <summary>
+	/// The clips of an animated object are in the file for another object, which would play them in the same way.
+	/// </summary>
+	SharedClips,
+	/// <summary>
 	/// The clips of an animated object are in the file, but they do not move a visible mesh.
 	/// </summary>
-	StillCharacter,
+	StillObject,
+	/// <summary>
+	/// A skinned mesh that the game shows is moved by no clip, although the clips look as if they were made for it.
+	/// </summary>
+	StillMesh,
 }

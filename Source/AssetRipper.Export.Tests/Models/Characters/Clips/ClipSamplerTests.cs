@@ -72,8 +72,8 @@ internal class ClipSamplerTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(GetReason(game, root, clip, true)).IsNull();
-			await Assert.That(GetReason(game, root, clip, false)).IsEqualTo(ClipSampler.NotForAnimationReason);
-			await Assert.That(GetReason(game, root, legacy, true)).IsEqualTo(ClipSampler.NotForAnimatorReason);
+			await Assert.That(GetReason(game, root, clip, false)).IsEqualTo(ClipReader.NotForAnimationReason);
+			await Assert.That(GetReason(game, root, legacy, true)).IsEqualTo(ClipReader.NotForAnimatorReason);
 			await Assert.That(GetReason(game, root, legacy, false)).IsNull();
 		}
 	}
@@ -168,6 +168,28 @@ internal class ClipSamplerTests
 		KeyedTrack<Vector3> track = Sample(game, root, clip.Clip).Transforms.Single().Scale!;
 
 		await Assert.That(MathF.Abs(track.GetPoint(0.5f).X / size - 1.01f)).IsLessThanOrEqualTo(VectorTolerance.ScaleLimit);
+	}
+
+	/// <summary>
+	/// Two objects can play one clip, and only one of them is large.
+	/// </summary>
+	[Test]
+	public async Task EverySizeGetsItsOwnKeys()
+	{
+		ModelTestGame game = new();
+		TestClip clip = new TestClip(game, "Clip", 1).AddLines("Hips", TransformType.Translation, (0, default), (0.5f, new Vector4(0.001f, 0, 0, 0)), (1, default));
+		ClipReader reader = new();
+		ClipSampler sampler = new(reader);
+		List<int> keyCounts = [];
+		foreach (float scale in (float[])[0.1f, 1, 0.1f])
+		{
+			ITransform root = game.CreateObject("Character", null, default, null, new Vector3(scale));
+			game.CreateObject("Hips", root);
+			sampler.TrySample(new PlayedClip(clip.Clip, true), new ClipTargets(root, game.CreateModel(root)), false, out SampledClip? sampled, out _);
+			keyCounts.Add(sampled!.Transforms.Single().Position!.Count);
+		}
+
+		await Assert.That(string.Join(' ', keyCounts)).IsEqualTo("2 3 2");
 	}
 
 	/// <summary>

@@ -1,6 +1,5 @@
 using AssetRipper.Import.Logging;
 using AssetRipper.SourceGenerated.Classes.ClassID_4;
-using AssetRipper.SourceGenerated.Classes.ClassID_74;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Extensions.Enums.AnimationClip.GenericBinding;
 using SharpGLTF.Scenes;
@@ -17,10 +16,8 @@ namespace AssetRipper.Export.Modules.Models.Characters.Clips;
 internal sealed class ClipSampler(ClipReader reader)
 {
 	/// <summary>
-	/// The reasons for a clip that is left out, as the end of a sentence that starts with "because".
+	/// The reason for a clip that moves nothing, as the end of a sentence that starts with "because".
 	/// </summary>
-	public const string NotForAnimatorReason = "an Animator does not play legacy clips";
-	public const string NotForAnimationReason = "an Animation component only plays legacy clips";
 	public const string NoTargetReason = "nothing that the curves move is in the file";
 
 	private readonly Dictionary<(TransformCurve, float), KeyedTrack<Vector3>> vectorTracks = new();
@@ -37,13 +34,7 @@ internal sealed class ClipSampler(ClipReader reader)
 	public bool TrySample(PlayedClip played, ClipTargets targets, bool hasRootMotion, [NotNullWhen(true)] out SampledClip? sampled, [NotNullWhen(false)] out string? reason)
 	{
 		sampled = null;
-		IAnimationClip clip = played.Clip;
-		if (clip.GetLegacy() == played.IsForAnimator)
-		{
-			reason = played.IsForAnimator ? NotForAnimatorReason : NotForAnimationReason;
-			return false;
-		}
-		if (!reader.TryRead(clip, out ClipCurves? curves, out reason))
+		if (!reader.TryRead(played, out ClipCurves? curves, out reason))
 		{
 			return false;
 		}
@@ -58,12 +49,12 @@ internal sealed class ClipSampler(ClipReader reader)
 				return false;
 			}
 			KeepLength(curves.Length, transforms, blendShapes);
-			sampled = new SampledClip(clip, curves.Length, transforms, blendShapes);
+			sampled = new SampledClip(played.Clip, curves.Length, transforms, blendShapes);
 			return true;
 		}
 		catch (Exception ex) when (ExportFailure.IsLimitedToOneCollection(ex))
 		{
-			Logger.Error(LogCategory.Export, $"The clip '{clip.Name_C74}' could not be sampled.", ex);
+			Logger.Error(LogCategory.Export, $"The clip '{played.Name}' could not be sampled.", ex);
 			reason = ClipReader.DamagedReason;
 			return false;
 		}
