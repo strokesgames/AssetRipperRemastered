@@ -151,6 +151,47 @@ internal class ArmaturesTests
 		}
 	}
 
+	/// <summary>
+	/// The coat has bones on both sides of the hips, so its armature has to be above all of them. The trousers need the hips as the
+	/// top of their own skeleton. With two nodes below the rig, Blender would take the rig itself as the armature of the coat.
+	/// </summary>
+	[Test]
+	[Arguments(true, false)]
+	[Arguments(false, false)]
+	[Arguments(true, true)]
+	public async Task ASkeletonNeverHasTwoArmatures(bool isCoatFirst, bool hasNeighbor)
+	{
+		ModelTestGame game = new();
+		ITransform root = game.CreateObject("Character");
+		ITransform rig = game.CreateObject("Rig", root, default, null, new Vector3(100));
+		ITransform hips = game.CreateObject("Hips", rig);
+		ITransform tail = game.CreateObject("Tail", rig);
+		ITransform[] coat = [game.CreateObject("Spine", hips), tail];
+		ITransform[] trousers = [game.CreateObject("Left", hips), game.CreateObject("Right", hips)];
+		foreach (bool isCoat in (bool[])[isCoatFirst, !isCoatFirst])
+		{
+			AddSkin(game, root, SkinTestMesh.CreateSkinned(2, SkinTestMesh.Follow(0), isCoat ? SkinTestMesh.Follow(0) : SkinTestMesh.Follow(0, 0.5f, 1), SkinTestMesh.Follow(1)), isCoat ? coat : trousers);
+		}
+		if (hasNeighbor)
+		{
+			// This one has nothing to do with the others.
+			ITransform pet = game.CreateObject("Pet", rig);
+			AddSkin(game, root, SkinTestMesh.CreateSkinned(2, SkinTestMesh.Follow(0), SkinTestMesh.Follow(0, 0.5f, 1), SkinTestMesh.Follow(1)), game.CreateObject("Paw", pet), game.CreateObject("Ear", pet));
+		}
+
+		SkinTestFile file = SkinTestFile.CreatePrefab(root);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(GetParentNames(file, "Spine")).IsEqualTo("Hips, Rig (armature), Rig, Character");
+			await Assert.That(GetParentNames(file, "Tail")).IsEqualTo("Rig (armature), Rig, Character");
+			if (hasNeighbor)
+			{
+				await Assert.That(GetParentNames(file, "Paw")).IsEqualTo("Pet, Pet (armature), Rig, Character");
+			}
+		}
+	}
+
 	[Test]
 	public async Task AMeshWithoutASkeletonNeedsNoArmature()
 	{

@@ -35,7 +35,13 @@ internal sealed class Armatures
 	{
 		this.model = model;
 		bones = skeletons.SelectMany(GetBones).ToHashSet();
-		CreateNodes(skeletons.Where(skeleton => skeleton.NeedsTop).Select(skeleton => skeleton.Top!).ToHashSet());
+
+		// A top that is no bone is above several branches, and Blender needs one armature for all of them.
+		HashSet<ITransform> branches = skeletons
+			.Where(skeleton => !bones.Contains(skeleton.Top!))
+			.SelectMany(skeleton => GetBones(skeleton).Where(bone => bone.Father_C4P == skeleton.Top))
+			.ToHashSet();
+		CreateNodes(skeletons.Where(skeleton => skeleton.NeedsTop).Select(skeleton => skeleton.Top!).Where(top => !branches.Contains(top)).ToHashSet());
 
 		ILookup<object, ITransform> bonesByArmature = bones.ToLookup(GetArmature);
 		foreach (IGrouping<object, SkinBones> group in skeletons.GroupBy(skeleton => GetArmature(skeleton.MovedBy[0])))
@@ -49,7 +55,8 @@ internal sealed class Armatures
 	/// </summary>
 	public bool TryGetNode(ITransform transform, [NotNullWhen(true)] out NodeBuilder? node) => nodesByBone.TryGetValue(transform, out node);
 
-	private void CreateNodes(HashSet<ITransform> neededTops)
+	/// <param name="characters">The bones that are the top of a whole character.</param>
+	private void CreateNodes(HashSet<ITransform> characters)
 	{
 		Dictionary<ITransform, NodeBuilder> nodesByParent = new();
 		foreach (ITransform bone in bones)
@@ -59,9 +66,9 @@ internal sealed class Armatures
 			{
 				continue;
 			}
-			if (parent is null || neededTops.Contains(bone))
+			if (parent is null || characters.Contains(bone))
 			{
-				// This is a whole character. The parent can also have other characters below it, which are not a part of this one.
+				// The parent can also have other characters below it, which are not a part of this one.
 				nodesByBone.Add(bone, CreateNode(bone));
 			}
 			else if (HasScale(model.GetNode(parent)))
