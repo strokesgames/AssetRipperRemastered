@@ -39,6 +39,9 @@ internal class CallingConventionTests
 		AddStructure("Empty", 1);
 		game.Scripts.AddStructure("Sized", types.Single).ClassLayout = new ClassLayout(0, 8);
 		tables.Set(Find("Sized"), 0).SetSize(Find("Sized"), 8);
+		// The size is the one that the structure would have anyway, but it changes the C++ code and with it the registers.
+		game.Scripts.AddStructure("SameSize", types.Single).ClassLayout = new ClassLayout(0, 4);
+		tables.Set(Find("SameSize"), 0).SetSize(Find("SameSize"), 4);
 		tables.SetSize(game.FindType("Overlay").Definition!, 4);
 	}
 
@@ -159,6 +162,7 @@ internal class CallingConventionTests
 	[Test]
 	[Arguments("static void (Sized)")]
 	[Arguments("static Sized ()")]
+	[Arguments("static void (SameSize)")]
 	[Arguments("static void (Overlay)")]
 	public async Task SystemVDoesNotPlaceAStructureWithAnUnusualDeclaration(string method)
 	{

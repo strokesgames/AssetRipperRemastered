@@ -198,16 +198,18 @@ internal class NoReturnAnalysisTests
 	}
 
 	[Test]
-	public async Task TheOrderOfTheQuestionsDoesNotMatter()
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task TheOrderOfTheQuestionsDoesNotMatter(bool callsBack)
 	{
-		// Each function calls the next one, and some of them call back. The last one throws.
+		// Each function calls the next one, and some of them may call back. The last one stops the program.
 		const int Length = 14;
 		for (int i = 0; i < Length; i++)
 		{
 			int number = i;
 			image.AddFunction(number, c =>
 			{
-				if (number % 3 == 2)
+				if (callsBack && number % 3 == 2)
 				{
 					c.call(HandmadeImage.GetFunction(number - 2));
 				}
