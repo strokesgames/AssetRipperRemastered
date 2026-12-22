@@ -27,9 +27,17 @@ internal sealed class GameBuild
 	public const string Requirements = "Needs an IL2CPP build and the original assemblies of the same source, from a Mono build or from the files that IL2CPP compiled. "
 		+ "Set ASSETRIPPER_ISIL_INPUT (folder with global-metadata.dat and libil2cpp.so or GameAssembly.dll), ASSETRIPPER_ISIL_VERSION, ASSETRIPPER_MONO_MANAGED and ASSETRIPPER_ISIL_OUTPUT.";
 
-	private readonly ManagedModel model;
-	private readonly MemberMap map;
-	private readonly BodyComparer comparer;
+	private readonly BuildComparison original;
+
+	/// <summary>
+	/// The types and members of the game.
+	/// </summary>
+	public ManagedModel Model { get; }
+
+	/// <summary>
+	/// The folder with the original assemblies.
+	/// </summary>
+	public string OriginalFolder { get; }
 
 	/// <summary>
 	/// The game as Cpp2IL sees it.
@@ -78,10 +86,9 @@ internal sealed class GameBuild
 		Report = Level3OutputFormat.GetReport(assemblies)!;
 		Assemblies = [.. assemblies.OrderBy(a => a.Name?.Value, StringComparer.Ordinal)];
 
-		ManagedFolder original = new(managed);
-		model = new ManagedModel(Context.GetExtraData<RuntimeContext>("AsmResolverRuntimeContext")!);
-		map = new MemberMap(original.Model);
-		comparer = new BodyComparer(model, original.Model);
+		OriginalFolder = managed;
+		Model = new ManagedModel(Context.GetExtraData<RuntimeContext>("AsmResolverRuntimeContext")!);
+		original = new BuildComparison(Model, new ManagedFolder(managed));
 	}
 
 	/// <summary>
@@ -97,23 +104,15 @@ internal sealed class GameBuild
 	/// </summary>
 	public CilMethodBody? FindOriginal(MethodDefinition method)
 	{
-		try
-		{
-			return map.Find(model.GetManagedMethod(method))?.Definition.CilMethodBody;
-		}
-		catch (StubException)
-		{
-			// The signature has something that the model does not know, such as a function pointer.
-			return null;
-		}
+		return original.FindBody(method);
 	}
 
 	/// <summary>
 	/// Compares the body that a method has now with the original one.
 	/// </summary>
-	public BodyComparison Compare(MethodDefinition method, CilMethodBody original, out string? detail)
+	public BodyComparison Compare(MethodDefinition method, CilMethodBody body, out string? detail)
 	{
-		return comparer.Compare(model.GetManagedMethod(method), method.CilMethodBody!, original, out detail);
+		return original.Compare(method, body, out detail);
 	}
 
 	private static string GetInput(string name)

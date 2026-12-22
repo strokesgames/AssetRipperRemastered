@@ -1,0 +1,141 @@
+using AsmResolver.DotNet;
+using AsmResolver.DotNet.Code.Cil;
+using AssetRipper.Assets.Bundles;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Emit;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+using AssetRipper.Export.UnityProjects.Scripts;
+using AssetRipper.Import.Configuration;
+using AssetRipper.Import.Structure.Assembly;
+using AssetRipper.Import.Structure.Assembly.Managers;
+using AssetRipper.IO.Files;
+using AssetRipper.Primitives;
+using AssetRipper.Processing;
+using AssetRipper.Processing.Assemblies;
+using ICSharpCode.Decompiler.CSharp;
+using System.Text;
+using Cpp2IlApi = Cpp2IL.Core.Cpp2IlApi;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3;
+
+/// <summary>
+/// Follows the recovered bodies to the end of an export: the scripts are printed, compiled again and compared with the bodies.
+/// </summary>
+/// <remarks>
+/// A body can be proven and its source still be wrong, because C# cannot say everything that IL can. A call that skips an override, a
+/// number with unusual bits or a field that an export has renamed are such cases. <c>ASSETRIPPER_MONO_MANAGED</c> has to name the
+/// assemblies of a Mono build, because the source needs a class library that is not stripped.
+/// </remarks>
+internal class SourceValidation
+{
+	[Test]
+	[Explicit]
+	[NotInParallel(nameof(Cpp2IlApi))]
+	public async Task TheSourceDoesWhatTheBodiesDo()
+	{
+		GameBuild build = GameBuild.Load();
+		string folder = Path.Combine(Path.GetTempPath(), "AssetRipperTests", $"{nameof(SourceValidation)}_{Guid.NewGuid():N}");
+		string compiled = Path.Combine(folder, "compiled");
+		Directory.CreateDirectory(compiled);
+		StringBuilder details = new();
+		SortedDictionary<string, int> results = new(StringComparer.Ordinal);
+		List<string> errors = [];
+		List<string> different = [];
+		try
+		{
+			AssemblyDefinition[] game = [.. build.Assemblies.Where(a => Level3OutputFormat.IsGameAssembly(a.Name))];
+			await Compile(build, game, folder, compiled, errors);
+			if (errors.Count == 0)
+			{
+				BuildComparison comparison = new(build.Model, new ManagedFolder(compiled));
+				foreach (MethodDefinition method in game.SelectMany(a => a.Modules).SelectMany(m => m.GetAllTypes()).SelectMany(t => t.Methods))
+				{
+					if (!Level3OutputFormat.TryGetRecoveredBody(method, out _))
+					{
+						continue;
+					}
+					string result = Compare(comparison, method, details);
+					results[result] = results.GetValueOrDefault(result) + 1;
+					if (result is nameof(BodyComparison.Different))
+					{
+						different.Add(method.FullName);
+					}
+				}
+			}
+		}
+		finally
+		{
+			Directory.Delete(folder, true);
+		}
+
+		string summary = $"Unity {build.Version}: {errors.Count} errors, {string.Join(", ", results.Select(r => $"{r.Key} {r.Value}"))}";
+		File.WriteAllText(build.Output, $"{summary}{Environment.NewLine}{string.Join(Environment.NewLine, errors)}{Environment.NewLine}{details}");
+		TestContext.Current?.Output.WriteLine(summary);
+		using (Assert.Multiple())
+		{
+			await Assert.That(errors).IsEmpty();
+			await Assert.That(different).IsEmpty();
+			await Assert.That(results.GetValueOrDefault(nameof(BodyComparison.Identical))).IsGreaterThan(0);
+		}
+	}
+
+	/// <summary>
+	/// Prints and compiles the scripts of a game.
+	/// </summary>
+	private static async Task Compile(GameBuild build, IReadOnlyList<AssemblyDefinition> game, string folder, string compiled, List<string> errors)
+	{
+		BaseManager manager = new(_ => { });
+		foreach (AssemblyDefinition assembly in build.Assemblies)
+		{
+			manager.Add(assembly);
+		}
+		new ObfuscationRepairProcessor().Process(new GameData(new GameBundle(), UnityVersion.Parse(build.Version), manager, null));
+		foreach (string file in Directory.EnumerateFiles(build.OriginalFolder, "*.dll"))
+		{
+			File.Copy(file, Path.Combine(compiled, Path.GetFileName(file)));
+		}
+
+		HashSet<string> names = [.. game.Select(a => a.Name!.Value)];
+		foreach (string name in names)
+		{
+			ScriptDecompiler decompiler = new(manager);
+			decompiler.ScriptContentLevel = ScriptContentLevel.Level3;
+			decompiler.ScriptingBackend = ScriptingBackend.IL2Cpp;
+			decompiler.LanguageVersion = LanguageVersion.CSharp9_0;
+			decompiler.IsDecompiledAssembly = names.Contains;
+			string sources = Path.Combine(folder, "source", name);
+			Directory.CreateDirectory(sources);
+			decompiler.DecompileWholeProject(game.Single(a => a.Name == name), sources, LocalFileSystem.Instance);
+			string[] references = [.. Directory.EnumerateFiles(build.OriginalFolder, "*.dll").Where(f => Path.GetFileNameWithoutExtension(f) != name)];
+			errors.AddRange(decompiler.Errors);
+			errors.AddRange((await SourceCompiler.CompileFiles(Directory.EnumerateFiles(sources, "*.cs", SearchOption.AllDirectories), references, compiled, name)).Select(e => $"{name}: {e}"));
+		}
+	}
+
+	/// <summary>
+	/// Compares a recovered body with the one that the compiler made of its source.
+	/// </summary>
+	private static string Compare(BuildComparison comparison, MethodDefinition method, StringBuilder details)
+	{
+		if (comparison.FindBody(method) is not { } body)
+		{
+			if (!SourceNames.CanName(method))
+			{
+				// A newer compiler numbers its own classes and methods in another way.
+				return "Generated by the compiler";
+			}
+			details.AppendLine($"Missing {method.FullName}");
+			return "Missing";
+		}
+		BodyComparison result = comparison.Compare(method, body, out string? detail);
+		if (result is BodyComparison.Different or BodyComparison.Undecided)
+		{
+			details.AppendLine($"{result} {method.FullName}: {detail}");
+			details.AppendLine($"    recovered: {string.Join(" ; ", method.CilMethodBody!.Instructions.Select(i => i.ToString()))}");
+			details.AppendLine($"    compiled:  {string.Join(" ; ", body.Instructions.Select(i => i.ToString()))}");
+		}
+		return result.ToString();
+	}
+}

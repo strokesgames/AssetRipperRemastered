@@ -40,14 +40,27 @@ internal static partial class SourceCompiler
 	{
 		Directory.CreateDirectory(folder);
 		string sourcePath = Path.Combine(folder, $"{name}.cs");
-		string responsePath = Path.Combine(folder, $"{name}.rsp");
 		await File.WriteAllTextAsync(sourcePath, AssemblyAttribute.Replace(source, ""));
+		return await CompileFiles([sourcePath], references, folder, name);
+	}
+
+	/// <summary>
+	/// Compiles files to a library.
+	/// </summary>
+	/// <param name="sources">The files.</param>
+	/// <param name="references">The assemblies that they can use, the core library included.</param>
+	/// <param name="folder">A folder that exists, for the library.</param>
+	/// <param name="name">The name of the library.</param>
+	/// <returns>The errors, without their positions. There is a library if there are none.</returns>
+	public static async Task<List<string>> CompileFiles(IEnumerable<string> sources, IEnumerable<string> references, string folder, string name)
+	{
+		string responsePath = Path.Combine(folder, $"{name}.rsp");
 		await File.WriteAllLinesAsync(responsePath,
 		[
 			"-target:library", "-nostdlib+", "-unsafe+", "-optimize+", "-langversion:9.0", "-warn:0", "-nologo", "-utf8output",
 			$"-out:\"{Path.Combine(folder, $"{name}.dll")}\"",
 			.. references.Select(r => $"-reference:\"{r}\""),
-			$"\"{sourcePath}\"",
+			.. sources.Select(s => $"\"{s}\""),
 		]);
 		string root = FindDotNet();
 		string compiler = Directory.EnumerateFiles(Path.Combine(root, "sdk"), "csc.dll", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Last();
