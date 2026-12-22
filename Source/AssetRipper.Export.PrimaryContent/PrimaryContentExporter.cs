@@ -1,6 +1,7 @@
 using AssetRipper.Assets;
 using AssetRipper.Assets.Bundles;
 using AssetRipper.Export.Configuration;
+using AssetRipper.Export.Modules.Models.Characters.Clips;
 using AssetRipper.Export.PrimaryContent.Audio;
 using AssetRipper.Export.PrimaryContent.DeletedAssets;
 using AssetRipper.Export.PrimaryContent.Models;
@@ -144,6 +145,10 @@ public sealed class PrimaryContentExporter
 		List<ExportCollectionBase> collections = CreateCollections(fileCollection);
 		int exportableCount = collections.Count(c => c.Exportable);
 		CollectionFailures failures = new(exportableCount);
+		if (settings.ExportSettings.IncludeCharactersInModels)
+		{
+			UnplayedClips.Log(fileCollection.FetchAssets());
+		}
 
 		for (int i = 0; i < collections.Count; i++)
 		{
