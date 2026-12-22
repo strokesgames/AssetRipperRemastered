@@ -28,6 +28,14 @@ internal interface IGameMethods
 	ImmutableArray<ManagedMethod> GetOwners(ulong address);
 
 	/// <summary>
+	/// Whether an address is that of a managed method.
+	/// </summary>
+	bool HasOwner(ulong address)
+	{
+		return !GetOwners(address).IsEmpty;
+	}
+
+	/// <summary>
 	/// The method that a slot of the table of a class stands for, declared by the class or one of its bases, or null.
 	/// </summary>
 	/// <param name="type">The static type of the receiver.</param>

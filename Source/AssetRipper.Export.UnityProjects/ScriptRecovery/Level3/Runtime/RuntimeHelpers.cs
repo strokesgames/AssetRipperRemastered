@@ -125,13 +125,26 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 		{
 			return ExceptionRoles.TryGetValue(exception, out HelperRole thrown) ? thrown : null;
 		}
-		NativeFunctionTrace trace = tracer.Trace(address, a => functions.Contains(a) || exceptions.FindThrown(a) is not null);
+		NativeFunctionTrace trace = tracer.Trace(address, a => functions.Contains(a) || exceptions.FindThrown(a) is not null, IsPossibleCheck, 2);
 		return IsConditionalClassInitialization(trace) ? HelperRole.InitializeClass
 			: IsNullCheck(trace) ? HelperRole.CheckNull
 			: IsMemoryBarrier(trace) ? HelperRole.MemoryBarrier
 			: StackProbe.IsMatch(code, address) ? HelperRole.ProbeStack
 			: MetadataInitialization.IsMatch(tracer, address) ? HelperRole.InitializeMetadata
 			: null;
+	}
+
+	/// <summary>
+	/// Whether a path can belong to a function that only tests something and may call another one then, or that is a memory barrier.
+	/// </summary>
+	private static bool IsPossibleCheck(ReadOnlySpan<NativeEvent> events, NativePathEnd? end)
+	{
+		return end is not NativePathEnd.Unknown && events switch
+		{
+			[] => end is null,
+			[NativeBarrier] or [NativeCondition] or [NativeCondition, NativeCall] => true,
+			_ => false,
+		};
 	}
 
 	/// <summary>

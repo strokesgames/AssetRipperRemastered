@@ -126,7 +126,7 @@ internal sealed class SilentDivisions
 			{
 				ulong target = instruction.NearBranchTarget;
 				canUnwind |= helpers.Find(target) is { } helper && CanThrow(helper.Role);
-				if (!methods.GetOwners(target).IsEmpty)
+				if (methods.HasOwner(target))
 				{
 					callees.Add(target);
 				}

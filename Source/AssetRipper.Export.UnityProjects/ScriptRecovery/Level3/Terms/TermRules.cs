@@ -69,11 +69,11 @@ internal static class TermRules
 			case TermKind.RemainderUnsigned or TermKind.RemainderSigned:
 				return factory.Remainder(term.Kind is TermKind.RemainderSigned, arguments[0], arguments[1]);
 			case TermKind.And:
-				return BitwiseRules.And(factory, width, arguments, term.Value);
+				return BitwiseRules.And(factory, width, arguments.AsSpan(), term.Value);
 			case TermKind.Or:
-				return BitwiseRules.Or(factory, width, arguments, term.Value);
+				return BitwiseRules.Or(factory, width, arguments.AsSpan(), term.Value);
 			case TermKind.Xor:
-				return BitwiseRules.Xor(factory, width, arguments, term.Value);
+				return BitwiseRules.Xor(factory, width, arguments.AsSpan(), term.Value);
 			case TermKind.ShiftLeft:
 				return factory.ShiftLeft(arguments[0], arguments[1]);
 			case TermKind.ShiftRight:

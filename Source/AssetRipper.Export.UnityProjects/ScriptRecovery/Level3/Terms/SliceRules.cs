@@ -85,11 +85,11 @@ internal static class SliceRules
 			case TermKind.Concat:
 				return ExtractConcat(factory, a, low, width);
 			case TermKind.And:
-				return BitwiseRules.And(factory, width, ExtractAll(factory, a, low, width), (a.Value >> low) & TermFactory.Mask(width));
+				return BitwiseRules.And(factory, width, ExtractAll(factory, a, low, width).AsSpan(), (a.Value >> low) & TermFactory.Mask(width));
 			case TermKind.Or:
-				return BitwiseRules.Or(factory, width, ExtractAll(factory, a, low, width), (a.Value >> low) & TermFactory.Mask(width));
+				return BitwiseRules.Or(factory, width, ExtractAll(factory, a, low, width).AsSpan(), (a.Value >> low) & TermFactory.Mask(width));
 			case TermKind.Xor:
-				return BitwiseRules.Xor(factory, width, ExtractAll(factory, a, low, width), (a.Value >> low) & TermFactory.Mask(width));
+				return BitwiseRules.Xor(factory, width, ExtractAll(factory, a, low, width).AsSpan(), (a.Value >> low) & TermFactory.Mask(width));
 			case TermKind.IfThenElse:
 				return factory.IfThenElse(a.Arguments[0], factory.Extract(a.Arguments[1], low, width), factory.Extract(a.Arguments[2], low, width));
 			case TermKind.Linear when a.Factors.All(f => (f & TermFactory.Mask(low)) == UInt128.Zero):
@@ -108,6 +108,10 @@ internal static class SliceRules
 	/// </summary>
 	public static Term Concat(TermFactory factory, ImmutableArray<Term> parts)
 	{
+		if (parts.Length == 1)
+		{
+			return parts[0];
+		}
 		int width = parts.Sum(p => p.Width);
 		List<Term> merged = [];
 		foreach (Term part in parts)

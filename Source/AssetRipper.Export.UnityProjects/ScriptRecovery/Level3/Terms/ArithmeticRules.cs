@@ -14,7 +14,7 @@ internal static class ArithmeticRules
 	{
 		if (width == 1)
 		{
-			return BitwiseRules.And(factory, 1, factors, UInt128.One);
+			return BitwiseRules.And(factory, 1, factors.AsSpan(), UInt128.One);
 		}
 		UInt128 constant = UInt128.One;
 		List<Term> variables = [];

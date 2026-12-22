@@ -44,23 +44,24 @@ internal sealed class NativeBodyEngine
 	/// </summary>
 	public RecoveryOutcome Recover(ManagedMethod method)
 	{
+		LiftedMethod? lifted = null;
 		try
 		{
-			LiftedMethod lifted = Lift(method);
+			lifted = Lift(method);
 			GeneratedBody body = generator.Generate(lifted);
 			CheckResult result = checker.Check(lifted, body);
 			return result.IsAccepted
 				? RecoveryOutcome.Recovered(body, [.. lifted.Blocks.SelectMany(b => b.Effects).Where(e => e.Kind is EffectKind.Call).Select(e => e.Evidence)])
-				: RecoveryOutcome.Stub(StubReason.ProofFailed, ProofObligations.GetText(result.Obligation));
+				: RecoveryOutcome.Stub(StubReason.ProofFailed, ProofObligations.GetText(result.Obligation), lifted);
 		}
 		catch (StubException exception)
 		{
-			return RecoveryOutcome.Stub(exception.Reason, exception.Detail);
+			return RecoveryOutcome.Stub(exception.Reason, exception.Detail, lifted);
 		}
 		catch (Exception exception) when (exception is not OutOfMemoryException)
 		{
 			// A mistake in one part must cost one method and not the export. The message could differ between runs, the type cannot.
-			return RecoveryOutcome.Stub(StubReason.InternalError, exception.GetType().Name);
+			return RecoveryOutcome.Stub(StubReason.InternalError, exception.GetType().Name, lifted);
 		}
 	}
 
@@ -68,17 +69,16 @@ internal sealed class NativeBodyEngine
 	/// Compares a body that the engine did not generate with the machine code. It never throws because of what is in the game.
 	/// </summary>
 	/// <remarks>
-	/// A body that the engine does not understand is refused like one that is wrong: a reason such as a call that C# cannot express is
-	/// found before the body is even looked at. Only whether C# can name a member is left to whoever wrote the body. The rules of the
-	/// engine are stricter there, for example about the backing fields of properties with initializers.
+	/// A body that the engine does not understand is refused like one that is wrong. Only whether C# can name a member is left to
+	/// whoever wrote the body. The rules of the engine are stricter there, for example about the backing fields of properties with
+	/// initializers.
 	/// </remarks>
-	/// <param name="method">The method.</param>
+	/// <param name="lifted">What the machine code means, from <see cref="RecoveryOutcome.Lifted"/>.</param>
 	/// <param name="body">A body without branches. Its operands may already be imported.</param>
-	public BodyReview Review(ManagedMethod method, CilMethodBody body)
+	public BodyReview Review(LiftedMethod lifted, CilMethodBody body)
 	{
 		try
 		{
-			LiftedMethod lifted = Lift(method);
 			CheckResult result = checker.Check(lifted, new GeneratedBody(body, new Witness([new CutPoint(0, 0, [])], [], [])));
 			return result.Obligation is ProofObligation.None or ProofObligation.AccessibleMembers
 				? BodyReview.Proven

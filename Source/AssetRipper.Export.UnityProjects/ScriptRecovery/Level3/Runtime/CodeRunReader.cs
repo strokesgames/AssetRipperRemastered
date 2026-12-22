@@ -15,6 +15,11 @@ internal sealed class CodeRunReader
 	private const int MaximumInstructions = 64;
 	private const int MaximumInstructionLength = 15;
 
+	/// <summary>
+	/// The number of bytes that are read at first. Nearly all runs are shorter.
+	/// </summary>
+	private const int UsualLength = 112;
+
 	private readonly ConcurrentDictionary<ulong, CodeRun> runs = new();
 	private readonly INativeImage image;
 
@@ -37,11 +42,23 @@ internal sealed class CodeRunReader
 		{
 			return new CodeRun([], CodeRunEnd.Unreadable, address);
 		}
-		Decoder decoder = Decoder.Create(64, new ByteArrayCodeReader(image.ReadAvailable(address, MaximumInstructions * MaximumInstructionLength)));
+		return Decode(address, UsualLength) ?? Decode(address, MaximumInstructions * MaximumInstructionLength)!;
+	}
+
+	/// <summary>
+	/// Decodes a run in a number of bytes, or returns null if they may not be enough.
+	/// </summary>
+	private CodeRun? Decode(ulong address, int length)
+	{
+		Decoder decoder = Decoder.Create(64, new ByteArrayCodeReader(image.ReadAvailable(address, length)));
 		decoder.IP = address;
 		ImmutableArray<Instruction>.Builder instructions = ImmutableArray.CreateBuilder<Instruction>();
 		while (instructions.Count < MaximumInstructions)
 		{
+			if (length < MaximumInstructions * MaximumInstructionLength && decoder.IP - address > (ulong)(length - MaximumInstructionLength))
+			{
+				return null;
+			}
 			decoder.Decode(out Instruction instruction);
 			if (instruction.IsInvalid)
 			{

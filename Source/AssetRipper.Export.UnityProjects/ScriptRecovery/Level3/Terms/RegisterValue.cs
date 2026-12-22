@@ -1,0 +1,45 @@
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+
+/// <summary>
+/// The value of a register while code is followed. An undefined one is only a number until somebody reads it.
+/// </summary>
+/// <remarks>
+/// A call leaves most registers undefined, and nearly none of them is ever read. Copies of a value have the same number and get the
+/// same term for it, whichever is read first.
+/// </remarks>
+internal struct RegisterValue
+{
+	private readonly int number;
+	private Term? value;
+
+	public RegisterValue(Term value)
+	{
+		this.value = value;
+	}
+
+	/// <summary>
+	/// Creates a new undefined value.
+	/// </summary>
+	public RegisterValue(TermFactory terms)
+	{
+		number = terms.ReserveUndefined();
+	}
+
+	/// <summary>
+	/// The term for the value.
+	/// </summary>
+	/// <param name="terms">The factory that all values of the method come from.</param>
+	/// <param name="width">The width of the register, which has to be the same every time.</param>
+	public Term Get(TermFactory terms, int width)
+	{
+		return value ??= terms.Undefined(number, width);
+	}
+
+	/// <summary>
+	/// Whether two values are the same undefined one, which nobody has read.
+	/// </summary>
+	public readonly bool IsSameUnread(RegisterValue other)
+	{
+		return value is null && other.value is null && number == other.number;
+	}
+}

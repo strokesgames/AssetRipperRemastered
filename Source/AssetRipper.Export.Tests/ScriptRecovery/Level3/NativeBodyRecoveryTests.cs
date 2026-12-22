@@ -6,13 +6,15 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3;
 
 internal class NativeBodyRecoveryTests
 {
 	private const string Name = "Unit::Enlist";
-	private readonly MethodDefinition method = new SampleGame().FindMethod("Unit", "Enlist").Definition;
+	private readonly SampleGame game = new();
+	private readonly MethodDefinition method;
 	private readonly CilMethodBody stub = CreateBody(1);
 	private readonly CilMethodBody matched = CreateBody(2);
 	private readonly Level3RecoveryReport report = new();
@@ -20,6 +22,7 @@ internal class NativeBodyRecoveryTests
 
 	public NativeBodyRecoveryTests()
 	{
+		method = game.FindMethod("Unit", "Enlist").Definition;
 		method.CilMethodBody = stub;
 	}
 
@@ -42,7 +45,7 @@ internal class NativeBodyRecoveryTests
 	[Test]
 	public async Task AMatchedBodyThatDoesTheSameStays()
 	{
-		string? pattern = Recover(RecoveryOutcome.Stub(StubReason.InaccessibleMember, null), BodyReview.Proven);
+		string? pattern = Recover(RecoveryOutcome.Stub(StubReason.InaccessibleMember, null, Lift()), BodyReview.Proven);
 
 		using (Assert.Multiple())
 		{
@@ -55,7 +58,7 @@ internal class NativeBodyRecoveryTests
 	[Test]
 	public async Task AMatchedBodyWithoutAProofIsAStubAgain()
 	{
-		string? pattern = Recover(RecoveryOutcome.Stub(StubReason.ControlFlow, null), BodyReview.Refused(StubReason.ProofFailed, "effects differ"));
+		string? pattern = Recover(RecoveryOutcome.Stub(StubReason.ControlFlow, null, Lift()), BodyReview.Refused(StubReason.ProofFailed, "effects differ"));
 
 		using (Assert.Multiple())
 		{
@@ -69,7 +72,7 @@ internal class NativeBodyRecoveryTests
 	[Test]
 	public async Task AStubHasTheReasonOfTheEngine()
 	{
-		NativeBodyRecovery recovery = new((_, _) => new NativeMethodRecovery.Result(null, "call", true), _ => RecoveryOutcome.Stub(StubReason.WorkLimit, null), _ => BodyReview.Proven, report);
+		NativeBodyRecovery recovery = new((_, _) => new NativeMethodRecovery.Result(null, "call", true), _ => RecoveryOutcome.Stub(StubReason.WorkLimit, null), (_, _) => BodyReview.Proven, report);
 
 		string? pattern = recovery.Recover(method, null!, Name);
 
@@ -85,7 +88,7 @@ internal class NativeBodyRecoveryTests
 	[Test]
 	public async Task ABodyWithoutAProofIsListedAsRefused()
 	{
-		NativeBodyRecovery recovery = new((_, _) => new NativeMethodRecovery.Result(null, "call", true), _ => RecoveryOutcome.Stub(StubReason.ProofFailed, "result differs"), _ => BodyReview.Proven, report);
+		NativeBodyRecovery recovery = new((_, _) => new NativeMethodRecovery.Result(null, "call", true), _ => RecoveryOutcome.Stub(StubReason.ProofFailed, "result differs"), (_, _) => BodyReview.Proven, report);
 
 		recovery.Recover(method, null!, Name);
 
@@ -149,9 +152,31 @@ internal class NativeBodyRecoveryTests
 		}
 	}
 
+	/// <summary>
+	/// No body could be proven, so looking for one would only take time.
+	/// </summary>
+	[Test]
+	public async Task WithoutAMeaningNoPatternIsTried()
+	{
+		string? pattern = Recover(RecoveryOutcome.Stub(StubReason.ExceptionHandler, null), BodyReview.Proven);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(pattern).IsNull();
+			await Assert.That(matchCount).IsEqualTo(0);
+			await Assert.That(method.CilMethodBody).IsSameReferenceAs(stub);
+			await Assert.That(report.StubsByReason.Single()).IsEqualTo(new KeyValuePair<string, int>("exception handler", 1));
+		}
+	}
+
+	private LiftedMethod Lift()
+	{
+		return SampleMethods.GetAll(game)[0].Lift(new TermFactory(EngineLimits.Default));
+	}
+
 	private string? Recover(RecoveryOutcome outcome, BodyReview review)
 	{
-		return new NativeBodyRecovery(Match, _ => outcome, _ => review, report).Recover(method, null!, Name);
+		return new NativeBodyRecovery(Match, _ => outcome, (_, _) => review, report).Recover(method, null!, Name);
 	}
 
 	private NativeMethodRecovery.Result Match(MethodDefinition definition, object? context)

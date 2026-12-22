@@ -10,12 +10,17 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 internal sealed class TraceState
 {
 	private const int RegisterCount = 16;
-	private readonly Term[] general;
-	private readonly Term[] vectors;
+	private readonly RegisterValue[] general;
+	private readonly RegisterValue[] vectors;
 	private readonly Dictionary<long, Term> stack;
 	private readonly NativePlatform platform;
 	private int version;
 	private bool isStackShared;
+
+	/// <summary>
+	/// A bit for each general register that still has the value from the entry and for which there is no term yet.
+	/// </summary>
+	private int entryRegisters = (1 << RegisterCount) - 1;
 
 	/// <summary>
 	/// The factory of all terms of the function.
@@ -52,9 +57,13 @@ internal sealed class TraceState
 		this.platform = platform;
 		Terms = terms;
 		Position = position;
-		general = [.. Enumerable.Range(0, RegisterCount).Select(i => terms.Runtime(new EntryRegister(Register.RAX + i), 64))];
-		general[Register.RSP - Register.RAX] = terms.StackPointer();
-		vectors = [.. Enumerable.Range(0, RegisterCount).Select(_ => terms.Undefined(128))];
+		general = new RegisterValue[RegisterCount];
+		SetFull(Register.RSP - Register.RAX, new RegisterValue(terms.StackPointer()));
+		vectors = new RegisterValue[RegisterCount];
+		for (int i = 0; i < RegisterCount; i++)
+		{
+			vectors[i] = new RegisterValue(terms);
+		}
 		stack = [];
 		Events = [];
 		Visited = [];
@@ -67,6 +76,7 @@ internal sealed class TraceState
 		Position = other.Position;
 		general = [.. other.general];
 		vectors = [.. other.vectors];
+		entryRegisters = other.entryRegisters;
 		stack = new Dictionary<long, Term>(other.stack);
 		version = other.version;
 		isStackShared = other.isStackShared;
@@ -99,13 +109,13 @@ internal sealed class TraceState
 		if (register.IsXMM())
 		{
 			int number = register - Register.XMM0;
-			return number < RegisterCount ? vectors[number] : Terms.Undefined(128);
+			return number < RegisterCount ? vectors[number].Get(Terms, 128) : Terms.Undefined(128);
 		}
 		if (!register.IsGPR())
 		{
 			return Terms.Undefined(int.Max(register.GetSize(), 1) * 8);
 		}
-		Term full = general[register.GetFullRegister() - Register.RAX];
+		Term full = GetFull(register.GetFullRegister() - Register.RAX);
 		return register.GetSize() == 8
 			? full
 			: register is Register.AH or Register.BH or Register.CH or Register.DH
@@ -123,7 +133,7 @@ internal sealed class TraceState
 			int number = register.GetFullRegister().GetNumber();
 			if (number < RegisterCount)
 			{
-				vectors[number] = value.Width == 128 ? value : Terms.Undefined(128);
+				vectors[number] = value.Width == 128 ? new RegisterValue(value) : new RegisterValue(Terms);
 			}
 			return;
 		}
@@ -132,14 +142,14 @@ internal sealed class TraceState
 			return;
 		}
 		int index = register.GetFullRegister() - Register.RAX;
-		general[index] = value.Width switch
+		SetFull(index, new RegisterValue(value.Width switch
 		{
 			64 => value,
 			32 => Terms.ZeroExtend(value, 64),
 			8 when register is Register.AH or Register.BH or Register.CH or Register.DH
-				=> Terms.Concat(Terms.Extract(general[index], 16, 48), value, Terms.Truncate(general[index], 8)),
-			_ => Terms.Concat(Terms.Extract(general[index], value.Width, 64 - value.Width), value),
-		};
+				=> Terms.Concat(Terms.Extract(GetFull(index), 16, 48), value, Terms.Truncate(GetFull(index), 8)),
+			_ => Terms.Concat(Terms.Extract(GetFull(index), value.Width, 64 - value.Width), value),
+		}));
 	}
 
 	/// <summary>
@@ -205,11 +215,26 @@ internal sealed class TraceState
 				|| (platform is NativePlatform.Windows && register is Register.RSI or Register.RDI);
 			if (!isPreserved)
 			{
-				general[i] = Terms.Undefined(64);
+				SetFull(i, new RegisterValue(Terms));
 			}
-			vectors[i] = Terms.Undefined(128);
+			vectors[i] = new RegisterValue(Terms);
 		}
 		Comparison = null;
+	}
+
+	private Term GetFull(int index)
+	{
+		if ((entryRegisters & (1 << index)) != 0)
+		{
+			SetFull(index, new RegisterValue(Terms.Runtime(new EntryRegister(Register.RAX + index), 64)));
+		}
+		return general[index].Get(Terms, 64);
+	}
+
+	private void SetFull(int index, RegisterValue value)
+	{
+		general[index] = value;
+		entryRegisters &= ~(1 << index);
 	}
 
 	private Term LoadFromStack(long offset, int size)

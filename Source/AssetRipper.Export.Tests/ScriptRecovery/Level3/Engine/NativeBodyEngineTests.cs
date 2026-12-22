@@ -110,8 +110,7 @@ internal class NativeBodyEngineTests
 	}
 
 	/// <summary>
-	/// What the engine does not understand is refused too. A reason from the lifter can even prove that the body is wrong, for example
-	/// a call that skips an override.
+	/// What the checker does not understand is refused too.
 	/// </summary>
 	[Test]
 	public async Task ABodyFromElsewhereIsProvenOrRefused()
@@ -127,28 +126,42 @@ internal class NativeBodyEngineTests
 			await Assert.That(Review(parts)).IsEqualTo(BodyReview.Refused(StubReason.ProofFailed, "effects differ"));
 			parts.Result = CheckResult.Rejected(ProofObligation.KnownInstructions, "cpblk");
 			await Assert.That(Review(parts)).IsEqualTo(BodyReview.Refused(StubReason.ProofFailed, "unknown IL instruction"));
-			parts.Failure = new StubException(StubReason.DirectCallToOverridableMethod, "Unit::Tick");
-			await Assert.That(Review(parts)).IsEqualTo(BodyReview.Refused(StubReason.DirectCallToOverridableMethod, "Unit::Tick"));
-			parts.Failure = new KeyNotFoundException();
+			parts.CheckFailure = new StubException(StubReason.WorkLimit);
+			await Assert.That(Review(parts)).IsEqualTo(BodyReview.Refused(StubReason.WorkLimit, null));
+			parts.CheckFailure = new KeyNotFoundException();
 			await Assert.That(Review(parts)).IsEqualTo(BodyReview.Refused(StubReason.InternalError, nameof(KeyNotFoundException)));
 		}
 	}
 
 	/// <summary>
-	/// The code of a handler is not reachable from the entry, so no other check would notice that it is missing.
+	/// Without a meaning of the machine code, nothing can be compared with it. The reason can even prove that a body is wrong, for
+	/// example a call that skips an override. And the code of a handler is not reachable from the entry, so no other check would notice
+	/// that it is missing.
 	/// </summary>
 	[Test]
-	public async Task ABodyFromElsewhereNeverHidesAHandler()
+	[Arguments(StubReason.ExceptionHandler)]
+	[Arguments(StubReason.UnknownUnwindInformation)]
+	[Arguments(StubReason.DirectCallToOverridableMethod)]
+	public async Task WithoutAMeaningThereIsNothingToCompare(object reason)
 	{
 		SampleParts parts = new(game);
-		parts.Failure = new StubException(StubReason.ExceptionHandler);
-		BodyReview withHandler = Review(parts);
-		parts.Failure = new StubException(StubReason.UnknownUnwindInformation);
+		parts.Failure = new StubException((StubReason)reason);
+
+		await Assert.That(Recover(parts).Lifted).IsNull();
+	}
+
+	[Test]
+	public async Task TheMeaningIsKeptIfNoBodyIsAccepted()
+	{
+		SampleParts parts = new(game);
+		parts.Result = CheckResult.Rejected(ProofObligation.SameEffects, "a store is missing");
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(withHandler.IsProven).IsFalse();
-			await Assert.That(Review(parts).IsProven).IsFalse();
+			await Assert.That(Recover(parts).Lifted).IsNotNull();
+			parts.CheckFailure = new KeyNotFoundException();
+			await Assert.That(Recover(parts).Lifted).IsNotNull();
+			await Assert.That(Recover(new SampleParts(game)).Lifted).IsNull().Because("there is a body");
 		}
 	}
 
@@ -171,7 +184,8 @@ internal class NativeBodyEngineTests
 	{
 		SampleBinary binary = new(game, NativePlatform.Windows);
 		NativeBodyEngine engine = new(binary, binary, parts, parts, parts, EngineLimits.Default);
-		return engine.Review(game.FindMethod("Unit", "SetHealth"), new CilMethodBody());
+		LiftedMethod lifted = parts.Lift(game.FindMethod("Unit", "SetHealth"), new MethodCode(0, [], [], true), new TermFactory(EngineLimits.Default));
+		return engine.Review(lifted, new CilMethodBody());
 	}
 
 	private RecoveryOutcome Recover(SampleParts parts)
@@ -191,6 +205,8 @@ internal class NativeBodyEngineTests
 		public CheckResult Result { get; set; } = CheckResult.Accepted;
 
 		public Exception? Failure { get; set; }
+
+		public Exception? CheckFailure { get; set; }
 
 		public bool IsMalformed { get; set; }
 
@@ -218,7 +234,7 @@ internal class NativeBodyEngineTests
 
 		public CheckResult Check(LiftedMethod method, GeneratedBody body)
 		{
-			return Result;
+			return CheckFailure is null ? Result : throw CheckFailure;
 		}
 
 		private SampleMethod Find(ManagedMethod method)

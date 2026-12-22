@@ -297,7 +297,7 @@ internal sealed class NativeEvaluator
 			CallHelper(origin, helper);
 			return;
 		}
-		if (services.Methods.GetOwners(target).IsEmpty)
+		if (!services.Methods.HasOwner(target))
 		{
 			throw new StubException(StubReason.UnknownNativeFunction, $"0x{target:x}");
 		}

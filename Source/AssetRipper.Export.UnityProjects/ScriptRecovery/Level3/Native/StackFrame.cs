@@ -53,7 +53,12 @@ internal sealed class StackFrame
 				start--;
 			}
 			int width = (end - start) * 8;
-			parts.Add(isDefined ? terms.Extract(last.Value, (last.Index - (end - start) + 1) * 8, width) : terms.Undefined(width));
+			Term part = isDefined ? terms.Extract(last.Value, (last.Index - (end - start) + 1) * 8, width) : terms.Undefined(width);
+			if (end == size && start == 0)
+			{
+				return part;
+			}
+			parts.Add(part);
 			end = start;
 		}
 		return terms.Concat([.. parts]);
@@ -92,9 +97,13 @@ internal sealed class StackFrame
 	/// <param name="argumentSize">The number of bytes above it that belong to the callee.</param>
 	public void Clobber(int stackPointer, int argumentSize)
 	{
-		foreach (int offset in bytes.Keys.Where(o => o < stackPointer + argumentSize).ToArray())
+		foreach (int offset in bytes.Keys)
 		{
-			bytes.Remove(offset);
+			if (offset < stackPointer + argumentSize)
+			{
+				// Removing entries does not disturb the enumeration.
+				bytes.Remove(offset);
+			}
 		}
 	}
 

@@ -1,5 +1,3 @@
-using System.Collections.Immutable;
-
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
 /// <summary>
@@ -14,7 +12,13 @@ internal sealed class LinearSum
 	private readonly TermFactory factory;
 	private readonly int width;
 	private readonly UInt128 mask;
-	private readonly Dictionary<Term, UInt128> factors = [];
+
+	/// <summary>
+	/// The terms so far in the order of their numbers, and their factors, which can be zero. Most sums have one or two.
+	/// </summary>
+	private Term[] terms = [];
+	private UInt128[] factors = [];
+	private int count;
 
 	/// <summary>
 	/// The constant part.
@@ -43,6 +47,7 @@ internal sealed class LinearSum
 					break;
 				case TermKind.Linear:
 					Constant = (Constant + (term.Value * factor)) & mask;
+					Reserve(count + term.Arguments.Length);
 					for (int i = 0; i < term.Arguments.Length; i++)
 					{
 						Add(term.Arguments[i], term.Factors[i] * factor);
@@ -51,21 +56,32 @@ internal sealed class LinearSum
 				case TermKind.Xor when (term.Value & TermFactory.SignBit(width)) != UInt128.Zero:
 					// Inverting the highest bit is the same as adding it, because its carry is lost.
 					Constant = (Constant + (TermFactory.SignBit(width) * factor)) & mask;
-					Add(BitwiseRules.Xor(factory, width, term.Arguments, term.Value ^ TermFactory.SignBit(width)), factor);
+					Add(BitwiseRules.Xor(factory, width, term.Arguments.AsSpan(), term.Value ^ TermFactory.SignBit(width)), factor);
 					break;
 				default:
-					factors[term] = (factors.GetValueOrDefault(term) + factor) & mask;
+					AddPart(term, factor);
 					break;
 			}
 		}
 	}
 
 	/// <summary>
-	/// The terms whose factor is not zero, in the order of their numbers.
+	/// The terms whose factor is not zero, in the order of their numbers, and their factors. Adding something else changes them.
 	/// </summary>
-	public ImmutableArray<(Term Term, UInt128 Factor)> GetParts()
+	public (ReadOnlyMemory<Term> Terms, ReadOnlyMemory<UInt128> Factors) GetParts()
 	{
-		return [.. factors.Where(p => p.Value != UInt128.Zero).OrderBy(p => p.Key.Id).Select(p => (p.Key, p.Value))];
+		int used = 0;
+		for (int i = 0; i < count; i++)
+		{
+			if (factors[i] != UInt128.Zero)
+			{
+				terms[used] = terms[i];
+				factors[used] = factors[i];
+				used++;
+			}
+		}
+		count = used;
+		return (terms.AsMemory(0, count), factors.AsMemory(0, count));
 	}
 
 	/// <summary>
@@ -73,13 +89,14 @@ internal sealed class LinearSum
 	/// </summary>
 	public Term ToTerm()
 	{
-		return Create(factory, width, GetParts(), Constant);
+		(ReadOnlyMemory<Term> parts, ReadOnlyMemory<UInt128> partFactors) = GetParts();
+		return Create(factory, width, parts.Span, partFactors.Span, Constant);
 	}
 
 	/// <summary>
 	/// The normal form of a constant plus parts that are different, sorted, neither constants nor sums, and have no factor of zero.
 	/// </summary>
-	public static Term Create(TermFactory factory, int width, ImmutableArray<(Term Term, UInt128 Factor)> parts, UInt128 constant)
+	public static Term Create(TermFactory factory, int width, ReadOnlySpan<Term> parts, ReadOnlySpan<UInt128> factors, UInt128 constant)
 	{
 		if (parts.IsEmpty)
 		{
@@ -87,19 +104,49 @@ internal sealed class LinearSum
 		}
 		if (width == 1)
 		{
-			return BitwiseRules.Xor(factory, 1, [.. parts.Select(p => p.Term)], constant);
+			return BitwiseRules.Xor(factory, 1, parts, constant);
 		}
-		if (parts.Length == 1 && parts[0].Factor == UInt128.One)
+		if (parts.Length == 1 && factors[0] == UInt128.One)
 		{
 			if (constant == UInt128.Zero)
 			{
-				return parts[0].Term;
+				return parts[0];
 			}
-			if (constant == TermFactory.SignBit(width) && !TermFacts.TryGetTwoValues(parts[0].Term, out _, out _, out _))
+			if (constant == TermFactory.SignBit(width) && !TermFacts.TryGetTwoValues(parts[0], out _, out _, out _))
 			{
-				return BitwiseRules.Xor(factory, width, [parts[0].Term], constant);
+				return BitwiseRules.Xor(factory, width, [parts[0]], constant);
 			}
 		}
-		return factory.Intern(TermKind.Linear, width, constant, null, [.. parts.Select(p => p.Term)], [.. parts.Select(p => p.Factor)]);
+		return factory.Intern(TermKind.Linear, width, constant, null, parts, factors);
+	}
+
+	private void AddPart(Term term, UInt128 factor)
+	{
+		int position = count;
+		while (position > 0 && terms[position - 1].Id > term.Id)
+		{
+			position--;
+		}
+		if (position > 0 && terms[position - 1] == term)
+		{
+			factors[position - 1] = unchecked(factors[position - 1] + factor) & mask;
+			return;
+		}
+		Reserve(count + 1);
+		Array.Copy(terms, position, terms, position + 1, count - position);
+		Array.Copy(factors, position, factors, position + 1, count - position);
+		terms[position] = term;
+		factors[position] = factor;
+		count++;
+	}
+
+	private void Reserve(int size)
+	{
+		if (size > terms.Length)
+		{
+			size = int.Max(size, terms.Length == 0 ? 2 : terms.Length * 2);
+			Array.Resize(ref terms, size);
+			Array.Resize(ref factors, size);
+		}
 	}
 }

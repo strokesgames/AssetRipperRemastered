@@ -27,7 +27,7 @@ internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IR
 	/// </summary>
 	public bool IsFunction(ulong address)
 	{
-		return Helpers.Find(address) is not null || !Methods.GetOwners(address).IsEmpty;
+		return Helpers.Find(address) is not null || Methods.HasOwner(address);
 	}
 
 	/// <summary>
@@ -66,11 +66,11 @@ internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IR
 		{
 			if (!Convention.IsPreserved(Register.RAX + i))
 			{
-				state.Write(Register.RAX + i, terms.Undefined(64));
+				state.Forget(Register.RAX + i);
 			}
 			if (!Convention.IsPreserved(Register.XMM0 + i))
 			{
-				state.Write(Register.XMM0 + i, terms.Undefined(128));
+				state.Forget(Register.XMM0 + i);
 			}
 		}
 		state.Flags = NativeFlags.CreateUndefined(terms);

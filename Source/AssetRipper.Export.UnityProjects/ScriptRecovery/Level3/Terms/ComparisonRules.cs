@@ -1,5 +1,3 @@
-using System.Collections.Immutable;
-
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
 /// <summary>
@@ -115,28 +113,35 @@ internal static class ComparisonRules
 		LinearSum sum = new(factory, width);
 		sum.Add(a, UInt128.One);
 		sum.Add(b, minusOne);
-		ImmutableArray<(Term Term, UInt128 Factor)> parts = sum.GetParts();
-		if (parts.Length == 2 && sum.Constant == UInt128.Zero
-			&& ((parts[0].Factor == UInt128.One && parts[1].Factor == minusOne) || (parts[0].Factor == minusOne && parts[1].Factor == UInt128.One)))
+		(ReadOnlyMemory<Term> parts, ReadOnlyMemory<UInt128> partFactors) = sum.GetParts();
+		ReadOnlySpan<Term> terms = parts.Span;
+		ReadOnlySpan<UInt128> factors = partFactors.Span;
+		if (terms.Length == 2 && sum.Constant == UInt128.Zero
+			&& ((factors[0] == UInt128.One && factors[1] == minusOne) || (factors[0] == minusOne && factors[1] == UInt128.One)))
 		{
-			return (parts[0].Term, parts[1].Term);
+			return (terms[0], terms[1]);
 		}
 		UInt128 constant = sum.Constant;
-		if (IsNegative(parts, constant, width))
+		if (IsNegative(factors, constant, width))
 		{
-			parts = [.. parts.Select(p => (p.Term, unchecked(UInt128.Zero - p.Factor) & minusOne))];
+			UInt128[] negated = new UInt128[factors.Length];
+			for (int i = 0; i < negated.Length; i++)
+			{
+				negated[i] = unchecked(UInt128.Zero - factors[i]) & minusOne;
+			}
+			factors = negated;
 			constant = unchecked(UInt128.Zero - constant) & minusOne;
 		}
-		return (LinearSum.Create(factory, width, parts, UInt128.Zero), factory.Constant(unchecked(UInt128.Zero - constant), width));
+		return (LinearSum.Create(factory, width, terms, factors, UInt128.Zero), factory.Constant(unchecked(UInt128.Zero - constant), width));
 	}
 
 	/// <summary>
 	/// Whether an equation should be multiplied by -1, so that both ways to write it become the same.
 	/// </summary>
-	private static bool IsNegative(ImmutableArray<(Term Term, UInt128 Factor)> parts, UInt128 constant, int width)
+	private static bool IsNegative(ReadOnlySpan<UInt128> factors, UInt128 constant, int width)
 	{
 		UInt128 half = TermFactory.SignBit(width);
-		foreach ((Term _, UInt128 factor) in parts)
+		foreach (UInt128 factor in factors)
 		{
 			if (factor != half)
 			{
@@ -166,7 +171,7 @@ internal static class ComparisonRules
 			case TermKind.IfThenElse when a.Arguments[1].IsConstant || a.Arguments[2].IsConstant:
 				return factory.IfThenElse(a.Arguments[0], factory.Equal(a.Arguments[1], constant), factory.Equal(a.Arguments[2], constant));
 			case TermKind.And when TermFacts.TryGetSingleBit(a.Value, out int bit):
-				Term isSet = BitwiseRules.And(factory, 1, a.Arguments.Select(t => factory.Extract(t, bit, 1)), UInt128.One);
+				Term isSet = BitwiseRules.And(factory, 1, a.Arguments.Select(t => factory.Extract(t, bit, 1)).ToArray(), UInt128.One);
 				return constant.IsZero ? factory.Not(isSet) : constant.Value == a.Value ? isSet : factory.False;
 			case TermKind.StringLiteral or TermKind.TypeHandle or TermKind.TypeToken or TermKind.MethodHandle or TermKind.FieldHandle or TermKind.VariableAddress when constant.IsZero:
 				return factory.False;

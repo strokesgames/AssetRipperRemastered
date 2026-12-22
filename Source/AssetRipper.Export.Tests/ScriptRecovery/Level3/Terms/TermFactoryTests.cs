@@ -242,4 +242,64 @@ internal class TermFactoryTests
 			return exception.Reason;
 		}
 	}
+
+	/// <summary>
+	/// Most requests are for terms that exist, and with many threads the garbage of all others would cost more than the work.
+	/// </summary>
+	[Test]
+	public async Task AskingForAnExistingTermAllocatesNothing()
+	{
+		Term a = factory.Argument(0, game.Int32);
+		Term b = factory.Argument(1, game.Int32);
+		Term product = factory.Intern(TermKind.Multiply, 32, [a, b]);
+		Term constant = factory.Constant(5, 32);
+
+		long before = GC.GetAllocatedBytesForCurrentThread();
+		bool areSame = factory.Intern(TermKind.Multiply, 32, [a, b]) == product && factory.Constant(5, 32) == constant;
+		long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(areSame).IsTrue();
+			await Assert.That(allocated).IsEqualTo(0);
+		}
+	}
+
+	[Test]
+	public async Task ManyTermsAreFoundAgain()
+	{
+		const int Count = 5000;
+		Term[] constants = [.. Enumerable.Range(0, Count).Select(i => factory.Constant((UInt128)i << 60, 128))];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(factory.Count).IsEqualTo(Count);
+			await Assert.That(constants.Select(c => c.Id).SequenceEqual(Enumerable.Range(1, Count))).IsTrue();
+			await Assert.That(Enumerable.Range(0, Count).All(i => factory.Constant((UInt128)i << 60, 128) == constants[i])).IsTrue();
+			await Assert.That(factory.Count).IsEqualTo(Count);
+		}
+	}
+
+	/// <summary>
+	/// The registers after a call are undefined. There is no term for one until it is read, and then it is the same in all copies.
+	/// </summary>
+	[Test]
+	public async Task AnUndefinedRegisterIsOnlyATermIfItIsRead()
+	{
+		RegisterValue first = new(factory);
+		RegisterValue second = new(factory);
+		RegisterValue copy = first;
+		int count = factory.Count;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(count).IsEqualTo(0);
+			await Assert.That(first.IsSameUnread(copy)).IsTrue();
+			await Assert.That(first.IsSameUnread(second)).IsFalse();
+			await Assert.That(copy.Get(factory, 64)).IsSameReferenceAs(first.Get(factory, 64));
+			await Assert.That(copy.Get(factory, 64).Kind).IsEqualTo(TermKind.Undefined);
+			await Assert.That(second.Get(factory, 64)).IsNotSameReferenceAs(first.Get(factory, 64));
+			await Assert.That(first.IsSameUnread(copy)).IsFalse().Because("both have a term now, which is what to compare");
+		}
+	}
 }

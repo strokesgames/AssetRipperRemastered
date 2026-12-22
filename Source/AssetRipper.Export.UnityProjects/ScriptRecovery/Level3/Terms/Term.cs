@@ -138,6 +138,15 @@ internal sealed class Term
 	}
 
 	/// <summary>
+	/// The number of the term, which is the only thing that tells it apart in its factory. Terms are only the same if they are the same
+	/// object.
+	/// </summary>
+	public override int GetHashCode()
+	{
+		return Id;
+	}
+
+	/// <summary>
 	/// Whether a reference must not be an operand of an operation. Comparing references with each other or with null and choosing
 	/// between them is fine.
 	/// </summary>

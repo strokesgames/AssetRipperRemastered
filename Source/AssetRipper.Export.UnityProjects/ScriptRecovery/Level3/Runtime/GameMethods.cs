@@ -31,8 +31,9 @@ internal sealed class GameMethods : IGameMethods
 	private readonly Dictionary<ulong, List<MethodAnalysisContext>> contexts = [];
 	private readonly Dictionary<MethodAnalysisContext, List<ConcreteGenericMethodAnalysisContext>> instances = [];
 	private readonly ILookup<int, Il2CppMethodSpec> references;
-	private readonly ConcurrentDictionary<ulong, ImmutableArray<ManagedMethod>> owners = new();
+	private readonly ConcurrentDictionary<ulong, OwnerList> owners = new();
 	private readonly ConcurrentDictionary<MethodAnalysisContext, InstanceTable> tables = new();
+	private readonly ConcurrentDictionary<MethodAnalysisContext, ILookup<ulong?, ManagedMethod>> instanceOwners = new();
 
 	/// <summary>
 	/// The addresses at which generated code starts, sorted.
@@ -105,14 +106,21 @@ internal sealed class GameMethods : IGameMethods
 	/// <exception cref="StubException">One of the methods has no counterpart in the model, so the list would not be complete.</exception>
 	public ImmutableArray<ManagedMethod> GetOwners(ulong address)
 	{
-		if (owners.TryGetValue(address, out ImmutableArray<ManagedMethod> result))
+		if (!contexts.TryGetValue(address, out List<MethodAnalysisContext>? methods))
 		{
-			return result;
+			return [];
 		}
-		result = contexts.TryGetValue(address, out List<MethodAnalysisContext>? methods)
-			? [.. methods.SelectMany(m => FindOwners(m, address)).Distinct()]
-			: [];
-		return owners.GetOrAdd(address, result);
+		if (!owners.TryGetValue(address, out OwnerList list))
+		{
+			list = owners.GetOrAdd(address, FindOwners(address, methods));
+		}
+		return list.Problem is null ? list.Methods : throw new StubException(list.Problem.Reason, list.Problem.Detail);
+	}
+
+	/// <inheritdoc/>
+	public bool HasOwner(ulong address)
+	{
+		return contexts.ContainsKey(address);
 	}
 
 	/// <inheritdoc/>
@@ -144,14 +152,51 @@ internal sealed class GameMethods : IGameMethods
 	/// <summary>
 	/// The methods whose code is at an address because an entry of the tables says so.
 	/// </summary>
-	private IEnumerable<ManagedMethod> FindOwners(MethodAnalysisContext method, ulong address)
+	private OwnerList FindOwners(ulong address, List<MethodAnalysisContext> entries)
 	{
-		if (method is not ConcreteGenericMethodAnalysisContext instance)
+		// Often hundreds of entries are instances of the same method.
+		HashSet<MethodAnalysisContext> definitions = [];
+		HashSet<ManagedMethod> found = [];
+		ImmutableArray<ManagedMethod>.Builder result = ImmutableArray.CreateBuilder<ManagedMethod>();
+		try
 		{
-			return [metadata.GetManagedMethod(method)];
+			foreach (MethodAnalysisContext entry in entries)
+			{
+				if (entry is not ConcreteGenericMethodAnalysisContext instance)
+				{
+					Add(metadata.GetManagedMethod(entry));
+				}
+				else if (definitions.Add(instance.BaseMethodContext))
+				{
+					foreach (ManagedMethod owner in instanceOwners.GetOrAdd(instance.BaseMethodContext, FindInstanceOwners)[address])
+					{
+						Add(owner);
+					}
+				}
+			}
+			return new OwnerList(result.ToImmutable(), null);
 		}
-		InstanceTable table = GetTable(instance.BaseMethodContext);
-		return table.Compiled.Keys.Concat(table.Referenced).Where(m => FindInstance(table, m).Address == address);
+		catch (StubException problem)
+		{
+			return new OwnerList([], problem);
+		}
+
+		void Add(ManagedMethod owner)
+		{
+			if (found.Add(owner))
+			{
+				result.Add(owner);
+			}
+		}
+	}
+
+	/// <summary>
+	/// All known instances of a method by the address of the code that they run.
+	/// </summary>
+	private ILookup<ulong?, ManagedMethod> FindInstanceOwners(MethodAnalysisContext definition)
+	{
+		InstanceTable table = GetTable(definition);
+		return table.Compiled.Keys.Concat(table.Referenced).ToLookup(m => FindInstance(table, m).Address);
 	}
 
 	/// <summary>
@@ -246,4 +291,9 @@ internal sealed class GameMethods : IGameMethods
 	/// <param name="Compiled">The instances with code of their own, with its address.</param>
 	/// <param name="Referenced">Other instances that the metadata names.</param>
 	private sealed record InstanceTable(Dictionary<ManagedMethod, ulong> Compiled, List<ManagedMethod> Referenced);
+
+	/// <summary>
+	/// The owners of an address, or the reason why the list is not complete.
+	/// </summary>
+	private readonly record struct OwnerList(ImmutableArray<ManagedMethod> Methods, StubException? Problem);
 }

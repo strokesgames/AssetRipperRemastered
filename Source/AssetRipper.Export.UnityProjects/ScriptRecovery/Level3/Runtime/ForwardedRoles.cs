@@ -34,7 +34,7 @@ internal sealed class ForwardedRoles
 		{
 			return GetRole(function);
 		}
-		NativeFunctionTrace trace = tracer.Trace(address, functions.Contains);
+		NativeFunctionTrace trace = tracer.Trace(address, functions.Contains, IsPossible);
 		if (!trace.IsComplete)
 		{
 			return null;
@@ -57,6 +57,26 @@ internal sealed class ForwardedRoles
 			RuntimeFunction.ResolveInternalCall when returnsResult && IsCheckedResult(trace, path, call) => HelperRole.ResolveInternalCall,
 			_ => null,
 		};
+	}
+
+	/// <summary>
+	/// Whether a path hands over the first argument to one of the functions before anything else.
+	/// </summary>
+	/// <remarks>
+	/// Only the check of a result can follow. The path on which the check fails does not return, and it can do anything else first.
+	/// </remarks>
+	private bool IsPossible(ReadOnlySpan<NativeEvent> events, NativePathEnd? end)
+	{
+		if (end is NativePathEnd.Unknown)
+		{
+			return false;
+		}
+		if (events.IsEmpty)
+		{
+			return end is null;
+		}
+		return events[0] is NativeCall call && functions.Find(call.Target) is { } target && NativeFunctionTrace.IsEntry(call.Arguments[0], first)
+			&& (events.Length == 1 || target is RuntimeFunction.ResolveInternalCall);
 	}
 
 	private static HelperRole GetRole(RuntimeFunction function)

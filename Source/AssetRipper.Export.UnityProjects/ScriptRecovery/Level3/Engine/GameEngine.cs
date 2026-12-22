@@ -86,11 +86,11 @@ internal sealed class GameEngine
 	/// <summary>
 	/// Compares the body that a method has now with its machine code.
 	/// </summary>
-	public BodyReview Review(MethodDefinition method)
+	/// <param name="method">The method.</param>
+	/// <param name="lifted">What its machine code means, from <see cref="RecoveryOutcome.Lifted"/>.</param>
+	public BodyReview Review(MethodDefinition method, LiftedMethod lifted)
 	{
-		return Find(method, out StubException? problem) is { } managed
-			? bodies.Review(managed, method.CilMethodBody!)
-			: BodyReview.Refused(problem!.Reason, problem.Detail);
+		return bodies.Review(lifted, method.CilMethodBody!);
 	}
 
 	/// <summary>

@@ -114,14 +114,14 @@ The engine handles methods **without branches of their own**: assignments, integ
 
 ### 9. Pattern matcher
 
-`NativeMethodRecovery` was the only native recovery before the engine. It still runs for methods that the engine gives up, on every 64-bit x86 binary that Cpp2IL reads, including macOS, whose files the engine does not support. Cpp2IL's ARM64 and ARMv7 instruction sets produce no usable analysis, so ARM games keep stubs and the report says why.
+`NativeMethodRecovery` was the only native recovery before the engine. It still runs for methods whose machine code the engine understands but for which it finds no body, and for all methods of macOS binaries, whose files the engine does not support. If the engine does not know what the machine code of a method means, nothing could be proven for it, so the matcher is not asked and its slow analysis is saved. Cpp2IL's ARM64 and ARMv7 instruction sets produce no usable analysis, so ARM games keep stubs and the report says why.
 
 The engine reviews every body the matcher finds (`NativeBodyEngine.Review`):
 
 | The review says | Result |
 |---|---|
 | The body is proven to do the same as the machine code | The body stays |
-| Anything else: it does something else, the method has or may have an exception handler, or the engine cannot tell, for example because a parameter has a structure type with an unknown layout | The method is a stub again, and the report lists the body as refused, with the reason |
+| Anything else: it does something else, or the checker cannot tell | The method is a stub again, and the report lists the body as refused, with the reason |
 
 So on Windows, Linux and Android every body from native code is proven. Only on macOS do the matcher's own checks have to be enough.
 

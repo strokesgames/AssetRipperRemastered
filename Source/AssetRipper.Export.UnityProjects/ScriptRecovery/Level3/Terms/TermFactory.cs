@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
@@ -28,7 +29,7 @@ internal sealed class TermFactory
 	/// </summary>
 	public const int MaximumWidth = 128;
 
-	private readonly HashSet<Term> terms = new(TermStructureComparer.Instance);
+	private readonly TermTable terms = new();
 	private readonly Dictionary<(Term, int, int), Term> slices = [];
 	private int undefinedCount;
 
@@ -90,8 +91,12 @@ internal sealed class TermFactory
 	/// <summary>
 	/// Returns the existing term with this structure or adds it. Only the rule classes call this with operations.
 	/// </summary>
+	/// <remarks>
+	/// A collection expression is no array here, so asking for a term that exists allocates nothing.
+	/// </remarks>
 	/// <exception cref="StubException">The method exceeds a limit.</exception>
-	public Term Intern(TermKind kind, int width, UInt128 value, object? tag, ImmutableArray<Term> arguments, ImmutableArray<UInt128> factors)
+	[OverloadResolutionPriority(1)]
+	public Term Intern(TermKind kind, int width, UInt128 value, object? tag, ReadOnlySpan<Term> arguments, ReadOnlySpan<UInt128> factors)
 	{
 		// A product keeps all its factors, so squaring a number again and again doubles the operands each time.
 		Work += 1 + arguments.Length;
@@ -99,11 +104,12 @@ internal sealed class TermFactory
 		{
 			throw new StubException(StubReason.WorkLimit);
 		}
-		Term candidate = new(kind, width, value, tag, arguments, factors, terms.Count + 1);
-		if (terms.TryGetValue(candidate, out Term? existing))
+		uint hash = TermTable.GetHashCode(kind, width, value, tag, arguments, factors);
+		if (terms.Find(hash, kind, width, value, tag, arguments, factors) is { } existing)
 		{
 			return existing;
 		}
+		Term candidate = new(kind, width, value, tag, [.. arguments], [.. factors], terms.Count + 1);
 		if (candidate.Depth > Limits.TermDepth)
 		{
 			throw new StubException(StubReason.TermDepthLimit);
@@ -112,17 +118,30 @@ internal sealed class TermFactory
 		{
 			throw new StubException(StubReason.TermLimit);
 		}
-		terms.Add(candidate);
+		terms.Add(hash, candidate);
 		return candidate;
+	}
+
+	/// <inheritdoc cref="Intern(TermKind, int, UInt128, object?, ReadOnlySpan{Term}, ReadOnlySpan{UInt128})"/>
+	public Term Intern(TermKind kind, int width, UInt128 value, object? tag, ImmutableArray<Term> arguments, ImmutableArray<UInt128> factors)
+	{
+		return Intern(kind, width, value, tag, arguments.AsSpan(), factors.AsSpan());
 	}
 
 	/// <summary>
 	/// Returns or adds a term that has only operands.
 	/// </summary>
 	/// <exception cref="StubException">The method exceeds a limit.</exception>
-	public Term Intern(TermKind kind, int width, ImmutableArray<Term> arguments)
+	[OverloadResolutionPriority(1)]
+	public Term Intern(TermKind kind, int width, ReadOnlySpan<Term> arguments)
 	{
 		return Intern(kind, width, UInt128.Zero, null, arguments, []);
+	}
+
+	/// <inheritdoc cref="Intern(TermKind, int, ReadOnlySpan{Term})"/>
+	public Term Intern(TermKind kind, int width, ImmutableArray<Term> arguments)
+	{
+		return Intern(kind, width, arguments.AsSpan());
 	}
 
 	// Leaves
@@ -235,8 +254,25 @@ internal sealed class TermFactory
 	/// </summary>
 	public Term Undefined(int width)
 	{
+		return Undefined(ReserveUndefined(), width);
+	}
+
+	/// <summary>
+	/// The number of a new <see cref="TermKind.Undefined"/> value, for which there is no term until somebody uses it. Most of them are
+	/// never used, such as those that a call leaves in the registers.
+	/// </summary>
+	public int ReserveUndefined()
+	{
+		return undefinedCount++;
+	}
+
+	/// <summary>
+	/// The <see cref="TermKind.Undefined"/> value with a number from <see cref="ReserveUndefined"/>.
+	/// </summary>
+	public Term Undefined(int number, int width)
+	{
 		CheckWidth(width);
-		return Intern(TermKind.Undefined, width, (UInt128)undefinedCount++, null, [], []);
+		return Intern(TermKind.Undefined, width, (UInt128)(uint)number, null, [], []);
 	}
 
 	/// <inheritdoc cref="TermKind.StackPointer"/>
@@ -681,7 +717,7 @@ internal sealed class TermFactory
 	/// <summary>
 	/// Creates a leaf or access of a type, for which a <see cref="bool"/> is a single bit.
 	/// </summary>
-	internal Term Typed(TermKind kind, UInt128 value, ManagedType type, ImmutableArray<Term> arguments)
+	internal Term Typed(TermKind kind, UInt128 value, ManagedType type, ReadOnlySpan<Term> arguments)
 	{
 		switch (type.Kind)
 		{

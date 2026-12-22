@@ -267,6 +267,6 @@ internal static class X86IntegerSemantics
 				break;
 		}
 		NativeFlags old = context.State.Flags;
-		context.State.Flags = NativeFlags.Create(bit, old.Zero, terms.Undefined(1), terms.Undefined(1), terms.Undefined(1));
+		context.State.Flags = NativeFlags.Create(terms, bit, old.Zero, terms.Undefined(1), terms.Undefined(1), terms.Undefined(1));
 	}
 }

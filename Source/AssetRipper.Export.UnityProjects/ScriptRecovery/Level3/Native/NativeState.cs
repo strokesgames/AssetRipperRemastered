@@ -21,8 +21,8 @@ internal sealed class NativeState
 	private const int GeneralWidth = 64;
 	private const int VectorWidth = 128;
 	private readonly TermFactory terms;
-	private readonly Term[] generalRegisters;
-	private readonly Term[] vectorRegisters;
+	private readonly RegisterValue[] generalRegisters;
+	private readonly RegisterValue[] vectorRegisters;
 
 	/// <summary>
 	/// The status flags.
@@ -38,17 +38,17 @@ internal sealed class NativeState
 	/// Creates a state in which only the stack pointer is known.
 	/// </summary>
 	public NativeState(TermFactory terms, StackFrame frame)
-		: this(terms, frame, new Term[RegisterCount], new Term[RegisterCount], NativeFlags.CreateUndefined(terms))
+		: this(terms, frame, new RegisterValue[RegisterCount], new RegisterValue[RegisterCount], NativeFlags.CreateUndefined(terms))
 	{
 		for (int i = 0; i < RegisterCount; i++)
 		{
-			generalRegisters[i] = terms.Undefined(GeneralWidth);
-			vectorRegisters[i] = terms.Undefined(VectorWidth);
+			generalRegisters[i] = new RegisterValue(terms);
+			vectorRegisters[i] = new RegisterValue(terms);
 		}
 		Write(Register.RSP, terms.StackPointer());
 	}
 
-	private NativeState(TermFactory terms, StackFrame frame, Term[] generalRegisters, Term[] vectorRegisters, NativeFlags flags)
+	private NativeState(TermFactory terms, StackFrame frame, RegisterValue[] generalRegisters, RegisterValue[] vectorRegisters, NativeFlags flags)
 	{
 		this.terms = terms;
 		this.generalRegisters = generalRegisters;
@@ -64,9 +64,9 @@ internal sealed class NativeState
 	{
 		if (IsVector(register))
 		{
-			return vectorRegisters[register - Register.XMM0];
+			return vectorRegisters[register - Register.XMM0].Get(terms, VectorWidth);
 		}
-		Term whole = generalRegisters[GetIndex(register)];
+		Term whole = generalRegisters[GetIndex(register)].Get(terms, GeneralWidth);
 		return IsHighByte(register) ? terms.Extract(whole, 8, 8) : terms.Truncate(whole, register.GetSize() * 8);
 	}
 
@@ -78,20 +78,35 @@ internal sealed class NativeState
 		if (IsVector(register))
 		{
 			CheckWidth(value, VectorWidth);
-			vectorRegisters[register - Register.XMM0] = value;
+			vectorRegisters[register - Register.XMM0] = new RegisterValue(value);
 			return;
 		}
 		int index = GetIndex(register);
 		int width = register.GetSize() * 8;
 		CheckWidth(value, width);
-		Term old = generalRegisters[index];
-		generalRegisters[index] = width switch
+		if (width < 32)
 		{
-			GeneralWidth => value,
-			32 => terms.ZeroExtend(value, GeneralWidth),
-			_ when IsHighByte(register) => terms.Concat(terms.Extract(old, 16, 48), value, terms.Truncate(old, 8)),
-			_ => terms.Concat(terms.Extract(old, width, GeneralWidth - width), value),
-		};
+			Term old = generalRegisters[index].Get(terms, GeneralWidth);
+			value = IsHighByte(register)
+				? terms.Concat(terms.Extract(old, 16, 48), value, terms.Truncate(old, 8))
+				: terms.Concat(terms.Extract(old, width, GeneralWidth - width), value);
+		}
+		generalRegisters[index] = new RegisterValue(terms.ZeroExtend(value, GeneralWidth));
+	}
+
+	/// <summary>
+	/// Makes a register undefined.
+	/// </summary>
+	public void Forget(Register register)
+	{
+		if (IsVector(register))
+		{
+			vectorRegisters[register - Register.XMM0] = new RegisterValue(terms);
+		}
+		else
+		{
+			generalRegisters[GetIndex(register)] = new RegisterValue(terms);
+		}
 	}
 
 	/// <summary>
@@ -134,7 +149,13 @@ internal sealed class NativeState
 	/// </summary>
 	public IEnumerable<Term> GetValues()
 	{
-		return [.. generalRegisters, .. vectorRegisters, .. Frame.GetValues()];
+		List<Term> values = [];
+		for (int i = 0; i < RegisterCount; i++)
+		{
+			values.Add(generalRegisters[i].Get(terms, GeneralWidth));
+			values.Add(vectorRegisters[i].Get(terms, VectorWidth));
+		}
+		return [.. values, .. Frame.GetValues()];
 	}
 
 	/// <summary>
@@ -143,12 +164,12 @@ internal sealed class NativeState
 	/// <param name="getUndefined">The value for each register.</param>
 	public NativeState CreateEmpty(Func<StateLocation, Term> getUndefined)
 	{
-		Term[] general = new Term[RegisterCount];
-		Term[] vector = new Term[RegisterCount];
+		RegisterValue[] general = new RegisterValue[RegisterCount];
+		RegisterValue[] vector = new RegisterValue[RegisterCount];
 		for (int i = 0; i < RegisterCount; i++)
 		{
-			general[i] = getUndefined(StateLocation.ForRegister(StateLocationKind.General, i));
-			vector[i] = getUndefined(StateLocation.ForRegister(StateLocationKind.Vector, i));
+			general[i] = new RegisterValue(getUndefined(StateLocation.ForRegister(StateLocationKind.General, i)));
+			vector[i] = new RegisterValue(getUndefined(StateLocation.ForRegister(StateLocationKind.Vector, i)));
 		}
 		return new NativeState(terms, Frame.CreateEmpty(), general, vector, NativeFlags.CreateUndefined(terms));
 	}
@@ -165,35 +186,40 @@ internal sealed class NativeState
 	{
 		TermFactory terms = a.terms;
 		return new NativeState(terms, StackFrame.Merge(terms, a.Frame, b.Frame),
-			Merge(terms, a.generalRegisters, b.generalRegisters),
-			Merge(terms, a.vectorRegisters, b.vectorRegisters),
+			Merge(terms, a.generalRegisters, b.generalRegisters, GeneralWidth),
+			Merge(terms, a.vectorRegisters, b.vectorRegisters, VectorWidth),
 			NativeFlags.CreateUndefined(terms));
 	}
 
-	private static Term[] Merge(TermFactory terms, Term[] a, Term[] b)
+	private static RegisterValue[] Merge(TermFactory terms, RegisterValue[] a, RegisterValue[] b, int width)
 	{
-		return [.. a.Zip(b, (x, y) => Merge(terms, x, y))];
+		RegisterValue[] result = new RegisterValue[RegisterCount];
+		for (int i = 0; i < RegisterCount; i++)
+		{
+			result[i] = a[i].IsSameUnread(b[i]) ? a[i] : Merge(terms, a[i].Get(terms, width), b[i].Get(terms, width));
+		}
+		return result;
 	}
 
 	/// <summary>
 	/// Keeps the lower part of a register if only the upper one differs, because a narrow value has nothing defined above it on one
 	/// way and zeros on the other.
 	/// </summary>
-	private static Term Merge(TermFactory terms, Term a, Term b)
+	private static RegisterValue Merge(TermFactory terms, Term a, Term b)
 	{
 		if (a == b)
 		{
-			return a;
+			return new RegisterValue(a);
 		}
 		for (int width = a.Width / 2; width >= 8; width /= 2)
 		{
 			Term low = terms.Truncate(a, width);
 			if (low == terms.Truncate(b, width))
 			{
-				return terms.Concat(terms.Undefined(a.Width - width), low);
+				return new RegisterValue(terms.Concat(terms.Undefined(a.Width - width), low));
 			}
 		}
-		return terms.Undefined(a.Width);
+		return new RegisterValue(terms);
 	}
 
 	private static int GetIndex(Register register)

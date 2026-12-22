@@ -2,6 +2,7 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 
@@ -50,7 +51,9 @@ internal sealed class NativeTracer
 	/// </summary>
 	/// <param name="address">The address of the function.</param>
 	/// <param name="isFunction">Whether a jump to an address counts as a call.</param>
-	public NativeFunctionTrace Trace(ulong address, Func<ulong, bool> isFunction)
+	/// <param name="filter">Which paths are of interest, or null for all of them. If one is not, the result has no paths at all.</param>
+	/// <param name="maximumPaths">The number of paths above which the function is not of interest.</param>
+	public NativeFunctionTrace Trace(ulong address, Func<ulong, bool> isFunction, TraceFilter? filter = null, int maximumPaths = MaximumPaths)
 	{
 		TermFactory terms = new(EngineLimits.Default);
 		ImmutableArray<NativePath>.Builder paths = ImmutableArray.CreateBuilder<NativePath>();
@@ -60,12 +63,17 @@ internal sealed class NativeTracer
 		{
 			while (pending.TryPop(out TraceState? state))
 			{
-				if (paths.Count + pending.Count >= MaximumPaths || ++runs > MaximumRuns)
+				bool isPossible = filter is null || filter(CollectionsMarshal.AsSpan(state.Events), null);
+				if (!isPossible || paths.Count + pending.Count >= maximumPaths || ++runs > MaximumRuns)
 				{
 					return new NativeFunctionTrace(terms, []);
 				}
 				if (Follow(state, isFunction, pending) is { } path)
 				{
+					if (filter is not null && !filter(path.Events.AsSpan(), path.End))
+					{
+						return new NativeFunctionTrace(terms, []);
+					}
 					paths.Add(path);
 				}
 			}

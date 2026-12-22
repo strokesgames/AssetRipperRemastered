@@ -50,7 +50,7 @@ internal sealed class InstructionModel : INativeMemory
 			memory.Initialize(MemoryStart + i, AddInput(64, v => BinaryPrimitives.ReadUInt64LittleEndian(v.Memory.AsSpan(offset))));
 		}
 		Term[] flags = [.. Flags.Select(f => AddInput(1, v => (v.Flags & f.Mask) != 0 ? 1u : 0u))];
-		state.Flags = NativeFlags.Create(flags[0], flags[2], flags[3], flags[4], flags[1]);
+		state.Flags = NativeFlags.Create(terms, flags[0], flags[2], flags[3], flags[4], flags[1]);
 
 		Assembler assembler = new(64);
 		assemble(assembler);

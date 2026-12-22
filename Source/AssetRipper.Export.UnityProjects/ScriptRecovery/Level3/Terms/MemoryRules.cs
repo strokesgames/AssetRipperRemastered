@@ -19,6 +19,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 /// </remarks>
 internal static class MemoryRules
 {
+	private static readonly List<ManagedField> NoFields = [];
+
 	public static Term Load(TermFactory factory, Term memory, Term address, ManagedType type)
 	{
 		Stack<Term> visible = [];
@@ -100,14 +102,16 @@ internal static class MemoryRules
 	/// </summary>
 	private static (Term Root, List<ManagedField> Path) Split(Term address)
 	{
-		List<ManagedField> path = [];
+		// Nearly all fields are fields of classes, for which there is nothing to remember.
+		List<ManagedField>? path = null;
 		while (address.Kind is TermKind.FieldAddress && address.Tag is ManagedField { IsStatic: false } field && field.Owner.Kind is not ManagedTypeKind.Reference)
 		{
+			path ??= [];
 			path.Add(field);
 			address = address.Arguments[0];
 		}
-		path.Reverse();
-		return (address, path);
+		path?.Reverse();
+		return (address, path ?? NoFields);
 	}
 
 	/// <summary>

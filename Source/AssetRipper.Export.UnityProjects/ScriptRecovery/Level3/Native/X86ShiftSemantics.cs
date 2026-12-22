@@ -45,7 +45,7 @@ internal static class X86ShiftSemantics
 		bool isSigned = context.Instruction.Mnemonic is Mnemonic.Sar;
 		Term result = isSigned ? terms.ShiftRightSigned(value, count) : isRight ? terms.ShiftRight(value, count) : terms.ShiftLeft(value, count);
 		// The last bit shifted out is found by shifting with one more bit on the side where it leaves.
-		Lazy<Term> carry = NativeFlags.Defer(() =>
+		Func<Term> carry = () =>
 		{
 			Term isDefined = isSigned ? terms.True : terms.Less(false, count, terms.Constant((UInt128)width, CountWidth));
 			Term lastBit;
@@ -59,15 +59,15 @@ internal static class X86ShiftSemantics
 				lastBit = terms.Extract(terms.ShiftLeft(terms.ZeroExtend(value, width + 1), count), width, 1);
 			}
 			return terms.IfThenElse(isDefined, lastBit, terms.Undefined(1));
-		});
+		};
 		// The overflow flag only has a meaning for a shift by one bit.
-		Lazy<Term> overflow = NativeFlags.Defer(() =>
+		Func<Term> overflow = () =>
 		{
 			Term changed = isSigned ? terms.False
 				: isRight ? NativeFlags.GetSign(terms, value)
 				: terms.Xor(NativeFlags.GetSign(terms, result), NativeFlags.GetSign(terms, value));
 			return terms.IfThenElse(IsOne(terms, count), changed, terms.Undefined(1));
-		});
+		};
 		context.Write(0, result);
 		context.State.Flags = NativeFlags.Choose(terms, terms.IsZero(count), context.State.Flags, NativeFlags.FromResult(terms, result, carry, overflow));
 	}
@@ -112,12 +112,12 @@ internal static class X86ShiftSemantics
 		Term result = isRight
 			? terms.Or(terms.ShiftRight(value, count), terms.ShiftLeft(filler, rest))
 			: terms.Or(terms.ShiftLeft(value, count), terms.ShiftRight(filler, rest));
-		Lazy<Term> carry = NativeFlags.Defer(() => isRight
+		Func<Term> carry = () => isRight
 			? terms.Truncate(terms.ShiftRight(terms.Concat(value, terms.False), count), 1)
-			: terms.Extract(terms.ShiftLeft(terms.ZeroExtend(value, width + 1), count), width, 1));
-		Lazy<Term> overflow = NativeFlags.Defer(() => terms.IfThenElse(IsOne(terms, count),
+			: terms.Extract(terms.ShiftLeft(terms.ZeroExtend(value, width + 1), count), width, 1);
+		Func<Term> overflow = () => terms.IfThenElse(IsOne(terms, count),
 			terms.Xor(NativeFlags.GetSign(terms, result), NativeFlags.GetSign(terms, value)),
-			terms.Undefined(1)));
+			terms.Undefined(1));
 		context.Write(0, result);
 		context.State.Flags = NativeFlags.Choose(terms, terms.IsZero(count), context.State.Flags, NativeFlags.FromResult(terms, result, carry, overflow));
 	}

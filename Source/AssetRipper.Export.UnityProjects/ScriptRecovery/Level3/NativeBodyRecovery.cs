@@ -14,8 +14,9 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
 /// <remarks>
 /// <para>
 /// Everything the matcher finds is compared with the machine code by the engine too. Unless the engine proves that a body does the
-/// same, the method becomes a stub again and the report lists it. Only for a kind of binary that the engine does not support, the
-/// checks of the matcher have to be enough.
+/// same, the method becomes a stub again and the report lists it. If the engine does not know what the machine code means, no body
+/// could be proven, so the matcher is not even asked. Only for a kind of binary that the engine does not support, the checks of the
+/// matcher have to be enough.
 /// </para>
 /// <para>
 /// Safe to use by several threads for different methods. The result for a method does not depend on the others.
@@ -32,7 +33,7 @@ internal sealed class NativeBodyRecovery
 
 	private readonly Func<MethodDefinition, MethodAnalysisContext, NativeMethodRecovery.Result> match;
 	private readonly Func<MethodDefinition, RecoveryOutcome>? recover;
-	private readonly Func<MethodDefinition, BodyReview>? review;
+	private readonly Func<MethodDefinition, LiftedMethod, BodyReview>? review;
 	private readonly Level3RecoveryReport report;
 
 	/// <summary>
@@ -43,7 +44,7 @@ internal sealed class NativeBodyRecovery
 	/// <param name="review">Compares the body of a method with its machine code. Null if there is no engine for the binary.</param>
 	/// <param name="report">Where to write what is found.</param>
 	public NativeBodyRecovery(Func<MethodDefinition, MethodAnalysisContext, NativeMethodRecovery.Result> match, Func<MethodDefinition, RecoveryOutcome>? recover,
-		Func<MethodDefinition, BodyReview>? review, Level3RecoveryReport report)
+		Func<MethodDefinition, LiftedMethod, BodyReview>? review, Level3RecoveryReport report)
 	{
 		this.match = match;
 		this.recover = recover;
@@ -114,12 +115,17 @@ internal sealed class NativeBodyRecovery
 			report.CalleesFound(outcome.Callees.Where(e => e is not CalleeEvidence.None).Select(e => e.ToString()));
 			return EnginePattern;
 		}
+		if (outcome is { Lifted: null })
+		{
+			AddStub(outcome, name);
+			return null;
+		}
 
 		CilMethodBody? stub = method.CilMethodBody;
 		NativeMethodRecovery.Result matched = match(method, context);
 		if (matched.Pattern is not null)
 		{
-			if (review?.Invoke(method) is { IsProven: false } result)
+			if (outcome is { Lifted: { } lifted } && review?.Invoke(method, lifted) is { IsProven: false } result)
 			{
 				method.CilMethodBody = stub;
 				report.Refused(name, $"{matched.Pattern}: {Describe(result.Reason, result.Detail)}");
@@ -134,6 +140,15 @@ internal sealed class NativeBodyRecovery
 			report.Stubbed(name, matched.Reason ?? "unsupported", matched.Analyzed);
 			return null;
 		}
+		AddStub(outcome, name);
+		return null;
+	}
+
+	/// <summary>
+	/// Reports a method that the engine gave up.
+	/// </summary>
+	private void AddStub(RecoveryOutcome outcome, string name)
+	{
 		if (outcome.Reason is StubReason.ProofFailed)
 		{
 			report.Refused(name, Describe(outcome.Reason, outcome.Detail));
@@ -143,7 +158,6 @@ internal sealed class NativeBodyRecovery
 			report.LimitHit(StubReasons.GetText(outcome.Reason));
 		}
 		report.Stubbed(name, StubReasons.GetText(outcome.Reason), outcome.Reason is not (StubReason.NoNativeCode or StubReason.GenericCode));
-		return null;
 	}
 
 	private static string Describe(StubReason reason, string? detail)

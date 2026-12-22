@@ -34,17 +34,24 @@ internal sealed class RecoveryOutcome
 	public string? Detail { get; }
 
 	/// <summary>
+	/// What the machine code means, if that is known although there is no body. Another body can then be compared with it. Null means
+	/// that nothing can be proven for the method.
+	/// </summary>
+	public LiftedMethod? Lifted { get; }
+
+	/// <summary>
 	/// Whether the body was accepted.
 	/// </summary>
 	[MemberNotNullWhen(true, nameof(Body))]
 	public bool IsRecovered => Body is not null;
 
-	private RecoveryOutcome(GeneratedBody? body, ImmutableArray<CalleeEvidence> callees, StubReason reason, string? detail)
+	private RecoveryOutcome(GeneratedBody? body, ImmutableArray<CalleeEvidence> callees, StubReason reason, string? detail, LiftedMethod? lifted)
 	{
 		Body = body;
 		Callees = callees;
 		Reason = reason;
 		Detail = detail;
+		Lifted = lifted;
 	}
 
 	/// <summary>
@@ -52,14 +59,17 @@ internal sealed class RecoveryOutcome
 	/// </summary>
 	public static RecoveryOutcome Recovered(GeneratedBody body, ImmutableArray<CalleeEvidence> callees)
 	{
-		return new RecoveryOutcome(body, callees, default, null);
+		return new RecoveryOutcome(body, callees, default, null, null);
 	}
 
 	/// <summary>
 	/// A method that stays a stub.
 	/// </summary>
-	public static RecoveryOutcome Stub(StubReason reason, string? detail)
+	/// <param name="reason">The reason.</param>
+	/// <param name="detail">The detail of the reason, or null.</param>
+	/// <param name="lifted">What the machine code means, or null if that is not known.</param>
+	public static RecoveryOutcome Stub(StubReason reason, string? detail, LiftedMethod? lifted = null)
 	{
-		return new RecoveryOutcome(null, [], reason, detail);
+		return new RecoveryOutcome(null, [], reason, detail, lifted);
 	}
 }

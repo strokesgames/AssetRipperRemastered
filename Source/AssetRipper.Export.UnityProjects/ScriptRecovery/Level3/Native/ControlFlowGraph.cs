@@ -51,12 +51,13 @@ internal sealed class ControlFlowGraph
 		this.neverReturns = neverReturns;
 		readers = [.. code.Bytes.Select(b => new ByteArrayCodeReader(ImmutableCollectionsMarshal.AsArray(b) ?? []))];
 		decoders = [.. readers.Select(r => Decoder.Create(64, r))];
-		SortedDictionary<ulong, Instruction> instructions = [];
+		List<Instruction> instructions = [];
+		HashSet<ulong> decoded = [];
 		HashSet<ulong> leaders = [code.Address];
 		Stack<ulong> pending = new([code.Address]);
 		while (pending.TryPop(out ulong address))
 		{
-			while (!instructions.ContainsKey(address) && TryDecode(address, out Instruction instruction))
+			while (!decoded.Contains(address) && TryDecode(address, out Instruction instruction))
 			{
 				if (instructions.Count >= limits.Instructions)
 				{
@@ -67,7 +68,8 @@ internal sealed class ControlFlowGraph
 					// The information is missing, and with it perhaps a handler.
 					throw new StubException(StubReason.UnknownUnwindInformation, "not a leaf function");
 				}
-				instructions.Add(address, instruction);
+				instructions.Add(instruction);
+				decoded.Add(address);
 				address = instruction.NextIP;
 				if (TryGetInnerTarget(instruction, out ulong target))
 				{
@@ -84,6 +86,7 @@ internal sealed class ControlFlowGraph
 				}
 			}
 		}
+		instructions.Sort((a, b) => a.IP.CompareTo(b.IP));
 		CreateBlocks(instructions, leaders);
 	}
 
@@ -182,11 +185,12 @@ internal sealed class ControlFlowGraph
 		};
 	}
 
-	private void CreateBlocks(SortedDictionary<ulong, Instruction> instructions, HashSet<ulong> leaders)
+	private void CreateBlocks(List<Instruction> instructions, HashSet<ulong> leaders)
 	{
 		ImmutableArray<Instruction>.Builder current = ImmutableArray.CreateBuilder<Instruction>();
-		foreach ((ulong address, Instruction instruction) in instructions)
+		foreach (Instruction instruction in instructions)
 		{
+			ulong address = instruction.IP;
 			if (current.Count > 0)
 			{
 				ulong end = current[^1].NextIP;

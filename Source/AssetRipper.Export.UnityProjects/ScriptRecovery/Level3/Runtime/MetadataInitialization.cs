@@ -23,7 +23,7 @@ internal static class MetadataInitialization
 		ulong current = address;
 		for (int i = 0; i < MaximumDepth; i++)
 		{
-			NativeFunctionTrace trace = tracer.Trace(current, _ => false);
+			NativeFunctionTrace trace = tracer.Trace(current, _ => false, (events, end) => IsPossible(tracer.ArgumentRegisters[0], events, end));
 			if (trace.Paths.Any(p => ReturnsPointer(tracer, trace.Terms, p)))
 			{
 				return true;
@@ -37,6 +37,36 @@ internal static class MetadataInitialization
 			current = call.Target;
 		}
 		return false;
+	}
+
+	/// <summary>
+	/// Whether a path starts by testing the lowest bit in the slot, or by handing over the slot to another function.
+	/// </summary>
+	private static bool IsPossible(Register argument, ReadOnlySpan<NativeEvent> events, NativePathEnd? end)
+	{
+		int start = 0;
+		while (start < events.Length && events[start] is NativeBarrier)
+		{
+			start++;
+		}
+		if (start == events.Length)
+		{
+			return end is null;
+		}
+		return events[start] switch
+		{
+			NativeCondition condition => IsTestOfLowestBit(condition.Condition, argument),
+			NativeCall { Target: not 0, Name: null } call => start == 0 && NativeFunctionTrace.IsEntry(call.Arguments[0], argument)
+				&& !events[1..].ContainsAnyExcept(new NativeBarrier()) && end is null or NativePathEnd.Returns,
+			_ => false,
+		};
+	}
+
+	private static bool IsTestOfLowestBit(Term condition, Register argument)
+	{
+		Term bit = condition.Kind is TermKind.Not ? condition.Arguments[0] : condition;
+		return bit is { Kind: TermKind.Extract, Width: 1, Arguments: [{ Tag: LoadedValue { Size: 8 } content }] } && bit.Value == UInt128.Zero
+			&& NativeFunctionTrace.IsEntry(content.Address, argument);
 	}
 
 	/// <summary>

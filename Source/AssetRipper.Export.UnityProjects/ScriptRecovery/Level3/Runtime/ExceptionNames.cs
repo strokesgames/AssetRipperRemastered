@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Concurrent;
 using System.Text;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
@@ -20,6 +21,8 @@ internal sealed class ExceptionNames
 	private const string ExceptionNamespace = "System";
 	private const string ExceptionSuffix = "Exception";
 
+	private readonly ConcurrentDictionary<(ulong Address, int Depth), string?> thrown = new();
+	private readonly ConcurrentDictionary<(ulong Address, int Depth), bool> throwing = new();
 	private readonly INativeImage image;
 	private readonly ICatchTable catches;
 	private readonly NativeTracer tracer;
@@ -53,12 +56,32 @@ internal sealed class ExceptionNames
 
 	private string? FindThrown(ulong address, int depth)
 	{
-		NativeFunctionTrace trace = tracer.Trace(address, IsOtherFunction);
-		if (depth == 0 || !trace.IsComplete || trace.ReturningPaths.Any())
+		if (depth == 0)
 		{
 			return null;
 		}
-		return FindCommon(trace.Paths.Select(path => FindThrown(path, depth)));
+		if (!thrown.TryGetValue((address, depth), out string? name))
+		{
+			NativeFunctionTrace trace = tracer.Trace(address, IsOtherFunction, CanThrow);
+			name = trace.IsComplete && !trace.ReturningPaths.Any() ? FindCommon(trace.Paths.Select(path => FindThrown(path, depth))) : null;
+			thrown.TryAdd((address, depth), name);
+		}
+		return name;
+	}
+
+	/// <summary>
+	/// Whether a path only tests and calls something and ends with a call that does not return.
+	/// </summary>
+	private static bool CanThrow(ReadOnlySpan<NativeEvent> events, NativePathEnd? end)
+	{
+		foreach (NativeEvent action in events)
+		{
+			if (action is not (NativeCondition or NativeCall { Target: not 0 }))
+			{
+				return false;
+			}
+		}
+		return end is null || (end is NativePathEnd.NeverReturns && events is [.., NativeCall { Name: null }]);
 	}
 
 	private string? FindThrown(NativePath path, int depth)
@@ -112,11 +135,39 @@ internal sealed class ExceptionNames
 		{
 			return true;
 		}
-		NativeFunctionTrace trace = tracer.Trace(address, IsOtherFunction);
-		return depth > 0 && trace.IsComplete && !trace.ReturningPaths.Any() && trace.Paths.All(path => path.Events is [.., NativeCall { Target: not 0, Name: null } last]
-			&& NativeFunctionTrace.IsEntry(last.Arguments[0], tracer.ArgumentRegisters[0])
-			&& path.Events.SkipLast(1).All(OnlyChangesArgument)
-			&& ThrowsArgument(last.Target, depth - 1));
+		if (depth == 0)
+		{
+			return false;
+		}
+		if (!throwing.TryGetValue((address, depth), out bool result))
+		{
+			NativeFunctionTrace trace = tracer.Trace(address, IsOtherFunction, CanThrowArgument);
+			result = trace.IsComplete && !trace.ReturningPaths.Any() && trace.Paths.All(path => path.Events is [.., NativeCall { Target: not 0, Name: null } last]
+				&& NativeFunctionTrace.IsEntry(last.Arguments[0], tracer.ArgumentRegisters[0])
+				&& path.Events.SkipLast(1).All(OnlyChangesArgument)
+				&& ThrowsArgument(last.Target, depth - 1));
+			throwing.TryAdd((address, depth), result);
+		}
+		return result;
+	}
+
+	/// <summary>
+	/// Whether everything on a path can be about the object in the first argument, up to a call that does not return.
+	/// </summary>
+	private bool CanThrowArgument(ReadOnlySpan<NativeEvent> events, NativePathEnd? end)
+	{
+		foreach (NativeEvent action in events)
+		{
+			// What the called functions do is only looked at if the rest fits.
+			bool isPossible = action is NativeCall { Target: not 0 } call
+				? NativeFunctionTrace.TryGetEntryOffset(call.Arguments[0], tracer.ArgumentRegisters[0], out _)
+				: action is NativeStore && OnlyChangesArgument(action);
+			if (!isPossible)
+			{
+				return false;
+			}
+		}
+		return end is null or NativePathEnd.NeverReturns;
 	}
 
 	/// <summary>
@@ -139,10 +190,21 @@ internal sealed class ExceptionNames
 	/// </summary>
 	private bool ClearsArgument(ulong address)
 	{
-		NativeFunctionTrace trace = tracer.Trace(address, functions.Contains);
-		return trace.Paths is [{ End: NativePathEnd.Returns } path]
-			&& path.Events.All(e => e is NativeStore store ? store.Value.IsZero && NativeFunctionTrace.IsEntry(store.Address, tracer.ArgumentRegisters[0])
-				: e is NativeCall call && functions.Find(call.Target) is RuntimeFunction.WriteBarrier);
+		return tracer.Trace(address, functions.Contains, OnlyClears, 1).Paths is [_];
+
+		bool OnlyClears(ReadOnlySpan<NativeEvent> events, NativePathEnd? end)
+		{
+			foreach (NativeEvent action in events)
+			{
+				bool isClearing = action is NativeStore store ? store.Value.IsZero && NativeFunctionTrace.IsEntry(store.Address, tracer.ArgumentRegisters[0])
+					: action is NativeCall call && functions.Find(call.Target) is RuntimeFunction.WriteBarrier;
+				if (!isClearing)
+				{
+					return false;
+				}
+			}
+			return end is null or NativePathEnd.Returns;
+		}
 	}
 
 	/// <summary>
@@ -150,10 +212,27 @@ internal sealed class ExceptionNames
 	/// </summary>
 	private string? FindReturned(ulong address, int depth)
 	{
-		NativeFunctionTrace trace = tracer.Trace(address, IsOtherFunction);
-		return depth == 0 || !trace.IsComplete || trace.Paths.Any(path => path.Calls.Any(c => c.Target == 0 || isManaged(c.Target)))
-			? null
-			: FindCommon(trace.ReturningPaths.Select(path => FindName(path, path.Value!, depth)));
+		if (depth == 0)
+		{
+			return null;
+		}
+		NativeFunctionTrace trace = tracer.Trace(address, IsOtherFunction, CallsOnlyNativeFunctions);
+		return trace.IsComplete ? FindCommon(trace.ReturningPaths.Select(path => FindName(path, path.Value!, depth))) : null;
+	}
+
+	/// <summary>
+	/// Whether a path can be followed and calls no managed method.
+	/// </summary>
+	private bool CallsOnlyNativeFunctions(ReadOnlySpan<NativeEvent> events, NativePathEnd? end)
+	{
+		foreach (NativeEvent action in events)
+		{
+			if (action is NativeCall call && (call.Target == 0 || isManaged(call.Target)))
+			{
+				return false;
+			}
+		}
+		return end is not NativePathEnd.Unknown;
 	}
 
 	/// <summary>

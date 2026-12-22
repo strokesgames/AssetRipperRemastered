@@ -26,6 +26,8 @@ internal sealed class GeneratedCodeScanner
 	private readonly List<Instruction> instructions = [];
 	private readonly Dictionary<ulong, int> jumpTargets = [];
 	private readonly Dictionary<ulong, Snapshot> snapshots = [];
+	private readonly Stack<int[]> unusedRegisters = [];
+	private byte[] bytes = [];
 	private (int Value, int Offset)? flagTest;
 	private (int Base, long Offset)? lastStore;
 
@@ -54,6 +56,10 @@ internal sealed class GeneratedCodeScanner
 	{
 		ulong end = Decode(start, maximumLength);
 		values.Clear();
+		foreach (Snapshot unused in snapshots.Values)
+		{
+			unusedRegisters.Push(unused.Registers);
+		}
 		snapshots.Clear();
 		ForgetAll();
 		bool isReachedFromAbove = true;
@@ -107,7 +113,9 @@ internal sealed class GeneratedCodeScanner
 	{
 		if (jump.Op0Kind is OpKind.NearBranch64 && jump.NearBranchTarget > jump.IP && jumpTargets[jump.NearBranchTarget] == 1)
 		{
-			snapshots.Add(jump.NearBranchTarget, new Snapshot([.. registers], flagTest, lastStore));
+			int[] copy = unusedRegisters.TryPop(out int[]? unused) ? unused : new int[RegisterCount];
+			registers.CopyTo(copy, 0);
+			snapshots.Add(jump.NearBranchTarget, new Snapshot(copy, flagTest, lastStore));
 		}
 	}
 
@@ -118,10 +126,14 @@ internal sealed class GeneratedCodeScanner
 	{
 		instructions.Clear();
 		jumpTargets.Clear();
-		byte[] bytes = image.ReadAvailable(start, maximumLength + MaximumInstructionLength);
-		Decoder decoder = Decoder.Create(64, new ByteArrayCodeReader(bytes));
+		if (bytes.Length < maximumLength + MaximumInstructionLength)
+		{
+			bytes = new byte[(maximumLength + MaximumInstructionLength) * 2];
+		}
+		int length = image.ReadAvailable(start, bytes.AsSpan(0, maximumLength + MaximumInstructionLength));
+		Decoder decoder = Decoder.Create(64, new ByteArrayCodeReader(bytes, 0, length));
 		decoder.IP = start;
-		ulong end = start + (ulong)int.Min(maximumLength, bytes.Length);
+		ulong end = start + (ulong)int.Min(maximumLength, length);
 		while (decoder.IP < end)
 		{
 			decoder.Decode(out Instruction instruction);
@@ -311,10 +323,12 @@ internal sealed class GeneratedCodeScanner
 		{
 			return;
 		}
-		foreach (int argument in registers.Distinct())
+		for (int i = 0; i < RegisterCount; i++)
 		{
+			// Two registers can hold the same value, which counts once.
+			int argument = registers[i];
 			Origin other = values[argument];
-			if (other.Kind is OriginKind.Load && other.Base == pointer.Base && other.Offset != pointer.Offset)
+			if (other.Kind is OriginKind.Load && other.Base == pointer.Base && other.Offset != pointer.Offset && Array.IndexOf(registers, argument) == i)
 			{
 				GeneratedCodeCounts.Increase(Counts.VirtualEntries, pointer.Offset);
 				GeneratedCodeCounts.Increase(Counts.VirtualMethodDistances, other.Offset - pointer.Offset);

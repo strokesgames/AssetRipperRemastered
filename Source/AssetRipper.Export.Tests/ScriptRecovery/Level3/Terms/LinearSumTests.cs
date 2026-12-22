@@ -93,4 +93,23 @@ internal class LinearSumTests
 			await Assert.That(factory.Scale(factory.Xor(x, sign), 2)).IsSameReferenceAs(factory.Scale(x, 2)).Because("the highest bit is shifted out");
 		}
 	}
+
+	[Test]
+	public async Task LongSumsAreSortedAndLoseWhatCancels()
+	{
+		Term[] parts = [.. Enumerable.Range(0, 9).Select(i => factory.Unknown(32, i))];
+		LinearSum sum = new(factory, 32);
+		for (int i = parts.Length - 1; i >= 0; i--)
+		{
+			sum.Add(parts[i], (UInt128)(i + 1));
+		}
+		sum.Add(factory.Scale(parts[4], 5), UInt128.MaxValue);
+		Term result = sum.ToTerm();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Arguments.SequenceEqual([.. parts[..4], .. parts[5..]])).IsTrue();
+			await Assert.That(result.Factors.SequenceEqual(new UInt128[] { 1, 2, 3, 4, 6, 7, 8, 9 })).IsTrue();
+		}
+	}
 }

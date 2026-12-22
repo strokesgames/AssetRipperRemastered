@@ -313,4 +313,45 @@ internal class NativeTracerTests
 
 		await Assert.That(trace.Paths.Single().End).IsEqualTo(NativePathEnd.Unknown);
 	}
+
+	/// <summary>
+	/// Whoever looks for something says what cannot belong to it, so that most functions are given up after a few instructions.
+	/// </summary>
+	[Test]
+	public async Task AFunctionThatIsNotOfInterestHasNoPaths()
+	{
+		ulong address = image.AddFunction(7, c =>
+		{
+			Label isZero = c.CreateLabel();
+			c.test(ecx, ecx);
+			c.je(isZero);
+			c.mov(__[rdx], ecx);
+			c.ret();
+			c.Label(ref isZero);
+			c.ret();
+		});
+		CodeRunReader code = new(image);
+		NativeTracer tracer = new(code, image, new NoReturnAnalysis(code, image, image, image.Managed.Contains), image.Platform);
+		List<int> starts = [];
+
+		NativeFunctionTrace all = tracer.Trace(address, _ => false, (events, end) =>
+		{
+			starts.Add(end is null ? events.Length : -events.Length);
+			return true;
+		});
+		NativeFunctionTrace withoutStores = tracer.Trace(address, _ => false, (events, end) => events is not [.., NativeStore]);
+		NativeFunctionTrace withoutEnds = tracer.Trace(address, _ => false, (events, end) => end is null);
+		NativeFunctionTrace withOnePath = tracer.Trace(address, _ => false, null, 1);
+		NativeFunctionTrace withTwoPaths = tracer.Trace(address, _ => false, null, 2);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(all.Paths.Length).IsEqualTo(2);
+			await Assert.That(starts.Order().SequenceEqual([-2, -1, 0, 1, 1])).IsTrue().Because("every start of every path is looked at");
+			await Assert.That(withoutStores.Paths).IsEmpty();
+			await Assert.That(withoutEnds.Paths).IsEmpty();
+			await Assert.That(withOnePath.Paths).IsEmpty();
+			await Assert.That(withTwoPaths.Paths.Length).IsEqualTo(2);
+		}
+	}
 }
