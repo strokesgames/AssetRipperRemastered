@@ -63,6 +63,7 @@ The version is shown at the bottom of every page, for example "AssetRipperRemast
 | **Script Content Level 3** | Recovers IL2CPP method bodies, but only where the result can be checked: compiler-generated members are rebuilt from metadata, and simple methods are recovered from x86-64 machine code and verified against it. Everything else stays a safe stub, and a report explains why. | [Report](Remastered/Reports/Level3_Reconstruction_FinalReport.md) |
 | **Just Make It Compile** | Turns game scripts into compile-safe shells: fields, signatures and Unity callbacks are kept, and method bodies become stubs, so the exported project compiles on its first import in most cases. | [Report](Remastered/Reports/JustMakeItCompile_Report.md) |
 | **Restore Package Script References** | Components that come from Unity packages, such as TextMeshPro, uGUI, Cinemachine and the Input System, point at the real package scripts, and the packages are added to the project's manifest. | [Report](Remastered/Reports/PackageScriptReferenceRestoration_Report.md) |
+| **Save HDR Textures as EXR** | Keeps the full brightness of skies, reflection probes and other HDR textures by saving them as EXR files; PNG files cut off everything brighter than white. | [Report](Remastered/Reports/HdrTextureExport.md) |
 | **Android APK + OBB import** | Loads an APK together with its optional main and patch OBB files as one game. The files are checked against each other first, and the patch overrides the main OBB. | [Report](Remastered/Reports/AndroidApkObbImport.md) |
 | **Export Unity Package** | Exports the game as one `.unitypackage` instead of a project folder. GUIDs, `.meta` files and folders are kept, so references between assets still work after importing it into any Unity project. | [Report](Remastered/Reports/UnityPackageExport.md) |
 | **Pause, resume and cancel exports** | Exports show a progress bar with Pause, Resume and Cancel. Cancelling removes the unfinished export and leaves whatever was already in the destination untouched. | [Report](Remastered/Reports/ExportControls.md) |
@@ -82,7 +83,7 @@ AssetRipperRemastered reads what AssetRipper reads. AssetRipper states that it s
 
 ## Testing
 
-- 2,990 automated tests (TUnit) run on GitHub Actions on every push to `main` ([remastered-ci.yml](.github/workflows/remastered-ci.yml)).
+- 3,089 automated tests (TUnit) run on GitHub Actions on every push to `main` ([remastered-ci.yml](.github/workflows/remastered-ci.yml)).
 - A test project built with Unity 2021.3, 2022.3, 6000.0 and 6000.3, as Mono and IL2CPP games, is exported and re-imported into the same Unity version, then compared with the original project.
 - The same test project built with Unity 7000.0.0a23 as a CoreCLR game is re-imported into Unity 7 (see above), and an exported `.unitypackage` is imported into a new Unity 6000.0 project with 0 import errors.
 - Real games, including Content Warning, Lethal Company, Among Us and the Shift At Midnight demo.

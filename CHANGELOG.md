@@ -4,10 +4,15 @@ Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own 
 
 ## Unreleased
 
+### Added
+
+- **Save HDR Textures as EXR** (Additional Features tab, off by default): textures that the game stores in an HDR format (BC6H, ASTC HDR, half, float, RGB9e5), such as skies and reflection probes, are saved as EXR files, so parts brighter than white are no longer cut off. Works for the Unity project export and the primary content export. All other textures are not affected. See [HdrTextureExport.md](Remastered/Reports/HdrTextureExport.md).
+
 ### Changed
 
 - An asset whose export throws no longer ends the whole export: the failure is logged and the export continues with the next asset. The export then says that it is incomplete and how many collections are missing, in the log, on the Commands page and in the `failed` field of the job status; it fails when every collection threw. A cancelled export, exhausted memory and a full disk still end it.
 - Cpp2IL is updated to 1.0.10, which reads IL2CPP metadata version 112 (Unity 6000.7) and more kinds of game binaries. Member attributes of IL2CPP games made before Unity 2021.3 are read without analyzing native code, and a member whose attributes cannot be read no longer stops the scripts of the whole game from loading.
+- Fmod5Sharp is updated to 4.0.0. MPEG audio clips with one or two channels are now exported as `.mp3` files; before, they could not be decoded and were exported as raw AudioClip assets.
 
 ### Removed
 
@@ -19,6 +24,13 @@ Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own 
 - Submeshes with a base vertex are exported correctly to glTF; they were built from the wrong vertices.
 - Loading or exporting on several threads could fail when the temporary directory was used for the first time.
 - An asset whose exporter gives up after it has created its file no longer leaves an empty or partial file behind, for example an empty `.shader` file for an old shader without a SubShader, or a partial `.glb` file in the primary content export.
+- Loud sounds stored as IMA ADPCM, which many games use for short sound effects, no longer crackle. Samples past the 16-bit range wrapped around instead of stopping at the limit. In Content Warning this affected 109 of 472 WAV files; all of them now match FMOD's own output sample for sample.
+- Uncompressed (PCM) audio clips with more than two channels are exported with all their channels. They were written as mono, with part of the sound missing and the rest too slow.
+- Dynamic TextMesh Pro and UI Toolkit fonts keep their atlas. A game build empties these atlases to 0x0 or 1x1 pixels. The first got no file, so the font asset and its materials pointed at a missing texture. The second became an image that Unity imports as RGBA32 instead of Alpha8, so new characters came out incomplete. Both are now native `.texture2D` assets with the content Unity stores for an empty atlas, and Unity 2022.3 and 6000.0 fill them again. Any other texture of 0x0 pixels is written the same way. Static fonts, other small textures and atlases that still hold characters are exported as before.
+- The log names the real reason a texture cannot be exported: the game stores no image data for it, its resources file is missing, or that file is too short.
+- EXR and HDR files of HDR textures now have the values from the game. Before, BC6H, ASTC HDR and all texture arrays were cut off at 1, and EXR files were also darkened as if they were sRGB and multiplied by alpha. This affected the EXR and HDR image formats, the EXR lightmap format, and textures whose original file was an EXR or HDR file. For games in the Gamma color space, the files are written so that Unity's import into a Gamma project gives the values back.
+- The import settings of these files keep the values: sRGB and Alpha Is Transparency are off, uncompressed formats stay uncompressed, and HDR lightmaps have the Lightmap type.
+- Texture arrays, cubemap arrays and 3D textures in the RGB9e5 format are exported. They were skipped before.
 
 ## 2.0.0-remastered.3 - 2026-12-16
 
