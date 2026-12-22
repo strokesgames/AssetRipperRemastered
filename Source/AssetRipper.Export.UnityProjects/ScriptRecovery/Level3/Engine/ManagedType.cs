@@ -1,0 +1,105 @@
+using AsmResolver.DotNet;
+using AsmResolver.DotNet.Signatures;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+
+/// <summary>
+/// A managed type as the engine sees it. Two types are the same if and only if they are the same object.
+/// </summary>
+/// <remarks>
+/// Produced by <see cref="ManagedModel"/>, which creates one object per type and game, and consumed by every part.
+/// Immutable and safe to share between threads.
+/// </remarks>
+internal sealed class ManagedType
+{
+	/// <summary>
+	/// The signature, made of definitions only, for example for an instruction operand. It must be imported before it is written.
+	/// </summary>
+	public TypeSignature Signature { get; }
+
+	/// <summary>
+	/// The definition of a class, interface, enum or structure, instantiated or not. Null for arrays, pointers and generic parameters.
+	/// </summary>
+	public TypeDefinition? Definition { get; }
+
+	/// <inheritdoc cref="ManagedTypeKind"/>
+	public ManagedTypeKind Kind { get; }
+
+	/// <summary>
+	/// The number of bits of a value: 8 for a bool, 64 for references and pointers, and 0 for <see cref="ManagedTypeKind.Void"/>,
+	/// <see cref="ManagedTypeKind.Struct"/> and <see cref="ManagedTypeKind.GenericParameter"/>.
+	/// </summary>
+	public int Width { get; }
+
+	/// <summary>
+	/// Whether an integer is widened with its sign. False for everything that is not an integer.
+	/// </summary>
+	public bool IsSigned { get; }
+
+	/// <summary>
+	/// Whether the type is <see cref="bool"/>. Values of enums based on bool are ordinary integers.
+	/// </summary>
+	public bool IsBoolean { get; }
+
+	/// <summary>
+	/// Whether the type is a one-dimensional, zero-based array.
+	/// </summary>
+	public bool IsArray { get; }
+
+	/// <summary>
+	/// The element type of an array, or the target type of a managed or unmanaged pointer. Null otherwise.
+	/// </summary>
+	public ManagedType? ElementType { get; }
+
+	/// <summary>
+	/// The arguments of a generic instance, or an empty array.
+	/// </summary>
+	public ImmutableArray<ManagedType> GenericArguments { get; }
+
+	/// <summary>
+	/// Whether the type is or contains a generic parameter that has not been replaced.
+	/// </summary>
+	public bool HasGenericParameters { get; }
+
+	/// <summary>
+	/// Whether the type is a structure or class whose fields may overlap, so that different fields may share memory.
+	/// </summary>
+	public bool HasExplicitLayout => Definition is { IsExplicitLayout: true };
+
+	/// <summary>
+	/// Whether the type is an enum. Its <see cref="Width"/> and <see cref="IsSigned"/> are those of the underlying type.
+	/// </summary>
+	public bool IsEnum => Definition is { IsEnum: true };
+
+	/// <summary>
+	/// Whether the type has a static constructor, so that using its static members can run code.
+	/// </summary>
+	public bool HasStaticConstructor => Definition?.GetStaticConstructor() is not null;
+
+	/// <summary>
+	/// Whether a value is a reference to an object or to a location inside one, which must never be used as an integer.
+	/// </summary>
+	public bool IsReference => Kind is ManagedTypeKind.Reference or ManagedTypeKind.ByReference;
+
+	internal ManagedType(TypeSignature signature, TypeDefinition? definition, ManagedTypeKind kind, int width, bool isSigned, bool isBoolean, bool isArray,
+		ManagedType? elementType, ImmutableArray<ManagedType> genericArguments, bool hasGenericParameters)
+	{
+		Signature = signature;
+		Definition = definition;
+		Kind = kind;
+		Width = width;
+		IsSigned = isSigned;
+		IsBoolean = isBoolean;
+		IsArray = isArray;
+		ElementType = elementType;
+		GenericArguments = genericArguments;
+		HasGenericParameters = hasGenericParameters;
+	}
+
+	/// <inheritdoc/>
+	public override string ToString()
+	{
+		return Signature.FullName;
+	}
+}

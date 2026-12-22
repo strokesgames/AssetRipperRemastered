@@ -1,0 +1,179 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+using Iced.Intel;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+
+/// <summary>
+/// A binary made of the <see cref="SampleMethods"/>, for one platform, together with everything that is known about it.
+/// </summary>
+/// <remarks>
+/// It stands in for the runtime part: the image, the proven offsets, the helpers, the metadata slots and the addresses of the
+/// methods. It has no unwind table, so it also stands in for <see cref="IMethodCodeReader"/>.
+/// </remarks>
+internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpers, IMetadataSlots, IGameMethods, IMethodCodeReader
+{
+	private const ulong FirstMethod = 0x180001000;
+	private const ulong FirstHelper = 0x180005000;
+	private const ulong FirstSlot = 0x180010000;
+	private const uint MethodSize = 0x100;
+	private static readonly HelperRole[] Roles =
+	[
+		HelperRole.InitializeMetadata, HelperRole.InitializeClass, HelperRole.AllocateObject, HelperRole.WriteBarrier, HelperRole.ThrowNullReference,
+	];
+
+	private readonly Dictionary<ulong, byte[]> code = [];
+	private readonly List<(ulong Address, ManagedMethod Method)> addresses = [];
+	private readonly Dictionary<ulong, MetadataSlot> slots = [];
+	private readonly Dictionary<object, ulong> slotAddresses = [];
+
+	public NativePlatform Platform { get; }
+
+	public ulong BaseAddress => 0x180000000;
+
+	public CodeRange? UnwindTable => null;
+
+	/// <summary>
+	/// The one-byte variable that says whether a method has loaded its metadata.
+	/// </summary>
+	public ulong GuardFlag => FirstSlot + 0x1000;
+
+	public SampleBinary(SampleGame game, NativePlatform platform)
+	{
+		Platform = platform;
+		AddSlot(game.Unit, MetadataSlot.ForClass(game.Unit));
+		AddSlot(game.Registry, MetadataSlot.ForClass(game.Registry));
+		AddSlot("unit", MetadataSlot.ForString("unit"));
+		// Every method gets its address first, because methods call each other.
+		foreach (SampleMethod sample in SampleMethods.GetAll(game))
+		{
+			addresses.Add((FirstMethod + (ulong)addresses.Count * MethodSize, sample.Method));
+		}
+		foreach (SampleMethod sample in SampleMethods.GetAll(game))
+		{
+			ulong address = GetAddress(sample.Method)!.Value;
+			Assembler assembler = new(64);
+			sample.Assemble(assembler, this);
+			using MemoryStream stream = new();
+			assembler.Assemble(new StreamCodeWriter(stream), address);
+			code.Add(address, stream.ToArray());
+		}
+	}
+
+	/// <summary>
+	/// The address of the slot that holds a type or a string.
+	/// </summary>
+	public ulong GetSlot(object content)
+	{
+		return slotAddresses[content];
+	}
+
+	/// <summary>
+	/// The address of a helper.
+	/// </summary>
+	public ulong GetHelper(HelperRole role)
+	{
+		return FirstHelper + (ulong)Array.IndexOf(Roles, role) * MethodSize;
+	}
+
+	public bool TryRead(ulong address, Span<byte> destination)
+	{
+		foreach ((ulong start, byte[] bytes) in code)
+		{
+			if (address >= start && address + (ulong)destination.Length <= start + (ulong)bytes.Length)
+			{
+				bytes.AsSpan((int)(address - start), destination.Length).CopyTo(destination);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	public bool IsExecutable(ulong address)
+	{
+		return address >= FirstMethod && address < FirstSlot;
+	}
+
+	public bool IsReadOnly(ulong address, int length)
+	{
+		return IsExecutable(address) && IsExecutable(address + (ulong)length - 1);
+	}
+
+	public RuntimeOffsetStatus GetStatus(RuntimeOffset offset)
+	{
+		return TryGet(offset, out _) ? RuntimeOffsetStatus.Proven : RuntimeOffsetStatus.Unproven;
+	}
+
+	public bool TryGet(RuntimeOffset offset, out int value)
+	{
+		value = offset switch
+		{
+			RuntimeOffset.ClassStaticFields => 184,
+			RuntimeOffset.ClassConstructorFinished => 224,
+			_ => 0,
+		};
+		return value != 0 || offset is RuntimeOffset.ObjectClass;
+	}
+
+	RuntimeHelper? IRuntimeHelpers.Find(ulong address)
+	{
+		return Roles.Where(r => GetHelper(r) == address)
+			.Select(r => new RuntimeHelper(address, r, r is HelperRole.ThrowNullReference))
+			.FirstOrDefault();
+	}
+
+	public IReadOnlyList<RuntimeHelper> GetAll(HelperRole role)
+	{
+		return Roles.Contains(role) ? [((IRuntimeHelpers)this).Find(GetHelper(role))!] : [];
+	}
+
+	MetadataSlot? IMetadataSlots.Find(ulong address)
+	{
+		return slots.GetValueOrDefault(address);
+	}
+
+	public ulong? GetAddress(ManagedMethod method)
+	{
+		foreach ((ulong address, ManagedMethod owner) in addresses)
+		{
+			if (owner == method)
+			{
+				return address;
+			}
+		}
+		return null;
+	}
+
+	public ImmutableArray<ManagedMethod> GetOwners(ulong address)
+	{
+		return [.. addresses.Where(a => a.Address == address).Select(a => a.Method)];
+	}
+
+	public ManagedMethod? FindVirtualMethod(ManagedType type, int slot)
+	{
+		return null;
+	}
+
+	public ManagedMethod? FindInterfaceMethod(ManagedType interfaceType, int slot)
+	{
+		return null;
+	}
+
+	public MethodCode Read(ulong address)
+	{
+		if (!code.TryGetValue(address, out byte[]? bytes))
+		{
+			throw new StubException(StubReason.NoNativeCode);
+		}
+		return new MethodCode(address, [new CodeRange(address, (uint)bytes.Length)], [[.. bytes]], true);
+	}
+
+	private void AddSlot(object content, MetadataSlot slot)
+	{
+		ulong address = FirstSlot + (ulong)slots.Count * 8;
+		slots.Add(address, slot);
+		slotAddresses.Add(content, address);
+	}
+}

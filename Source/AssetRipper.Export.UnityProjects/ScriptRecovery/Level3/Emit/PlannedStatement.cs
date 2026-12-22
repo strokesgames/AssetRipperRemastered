@@ -1,0 +1,34 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+
+/// <summary>
+/// One step of a generated body, after which the evaluation stack is empty.
+/// </summary>
+internal abstract record PlannedStatement;
+
+/// <summary>
+/// Computes a value and keeps it in a local, because it is used more than once or because a later effect would change it.
+/// </summary>
+/// <param name="Local">The number of the IL local.</param>
+/// <param name="Value">The value.</param>
+internal sealed record EvaluateStatement(int Local, Term Value) : PlannedStatement;
+
+/// <summary>
+/// Causes some consecutive effects of the block with one IL instruction and its operands.
+/// </summary>
+/// <remarks>
+/// IL often does several things at once: <c>callvirt</c> checks for null and calls, <c>newobj</c> allocates and calls a constructor,
+/// and <c>stsfld</c> initializes a class and stores. The effects of a block are divided into such groups in order, and none is left out.
+/// </remarks>
+/// <param name="Effects">The effects, in the order in which the instruction causes them.</param>
+/// <param name="ResultLocal">The local that keeps the value of the last effect that yields one, or null if nothing uses it.</param>
+internal sealed record EffectStatement(ImmutableArray<Effect> Effects, int? ResultLocal) : PlannedStatement;
+
+/// <summary>
+/// Calls a constructor that does nothing and that the machine code therefore does not contain.
+/// </summary>
+/// <param name="Constructor">The constructor of the base type, without parameters.</param>
+internal sealed record EmptyConstructorStatement(ManagedMethod Constructor) : PlannedStatement;

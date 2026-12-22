@@ -1,0 +1,219 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+
+/// <summary>
+/// Keeps the memory and the list of effects while an evaluator walks through one block.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The machine code evaluator and the IL evaluator both use this class, so results and memory epochs get the same numbers on both
+/// sides exactly when both sides do the same things in the same order. An evaluator never creates a
+/// <see cref="TermKind.Result"/>, <see cref="TermKind.Memory"/> or <see cref="Effect"/> itself.
+/// </para>
+/// <para>
+/// Memory is divided into epochs. A call, a class initialization or a memory barrier can change any location, so it starts a new
+/// epoch and every later load is a different value. Within an epoch, <see cref="TermFactory.Load"/> decides which stores a load sees.
+/// Allocating memory, a null check and a conditional throw change nothing.
+/// </para>
+/// <para>
+/// A null check or class initialization that the block already made, or that a fact on entry makes unnecessary, is left out. One
+/// side may therefore have more of them than the other without a difference.
+/// </para>
+/// </remarks>
+internal sealed class EffectRecorder
+{
+	private readonly TermFactory terms;
+	private readonly int block;
+	private readonly List<Effect> effects = [];
+	private readonly HashSet<Term> nonNull;
+	private readonly HashSet<ManagedType> initialized;
+	private Term memory;
+	private int epoch;
+	private int resultCount;
+
+	/// <summary>
+	/// The effects so far, in order.
+	/// </summary>
+	public IReadOnlyList<Effect> Effects => effects;
+
+	/// <summary>
+	/// The references that are not null at this point, because the block checked or created them or because of a fact on entry.
+	/// They have no order.
+	/// </summary>
+	public IReadOnlySet<Term> KnownNonNull => nonNull;
+
+	/// <summary>
+	/// The classes whose static constructor has run at this point. They have no order.
+	/// </summary>
+	public IReadOnlySet<ManagedType> InitializedClasses => initialized;
+
+	/// <summary>
+	/// Starts a block.
+	/// </summary>
+	/// <param name="terms">The factory of the method.</param>
+	/// <param name="block">The number of the block.</param>
+	/// <param name="knownNonNull">The references that are not null on entry, from <see cref="LiftedBlock.KnownNonNull"/>.</param>
+	/// <param name="initializedClasses">The classes that are initialized on entry, from <see cref="LiftedBlock.InitializedClasses"/>.</param>
+	public EffectRecorder(TermFactory terms, int block, IEnumerable<Term> knownNonNull, IEnumerable<ManagedType> initializedClasses)
+	{
+		this.terms = terms;
+		this.block = block;
+		nonNull = [.. knownNonNull];
+		initialized = [.. initializedClasses];
+		memory = terms.Memory(block, 0);
+	}
+
+	/// <summary>
+	/// The value at an address at this point.
+	/// </summary>
+	/// <param name="address">The address of a leaf.</param>
+	/// <param name="type">The type of the location, which is never a structure.</param>
+	public Term Load(Term address, ManagedType type)
+	{
+		return terms.Load(memory, address, type);
+	}
+
+	/// <summary>
+	/// Stores a value.
+	/// </summary>
+	/// <param name="origin">The address or index of the instruction.</param>
+	/// <param name="address">The address of a leaf.</param>
+	/// <param name="type">The type of the location, which is never a structure.</param>
+	/// <param name="value">The value, with the width of the type.</param>
+	public void Store(long origin, Term address, ManagedType type, Term value)
+	{
+		memory = terms.MemoryUpdate(memory, address, type, value);
+		effects.Add(new Effect(EffectKind.Store, origin, [address, value], type));
+	}
+
+	/// <summary>
+	/// Calls a method directly.
+	/// </summary>
+	/// <param name="origin">The address or index of the instruction.</param>
+	/// <param name="method">The method.</param>
+	/// <param name="arguments">One term per IL argument, with the width of its type.</param>
+	/// <param name="evidence">How the method was identified.</param>
+	/// <returns>The return value, or null if there is none.</returns>
+	public Term? Call(long origin, ManagedMethod method, ImmutableArray<Term> arguments, CalleeEvidence evidence = CalleeEvidence.None)
+	{
+		return Call(EffectKind.Call, origin, method, arguments, evidence);
+	}
+
+	/// <summary>
+	/// Calls a method through the table of its receiver. The caller has already recorded the null check.
+	/// </summary>
+	/// <inheritdoc cref="Call(long, ManagedMethod, ImmutableArray{Term}, CalleeEvidence)"/>
+	public Term? VirtualCall(long origin, ManagedMethod method, ImmutableArray<Term> arguments, CalleeEvidence evidence = CalleeEvidence.None)
+	{
+		return Call(EffectKind.VirtualCall, origin, method, arguments, evidence);
+	}
+
+	/// <summary>
+	/// Creates an object without calling a constructor.
+	/// </summary>
+	public Term Allocate(long origin, ManagedType type)
+	{
+		return Create(EffectKind.Allocate, origin, [], type, type);
+	}
+
+	/// <summary>
+	/// Creates an array.
+	/// </summary>
+	/// <param name="origin">The address or index of the instruction.</param>
+	/// <param name="arrayType">The type of the array.</param>
+	/// <param name="length">The length, with width 32.</param>
+	public Term AllocateArray(long origin, ManagedType arrayType, Term length)
+	{
+		return Create(EffectKind.AllocateArray, origin, [length], arrayType.ElementType ?? throw new ArgumentException($"{arrayType} is not an array.", nameof(arrayType)), arrayType);
+	}
+
+	/// <summary>
+	/// Copies a value into a new object.
+	/// </summary>
+	/// <param name="origin">The address or index of the instruction.</param>
+	/// <param name="type">The type of the value.</param>
+	/// <param name="value">The value.</param>
+	/// <param name="objectType">The type <see cref="object"/>, which is the static type of the result.</param>
+	public Term Box(long origin, ManagedType type, Term value, ManagedType objectType)
+	{
+		return Create(EffectKind.Box, origin, [value], type, objectType);
+	}
+
+	/// <summary>
+	/// Runs the static constructor of a class, unless it has certainly run already.
+	/// </summary>
+	public void InitializeClass(long origin, ManagedType type)
+	{
+		if (initialized.Add(type))
+		{
+			effects.Add(new Effect(EffectKind.ClassInitialization, origin, [], type));
+			StartEpoch();
+		}
+	}
+
+	/// <summary>
+	/// Throws if a reference is null, unless it certainly is not.
+	/// </summary>
+	public void CheckNotNull(long origin, Term reference)
+	{
+		if (nonNull.Add(reference))
+		{
+			effects.Add(new Effect(EffectKind.NullCheck, origin, [reference]));
+		}
+	}
+
+	/// <summary>
+	/// Throws an exception if a condition holds, unless it certainly does not.
+	/// </summary>
+	public void ThrowIf(long origin, Term condition, RuntimeException exception)
+	{
+		if (!condition.IsZero)
+		{
+			effects.Add(new Effect(EffectKind.ThrowIf, origin, [condition], exception: exception));
+		}
+	}
+
+	/// <summary>
+	/// Orders the memory accesses before and after this point.
+	/// </summary>
+	public void MemoryBarrier(long origin)
+	{
+		effects.Add(new Effect(EffectKind.MemoryBarrier, origin, []));
+		StartEpoch();
+	}
+
+	private Term? Call(EffectKind kind, long origin, ManagedMethod method, ImmutableArray<Term> arguments, CalleeEvidence evidence)
+	{
+		if (arguments.Length != method.ArgumentTypes.Length)
+		{
+			throw new ArgumentException($"{method} has {method.ArgumentTypes.Length} arguments, not {arguments.Length}.", nameof(arguments));
+		}
+		for (int i = 0; i < arguments.Length; i++)
+		{
+			if (arguments[i].Width != method.ArgumentTypes[i].Width)
+			{
+				throw new ArgumentException($"Argument {i} of {method} has {arguments[i].Width} bits.", nameof(arguments));
+			}
+		}
+		Term? result = method.ReturnType.Kind is ManagedTypeKind.Void ? null : terms.Result(block, resultCount++, method.ReturnType);
+		effects.Add(new Effect(kind, origin, arguments, null, method, RuntimeException.None, result, evidence));
+		StartEpoch();
+		return result;
+	}
+
+	private Term Create(EffectKind kind, long origin, ImmutableArray<Term> arguments, ManagedType type, ManagedType resultType)
+	{
+		Term result = terms.Result(block, resultCount++, resultType);
+		effects.Add(new Effect(kind, origin, arguments, type, null, RuntimeException.None, result));
+		nonNull.Add(result);
+		return result;
+	}
+
+	private void StartEpoch()
+	{
+		memory = terms.Memory(block, ++epoch);
+	}
+}

@@ -1,0 +1,143 @@
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Engine;
+
+internal class EffectRecorderTests
+{
+	private readonly SampleGame game = new();
+	private readonly TermFactory terms = new(EngineLimits.Default);
+
+	private Term Self => terms.Argument(0, game.Unit);
+
+	private Term Health => terms.FieldAddress(Self, game.FindField("Unit", "health"));
+
+	[Test]
+	public async Task ACallStartsANewEpoch()
+	{
+		EffectRecorder recorder = Create();
+		Term before = recorder.Load(Health, game.Int32);
+		recorder.Call(0, game.FindMethod("Unit", "Tick"), [Self]);
+		Term after = recorder.Load(Health, game.Int32);
+
+		await Assert.That(after).IsNotSameReferenceAs(before);
+	}
+
+	[Test]
+	public async Task ABarrierAndAClassInitializationStartANewEpoch()
+	{
+		EffectRecorder recorder = Create();
+		Term first = recorder.Load(Health, game.Int32);
+		recorder.MemoryBarrier(0);
+		Term second = recorder.Load(Health, game.Int32);
+		recorder.InitializeClass(0, game.Registry);
+		Term third = recorder.Load(Health, game.Int32);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(second).IsNotSameReferenceAs(first);
+			await Assert.That(third).IsNotSameReferenceAs(second);
+		}
+	}
+
+	[Test]
+	public async Task ChecksAndAllocationsKeepTheEpoch()
+	{
+		EffectRecorder recorder = Create();
+		Term before = recorder.Load(Health, game.Int32);
+		recorder.CheckNotNull(0, terms.Argument(1, game.Unit));
+		recorder.ThrowIf(0, terms.IsZero(terms.Argument(2, game.Int32)), RuntimeException.DivideByZero);
+		recorder.Allocate(0, game.Unit);
+		recorder.AllocateArray(0, game.Model.GetArrayType(game.Int32), terms.Constant(3, 32));
+
+		await Assert.That(recorder.Load(Health, game.Int32)).IsSameReferenceAs(before);
+	}
+
+	[Test]
+	public async Task AStoreIsSeenByLaterLoads()
+	{
+		EffectRecorder recorder = Create();
+		Term value = terms.Argument(1, game.Int32);
+		recorder.Store(7, Health, game.Int32, value);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(recorder.Load(Health, game.Int32)).IsSameReferenceAs(value);
+			await Assert.That(recorder.Effects[0].Kind).IsEqualTo(EffectKind.Store);
+			await Assert.That(recorder.Effects[0].Origin).IsEqualTo(7);
+			await Assert.That(recorder.Effects[0].Arguments.SequenceEqual([Health, value])).IsTrue();
+		}
+	}
+
+	[Test]
+	public async Task RepeatedChecksAndInitializationsAreLeftOut()
+	{
+		EffectRecorder recorder = Create();
+		Term other = terms.Argument(1, game.Unit);
+		recorder.CheckNotNull(0, Self);
+		recorder.CheckNotNull(0, other);
+		recorder.CheckNotNull(0, other);
+		recorder.CheckNotNull(0, recorder.Allocate(0, game.Unit));
+		recorder.InitializeClass(0, game.Registry);
+		recorder.InitializeClass(0, game.Registry);
+		recorder.ThrowIf(0, terms.False, RuntimeException.Overflow);
+
+		await Assert.That(recorder.Effects.Select(e => e.Kind)).IsEquivalentTo([EffectKind.NullCheck, EffectKind.Allocate, EffectKind.ClassInitialization]);
+	}
+
+	[Test]
+	public async Task ResultsAreNumberedInOrder()
+	{
+		EffectRecorder recorder = Create();
+		Term unit = recorder.Allocate(0, game.Unit);
+		Term? nothing = recorder.Call(0, game.FindMethod("Unit", ".ctor"), [unit]);
+		Term? health = recorder.Call(0, game.FindMethod("Unit", "GetHealth"), [unit]);
+		Term? alive = recorder.Call(0, game.FindMethod("Unit", "IsAlive"), [unit]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(nothing).IsNull();
+			await Assert.That(unit).IsSameReferenceAs(terms.Result(3, 0, game.Unit));
+			await Assert.That(health).IsSameReferenceAs(terms.Result(3, 1, game.Int32));
+			await Assert.That(alive).IsSameReferenceAs(terms.Result(3, 2, game.Boolean));
+		}
+	}
+
+	[Test]
+	public async Task TwoSidesThatDoTheSameHaveTheSameEffects()
+	{
+		// The native side knows how the callee was found, and both have their own origins.
+		EffectRecorder native = Create();
+		EffectRecorder managed = Create();
+		ManagedMethod tick = game.FindMethod("Unit", "Tick");
+		native.Call(0x180001000, tick, [Self], CalleeEvidence.SoleOwner);
+		managed.Call(2, tick, [Self]);
+		managed.VirtualCall(3, tick, [Self]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(native.Effects[0].IsSameAs(managed.Effects[0])).IsTrue();
+			await Assert.That(native.Effects[0].IsSameAs(managed.Effects[1])).IsFalse().Because("a virtual call can reach another method");
+		}
+	}
+
+	[Test]
+	public async Task ArgumentsMustFitTheMethod()
+	{
+		EffectRecorder recorder = Create();
+		ManagedMethod setHealth = game.FindMethod("Unit", "SetHealth");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(() => recorder.Call(0, setHealth, [Self])).Throws<ArgumentException>();
+			await Assert.That(() => recorder.Call(0, setHealth, [Self, terms.Constant(1, 64)])).Throws<ArgumentException>();
+		}
+	}
+
+	private EffectRecorder Create()
+	{
+		return new EffectRecorder(terms, 3, [Self], []);
+	}
+}

@@ -1,0 +1,73 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+
+/// <summary>
+/// The end of a block.
+/// </summary>
+internal sealed class BlockExit
+{
+	/// <inheritdoc cref="BlockExitKind"/>
+	public BlockExitKind Kind { get; }
+
+	/// <summary>
+	/// The return value, the exception, the condition or the number to switch on. Null for a jump and for a return without a value.
+	/// </summary>
+	public Term? Value { get; }
+
+	/// <summary>
+	/// Where control goes. Empty if it leaves the method.
+	/// </summary>
+	public ImmutableArray<BlockEdge> Edges { get; }
+
+	private BlockExit(BlockExitKind kind, Term? value, ImmutableArray<BlockEdge> edges)
+	{
+		Kind = kind;
+		Value = value;
+		Edges = edges;
+	}
+
+	/// <summary>
+	/// Returns from the method.
+	/// </summary>
+	/// <param name="value">
+	/// The value, cut down to the width of the return type because the rest of the register has no meaning, or null.
+	/// </param>
+	public static BlockExit Return(Term? value)
+	{
+		return new BlockExit(BlockExitKind.Return, value, []);
+	}
+
+	/// <summary>
+	/// Throws an exception object.
+	/// </summary>
+	public static BlockExit Throw(Term exception)
+	{
+		return new BlockExit(BlockExitKind.Throw, exception, []);
+	}
+
+	/// <summary>
+	/// Continues at another block.
+	/// </summary>
+	public static BlockExit Jump(BlockEdge edge)
+	{
+		return new BlockExit(BlockExitKind.Jump, null, [edge]);
+	}
+
+	/// <summary>
+	/// Continues at one of two blocks.
+	/// </summary>
+	public static BlockExit Branch(Term condition, BlockEdge whenTrue, BlockEdge whenFalse)
+	{
+		return new BlockExit(BlockExitKind.Branch, condition, [whenTrue, whenFalse]);
+	}
+
+	/// <summary>
+	/// Continues at one of several blocks.
+	/// </summary>
+	public static BlockExit Switch(Term index, ImmutableArray<BlockEdge> cases, BlockEdge otherwise)
+	{
+		return new BlockExit(BlockExitKind.Switch, index, [.. cases, otherwise]);
+	}
+}

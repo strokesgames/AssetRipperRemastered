@@ -1,0 +1,61 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+
+/// <summary>
+/// What a native function does that generated code calls besides managed methods.
+/// </summary>
+/// <remarks>
+/// Each role says what the function takes and returns, so that the lifter knows which <see cref="Effect"/> a call stands for.
+/// </remarks>
+internal enum HelperRole
+{
+	/// <summary>Loads a metadata usage. Takes the address of its slot. The generated code does not show it.</summary>
+	InitializeMetadata,
+	/// <summary>Loads all metadata usages of a method. Takes the number of the method. Unity 2020.3 and older.</summary>
+	InitializeMethodMetadata,
+	/// <summary>Runs the static constructor of a class if it has not run. Takes the class and returns nothing or the class.</summary>
+	InitializeClass,
+	/// <summary>Creates an object without calling a constructor. Takes the class.</summary>
+	AllocateObject,
+	/// <summary>Creates a one-dimensional array. Takes the class of the array and the length.</summary>
+	AllocateArray,
+	/// <summary>Creates an object from a value. Takes the class and the address of the value.</summary>
+	Box,
+	/// <summary>Returns the address of the value in an object. Takes the object and the class, and throws if they do not match.</summary>
+	Unbox,
+	/// <summary>Returns the object if it is an instance of the class, otherwise null. Takes the object and the class.</summary>
+	IsInstance,
+	/// <summary>Returns the object if it is null or an instance of the class, otherwise throws. Takes the object and the class.</summary>
+	CastClass,
+	/// <summary>Finds the entry of a method in the table of an object. Takes the slot, the interface and the object.</summary>
+	FindInterfaceMethod,
+	/// <summary>Finds a native function of the engine. Takes its name.</summary>
+	ResolveInternalCall,
+	/// <summary>Tells the garbage collector about a stored reference. Takes the address and maybe the reference. The generated code does not show it.</summary>
+	WriteBarrier,
+	/// <summary>Throws an exception object. Takes the exception.</summary>
+	Throw,
+	/// <summary>Throws a <see cref="NullReferenceException"/>.</summary>
+	ThrowNullReference,
+	/// <summary>Throws an <see cref="IndexOutOfRangeException"/>.</summary>
+	ThrowIndexOutOfRange,
+	/// <summary>Throws a <see cref="DivideByZeroException"/>.</summary>
+	ThrowDivideByZero,
+	/// <summary>Throws an <see cref="OverflowException"/>.</summary>
+	ThrowOverflow,
+	/// <summary>Throws an <see cref="InvalidCastException"/>.</summary>
+	ThrowInvalidCast,
+	/// <summary>Throws an <see cref="ArrayTypeMismatchException"/>.</summary>
+	ThrowArrayTypeMismatch,
+	/// <summary>Reports a damaged stack. The generated code does not show it.</summary>
+	StackCheckFailed,
+	/// <summary>Allocates stack pages. Takes the size in <c>rax</c> and changes no other register. The generated code does not show it.</summary>
+	ProbeStack,
+	/// <summary>The C function <c>memset</c>.</summary>
+	FillMemory,
+	/// <summary>The C functions <c>memcpy</c> and <c>memmove</c>.</summary>
+	CopyMemory,
+	/// <summary>The C functions <c>fmod</c> and <c>fmodf</c>.</summary>
+	FloatRemainder,
+}

@@ -1,0 +1,96 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Terms;
+
+internal class LinearSumTests
+{
+	private readonly TermFactory factory = new(EngineLimits.Default);
+
+	[Test]
+	public async Task TheOrderOfAdditionsDoesNotMatter()
+	{
+		Term x = factory.Unknown(32);
+		Term y = factory.Unknown(32, 1);
+
+		Term first = factory.Add(factory.Add(x, factory.Int32(3)), y);
+		Term second = factory.Add(y, factory.Add(factory.Int32(3), x));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(first).IsSameReferenceAs(second);
+			await Assert.That(first.Kind).IsEqualTo(TermKind.Linear);
+			await Assert.That(first.Value).IsEqualTo((UInt128)3);
+		}
+	}
+
+	[Test]
+	public async Task EqualPartsAreCombinedAndOppositePartsCancel()
+	{
+		Term x = factory.Unknown(32);
+		Term y = factory.Unknown(32, 1);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(factory.Add(x, x)).IsSameReferenceAs(factory.Scale(x, 2));
+			await Assert.That(factory.Subtract(factory.Add(x, y), y)).IsSameReferenceAs(x);
+			await Assert.That(factory.Subtract(x, x)).IsSameReferenceAs(factory.Int32(0));
+			await Assert.That(factory.Subtract(factory.Add(x, factory.Int32(5)), factory.Int32(5))).IsSameReferenceAs(x);
+		}
+	}
+
+	[Test]
+	public async Task ArithmeticWrapsAroundInTheWidthOfTheTerm()
+	{
+		Term x = factory.Unknown(8);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(factory.Add(factory.Constant(200, 8), factory.Constant(100, 8))).IsSameReferenceAs(factory.Constant(44, 8));
+			await Assert.That(factory.Scale(x, 256)).IsSameReferenceAs(factory.Constant(0, 8));
+			await Assert.That(factory.Scale(factory.Scale(x, 129), 2)).IsSameReferenceAs(factory.Scale(x, 2)).Because("258 is 2 modulo 256");
+		}
+	}
+
+	[Test]
+	public async Task NegationIsAFactorOfMinusOne()
+	{
+		Term x = factory.Unknown(32);
+		Term y = factory.Unknown(32, 1);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(factory.Negate(factory.Negate(x))).IsSameReferenceAs(x);
+			await Assert.That(factory.Add(x, factory.Negate(y))).IsSameReferenceAs(factory.Subtract(x, y));
+		}
+	}
+
+	[Test]
+	public async Task SumsOfSingleBitsAreExclusiveOr()
+	{
+		Term x = factory.Unknown(1);
+		Term y = factory.Unknown(1, 1);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(factory.Add(x, y)).IsSameReferenceAs(factory.Xor(x, y));
+			await Assert.That(factory.Subtract(x, y)).IsSameReferenceAs(factory.Xor(x, y));
+			await Assert.That(factory.Add(x, factory.True)).IsSameReferenceAs(factory.Not(x));
+		}
+	}
+
+	[Test]
+	public async Task AddingTheHighestBitIsInvertingIt()
+	{
+		Term x = factory.Unknown(32);
+		Term sign = factory.Constant(0x80000000, 32);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(factory.Add(x, sign)).IsSameReferenceAs(factory.Xor(x, sign));
+			await Assert.That(factory.Add(factory.Xor(x, sign), sign)).IsSameReferenceAs(x);
+			await Assert.That(factory.Add(factory.Xor(x, sign), factory.Int32(1))).IsSameReferenceAs(factory.Add(x, factory.Constant(0x80000001, 32)));
+			await Assert.That(factory.Scale(factory.Xor(x, sign), 2)).IsSameReferenceAs(factory.Scale(x, 2)).Because("the highest bit is shifted out");
+		}
+	}
+}

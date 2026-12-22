@@ -1,0 +1,41 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+
+/// <summary>
+/// Connects managed methods with the addresses of their code.
+/// </summary>
+/// <remarks>
+/// Produced by the runtime part from the metadata registration that Cpp2IL reads. Consumed by <see cref="NativeBodyEngine"/>, the
+/// callee resolver and the lifter. Safe to share between threads.
+/// </remarks>
+internal interface IGameMethods
+{
+	/// <summary>
+	/// The address of the code of a method, or null if it has none, for example because it is abstract.
+	/// </summary>
+	ulong? GetAddress(ManagedMethod method);
+
+	/// <summary>
+	/// All methods whose code is at an address, in metadata order. Empty if the address is not that of a managed method.
+	/// </summary>
+	/// <remarks>
+	/// The linker folds functions with the same bytes, so there can be hundreds. The list must be complete, instances of generic
+	/// methods included: <see cref="ICalleeResolver"/> takes the only owner as proven.
+	/// </remarks>
+	ImmutableArray<ManagedMethod> GetOwners(ulong address);
+
+	/// <summary>
+	/// The method that a slot of the table of a class stands for, declared by the class or one of its bases, or null.
+	/// </summary>
+	/// <param name="type">The static type of the receiver.</param>
+	/// <param name="slot">The number of the entry in the table.</param>
+	ManagedMethod? FindVirtualMethod(ManagedType type, int slot);
+
+	/// <summary>
+	/// The method of an interface by its position in the interface, or null.
+	/// </summary>
+	ManagedMethod? FindInterfaceMethod(ManagedType interfaceType, int slot);
+}

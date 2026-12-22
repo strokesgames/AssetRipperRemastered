@@ -1,0 +1,17 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+
+/// <summary>
+/// How a lifted method becomes IL: which values get locals and which instruction causes which effects.
+/// </summary>
+/// <remarks>
+/// Produced by <see cref="IBodyPlanner"/> and consumed by <see cref="IBodyWriter"/>. All decisions about the shape of the source code
+/// are made here. A mistake can make a body ugly or make the proof fail, but it cannot make a wrong body pass.
+/// </remarks>
+/// <param name="Method">The method.</param>
+/// <param name="Locals">The types of the IL locals.</param>
+/// <param name="Variables">The IL locals that stand for frame variables.</param>
+/// <param name="Blocks">One plan for each block of the method, in the same order.</param>
+internal sealed record BodyPlan(LiftedMethod Method, ImmutableArray<ManagedType> Locals, ImmutableArray<VariableBinding> Variables, ImmutableArray<PlannedBlock> Blocks);
