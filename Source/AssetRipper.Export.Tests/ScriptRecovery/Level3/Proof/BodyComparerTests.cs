@@ -58,6 +58,39 @@ internal class BodyComparerTests
 			[.. sample.Code]);
 	}
 
+	/// <summary>
+	/// The pairs are equal as numbers, or at least <see cref="object.Equals(object)"/> says so. IL2CPP makes the same machine code of
+	/// all constants that are not a number, so those are not really different, but not identical either.
+	/// </summary>
+	[Test]
+	[Arguments(0f, -0f, BodyComparison.Different)]
+	[Arguments(1f, -1f, BodyComparison.Different)]
+	[Arguments(0x7FC00000u, 0xFFC00000u, BodyComparison.Equivalent)]
+	[Arguments(0xFFFFFFFFu, 0xFFC00000u, BodyComparison.Equivalent)]
+	[Arguments(0.0, -0.0, BodyComparison.Different)]
+	[Arguments(0x7FF8000000000000u, 0xFFF8000000000000u, BodyComparison.Equivalent)]
+	[Arguments(0xFFFFFFFFFFFFFFFFu, 0xFFF8000000000000u, BodyComparison.Equivalent)]
+	public async Task NumbersAreComparedByTheirBits(object a, object b, BodyComparison expected)
+	{
+		ManagedType type = Load(a)[0].OpCode == CilOpCodes.Ldc_R4 ? game.Single : game.Model.GetManagedType(game.Scripts.CorLibTypeFactory.Double);
+		ManagedMethod method = samples.AddMethod("GetNumber", type);
+
+		await Expect(BodyComparison.Identical, method, [], Load(a), Load(a));
+		await Expect(expected, method, [], Load(a), Load(b));
+
+		static CilInstruction[] Load(object number)
+		{
+			CilInstruction constant = number switch
+			{
+				float value => new(CilOpCodes.Ldc_R4, value),
+				uint bits => new(CilOpCodes.Ldc_R4, BitConverter.UInt32BitsToSingle(bits)),
+				ulong bits => new(CilOpCodes.Ldc_R8, BitConverter.UInt64BitsToDouble(bits)),
+				_ => new(CilOpCodes.Ldc_R8, (double)number),
+			};
+			return [constant, new(CilOpCodes.Ret)];
+		}
+	}
+
 	[Test]
 	public async Task TheOrderOfASumIsEquivalent()
 	{

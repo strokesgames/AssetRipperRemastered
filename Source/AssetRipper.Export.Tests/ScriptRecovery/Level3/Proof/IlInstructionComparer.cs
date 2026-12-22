@@ -82,6 +82,9 @@ internal static class IlInstructionComparer
 					CilOperandType.InlineField => members.GetField((IFieldDescriptor)instruction.Operand!, method),
 					CilOperandType.InlineType => members.GetType((ITypeDefOrRef)instruction.Operand!, method),
 					CilOperandType.InlineTok => FindToken(members, method, instruction.Operand!),
+					// As numbers, 0 equals -0, and all values that are not a number are the same.
+					CilOperandType.ShortInlineR => BitConverter.SingleToUInt32Bits((float)instruction.Operand!),
+					CilOperandType.InlineR => BitConverter.DoubleToUInt64Bits((double)instruction.Operand!),
 					_ => instruction.Operand,
 				}));
 			}
