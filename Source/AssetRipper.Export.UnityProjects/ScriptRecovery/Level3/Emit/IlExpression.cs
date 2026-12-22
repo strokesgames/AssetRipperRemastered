@@ -1,0 +1,104 @@
+using AsmResolver.PE.DotNet.Cil;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+
+/// <summary>
+/// Some IL that computes one value, or that stores or calls something, together with everything it does on the way.
+/// </summary>
+/// <remarks>
+/// The operands run first, from left to right. Then the instructions of the expression itself do, in this order: check
+/// <see cref="Checked"/> for null, initialize <see cref="Initialized"/>, read <see cref="Loaded"/>, and cause <see cref="Effects"/>.
+/// The scheduler compares this with the effects of the method before it accepts a statement.
+/// </remarks>
+internal sealed class IlExpression
+{
+	/// <summary>
+	/// The expressions whose values are on the stack when the instructions run.
+	/// </summary>
+	public ImmutableArray<IlExpression> Operands { get; }
+
+	/// <summary>
+	/// The instructions behind the operands.
+	/// </summary>
+	public ImmutableArray<CilInstruction> Instructions { get; }
+
+	/// <summary>
+	/// The reference that the instructions check for null, or null if they check nothing.
+	/// </summary>
+	public Term? Checked { get; }
+
+	/// <summary>
+	/// The class whose static constructor the instructions run if necessary, or null.
+	/// </summary>
+	public ManagedType? Initialized { get; }
+
+	/// <summary>
+	/// The <see cref="TermKind.Load"/> whose value the instructions read from memory, or null.
+	/// </summary>
+	public Term? Loaded { get; }
+
+	/// <summary>
+	/// What the instructions do besides that.
+	/// </summary>
+	public ImmutableArray<Effect> Effects { get; }
+
+	/// <summary>
+	/// An expression without observable steps of its own.
+	/// </summary>
+	public IlExpression(ImmutableArray<IlExpression> operands, params ImmutableArray<CilInstruction> instructions)
+		: this(operands, instructions, null, null, null, [])
+	{
+	}
+
+	/// <summary>
+	/// An expression with a single instruction that uses memory or has effects.
+	/// </summary>
+	public IlExpression(CilInstruction instruction, ImmutableArray<IlExpression> operands, Term? @checked, ManagedType? initialized, Term? loaded, params ImmutableArray<Effect> effects)
+		: this(operands, [instruction], @checked, initialized, loaded, effects)
+	{
+	}
+
+	private IlExpression(ImmutableArray<IlExpression> operands, ImmutableArray<CilInstruction> instructions, Term? @checked, ManagedType? initialized, Term? loaded, ImmutableArray<Effect> effects)
+	{
+		Operands = operands;
+		Instructions = instructions;
+		Checked = @checked;
+		Initialized = initialized;
+		Loaded = loaded;
+		Effects = effects;
+	}
+
+	/// <summary>
+	/// The expression with an instruction behind it that has no observable steps, such as a conversion.
+	/// </summary>
+	public IlExpression Then(params ImmutableArray<CilInstruction> instructions)
+	{
+		return new IlExpression([this], instructions);
+	}
+
+	/// <summary>
+	/// The expression with an instruction behind it that has no operand.
+	/// </summary>
+	public IlExpression Then(CilOpCode opCode)
+	{
+		return Then(new CilInstruction(opCode));
+	}
+
+	/// <summary>
+	/// Adds all instructions to a list in the order in which they run.
+	/// </summary>
+	public void WriteTo(ICollection<CilInstruction> instructions)
+	{
+		foreach (IlExpression operand in Operands)
+		{
+			operand.WriteTo(instructions);
+		}
+		foreach (CilInstruction instruction in Instructions)
+		{
+			instructions.Add(instruction);
+		}
+	}
+}

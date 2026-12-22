@@ -12,6 +12,9 @@ internal abstract record PlannedStatement;
 /// <summary>
 /// Computes a value and keeps it in a local, because it is used more than once or because a later effect would change it.
 /// </summary>
+/// <remarks>
+/// Reading a field can check an object for null or initialize a class. These are the next effects of the block then.
+/// </remarks>
 /// <param name="Local">The number of the IL local.</param>
 /// <param name="Value">The value.</param>
 internal sealed record EvaluateStatement(int Local, Term Value) : PlannedStatement;

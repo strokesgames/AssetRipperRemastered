@@ -1,0 +1,326 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+
+/// <summary>
+/// Divides the effects of a block into statements and decides which values get a local.
+/// </summary>
+/// <remarks>
+/// <para>
+/// It goes through the effects once. At each position it looks for the largest statement that does exactly what comes next: if the
+/// result of a call is used by one later effect only, the call becomes a part of the statement for that effect. A statement is
+/// only taken if every value that is needed behind it is in a local or can still be read then.
+/// </para>
+/// <para>
+/// If there is no such statement, a value is read into a local first: one that the statement would make unreadable, or one behind
+/// the reference or in the class that the next effect checks or initializes. If that is not possible either, nothing in C# does
+/// what the machine code does here.
+/// </para>
+/// </remarks>
+internal sealed class StatementScheduler
+{
+	private readonly ManagedModel model;
+	private readonly LiftedBlock block;
+	private readonly ManagedType returnType;
+	private readonly EmissionRules rules;
+	private readonly LocalAllocator locals;
+	private readonly SharedValues values;
+	private readonly BlockTimeline timeline;
+	private readonly ExpressionBuilder builder;
+	private readonly HashSet<Term> inlined = [];
+	private readonly ImmutableArray<PlannedStatement>.Builder statements = ImmutableArray.CreateBuilder<PlannedStatement>();
+	private int position;
+
+	/// <summary>
+	/// Prepares the plan of a block.
+	/// </summary>
+	/// <param name="model">The model of the game.</param>
+	/// <param name="method">The method.</param>
+	/// <param name="block">One of its blocks.</param>
+	/// <param name="rules">The rules for the method.</param>
+	/// <param name="locals">The locals of the method, to which new ones are added.</param>
+	public StatementScheduler(ManagedModel model, LiftedMethod method, LiftedBlock block, EmissionRules rules, LocalAllocator locals)
+	{
+		this.model = model;
+		this.block = block;
+		this.rules = rules;
+		this.locals = locals;
+		returnType = method.Method.ReturnType;
+		values = new SharedValues(block);
+		timeline = new BlockTimeline(method.Terms, block, values.Leaves.Where(l => l.Kind is TermKind.Load));
+		builder = new ExpressionBuilder(model, method.Method, method.Terms, rules, timeline, locals);
+	}
+
+	/// <summary>
+	/// Plans the statements of the block. The effects that no statement causes are caused by the value of the exit.
+	/// </summary>
+	/// <exception cref="StubException">An effect has no counterpart in C#.</exception>
+	public ImmutableArray<PlannedStatement> Run()
+	{
+		while (position <= timeline.End)
+		{
+			List<int> roots = FindRoots();
+			if (!TryShareValue(roots[0]) && !TryStatement(roots, out List<Term> endangered) && !TryReadAny(endangered, []) && !TryReadAny(FindLoadsBehindCheck(), []))
+			{
+				throw CreateException(roots[0]);
+			}
+		}
+		return statements.ToImmutable();
+	}
+
+	/// <summary>
+	/// The effects whose statements could come next, or the end of the block for its exit. Each one uses the result of the one before
+	/// it, which nothing else does.
+	/// </summary>
+	private List<int> FindRoots()
+	{
+		int effect = position;
+		while (effect < timeline.End && timeline.Effects[effect].Kind is EffectKind.NullCheck or EffectKind.ClassInitialization)
+		{
+			effect++;
+		}
+		List<int> roots = [];
+		while (effect < timeline.End)
+		{
+			int root = builder.GetRoot(effect);
+			roots.Add(root);
+			if (builder.GetResult(root) is not { } result || values.GetUsers(result).Where(u => u > root).ToArray() is not [int user])
+			{
+				return roots;
+			}
+			effect = user;
+		}
+		roots.Add(timeline.End);
+		return roots;
+	}
+
+	/// <summary>
+	/// Adds the largest statement that does what comes next.
+	/// </summary>
+	/// <param name="roots">The candidates, the smallest first.</param>
+	/// <param name="endangered">The values that have to be read before the smallest candidate can be the next statement.</param>
+	private bool TryStatement(List<int> roots, out List<Term> endangered)
+	{
+		endangered = [];
+		for (int i = roots.Count - 1; i >= 0; i--)
+		{
+			int root = roots[i];
+			endangered = [];
+			EffectMatcher matcher = new(timeline, position);
+			if (!Matches(root, matcher))
+			{
+				if (matcher.DeadLoad is not null)
+				{
+					endangered.Add(matcher.DeadLoad);
+				}
+				continue;
+			}
+			if (HasUnsavedResult(root))
+			{
+				continue;
+			}
+			endangered = FindEndangered(root + 1, root + 1, null);
+			if (endangered.Count == 0)
+			{
+				AddStatement(root);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private bool Matches(int root, EffectMatcher matcher)
+	{
+		if (root == timeline.End)
+		{
+			return (block.Exit.Value is null || matcher.Match(builder.BuildValue(block.Exit.Value, returnType))) && matcher.Position == timeline.End;
+		}
+		return matcher.Match(builder.BuildEffect(root)) && matcher.Position == root + 1;
+	}
+
+	/// <summary>
+	/// Whether a statement would use up a result inside that is needed behind it, too.
+	/// </summary>
+	private bool HasUnsavedResult(int root)
+	{
+		Term? ownResult = root == timeline.End ? null : builder.GetResult(root);
+		for (int i = position; i < root; i++)
+		{
+			if (timeline.Effects[i].Result is { } result && TermLeaves.Unwrap(result) is { } leaf && leaf != ownResult && values.GetUsers(leaf).Any(u => u > root))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/// <summary>
+	/// The loads that are needed behind a position but cannot be read there any more, the outer ones first.
+	/// </summary>
+	/// <param name="end">The position.</param>
+	/// <param name="firstUser">The number of the first effect behind it whose values are needed.</param>
+	/// <param name="saved">A value that is in a local then, or null.</param>
+	private List<Term> FindEndangered(int end, int firstUser, Term? saved)
+	{
+		List<Term> endangered = [.. values.Leaves.Where(IsEndangered)];
+		if (endangered.Count > 0)
+		{
+			HashSet<Term> visited = saved is null ? [] : [saved];
+			List<Term> needed = [];
+			for (int root = firstUser; root <= timeline.End; root++)
+			{
+				foreach (Term value in SharedValues.GetValues(block, root))
+				{
+					TermLeaves.Collect(value, locals, visited, needed);
+				}
+			}
+			endangered.RemoveAll(l => !needed.Contains(l));
+			endangered.Reverse();
+		}
+		return endangered;
+
+		bool IsEndangered(Term leaf)
+		{
+			return leaf.Kind is TermKind.Load
+				&& locals.Find(leaf) is null
+				&& values.GetUsers(leaf).Any(u => u >= firstUser)
+				&& !timeline.IsAliveBetween(leaf, end, values.GetUsers(leaf).First(u => u >= firstUser));
+		}
+	}
+
+	private void AddStatement(int root)
+	{
+		if (root < timeline.End)
+		{
+			int? local = null;
+			if (builder.GetResult(root) is { } result && values.GetUsers(result).Any(u => u > root))
+			{
+				local = AddLocal(result, result.Type!);
+			}
+			statements.Add(new EffectStatement(timeline.Effects[position..(root + 1)], local));
+		}
+		position = root + 1;
+	}
+
+	private int AddLocal(Term value, ManagedType type)
+	{
+		rules.CheckVariable(type);
+		ValueLocal local = locals.Add(type);
+		locals.Keep(value, local);
+		return local.Index;
+	}
+
+	/// <summary>
+	/// Puts the first of some loads that can be read now into a local. If reading one would make others unreadable, those come first.
+	/// </summary>
+	/// <param name="loads">The loads.</param>
+	/// <param name="attempted">The loads that cannot be read now.</param>
+	private bool TryReadAny(IEnumerable<Term> loads, HashSet<Term> attempted)
+	{
+		return loads.Any(l => attempted.Add(l) && (TryRead(l, l.Type!, out List<Term> endangered) || TryReadAny(endangered, attempted)));
+	}
+
+	/// <summary>
+	/// Puts a value into a local, if computing it does what comes next or nothing.
+	/// </summary>
+	/// <param name="value">The value.</param>
+	/// <param name="type">The type of the local.</param>
+	/// <param name="endangered">The values that this would make unreadable, if nothing else is wrong with it.</param>
+	private bool TryRead(Term value, ManagedType type, out List<Term> endangered)
+	{
+		endangered = [];
+		EffectMatcher matcher = new(timeline, position);
+		if (!matcher.Match(builder.BuildLocal(value, type)))
+		{
+			return false;
+		}
+		endangered = FindEndangered(matcher.Position, matcher.Position, value);
+		if (endangered.Count > 0)
+		{
+			return false;
+		}
+		statements.Add(new EvaluateStatement(AddLocal(value, type), value));
+		position = matcher.Position;
+		return true;
+	}
+
+	/// <summary>
+	/// Puts the result of an operation into a local if the next statement uses it and something else does, too.
+	/// </summary>
+	private bool TryShareValue(int root)
+	{
+		HashSet<Term> visited = [];
+		return SharedValues.GetValues(block, root).Any(v => TryShareValue(v, visited));
+	}
+
+	private bool TryShareValue(Term term, HashSet<Term> visited)
+	{
+		if (!visited.Add(term) || locals.Find(term) is not null)
+		{
+			return false;
+		}
+		foreach (Term operand in TermLeaves.GetOperands(term))
+		{
+			if (TryShareValue(operand, visited))
+			{
+				return true;
+			}
+		}
+		if (values.GetSharedType(model, term) is not { } type || inlined.Contains(term))
+		{
+			return false;
+		}
+		if (TryRead(term, type, out _))
+		{
+			return true;
+		}
+		// It is computed inside the statements then, each time it is used.
+		inlined.Add(term);
+		return false;
+	}
+
+	/// <summary>
+	/// The loads that are still needed and read something behind the reference that the next effect checks, or in the class that it
+	/// initializes, the outer ones first.
+	/// </summary>
+	private IEnumerable<Term> FindLoadsBehindCheck()
+	{
+		return values.Leaves
+			.Where(l => l.Kind is TermKind.Load && locals.Find(l) is null && IsBehindCheck(l) && values.GetUsers(l)[^1] > position)
+			.Reverse();
+	}
+
+	/// <summary>
+	/// Whether computing a load does the check or the initialization that comes next, for itself or for a load inside.
+	/// </summary>
+	private bool IsBehindCheck(Term load)
+	{
+		for (Term? current = load; current is { Kind: TermKind.Load }; current = TermLeaves.GetObject(current))
+		{
+			if (timeline.GetCheck(current) == position)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/// <summary>
+	/// Says why there is no statement for an effect.
+	/// </summary>
+	private StubException CreateException(int root)
+	{
+		EffectMatcher mismatch = new(timeline, position);
+		Matches(root, mismatch);
+		EffectKind? next = mismatch.Position < timeline.End ? timeline.Effects[mismatch.Position].Kind : null;
+		return next switch
+		{
+			EffectKind.NullCheck => new StubException(StubReason.NullCheckWithoutSource),
+			EffectKind.ClassInitialization => new StubException(StubReason.ClassInitializationWithoutSource, timeline.Effects[mismatch.Position].Type!.ToString()),
+			_ when mismatch.ExtraCheck is not null => new StubException(StubReason.NotExpressible, "access without a null check"),
+			_ => new StubException(StubReason.NotExpressible, "order of evaluation"),
+		};
+	}
+}

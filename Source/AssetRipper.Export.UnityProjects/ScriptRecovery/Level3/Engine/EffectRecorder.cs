@@ -45,6 +45,11 @@ internal sealed class EffectRecorder
 	public IReadOnlyList<Effect> Effects => effects;
 
 	/// <summary>
+	/// The memory at this point, in which <see cref="Load"/> reads.
+	/// </summary>
+	public Term Memory => memory;
+
+	/// <summary>
 	/// The references that are not null at this point, because the block checked or created them or because of a fact on entry.
 	/// They have no order.
 	/// </summary>

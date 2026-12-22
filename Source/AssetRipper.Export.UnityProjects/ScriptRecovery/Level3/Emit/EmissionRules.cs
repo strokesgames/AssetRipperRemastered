@@ -1,0 +1,154 @@
+using AsmResolver.PE.DotNet.Cil;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+
+/// <summary>
+/// What C# allows in a method, and what the IL instructions for members do besides reading, storing and calling.
+/// </summary>
+internal sealed class EmissionRules
+{
+	private readonly ManagedModel model;
+	private readonly IAccessRules access;
+	private readonly ManagedMethod method;
+
+	/// <summary>
+	/// Creates the rules for one method.
+	/// </summary>
+	/// <param name="model">The model of the game.</param>
+	/// <param name="access">Which members the method can name.</param>
+	/// <param name="method">The method whose body is written.</param>
+	public EmissionRules(ManagedModel model, IAccessRules access, ManagedMethod method)
+	{
+		this.model = model;
+		this.access = access;
+		this.method = method;
+	}
+
+	/// <summary>
+	/// The class that reading, writing or taking the address of a field initializes first, or null.
+	/// </summary>
+	public ManagedType? GetInitializedClass(ManagedField field)
+	{
+		return field.IsStatic ? GetInitializedClass(field.Owner) : null;
+	}
+
+	/// <summary>
+	/// The class that calling a method initializes first, or null.
+	/// </summary>
+	/// <remarks>
+	/// IL2CPP does this before it calls a static method or the constructor of a base type. Creating an object is not such a call:
+	/// the function that allocates the memory initializes the class.
+	/// </remarks>
+	public ManagedType? GetInitializedClass(ManagedMethod callee)
+	{
+		return callee.IsStatic || callee.IsInstanceConstructor ? GetInitializedClass(callee.Owner) : null;
+	}
+
+	/// <summary>
+	/// Checks that the source can declare a variable of a type.
+	/// </summary>
+	public void CheckVariable(ManagedType type)
+	{
+		if (!access.CanAccess(method, type))
+		{
+			throw new StubException(StubReason.InaccessibleMember, type.ToString());
+		}
+	}
+
+	/// <summary>
+	/// Checks that the source can read a field.
+	/// </summary>
+	/// <param name="field">The field.</param>
+	/// <param name="receiver">The static type of the object, or null for a static field.</param>
+	public void CheckRead(ManagedField field, ManagedType? receiver)
+	{
+		if (access.IsCompilerGenerated(method, field))
+		{
+			throw new StubException(StubReason.CompilerGeneratedMember, field.ToString());
+		}
+		if (!access.CanAccess(method, field, receiver))
+		{
+			throw new StubException(StubReason.InaccessibleMember, field.ToString());
+		}
+	}
+
+	/// <summary>
+	/// Checks that the source can assign to a field, or to a field of the structure in it.
+	/// </summary>
+	/// <param name="field">The field.</param>
+	/// <param name="container">The object, the address of the structure, or null for a static field.</param>
+	/// <param name="receiver">The static type of the object, or null for a static field.</param>
+	public void CheckWrite(ManagedField field, Term? container, ManagedType? receiver)
+	{
+		CheckRead(field, receiver);
+		bool isConstructing = method.Owner == field.Owner
+			&& method.Definition.IsConstructor
+			&& (container is null ? method.IsStatic : VirtualMethods.IsThis(method, container));
+		if (field.Definition.IsInitOnly && !isConstructing)
+		{
+			throw new StubException(StubReason.InaccessibleMember, $"{field} is read-only");
+		}
+	}
+
+	/// <summary>
+	/// Checks that the source can call a method, or create an object with a constructor.
+	/// </summary>
+	/// <param name="callee">The method.</param>
+	/// <param name="receiver">The static type of <c>this</c>, or null for a static method.</param>
+	public void CheckCall(ManagedMethod callee, ManagedType? receiver)
+	{
+		if (callee.Owner.HasGenericParameters || callee.GenericArguments.Any(a => a.HasGenericParameters))
+		{
+			throw new StubException(StubReason.GenericCode, callee.ToString());
+		}
+		if (access.IsCompilerGenerated(method, callee))
+		{
+			throw new StubException(StubReason.CompilerGeneratedMember, callee.ToString());
+		}
+		if (!access.CanAccess(method, callee, receiver))
+		{
+			throw new StubException(StubReason.InaccessibleMember, callee.ToString());
+		}
+	}
+
+	/// <summary>
+	/// The instruction for a direct call.
+	/// </summary>
+	/// <remarks>
+	/// <c>call</c> is for static methods and for <c>this</c>, <c>base</c> and constructors. Every other call is a <c>callvirt</c>,
+	/// which checks the object for null, as C# compilers write it for methods that are not virtual, too.
+	/// </remarks>
+	/// <param name="callee">The method.</param>
+	/// <param name="receiver">The object, or null for a static method.</param>
+	public CilOpCode GetCallInstruction(ManagedMethod callee, Term? receiver)
+	{
+		if (receiver is null)
+		{
+			return CilOpCodes.Call;
+		}
+		bool isOnThis = VirtualMethods.IsThis(method, receiver);
+		if (callee.IsInstanceConstructor)
+		{
+			return isOnThis && method.IsInstanceConstructor && callee != method && (callee.Owner == method.Owner || callee.Owner == model.GetBaseType(method.Owner))
+				? CilOpCodes.Call
+				: throw new StubException(StubReason.ConstructorChain, callee.ToString());
+		}
+		if (callee.Definition.IsVirtual)
+		{
+			bool isExact = !VirtualMethods.IsOverridable(callee);
+			if (!isExact && !(isOnThis && VirtualMethods.IsBaseCall(model, method, callee)))
+			{
+				throw new StubException(StubReason.DirectCallToOverridableMethod, callee.ToString());
+			}
+		}
+		return isOnThis ? CilOpCodes.Call : CilOpCodes.Callvirt;
+	}
+	private ManagedType? GetInitializedClass(ManagedType type)
+	{
+		bool isRunning = method.Owner == type && method is { IsStatic: true, Definition.IsConstructor: true };
+		return type.HasStaticConstructor && !isRunning ? type : null;
+	}
+}

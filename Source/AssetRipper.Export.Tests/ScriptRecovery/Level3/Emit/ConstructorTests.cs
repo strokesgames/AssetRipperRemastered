@@ -1,0 +1,209 @@
+using AsmResolver.DotNet;
+using AsmResolver.PE.DotNet.Metadata.Tables;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Emit;
+
+/// <summary>
+/// The call of another constructor that every constructor has to make.
+/// </summary>
+internal class ConstructorTests
+{
+	private readonly EmissionFixture fixture = new();
+	private readonly TypeDefinition tower;
+	private readonly ManagedType towerType;
+	private readonly ManagedField height;
+	private readonly ManagedField unit;
+	private readonly ManagedMethod entityConstructor;
+
+	private SampleGame Game => fixture.Game;
+
+	public ConstructorTests()
+	{
+		// class Tower : Entity { public int height; public Unit unit; }
+		tower = fixture.AddType("Tower", Game.FindType("Entity").Definition!);
+		towerType = Game.Model.GetManagedType(tower);
+		height = fixture.AddField(tower, "height", Game.Int32);
+		unit = fixture.AddField(tower, "unit", Game.Unit);
+		entityConstructor = Game.FindMethod("Entity", ".ctor");
+	}
+
+	[Test]
+	public async Task ACallThatIsMissingIsAddedIfTheBaseConstructorIsEmpty()
+	{
+		ManagedMethod constructor = AddConstructor(Game.Int32);
+		LiftedMethod method = EmissionFixture.Lift(constructor, (terms, recorder) => SetHeight(terms, recorder, terms.Argument(1, Game.Int32)));
+
+		StubReason? unknown = fixture.FindReason(method);
+		fixture.EmptyMethods.Add(entityConstructor);
+		GeneratedBody body = fixture.Generate(method);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(unknown).IsEqualTo(StubReason.ConstructorChain).Because("nothing says that the constructor of Entity does nothing");
+			await Assert.That(body.Witness.EmptyCalls.Length).IsEqualTo(1);
+			await Assert.That(body.Witness.EmptyCalls[0]).IsEqualTo(1);
+			await Assert.That(body.Body.Instructions[1].Operand).IsSameReferenceAs(entityConstructor.Definition);
+		}
+	}
+
+	[Test]
+	public async Task ABaseConstructorWithParametersCannotBeAdded()
+	{
+		TypeDefinition spire = fixture.AddType("Spire", tower);
+		fixture.EmptyMethods.Add(AddConstructor(Game.Int32));
+		ManagedMethod constructor = fixture.AddMethod(spire, ".ctor", MethodAttributes.Public, null);
+
+		await Assert.That(fixture.FindReason(constructor, (terms, recorder) => null)).IsEqualTo(StubReason.ConstructorChain);
+	}
+
+	[Test]
+	public async Task APrivateBaseConstructorCannotBeAdded()
+	{
+		TypeDefinition spire = fixture.AddType("Spire", tower);
+		ManagedMethod hidden = fixture.AddMethod(tower, ".ctor", MethodAttributes.Private, null);
+		fixture.EmptyMethods.Add(hidden);
+		ManagedMethod constructor = fixture.AddMethod(spire, ".ctor", MethodAttributes.Public, null);
+
+		await Assert.That(fixture.FindReason(constructor, (terms, recorder) => null)).IsEqualTo(StubReason.InaccessibleMember);
+	}
+
+	/// <summary>
+	/// <c>public int height = 5; public Unit unit = new Unit();</c>
+	/// </summary>
+	[Test]
+	public async Task StoresBeforeTheCallAreInitializers()
+	{
+		ManagedMethod constructor = AddConstructor();
+		fixture.Print(fixture.AddMethod("Run", null), (terms, recorder) => null);
+		LiftedMethod method = EmissionFixture.Lift(constructor, (terms, recorder) =>
+		{
+			SetHeight(terms, recorder, terms.Constant(5, 32));
+			Term created = recorder.Allocate(0, Game.Unit);
+			recorder.Call(0, Game.FindMethod("Unit", ".ctor"), [created]);
+			recorder.Store(0, terms.FieldAddress(terms.Argument(0, towerType), unit), Game.Unit, created);
+			recorder.Call(0, entityConstructor, [terms.Argument(0, towerType)]);
+			return null;
+		});
+		new GeneratedBodyImporter().Attach(constructor.Definition, fixture.Generate(method));
+
+		string source = fixture.PrintType(towerType);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(source).Contains("public int height = 5;");
+			await Assert.That(source).Contains("public Unit unit = new Unit();");
+			await Assert.That(source).DoesNotContain("Tower()").Because("nothing is left in the constructor");
+		}
+	}
+
+	[Test]
+	public async Task OtherCodeBeforeTheCallIsNotCSharp()
+	{
+		ManagedMethod constructor = AddConstructor(Game.Int32);
+		Term? CallBase(TermFactory terms, EffectRecorder recorder)
+		{
+			return recorder.Call(0, entityConstructor, [terms.Argument(0, towerType)]);
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.FindReason(constructor, (terms, recorder) =>
+			{
+				SetHeight(terms, recorder, terms.Argument(1, Game.Int32));
+				return CallBase(terms, recorder);
+			})).IsEqualTo(StubReason.ConstructorChain).Because("an initializer does not see the parameters");
+			await Assert.That(fixture.FindReason(constructor, (terms, recorder) =>
+			{
+				recorder.Call(0, Game.FindMethod("Unit", "GetCount"), []);
+				return CallBase(terms, recorder);
+			})).IsEqualTo(StubReason.ConstructorChain);
+			await Assert.That(fixture.FindReason(constructor, (terms, recorder) =>
+			{
+				CallBase(terms, recorder);
+				return SetHeight(terms, recorder, terms.Argument(1, Game.Int32));
+			})).IsNull();
+		}
+	}
+
+	[Test]
+	public async Task InitializersNeedASingleConstructor()
+	{
+		ManagedMethod constructor = AddConstructor();
+		LiftedMethod method = EmissionFixture.Lift(constructor, (terms, recorder) =>
+		{
+			SetHeight(terms, recorder, terms.Constant(5, 32));
+			return recorder.Call(0, entityConstructor, [terms.Argument(0, towerType)]);
+		});
+
+		StubReason? alone = fixture.FindReason(method);
+		AddConstructor(Game.Int32);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(alone).IsNull();
+			await Assert.That(fixture.FindReason(method)).IsEqualTo(StubReason.ConstructorChain).Because("the decompiler moves only what all constructors have");
+		}
+	}
+
+	[Test]
+	public async Task AConstructorCallsExactlyOneOther()
+	{
+		ManagedMethod first = AddConstructor();
+		ManagedMethod second = AddConstructor(Game.Int32);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.FindReason(second, (terms, recorder) =>
+			{
+				recorder.Call(0, first, [terms.Argument(0, towerType)]);
+				return recorder.Call(0, entityConstructor, [terms.Argument(0, towerType)]);
+			})).IsEqualTo(StubReason.ConstructorChain);
+			await Assert.That(fixture.FindReason(second, (terms, recorder) => recorder.Call(0, second, [terms.Argument(0, towerType), terms.Argument(1, Game.Int32)]))).IsEqualTo(StubReason.ConstructorChain);
+			await Assert.That(fixture.FindReason(second, (terms, recorder) => recorder.Call(0, Game.ObjectConstructor, [terms.Argument(0, towerType)]))).IsEqualTo(StubReason.ConstructorChain).Because("the constructor of Entity was left out");
+			await Assert.That(fixture.FindReason(second, (terms, recorder) => recorder.Call(0, first, [terms.Argument(0, towerType)]))).IsNull();
+			await Assert.That(fixture.FindReason(fixture.AddMethod("Reset", null), (terms, recorder) => recorder.Call(0, Game.FindMethod("Unit", ".ctor"), [terms.Argument(0, Game.Unit)]))).IsEqualTo(StubReason.ConstructorChain).Because("only a constructor calls one without creating an object");
+		}
+	}
+
+	[Test]
+	public async Task TheObjectIsNotAnArgumentOfItsConstructor()
+	{
+		TypeDefinition spire = fixture.AddType("Spire", tower);
+		ManagedMethod baseConstructor = AddConstructor(Game.Int32);
+		ManagedMethod constructor = fixture.AddMethod(spire, ".ctor", MethodAttributes.Public, null, Game.Int32);
+		ManagedType spireType = constructor.Owner;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.FindReason(constructor, (terms, recorder) =>
+			{
+				Term self = terms.Argument(0, spireType);
+				return recorder.Call(0, baseConstructor, [self, recorder.Load(terms.FieldAddress(self, height), Game.Int32)]);
+			})).IsEqualTo(StubReason.ConstructorChain);
+			await Assert.That(fixture.FindReason(constructor, (terms, recorder) => recorder.Call(0, baseConstructor, [terms.Argument(0, spireType), terms.Argument(1, Game.Int32)]))).IsNull();
+		}
+	}
+
+	[Test]
+	public async Task AStructureIsNotConstructedYet()
+	{
+		ManagedMethod constructor = fixture.AddMethod(Game.Point.Definition!, ".ctor", MethodAttributes.Public, null);
+
+		await Assert.That(fixture.FindReason(constructor, (terms, recorder) => null)).IsEqualTo(StubReason.ByReference).Because("C# wants every field to be assigned");
+	}
+
+	private ManagedMethod AddConstructor(params ManagedType[] parameters)
+	{
+		return fixture.AddMethod(tower, ".ctor", MethodAttributes.Public, null, parameters);
+	}
+
+	private Term? SetHeight(TermFactory terms, EffectRecorder recorder, Term value)
+	{
+		recorder.Store(0, terms.FieldAddress(terms.Argument(0, towerType), height), Game.Int32, value);
+		return null;
+	}
+}
