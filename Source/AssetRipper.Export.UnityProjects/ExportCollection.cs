@@ -35,8 +35,8 @@ public abstract class ExportCollection : IExportCollection
 	protected static void ExportMeta(IExportContainer container, Meta meta, string filePath, FileSystem fileSystem)
 	{
 		string metaPath = $"{filePath}{MetaExtension}";
-		using Stream fileStream = fileSystem.File.Create(metaPath);
-		using InvariantStreamWriter streamWriter = new InvariantStreamWriter(fileStream, new UTF8Encoding(false));
+		// An existing file describes an asset that was just replaced, so it is of no use either when this fails.
+		using IncompleteFile metaFile = new(metaPath, fileSystem);
 
 		YamlWriter writer = new();
 		writer.IsWriteDefaultTag = false;
@@ -44,7 +44,11 @@ public abstract class ExportCollection : IExportCollection
 		writer.IsFormatKeys = true;
 		YamlDocument doc = meta.ExportYamlDocument(container);
 		writer.AddDocument(doc);
-		writer.Write(streamWriter);
+		using (InvariantStreamWriter streamWriter = new InvariantStreamWriter(fileSystem.File.Create(metaPath), new UTF8Encoding(false)))
+		{
+			writer.Write(streamWriter);
+		}
+		metaFile.Complete();
 	}
 
 	public abstract bool Export(IExportContainer container, string projectDirectory, FileSystem fileSystem);
@@ -62,9 +66,11 @@ public abstract class ExportCollection : IExportCollection
 		string fullName = $"{name}.{GetExportExtension(asset)}";
 		string uniqueName = fileSystem.GetUniqueName(path, fullName, FileSystem.MaxFileNameLength - MetaExtension.Length);
 		string filePath = fileSystem.Path.Join(path, uniqueName);
+		using IncompleteFile assetFile = new(filePath, fileSystem);
 		AssetExporter.Export(container, asset, filePath, fileSystem);
 		Meta meta = new Meta(GUID, importer);
 		ExportMeta(container, meta, filePath, fileSystem);
+		assetFile.Complete();
 	}
 
 	protected string GetUniqueFileName(IUnityObjectBase asset, string dirPath, FileSystem fileSystem)

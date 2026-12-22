@@ -92,7 +92,9 @@ After the last collection, one warning sums the failures up, for example "3 of 1
 - **Some collections threw.** The export goes on with the post-exporters and finishes. The job is `Succeeded`, and its message says that the result is incomplete and states the count. A Unity package export writes the new package.
 - **Every attempted collection threw.** The exporter throws `EveryCollectionFailedException`, so the export ends like any other failed one: no post-exporter runs, and the job is `Failed`. A Unity package export keeps an existing package.
 
-A collection whose export only returns `false` is not counted. Its exporter found nothing it could write, for example because a resource file is missing. That is logged as a warning, as it always was.
+The files that the collection had begun to write are deleted (`IncompleteFile`): the asset file, its `.meta` file and the `.resS` file of an audio clip. An empty or truncated file would be imported as a broken asset, and a Unity package would ship it. A file that another asset wrote to the same path stays, for example a scene with the same path from another bundle, unless the new content had replaced it already.
+
+A collection whose export only returns `false` is not counted. Its exporter found nothing it could write, for example because a resource file is missing. That is logged as a warning, as it always was. If it had created a file, that file is deleted as well.
 
 ### Export job runner
 
@@ -137,6 +139,7 @@ Only the destination, the staging folder, the temporary `.old-` folder and paren
 - `AssetRipper.GUI.Web.Tests/ExportJobs/ExportJobRunnerTests`: status transitions through `Running`, `Pausing`, `Paused` and `Succeeded`, a second export is rejected while one runs, cancel keeps an existing destination byte-identical and removes the staging folder, cancel while paused, cancel during the last step, the failure behavior described above, a root destination, and concurrent status reads and control requests from several threads.
 - `AssetRipper.GUI.Web.Tests/ExportJobs/ExportJobIntegrationTests`: the runner around real Unity project and primary content exports on disk: a finished export replaces the destination, a cancel after the first collection leaves the destination unchanged, and a paused primary content export resumes and finishes.
 - `AssetRipper.Export.Tests/ExportFailures/CollectionFailuresTests`: both exporters count the collections that throw and not the ones that return `false`, fail only after the last collection when every one threw, and log one closing warning.
+- `AssetRipper.Export.Tests/ExportFailures/LeftoverFileTests` and `IncompleteFileTests`: an animation clip, a prefab and a scene that throw leave no file in the project and no entry in a Unity package, also when only the `.meta` file cannot be made; the file of another asset at the same path is kept.
 - `AssetRipper.GUI.Web.Tests/ExportJobs/IncompleteExportTests`: a partly and a completely failed Unity project, primary content and Unity package export through the runner (state, count, message, files, the existing package), the count while the export runs, a cancel after failures, and the panel and script of the Commands page.
 - `AssetRipper.GUI.Web.Tests/ExportJobs/ExportJobEndpointsTests`: the JSON field names and the state as a string, the no-cache header, control requests without a running export, and the progress panel's markup (hidden without scripts, localized buttons that do not submit forms).
 

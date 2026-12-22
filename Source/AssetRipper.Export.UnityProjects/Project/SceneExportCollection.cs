@@ -54,6 +54,8 @@ public class SceneExportCollection : ExportCollection, IComparer<IUnityObjectBas
 	protected virtual bool ExportScene(IExportContainer container, string folderPath, string filePath, string sceneName, FileSystem fileSystem)
 	{
 		AssetExporter.Export(container, ExportableAssets, filePath, fileSystem);
+		// Only now does the file hold this scene. Before, it could be one that another scene with the same path wrote.
+		using IncompleteFile sceneFile = new(filePath, fileSystem);
 		IDefaultImporter sceneImporter = DefaultImporter.Create(container.File, container.ExportVersion);
 		if (sceneImporter.Has_AssetBundleName_R() && Hierarchy.AssetBundleName is not null)
 		{
@@ -61,6 +63,7 @@ public class SceneExportCollection : ExportCollection, IComparer<IUnityObjectBas
 		}
 		Meta meta = new Meta(GUID, sceneImporter);
 		ExportMeta(container, meta, filePath, fileSystem);
+		sceneFile.Complete();
 		return true;
 	}
 

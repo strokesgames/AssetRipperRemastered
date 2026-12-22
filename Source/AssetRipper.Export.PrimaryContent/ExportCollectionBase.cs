@@ -16,7 +16,11 @@ public abstract class ExportCollectionBase
 		string fullName = $"{name}.{ExportExtension}";
 		string uniqueName = fileSystem.GetUniqueName(directory, fullName, FileSystem.MaxFileNameLength);
 		string filePath = fileSystem.Path.Join(directory, uniqueName);
-		ContentExtractor.Export(asset, filePath, fileSystem);
+		using IncompleteFile assetFile = new(filePath, fileSystem);
+		if (ContentExtractor.Export(asset, filePath, fileSystem))
+		{
+			assetFile.Complete();
+		}
 	}
 
 	protected string GetUniqueFileName(IUnityObjectBase asset, string dirPath, FileSystem fileSystem)

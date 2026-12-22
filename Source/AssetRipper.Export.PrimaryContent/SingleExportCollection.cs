@@ -18,7 +18,14 @@ public class SingleExportCollection<T> : ExportCollectionBase where T : IUnityOb
 		fileSystem.Directory.Create(subPath);
 
 		string filePath = fileSystem.Path.Join(subPath, fileName);
-		return ExportInner(filePath, projectDirectory, fileSystem);
+		// The name was not taken, so a file that is left there when the export fails is from this collection.
+		using IncompleteFile assetFile = new(filePath, fileSystem);
+		bool result = ExportInner(filePath, projectDirectory, fileSystem);
+		if (result)
+		{
+			assetFile.Complete();
+		}
+		return result;
 	}
 
 	public override bool Contains(IUnityObjectBase asset)

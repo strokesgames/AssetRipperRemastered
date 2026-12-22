@@ -20,11 +20,14 @@ public class AssetExportCollection<T> : ExportCollection where T : IUnityObjectB
 		fileSystem.Directory.Create(subPath);
 
 		string filePath = fileSystem.Path.Join(subPath, fileName);
+		// The name was not taken, so a file that is left there when the export fails is from this collection.
+		using IncompleteFile assetFile = new(filePath, fileSystem);
 		bool result = ExportInner(container, filePath, projectDirectory, fileSystem);
 		if (result)
 		{
 			Meta meta = new Meta(GUID, CreateImporter(container));
 			ExportMeta(container, meta, filePath, fileSystem);
+			assetFile.Complete();
 			return true;
 		}
 		return false;

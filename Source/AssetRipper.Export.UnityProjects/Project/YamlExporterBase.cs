@@ -10,13 +10,18 @@ public abstract class YamlExporterBase : IAssetExporter
 
 	public bool Export(IExportContainer container, IUnityObjectBase asset, string path, FileSystem fileSystem)
 	{
-		using Stream fileStream = fileSystem.File.Create(path);
-		using InvariantStreamWriter streamWriter = new InvariantStreamWriter(fileStream, UTF8);
+		// The document is built before the file is created, so an asset that cannot be exported does not touch the file.
 		YamlWriter writer = new();
 		ProjectYamlWalker walker = new(container);
 		YamlDocument doc = walker.ExportYamlDocument(asset);
 		writer.AddDocument(doc);
-		writer.Write(streamWriter);
+		Stream fileStream = fileSystem.File.Create(path);
+		using IncompleteFile file = new(path, fileSystem);
+		using (InvariantStreamWriter streamWriter = new InvariantStreamWriter(fileStream, UTF8))
+		{
+			writer.Write(streamWriter);
+		}
+		file.Complete();
 		return true;
 	}
 
@@ -28,17 +33,29 @@ public abstract class YamlExporterBase : IAssetExporter
 
 	public bool Export(IExportContainer container, IEnumerable<IUnityObjectBase> assets, string path, FileSystem fileSystem)
 	{
-		using Stream fileStream = fileSystem.File.Create(path);
-		using InvariantStreamWriter streamWriter = new InvariantStreamWriter(fileStream, UTF8);
-		YamlWriter writer = new();
-		writer.WriteHead(streamWriter);
 		ProjectYamlWalker walker = new(container);
-		foreach (IUnityObjectBase asset in assets)
+		if (fileSystem.File.Exists(path))
 		{
-			YamlDocument doc = walker.ExportYamlDocument(asset);
-			writer.WriteDocument(doc);
+			// Another scene with the same path wrote this file. It is kept when one of these assets cannot be exported.
+			foreach (IUnityObjectBase asset in assets)
+			{
+				walker.ExportYamlDocument(asset);
+			}
 		}
-		writer.WriteTail(streamWriter);
+		Stream fileStream = fileSystem.File.Create(path);
+		using IncompleteFile file = new(path, fileSystem);
+		using (InvariantStreamWriter streamWriter = new InvariantStreamWriter(fileStream, UTF8))
+		{
+			YamlWriter writer = new();
+			writer.WriteHead(streamWriter);
+			foreach (IUnityObjectBase asset in assets)
+			{
+				YamlDocument doc = walker.ExportYamlDocument(asset);
+				writer.WriteDocument(doc);
+			}
+			writer.WriteTail(streamWriter);
+		}
+		file.Complete();
 		return true;
 	}
 

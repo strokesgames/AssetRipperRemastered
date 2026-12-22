@@ -7,8 +7,31 @@ namespace AssetRipper.Export.UnityProjects.Audio;
 
 public sealed class YamlAudioExportCollection : AssetExportCollection<IAudioClip>
 {
+	/// <summary>
+	/// The file with the audio data. It is deleted together with an asset file that could not be exported.
+	/// </summary>
+	private IncompleteFile? resourceFile;
+
 	public YamlAudioExportCollection(IAssetExporter assetExporter, IAudioClip asset) : base(assetExporter, asset)
 	{
+	}
+
+	public override bool Export(IExportContainer container, string projectDirectory, FileSystem fileSystem)
+	{
+		try
+		{
+			bool result = base.Export(container, projectDirectory, fileSystem);
+			if (result)
+			{
+				resourceFile?.Complete();
+			}
+			return result;
+		}
+		finally
+		{
+			resourceFile?.Dispose();
+			resourceFile = null;
+		}
 	}
 
 	protected override bool ExportInner(IExportContainer container, string filePath, string dirPath, FileSystem fileSystem)
@@ -22,6 +45,7 @@ public sealed class YamlAudioExportCollection : AssetExportCollection<IAudioClip
 			if (resource.TryGetContent(Asset.Collection, out byte[]? data))
 			{
 				string resPath = filePath + ".resS";
+				resourceFile = new(resPath, fileSystem);
 				fileSystem.File.WriteAllBytes(resPath, data);
 				resource.Source = fileSystem.Path.GetRelativePath(dirPath, resPath);
 			}
