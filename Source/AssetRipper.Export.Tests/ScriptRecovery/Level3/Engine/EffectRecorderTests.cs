@@ -176,6 +176,26 @@ internal class EffectRecorderTests
 		}
 	}
 
+	[Test]
+	public async Task TheMemoryChangesWithStoresAndEpochs()
+	{
+		EffectRecorder recorder = Create();
+		Term start = recorder.Memory;
+		recorder.CheckNotNull(0, terms.Argument(1, game.Unit));
+		Term afterCheck = recorder.Memory;
+		recorder.Store(0, Health, game.Int32, terms.Constant(1, 32));
+		Term afterStore = recorder.Memory;
+		recorder.Call(0, game.FindMethod("Unit", "Tick"), [Self]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(afterCheck).IsSameReferenceAs(start);
+			await Assert.That(afterStore.Kind).IsEqualTo(TermKind.MemoryUpdate);
+			await Assert.That(recorder.Memory.Kind).IsEqualTo(TermKind.Memory);
+			await Assert.That(recorder.Memory).IsNotSameReferenceAs(start);
+		}
+	}
+
 	private EffectRecorder Create()
 	{
 		return new EffectRecorder(terms, 3, [Self], []);
