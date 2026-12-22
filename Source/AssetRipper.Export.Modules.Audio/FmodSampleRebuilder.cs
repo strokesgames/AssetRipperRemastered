@@ -7,8 +7,8 @@ namespace AssetRipper.Export.Modules.Audio;
 /// Rebuilds FMOD samples as standard audio files.
 /// </summary>
 /// <remarks>
-/// Fmod5Sharp returns the whole buffer of its stream for integer PCM samples, so a short clip comes out with extra bytes after its samples.
-/// Those samples are written here instead.
+/// Fmod5Sharp returns the whole buffer of its stream for integer PCM samples, so a short clip comes out with extra bytes after its samples,
+/// and it writes them as mono when there are more than two channels. Those samples are written here instead.
 /// </remarks>
 public static class FmodSampleRebuilder
 {
@@ -26,8 +26,7 @@ public static class FmodSampleRebuilder
 	{
 		if (TryGetPcmSampleSize(audioType, out int sampleSize))
 		{
-			int channels = sample.Metadata.IsStereo ? 2 : 1;
-			data = RebuildPcm(sample.SampleBytes, sample.Metadata.Frequency, channels, sampleSize, (int)sample.Metadata.SampleCount);
+			data = RebuildPcm(sample.SampleBytes, sample.Metadata.Frequency, (int)sample.Metadata.Channels, sampleSize, (int)sample.Metadata.SampleCount);
 			extension = WavExtension;
 			return true;
 		}

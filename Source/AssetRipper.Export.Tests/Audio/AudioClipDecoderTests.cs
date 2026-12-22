@@ -88,6 +88,8 @@ internal class AudioClipDecoderTests
 	[Arguments(FmodAudioType.PCM8, 1, 40, 40, 1)]
 	[Arguments(FmodAudioType.PCM16, 1, 40, 80, 2)]
 	[Arguments(FmodAudioType.PCM16, 2, 40, 160, 2)]
+	[Arguments(FmodAudioType.PCM16, 4, 40, 320, 2)]
+	[Arguments(FmodAudioType.PCM16, 6, 40, 480, 2)]
 	[Arguments(FmodAudioType.PCM32, 2, 40, 320, 4)]
 	[Arguments(FmodAudioType.IMAADPCM, 1, ImaBlockSamples, 36, 2)]
 	[Arguments(FmodAudioType.IMAADPCM, 2, ImaBlockSamples, 72, 2)]
