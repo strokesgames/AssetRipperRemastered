@@ -117,6 +117,38 @@ internal class NativeBodyRecoveryTests
 		}
 	}
 
+	[Test]
+	public async Task AnUnsupportedBinaryIsLeftToThePatterns()
+	{
+		string? pattern = NativeBodyRecovery.Create(Match, () => null, report).Recover(method, null!, Name);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(pattern).IsEqualTo("field store");
+			await Assert.That(report.EngineAvailable).IsFalse();
+			await Assert.That(report.EngineNote).Contains("only simple methods");
+		}
+	}
+
+	/// <summary>
+	/// If the engine cannot read the file, nobody has looked for exception handlers, and nothing can be proven.
+	/// </summary>
+	[Test]
+	public async Task ADamagedBinaryGivesNoBodies()
+	{
+		string? pattern = NativeBodyRecovery.Create(Match, () => throw new InvalidDataException(), report).Recover(method, null!, Name);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(pattern).IsNull();
+			await Assert.That(matchCount).IsEqualTo(0);
+			await Assert.That(method.CilMethodBody).IsSameReferenceAs(stub);
+			await Assert.That(report.EngineAvailable).IsFalse();
+			await Assert.That(report.EngineNote).Contains(nameof(InvalidDataException));
+			await Assert.That(report.StubsByReason.Single()).IsEqualTo(new KeyValuePair<string, int>("unreadable binary", 1));
+		}
+	}
+
 	private string? Recover(RecoveryOutcome outcome, BodyReview review)
 	{
 		return new NativeBodyRecovery(Match, _ => outcome, _ => review, report).Recover(method, null!, Name);

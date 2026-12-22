@@ -14,8 +14,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
 /// <remarks>
 /// <para>
 /// Everything the matcher finds is compared with the machine code by the engine too. Unless the engine proves that a body does the
-/// same, the method becomes a stub again and the report lists it. Without an engine for the binary, only the checks of the matcher
-/// remain.
+/// same, the method becomes a stub again and the report lists it. Only for a kind of binary that the engine does not support, the
+/// checks of the matcher have to be enough.
 /// </para>
 /// <para>
 /// Safe to use by several threads for different methods. The result for a method does not depend on the others.
@@ -27,6 +27,8 @@ internal sealed class NativeBodyRecovery
 	/// The pattern of bodies that the engine generated.
 	/// </summary>
 	public const string EnginePattern = "proven translation of the machine code";
+
+	private const string UnreadableBinary = "unreadable binary";
 
 	private readonly Func<MethodDefinition, MethodAnalysisContext, NativeMethodRecovery.Result> match;
 	private readonly Func<MethodDefinition, RecoveryOutcome>? recover;
@@ -64,8 +66,40 @@ internal sealed class NativeBodyRecovery
 		{
 			return null;
 		}
-		GameEngine? engine = CreateEngine(context, report);
-		return new NativeBodyRecovery(matcher.TryRecover, engine is null ? null : engine.Recover, engine is null ? null : engine.Review, report);
+		return Create(matcher.TryRecover, () => GameEngine.Create(context), report);
+	}
+
+	/// <summary>
+	/// Prepares the recovery with an engine, if there is one for the binary.
+	/// </summary>
+	/// <remarks>
+	/// If the binary is damaged so that the engine cannot read it, no method gets a body: nothing could be proven, and nobody would know
+	/// about exception handlers.
+	/// </remarks>
+	/// <param name="match">Gives a method the body of a pattern, or says why there is none.</param>
+	/// <param name="createEngine">Creates the engine, or returns null if it does not support the kind of binary.</param>
+	/// <param name="report">Where to write what is found.</param>
+	public static NativeBodyRecovery Create(Func<MethodDefinition, MethodAnalysisContext, NativeMethodRecovery.Result> match, Func<GameEngine?> createEngine, Level3RecoveryReport report)
+	{
+		try
+		{
+			GameEngine? engine = createEngine();
+			if (engine is null)
+			{
+				report.EngineNote = "The binary is not for Windows, Linux or Android, so only simple methods are recovered.";
+				return new NativeBodyRecovery(match, null, null, report);
+			}
+			report.EngineAvailable = true;
+			report.RuntimeOffsets.AddRange(RuntimeSummary.GetOffsets(engine.Runtime.Layout, engine.Runtime.FoundOffsets));
+			report.RuntimeHelpers.AddRange(RuntimeSummary.GetHelpers(engine.Runtime.Helpers));
+			return new NativeBodyRecovery(match, engine.Recover, engine.Review, report);
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException)
+		{
+			Logger.Error(LogCategory.Import, "Level 3 could not analyze the IL2CPP runtime of the game, so methods with native code keep stubs", exception);
+			report.EngineNote = $"The IL2CPP runtime of the game could not be analyzed ({exception.GetType().Name}), so methods with native code keep stubs.";
+			return new NativeBodyRecovery((_, _) => new NativeMethodRecovery.Result(null, UnreadableBinary, false), null, null, report);
+		}
 	}
 
 	/// <summary>
@@ -110,29 +144,6 @@ internal sealed class NativeBodyRecovery
 		}
 		report.Stubbed(name, StubReasons.GetText(outcome.Reason), outcome.Reason is not (StubReason.NoNativeCode or StubReason.GenericCode));
 		return null;
-	}
-
-	private static GameEngine? CreateEngine(ApplicationAnalysisContext context, Level3RecoveryReport report)
-	{
-		try
-		{
-			GameEngine? engine = GameEngine.Create(context);
-			if (engine is null)
-			{
-				report.EngineNote = "The binary is not for Windows, Linux or Android, so only simple methods are recovered.";
-				return null;
-			}
-			report.EngineAvailable = true;
-			report.RuntimeOffsets.AddRange(RuntimeSummary.GetOffsets(engine.Runtime.Layout, engine.Runtime.FoundOffsets));
-			report.RuntimeHelpers.AddRange(RuntimeSummary.GetHelpers(engine.Runtime.Helpers));
-			return engine;
-		}
-		catch (Exception exception) when (exception is not OutOfMemoryException)
-		{
-			Logger.Error(LogCategory.Import, "Level 3 could not analyze the IL2CPP runtime of the game, so only simple methods are recovered", exception);
-			report.EngineNote = $"The IL2CPP runtime of the game could not be analyzed ({exception.GetType().Name}), so only simple methods are recovered.";
-			return null;
-		}
 	}
 
 	private static string Describe(StubReason reason, string? detail)
