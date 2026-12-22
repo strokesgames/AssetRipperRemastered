@@ -112,9 +112,14 @@ Neither the engine nor the pattern matcher reads ARM64 code. On the ARM64 corpus
 
 ## Unity import results
 
-**These imports were made before the engine existed.** Since then, exports have been compiled with the C# compiler as described above, but not imported into Unity again.
+Two exports made with the engine, both in Hybrid mode without the other new settings, were imported into the version of Unity the corpus was built with and compared with the original project:
 
-See `ScriptRecovery_ValidationMatrix.md`. In that matrix, every Level 3 export with a new setting imported with 0 compile errors and 0 missing scripts. That covers:
+| Export | Compile errors | Missing scripts | Game fields | Package fields | UnityEvents | AnimationEvents |
+|---|---|---|---|---|---|---|
+| Unity 2022.3.62f3, Windows | 0 | 0 | 1.0 | 0.9998 | 9/9 | 4/4 |
+| Unity 6000.0.79f1, Android x86-64 | 0 | 0 | 1.0 | 1.0 | 9/9 | 4/4 |
+
+**All other imports were made before the engine existed.** See `ScriptRecovery_ValidationMatrix.md`. In that matrix, every Level 3 export with a new setting imported with 0 compile errors and 0 missing scripts. That covers:
 - ARM64 and x86-64 builds;
 - Unity 2021.3, 2022.3, 6000.0 and 6000.3;
 - Hybrid and Decompiled modes, with and without Just Make It Compile and package restoration.
