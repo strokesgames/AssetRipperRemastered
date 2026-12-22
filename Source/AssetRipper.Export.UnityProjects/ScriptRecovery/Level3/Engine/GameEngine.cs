@@ -1,0 +1,112 @@
+using AsmResolver.DotNet;
+using AsmResolver.DotNet.Code.Cil;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+using Cpp2IL.Core.Model.Contexts;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+
+/// <summary>
+/// The engine of one game, put together from its parts.
+/// </summary>
+/// <remarks>
+/// Safe to share between threads. Only <see cref="Recover"/> changes a method, and only for a proven body.
+/// </remarks>
+internal sealed class GameEngine
+{
+	private readonly NativeBodyEngine bodies;
+	private readonly GeneratedBodyImporter importer = new();
+
+	/// <summary>
+	/// What is known about the binary.
+	/// </summary>
+	public GameRuntime Runtime { get; }
+
+	private GameEngine(GameRuntime runtime)
+	{
+		Runtime = runtime;
+		EngineLimits limits = EngineLimits.Default;
+		AccessRules access = new(runtime.Model);
+		CalleeResolver resolver = new(runtime.Model, runtime.Methods, runtime.CallingConvention, access);
+		IUnwindTable unwindTable = UnwindTables.Create(runtime.Image);
+		MethodCodeReader codeReader = new(runtime.Image, unwindTable, limits);
+		LifterServices services = new(runtime.Model, runtime.Image, runtime.Layout, runtime.Helpers, runtime.MetadataSlots, runtime.Methods, runtime.TypeLayout, runtime.CallingConvention, resolver);
+		MethodLifter lifter = new(services, unwindTable, limits);
+		CalleeSummaries summaries = new(runtime.Methods, codeReader, lifter, limits);
+		BodyGenerator generator = new(new BodyPlanner(runtime.Model, access, summaries), new IlWriter(runtime.Model, access));
+		BodyChecker checker = new(runtime.Model, runtime.TypeLayout, access, summaries);
+		bodies = new NativeBodyEngine(runtime.Methods, codeReader, lifter, generator, checker, limits);
+	}
+
+	/// <summary>
+	/// Creates the engine for a game.
+	/// </summary>
+	/// <param name="context">The game, for which an output format has already built the assemblies.</param>
+	/// <returns>The engine, or null if the binary is not x86-64 code for Windows, Linux or Android.</returns>
+	/// <exception cref="InvalidDataException">The binary is damaged.</exception>
+	public static GameEngine? Create(ApplicationAnalysisContext context)
+	{
+		return GameRuntime.Create(context) is { } runtime ? new GameEngine(runtime) : null;
+	}
+
+	/// <summary>
+	/// Recovers a method and gives it the body, or leaves it alone and says why.
+	/// </summary>
+	public RecoveryOutcome Recover(MethodDefinition method)
+	{
+		if (Find(method, out StubException? problem) is not { } managed)
+		{
+			return RecoveryOutcome.Stub(problem!.Reason, problem.Detail);
+		}
+		RecoveryOutcome outcome = bodies.Recover(managed);
+		if (!outcome.IsRecovered)
+		{
+			return outcome;
+		}
+		CilMethodBody? stub = method.CilMethodBody;
+		try
+		{
+			// Importing adds references to the module, which other threads may do at the same time.
+			lock (method.DeclaringModule!)
+			{
+				importer.Attach(method, outcome.Body);
+			}
+			return outcome;
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException)
+		{
+			method.CilMethodBody = stub;
+			return RecoveryOutcome.Stub(StubReason.InvalidBody, exception.GetType().Name);
+		}
+	}
+
+	/// <summary>
+	/// Compares the body that a method has now with its machine code.
+	/// </summary>
+	public BodyReview Review(MethodDefinition method)
+	{
+		return Find(method, out StubException? problem) is { } managed
+			? bodies.Review(managed, method.CilMethodBody!)
+			: new BodyReview(BodyVerdict.Undecided, problem!.Reason, problem.Detail);
+	}
+
+	/// <summary>
+	/// The method in the model, or null if its signature has something that the model does not know.
+	/// </summary>
+	private ManagedMethod? Find(MethodDefinition method, out StubException? problem)
+	{
+		try
+		{
+			problem = null;
+			return Runtime.Model.GetManagedMethod(method);
+		}
+		catch (StubException exception)
+		{
+			problem = exception;
+			return null;
+		}
+	}
+}

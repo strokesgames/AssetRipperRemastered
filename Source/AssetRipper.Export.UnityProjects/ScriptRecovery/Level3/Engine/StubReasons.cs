@@ -6,6 +6,14 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 internal static class StubReasons
 {
 	/// <summary>
+	/// Whether a method was given up because of <see cref="EngineLimits"/>.
+	/// </summary>
+	public static bool IsLimit(StubReason reason)
+	{
+		return reason is StubReason.CodeSizeLimit or StubReason.TermLimit or StubReason.TermDepthLimit or StubReason.PassLimit or StubReason.WorkLimit;
+	}
+
+	/// <summary>
 	/// The text of a reason: one stable, lowercase phrase without the details of a method, so that the report can count it.
 	/// </summary>
 	public static string GetText(StubReason reason)

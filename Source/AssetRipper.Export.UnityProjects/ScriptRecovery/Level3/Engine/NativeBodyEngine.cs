@@ -1,3 +1,4 @@
+using AsmResolver.DotNet.Code.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
@@ -45,8 +46,12 @@ internal sealed class NativeBodyEngine
 	{
 		try
 		{
-			GeneratedBody body = Generate(method);
-			return RecoveryOutcome.Recovered(body);
+			LiftedMethod lifted = Lift(method);
+			GeneratedBody body = generator.Generate(lifted);
+			CheckResult result = checker.Check(lifted, body);
+			return result.IsAccepted
+				? RecoveryOutcome.Recovered(body, [.. lifted.Blocks.SelectMany(b => b.Effects).Where(e => e.Kind is EffectKind.Call).Select(e => e.Evidence)])
+				: RecoveryOutcome.Stub(StubReason.ProofFailed, ProofObligations.GetText(result.Obligation));
 		}
 		catch (StubException exception)
 		{
@@ -59,7 +64,40 @@ internal sealed class NativeBodyEngine
 		}
 	}
 
-	private GeneratedBody Generate(ManagedMethod method)
+	/// <summary>
+	/// Compares a body that the engine did not generate with the machine code. It never throws because of what is in the game.
+	/// </summary>
+	/// <remarks>
+	/// Whoever wrote the body has to know that C# can name its members. The rules of the engine are stricter, for example about the
+	/// backing fields of properties with initializers.
+	/// </remarks>
+	/// <param name="method">The method.</param>
+	/// <param name="body">A body without branches. Its operands may already be imported.</param>
+	public BodyReview Review(ManagedMethod method, CilMethodBody body)
+	{
+		try
+		{
+			LiftedMethod lifted = Lift(method);
+			CheckResult result = checker.Check(lifted, new GeneratedBody(body, new Witness([new CutPoint(0, 0, [])], [], [])));
+			return result.Obligation is ProofObligation.None or ProofObligation.AccessibleMembers
+				? BodyReview.Proven
+				: new BodyReview(ProofObligations.IsAboutMeaning(result.Obligation) ? BodyVerdict.Refused : BodyVerdict.Undecided, StubReason.ProofFailed, ProofObligations.GetText(result.Obligation));
+		}
+		catch (StubException exception)
+		{
+			bool mayHaveHandler = exception.Reason is StubReason.ExceptionHandler or StubReason.UnknownUnwindInformation;
+			return new BodyReview(mayHaveHandler ? BodyVerdict.Refused : BodyVerdict.Undecided, exception.Reason, exception.Detail);
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException)
+		{
+			return new BodyReview(BodyVerdict.Undecided, StubReason.InternalError, exception.GetType().Name);
+		}
+	}
+
+	/// <summary>
+	/// Reads the machine code of a method and finds out what it means.
+	/// </summary>
+	private LiftedMethod Lift(ManagedMethod method)
 	{
 		if (method.IsGeneric)
 		{
@@ -67,16 +105,9 @@ internal sealed class NativeBodyEngine
 		}
 		ulong address = methods.GetAddress(method) ?? throw new StubException(StubReason.NoNativeCode);
 		MethodCode code = codeReader.Read(address);
-		TermFactory terms = new(limits);
-		LiftedMethod lifted = lifter.Lift(method, code, terms);
-		if (LiftedMethodValidator.FindProblem(lifted) is { } problem)
-		{
-			throw new StubException(StubReason.InternalError, problem);
-		}
-		GeneratedBody body = generator.Generate(lifted);
-		CheckResult result = checker.Check(lifted, body);
-		return result.IsAccepted
-			? body
-			: throw new StubException(StubReason.ProofFailed, ProofObligations.GetText(result.Obligation));
+		LiftedMethod lifted = lifter.Lift(method, code, new TermFactory(limits));
+		return LiftedMethodValidator.FindProblem(lifted) is { } problem
+			? throw new StubException(StubReason.InternalError, problem)
+			: lifted;
 	}
 }

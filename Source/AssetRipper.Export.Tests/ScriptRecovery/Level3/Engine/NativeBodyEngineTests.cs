@@ -1,3 +1,4 @@
+using AsmResolver.DotNet.Code.Cil;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
@@ -106,6 +107,69 @@ internal class NativeBodyEngineTests
 			await Assert.That(engine.Recover(game.FindMethod("Unit", "AddTo")).Reason).IsEqualTo(StubReason.NoNativeCode);
 			await Assert.That(engine.Recover(game.FindMethod("Box`1", "Get")).Reason).IsEqualTo(StubReason.GenericCode);
 		}
+	}
+
+	[Test]
+	public async Task ABodyFromElsewhereIsProvenRefusedOrLeftOpen()
+	{
+		SampleParts parts = new(game);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Review(parts)).IsSameReferenceAs(BodyReview.Proven);
+			parts.Result = CheckResult.Rejected(ProofObligation.AccessibleMembers, "a hidden member");
+			await Assert.That(Review(parts)).IsSameReferenceAs(BodyReview.Proven).Because("it does the same");
+			parts.Result = CheckResult.Rejected(ProofObligation.SameEffects, "a store is missing");
+			await Assert.That(Review(parts)).IsEqualTo(new BodyReview(BodyVerdict.Refused, StubReason.ProofFailed, "effects differ"));
+			parts.Result = CheckResult.Rejected(ProofObligation.SameResult, "another value");
+			await Assert.That(Review(parts).Verdict).IsEqualTo(BodyVerdict.Refused);
+			parts.Result = CheckResult.Rejected(ProofObligation.KnownInstructions, "cpblk");
+			await Assert.That(Review(parts).Verdict).IsEqualTo(BodyVerdict.Undecided);
+			parts.Failure = new StubException(StubReason.ControlFlow);
+			await Assert.That(Review(parts)).IsEqualTo(new BodyReview(BodyVerdict.Undecided, StubReason.ControlFlow));
+			parts.Failure = new KeyNotFoundException();
+			await Assert.That(Review(parts)).IsEqualTo(new BodyReview(BodyVerdict.Undecided, StubReason.InternalError, nameof(KeyNotFoundException)));
+		}
+	}
+
+	/// <summary>
+	/// The code of a handler is not reachable from the entry, so no other check would notice that it is missing.
+	/// </summary>
+	[Test]
+	public async Task ABodyFromElsewhereNeverHidesAHandler()
+	{
+		SampleParts parts = new(game);
+		parts.Failure = new StubException(StubReason.ExceptionHandler);
+		BodyVerdict withHandler = Review(parts).Verdict;
+		parts.Failure = new StubException(StubReason.UnknownUnwindInformation);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(withHandler).IsEqualTo(BodyVerdict.Refused);
+			await Assert.That(Review(parts).Verdict).IsEqualTo(BodyVerdict.Refused);
+		}
+	}
+
+	[Test]
+	public async Task AnAcceptedBodySaysHowItsCalleesWereFound()
+	{
+		SampleParts parts = new(game);
+		SampleBinary binary = new(game, NativePlatform.Windows);
+		NativeBodyEngine engine = new(binary, binary, parts, parts, parts, EngineLimits.Default);
+		SampleMethod caller = SampleMethods.GetAll(game).First(s => s.Lift(new TermFactory(EngineLimits.Default)).Blocks[0].Effects.Any(e => e.Kind is EffectKind.Call));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(engine.Recover(caller.Method).Callees).IsNotEmpty();
+			await Assert.That(engine.Recover(game.FindMethod("Unit", "GetHealth")).Callees).IsEmpty();
+		}
+	}
+
+	private BodyReview Review(SampleParts parts)
+	{
+		SampleBinary binary = new(game, NativePlatform.Windows);
+		NativeBodyEngine engine = new(binary, binary, parts, parts, parts, EngineLimits.Default);
+		return engine.Review(game.FindMethod("Unit", "SetHealth"), new CilMethodBody());
 	}
 
 	private RecoveryOutcome Recover(SampleParts parts)

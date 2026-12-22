@@ -1,4 +1,6 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 
@@ -17,6 +19,11 @@ internal sealed class RecoveryOutcome
 	public GeneratedBody? Body { get; }
 
 	/// <summary>
+	/// How the methods were identified that the machine code calls directly, one entry per call. Empty for a stub.
+	/// </summary>
+	public ImmutableArray<CalleeEvidence> Callees { get; }
+
+	/// <summary>
 	/// Why there is no body. Only meaningful if <see cref="Body"/> is null.
 	/// </summary>
 	public StubReason Reason { get; }
@@ -32,9 +39,10 @@ internal sealed class RecoveryOutcome
 	[MemberNotNullWhen(true, nameof(Body))]
 	public bool IsRecovered => Body is not null;
 
-	private RecoveryOutcome(GeneratedBody? body, StubReason reason, string? detail)
+	private RecoveryOutcome(GeneratedBody? body, ImmutableArray<CalleeEvidence> callees, StubReason reason, string? detail)
 	{
 		Body = body;
+		Callees = callees;
 		Reason = reason;
 		Detail = detail;
 	}
@@ -42,9 +50,9 @@ internal sealed class RecoveryOutcome
 	/// <summary>
 	/// A body the checker accepted.
 	/// </summary>
-	public static RecoveryOutcome Recovered(GeneratedBody body)
+	public static RecoveryOutcome Recovered(GeneratedBody body, ImmutableArray<CalleeEvidence> callees)
 	{
-		return new RecoveryOutcome(body, default, null);
+		return new RecoveryOutcome(body, callees, default, null);
 	}
 
 	/// <summary>
@@ -52,6 +60,6 @@ internal sealed class RecoveryOutcome
 	/// </summary>
 	public static RecoveryOutcome Stub(StubReason reason, string? detail)
 	{
-		return new RecoveryOutcome(null, reason, detail);
+		return new RecoveryOutcome(null, [], reason, detail);
 	}
 }

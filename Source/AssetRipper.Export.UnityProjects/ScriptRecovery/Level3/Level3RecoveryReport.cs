@@ -10,7 +10,8 @@ public enum RecoveryConfidence
 	/// </summary>
 	Exact,
 	/// <summary>
-	/// A simple native method matched a strict pattern whose meaning is unambiguous.
+	/// A body translated from machine code and proven to do the same, or a simple method that matched a strict pattern whose meaning
+	/// is unambiguous.
 	/// </summary>
 	High,
 	/// <summary>
@@ -70,6 +71,47 @@ public sealed class Level3RecoveryReport
 	public List<(string Method, string Reason)> RejectedMethods { get; } = [];
 
 	public int RejectedMethodCount { get; set; }
+
+	/// <summary>
+	/// Whether the engine that proves bodies against the machine code supports the binary. Without it, only simple patterns are
+	/// recovered.
+	/// </summary>
+	public bool EngineAvailable { get; set; }
+
+	/// <summary>
+	/// Why the engine is not available, if it is not.
+	/// </summary>
+	public string? EngineNote { get; set; }
+
+	/// <summary>
+	/// The offsets in the structures of the IL2CPP runtime, and whether the code of the game proves them.
+	/// </summary>
+	public List<(string Offset, string Status)> RuntimeOffsets { get; } = [];
+
+	/// <summary>
+	/// The number of functions of the IL2CPP runtime for each role that was proven.
+	/// </summary>
+	public List<(string Role, int Count)> RuntimeHelpers { get; } = [];
+
+	/// <summary>
+	/// The number of direct calls in proven bodies for each way to identify the called method.
+	/// </summary>
+	public Dictionary<string, int> CalleesByEvidence { get; } = new(StringComparer.Ordinal);
+
+	/// <summary>
+	/// The number of methods that were given up at each limit.
+	/// </summary>
+	public Dictionary<string, int> LimitsHit { get; } = new(StringComparer.Ordinal);
+
+	/// <summary>
+	/// Bodies that were refused because they are not equivalent to the machine code, with the reason. The methods are stubs.
+	/// </summary>
+	public List<(string Method, string Reason)> RefusedBodies { get; } = [];
+
+	/// <summary>
+	/// Bodies that matched a pattern and that the engine could neither prove nor refute, with the reason. The methods keep them.
+	/// </summary>
+	public List<(string Method, string Reason)> UnprovenBodies { get; } = [];
 
 	/// <summary>
 	/// Game MonoBehaviours whose serialized data was read with the recovered types.
@@ -148,6 +190,53 @@ public sealed class Level3RecoveryReport
 		}
 	}
 
+	/// <summary>
+	/// Counts the direct calls of a proven body.
+	/// </summary>
+	public void CalleesFound(IEnumerable<string> evidence)
+	{
+		lock (sync)
+		{
+			foreach (string kind in evidence)
+			{
+				CalleesByEvidence[kind] = CalleesByEvidence.GetValueOrDefault(kind) + 1;
+			}
+		}
+	}
+
+	/// <summary>
+	/// Notes a method that needed more work than allowed.
+	/// </summary>
+	public void LimitHit(string limit)
+	{
+		lock (sync)
+		{
+			LimitsHit[limit] = LimitsHit.GetValueOrDefault(limit) + 1;
+		}
+	}
+
+	/// <summary>
+	/// Notes a body that the engine refused.
+	/// </summary>
+	public void Refused(string method, string reason)
+	{
+		lock (sync)
+		{
+			RefusedBodies.Add((method, reason));
+		}
+	}
+
+	/// <summary>
+	/// Notes a body that stays although the engine could not judge it.
+	/// </summary>
+	public void NotProven(string method, string reason)
+	{
+		lock (sync)
+		{
+			UnprovenBodies.Add((method, reason));
+		}
+	}
+
 	private static int Compare(string a, string b, string tieA, string tieB)
 	{
 		int comparison = string.CompareOrdinal(a, b);
@@ -163,6 +252,8 @@ public sealed class Level3RecoveryReport
 		{
 			RecoveredMethods.Sort((a, b) => Compare(a.Method, b.Method, a.Pattern, b.Pattern));
 			RejectedMethods.Sort((a, b) => Compare(a.Method, b.Method, a.Reason, b.Reason));
+			RefusedBodies.Sort((a, b) => Compare(a.Method, b.Method, a.Reason, b.Reason));
+			UnprovenBodies.Sort((a, b) => Compare(a.Method, b.Method, a.Reason, b.Reason));
 			SerializedLayoutMismatches.Sort(StringComparer.Ordinal);
 			UnresolvedSerializedTypes.Sort(StringComparer.Ordinal);
 		}

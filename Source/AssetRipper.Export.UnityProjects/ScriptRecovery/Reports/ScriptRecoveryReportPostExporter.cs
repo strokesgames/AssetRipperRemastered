@@ -255,7 +255,7 @@ public sealed class ScriptRecoveryReportPostExporter : IPostExporter
 		}
 		md.AppendLine($"- Types in game assemblies: {level3.Types}, time: {level3.AnalysisTime.TotalSeconds:0.0} s");
 		md.AppendLine();
-		md.AppendLine("Exact: identical to what the compiler generated (original IL, or compiler patterns rebuilt from metadata). High: native code matched a verified shape. Stub: a safe default body.");
+		md.AppendLine("Exact: identical to what the compiler generated (original IL, or compiler patterns rebuilt from metadata). High: translated from machine code and proven to do the same, or native code matched a verified shape. Stub: a safe default body.");
 		md.AppendLine();
 		md.AppendLine("| Confidence | Methods |");
 		md.AppendLine("|---|---|");
@@ -284,6 +284,7 @@ public sealed class ScriptRecoveryReportPostExporter : IPostExporter
 			}
 			md.AppendLine();
 		}
+		AppendEngineReport(md, level3);
 		md.AppendLine("Serialization check: every game MonoBehaviour is read with the recovered type, which must consume its serialized data exactly. Serialized fields are never renamed.");
 		md.AppendLine();
 		md.AppendLine("| Serialization | Count |");
@@ -313,6 +314,70 @@ public sealed class ScriptRecoveryReportPostExporter : IPostExporter
 			{
 				md.AppendLine($"| {method} | {pattern} | {confidence} |");
 			}
+		}
+		md.AppendLine();
+	}
+
+	/// <summary>
+	/// What the engine that proves bodies against the machine code found out about the binary, and what it refused.
+	/// </summary>
+	private static void AppendEngineReport(StringBuilder md, Level3RecoveryReport level3)
+	{
+		if (level3.EngineNote is not null)
+		{
+			md.AppendLine(level3.EngineNote);
+			md.AppendLine();
+		}
+		if (!level3.EngineAvailable)
+		{
+			return;
+		}
+		md.AppendLine("| Structure of the IL2CPP runtime | Offset |");
+		md.AppendLine("|---|---|");
+		foreach ((string offset, string status) in level3.RuntimeOffsets)
+		{
+			md.AppendLine($"| {offset} | {status} |");
+		}
+		md.AppendLine();
+		md.AppendLine("| Function of the IL2CPP runtime | Proven |");
+		md.AppendLine("|---|---|");
+		foreach ((string role, int count) in level3.RuntimeHelpers)
+		{
+			md.AppendLine($"| {role} | {count} |");
+		}
+		md.AppendLine();
+		AppendCounts(md, "Called method identified by", "Calls", level3.CalleesByEvidence);
+		AppendCounts(md, "Given up at a limit", "Methods", level3.LimitsHit);
+		AppendMethods(md, "Bodies that were refused because they do not certainly do the same as the machine code. The methods have stubs.", level3.RefusedBodies);
+		AppendMethods(md, "Bodies that matched a verified shape but could not be proven. The methods keep them.", level3.UnprovenBodies);
+	}
+
+	private static void AppendCounts(StringBuilder md, string title, string unit, Dictionary<string, int> counts)
+	{
+		if (counts.Count == 0)
+		{
+			return;
+		}
+		md.AppendLine($"| {title} | {unit} |");
+		md.AppendLine("|---|---|");
+		foreach ((string name, int count) in counts.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal))
+		{
+			md.AppendLine($"| {name} | {count} |");
+		}
+		md.AppendLine();
+	}
+
+	private static void AppendMethods(StringBuilder md, string title, List<(string Method, string Reason)> methods)
+	{
+		if (methods.Count == 0)
+		{
+			return;
+		}
+		md.AppendLine($"{title} Count: {methods.Count}.");
+		md.AppendLine();
+		foreach ((string method, string reason) in methods.Take(MaxListedReferences))
+		{
+			md.AppendLine($"- {method}: {reason}");
 		}
 		md.AppendLine();
 	}
@@ -429,6 +494,7 @@ public sealed class ScriptRecoveryReportPostExporter : IPostExporter
 				json.WriteNumber(reason, count);
 			}
 			json.WriteEndObject();
+			WriteEngineReport(json, level3);
 			json.WriteNumber("serializedLayoutsChecked", level3.SerializedLayoutsChecked);
 			json.WriteNumber("serializedLayoutsMatching", level3.SerializedLayoutsMatching);
 			json.WriteNumber("serializedTypes", level3.SerializedTypes);
@@ -452,5 +518,52 @@ public sealed class ScriptRecoveryReportPostExporter : IPostExporter
 			json.WriteString("packagePlanError", planError);
 		}
 		json.WriteEndObject();
+	}
+
+	private static void WriteEngineReport(Utf8JsonWriter json, Level3RecoveryReport level3)
+	{
+		json.WriteBoolean("engineAvailable", level3.EngineAvailable);
+		if (level3.EngineNote is not null)
+		{
+			json.WriteString("engineNote", level3.EngineNote);
+		}
+		json.WriteStartObject("runtimeOffsets");
+		foreach ((string offset, string status) in level3.RuntimeOffsets)
+		{
+			json.WriteString(offset, status);
+		}
+		json.WriteEndObject();
+		WriteCounts(json, "runtimeFunctions", level3.RuntimeHelpers.ToDictionary(h => h.Role, h => h.Count));
+		WriteCounts(json, "calleesByEvidence", level3.CalleesByEvidence);
+		WriteCounts(json, "limitsHit", level3.LimitsHit);
+		WriteMethods(json, "refusedBodies", level3.RefusedBodies);
+		WriteMethods(json, "unprovenBodies", level3.UnprovenBodies);
+	}
+
+	private static void WriteCounts(Utf8JsonWriter json, string name, Dictionary<string, int> counts)
+	{
+		json.WriteStartObject(name);
+		foreach ((string key, int count) in counts.OrderBy(p => p.Key, StringComparer.Ordinal))
+		{
+			json.WriteNumber(key, count);
+		}
+		json.WriteEndObject();
+	}
+
+	/// <summary>
+	/// Writes the number of methods and the first ones.
+	/// </summary>
+	private static void WriteMethods(Utf8JsonWriter json, string name, List<(string Method, string Reason)> methods)
+	{
+		json.WriteNumber($"{name}Count", methods.Count);
+		json.WriteStartArray(name);
+		foreach ((string method, string reason) in methods.Take(MaxListedReferences))
+		{
+			json.WriteStartObject();
+			json.WriteString("method", method);
+			json.WriteString("reason", reason);
+			json.WriteEndObject();
+		}
+		json.WriteEndArray();
 	}
 }

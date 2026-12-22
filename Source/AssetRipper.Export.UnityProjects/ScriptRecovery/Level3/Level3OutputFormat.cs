@@ -3,6 +3,7 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.Packages;
 using AssetRipper.Import.Logging;
 using Cpp2IL.Core.Model.Contexts;
 using Cpp2IL.Core.OutputFormats;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
@@ -15,8 +16,9 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
 /// Every method first gets the same safe stub as Level 2. Then, for the game's own assemblies:
 /// <list type="number">
 /// <item>Compiler-generated members are rebuilt from metadata: auto-property accessors (already done by the stub) and field-like event accessors. These are <see cref="RecoveryConfidence.Exact"/>.</item>
-/// <item>On x86-64, Cpp2IL analyzes the native code of small methods, and <see cref="NativeMethodRecovery"/> replaces the stub only when
-/// the analysis proves one of a few unambiguous shapes. These are <see cref="RecoveryConfidence.High"/>.</item>
+/// <item>On x86-64, <see cref="NativeBodyRecovery"/> translates the machine code of the remaining methods and replaces the stub only if
+/// the new body is proven to do the same, or if a simple method has one of a few unambiguous shapes. These are
+/// <see cref="RecoveryConfidence.High"/>. It needs all assemblies, so it runs after every method has its stub.</item>
 /// <item>Everything else keeps the stub, with the reason recorded. Nothing is guessed.</item>
 /// </list>
 /// </remarks>
@@ -39,7 +41,7 @@ public sealed class Level3OutputFormat : AsmResolverDllOutputFormatDefault
 	}
 
 	private Level3RecoveryReport report = new();
-	private NativeMethodRecovery? native;
+	private ConcurrentQueue<(MethodDefinition Method, MethodAnalysisContext Context)> pending = new();
 
 	public override List<AssemblyDefinition> BuildAssemblies(ApplicationAnalysisContext context)
 	{
@@ -49,11 +51,11 @@ public sealed class Level3OutputFormat : AsmResolverDllOutputFormatDefault
 			Backend = "IL2CPP",
 			InstructionSet = context.InstructionSet.GetType().Name,
 		};
-		native = NativeMethodRecovery.Create(context, out string? note);
-		report.NativeAnalysisAvailable = native is not null;
-		report.NativeAnalysisNote = note;
+		pending = new();
 
 		List<AssemblyDefinition> assemblies = base.BuildAssemblies(context);
+		NativeBodyRecovery? native = NativeBodyRecovery.Create(context, report);
+		Parallel.ForEach(pending, method => RecoverNativeBody(native, method.Method, method.Context));
 
 		report.AnalysisTime = stopwatch.Elapsed;
 		report.Types = assemblies.Where(a => IsGameAssembly(a.Name)).Sum(a => a.Modules.Sum(m => m.GetAllTypes().Count()));
@@ -102,28 +104,43 @@ public sealed class Level3OutputFormat : AsmResolverDllOutputFormatDefault
 				Record(methodDefinition, name, compilerPattern, RecoveryConfidence.Exact);
 				return;
 			}
-			if (native is null)
+			pending.Enqueue((methodDefinition, methodContext));
+		}
+		catch (Exception ex)
+		{
+			RestoreStub(methodDefinition, methodContext, name, ex);
+		}
+	}
+
+	private void RecoverNativeBody(NativeBodyRecovery? native, MethodDefinition methodDefinition, MethodAnalysisContext methodContext)
+	{
+		string name = Describe(methodDefinition);
+		if (native is null)
+		{
+			report.Stubbed(name, "native analysis is not available for this instruction set", false);
+			return;
+		}
+		try
+		{
+			if (native.Recover(methodDefinition, methodContext, name) is { } pattern)
 			{
-				report.Stubbed(name, "native analysis is not available for this instruction set", false);
-				return;
-			}
-			NativeMethodRecovery.Result result = native.TryRecover(methodDefinition, methodContext);
-			if (result.Pattern is not null)
-			{
-				Record(methodDefinition, name, result.Pattern, RecoveryConfidence.High);
-			}
-			else
-			{
-				report.Stubbed(name, result.Reason ?? "unsupported", result.Analyzed);
+				Record(methodDefinition, name, pattern, RecoveryConfidence.High);
 			}
 		}
 		catch (Exception ex)
 		{
-			// Never let one method break the load: restore the stub.
-			RecoveredBodies.Remove(methodDefinition);
-			FillWithStub(methodDefinition, methodContext);
-			report.Stubbed(name, $"recovery failed: {ex.GetType().Name}", true);
+			RestoreStub(methodDefinition, methodContext, name, ex);
 		}
+	}
+
+	/// <summary>
+	/// Never lets one method break the load.
+	/// </summary>
+	private void RestoreStub(MethodDefinition methodDefinition, MethodAnalysisContext methodContext, string name, Exception exception)
+	{
+		RecoveredBodies.Remove(methodDefinition);
+		FillWithStub(methodDefinition, methodContext);
+		report.Stubbed(name, $"recovery failed: {exception.GetType().Name}", true);
 	}
 
 	/// <summary>
