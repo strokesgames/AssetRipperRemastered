@@ -1,0 +1,161 @@
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using Iced.Intel;
+using System.Collections.Immutable;
+using static Iced.Intel.AssemblerRegisters;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Native;
+
+/// <summary>
+/// Lifts hand-written machine code of methods of the <see cref="SampleGame"/>.
+/// </summary>
+internal sealed class LifterHarness
+{
+	/// <summary>
+	/// An address that no method of the <see cref="SampleBinary"/> uses.
+	/// </summary>
+	private const ulong CodeAddress = 0x180004000;
+
+	public SampleGame Game { get; } = new();
+
+	public SampleBinary Binary { get; }
+
+	/// <summary>
+	/// What the lifter gets to know. A test can replace a part.
+	/// </summary>
+	public LifterServices Services { get; set; }
+
+	/// <summary>
+	/// The factory of the next method that is lifted.
+	/// </summary>
+	public TermFactory Terms { get; set; } = new(EngineLimits.Default);
+
+	/// <summary>
+	/// The register of the first integer argument.
+	/// </summary>
+	public AssemblerRegister64 First => Binary.Platform is NativePlatform.Windows ? rcx : rdi;
+
+	public LifterHarness(NativePlatform platform)
+	{
+		Binary = new SampleBinary(Game, platform);
+		SampleCallingConvention convention = new(platform);
+		Services = new LifterServices(Game.Model, Binary, Binary, Binary, Binary, Binary, new SampleTypeLayout(Game.Model), convention, new SoleOwnerResolver(Binary, convention));
+	}
+
+	/// <summary>
+	/// Passes arguments in another way.
+	/// </summary>
+	public void UseConvention(ICallingConvention convention)
+	{
+		Services = Services with { Convention = convention, Resolver = new SoleOwnerResolver(Binary, convention) };
+	}
+
+	/// <summary>
+	/// Lifts the code that the binary has for a method.
+	/// </summary>
+	public LiftedMethod Lift(ManagedMethod method)
+	{
+		return new MethodLifter(Services).Lift(method, Binary.Read(Binary.GetAddress(method)!.Value), Terms);
+	}
+
+	/// <summary>
+	/// Lifts other code for a method.
+	/// </summary>
+	/// <param name="type">The name of the type.</param>
+	/// <param name="name">The name of the method.</param>
+	/// <param name="assemble">Writes the code.</param>
+	/// <param name="isReadable">Whether the code can also be read as data.</param>
+	public LiftedMethod Lift(string type, string name, Action<Assembler> assemble, bool isReadable = false)
+	{
+		Assembler assembler = new(64);
+		assemble(assembler);
+		using MemoryStream stream = new();
+		assembler.Assemble(new StreamCodeWriter(stream), CodeAddress);
+		MethodCode code = new(CodeAddress, [new CodeRange(CodeAddress, (uint)stream.Length)], [[.. stream.ToArray()]], true);
+		LifterServices services = Services;
+		if (isReadable)
+		{
+			SyntheticImage image = new(Binary.Platform, Binary.BaseAddress);
+			image.Add(CodeAddress, stream.ToArray(), true);
+			services = services with { Image = image };
+		}
+		LiftedMethod lifted = new MethodLifter(services).Lift(Game.FindMethod(type, name), code, Terms);
+		return LiftedMethodValidator.FindProblem(lifted) is { } problem ? throw new InvalidOperationException(problem) : lifted;
+	}
+
+	/// <summary>
+	/// The reason why code is refused, or null if it is lifted.
+	/// </summary>
+	public StubReason? FindReason(string type, string name, Action<Assembler> assemble)
+	{
+		try
+		{
+			Lift(type, name, assemble);
+			return null;
+		}
+		catch (StubException exception)
+		{
+			return exception.Reason;
+		}
+	}
+
+	/// <summary>
+	/// The address of the first instruction, which a jump leads to that starts the method again.
+	/// </summary>
+	public static ulong Start => CodeAddress;
+
+	/// <summary>
+	/// A global variable, which code reaches relative to itself.
+	/// </summary>
+	public static MemoryOperand Global(ulong address)
+	{
+		return new MemoryOperand(Register.RIP, (long)address, 8);
+	}
+
+	/// <summary>
+	/// Loads a global variable or a metadata slot.
+	/// </summary>
+	public static void LoadGlobal(Assembler assembler, AssemblerRegister64 register, ulong address)
+	{
+		assembler.AddInstruction(Instruction.Create(Code.Mov_r64_rm64, register, Global(address)));
+	}
+
+	/// <summary>
+	/// Writes a metadata guard for some slots.
+	/// </summary>
+	/// <param name="assembler">Where to write.</param>
+	/// <param name="contents">What is in the slots.</param>
+	/// <param name="more">Writes further code into the guard.</param>
+	public void LoadMetadata(Assembler assembler, object[] contents, Action? more = null)
+	{
+		Label loaded = assembler.CreateLabel();
+		assembler.AddInstruction(Instruction.Create(Code.Cmp_rm8_imm8, Global(Binary.GuardFlag), 0));
+		assembler.jne(loaded);
+		foreach (object content in contents)
+		{
+			assembler.AddInstruction(Instruction.Create(Code.Lea_r64_m, First, Global(Binary.GetSlot(content))));
+			assembler.call(Binary.GetHelper(HelperRole.InitializeMetadata));
+		}
+		more?.Invoke();
+		assembler.AddInstruction(Instruction.Create(Code.Mov_rm8_imm8, Global(Binary.GuardFlag), 1));
+		assembler.Label(ref loaded);
+	}
+
+	/// <summary>
+	/// Takes the only method at an address and does not look at anything else.
+	/// </summary>
+	private sealed class SoleOwnerResolver(IGameMethods methods, ICallingConvention convention) : ICalleeResolver
+	{
+		public CalleeResolution Resolve(CallSite site)
+		{
+			ManagedMethod method = methods.GetOwners(site.Target).Single();
+			ImmutableArray<Term> arguments = site.Arguments.Read(convention.GetPlacement(method)) ?? throw new StubException(StubReason.NoMatchingCallee);
+			return new CalleeResolution(method, arguments, CalleeEvidence.SoleOwner);
+		}
+	}
+}
