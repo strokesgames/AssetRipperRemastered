@@ -140,6 +140,48 @@ internal class BodyComparerTests
 		}
 	}
 
+	/// <summary>
+	/// The original puts the structure together in a variable and copies it, the native compiler writes the fields where they belong.
+	/// </summary>
+	[Test]
+	public async Task AStructureCanBeBuiltInPlace()
+	{
+		FieldDefinition x = game.FindField("Point", "X").Definition;
+		FieldDefinition y = game.FindField("Point", "Y").Definition;
+		FieldDefinition position = game.FindField("Unit", "position").Definition;
+		ManagedMethod method = samples.AddMethod("Reset", GetVoid(), game.Unit);
+		CilInstruction[] inPlace =
+		[
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldflda, position), new(CilOpCodes.Ldc_I4_3), new(CilOpCodes.Stfld, x),
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldflda, position), new(CilOpCodes.Ldc_I4_0), new(CilOpCodes.Stfld, y), new(CilOpCodes.Ret),
+		];
+		CilInstruction[] fill = [new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Initobj, game.Point.Definition), new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Ldc_I4_3), new(CilOpCodes.Stfld, x)];
+		CilInstruction[] copy = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldloc_0), new(CilOpCodes.Stfld, position), new(CilOpCodes.Ret)];
+		CilInstruction[] fillAgain = [new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Ldc_I4_5), new(CilOpCodes.Stfld, y)];
+
+		using (Assert.Multiple())
+		{
+			await Expect(BodyComparison.Equivalent, method, [game.Point], inPlace, [.. fill, .. copy]);
+			await Expect(BodyComparison.Undecided, method, [game.Point], inPlace, [.. fill, .. fillAgain, .. copy]);
+		}
+	}
+
+	/// <summary>
+	/// What a method reads through a reference to the variable must be the same.
+	/// </summary>
+	[Test]
+	public async Task AVariableThatAnotherMethodSeesCounts()
+	{
+		ManagedMethod addTo = game.FindMethod("Unit", "AddTo");
+		ManagedMethod method = samples.AddMethod("AddToFive", GetVoid(), game.Unit);
+		CilInstruction[] call = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Callvirt, addTo.Definition), new(CilOpCodes.Ret)];
+		CilInstruction[] five = [new(CilOpCodes.Ldc_I4_5), new(CilOpCodes.Stloc_0)];
+
+		(BodyComparison result, _) = Compare(method, [game.Int32], call, [.. five, .. call]);
+
+		await Assert.That(result is BodyComparison.Identical or BodyComparison.Equivalent).IsFalse();
+	}
+
 	[Test]
 	public async Task OneOfTwoCallsCanBeInsideTheCaller()
 	{

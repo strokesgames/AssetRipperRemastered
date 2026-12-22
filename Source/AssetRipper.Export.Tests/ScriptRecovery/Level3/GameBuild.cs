@@ -1,0 +1,125 @@
+using AsmResolver.DotNet;
+using AsmResolver.DotNet.Code.Cil;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+using AssetRipper.Import.Structure.Assembly.Managers;
+using AssetRipper.Primitives;
+using Cpp2IL.Core.Api;
+using Cpp2IL.Core.Model.Contexts;
+using System.Runtime.CompilerServices;
+using Cpp2IlApi = Cpp2IL.Core.Cpp2IlApi;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3;
+
+/// <summary>
+/// An IL2CPP build whose methods Level 3 has recovered, next to a build of the same source with its original IL.
+/// </summary>
+/// <remarks>
+/// Cpp2IL keeps the loaded game in static state, so tests that load one are <c>[NotInParallel(nameof(Cpp2IlApi))]</c>.
+/// </remarks>
+internal sealed class GameBuild
+{
+	/// <summary>
+	/// What a test tells when it is skipped.
+	/// </summary>
+	public const string Requirements = "Needs an IL2CPP build and the original assemblies of the same source, from a Mono build or from the files that IL2CPP compiled. "
+		+ "Set ASSETRIPPER_ISIL_INPUT (folder with global-metadata.dat and libil2cpp.so or GameAssembly.dll), ASSETRIPPER_ISIL_VERSION, ASSETRIPPER_MONO_MANAGED and ASSETRIPPER_ISIL_OUTPUT.";
+
+	private readonly ManagedModel model;
+	private readonly MemberMap map;
+	private readonly BodyComparer comparer;
+
+	/// <summary>
+	/// The game as Cpp2IL sees it.
+	/// </summary>
+	public ApplicationAnalysisContext Context { get; }
+
+	/// <summary>
+	/// The assemblies with the recovered bodies, sorted by name.
+	/// </summary>
+	public IReadOnlyList<AssemblyDefinition> Assemblies { get; }
+
+	/// <summary>
+	/// What Level 3 says about the game.
+	/// </summary>
+	public Level3RecoveryReport Report { get; }
+
+	/// <summary>
+	/// The version of Unity.
+	/// </summary>
+	public string Version { get; }
+
+	/// <summary>
+	/// Whether the binary is for Windows.
+	/// </summary>
+	public bool IsWindows { get; }
+
+	/// <summary>
+	/// Where to write the results.
+	/// </summary>
+	public string Output { get; }
+
+	private GameBuild(string input, string version, string managed, string output)
+	{
+		Version = version;
+		Output = output;
+		string windowsBinary = Path.Combine(input, "GameAssembly.dll");
+		IsWindows = File.Exists(windowsBinary);
+		RuntimeHelpers.RunClassConstructor(typeof(IL2CppManager).TypeHandle);
+		Cpp2IlApi.InitializeLibCpp2Il(IsWindows ? windowsBinary : Path.Combine(input, "libil2cpp.so"), Path.Combine(input, "global-metadata.dat"), UnityVersion.Parse(version), false);
+		Context = Cpp2IlApi.CurrentAppContext!;
+		// The rules about accessibility and static constructors need the attributes, which a processing layer reads.
+		List<Cpp2IlProcessingLayer> layers = IL2CppManager.DefaultProcessingLayers;
+		layers.ForEach(l => l.PreProcess(Context, layers));
+		layers.ForEach(l => l.Process(Context));
+		List<AssemblyDefinition> assemblies = new Level3OutputFormat().BuildAssemblies(Context);
+		Report = Level3OutputFormat.GetReport(assemblies)!;
+		Assemblies = [.. assemblies.OrderBy(a => a.Name?.Value, StringComparer.Ordinal)];
+
+		ManagedFolder original = new(managed);
+		model = new ManagedModel(Context.GetExtraData<RuntimeContext>("AsmResolverRuntimeContext")!);
+		map = new MemberMap(original.Model);
+		comparer = new BodyComparer(model, original.Model);
+	}
+
+	/// <summary>
+	/// Loads the build that the environment variables name, or skips the test.
+	/// </summary>
+	public static GameBuild Load()
+	{
+		return new GameBuild(GetInput("ASSETRIPPER_ISIL_INPUT"), GetInput("ASSETRIPPER_ISIL_VERSION"), GetInput("ASSETRIPPER_MONO_MANAGED"), GetInput("ASSETRIPPER_ISIL_OUTPUT"));
+	}
+
+	/// <summary>
+	/// The original body of a method, or null if the original build does not have the method.
+	/// </summary>
+	public CilMethodBody? FindOriginal(MethodDefinition method)
+	{
+		try
+		{
+			return map.Find(model.GetManagedMethod(method))?.Definition.CilMethodBody;
+		}
+		catch (StubException)
+		{
+			// The signature has something that the model does not know, such as a function pointer.
+			return null;
+		}
+	}
+
+	/// <summary>
+	/// Compares the body that a method has now with the original one.
+	/// </summary>
+	public BodyComparison Compare(MethodDefinition method, CilMethodBody original, out string? detail)
+	{
+		return comparer.Compare(model.GetManagedMethod(method), method.CilMethodBody!, original, out detail);
+	}
+
+	private static string GetInput(string name)
+	{
+		string? value = Environment.GetEnvironmentVariable(name);
+		Skip.Unless(!string.IsNullOrEmpty(value), Requirements);
+		return value!;
+	}
+}

@@ -76,13 +76,10 @@ internal sealed class IlFieldOperations
 	/// <summary>
 	/// <c>ldsfld</c>: initializes the class and loads the field.
 	/// </summary>
-	/// <remarks>
-	/// IL2CPP puts the constant in place of <see cref="IntPtr.Zero"/>.
-	/// </remarks>
 	public void LoadStatic(IlState state, int index, bool isVolatile)
 	{
 		ManagedField field = GetField(state, index);
-		if (field is { IsStatic: true, Definition.Name.Value: nameof(IntPtr.Zero), Type.Signature.ElementType: ElementType.I } && field.Owner.Definition == field.Type.Definition)
+		if (context.KnowsZero && field is { IsStatic: true, Definition.Name.Value: nameof(IntPtr.Zero), Type.Signature.ElementType: ElementType.I } && field.Owner.Definition == field.Type.Definition)
 		{
 			Use(state, index, field, null);
 			state.Push(context.FromLocation(context.Memory.GetZero(field.Type), field.Type));

@@ -39,8 +39,18 @@ internal sealed class IlContext
 	/// </summary>
 	public IlTrace Trace { get; } = new();
 
-	public IlContext(ManagedModel model, IIlMembers members, ITypeLayout layout, TermFactory terms, EffectRecorder recorder)
+	/// <summary>
+	/// Whether <see cref="IntPtr.Zero"/> is the constant that it always is, and not a field that has to be loaded.
+	/// </summary>
+	/// <remarks>
+	/// The machine code of Unity 2021.3 loads the field and that of newer versions has the constant. That matters for a proof, but not for
+	/// a comparison with original IL.
+	/// </remarks>
+	public bool KnowsZero { get; }
+
+	public IlContext(ManagedModel model, IIlMembers members, ITypeLayout layout, TermFactory terms, EffectRecorder recorder, bool knowsZero = false)
 	{
+		KnowsZero = knowsZero;
 		Model = model;
 		Members = members;
 		Terms = terms;

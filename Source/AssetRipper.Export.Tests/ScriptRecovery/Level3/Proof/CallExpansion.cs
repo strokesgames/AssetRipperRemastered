@@ -15,8 +15,8 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
 /// </remarks>
 internal sealed class CallExpansion : IIlExpansion
 {
-	private const int MaximumCount = 60;
-	private const int MaximumCountPerMethod = 6;
+	private const int MaximumCount = 100;
+	private const int MaximumCountPerMethod = 20;
 	private readonly IlContext context;
 	private readonly Func<ManagedMethod, bool> isExpanded;
 	private readonly Dictionary<ManagedMethod, int> entered = [];

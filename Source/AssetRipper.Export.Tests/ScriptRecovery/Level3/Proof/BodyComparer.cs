@@ -145,7 +145,7 @@ internal sealed class BodyComparer : IBodyComparer
 			Run a = Evaluate(terms, method, recovered, isExpandedInRecovered, _ => paths);
 			Run b = Evaluate(terms, method, original, isExpandedInOriginal, _ => paths);
 			names.UnionWith(b.Expansion.Expanded.Select(m => m.ToString()));
-			difference = TraceComparer.FindDifference(terms, paths.Conditions, a.Recorder.Effects, b.Recorder.Effects);
+			difference = TraceComparer.FindDifference(terms, paths.Conditions, HiddenVariables.RemoveStores(a.Recorder.Effects, a.Exit.Value), HiddenVariables.RemoveStores(b.Recorder.Effects, b.Exit.Value));
 			Term? valueA = a.Exit.Value is null ? null : paths.Conditions.Apply(a.Exit.Value);
 			Term? valueB = b.Exit.Value is null ? null : paths.Conditions.Apply(b.Exit.Value);
 			if (difference is null && (a.Exit.Kind != b.Exit.Kind || valueA != valueB))
@@ -256,7 +256,7 @@ internal sealed class BodyComparer : IBodyComparer
 	private Run Evaluate(TermFactory terms, ManagedMethod method, Side side, Func<ManagedMethod, bool> isExpanded, Func<EffectRecorder, IIlDecisions> createDecisions)
 	{
 		EffectRecorder recorder = new(terms, 0, EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method));
-		IlContext context = new(original, members, layout, terms, recorder);
+		IlContext context = new(original, members, layout, terms, recorder, true);
 		CallExpansion expansion = new(context, isExpanded);
 		IlState state = expansion.CreateState(method, side.Body, side.Locals, [.. method.ArgumentTypes.Select((t, i) => terms.Argument(i, t))], side.IsOriginal);
 		IlExit exit = new IlEvaluator(context, createDecisions(recorder), new HashSet<int>(), expansion).Run(state, new HashSet<int>());

@@ -1,109 +1,103 @@
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
-using AsmResolver.DotNet.Collections;
-using AsmResolver.PE.DotNet.Cil;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
-using AssetRipper.Import.Structure.Assembly.Managers;
-using AssetRipper.Primitives;
-using System.Runtime.CompilerServices;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using System.Text;
 using Cpp2IlApi = Cpp2IL.Core.Cpp2IlApi;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery;
 
 /// <summary>
-/// Compares the method bodies Level 3 recovers from an IL2CPP build with the original IL of a Mono build of the same project.
+/// Compares the method bodies Level 3 recovers from an IL2CPP build with the original IL of the same project.
 /// </summary>
+/// <remarks>
+/// Bodies are compared by what they do and not by their instructions, because a native compiler puts small methods into their callers
+/// and computes constants. No body may be different, and a body that cannot be decided must be on the list below.
+/// </remarks>
 internal class Level3Validation
 {
 	/// <summary>
-	/// The inputs the test needs, reported when it is skipped.
+	/// The recovered methods that the comparison cannot decide, one per line, each after a comment with the reason why it is right.
 	/// </summary>
-	private const string Requirements = "Needs IL2CPP and Mono builds of the same project. Set ASSETRIPPER_ISIL_INPUT (folder with libil2cpp.so and global-metadata.dat), ASSETRIPPER_ISIL_VERSION, ASSETRIPPER_MONO_MANAGED and ASSETRIPPER_ISIL_OUTPUT.";
+	private const string ReviewedUndecidedMethods = """
+		# All bodies of the corpus are decided.
+		""";
+
+	/// <summary>
+	/// The methods of the corpus project with exception handlers. Nothing reachable from the entry of a method shows its handler, so a
+	/// body for one of them would look right and be wrong.
+	/// </summary>
+	private static readonly string[] MethodsWithHandlers =
+	[
+		"Corpus.Core.Inventory::CountOf", "Corpus.Core.MathUtil::Join", "Corpus.Core.MathUtil::SafeDivide", "Corpus.GameController::ClearSpawned", "Corpus.StartupConfig::.cctor",
+	];
+
+	/// <summary>
+	/// The number of recovered methods of each corpus build. It may only grow.
+	/// </summary>
+	private static readonly Dictionary<(string Version, bool IsWindows), int> ExpectedCounts = new()
+	{
+		[("2021.3.58f1", false)] = 301,
+		[("2022.3.62f3", false)] = 303,
+		[("2022.3.62f3", true)] = 281,
+		[("6000.0.79f1", false)] = 302,
+		[("6000.3.1f1", false)] = 254,
+	};
 
 	[Test]
 	[Explicit]
-	// Cpp2IlApi keeps the loaded game in static state, so this does not run alongside IsilExploration.
+	// Cpp2IlApi keeps the loaded game in static state, so this does not run alongside other tests that load one.
 	[NotInParallel(nameof(Cpp2IlApi))]
-	public async Task RecoveredBodiesMatchTheMonoBuild()
+	public async Task RecoveredBodiesDoWhatTheOriginalOnesDo()
 	{
-		string? input = Environment.GetEnvironmentVariable("ASSETRIPPER_ISIL_INPUT");
-		string? version = Environment.GetEnvironmentVariable("ASSETRIPPER_ISIL_VERSION");
-		string? managed = Environment.GetEnvironmentVariable("ASSETRIPPER_MONO_MANAGED");
-		string? output = Environment.GetEnvironmentVariable("ASSETRIPPER_ISIL_OUTPUT");
-		Skip.Unless(!string.IsNullOrEmpty(input), Requirements);
-		Skip.Unless(!string.IsNullOrEmpty(version), Requirements);
-		Skip.Unless(!string.IsNullOrEmpty(managed), Requirements);
-		Skip.Unless(!string.IsNullOrEmpty(output), Requirements);
-
-		RuntimeHelpers.RunClassConstructor(typeof(IL2CppManager).TypeHandle);
-		Cpp2IlApi.InitializeLibCpp2Il(Path.Combine(input!, "libil2cpp.so"), Path.Combine(input!, "global-metadata.dat"), UnityVersion.Parse(version!), false);
-		List<AssemblyDefinition> assemblies = new Level3OutputFormat().BuildAssemblies(Cpp2IlApi.CurrentAppContext!);
-		Level3RecoveryReport report = Level3OutputFormat.GetReport(assemblies)!;
-
+		GameBuild build = GameBuild.Load();
+		Level3RecoveryReport report = build.Report;
 		StringBuilder details = new();
-		Dictionary<string, (int Identical, int Different, int NotInMono)> byPattern = new(StringComparer.Ordinal);
-		int stubbedButSimple = 0;
-		foreach (AssemblyDefinition assembly in assemblies.Where(a => Level3OutputFormat.IsGameAssembly(a.Name)).OrderBy(a => a.Name?.Value, StringComparer.Ordinal))
+		SortedDictionary<string, SortedDictionary<string, int>> byPattern = new(StringComparer.Ordinal);
+		ComparisonGate gate = new();
+		foreach (MethodDefinition method in build.Assemblies.Where(a => Level3OutputFormat.IsGameAssembly(a.Name)).SelectMany(GetMethods))
 		{
-			string monoPath = Path.Combine(managed!, assembly.Name + ".dll");
-			if (!File.Exists(monoPath))
+			CilMethodBody? original = build.FindOriginal(method);
+			if (!Level3OutputFormat.TryGetRecoveredBody(method, out Level3OutputFormat.RecoveredBody? body))
 			{
+				if (method.CilMethodBody is not null && original is { Instructions.Count: <= 3 })
+				{
+					details.AppendLine($"STUBBED SIMPLE {method.FullName}: {Describe(original)}");
+				}
 				continue;
 			}
-			ModuleDefinition mono = ModuleDefinition.FromFile(monoPath);
-			Dictionary<string, TypeDefinition> monoTypes = mono.GetAllTypes().ToDictionary(t => t.FullName, StringComparer.Ordinal);
-			foreach (TypeDefinition type in assembly.Modules.SelectMany(m => m.GetAllTypes()).OrderBy(t => t.FullName, StringComparer.Ordinal))
+			if (original is null)
 			{
-				monoTypes.TryGetValue(type.FullName, out TypeDefinition? monoType);
-				foreach (MethodDefinition method in type.Methods)
-				{
-					MethodDefinition? monoMethod = monoType?.Methods.FirstOrDefault(m => m.Name == method.Name && Signature(m) == Signature(method));
-					bool recovered = Level3OutputFormat.TryGetRecoveredBody(method, out Level3OutputFormat.RecoveredBody? body);
-					if (!recovered)
-					{
-						if (monoMethod?.CilMethodBody is { } monoBody && Normalize(monoBody).Count <= 3 && method.CilMethodBody is not null)
-						{
-							stubbedButSimple++;
-							details.AppendLine($"STUBBED SIMPLE {method.FullName}: {string.Join(" ; ", Normalize(monoBody))}");
-						}
-						continue;
-					}
-					(int identical, int different, int notInMono) = byPattern.GetValueOrDefault(body!.Pattern);
-					if (monoMethod?.CilMethodBody is null)
-					{
-						byPattern[body.Pattern] = (identical, different, notInMono + 1);
-						details.AppendLine($"NOT IN MONO {method.FullName}");
-						continue;
-					}
-					List<string> expected = Normalize(monoMethod.CilMethodBody);
-					List<string> actual = Normalize(method.CilMethodBody!);
-					if (expected.SequenceEqual(actual))
-					{
-						byPattern[body.Pattern] = (identical + 1, different, notInMono);
-					}
-					else
-					{
-						byPattern[body.Pattern] = (identical, different + 1, notInMono);
-						details.AppendLine($"DIFFERENT [{body.Pattern}] {method.FullName}");
-						details.AppendLine($"    mono:      {string.Join(" ; ", expected)}");
-						details.AppendLine($"    recovered: {string.Join(" ; ", actual)}");
-					}
-				}
+				Count(body.Pattern, "not in the original build");
+				details.AppendLine($"NOT IN THE ORIGINAL BUILD {method.FullName}");
+				continue;
+			}
+			BodyComparison result = build.Compare(method, original, out string? detail);
+			Count(body.Pattern, result.ToString().ToLowerInvariant());
+			gate.Add(method.FullName, result, detail);
+			if (result is BodyComparison.Different or BodyComparison.Undecided)
+			{
+				details.AppendLine($"{result.ToString().ToUpperInvariant()} [{body.Pattern}] {method.FullName}: {detail}");
+				details.AppendLine($"    original:  {Describe(original)}");
+				details.AppendLine($"    recovered: {Describe(method.CilMethodBody!)}");
 			}
 		}
 
 		StringBuilder summary = new();
-		summary.AppendLine($"Unity {version}: {string.Join(", ", report.MethodsByConfidence.Select(p => $"{p.Key} {p.Value}"))}");
-		foreach ((string pattern, (int identical, int different, int notInMono)) in byPattern.OrderBy(p => p.Key, StringComparer.Ordinal))
+		summary.AppendLine($"Unity {build.Version}: {string.Join(", ", report.MethodsByConfidence.Select(p => $"{p.Key} {p.Value}"))}");
+		foreach ((string pattern, SortedDictionary<string, int> results) in byPattern)
 		{
-			summary.AppendLine($"  {pattern}: identical {identical}, different {different}, not in Mono build {notInMono}");
+			summary.AppendLine($"  {pattern}: {string.Join(", ", results.Select(r => $"{r.Key} {r.Value}"))}");
 		}
-		summary.AppendLine($"  stubs whose Mono body has at most 3 instructions: {stubbedButSimple}");
-		foreach ((string reason, int count) in report.StubsByReason.OrderByDescending(p => p.Value))
+		foreach ((string reason, int count) in report.StubsByReason.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal))
 		{
 			summary.AppendLine($"  stub reason: {reason}: {count}");
 		}
+		report.RefusedBodies.ForEach(r => details.AppendLine($"REFUSED {r.Method}: {r.Reason}"));
+		report.UnprovenBodies.ForEach(r => details.AppendLine($"NOT PROVEN {r.Method}: {r.Reason}"));
 		foreach ((string method, string reason) in report.RejectedMethods.Where(m => m.Method.Contains("Level3Torture", StringComparison.Ordinal)))
 		{
 			details.AppendLine($"TORTURE STUB {method}: {reason}");
@@ -112,48 +106,41 @@ internal class Level3Validation
 		{
 			details.AppendLine($"TORTURE RECOVERED {method}: {pattern} ({confidence})");
 		}
-		File.WriteAllText(output!, summary + Environment.NewLine + details);
+		File.WriteAllText(build.Output, summary + Environment.NewLine + details);
 		TestContext.Current?.Output.WriteLine(summary.ToString());
-		await Assert.That(byPattern.Values.Sum(v => v.Different)).IsZero().Because("Recovered bodies that differ from the original IL");
-	}
 
-	private static string Signature(MethodDefinition method)
-	{
-		return string.Join(",", method.Signature!.ParameterTypes.Select(p => p.FullName)) + "->" + method.Signature.ReturnType.FullName;
-	}
-
-	/// <summary>
-	/// IL without nops, with macro forms expanded, and with members named by full name.
-	/// </summary>
-	private static List<string> Normalize(CilMethodBody body)
-	{
-		List<string> result = [];
-		CilInstructionCollection instructions = body.Instructions;
-		instructions.ExpandMacros();
-		try
+		using (Assert.Multiple())
 		{
-			foreach (CilInstruction instruction in instructions)
+			await Assert.That(report.EngineAvailable).IsTrue().Because(report.EngineNote ?? "");
+			await Assert.That(gate.FindProblems(ReviewedUndecidedMethods.Split('\n'))).IsEmpty();
+			await Assert.That(report.RefusedBodies).IsEmpty().Because("a body of the pattern matcher that is refused is a body that was recovered before");
+			await Assert.That(report.MethodsByConfidence.Where(p => p.Key is not RecoveryConfidence.Stub).Sum(p => p.Value)).IsGreaterThanOrEqualTo(ExpectedCounts.GetValueOrDefault((build.Version, build.IsWindows)));
+			foreach (string name in MethodsWithHandlers)
 			{
-				if (instruction.OpCode.Code == CilCode.Nop)
-				{
-					continue;
-				}
-				string operand = instruction.Operand switch
-				{
-					null => "",
-					IFieldDescriptor field => $"{field.DeclaringType?.FullName}::{field.Name}",
-					IMethodDescriptor method => $"{method.DeclaringType?.FullName}::{method.Name}",
-					Parameter parameter => parameter.MethodSignatureIndex.ToString(),
-					float single => single.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
-					_ => Convert.ToString(instruction.Operand, System.Globalization.CultureInfo.InvariantCulture) ?? "",
-				};
-				result.Add(operand.Length == 0 ? instruction.OpCode.Mnemonic : $"{instruction.OpCode.Mnemonic} {operand}");
+				// Clang removes the handler of a division, because it assumes that divisions never fail. So the division itself stops that method.
+				StubReason expected = !build.IsWindows && name.EndsWith("::SafeDivide", StringComparison.Ordinal) ? StubReason.UnprovenDivision : StubReason.ExceptionHandler;
+				await Assert.That(report.RejectedMethods.Where(r => r.Method == name).Select(r => r.Reason).ToArray()).IsEquivalentTo([StubReasons.GetText(expected)]).Because(name);
 			}
 		}
-		finally
+
+		void Count(string pattern, string result)
 		{
-			instructions.OptimizeMacros();
+			if (!byPattern.TryGetValue(pattern, out SortedDictionary<string, int>? results))
+			{
+				results = new SortedDictionary<string, int>(StringComparer.Ordinal);
+				byPattern.Add(pattern, results);
+			}
+			results[result] = results.GetValueOrDefault(result) + 1;
 		}
-		return result;
+	}
+
+	private static IEnumerable<MethodDefinition> GetMethods(AssemblyDefinition assembly)
+	{
+		return assembly.Modules.SelectMany(m => m.GetAllTypes()).OrderBy(t => t.FullName, StringComparer.Ordinal).SelectMany(t => t.Methods);
+	}
+
+	private static string Describe(CilMethodBody body)
+	{
+		return string.Join(" ; ", body.Instructions.Select(i => i.ToString()));
 	}
 }

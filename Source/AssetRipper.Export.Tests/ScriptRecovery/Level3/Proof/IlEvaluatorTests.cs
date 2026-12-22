@@ -20,6 +20,7 @@ internal class IlEvaluatorTests
 	private readonly ProofSamples samples;
 	private readonly TermFactory terms = new(EngineLimits.Default);
 	private bool isInputOfIl2Cpp;
+	private bool knowsZero;
 
 	public IlEvaluatorTests()
 	{
@@ -343,8 +344,11 @@ internal class IlEvaluatorTests
 		}
 	}
 
+	/// <summary>
+	/// Older versions of IL2CPP load the field, so a proof has to look at it like at any other.
+	/// </summary>
 	[Test]
-	public async Task TheZeroOfNativeIntegersIsAConstant()
+	public async Task TheZeroOfNativeIntegersIsAConstantOnlyIfAsked()
 	{
 		ManagedType nativeInteger = game.Model.GetManagedType(game.Scripts.CorLibTypeFactory.IntPtr);
 		FieldDefinition zero = new("Zero", FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.InitOnly, new FieldSignature(nativeInteger.Signature));
@@ -354,6 +358,9 @@ internal class IlEvaluatorTests
 
 		using (Assert.Multiple())
 		{
+			await Expect(samples.AddMethod("LoadZero", nativeInteger), r => r.Load(terms.FieldAddress(null, game.Model.GetManagedField(zero)), nativeInteger),
+				new(CilOpCodes.Ldsfld, zero), new(CilOpCodes.Ret));
+			knowsZero = true;
 			await Expect(samples.AddMethod("GetZero", nativeInteger), r => terms.Constant(0, 64), new(CilOpCodes.Ldsfld, zero), new(CilOpCodes.Ret));
 			await Expect(samples.AddMethod("GetOne", nativeInteger), r => r.Load(terms.FieldAddress(null, game.Model.GetManagedField(other)), nativeInteger),
 				new(CilOpCodes.Ldsfld, other), new(CilOpCodes.Ret));
@@ -422,7 +429,7 @@ internal class IlEvaluatorTests
 	private (EffectRecorder Recorder, IlExit Exit) Evaluate(ManagedMethod method, params ImmutableArray<CilInstruction> code)
 	{
 		EffectRecorder recorder = CreateRecorder(method);
-		IlContext context = new(game.Model, new ModelMembers(game.Model), new SampleTypeLayout(game.Model), terms, recorder);
+		IlContext context = new(game.Model, new ModelMembers(game.Model), new SampleTypeLayout(game.Model), terms, recorder, knowsZero);
 		CilMethodBody body = ProofSample.CreateBody(code, []);
 		IlPaths paths = new(terms);
 		paths.MoveNext();
