@@ -22,6 +22,11 @@ internal sealed class ControlFlowGraph
 	private readonly Func<ulong, bool> isFunction;
 
 	/// <summary>
+	/// The address of the first instruction of the method.
+	/// </summary>
+	public ulong Address => code.Address;
+
+	/// <summary>
 	/// The blocks by the address of their first instruction, in the order of the addresses.
 	/// </summary>
 	public IReadOnlyCollection<NativeBlock> Blocks => blocks.Values;
@@ -74,14 +79,23 @@ internal sealed class ControlFlowGraph
 	}
 
 	/// <summary>
-	/// The block that starts at an address.
+	/// The block that starts at an address, or the rest of a block from an instruction in the middle of it.
 	/// </summary>
 	/// <exception cref="StubException">There is no code of this method at the address, or it does not decode.</exception>
 	public NativeBlock GetBlock(ulong address)
 	{
-		return blocks.TryGetValue(address, out NativeBlock? block)
-			? block
-			: throw new StubException(problems.GetValueOrDefault(address, StubReason.JumpOutOfMethod));
+		if (blocks.TryGetValue(address, out NativeBlock? block))
+		{
+			return block;
+		}
+		foreach (NativeBlock other in blocks.Values)
+		{
+			if (address > other.Address && address < other.End && other.Instructions.Any(i => i.IP == address))
+			{
+				return new NativeBlock([.. other.Instructions.SkipWhile(i => i.IP != address)]);
+			}
+		}
+		throw new StubException(problems.GetValueOrDefault(address, StubReason.JumpOutOfMethod));
 	}
 
 	/// <summary>

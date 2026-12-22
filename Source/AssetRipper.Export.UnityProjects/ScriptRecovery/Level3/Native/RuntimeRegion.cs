@@ -6,63 +6,68 @@ using Iced.Intel;
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
 /// <summary>
-/// Code that runs only the first time and does work of the runtime: loading metadata, or running a static constructor.
+/// Code behind a branch that does work of the runtime and not of the method.
 /// </summary>
 /// <remarks>
-/// <para>
-/// The method continues at the same place whether the code runs or not, so it does not need a branch in the meaning of the method.
-/// That is only right if the code does nothing else. It is therefore executed like any other code, but in a memory in which every
-/// other effect is refused. Registers and stack slots that it leaves different are undefined afterwards.
-/// </para>
+/// The method usually continues at the same place whether the code runs or not, so it does not need a branch in the meaning of the
+/// method. That is only right if the code does nothing else. It is therefore executed like any other code, but in a memory in which
+/// every effect is refused that a derived class does not expect.
 /// </remarks>
-internal sealed class RuntimeRegion : INativeMemory
+internal abstract class RuntimeRegion : INativeMemory
 {
-	private readonly LifterServices services;
-	private readonly TermFactory terms;
 	private readonly ControlFlowGraph graph;
-	private readonly ManagedMemory memory;
-	private readonly EffectRecorder recorder;
-	private readonly ulong flag;
-	private readonly ManagedType? type;
-	private bool isFlagSet;
-	private bool isDone;
+	private string? refused;
 
-	private RuntimeRegion(LifterServices services, TermFactory terms, ControlFlowGraph graph, ManagedMemory memory, EffectRecorder recorder, ulong flag, ManagedType? type)
+	/// <summary>
+	/// What the lifter knows about the game.
+	/// </summary>
+	protected LifterServices Services { get; }
+
+	/// <summary>
+	/// The factory of the method.
+	/// </summary>
+	protected TermFactory Terms { get; }
+
+	/// <summary>
+	/// The memory of the method.
+	/// </summary>
+	protected ManagedMemory Memory { get; }
+
+	/// <summary>
+	/// What the code is, for messages.
+	/// </summary>
+	protected abstract string Name { get; }
+
+	/// <summary>
+	/// Whether the code has done everything it is there for.
+	/// </summary>
+	protected abstract bool IsComplete { get; }
+
+	/// <summary>
+	/// Whether whatever comes next can be left to the method.
+	/// </summary>
+	protected virtual bool CanLeave => IsComplete;
+
+	protected RuntimeRegion(LifterServices services, TermFactory terms, ControlFlowGraph graph, ManagedMemory memory)
 	{
-		this.services = services;
-		this.terms = terms;
+		Services = services;
+		Terms = terms;
+		Memory = memory;
 		this.graph = graph;
-		this.memory = memory;
-		this.recorder = recorder;
-		this.flag = flag;
-		this.type = type;
 	}
 
 	/// <summary>
-	/// Code that loads metadata slots and then sets a global variable, so that it does not run again.
+	/// Executes the code until the method goes on.
 	/// </summary>
-	public static RuntimeRegion LoadMetadata(LifterServices services, TermFactory terms, ControlFlowGraph graph, ManagedMemory memory, EffectRecorder recorder, ulong flag)
-	{
-		return new RuntimeRegion(services, terms, graph, memory, recorder, flag, null);
-	}
-
-	/// <summary>
-	/// Code that runs the static constructor of a class.
-	/// </summary>
-	public static RuntimeRegion InitializeClass(LifterServices services, TermFactory terms, ControlFlowGraph graph, ManagedMemory memory, EffectRecorder recorder, ManagedType type)
-	{
-		return new RuntimeRegion(services, terms, graph, memory, recorder, 0, type);
-	}
-
-	/// <summary>
-	/// Executes the code.
-	/// </summary>
-	/// <param name="state">The state before it, which is also the state if it does not run. It is not changed.</param>
+	/// <param name="state">The state before it. It is not changed.</param>
 	/// <param name="start">Where the code starts.</param>
-	/// <param name="end">Where the method continues in both cases.</param>
-	/// <returns>The state where the method continues.</returns>
-	/// <exception cref="StubException">The code does anything else, or does not end there.</exception>
-	public NativeState Run(NativeState state, ulong start, ulong end)
+	/// <param name="end">Where the method goes on if the code does not run.</param>
+	/// <returns>
+	/// The address where the method goes on after the code, and the state there. It is <paramref name="end"/>, unless the compiler has
+	/// made a copy of the rest of the method for this way.
+	/// </returns>
+	/// <exception cref="StubException">The code does anything else before it has done what it is there for.</exception>
+	public (ulong Address, NativeState State) Run(NativeState state, ulong start, ulong end)
 	{
 		NativeState inner = state.Clone();
 		HashSet<ulong> visited = [];
@@ -77,38 +82,32 @@ internal sealed class RuntimeRegion : INativeMemory
 			address = block.End;
 			foreach (Instruction instruction in block.Instructions)
 			{
-				switch (instruction.FlowControl)
+				if (instruction.FlowControl is FlowControl.UnconditionalBranch && graph.TryGetInnerTarget(instruction, out ulong target))
 				{
-					case FlowControl.Next when MemoryBarriers.Contains(instruction):
-						if (type is not null)
-						{
-							throw Refuse("a memory barrier");
-						}
-						break;
-					case FlowControl.Next:
-						X86Semantics.Execute(terms, inner, this, instruction);
-						break;
-					case FlowControl.Call when instruction.Op0Kind is OpKind.NearBranch64:
-						Call(inner, instruction);
-						break;
-					case FlowControl.UnconditionalBranch when graph.TryGetInnerTarget(instruction, out ulong target):
-						address = target;
-						break;
-					default:
-						throw Refuse(instruction.Mnemonic.ToString());
+					address = target;
+					continue;
+				}
+				NativeState before = instruction.OpCount > 0 && instruction.Op0Kind is OpKind.Memory ? inner.Clone() : inner;
+				Execute(inner, instruction);
+				if (refused is not null)
+				{
+					return CanLeave ? (instruction.IP, before) : throw Refuse(refused);
 				}
 			}
 		}
-		if (!isDone || (type is null && !isFlagSet))
-		{
-			throw Refuse("nothing");
-		}
-		return NativeState.Merge(state, inner);
+		return IsComplete ? (end, inner) : throw Refuse("nothing");
 	}
 
-	public Term Load(NativeState state, ulong origin, Term address, int width)
+	/// <summary>
+	/// Does what the method can rely on if the code does not run because its work was already done.
+	/// </summary>
+	public virtual void Skip()
 	{
-		return memory.Load(state, origin, address, width);
+	}
+
+	public virtual Term Load(NativeState state, ulong origin, Term address, int width)
+	{
+		return Memory.Load(state, origin, address, width);
 	}
 
 	public void Store(NativeState state, ulong origin, Term address, Term value)
@@ -117,40 +116,65 @@ internal sealed class RuntimeRegion : INativeMemory
 		{
 			state.Frame.Store(offset, value);
 		}
-		else if (type is null && RuntimeValue.GetImageAddress(address) == flag && value is { IsConstant: true, IsZero: false })
+		else if (!TryStore(address, value))
 		{
-			isFlagSet = true;
-		}
-		else
-		{
-			throw Refuse("a store");
+			refused = "a store";
 		}
 	}
 
-	private void Call(NativeState state, in Instruction instruction)
+	/// <summary>
+	/// Accepts a store outside the stack, or returns false to refuse it.
+	/// </summary>
+	protected virtual bool TryStore(Term address, Term value)
 	{
-		HelperRole? role = services.Helpers.Find(instruction.NearBranchTarget)?.Role;
-		Term argument = services.GetHelperArgument(state, 0);
-		switch (role)
+		return false;
+	}
+
+	/// <summary>
+	/// Accepts a call of a helper, or returns false to refuse it.
+	/// </summary>
+	/// <param name="address">The address of the call.</param>
+	/// <param name="role">The role of the helper.</param>
+	/// <param name="argument">The first argument.</param>
+	protected virtual bool TryCall(ulong address, HelperRole role, Term argument)
+	{
+		return false;
+	}
+
+	/// <summary>
+	/// Executes an instruction that no other part of a method may contain, or returns false.
+	/// </summary>
+	protected virtual bool TryExecute(NativeState state, in Instruction instruction)
+	{
+		return false;
+	}
+
+	private void Execute(NativeState state, in Instruction instruction)
+	{
+		if (TryExecute(state, instruction))
 		{
-			case HelperRole.InitializeMetadata when type is null:
-				memory.MarkLoaded(argument);
+			return;
+		}
+		switch (instruction.FlowControl)
+		{
+			case FlowControl.Next:
+				X86Semantics.Execute(Terms, state, this, instruction);
 				break;
-			case HelperRole.InitializeMethodMetadata when type is null:
-				memory.MarkEverythingLoaded();
+			case FlowControl.Call when instruction.Op0Kind is OpKind.NearBranch64
+				&& Services.Helpers.Find(instruction.NearBranchTarget) is { } helper && TryCall(instruction.IP, helper.Role, Services.GetHelperArgument(state, 0)):
+				Services.Clobber(Terms, state, 0);
 				break;
-			case HelperRole.InitializeClass when type is not null && argument.Kind is TermKind.TypeHandle && argument.Tag == type:
-				recorder.InitializeClass((long)instruction.IP, type);
+			case FlowControl.Call:
+				refused = "a call";
 				break;
 			default:
-				throw Refuse("a call");
+				refused = instruction.Mnemonic.ToString();
+				break;
 		}
-		isDone = true;
-		services.Clobber(terms, state, 0);
 	}
 
 	private StubException Refuse(string found)
 	{
-		return new StubException(StubReason.ControlFlow, $"{(type is null ? "metadata guard" : "class initialization")} with {found}");
+		return new StubException(StubReason.ControlFlow, $"{Name} with {found}");
 	}
 }

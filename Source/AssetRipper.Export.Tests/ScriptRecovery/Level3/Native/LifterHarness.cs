@@ -89,6 +89,20 @@ internal sealed class LifterHarness
 	}
 
 	/// <summary>
+	/// Replaces the image by one that only has some code at an address, for example of a helper.
+	/// </summary>
+	public void SetImageCode(ulong address, Action<Assembler> assemble)
+	{
+		Assembler assembler = new(64);
+		assemble(assembler);
+		using MemoryStream stream = new();
+		assembler.Assemble(new StreamCodeWriter(stream), address);
+		SyntheticImage image = new(Binary.Platform, Binary.BaseAddress);
+		image.Add(address, stream.ToArray(), true);
+		Services = Services with { Image = image };
+	}
+
+	/// <summary>
 	/// The reason why code is refused, or null if it is lifted.
 	/// </summary>
 	public StubReason? FindReason(string type, string name, Action<Assembler> assemble)

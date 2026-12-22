@@ -26,8 +26,13 @@ internal sealed class ManagedMemory : INativeMemory
 	private readonly TermFactory terms;
 	private readonly EffectRecorder recorder;
 	private readonly HashSet<ulong> loadedSlots = [];
-	private readonly HashSet<Term> storedReferences = [];
+	private readonly List<Term> storedReferences = [];
 	private bool isEverythingLoaded;
+
+	/// <summary>
+	/// The addresses where the method has stored references, in order.
+	/// </summary>
+	public IReadOnlyList<Term> StoredReferences => storedReferences;
 
 	public ManagedMemory(LifterServices services, TermFactory terms, EffectRecorder recorder)
 	{

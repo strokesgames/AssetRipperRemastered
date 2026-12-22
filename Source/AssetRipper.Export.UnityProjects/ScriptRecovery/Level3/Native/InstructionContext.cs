@@ -105,7 +105,7 @@ internal sealed class InstructionContext
 		}
 		if (instruction.IsIPRelativeMemoryOperand)
 		{
-			return Terms.Runtime(new RuntimeValue(RuntimeValueKind.ImageAddress, null, instruction.IPRelativeMemoryAddress), 64);
+			return RuntimeValue.CreateImageAddress(Terms, instruction.IPRelativeMemoryAddress);
 		}
 		Term address = Terms.Constant(instruction.MemoryDisplacement64, 64);
 		if (instruction.MemoryBase is not Register.None)

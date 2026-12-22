@@ -43,15 +43,15 @@ internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IR
 	/// </summary>
 	public Term GetHelperArgument(NativeState state, int index)
 	{
-		Register register = (Image.Platform, index) switch
-		{
-			(NativePlatform.Windows, 0) => Register.RCX,
-			(NativePlatform.Windows, 1) => Register.RDX,
-			(NativePlatform.SystemV, 0) => Register.RDI,
-			(NativePlatform.SystemV, 1) => Register.RSI,
-			_ => throw new ArgumentOutOfRangeException(nameof(index), index, null),
-		};
-		return state.Read(register);
+		return state.Read(GetHelperRegister(index));
+	}
+
+	/// <summary>
+	/// Sets an argument of a helper of the runtime.
+	/// </summary>
+	public void SetHelperArgument(NativeState state, int index, Term value)
+	{
+		state.Write(GetHelperRegister(index), value);
 	}
 
 	/// <summary>
@@ -75,5 +75,17 @@ internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IR
 		}
 		state.Flags = NativeFlags.CreateUndefined(terms);
 		state.Frame.Clobber(state.GetStackPointer(), int.Max(Convention.ShadowSpace, argumentSize));
+	}
+
+	private Register GetHelperRegister(int index)
+	{
+		return (Image.Platform, index) switch
+		{
+			(NativePlatform.Windows, 0) => Register.RCX,
+			(NativePlatform.Windows, 1) => Register.RDX,
+			(NativePlatform.SystemV, 0) => Register.RDI,
+			(NativePlatform.SystemV, 1) => Register.RSI,
+			_ => throw new ArgumentOutOfRangeException(nameof(index), index, null),
+		};
 	}
 }

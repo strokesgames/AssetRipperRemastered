@@ -14,10 +14,14 @@ internal enum RuntimeValueKind
 	/// <summary>The <c>MethodInfo*</c> that the caller passed.</summary>
 	MethodInfo,
 	/// <summary>
-	/// The address <see cref="RuntimeValue.Origin"/> in the binary. It is not a number, because the program may be loaded anywhere.
+	/// How far the binary is loaded from the address it was made for. It is a part of every address in the binary, so that such an
+	/// address is never taken for a number.
 	/// </summary>
-	ImageAddress,
-	/// <summary>A global variable of the binary that is no metadata slot, read by the instruction at <see cref="RuntimeValue.Origin"/>.</summary>
+	LoadBias,
+	/// <summary>
+	/// A global variable of the binary that is no metadata slot, whose address is <see cref="RuntimeValue.Subject"/>, read by the
+	/// instruction at <see cref="RuntimeValue.Origin"/>.
+	/// </summary>
 	GlobalVariable,
 	/// <summary>A metadata slot, read by the instruction at <see cref="RuntimeValue.Origin"/>, which may come before it is loaded.</summary>
 	UnloadedSlot,

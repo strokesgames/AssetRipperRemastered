@@ -40,9 +40,17 @@ internal sealed record RuntimeValue(RuntimeValueKind Kind, object? Subject = nul
 			RuntimeValueKind.MethodInfo => "own MethodInfo",
 			RuntimeValueKind.ConstructorFinished => "state of a static constructor",
 			RuntimeValueKind.GlobalVariable => "global variable",
-			RuntimeValueKind.ImageAddress => "address in the binary",
+			RuntimeValueKind.LoadBias => "address in the binary",
 			_ => null,
 		});
+	}
+
+	/// <summary>
+	/// The term for an address in the binary, given as if the binary were loaded where it was made for.
+	/// </summary>
+	public static Term CreateImageAddress(TermFactory terms, ulong address)
+	{
+		return terms.Add(terms.Runtime(new RuntimeValue(RuntimeValueKind.LoadBias), 64), terms.Constant(address, 64));
 	}
 
 	/// <summary>
@@ -50,11 +58,9 @@ internal sealed record RuntimeValue(RuntimeValueKind Kind, object? Subject = nul
 	/// </summary>
 	public static ulong? GetImageAddress(Term address)
 	{
-		if (address.Kind is TermKind.Linear && address.Arguments.Length == 1 && address.Factors[0] == UInt128.One && GetImageAddress(address.Arguments[0]) is { } start)
-		{
-			return unchecked(start + (ulong)address.Value);
-		}
-		return address is { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.ImageAddress } value } ? value.Origin : null;
+		return address is { Kind: TermKind.Linear, Arguments: [{ Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.LoadBias } }] } && address.Factors[0] == UInt128.One
+			? (ulong)address.Value
+			: null;
 	}
 
 	/// <inheritdoc/>

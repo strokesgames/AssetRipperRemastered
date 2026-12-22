@@ -20,7 +20,6 @@ internal sealed class NativeEvaluator
 	private readonly LifterServices services;
 	private readonly TermFactory terms;
 	private readonly ManagedMethod method;
-	private readonly MethodCode code;
 	private readonly ControlFlowGraph graph;
 	private readonly MethodEntry entry;
 	private readonly EffectRecorder recorder;
@@ -29,17 +28,30 @@ internal sealed class NativeEvaluator
 	private NativeState state;
 	private bool hasUnprovenDivision;
 
-	public NativeEvaluator(LifterServices services, TermFactory terms, ManagedMethod method, MethodCode code)
+	/// <summary>
+	/// The number of guards on the way after which the method has two copies of its rest.
+	/// </summary>
+	public int SplitCount => idioms.SplitCount;
+
+	/// <summary>
+	/// Prepares a method.
+	/// </summary>
+	/// <param name="services">What is known about the game.</param>
+	/// <param name="writeBarriers">The write barriers of which the method may contain copies.</param>
+	/// <param name="terms">The factory of the method.</param>
+	/// <param name="method">The method.</param>
+	/// <param name="graph">Its code.</param>
+	/// <param name="decisions">Which way to go at the first guards that <see cref="SplitCount"/> counts. The others are skipped.</param>
+	public NativeEvaluator(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, ImmutableArray<bool> decisions)
 	{
 		this.services = services;
 		this.terms = terms;
 		this.method = method;
-		this.code = code;
-		graph = new ControlFlowGraph(code, terms.Limits, services.IsFunction, services.NeverReturns);
+		this.graph = graph;
 		entry = new MethodEntry(method, services.Convention, terms);
 		recorder = new EffectRecorder(terms, 0, EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method));
 		memory = new ManagedMemory(services, terms, recorder);
-		idioms = new IdiomPass(services, terms, graph, memory, recorder);
+		idioms = new IdiomPass(services, writeBarriers, terms, graph, memory, recorder, decisions);
 		state = entry.CreateState();
 	}
 
@@ -50,7 +62,7 @@ internal sealed class NativeEvaluator
 	public LiftedBlock Run()
 	{
 		HashSet<ulong> visited = [];
-		ulong address = code.Address;
+		ulong address = graph.Address;
 		BlockExit? exit = null;
 		while (exit is null)
 		{
@@ -69,7 +81,7 @@ internal sealed class NativeEvaluator
 		{
 			throw new StubException(StubReason.UnprovenDivision, "the order of the exception and other effects is not known");
 		}
-		return new LiftedBlock(0, code.Address, [], EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method), [.. recorder.Effects], exit);
+		return new LiftedBlock(0, graph.Address, [], EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method), [.. recorder.Effects], exit);
 	}
 
 	/// <summary>
@@ -79,7 +91,7 @@ internal sealed class NativeEvaluator
 	{
 		switch (instruction.FlowControl)
 		{
-			case FlowControl.Next when MemoryBarriers.Contains(instruction):
+			case FlowControl.Next when MemoryBarriers.Contains(state, instruction):
 				recorder.MemoryBarrier((long)instruction.IP);
 				state.Flags = NativeFlags.CreateUndefined(terms);
 				break;

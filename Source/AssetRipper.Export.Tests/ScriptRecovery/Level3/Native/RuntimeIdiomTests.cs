@@ -143,7 +143,7 @@ internal class RuntimeIdiomTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(harness.FindReason("Unit", "GetHealth", c => AccessRegistryTwice(c, c2 => c2.mov(__dword_ptr[rbx + 0x10], 1)))).IsEqualTo(StubReason.ControlFlow);
-			await Assert.That(harness.FindReason("Unit", "GetHealth", c => AccessRegistryTwice(c, c2 => c2.mfence()))).IsEqualTo(StubReason.ControlFlow);
+			await Assert.That(harness.FindReason("Unit", "GetHealth", c => AccessRegistryTwice(c, c2 => c2.mfence()))).IsEqualTo(StubReason.UnsupportedInstruction);
 			await Assert.That(harness.FindReason("Unit", "GetHealth", c => AccessRegistryTwice(c, c2 => c2.@lock.add(__dword_ptr[rbx + 0x10], 1)))).IsEqualTo(StubReason.UnsupportedInstruction);
 		}
 	}
@@ -267,12 +267,172 @@ internal class RuntimeIdiomTests
 	}
 
 	[Test]
+	public async Task BothCopiesOfTheRestOfAMethodCount()
+	{
+		void Assemble(Assembler c, int first, int second)
+		{
+			Label loaded = c.CreateLabel();
+			c.push(rbx);
+			c.sub(rsp, 0x20);
+			c.mov(rbx, rcx);
+			c.AddInstruction(Instruction.Create(Code.Cmp_rm8_imm8, LifterHarness.Global(harness.Binary.GuardFlag), 0));
+			c.jne(loaded);
+			c.AddInstruction(Instruction.Create(Code.Lea_r64_m, rcx, LifterHarness.Global(harness.Binary.GetSlot("unit"))));
+			c.call(harness.Binary.GetHelper(HelperRole.InitializeMetadata));
+			c.AddInstruction(Instruction.Create(Code.Mov_rm8_imm8, LifterHarness.Global(harness.Binary.GuardFlag), 1));
+			c.mov(__dword_ptr[rbx + 0x10], first);
+			c.add(rsp, 0x20);
+			c.pop(rbx);
+			c.ret();
+			c.Label(ref loaded);
+			c.mov(__dword_ptr[rbx + 0x10], second);
+			c.add(rsp, 0x20);
+			c.pop(rbx);
+			c.ret();
+		}
+
+		LiftedMethod same = harness.Lift("Unit", "Enlist", c => Assemble(c, 5, 5));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(same.Blocks[0].Effects.Single().Arguments[1]).IsSameReferenceAs(Terms.Constant(5, 32));
+			await Assert.That(harness.FindReason("Unit", "Enlist", c => Assemble(c, 5, 6))).IsEqualTo(StubReason.ControlFlow);
+		}
+	}
+
+	[Test]
+	public async Task AMethodCanEndWithAClassInitialization()
+	{
+		void Assemble(Assembler c, Action<Assembler> beforeJump)
+		{
+			Label ready = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			harness.LoadMetadata(c, [Game.Registry]);
+			LifterHarness.LoadGlobal(c, rcx, harness.Binary.GetSlot(Game.Registry));
+			c.cmp(__dword_ptr[rcx + ConstructorFinished], 0);
+			c.jne(ready);
+			c.add(rsp, 0x28);
+			beforeJump(c);
+			c.jmp(harness.Binary.GetHelper(HelperRole.InitializeClass));
+			c.Label(ref ready);
+			c.add(rsp, 0x28);
+			c.ret();
+		}
+
+		LiftedMethod lifted = harness.Lift("Unit", "Enlist", c => Assemble(c, c2 => { }));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks[0].Effects.Single().Kind).IsEqualTo(EffectKind.ClassInitialization);
+			await Assert.That(harness.FindReason("Unit", "Enlist", c => Assemble(c, c2 => c2.mfence()))).IsEqualTo(StubReason.UnsupportedInstruction);
+			await Assert.That(harness.FindReason("Unit", "Enlist", c => Assemble(c, c2 => c2.mov(__qword_ptr[rsp + 8], rcx)))).IsNull().Because("the space belongs to the method");
+		}
+	}
+
+	[Test]
+	public async Task WaysThroughAMethodAreLimited()
+	{
+		harness.Terms = new TermFactory(EngineLimits.Default with { Passes = 1 });
+
+		await Assert.That(harness.FindReason("Unit", "Enlist", c =>
+		{
+			Label ready = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			harness.LoadMetadata(c, [Game.Registry]);
+			LifterHarness.LoadGlobal(c, rcx, harness.Binary.GetSlot(Game.Registry));
+			c.add(rsp, 0x28);
+			c.cmp(__dword_ptr[rcx + ConstructorFinished], 0);
+			c.jne(ready);
+			c.jmp(harness.Binary.GetHelper(HelperRole.InitializeClass));
+			c.Label(ref ready);
+			c.ret();
+		})).IsEqualTo(StubReason.PassLimit);
+	}
+
+	[Test]
+	public async Task ACopyOfTheWriteBarrierIsLeftOut()
+	{
+		harness.SetImageCode(harness.Binary.GetHelper(HelperRole.WriteBarrier), c =>
+		{
+			WriteBarrier(c, rcx, r8, rdx, 0);
+			c.ret();
+		});
+		LiftedMethod same = harness.Lift("Unit", "Attack", c =>
+		{
+			c.mov(__qword_ptr[rcx + 0x28], rdx);
+			c.add(rcx, 0x28);
+			WriteBarrier(c, rcx, r8, rdx, 0);
+			c.ret();
+		});
+		LiftedMethod rearranged = harness.Lift("Unit", "Attack", c =>
+		{
+			// Other registers, and the table is reached from an address before it.
+			c.lea(r9, __[rcx + 0x28]);
+			c.mov(__qword_ptr[r9], rdx);
+			WriteBarrier(c, r9, r11, r10, 0x40);
+			c.ret();
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(same.Blocks[0].Effects.Single().Kind).IsEqualTo(EffectKind.Store);
+			await Assert.That(rearranged.Blocks[0].Effects.Single().Kind).IsEqualTo(EffectKind.Store);
+		}
+	}
+
+	[Test]
+	public async Task ACopyOfTheWriteBarrierMustMarkTheStoredReference()
+	{
+		harness.SetImageCode(harness.Binary.GetHelper(HelperRole.WriteBarrier), c =>
+		{
+			WriteBarrier(c, rcx, r8, rdx, 0);
+			c.ret();
+		});
+
+		StubReason? Copy(Action<Assembler> beforeBarrier, Action<Assembler>? inside = null)
+		{
+			return harness.FindReason("Unit", "Attack", c =>
+			{
+				c.mov(r11, rcx);
+				c.lea(r9, __[rcx + 0x28]);
+				beforeBarrier(c);
+				WriteBarrier(c, r9, r8, r10, 0, inside);
+				c.ret();
+			});
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Copy(c => c.mov(__qword_ptr[r9], rdx))).IsNull();
+			await Assert.That(Copy(c => c.nop())).IsEqualTo(StubReason.ControlFlow).Because("nothing is stored");
+			await Assert.That(Copy(c => c.mov(__qword_ptr[r9 - 8], rdx))).IsEqualTo(StubReason.ControlFlow).Because("another field is stored");
+			await Assert.That(Copy(c => c.mov(__qword_ptr[r9], rdx), c => c.mov(__dword_ptr[r11 + 0x10], 1))).IsEqualTo(StubReason.ControlFlow).Because("it stores to a field");
+			await Assert.That(Copy(c => c.mov(__qword_ptr[r9], rdx), c => c.shr(r9, 1))).IsEqualTo(StubReason.ControlFlow).Because("it marks something else");
+			await Assert.That(Copy(c => c.mov(__qword_ptr[r9], rdx), c => c.call(harness.Binary.GetHelper(HelperRole.InitializeClass)))).IsEqualTo(StubReason.ControlFlow).Because("it calls something");
+			await Assert.That(harness.FindReason("Unit", "Attack", c =>
+			{
+				Label end = c.CreateLabel();
+				c.mov(r11, rcx);
+				c.lea(r9, __[rcx + 0x28]);
+				c.mov(__qword_ptr[r9], rdx);
+				WriteBarrier(c, r9, r8, r10, 0, null, end);
+				c.mov(__dword_ptr[r11 + 0x10], 1);
+				c.ret();
+				c.Label(ref end);
+				c.mov(__dword_ptr[r11 + 0x10], 1);
+				c.ret();
+			})).IsNull().Because("the same follows on both ways");
+		}
+	}
+
+	[Test]
 	public async Task AMemoryBarrierIsKept()
 	{
 		LiftedMethod lifted = harness.Lift("Unit", "GetHealth", c =>
 		{
 			c.mov(eax, __dword_ptr[rcx + 0x10]);
-			c.@lock.or(__dword_ptr[rsp], 0);
+			c.xor(edx, edx);
+			c.@lock.or(__dword_ptr[rsp], edx);
 			c.add(eax, __dword_ptr[rcx + 0x10]);
 			c.mfence();
 			c.ret();
@@ -291,6 +451,42 @@ internal class RuntimeIdiomTests
 		harness.Terms = new TermFactory(EngineLimits.Default with { Guards = 1 });
 
 		await Assert.That(harness.FindReason("Unit", "GetHealth", c => AccessRegistryTwice(c, c2 => { }))).IsEqualTo(StubReason.PassLimit);
+	}
+
+	/// <summary>
+	/// Marks the page of an address in a table, if a global variable says that the garbage collector needs it.
+	/// </summary>
+	/// <param name="c">Where to write.</param>
+	/// <param name="address">The register with the address, which is overwritten.</param>
+	/// <param name="table">A free register.</param>
+	/// <param name="mark">Another free register.</param>
+	/// <param name="distance">How far before the table the register for it points.</param>
+	/// <param name="inside">Writes further code between the test and the marks.</param>
+	/// <param name="otherEnd">Where to go on if no mark is needed, unless it is behind the marks.</param>
+	private void WriteBarrier(Assembler c, AssemblerRegister64 address, AssemblerRegister64 table, AssemblerRegister64 mark, int distance, Action<Assembler>? inside = null, Label? otherEnd = null)
+	{
+		ulong flag = harness.Binary.GuardFlag + 0x10;
+		ulong marks = harness.Binary.GuardFlag + 0x1000;
+		Label end = c.CreateLabel();
+		Label retry = c.CreateLabel();
+		c.AddInstruction(Instruction.Create(Code.Cmp_rm32_imm8, LifterHarness.Global(flag), 0));
+		c.je(otherEnd ?? end);
+		inside?.Invoke(c);
+		c.mov(mark, address);
+		c.shr(mark, 12);
+		c.and(mark, 0x1FFFFF);
+		c.AddInstruction(Instruction.Create(Code.Lea_r64_m, table, LifterHarness.Global(marks - (ulong)distance)));
+		c.mov(rax, mark);
+		c.shr(rax, 6);
+		c.lea(table, __[table + rax * 8]);
+		c.prefetchw(__byte_ptr[table + distance]);
+		c.Label(ref retry);
+		c.mov(rax, __qword_ptr[table + distance]);
+		c.mov(address, rax);
+		c.bts(address, mark);
+		c.@lock.cmpxchg(__qword_ptr[table + distance], address);
+		c.jne(retry);
+		c.Label(ref end);
 	}
 
 	private LiftedMethod LiftWithGuard(Action<Assembler> more)
