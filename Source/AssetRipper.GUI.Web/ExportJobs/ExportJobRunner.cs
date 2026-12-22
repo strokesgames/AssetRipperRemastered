@@ -117,7 +117,7 @@ public sealed class ExportJobRunner
 			{
 				Logger.Error(LogCategory.Export, $"An export to '{this.destination}' is already running, so the export to '{destination}' was not started.");
 				control.Dispose();
-				return new ExportJobStatus(0, ExportJobState.Rejected, "", 0, 0, destination, "Another export is already running.");
+				return new ExportJobStatus(0, ExportJobState.Rejected, "", 0, 0, 0, destination, "Another export is already running.");
 			}
 			jobId++;
 			id = jobId;
@@ -139,7 +139,7 @@ public sealed class ExportJobRunner
 		{
 			// Execute handles every export failure itself. This only keeps the runner usable if the runner itself fails.
 			Logger.Error(LogCategory.Export, "The export job failed", ex);
-			result = new ExportJobStatus(id, ExportJobState.Failed, "", 0, 0, destination, ex.Message);
+			result = new ExportJobStatus(id, ExportJobState.Failed, "", 0, 0, 0, destination, ex.Message);
 		}
 		lock (gate)
 		{
@@ -171,7 +171,7 @@ public sealed class ExportJobRunner
 	{
 		if (control is null)
 		{
-			return finished ?? new ExportJobStatus(jobId, ExportJobState.Idle, "", 0, 0, destination, null);
+			return finished ?? new ExportJobStatus(jobId, ExportJobState.Idle, "", 0, 0, 0, destination, null);
 		}
 
 		ExportControlSnapshot snapshot = control.GetSnapshot();
@@ -182,7 +182,7 @@ public sealed class ExportJobRunner
 			ExportControlState.Completed => ExportJobState.Finalizing,
 			_ => ExportJobState.Running,
 		};
-		return new ExportJobStatus(jobId, state, snapshot.Phase, snapshot.Current, snapshot.Total, destination, null);
+		return new ExportJobStatus(jobId, state, snapshot.Phase, snapshot.Current, snapshot.Total, snapshot.Failed, destination, null);
 	}
 
 	private static ExportJobStatus Execute(int id, string destination, ExportControl control, Action<ExportControl, string> export)
@@ -245,7 +245,7 @@ public sealed class ExportJobRunner
 		if (failure is null)
 		{
 			Logger.Info(LogCategory.Export, $"Export finished: '{destination}'.");
-			return CreateFinalStatus(id, destination, control, ExportJobState.Succeeded, $"The export finished: '{destination}'.");
+			return CreateFinalStatus(id, destination, control, ExportJobState.Succeeded, $"The export finished: '{destination}'.{DescribeFailures(control)}");
 		}
 		if (failure is OperationCanceledException || !completed)
 		{
@@ -282,7 +282,7 @@ public sealed class ExportJobRunner
 		{
 			Logger.Error(LogCategory.Export, $"Could not move the export into '{staging.Destination}'. The exported files are in '{staging.StagingPath}'.", ex);
 			string outcome = failure is null ? "The export finished" : $"The export failed ({failure.Message})";
-			return CreateFinalStatus(id, destination, control, ExportJobState.Failed, $"{outcome}, but it could not be moved to '{staging.Destination}': {ex.Message} The exported files are in '{staging.StagingPath}'.");
+			return CreateFinalStatus(id, destination, control, ExportJobState.Failed, $"{outcome}, but it could not be moved to '{staging.Destination}': {ex.Message} The exported files are in '{staging.StagingPath}'.{(failure is null ? DescribeFailures(control) : "")}");
 		}
 
 		if (failure is not null)
@@ -291,12 +291,21 @@ public sealed class ExportJobRunner
 			return CreateFinalStatus(id, destination, control, ExportJobState.Failed, $"The export failed: {failure.Message} The partial output was moved to '{staging.Destination}'.");
 		}
 		Logger.Info(LogCategory.Export, $"Export finished in '{staging.Destination}'.");
-		return CreateFinalStatus(id, destination, control, ExportJobState.Succeeded, $"The export finished in '{staging.Destination}'.");
+		return CreateFinalStatus(id, destination, control, ExportJobState.Succeeded, $"The export finished in '{staging.Destination}'.{DescribeFailures(control)}");
 	}
 
 	private static ExportJobStatus CreateFinalStatus(int id, string destination, ExportControl control, ExportJobState state, string message)
 	{
 		ExportControlSnapshot snapshot = control.GetSnapshot();
-		return new ExportJobStatus(id, state, snapshot.Phase, snapshot.Current, snapshot.Total, destination, message);
+		return new ExportJobStatus(id, state, snapshot.Phase, snapshot.Current, snapshot.Total, snapshot.Failed, destination, message);
+	}
+
+	/// <summary>
+	/// The sentence that is added to the message of a finished export when some of its collections threw, or an empty string.
+	/// </summary>
+	private static string DescribeFailures(ExportControl control)
+	{
+		ExportControlSnapshot snapshot = control.GetSnapshot();
+		return snapshot.Failed == 0 ? "" : $" It is incomplete: {CollectionFailures.Describe(snapshot.Failed, snapshot.Attempted)}; see the log for the errors.";
 	}
 }

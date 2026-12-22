@@ -9,7 +9,7 @@ const app = createApp({
 			export_path: '',
 			export_path_has_files: false,
 			create_subfolder: false,
-			export_status: { id: 0, state: 'Idle', phase: '', current: 0, total: 0, destination: null, message: null },
+			export_status: { id: 0, state: 'Idle', phase: '', current: 0, total: 0, failed: 0, destination: null, message: null },
 			export_panel_visible: false,
 			export_job_seen: false,
 			export_submitting: false,
@@ -113,8 +113,8 @@ const app = createApp({
 				console.error('Error fetching data:', error);
 				status = null;
 			}
-			if (status !== null && status.id > this.export_start_id && (status.state === 'Cancelled' || status.state === 'Failed')) {
-				// Stay on this page, so the outcome stays visible.
+			if (status !== null && status.id > this.export_start_id && (status.state === 'Cancelled' || status.state === 'Failed' || status.failed > 0)) {
+				// Stay on this page, so the outcome stays visible, also when the export finished without some of its collections.
 				this.applyExportStatus(status);
 				return;
 			}

@@ -33,7 +33,7 @@ public enum ExportJobState
 	/// </summary>
 	Finalizing,
 	/// <summary>
-	/// The export finished and replaced the destination.
+	/// The export finished and replaced the destination. The status says whether some collections could not be exported.
 	/// </summary>
 	Succeeded,
 	/// <summary>

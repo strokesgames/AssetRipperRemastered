@@ -20,6 +20,8 @@ public sealed class ExportControl : IDisposable
 	private string phase = "";
 	private int current;
 	private int total;
+	private int failed;
+	private int attempted;
 
 	/// <summary>
 	/// Raised on the exporting thread after <see cref="ReportProgress(int, int)"/>, with the finished and total item counts.
@@ -184,6 +186,20 @@ public sealed class ExportControl : IDisposable
 	}
 
 	/// <summary>
+	/// Records how many export collections threw an exception. The counts are kept when the phase or its progress changes.
+	/// </summary>
+	/// <param name="failed">The number of collections that threw so far.</param>
+	/// <param name="attempted">The number of collections the export tries to write.</param>
+	public void ReportFailures(int failed, int attempted)
+	{
+		lock (gate)
+		{
+			this.failed = failed;
+			this.attempted = attempted;
+		}
+	}
+
+	/// <summary>
 	/// Records the description of the current export step. The progress counts are kept.
 	/// </summary>
 	/// <param name="phase">A short description, such as "Exporting assets".</param>
@@ -202,7 +218,7 @@ public sealed class ExportControl : IDisposable
 	{
 		lock (gate)
 		{
-			return new ExportControlSnapshot(state, waiting, phase, current, total);
+			return new ExportControlSnapshot(state, waiting, phase, current, total, failed, attempted);
 		}
 	}
 

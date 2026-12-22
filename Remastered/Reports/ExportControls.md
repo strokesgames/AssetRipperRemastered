@@ -16,7 +16,7 @@ While the export runs, a progress panel appears below the export buttons:
 - **Resume**, enabled while the export is pausing or paused;
 - **Cancel**, enabled while the export runs, is pausing or is paused. The export stops after the current step, its staging folder is deleted and the destination is not changed.
 
-When the export finishes, the page goes to the home page, as the plain form submission did. When it is cancelled or fails, the page stays on the Commands page and the panel shows the outcome. If the browser stops waiting for the export request before the export is over, the panel keeps following the export and the page only leaves once it has ended. Opening the Commands page while an export runs, for example in a second tab, shows the panel for that export.
+When the export finishes, the page goes to the home page, as the plain form submission did. When it is cancelled or fails, or when it finishes but some collections could not be exported, the page stays on the Commands page and the panel shows the outcome. If the browser stops waiting for the export request before the export is over, the panel keeps following the export and the page only leaves once it has ended. Opening the Commands page while an export runs, for example in a second tab, shows the panel for that export.
 
 Without scripts the forms submit normally and the export behaves as described below, without the panel.
 
@@ -41,7 +41,7 @@ While such a request is in progress, these routes answer immediately:
 All four return the job status as JSON with `Cache-Control: no-store`. A request that does not apply to the current state (pausing when nothing runs, resuming a running export, cancelling a finished one) changes nothing and returns the status, so the requests are idempotent:
 
 ```json
-{"id":3,"state":"Paused","phase":"Exporting assets","current":120,"total":4031,"destination":"/home/me/Exports/Game","message":null}
+{"id":3,"state":"Paused","phase":"Exporting assets","current":120,"total":4031,"failed":0,"destination":"/home/me/Exports/Game","message":null}
 ```
 
 | Field | Meaning |
@@ -50,8 +50,9 @@ All four return the job status as JSON with `Cache-Control: no-store`. A request
 | `state` | `Idle`, `Running`, `Pausing`, `Paused`, `Cancelling`, `Finalizing`, `Succeeded`, `Cancelled` or `Failed` |
 | `phase` | The current step |
 | `current`, `total` | Finished and total export collections; `total` is 0 while it is not known |
+| `failed` | The number of export collections that threw an exception so far. The other collections are exported, so a job can be `Succeeded` with `failed` above 0; its result is then incomplete |
 | `destination` | The export folder as requested |
-| `message` | The outcome of a finished job, including where its files are when they could not be moved into place |
+| `message` | The outcome of a finished job, including how many collections could not be exported and where its files are when they could not be moved into place |
 
 `Pausing` means a pause was requested and the export is still writing its current collection; `Paused` means it has stopped. `Finalizing` means the export is complete and its folder is being moved into place; it can no longer be paused or cancelled.
 
@@ -80,7 +81,18 @@ Only one export runs at a time. Starting a second export while one runs logs an 
 
 The safe points are between export collections, after preparation and before every post-exporter. An export collection is written completely before the export pauses or stops, so a staging folder never holds a half-written file from a cancel.
 
-The upstream export loops are not changed. `ExportHandler.Export` gets an overload with an optional `ExportControl`; the existing three-argument method calls it with `null`, and with `null` nothing is subscribed and no checkpoint runs, so exports without a control are identical to before. With a control, `ProjectExportControl` subscribes to `ProjectExporter`'s existing events (`EventExportPreparationStarted`, `EventExportPreparationFinished`, `EventExportStarted`, `EventExportProgressUpdated`) and adds a checkpoint before each post-exporter. `PrimaryContentExporter` had no progress event, so it gained `EventExportProgressUpdated`, raised after every collection like `ProjectExporter`'s.
+The loops of `ProjectExporter` and `PrimaryContentExporter` do not know the control; it follows them through their events. The fork changed the loops for one thing, collections that throw (see [Collections that throw](#collections-that-throw)). `ExportHandler.Export` gets an overload with an optional `ExportControl`; the existing three-argument method calls it with `null`, and with `null` nothing is subscribed and no checkpoint runs, so exports without a control are identical to before. With a control, `ProjectExportControl` subscribes to `ProjectExporter`'s existing events (`EventExportPreparationStarted`, `EventExportPreparationFinished`, `EventExportStarted`, `EventExportProgressUpdated`) and to `EventExportCollectionFailed`, and adds a checkpoint before each post-exporter. `PrimaryContentExporter` had no progress event, so it gained `EventExportProgressUpdated`, raised after every collection like `ProjectExporter`'s.
+
+### Collections that throw
+
+A collection that throws an exception does not end the export. Both exporters log the exception, count the collection and go on with the next one. `CollectionFailures` keeps the count, and `EventExportCollectionFailed` passes it to `ExportControl.ReportFailures`, from where it reaches the `failed` field of the status. A cancelled export, exhausted memory and a full disk still end the export at once (`ExportFailure`).
+
+After the last collection, one warning sums the failures up, for example "3 of 120 collections could not be exported; see the errors above." What follows depends on the count:
+
+- **Some collections threw.** The export goes on with the post-exporters and finishes. The job is `Succeeded`, and its message says that the result is incomplete and states the count. A Unity package export writes the new package.
+- **Every attempted collection threw.** The exporter throws `EveryCollectionFailedException`, so the export ends like any other failed one: no post-exporter runs, and the job is `Failed`. A Unity package export keeps an existing package.
+
+A collection whose export only returns `false` is not counted. Its exporter found nothing it could write, for example because a resource file is missing. That is logged as a warning, as it always was.
 
 ### Export job runner
 
@@ -100,7 +112,7 @@ After the export delegate returns, the runner calls one last checkpoint, so a pa
 
 - **Success.** If the destination exists, it is renamed to `<name>.old-<random>`, the staging folder is renamed to the destination, and the old folder is deleted. If the second rename fails, the old folder is renamed back, so the destination never ends up missing. Renames are retried a few times because virus scanners and indexers briefly lock new files. If the destination cannot be replaced, the job fails and its message names the staging folder that holds the complete export.
 - **Cancel.** The staging folder is deleted. The destination is never touched. Parent folders that were created for the export are removed again if they are still empty (a non-recursive delete, so a folder with content is never removed).
-- **Failure.** When the export throws, the partial output is moved into place exactly like a finished export, and the job reports `Failed` with the exception message. This keeps the end state of a failed export the same as before staging existed: the old code deleted the destination (after consent) and exported into it, so a failed export left its partial output at the destination, which matters, for example, when only a post-exporter failed. If the move fails, the partial output stays in the staging folder and the message says where. The exception is logged as an error.
+- **Failure.** A collection that throws does not fail the export (see [Collections that throw](#collections-that-throw)). The export fails when something outside the collections throws, such as a post-exporter, when the memory or the disk is full, or when every collection threw. The partial output is then moved into place exactly like a finished export, and the job reports `Failed` with the exception message. This keeps the end state of a failed export the same as before staging existed: the old code deleted the destination (after consent) and exported into it, so a failed export left its partial output at the destination, which matters, for example, when only a post-exporter failed. If the move fails, the partial output stays in the staging folder and the message says where. The exception is logged as an error.
 
 The consent prompt is unchanged and still comes before the export starts; declining it still aborts without changing anything. The difference is that the old destination is now deleted only after the new export is complete. Consent covers the content the destination had when the export started: if the destination was empty or missing then but has content when the export finishes, it is not replaced, and the job fails with the export left in its staging folder.
 
@@ -124,6 +136,8 @@ Only the destination, the staging folder, the temporary `.old-` folder and paren
 - `AssetRipper.GUI.Web.Tests/ExportJobs/ExportStagingTests`: staging folder placement (also with a trailing separator), commit with and without an existing destination, a commit that cannot move the export into place restores the previous destination and keeps the staging folder (Windows only, where an open file blocks the rename), discard keeps the destination byte-identical, created parent folders are removed only while empty, content added during the export is not replaced, file and root destinations are refused.
 - `AssetRipper.GUI.Web.Tests/ExportJobs/ExportJobRunnerTests`: status transitions through `Running`, `Pausing`, `Paused` and `Succeeded`, a second export is rejected while one runs, cancel keeps an existing destination byte-identical and removes the staging folder, cancel while paused, cancel during the last step, the failure behavior described above, a root destination, and concurrent status reads and control requests from several threads.
 - `AssetRipper.GUI.Web.Tests/ExportJobs/ExportJobIntegrationTests`: the runner around real Unity project and primary content exports on disk: a finished export replaces the destination, a cancel after the first collection leaves the destination unchanged, and a paused primary content export resumes and finishes.
+- `AssetRipper.Export.Tests/ExportFailures/CollectionFailuresTests`: both exporters count the collections that throw and not the ones that return `false`, fail only after the last collection when every one threw, and log one closing warning.
+- `AssetRipper.GUI.Web.Tests/ExportJobs/IncompleteExportTests`: a partly and a completely failed Unity project, primary content and Unity package export through the runner (state, count, message, files, the existing package), the count while the export runs, a cancel after failures, and the panel and script of the Commands page.
 - `AssetRipper.GUI.Web.Tests/ExportJobs/ExportJobEndpointsTests`: the JSON field names and the state as a string, the no-cache header, control requests without a running export, and the progress panel's markup (hidden without scripts, localized buttons that do not submit forms).
 
 ## Validation with a real game

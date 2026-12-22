@@ -27,6 +27,7 @@ internal class ExportJobEndpointsTests
 			await Assert.That(json.GetProperty("phase").ValueKind).IsEqualTo(JsonValueKind.String);
 			await Assert.That(json.GetProperty("current").ValueKind).IsEqualTo(JsonValueKind.Number);
 			await Assert.That(json.GetProperty("total").ValueKind).IsEqualTo(JsonValueKind.Number);
+			await Assert.That(json.GetProperty("failed").GetInt32()).IsEqualTo(expected.Failed);
 			await Assert.That(json.TryGetProperty("destination", out _)).IsTrue();
 			await Assert.That(json.TryGetProperty("message", out _)).IsTrue();
 			await Assert.That(json.TryGetProperty("IsActive", out _) || json.TryGetProperty("isActive", out _)).IsFalse();

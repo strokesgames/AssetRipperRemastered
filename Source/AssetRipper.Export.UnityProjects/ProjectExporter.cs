@@ -11,6 +11,10 @@ public sealed partial class ProjectExporter
 	public event Action? EventExportPreparationFinished;
 	public event Action? EventExportStarted;
 	public event Action<int, int>? EventExportProgressUpdated;
+	/// <summary>
+	/// Raised after an export collection threw, with the number of collections that threw so far and the number being exported.
+	/// </summary>
+	public event Action<int, int>? EventExportCollectionFailed;
 	public event Action? EventExportFinished;
 
 	private readonly ObjectHandlerStack<IAssetExporter> assetExporterStack = new();
@@ -81,6 +85,7 @@ public sealed partial class ProjectExporter
 		ProjectAssetContainer container = new ProjectAssetContainer(this, options, fileCollection.FetchAssets(), collections);
 		int exportableCount = collections.Count(c => c.Exportable);
 		int currentExportable = 0;
+		CollectionFailures failures = new(exportableCount);
 
 		for (int i = 0; i < collections.Count; i++)
 		{
@@ -97,7 +102,8 @@ public sealed partial class ProjectExporter
 				}
 				catch (Exception ex) when (ExportFailure.IsLimitedToOneCollection(ex))
 				{
-					Logger.Error(LogCategory.ExportProgress, $"An exception was thrown while exporting '{collection.Name}'", ex);
+					failures.Add(collection.Name, ex);
+					EventExportCollectionFailed?.Invoke(failures.Count, exportableCount);
 					exportedSuccessfully = false;
 				}
 				if (!exportedSuccessfully)
@@ -107,6 +113,7 @@ public sealed partial class ProjectExporter
 			}
 			EventExportProgressUpdated?.Invoke(i, collections.Count);
 		}
+		failures.Finish();
 		EventExportFinished?.Invoke();
 	}
 

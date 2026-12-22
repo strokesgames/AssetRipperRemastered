@@ -144,6 +144,7 @@
     "export_failed": "The export failed.",
     "export_in_progress": "Exporting Asset Files\n{0}%\n{1}/{2}",
     "export_in_progress_no_file_count_yet": "Exporting Asset Files\n0.0%\n?/?",
+    "export_incomplete": "The export finished, but some assets could not be exported.",
     "export_pause": "Pause",
     "export_paused": "Paused. The export continues from here when it is resumed.",
     "export_pausing": "Pausing the export after the current step...",

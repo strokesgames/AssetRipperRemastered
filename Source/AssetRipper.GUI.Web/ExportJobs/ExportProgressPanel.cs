@@ -28,6 +28,7 @@ public static class ExportProgressPanel
 					new Span(writer).WithCustomAttribute("v-else-if", "export_status.state === 'Cancelling'").Close(Localization.ExportCancelling);
 					new Span(writer).WithCustomAttribute("v-else-if", "export_status.state === 'Cancelled'").Close(Localization.ExportCancelled);
 					new Span(writer).WithCustomAttribute("v-else-if", "export_status.state === 'Failed'").Close(Localization.ExportFailed);
+					new Span(writer).WithCustomAttribute("v-else-if", "export_status.state === 'Succeeded' && export_status.failed > 0").Close(Localization.ExportIncomplete);
 					new Span(writer).WithCustomAttribute("v-else-if", "export_status.state === 'Succeeded'").Close(Localization.ExportComplete);
 					new Span(writer).WithCustomAttribute("v-else").Close("{{ export_status.phase }}");
 					new Span(writer).WithClass("ms-2 text-muted").WithCustomAttribute("v-if", "export_job_seen && export_status.total > 0").Close("{{ export_status.current }} / {{ export_status.total }}");

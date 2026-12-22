@@ -52,6 +52,11 @@ public sealed class PrimaryContentExporter
 	/// </summary>
 	public event Action<int, int>? EventExportProgressUpdated;
 
+	/// <summary>
+	/// Raised after an export collection threw, with the number of collections that threw so far and the number being exported.
+	/// </summary>
+	public event Action<int, int>? EventExportCollectionFailed;
+
 	private readonly ObjectHandlerStack<IContentExtractor> exporters = new();
 	private readonly GameData gameData;
 
@@ -137,6 +142,8 @@ public sealed class PrimaryContentExporter
 	public void Export(GameBundle fileCollection, FullConfiguration settings, FileSystem fileSystem)
 	{
 		List<ExportCollectionBase> collections = CreateCollections(fileCollection);
+		int exportableCount = collections.Count(c => c.Exportable);
+		CollectionFailures failures = new(exportableCount);
 
 		for (int i = 0; i < collections.Count; i++)
 		{
@@ -151,7 +158,8 @@ public sealed class PrimaryContentExporter
 				}
 				catch (Exception ex) when (ExportFailure.IsLimitedToOneCollection(ex))
 				{
-					Logger.Error(LogCategory.ExportProgress, $"An exception was thrown while exporting '{collection.Name}'", ex);
+					failures.Add(collection.Name, ex);
+					EventExportCollectionFailed?.Invoke(failures.Count, exportableCount);
 					exportedSuccessfully = false;
 				}
 				if (!exportedSuccessfully)
@@ -161,6 +169,7 @@ public sealed class PrimaryContentExporter
 			}
 			EventExportProgressUpdated?.Invoke(i, collections.Count);
 		}
+		failures.Finish();
 	}
 
 	private List<ExportCollectionBase> CreateCollections(GameBundle fileCollection)

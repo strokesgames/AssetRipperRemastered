@@ -10,6 +10,7 @@ namespace AssetRipper.GUI.Web.ExportJobs;
 /// <param name="Phase">A short description of the current export step.</param>
 /// <param name="Current">The number of finished items in the current phase.</param>
 /// <param name="Total">The number of items in the current phase, or 0 when it is not known.</param>
+/// <param name="Failed">The number of export collections that could not be exported because an exception was thrown.</param>
 /// <param name="Destination">The export destination as it was requested, or null before the first export.</param>
 /// <param name="Message">The outcome of a finished job, or why a request was rejected.</param>
 public sealed record ExportJobStatus(
@@ -18,6 +19,7 @@ public sealed record ExportJobStatus(
 	[property: JsonPropertyName("phase")] string Phase,
 	[property: JsonPropertyName("current")] int Current,
 	[property: JsonPropertyName("total")] int Total,
+	[property: JsonPropertyName("failed")] int Failed,
 	[property: JsonPropertyName("destination")] string? Destination,
 	[property: JsonPropertyName("message")] string? Message)
 {
