@@ -18,11 +18,7 @@ internal static class MeshPreparation
 	/// <param name="blendShapes">The blend shapes that the mesh gets in the file.</param>
 	public static MeshData Prepare(MeshData meshData, BlendShapes? blendShapes)
 	{
-		if (meshData.HasTangents && meshData.Tangents.Any(tangent => !HasDirection(tangent)))
-		{
-			meshData = meshData with { Tangents = Array.ConvertAll(meshData.Tangents, tangent => HasDirection(tangent) ? tangent : new Vector4(Vector3.UnitX, 1)) };
-		}
-
+		meshData = RepairTangents(meshData);
 		VertexSeparator separator = new(meshData);
 		if (blendShapes is not null)
 		{
@@ -33,6 +29,18 @@ internal static class MeshPreparation
 			SeparateCorners(meshData, blendShapes, separator);
 		}
 		return meshData with { Vertices = separator.Vertices };
+	}
+
+	/// <summary>
+	/// Gives a direction to every tangent that has none. This is all that a mesh needs that never changes.
+	/// </summary>
+	public static MeshData RepairTangents(MeshData meshData)
+	{
+		if (!meshData.HasTangents || meshData.Tangents.All(HasDirection))
+		{
+			return meshData;
+		}
+		return meshData with { Tangents = Array.ConvertAll(meshData.Tangents, tangent => HasDirection(tangent) ? tangent : new Vector4(Vector3.UnitX, 1)) };
 	}
 
 	/// <summary>

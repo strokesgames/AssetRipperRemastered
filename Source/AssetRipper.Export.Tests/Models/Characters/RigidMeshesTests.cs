@@ -1,5 +1,6 @@
 using AssetRipper.Export.Configuration;
 using AssetRipper.SourceGenerated.Classes.ClassID_21;
+using AssetRipper.SourceGenerated.Classes.ClassID_23;
 using AssetRipper.SourceGenerated.Classes.ClassID_4;
 using AssetRipper.SourceGenerated.Classes.ClassID_43;
 using AssetRipper.SourceGenerated.Extensions;
@@ -40,6 +41,41 @@ internal class RigidMeshesTests
 			await Assert.That(string.Join(' ', nodes.Select(node => node.Mesh.LogicalIndex))).IsEqualTo(expected);
 			await Assert.That(string.Join(' ', nodes.Select(node => node.Mesh.Primitives.Single().Material.Name))).IsEqualTo("Red Red Blue Red Red");
 			await Assert.That(string.Join(' ', nodes.Select(node => node.Mesh.Primitives.Single().GetVertexAccessor("POSITION").AsVector3Array().Max(position => position.Y)))).IsEqualTo("1 1 1 1 2");
+		}
+	}
+
+	/// <summary>
+	/// SharpGLTF leaves out every triangle that has a tangent without a direction. In one scene of an installed game, that was every
+	/// 25th triangle.
+	/// </summary>
+	[Test]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task ATangentWithoutADirectionDoesNotCostTheTriangle(bool isStatic)
+	{
+		ModelTestGame game = new();
+		MeshData data = ModelTestGame.CreateTriangles(new(0, 0, 0), new(0, 1, 0), new(1, 0, 0), new(2, 0, 0), new(2, 1, 0), new(3, 0, 0)) with
+		{
+			Normals = Enumerable.Repeat(Vector3.UnitZ, 6).ToArray(),
+			Tangents = [new(0, 1, 0, 1), new(0, 1, 0, 1), new(0, 1, 0, 1), new(0, 1, 0, 1), default, new(0, 1, 0, 1)],
+		};
+		ITransform water = game.CreateObject("Water");
+		IMeshRenderer renderer = game.AddMesh(water, game.CreateMesh("WaterMesh", data));
+		if (isStatic)
+		{
+			renderer.StaticBatchInfo_C25!.SubMeshCount = 1;
+		}
+		string name = game.CreatePrefab(water).Name;
+		FullConfiguration settings = new();
+		settings.ExportSettings.IncludeCharactersInModels = true;
+
+		ModelRoot file = ModelTestGame.ReadModel(game.Export(settings), name);
+
+		MeshPrimitive primitive = file.LogicalMeshes.Single().Primitives.Single();
+		using (Assert.Multiple())
+		{
+			await Assert.That(primitive.GetTriangleIndices().Count()).IsEqualTo(2);
+			await Assert.That(primitive.GetVertexAccessor("TANGENT").AsVector4Array().Count(tangent => MathF.Abs(tangent.Y) == 1)).IsEqualTo(5).Because("the others keep their direction");
 		}
 	}
 

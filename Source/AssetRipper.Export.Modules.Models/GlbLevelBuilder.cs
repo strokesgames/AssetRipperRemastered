@@ -2,6 +2,7 @@
 using AssetRipper.Assets.Collections;
 using AssetRipper.Assets.Generics;
 using AssetRipper.Export.Modules.Models.Characters;
+using AssetRipper.Export.Modules.Models.Characters.Skins;
 using AssetRipper.Export.Modules.Textures;
 using AssetRipper.Numerics;
 using AssetRipper.Primitives;
@@ -221,6 +222,10 @@ public static class GlbLevelBuilder
 			}
 			else if (MeshData.TryMakeFromMesh(mesh, out meshData))
 			{
+				if (Characters is not null)
+				{
+					meshData = MeshPreparation.RepairTangents(meshData);
+				}
 				MeshCache.Add(mesh, meshData);
 				return true;
 			}
