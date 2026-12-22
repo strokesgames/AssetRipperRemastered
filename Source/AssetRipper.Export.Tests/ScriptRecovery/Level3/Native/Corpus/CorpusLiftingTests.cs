@@ -36,8 +36,9 @@ internal class CorpusLiftingTests
 		CorpusRuntime runtime = new(GetInput("HELPERS"), GetInput("VERSION"));
 		CorpusCallingConvention convention = new(image.Platform, game);
 		LifterServices services = new(game.Model, image, runtime, runtime, game, game, game, convention, new CorpusCalleeResolver(game.Model, game, convention));
-		MethodCodeReader reader = new(image, UnwindTables.Create(image), EngineLimits.Default);
-		MethodLifter lifter = new(services);
+		IUnwindTable unwindTable = UnwindTables.Create(image);
+		MethodCodeReader reader = new(image, unwindTable, EngineLimits.Default);
+		MethodLifter lifter = new(services, unwindTable, EngineLimits.Default);
 		OriginalCode original = new(GetInput("MANAGED"));
 
 		ConcurrentDictionary<ManagedMethod, Outcome> outcomes = new();

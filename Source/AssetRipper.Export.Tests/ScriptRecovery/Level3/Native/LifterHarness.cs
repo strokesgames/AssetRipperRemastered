@@ -31,6 +31,11 @@ internal sealed class LifterHarness
 	public LifterServices Services { get; set; }
 
 	/// <summary>
+	/// The extent of the functions, if it is not that of the methods in the <see cref="SampleBinary"/>.
+	/// </summary>
+	public IUnwindTable? UnwindTable { get; set; }
+
+	/// <summary>
 	/// The factory of the next method that is lifted.
 	/// </summary>
 	public TermFactory Terms { get; set; } = new(EngineLimits.Default);
@@ -60,7 +65,7 @@ internal sealed class LifterHarness
 	/// </summary>
 	public LiftedMethod Lift(ManagedMethod method)
 	{
-		return new MethodLifter(Services).Lift(method, Binary.Read(Binary.GetAddress(method)!.Value), Terms);
+		return new MethodLifter(Services, new SampleUnwindTable(Binary), EngineLimits.Default).Lift(method, Binary.Read(Binary.GetAddress(method)!.Value), Terms);
 	}
 
 	/// <summary>
@@ -84,7 +89,7 @@ internal sealed class LifterHarness
 			image.Add(CodeAddress, stream.ToArray(), true);
 			services = services with { Image = image };
 		}
-		LiftedMethod lifted = new MethodLifter(services).Lift(Game.FindMethod(type, name), code, Terms);
+		LiftedMethod lifted = new MethodLifter(services, UnwindTable ?? new SampleUnwindTable(Binary), EngineLimits.Default).Lift(Game.FindMethod(type, name), code, Terms);
 		return LiftedMethodValidator.FindProblem(lifted) is { } problem ? throw new InvalidOperationException(problem) : lifted;
 	}
 
@@ -158,6 +163,18 @@ internal sealed class LifterHarness
 		more?.Invoke();
 		assembler.AddInstruction(Instruction.Create(Code.Mov_rm8_imm8, Global(Binary.GuardFlag), 1));
 		assembler.Label(ref loaded);
+	}
+
+	/// <summary>
+	/// The unwind information that the methods of the binary would have.
+	/// </summary>
+	private sealed class SampleUnwindTable(SampleBinary binary) : IUnwindTable
+	{
+		public UnwindLookup Find(ulong address, out UnwindEntry? entry)
+		{
+			entry = binary.GetOwners(address).IsEmpty ? null : new UnwindEntry(binary.Read(address).Ranges, false);
+			return entry is null ? UnwindLookup.Missing : UnwindLookup.Found;
+		}
 	}
 
 	/// <summary>

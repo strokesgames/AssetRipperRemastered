@@ -18,6 +18,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 internal sealed class NativeEvaluator
 {
 	private readonly LifterServices services;
+	private readonly SilentDivisions silentDivisions;
 	private readonly TermFactory terms;
 	private readonly ManagedMethod method;
 	private readonly ControlFlowGraph graph;
@@ -27,6 +28,7 @@ internal sealed class NativeEvaluator
 	private readonly IdiomPass idioms;
 	private NativeState state;
 	private bool hasUnprovenDivision;
+	private int silentCallCount;
 
 	/// <summary>
 	/// The number of guards on the way after which the method has two copies of its rest.
@@ -38,13 +40,15 @@ internal sealed class NativeEvaluator
 	/// </summary>
 	/// <param name="services">What is known about the game.</param>
 	/// <param name="writeBarriers">The write barriers of which the method may contain copies.</param>
+	/// <param name="silentDivisions">The methods that can fail although their callers do not expect it.</param>
 	/// <param name="terms">The factory of the method.</param>
 	/// <param name="method">The method.</param>
 	/// <param name="graph">Its code.</param>
 	/// <param name="decisions">Which way to go at the first guards that <see cref="SplitCount"/> counts. The others are skipped.</param>
-	public NativeEvaluator(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, ImmutableArray<bool> decisions)
+	public NativeEvaluator(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, SilentDivisions silentDivisions, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, ImmutableArray<bool> decisions)
 	{
 		this.services = services;
+		this.silentDivisions = silentDivisions;
 		this.terms = terms;
 		this.method = method;
 		this.graph = graph;
@@ -77,7 +81,7 @@ internal sealed class NativeEvaluator
 			}
 			address = Leave(block, out exit);
 		}
-		if (hasUnprovenDivision && recorder.Effects.Any(e => e.Kind is not EffectKind.ThrowIf))
+		if (hasUnprovenDivision && recorder.Effects.Count(e => e.Kind is not EffectKind.ThrowIf) > silentCallCount)
 		{
 			throw new StubException(StubReason.UnprovenDivision, "the order of the exception and other effects is not known");
 		}
@@ -170,14 +174,22 @@ internal sealed class NativeEvaluator
 		ValueRules.CheckExpressible(isOverflow);
 		if (!IsImpossible(isByZero) || !IsImpossible(isOverflow))
 		{
-			if (services.Image.Platform is NativePlatform.SystemV)
-			{
-				throw new StubException(StubReason.UnprovenDivision);
-			}
-			hasUnprovenDivision = true;
+			AddUnprovenDivision(null);
 		}
 		recorder.ThrowIf((long)instruction.IP, isByZero, RuntimeException.DivideByZero);
 		recorder.ThrowIf((long)instruction.IP, isOverflow, RuntimeException.Overflow);
+	}
+
+	/// <summary>
+	/// Notes that the method can fail at a place where its compiler did not expect it.
+	/// </summary>
+	private void AddUnprovenDivision(string? detail)
+	{
+		if (services.Image.Platform is NativePlatform.SystemV)
+		{
+			throw new StubException(StubReason.UnprovenDivision, detail);
+		}
+		hasUnprovenDivision = true;
 	}
 
 	private bool IsImpossible(Term condition)
@@ -211,6 +223,12 @@ internal sealed class NativeEvaluator
 		if (services.Methods.GetOwners(target).IsEmpty)
 		{
 			throw new StubException(StubReason.UnknownNativeFunction, $"0x{target:x}");
+		}
+		if (silentDivisions.Contains(target))
+		{
+			// The same holds for a call that can only fail with a division.
+			AddUnprovenDivision("in a called method");
+			silentCallCount++;
 		}
 		int calleeStackPointer = state.GetStackPointer() - (isTailCall ? 0 : StackFrame.ReturnAddressSize);
 		CallArguments arguments = new(terms, state, services.Types, calleeStackPointer);

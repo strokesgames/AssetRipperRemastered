@@ -5,17 +5,25 @@ using System.Collections.Immutable;
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
 /// <summary>
-/// Lifts x86-64 methods. It keeps nothing between two methods, so any number of threads can use it.
+/// Lifts x86-64 methods. Any number of threads can use it, and what it remembers does not depend on the order of the methods.
 /// </summary>
 internal sealed class MethodLifter : IMethodLifter
 {
 	private readonly LifterServices services;
 	private readonly ImmutableArray<WriteBarrierCode> writeBarriers;
+	private readonly SilentDivisions silentDivisions;
 
-	public MethodLifter(LifterServices services)
+	/// <summary>
+	/// Creates the lifter of a game.
+	/// </summary>
+	/// <param name="services">What is known about the game.</param>
+	/// <param name="unwindTable">Where the functions of the binary start and end.</param>
+	/// <param name="limits">The limits for the methods that a lifted method calls.</param>
+	public MethodLifter(LifterServices services, IUnwindTable unwindTable, EngineLimits limits)
 	{
 		this.services = services;
 		writeBarriers = WriteBarrierCode.FindAll(services);
+		silentDivisions = new SilentDivisions(services.Image, unwindTable, services.Helpers, services.Methods, limits);
 	}
 
 	/// <inheritdoc/>
@@ -36,7 +44,7 @@ internal sealed class MethodLifter : IMethodLifter
 			{
 				throw new StubException(StubReason.PassLimit);
 			}
-			NativeEvaluator evaluator = new(services, writeBarriers, terms, method, graph, decisions);
+			NativeEvaluator evaluator = new(services, writeBarriers, silentDivisions, terms, method, graph, decisions);
 			LiftedBlock block = evaluator.Run();
 			result ??= block;
 			if (!AreSame(result, block))
