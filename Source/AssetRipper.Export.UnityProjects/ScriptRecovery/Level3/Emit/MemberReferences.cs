@@ -34,10 +34,15 @@ internal static class MemberReferences
 	/// <summary>
 	/// An operand as the module of an importer refers to it. Operands that are not metadata stay as they are.
 	/// </summary>
+	/// <remarks>
+	/// The fields of the module itself stay definitions, as its types and methods do. The importer would make references out of them,
+	/// which have a copy of the name, and an export still renames fields behind properties and events after the bodies are recovered.
+	/// </remarks>
 	public static object? Import(ReferenceImporter importer, object? operand)
 	{
 		return operand switch
 		{
+			FieldDefinition field when field.DeclaringModule == importer.TargetModule => field,
 			ITypeDefOrRef type => importer.ImportType(type),
 			IFieldDescriptor { Signature: not null } field and not MemberReference { IsMethod: true } => importer.ImportField(field),
 			IMethodDescriptor method => importer.ImportMethod(method),

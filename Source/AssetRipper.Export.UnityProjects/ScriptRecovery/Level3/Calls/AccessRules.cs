@@ -60,12 +60,17 @@ internal sealed class AccessRules : IAccessRules
 	/// <inheritdoc/>
 	/// <remarks>
 	/// The methods of a generated class may use the fields of that class, and an accessor may use the field that the compiler made for
-	/// its property.
+	/// its property. The field behind an event has the name of the event, which means the field only inside the type.
 	/// </remarks>
 	public bool IsCompilerGenerated(ManagedMethod from, ManagedField field)
 	{
+		TypeDefinition owner = field.Definition.DeclaringType!;
+		if (owner.Events.Any(e => e.Name == field.Definition.Name) && !IsInside(from.Definition.DeclaringType!, owner))
+		{
+			return true;
+		}
 		return !SourceNames.CanName(field.Definition)
-			&& !AreInOneGeneratedType(from.Definition, field.Definition.DeclaringType)
+			&& !AreInOneGeneratedType(from.Definition, owner)
 			&& !IsAccessorOf(from.Definition, field.Definition);
 	}
 
