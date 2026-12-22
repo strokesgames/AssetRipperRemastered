@@ -1,6 +1,7 @@
 ﻿using AsmResolver.DotNet;
 using AssetRipper.Export.Scripts;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.JustMakeItCompile;
+using AssetRipper.Export.UnityProjects.Scripts.AssemblyDefinitions;
 using AssetRipper.Import.Configuration;
 using AssetRipper.Import.Logging;
 using AssetRipper.Import.Structure.Assembly;
@@ -86,6 +87,29 @@ internal class ScriptDecompiler
 		{
 			Logger.Error(exception);
 		}
+	}
+
+	/// <summary>
+	/// The names of the assemblies that the code and the attributes of an assembly use.
+	/// </summary>
+	/// <remarks>
+	/// Cpp2IL does not add the assemblies a type uses to <see cref="ModuleDefinition.AssemblyReferences"/>, so for an IL2CPP game they come
+	/// from the written module. Decompiling the assembly has already written it, and the resolver keeps the result. The written module
+	/// lacks the assemblies that only attribute arguments refer to, see <see cref="AttributeArgumentReferences"/>.
+	/// </remarks>
+	public IReadOnlyCollection<string> GetUsedAssemblies(AssemblyDefinition assembly)
+	{
+		HashSet<string> names = new(StringComparer.Ordinal);
+		try
+		{
+			names.UnionWith(assemblyResolver.Resolve(assembly).AssemblyReferences.Select(reference => reference.Name));
+			names.UnionWith(AttributeArgumentReferences.Find(assembly));
+		}
+		catch (Exception exception)
+		{
+			Logger.Error(LogCategory.Export, $"The references of {assembly.Name} could not be read.", exception);
+		}
+		return names;
 	}
 
 	private sealed class CustomWholeProjectDecompiler(DecompilerSettings settings, ILSpyAssemblyResolver assemblyResolver, FileSystem fileSystem, bool shelled, Func<string, bool> isDecompiledAssembly) : ILSpyWholeProjectDecompiler(settings, assemblyResolver, NullProjectFileWriter.Instance, fileSystem)

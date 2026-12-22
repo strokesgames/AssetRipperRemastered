@@ -5,7 +5,10 @@ namespace AssetRipper.Export.UnityProjects.Scripts.AssemblyDefinitions;
 
 public static class AssemblyDefinitionExporter
 {
-	public static void Export(AssemblyDefinitionDetails details, FileSystem fileSystem, Dictionary<string, UnityGuid> referenceAssemblies)
+	/// <param name="usedAssemblies">
+	/// The assemblies the code uses, or null. The module in memory does not list them all if Cpp2IL built it.
+	/// </param>
+	public static void Export(AssemblyDefinitionDetails details, FileSystem fileSystem, Dictionary<string, UnityGuid> referenceAssemblies, IEnumerable<string>? usedAssemblies = null)
 	{
 		string assetPath = fileSystem.Path.Join(details.OutputFolder, $"{details.AssemblyName}.asmdef");
 
@@ -21,6 +24,13 @@ public static class AssemblyDefinitionExporter
 				}
 
 				asset.References.Add(reference.Name);
+			}
+		}
+		foreach (string name in usedAssemblies ?? [])
+		{
+			if (!referenceAssemblies.ContainsKey(name) && !asset.References.Contains(name))
+			{
+				asset.References.Add(name);
 			}
 		}
 

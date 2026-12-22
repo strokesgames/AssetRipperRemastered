@@ -124,7 +124,8 @@ public sealed class ScriptExportCollection : ScriptExportCollectionBase
 				//    see: https://docs.unity3d.com/2017.3/Documentation/Manual/ScriptCompilationAssemblyDefinitionFiles.html
 				if (!ReferenceAssemblies.IsPredefinedAssembly(details.AssemblyName))
 				{
-					AssemblyDefinitionExporter.Export(details, fileSystem, AssetExporter.ReferenceAssemblyDictionary);
+					IEnumerable<string>? usedAssemblies = details.Assembly is null ? null : AssetExporter.Decompiler.GetUsedAssemblies(details.Assembly);
+					AssemblyDefinitionExporter.Export(details, fileSystem, AssetExporter.ReferenceAssemblyDictionary, usedAssemblies);
 				}
 			}
 		}
