@@ -72,7 +72,7 @@ The cast follows the compiler's rules for protected access: it is added for fiel
 | Problem | Where seen | Effect |
 |---|---|---|
 | Scene root object order is not preserved | All exports for Unity 2021.3 (64 of 86 roots in place). Unity 2022+ does not serialize root order. | Hierarchy order differs, content is the same |
-| A dynamic TMP font asset's atlas texture reference does not resolve in IL2CPP exports | Corpus `LiberationSans SDF` copy referenced by `TMPBadge` | The asset reference shows as missing, and TMP disables that one world-space text when the scene loads |
+| The atlas of a dynamic TMP font asset that still holds characters is an image file | Corpus for Unity 2022.3, `CorpusConsola SDF` (42 glyphs) and `Anton SDF` (2 glyphs) | The characters in the atlas are there, but the image is not imported as the Alpha8 texture the font asset was made with. Unity 2022.3 does add characters to these fonts (42 to 45 and 2 to 8 glyphs), but into a texture that stays BC7. Whether the new characters look right was not checked. Atlases without characters are not affected, see [below](#empty-font-atlases). |
 | Folder loading ignores APK files | Headless and GUI "Load Folder" with a folder containing only an APK | Nothing is loaded. Opening the APK as a file works. |
 | Editor-only renderer settings (`m_StitchLightmapSeams`, `m_PreserveUVs`) and transform hints are not in builds | Every export | Defaults are used. Expected for builds. |
 | Decompiled mode emits package source that does not compile | Corpus, Unity 2022.3, Decompiled mode without the new settings: the Input System's `InputActionRebindingExtensions.cs` (CS8174, twice) | The project does not compile. With Restore Package Script References the package is restored. With Just Make It Compile it is exported as a DLL. |
@@ -80,6 +80,36 @@ The cast follows the compiler's rules for protected access: it is added for fiel
 | The Debug build stops on a `Debug.Assert` in sprite processing | Shift At Midnight Demo | `SpriteProcessor` assigns a sprite's main asset twice. The Release build ignores the assertion and exports normally. |
 | The game's IL2CPP metadata is encrypted | Animal Company (ships EasyAntiCheat; `global-metadata.dat` does not start with IL2CPP's signature, and Cpp2IL reports a failed magic number check) | No scripts are loaded ("Unknown" backend). The log explains it in one warning after Cpp2IL's exception ("IL2CPP metadata is encrypted or obfuscated: global-metadata.dat starts with ... instead of IL2CPP's signature AF 1B B1 FA"), and the script recovery report names the same cause. Unencrypted Unity 6000.3 IL2CPP builds read fine. Its PlayerSettings is read with the corrected Unity 6 layout described in [Unity6PlayerSettings.md](Unity6PlayerSettings.md). Package restoration still works from the MonoScripts. |
 | Asset GUIDs and `timeCreated` stamps differ between two exports of the same game | `AssetExportCollection` uses `UnityGuid.NewGuid()` | Exports are not byte-identical. Scripts, the manifest and the recovery report are. |
+
+### Empty font atlases
+
+TextMesh Pro clears its dynamic font assets when a player is built, and fills them again when a text needs a character. What is left of the atlas depends on the TextMesh Pro version that cleared it, not on the scripting backend. Font assets that were already empty keep the size they had, so a Unity 6 game can contain both sizes:
+
+| Font assets | Atlas in the player | Where seen |
+|---|---|---|
+| Dynamic, emptied by TextMesh Pro 1.4 to 3.0 | 0x0 pixels, no image data | People Playground (2020.3), Lethal Company, Shift At Midnight, Among Us 3D (2022.3), Dictators (6000.0), and the corpus for 2021.3 to 6000.3 |
+| Dynamic, emptied by the TextMesh Pro in uGUI 2 | 1x1 pixel, one byte | Content Warning (14), Scam With Your Friends (16), Dictators, MR DONALD, Gorilla Tag (1 each), and the corpus for 6000.0 and 7000.0 |
+| Dynamic with characters, or static | Full size | Most games |
+
+All of them are readable Alpha8 textures without mipmaps, with the data inside the texture and not in a `.resS` file. TextMesh Pro 3 resizes and fills an atlas when its width or height is 0, the one in uGUI 2 when it is 1 or less.
+
+An atlas of 0x0 pixels used to get no file at all, so the font asset and all of its materials pointed at a GUID that no file had. An atlas of 1x1 pixel became an image, which Unity imports as RGBA32 instead of Alpha8. Both are now written as native Unity textures (`.texture2D`) with the same content Unity stores for such an atlas inside a font asset, so the references resolve and the atlas keeps its size, format and readable flag. UI Toolkit's `FontAsset` has the same fields and is handled the same way.
+
+This was checked in Unity 2022.3.62f3 and 6000.0.79f1 with exports of the Mono corpus builds, the new exports both with the TextMesh Pro package restored and with its assemblies. Every font asset was asked for six characters, and a text with them was laid out:
+
+| Emptied font assets | Before | Now |
+|---|---|---|
+| 0x0 pixels: 5 in 2022.3, 2 in 6000.0 | `MissingReferenceException`, no characters | Atlas filled at 512x512 or 1024x1024 as Alpha8, the text gets its mesh |
+| 1x1 pixel: 5 in 6000.0 | The text gets its mesh, but the atlas grows as RGBA32 and only a quarter of the pixels are filled, so the characters are incomplete | Atlas filled at 1024x1024 as Alpha8, the text gets its mesh |
+
+The check compares the atlas and the mesh and does not look at a rendered picture.
+
+| Texture | Export |
+|---|---|
+| 0x0 pixels, without image data | Native texture, whether a font asset uses it or not. The empty texture of a legacy font stays a part of the font file. If the game does not contain that font's file, it is a native texture too. |
+| 1 pixel wide or high, readable, and the atlas of a dynamic font asset | Native texture |
+| 1 pixel wide or high, anything else | Image, as before |
+| Has a size, but no image data | No file, as before, because the pixels are lost. None of the games above has a texture like that. |
 
 ### Why IL2CPP scripts did not load
 

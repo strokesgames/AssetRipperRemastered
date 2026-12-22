@@ -123,6 +123,9 @@ partial class ProjectExporter
 				: settings.ExportSettings.ImageExportFormat,
 				settings.ExportSettings.PreferOriginalTextureExtension));
 		}
+		NativeTextureExporter nativeTextureExporter = new();
+		OverrideExporter<ITexture2D>(nativeTextureExporter);
+		OverrideExporter<SpriteInformationObject>(nativeTextureExporter);
 
 		//Texture Array exporters
 		if (settings.Version.GreaterThanOrEquals(2020, 2))
