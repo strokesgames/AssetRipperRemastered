@@ -114,7 +114,7 @@ public sealed class PrimaryContentExporter
 		RegisterHandler<IComponent>(modelExporter);
 		RegisterHandler<ILevelGameManager>(modelExporter);
 
-		RegisterHandler<IMesh>(new GlbMeshExporter());
+		RegisterHandler<IMesh>(new GlbMeshExporter(settings.ExportSettings.IncludeCharactersInModels));
 
 		RegisterHandler<INavMeshData>(new GlbNavMeshExporter());
 		RegisterHandler<ITerrainData>(new GlbTerrainExporter());

@@ -1,3 +1,4 @@
+using AssetRipper.Export.Configuration;
 using AssetRipper.Export.Modules.Models;
 using AssetRipper.Export.Modules.Models.Characters;
 using AssetRipper.Export.Modules.Models.Characters.Skins;
@@ -254,6 +255,46 @@ internal class BlendShapesTests
 				await Assert.That(shapes.Targets.Single().Single()).IsEqualTo(new BlendShapeDelta(0, Up, hasNormals ? Right : default));
 			}
 		}
+	}
+
+	[Test]
+	public async Task AMeshOnItsOwnGetsItsShapesWithTheSetting()
+	{
+		ModelTestGame game = new();
+		IMesh mesh = game.CreateMesh("Face", SkinTestMesh.CreateTwoParts());
+		mesh.AddBlendShape("Smile", (0, Up));
+		FullConfiguration settings = new();
+		settings.ExportSettings.IncludeCharactersInModels = true;
+
+		ModelRoot without = ModelTestGame.ReadModel(game.Export(), "Face");
+		ModelRoot with = ModelTestGame.ReadModel(game.Export(settings), "Face");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(string.Join(' ', without.LogicalMeshes.Select(part => part.Primitives.Single().MorphTargetsCount))).IsEqualTo("0 0");
+			await Assert.That(string.Join(' ', with.LogicalMeshes.Select(part => part.Primitives.Single().MorphTargetsCount))).IsEqualTo("1 0");
+			await Assert.That(with.LogicalMeshes[0].Extras!["targetNames"]!.ToJsonString()).IsEqualTo("""["Smile"]""");
+		}
+	}
+
+	[Test]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task AMeshWithoutUsableShapesIsTheSameWithTheSetting(bool hasDamagedShapes)
+	{
+		ModelTestGame game = new();
+		IMesh mesh = game.CreateMesh("Stone", SkinTestMesh.CreateSkinned());
+		if (hasDamagedShapes)
+		{
+			mesh.AddBlendShape("Smile", (1000, Up));
+		}
+		FullConfiguration settings = new();
+		settings.ExportSettings.IncludeCharactersInModels = true;
+
+		byte[] without = ModelTestGame.ReadModelBytes(game.Export(), "Stone");
+		byte[] with = ModelTestGame.ReadModelBytes(game.Export(settings), "Stone");
+
+		await Assert.That(with.AsSpan().SequenceEqual(without)).IsTrue();
 	}
 
 	/// <summary>
