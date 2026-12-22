@@ -27,14 +27,25 @@ internal static class EntryFacts
 	/// The classes whose static constructor has run: the method's own type, if calling the method is what runs it.
 	/// </summary>
 	/// <remarks>
+	/// <para>
 	/// The static constructor of a type that is not marked <c>beforefieldinit</c> runs before a static method or a constructor of the
 	/// type starts. In IL2CPP the caller does that, or the function that allocates the object. The method itself checks again where it
 	/// uses a static field, and that check can never do anything that IL would show.
+	/// </para>
+	/// <para>
+	/// For the constructor of a class the mark makes no difference. Its object exists already, so either the function that allocated it
+	/// has run the static constructor, or the constructor of a derived class has done it before the call. That is why the generated
+	/// code of <c>this(...)</c> does not do it again.
+	/// </para>
 	/// </remarks>
 	public static ImmutableArray<ManagedType> GetInitializedClasses(ManagedMethod method)
 	{
-		return method.Owner is { HasStaticConstructor: true, Definition.IsBeforeFieldInit: false } && (method.IsStatic || method.IsInstanceConstructor)
-			? [method.Owner]
-			: [];
+		if (!method.Owner.HasStaticConstructor)
+		{
+			return [];
+		}
+		bool isInitialized = method.IsInstanceConstructor && method.Owner.Kind is ManagedTypeKind.Reference
+			|| method.Owner.Definition is { IsBeforeFieldInit: false } && (method.IsStatic || method.IsInstanceConstructor);
+		return isInitialized ? [method.Owner] : [];
 	}
 }
