@@ -90,7 +90,8 @@ internal sealed class FunctionReader
 	/// </summary>
 	/// <remarks>
 	/// Nothing says where it ends, so everything up to the next function that does have information is read. It does not matter if
-	/// that is a little too much, because the lifter only follows the code from the entry.
+	/// that is a little too much, because the lifter only follows the code from the entry. Whoever follows it has to check with
+	/// <see cref="LeafFunctions"/> that the code really does without the information, which may also be damaged.
 	/// </remarks>
 	private StubReason? ReadLeafFunction(ulong address, out MethodCode? code)
 	{

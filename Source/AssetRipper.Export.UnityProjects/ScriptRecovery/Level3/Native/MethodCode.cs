@@ -7,7 +7,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// </summary>
 /// <remarks>
 /// Produced by <see cref="IMethodCodeReader"/> and consumed by <see cref="IMethodLifter"/>. It exists only for a method that is known
-/// to have no exception handler.
+/// to have no exception handler, provided that a method that is not exact turns out to be a leaf function.
 /// </remarks>
 internal sealed class MethodCode
 {
@@ -28,7 +28,8 @@ internal sealed class MethodCode
 
 	/// <summary>
 	/// Whether the ranges are exactly the method. If not, there is no unwind information, the first range only says how far the
-	/// method can reach, and the lifter finds its end by following the code.
+	/// method can reach, and the lifter finds its end by following the code. It has to be the code of a leaf function: see
+	/// <see cref="LeafFunctions"/>.
 	/// </summary>
 	public bool IsExact { get; }
 

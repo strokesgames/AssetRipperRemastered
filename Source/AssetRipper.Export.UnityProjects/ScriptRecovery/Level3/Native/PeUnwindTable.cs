@@ -74,8 +74,11 @@ internal sealed class PeUnwindTable : IUnwindTable
 	}
 
 	/// <summary>
-	/// Reads the entries, or returns null if they are not the sorted list that the loader requires.
+	/// Reads the entries, or returns null if they are not the sorted list that the loader requires, or if some are blank.
 	/// </summary>
+	/// <remarks>
+	/// A function without an entry counts as one that cannot have a handler, so a table that lost entries must not be used at all.
+	/// </remarks>
 	private static List<RawEntry>? ReadTable(INativeImage image, CodeRange table)
 	{
 		byte[] bytes = new byte[table.Length];
@@ -93,7 +96,7 @@ internal sealed class PeUnwindTable : IUnwindTable
 			if (start == 0 && end == 0 && information == 0)
 			{
 				// The section can be larger than the table, and the rest is filled with zeros.
-				break;
+				return result.Count > 0 && bytes.AsSpan(i).IndexOfAnyExcept((byte)0) < 0 ? result : null;
 			}
 			if (end <= start || (result.Count > 0 && start < result[^1].End))
 			{
@@ -101,7 +104,7 @@ internal sealed class PeUnwindTable : IUnwindTable
 			}
 			result.Add(new RawEntry(start, end, information));
 		}
-		return result;
+		return result.Count > 0 ? result : null;
 	}
 
 	private UnwindEntry?[] CreateEntries(INativeImage image, List<RawEntry> raw)

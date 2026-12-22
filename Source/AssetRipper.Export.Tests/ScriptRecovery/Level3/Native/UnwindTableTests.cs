@@ -106,6 +106,35 @@ internal class UnwindTableTests
 		}
 	}
 
+	/// <summary>
+	/// A function without an entry has no handler, so a blank entry would hide one.
+	/// </summary>
+	[Test]
+	[Arguments(0)]
+	[Arguments(1)]
+	public async Task ATableWithABlankEntryTellsNothing(int entry)
+	{
+		SyntheticImage image = SyntheticUnwindInformation.Create(NativePlatform.Windows, new(0x1000, 0x1010), new(0x1010, 0x1080, 1), new(0x1080, 0x10A0));
+		SyntheticUnwindInformation.Clear(image, entry, 1);
+
+		using (Assert.Multiple())
+		{
+			foreach (ulong address in new ulong[] { 0x1000, 0x1010, 0x1080, 0x1800 })
+			{
+				await Assert.That(UnwindTables.Create(image).Find(ImageBase + address, out _)).IsEqualTo(UnwindLookup.Unreadable).Because($"{address:x}");
+			}
+		}
+	}
+
+	[Test]
+	public async Task ABlankTableTellsNothing()
+	{
+		SyntheticImage image = SyntheticUnwindInformation.Create(NativePlatform.Windows, new(0x1000, 0x1010), new(0x1010, 0x1080, 1));
+		SyntheticUnwindInformation.Clear(image, 0, 2);
+
+		await Assert.That(UnwindTables.Create(image).Find(ImageBase + 0x1010, out _)).IsEqualTo(UnwindLookup.Unreadable);
+	}
+
 	[Test]
 	public async Task DamagedElfInformationIsNotTrusted()
 	{

@@ -109,6 +109,10 @@ internal sealed class SilentDivisions
 			return null;
 		}
 		List<Instruction> instructions = Decode(code, out bool isComplete);
+		if (!code.IsExact && !instructions.All(i => LeafFunctions.CanContain(i)))
+		{
+			return null;
+		}
 		HashSet<ulong> targets = [.. instructions.Where(i => i.Op0Kind is OpKind.NearBranch64).Select(i => i.NearBranchTarget)];
 		bool canUnwind = false;
 		bool hasDivision = false;

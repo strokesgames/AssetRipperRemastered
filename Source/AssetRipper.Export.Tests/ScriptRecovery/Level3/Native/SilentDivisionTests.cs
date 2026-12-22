@@ -131,6 +131,28 @@ internal class SilentDivisionTests
 		}
 	}
 
+	/// <summary>
+	/// On Windows a function without unwind information is a leaf. If its code says otherwise, nothing is known about it.
+	/// </summary>
+	[Test]
+	public async Task ACodeWhoseInformationIsMissingMayBeSilent()
+	{
+		using (Assert.Multiple())
+		{
+			await Assert.That(IsSilentWithoutInformation(c => c.add(eax, 5))).IsFalse();
+			await Assert.That(IsSilentWithoutInformation(c =>
+			{
+				c.sub(rsp, 0x28);
+				c.add(rsp, 0x28);
+			})).IsTrue();
+		}
+
+		static bool IsSilentWithoutInformation(Action<Assembler> function)
+		{
+			return IsSilent(NativePlatform.Windows, new EmptyTable(), function);
+		}
+	}
+
 	[Test]
 	public async Task ACallOfASilentMethodMustBeTheOnlyEffect()
 	{
@@ -172,7 +194,12 @@ internal class SilentDivisionTests
 	/// </summary>
 	private static bool IsSilent(params ReadOnlySpan<Action<Assembler>> functions)
 	{
-		SyntheticImage image = new(NativePlatform.SystemV, SyntheticUnwindInformation.ImageBase);
+		return IsSilent(NativePlatform.SystemV, new FixedSizeTable(), functions);
+	}
+
+	private static bool IsSilent(NativePlatform platform, IUnwindTable table, params ReadOnlySpan<Action<Assembler>> functions)
+	{
+		SyntheticImage image = new(platform, SyntheticUnwindInformation.ImageBase);
 		for (int i = 0; i < functions.Length; i++)
 		{
 			ulong address = SyntheticUnwindInformation.ImageBase + First + (ulong)i * FunctionSize;
@@ -187,7 +214,7 @@ internal class SilentDivisionTests
 			image.Add(address, bytes, true);
 		}
 		SampleGame game = new();
-		SilentDivisions divisions = new(image, new FixedSizeTable(), new ThrowingHelper(), new NumberedMethods(game, functions.Length), EngineLimits.Default);
+		SilentDivisions divisions = new(image, table, new ThrowingHelper(), new NumberedMethods(game, functions.Length), EngineLimits.Default);
 		return divisions.Contains(SyntheticUnwindInformation.ImageBase + First);
 	}
 
@@ -200,6 +227,18 @@ internal class SilentDivisionTests
 		{
 			entry = new UnwindEntry([new CodeRange(address, FunctionSize)], false);
 			return UnwindLookup.Found;
+		}
+	}
+
+	/// <summary>
+	/// A table without functions.
+	/// </summary>
+	private sealed class EmptyTable : IUnwindTable
+	{
+		public UnwindLookup Find(ulong address, out UnwindEntry? entry)
+		{
+			entry = null;
+			return UnwindLookup.Missing;
 		}
 	}
 

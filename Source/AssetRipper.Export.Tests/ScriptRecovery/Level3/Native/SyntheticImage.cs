@@ -30,6 +30,15 @@ internal sealed class SyntheticImage : INativeImage
 		segments.Add(new Segment(address, bytes, isExecutable, isReadOnly));
 	}
 
+	/// <summary>
+	/// Fills memory with zeros.
+	/// </summary>
+	public void Clear(ulong address, int length)
+	{
+		Segment segment = Find(address, length) ?? throw new ArgumentOutOfRangeException(nameof(address));
+		segment.Bytes.AsSpan((int)(address - segment.Address), length).Clear();
+	}
+
 	public bool TryRead(ulong address, Span<byte> destination)
 	{
 		if (Find(address, destination.Length) is not { } segment)

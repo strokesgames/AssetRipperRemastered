@@ -40,7 +40,9 @@ internal sealed class ControlFlowGraph
 	/// Whether another function is known to start at an address. It decides about jumps in code whose end is not known.
 	/// </param>
 	/// <param name="neverReturns">Whether a called function certainly does not return, so that nothing after the call is reached.</param>
-	/// <exception cref="StubException">The method has too many instructions, or some of them overlap.</exception>
+	/// <exception cref="StubException">
+	/// The method has too many instructions, or some of them overlap, or it has no unwind information although it needs some.
+	/// </exception>
 	public ControlFlowGraph(MethodCode code, EngineLimits limits, Func<ulong, bool> isFunction, Func<ulong, bool> neverReturns)
 	{
 		this.code = code;
@@ -57,6 +59,11 @@ internal sealed class ControlFlowGraph
 				if (instructions.Count >= limits.Instructions)
 				{
 					throw new StubException(StubReason.CodeSizeLimit);
+				}
+				if (!code.IsExact && !LeafFunctions.CanContain(instruction))
+				{
+					// The information is missing, and with it perhaps a handler.
+					throw new StubException(StubReason.UnknownUnwindInformation, "not a leaf function");
 				}
 				instructions.Add(address, instruction);
 				address = instruction.NextIP;

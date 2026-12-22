@@ -33,6 +33,14 @@ internal static class SyntheticUnwindInformation
 	}
 
 	/// <summary>
+	/// Fills entries of the <c>.pdata</c> of an image with zeros, as a damaged file or a protector can leave them.
+	/// </summary>
+	public static void Clear(SyntheticImage image, int firstEntry, int count)
+	{
+		image.Clear(ImageBase + TableOffset + (ulong)firstEntry * 12, count * 12);
+	}
+
+	/// <summary>
 	/// <c>.pdata</c>, after adding <c>.xdata</c> to the image.
 	/// </summary>
 	private static byte[] CreatePe(SyntheticImage image, ReadOnlySpan<SyntheticFunction> functions)
