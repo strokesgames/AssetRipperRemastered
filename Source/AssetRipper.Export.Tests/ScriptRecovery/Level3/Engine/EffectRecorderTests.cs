@@ -88,6 +88,25 @@ internal class EffectRecorderTests
 	}
 
 	[Test]
+	public async Task AConditionThatWouldHaveThrownIsRefuted()
+	{
+		EffectRecorder recorder = Create();
+		Term isZero = terms.IsZero(terms.Argument(1, game.Int32));
+		recorder.ThrowIf(0, isZero, RuntimeException.DivideByZero);
+		recorder.Call(0, game.FindMethod("Unit", "Tick"), [Self]);
+		// The condition is about a value, so nothing that happens in between can make it true.
+		recorder.ThrowIf(0, isZero, RuntimeException.DivideByZero);
+		recorder.ThrowIf(0, terms.IsZero(terms.Argument(2, game.Int32)), RuntimeException.DivideByZero);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(recorder.Effects.Select(e => e.Kind).SequenceEqual([EffectKind.ThrowIf, EffectKind.Call, EffectKind.ThrowIf])).IsTrue();
+			await Assert.That(recorder.RefutedConditions.Contains(isZero)).IsTrue();
+			await Assert.That(recorder.RefutedConditions.Contains(terms.Not(isZero))).IsFalse();
+		}
+	}
+
+	[Test]
 	public async Task ResultsAreNumberedInOrder()
 	{
 		EffectRecorder recorder = Create();
