@@ -1,0 +1,134 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+
+/// <summary>
+/// The memory of a method on the stack, by offset from the stack pointer on entry.
+/// </summary>
+/// <remarks>
+/// The return address is at offset 0, arguments and the space for them are above it, and the method's own variables below. Nobody
+/// else can see this memory as long as its address does not leave the method, which the lifter makes sure of. Each byte knows the
+/// value it is a part of, so a value can be read back in any size and at any position.
+/// </remarks>
+internal sealed class StackFrame
+{
+	/// <summary>
+	/// The number of bytes of the return address.
+	/// </summary>
+	public const int ReturnAddressSize = 8;
+
+	private readonly Dictionary<int, (Term Value, int Index)> bytes;
+	private readonly int argumentEnd;
+
+	/// <summary>
+	/// Creates the frame of a method that has just been called.
+	/// </summary>
+	/// <param name="argumentEnd">The offset after the last byte that belongs to the arguments of the method.</param>
+	public StackFrame(int argumentEnd)
+		: this(argumentEnd, [])
+	{
+	}
+
+	private StackFrame(int argumentEnd, Dictionary<int, (Term, int)> bytes)
+	{
+		this.argumentEnd = argumentEnd;
+		this.bytes = bytes;
+	}
+
+	/// <summary>
+	/// Reads a value. Bytes that nothing has written are undefined.
+	/// </summary>
+	public Term Load(TermFactory terms, int offset, int size)
+	{
+		List<Term> parts = [];
+		int end = size;
+		while (end > 0)
+		{
+			// Neighboring bytes of the same value are read at once.
+			bool isDefined = bytes.TryGetValue(offset + end - 1, out (Term Value, int Index) last);
+			int start = end - 1;
+			while (start > 0 && IsContinued(offset + start - 1, isDefined, last.Value, last.Index - (end - start)))
+			{
+				start--;
+			}
+			int width = (end - start) * 8;
+			parts.Add(isDefined ? terms.Extract(last.Value, (last.Index - (end - start) + 1) * 8, width) : terms.Undefined(width));
+			end = start;
+		}
+		return terms.Concat([.. parts]);
+	}
+
+	/// <summary>
+	/// Writes a value.
+	/// </summary>
+	/// <exception cref="StubException">The place belongs to the caller.</exception>
+	public void Store(int offset, Term value)
+	{
+		int size = value.Width / 8;
+		if ((offset < ReturnAddressSize && offset + size > 0) || offset + size > argumentEnd)
+		{
+			throw new StubException(StubReason.StackAddressEscapes, "write to the frame of the caller");
+		}
+		Initialize(offset, value);
+	}
+
+	/// <summary>
+	/// Sets a value that is there when the method starts.
+	/// </summary>
+	public void Initialize(int offset, Term value)
+	{
+		for (int i = 0; i < value.Width / 8; i++)
+		{
+			bytes[offset + i] = (value, i);
+		}
+	}
+
+	/// <summary>
+	/// Forgets what a callee may have overwritten: everything below the stack pointer, and its arguments and the space for them
+	/// above it.
+	/// </summary>
+	/// <param name="stackPointer">The offset of the stack pointer before the call.</param>
+	/// <param name="argumentSize">The number of bytes above it that belong to the callee.</param>
+	public void Clobber(int stackPointer, int argumentSize)
+	{
+		foreach (int offset in bytes.Keys.Where(o => o < stackPointer + argumentSize).ToArray())
+		{
+			bytes.Remove(offset);
+		}
+	}
+
+	public StackFrame Clone()
+	{
+		return new StackFrame(argumentEnd, new Dictionary<int, (Term, int)>(bytes));
+	}
+
+	/// <summary>
+	/// The frame where two ways through the method meet. A byte that differs is undefined.
+	/// </summary>
+	public static StackFrame Merge(TermFactory terms, StackFrame a, StackFrame b)
+	{
+		Dictionary<int, (Term, int)> result = [];
+		foreach ((int offset, (Term Value, int Index) entry) in a.bytes.OrderBy(p => p.Key))
+		{
+			if (b.bytes.TryGetValue(offset, out (Term Value, int Index) other)
+				&& (entry == other || GetByte(terms, entry) == GetByte(terms, other)))
+			{
+				result.Add(offset, entry);
+			}
+		}
+		return new StackFrame(a.argumentEnd, result);
+	}
+
+	private bool IsContinued(int offset, bool isDefined, Term? value, int index)
+	{
+		return bytes.TryGetValue(offset, out (Term Value, int Index) entry)
+			? isDefined && entry.Value == value && entry.Index == index
+			: !isDefined;
+	}
+
+	private static Term GetByte(TermFactory terms, (Term Value, int Index) entry)
+	{
+		return terms.Extract(entry.Value, entry.Index * 8, 8);
+	}
+}

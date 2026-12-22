@@ -1,0 +1,65 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+
+/// <summary>
+/// The tag of a <see cref="TermKind.Runtime"/> term: a value that machine code handles and IL has no name for.
+/// </summary>
+/// <remarks>
+/// The lifter understands what usually happens to such a value and removes it, for example the address of the static fields when a
+/// static field is accessed. If one is left over in a result, a condition or an effect, the method uses it in a way that is not
+/// understood, and <see cref="Reason"/> says what that means.
+/// </remarks>
+/// <param name="Kind">What the value is.</param>
+/// <param name="Subject">The class, object or argument it belongs to, or null.</param>
+/// <param name="Origin">What tells values of the same kind and subject apart, or 0.</param>
+internal sealed record RuntimeValue(RuntimeValueKind Kind, object? Subject = null, ulong Origin = 0)
+{
+	/// <summary>
+	/// Why a method that uses the value otherwise is not recovered.
+	/// </summary>
+	public StubReason Reason => Kind switch
+	{
+		// Without an offset, this is the address of the first static field.
+		RuntimeValueKind.StaticFields => StubReason.ByReference,
+		RuntimeValueKind.ObjectClass => StubReason.TypeTest,
+		RuntimeValueKind.UnloadedSlot => StubReason.UnresolvedMetadata,
+		RuntimeValueKind.StructureArgument or RuntimeValueKind.ReturnBuffer => StubReason.StructValue,
+		_ => StubReason.NotExpressible,
+	};
+
+	/// <summary>
+	/// The exception for a method that uses the value otherwise.
+	/// </summary>
+	public StubException ToException()
+	{
+		return new StubException(Reason, Kind switch
+		{
+			RuntimeValueKind.UnloadedSlot => "metadata usage read before it is loaded",
+			RuntimeValueKind.MethodInfo => "own MethodInfo",
+			RuntimeValueKind.ConstructorFinished => "state of a static constructor",
+			RuntimeValueKind.GlobalVariable => "global variable",
+			RuntimeValueKind.ImageAddress => "address in the binary",
+			_ => null,
+		});
+	}
+
+	/// <summary>
+	/// The address in the binary that a term stands for, or null if it is something else.
+	/// </summary>
+	public static ulong? GetImageAddress(Term address)
+	{
+		if (address.Kind is TermKind.Linear && address.Arguments.Length == 1 && address.Factors[0] == UInt128.One && GetImageAddress(address.Arguments[0]) is { } start)
+		{
+			return unchecked(start + (ulong)address.Value);
+		}
+		return address is { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.ImageAddress } value } ? value.Origin : null;
+	}
+
+	/// <inheritdoc/>
+	public override string ToString()
+	{
+		return Subject is null ? $"{Kind}" : $"{Kind} {Subject}";
+	}
+}

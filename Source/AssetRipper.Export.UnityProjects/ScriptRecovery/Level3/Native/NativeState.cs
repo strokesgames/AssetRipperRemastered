@@ -1,0 +1,199 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using Iced.Intel;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+
+/// <summary>
+/// The registers, flags and stack at one point of a method.
+/// </summary>
+/// <remarks>
+/// General registers are terms of width 64 and vector registers terms of width 128. The upper halves of the vector registers do not
+/// exist, because an instruction that uses them has no semantics here.
+/// </remarks>
+internal sealed class NativeState
+{
+	/// <summary>
+	/// The number of general registers, and of vector registers.
+	/// </summary>
+	public const int RegisterCount = 16;
+
+	private const int GeneralWidth = 64;
+	private const int VectorWidth = 128;
+	private readonly TermFactory terms;
+	private readonly Term[] generalRegisters;
+	private readonly Term[] vectorRegisters;
+
+	/// <summary>
+	/// The status flags.
+	/// </summary>
+	public NativeFlags Flags { get; set; }
+
+	/// <summary>
+	/// The memory of the method on the stack.
+	/// </summary>
+	public StackFrame Frame { get; }
+
+	/// <summary>
+	/// Creates a state in which only the stack pointer is known.
+	/// </summary>
+	public NativeState(TermFactory terms, StackFrame frame)
+		: this(terms, frame, new Term[RegisterCount], new Term[RegisterCount], NativeFlags.CreateUndefined(terms))
+	{
+		for (int i = 0; i < RegisterCount; i++)
+		{
+			generalRegisters[i] = terms.Undefined(GeneralWidth);
+			vectorRegisters[i] = terms.Undefined(VectorWidth);
+		}
+		Write(Register.RSP, terms.StackPointer());
+	}
+
+	private NativeState(TermFactory terms, StackFrame frame, Term[] generalRegisters, Term[] vectorRegisters, NativeFlags flags)
+	{
+		this.terms = terms;
+		this.generalRegisters = generalRegisters;
+		this.vectorRegisters = vectorRegisters;
+		Frame = frame;
+		Flags = flags;
+	}
+
+	/// <summary>
+	/// The value of a general register or a part of one, or of an <c>xmm</c> register.
+	/// </summary>
+	public Term Read(Register register)
+	{
+		if (IsVector(register))
+		{
+			return vectorRegisters[register - Register.XMM0];
+		}
+		Term whole = generalRegisters[GetIndex(register)];
+		return IsHighByte(register) ? terms.Extract(whole, 8, 8) : terms.Truncate(whole, register.GetSize() * 8);
+	}
+
+	/// <summary>
+	/// Sets a register. Writing 32 bits clears the upper half of a general register, and writing less keeps the other bits.
+	/// </summary>
+	public void Write(Register register, Term value)
+	{
+		if (IsVector(register))
+		{
+			CheckWidth(value, VectorWidth);
+			vectorRegisters[register - Register.XMM0] = value;
+			return;
+		}
+		int index = GetIndex(register);
+		int width = register.GetSize() * 8;
+		CheckWidth(value, width);
+		Term old = generalRegisters[index];
+		generalRegisters[index] = width switch
+		{
+			GeneralWidth => value,
+			32 => terms.ZeroExtend(value, GeneralWidth),
+			_ when IsHighByte(register) => terms.Concat(terms.Extract(old, 16, 48), value, terms.Truncate(old, 8)),
+			_ => terms.Concat(terms.Extract(old, width, GeneralWidth - width), value),
+		};
+	}
+
+	/// <summary>
+	/// Sets the lowest bits of a register. The others have no meaning afterwards.
+	/// </summary>
+	public void WriteLow(Register register, Term value)
+	{
+		int width = IsVector(register) ? VectorWidth : GeneralWidth;
+		Write(register, value.Width == width ? value : terms.Concat(terms.Undefined(width - value.Width), value));
+	}
+
+	/// <summary>
+	/// The offset of an address on the stack from the stack pointer on entry, or null if it is none.
+	/// </summary>
+	public static int? GetStackOffset(Term address)
+	{
+		if (address.Kind is TermKind.StackPointer)
+		{
+			return 0;
+		}
+		if (address.Kind is not TermKind.Linear || address.Arguments.Length != 1 || address.Arguments[0].Kind is not TermKind.StackPointer || address.Factors[0] != UInt128.One)
+		{
+			return null;
+		}
+		Int128 offset = TermFactory.ToSigned(address.Value, GeneralWidth);
+		return offset >= int.MinValue / 2 && offset <= int.MaxValue / 2 ? (int)offset : null;
+	}
+
+	/// <summary>
+	/// The offset of the stack pointer from its value on entry.
+	/// </summary>
+	/// <exception cref="StubException">The method changes the stack pointer by a value that is not constant.</exception>
+	public int GetStackPointer()
+	{
+		return GetStackOffset(Read(Register.RSP)) ?? throw new StubException(StubReason.StackAddressEscapes, "variable stack pointer");
+	}
+
+	public NativeState Clone()
+	{
+		return new NativeState(terms, Frame.Clone(), [.. generalRegisters], [.. vectorRegisters], Flags);
+	}
+
+	/// <summary>
+	/// The state where two ways through the method meet. Whatever differs is undefined, and so are the flags.
+	/// </summary>
+	public static NativeState Merge(NativeState a, NativeState b)
+	{
+		TermFactory terms = a.terms;
+		return new NativeState(terms, StackFrame.Merge(terms, a.Frame, b.Frame),
+			Merge(terms, a.generalRegisters, b.generalRegisters),
+			Merge(terms, a.vectorRegisters, b.vectorRegisters),
+			NativeFlags.CreateUndefined(terms));
+	}
+
+	private static Term[] Merge(TermFactory terms, Term[] a, Term[] b)
+	{
+		return [.. a.Zip(b, (x, y) => Merge(terms, x, y))];
+	}
+
+	/// <summary>
+	/// Keeps the lower part of a register if only the upper one differs, because a narrow value has nothing defined above it on one
+	/// way and zeros on the other.
+	/// </summary>
+	private static Term Merge(TermFactory terms, Term a, Term b)
+	{
+		if (a == b)
+		{
+			return a;
+		}
+		for (int width = a.Width / 2; width >= 8; width /= 2)
+		{
+			Term low = terms.Truncate(a, width);
+			if (low == terms.Truncate(b, width))
+			{
+				return terms.Concat(terms.Undefined(a.Width - width), low);
+			}
+		}
+		return terms.Undefined(a.Width);
+	}
+
+	private static int GetIndex(Register register)
+	{
+		return register.IsGPR()
+			? register.GetFullRegister() - Register.RAX
+			: throw new StubException(StubReason.UnsupportedInstruction, $"register {register}");
+	}
+
+	private static bool IsVector(Register register)
+	{
+		return register is >= Register.XMM0 and < Register.XMM0 + RegisterCount;
+	}
+
+	private static bool IsHighByte(Register register)
+	{
+		return register is Register.AH or Register.BH or Register.CH or Register.DH;
+	}
+
+	private static void CheckWidth(Term value, int width)
+	{
+		if (value.Width != width)
+		{
+			throw new ArgumentException($"{value} has {value.Width} bits instead of {width}.", nameof(value));
+		}
+	}
+}
