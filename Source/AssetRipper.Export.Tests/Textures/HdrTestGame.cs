@@ -3,8 +3,12 @@ using AssetRipper.Assets.Collections;
 using AssetRipper.Export.Configuration;
 using AssetRipper.Export.PrimaryContent;
 using AssetRipper.Export.UnityProjects;
+using AssetRipper.Import.AssetCreation;
 using AssetRipper.Import.Structure.Assembly.Managers;
+using AssetRipper.Import.Structure.Assembly.Serializable;
+using AssetRipper.Import.Structure.Assembly.TypeTrees;
 using AssetRipper.IO.Files;
+using AssetRipper.IO.Files.SerializedFiles.Parser.TypeTrees;
 using AssetRipper.Primitives;
 using AssetRipper.Processing;
 using AssetRipper.Processing.Textures;
@@ -92,6 +96,22 @@ internal sealed class HdrTestGame
 		lightingData.Name = "LightingData";
 		texture.LightmapFormat_C28E = encoding;
 		texture.MainAsset = lightingData;
+	}
+
+	/// <summary>
+	/// Add PlayerSettings with the color space of the game. Without this call, the game has no PlayerSettings.
+	/// </summary>
+	public void SetColorSpace(ColorSpace colorSpace)
+	{
+		TypeTree tree = new();
+		tree.Nodes.Add(new("PlayerSettings", "Base", 0, false));
+		tree.Nodes.Add(new("int", "m_ActiveColorSpace", 1, false));
+		if (!TypeTreeNodeStruct.TryMakeFromTypeTree(tree, out TypeTreeNodeStruct root))
+		{
+			throw new InvalidOperationException("The type tree of PlayerSettings is not valid.");
+		}
+		TypeTreeObject playerSettings = collection.CreateAsset(129, (assetInfo) => TypeTreeObject.Create(assetInfo, root, ITypeResolver.Null));
+		playerSettings.ReleaseFields["m_ActiveColorSpace"].AsInt32 = (int)colorSpace;
 	}
 
 	public ExportedProject ExportProject()

@@ -20,8 +20,8 @@ partial class TextureConverter
 	/// Decode a texture in order to save it in the given file format.
 	/// </summary>
 	/// <remarks>
-	/// An HDR texture for an EXR or Radiance HDR file is decoded to floating point numbers. Everything else is decoded like
-	/// without a file format, which cuts most HDR formats off at 1.
+	/// An HDR texture for an EXR or Radiance HDR file is decoded to floating point numbers, and made linear if the game uses the
+	/// Gamma color space. Everything else is decoded like without a file format, which cuts most HDR formats off at 1.
 	/// </remarks>
 	/// <param name="texture">The texture to decode.</param>
 	/// <param name="format">The file format the bitmap will be saved in.</param>
@@ -41,7 +41,16 @@ partial class TextureConverter
 			return false;
 		}
 
-		if (!TryConvertToHdrBitmap(options, data, out bitmap))
+		if (GammaColorSpace.IsUsedFor(texture))
+		{
+			if (!TryConvertToFloatBitmap(options, data, out bitmap))
+			{
+				return false;
+			}
+
+			GammaColorSpace.ConvertToLinear(bitmap);
+		}
+		else if (!TryConvertToHdrBitmap(options, data, out bitmap))
 		{
 			return false;
 		}
@@ -76,6 +85,19 @@ partial class TextureConverter
 				options = default;
 				return [];
 		}
+	}
+
+	/// <summary>
+	/// Decode to 32-bit channels, because linear colors above 154 in the Gamma color space do not fit into a half.
+	/// </summary>
+	private static bool TryConvertToFloatBitmap(Options options, byte[] data, out DirectBitmap bitmap)
+	{
+		bool isBc6h = options.UsesTextureFormat
+			? options.TextureFormat is TextureFormat.BC6H
+			: options.GraphicsFormat is GraphicsFormat.RGB_BC6H_UFloat or GraphicsFormat.RGB_BC6H_SFloat;
+		return isBc6h
+			? TryConvertToBitmap<ColorRGB<float>, float>(options, data, out bitmap)
+			: TryConvertToBitmap<ColorRGBA<float>, float>(options, data, out bitmap);
 	}
 
 	private static bool TryConvertToHdrBitmap(Options options, byte[] data, out DirectBitmap bitmap)
