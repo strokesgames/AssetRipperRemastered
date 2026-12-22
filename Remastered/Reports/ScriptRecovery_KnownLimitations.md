@@ -111,6 +111,8 @@ The check compares the atlas and the mesh and does not look at a rendered pictur
 | 1 pixel wide or high, anything else | Image, as before |
 | Has a size, but no image data | No file, as before, because the pixels are lost. None of the games above has a texture like that. |
 
+When a texture cannot be exported, the log now says why: the game stores no image data for it, its resources file is missing, or that file is too short. Before, all of these were a missing file or a failed conversion.
+
 ### Why IL2CPP scripts did not load
 
 When an IL2CPP game ends up with no scripts, `Il2CppMetadataInspector` (in `AssetRipper.Import`) reads the header and the length of `global-metadata.dat` and logs one warning with the cause, followed by what it means: script code and most MonoBehaviour data are not recovered, and every other asset exports normally. The load itself is unchanged. Nothing is inspected when script import is off (`ScriptContentLevel: Level0`) or the game is a Mono or CoreCLR game, and the script recovery report follows the same rule. The causes it names:

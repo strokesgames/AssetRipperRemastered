@@ -40,9 +40,9 @@ public class TextureAssetExporter : BinaryAssetExporter
 	public override bool Export(IExportContainer container, IUnityObjectBase asset, string path, FileSystem fileSystem)
 	{
 		ITexture2D texture = (ITexture2D)asset;
-		if (!texture.CheckAssetIntegrity())
+		if (MissingImageData.TryGetReason(texture, out string? reason))
 		{
-			Logger.Log(LogType.Warning, LogCategory.Export, $"Can't export '{texture.Name}' because resources file '{texture.StreamData_C28?.Path}' hasn't been found");
+			Logger.Log(LogType.Warning, LogCategory.Export, $"Can't export '{texture.Name}' because {reason}");
 			return false;
 		}
 
