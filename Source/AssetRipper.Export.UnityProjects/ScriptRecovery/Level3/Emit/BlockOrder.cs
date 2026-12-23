@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Handlers;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
@@ -43,15 +44,15 @@ internal static class BlockOrder
 		List<int>[] predecessors = [.. Enumerable.Range(0, count).Select(_ => new List<int>())];
 		foreach (LiftedBlock block in order.Select(i => method.Blocks[i]))
 		{
-			foreach (BlockEdge edge in block.Exit.Edges)
+			foreach (int target in HandlerGraph.GetSuccessors(block))
 			{
-				predecessors[edge.Target].Add(block.Index);
+				predecessors[target].Add(block.Index);
 			}
 		}
 		int[] dominators = FindDominators(order, positions, predecessors);
 		foreach (LiftedBlock block in order.Select(i => method.Blocks[i]))
 		{
-			foreach (int header in block.Exit.Edges.Select(e => e.Target).Distinct())
+			foreach (int header in HandlerGraph.GetSuccessors(block).Distinct())
 			{
 				if (!Dominates(dominators, positions, header, block.Index))
 				{
@@ -151,10 +152,10 @@ internal static class BlockOrder
 	/// </summary>
 	private static Queue<int> GetTargets(LiftedMethod method, HashSet<int>[] loops, int block)
 	{
-		return new Queue<int>(method.Blocks[block].Exit.Edges
-			.Select(e => e.Target)
+		return new Queue<int>(HandlerGraph.GetSuccessors(method.Blocks[block])
 			.Distinct()
 			.OrderByDescending(t => loops[block].Count(l => !loops[t].Contains(l)))
+			.ThenByDescending(t => method.Blocks[t].Exception is not null)
 			.ThenByDescending(t => method.Blocks[t].Address)
 			.ThenByDescending(t => t));
 	}

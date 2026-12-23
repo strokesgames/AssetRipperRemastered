@@ -226,12 +226,14 @@ internal class BodyCheckerTests
 	}
 
 	[Test]
-	public async Task AnExceptionHandlerIsUnknown()
+	public async Task AnExceptionFilterIsUnknown()
 	{
-		ProofSample sample = Samples.Subtract();
+		ProofSample sample = new ProofSamplesWithHandlers(game, Samples).Report();
 		TermFactory terms = new(EngineLimits.Default);
 		GeneratedBody body = sample.Generate(terms);
-		body.Body.ExceptionHandlers.Add(new CilExceptionHandler());
+		CilExceptionHandler handler = body.Body.ExceptionHandlers.Single();
+		handler.HandlerType = CilExceptionHandlerType.Filter;
+		handler.FilterStart = handler.HandlerStart;
 
 		await Assert.That(checker.Check(sample.Lift(terms), body).Obligation).IsEqualTo(ProofObligation.KnownInstructions);
 	}

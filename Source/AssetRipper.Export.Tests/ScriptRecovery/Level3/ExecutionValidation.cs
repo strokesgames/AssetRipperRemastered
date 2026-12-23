@@ -45,6 +45,7 @@ internal class ExecutionValidation
 	/// </summary>
 	private static readonly Dictionary<string, string> ReviewedBodies = new(StringComparer.Ordinal)
 	{
+		["System.Int32 Truth.Handlers::CatchFilter(System.String)"] = "the original has an exception filter, and IL2CPP makes a catch block with a test of it. The runs are the same, and the comparison does not know filters",
 		["System.Int32 Truth.Oddities::CheckTooLate(Truth.Oddities)"] = "the original returns 5 for null, but only after it has read a field of it, which throws",
 		["System.Int32 Truth.HardLoops::LoopInLoopCondition(System.Int32)"] = "the native compiler adds two numbers per round in the loop of the callee, and its test for a negative count is never true",
 		["System.Int32 Truth.HardLoops::TwoExits(System.Int32)"] = "the question for 1 is always answered with yes, so the round with 11 never comes. It tests for 11 instead of more than 10, which is the first such number",

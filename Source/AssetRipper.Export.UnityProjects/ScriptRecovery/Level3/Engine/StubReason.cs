@@ -17,7 +17,7 @@ internal enum StubReason
 	UnsupportedArchitecture,
 	/// <summary>The method or its declaring type has generic parameters or arguments.</summary>
 	GenericCode,
-	/// <summary>The unwind information names an exception handler or a cleanup handler.</summary>
+	/// <summary>The method has an exception handler that is not understood, or one that no body can be written for.</summary>
 	ExceptionHandler,
 	/// <summary>The unwind information of the method is missing or cannot be read, so a handler cannot be ruled out.</summary>
 	UnknownUnwindInformation,

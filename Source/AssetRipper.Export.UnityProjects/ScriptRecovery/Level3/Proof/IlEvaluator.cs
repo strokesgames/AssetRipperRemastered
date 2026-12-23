@@ -2,6 +2,7 @@ using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
@@ -34,6 +35,7 @@ internal sealed class IlEvaluator
 	private readonly IlArrayOperations arrays;
 	private readonly IlTypeOperations types;
 	private readonly IlCalls calls;
+	private readonly IlHandlerControl handlers;
 	private int steps;
 	private bool hasBranched;
 
@@ -49,6 +51,7 @@ internal sealed class IlEvaluator
 		this.context = context;
 		this.decisions = decisions;
 		this.emptyCalls = emptyCalls;
+		handlers = new IlHandlerControl(context, decisions);
 		fields = new IlFieldOperations(context);
 		arrays = new IlArrayOperations(context);
 		types = new IlTypeOperations(context);
@@ -73,6 +76,15 @@ internal sealed class IlEvaluator
 			{
 				return new IlExit(IlExitKind.CutPoint, null, index);
 			}
+			if (isStart && state.Incoming is { } exception && state.Code.Regions.FindDispatch(index) is { } region)
+			{
+				isStart = false;
+				if (handlers.Dispatch(state, region, exception) is { } end)
+				{
+					return end;
+				}
+				continue;
+			}
 			isStart = false;
 			if (index >= state.Code.Instructions.Length)
 			{
@@ -83,9 +95,18 @@ internal sealed class IlEvaluator
 				throw new StubException(StubReason.WorkLimit);
 			}
 			visited?.Add(index);
+			if (!state.Code.Regions.All.IsEmpty)
+			{
+				if (state.StackDepth > 0 && state.Code.Regions.All.Any(r => r.Start == index))
+				{
+					throw IlEvaluationException.Invalid("a block that starts with values on the stack");
+				}
+				context.Recorder.Way = handlers.GetWay(state);
+			}
 			if (Execute(state, index, visited) is { } exit)
 			{
-				return exit;
+				// Code in place of a call throws from where the call is.
+				return exit.Kind is IlExitKind.Throw && exit.Way is null ? exit with { Way = context.Recorder.Way } : exit;
 			}
 		}
 	}
@@ -236,6 +257,14 @@ internal sealed class IlEvaluator
 				return Return(state, index);
 			case CilCode.Throw:
 				return Throw(state, index);
+			case CilCode.Rethrow:
+				return handlers.Rethrow(state, index);
+			case CilCode.Leave or CilCode.Leave_S:
+				hasBranched = true;
+				handlers.Leave(state, index);
+				return null;
+			case CilCode.Endfinally:
+				return handlers.EndFinally(state, index);
 
 			case CilCode.Ldfld:
 				fields.Load(state, index, isVolatile);
@@ -433,16 +462,22 @@ internal sealed class IlEvaluator
 	private void Branch(IlState state, int index, Term condition)
 	{
 		hasBranched = true;
-		if (Decide(condition))
+		if (Decide(state, condition))
 		{
 			Jump(state, index);
 		}
 	}
 
-	private bool Decide(Term condition)
+	private bool Decide(IlState state, Term condition)
 	{
-		return condition.Contains(TermContents.Inexpressible)
-			? throw IlEvaluationException.Undefined($"a branch depends on {condition}")
+		if (condition.Contains(TermContents.Inexpressible))
+		{
+			throw IlEvaluationException.Undefined($"a branch depends on {condition}");
+		}
+		// The other way would only be possible if a check had failed before, or a fact on entry did not hold. A finally block can have a test
+		// that is only needed for exceptions, and the machine code does not repeat it on the other ways.
+		return !state.Code.Regions.All.IsEmpty && ValueRules.TryGetZeroTest(condition, out Term? tested, out bool isZeroIfTrue) && tested.IsReference && context.Recorder.KnownNonNull.Contains(tested)
+			? !isZeroIfTrue
 			: decisions.Decide(condition);
 	}
 
@@ -463,7 +498,7 @@ internal sealed class IlEvaluator
 		int position = 0;
 		foreach (int target in state.Code.GetTargets(index))
 		{
-			if (Decide(context.Terms.Equal(value.Term, context.Terms.Constant((UInt128)position++, 32))))
+			if (Decide(state, context.Terms.Equal(value.Term, context.Terms.Constant((UInt128)position++, 32))))
 			{
 				state.Next = target;
 				return;

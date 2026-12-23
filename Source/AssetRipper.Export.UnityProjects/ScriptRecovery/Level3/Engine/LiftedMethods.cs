@@ -65,7 +65,7 @@ internal sealed class LiftedMethods
 		try
 		{
 			lifted = LiftAnew(method, out MethodCode code);
-			if (IsSmall(code) && lifted.Blocks.Length <= MaximumCalleeBlocks)
+			if (CanBeInCaller(code) && lifted.Blocks.Length <= MaximumCalleeBlocks)
 			{
 				AddMeaning(method, CreateMeaning(lifted));
 			}
@@ -87,8 +87,8 @@ internal sealed class LiftedMethods
 	/// </summary>
 	public CalleeMeaning? FindMeaning(ManagedMethod method)
 	{
-		// Several methods often ask for the same one at once, and one of them does the work. Lifting asks for no other meaning, so nobody
-		// waits for himself.
+		// Several methods often ask for the same one at once, and one of them does the work. Lifting asks for other meanings only if the
+		// method has exception handlers, and then it has no meaning, so nobody waits for himself.
 		return meanings.GetOrAdd(method, m => new Lazy<CalleeMeaning?>(() => LiftMeaning(m))).Value;
 	}
 
@@ -105,7 +105,7 @@ internal sealed class LiftedMethods
 		}
 		try
 		{
-			if (!IsSmall(codeReader.Read(address)))
+			if (!CanBeInCaller(codeReader.Read(address)))
 			{
 				return null;
 			}
@@ -173,10 +173,14 @@ internal sealed class LiftedMethods
 		return !method.Owner.HasGenericParameters && method.Definition.GenericParameters.Count == 0;
 	}
 
-	private static bool IsSmall(MethodCode code)
+	/// <summary>
+	/// Whether a compiler puts such code into other methods. It never does that with exception handlers. Lifting a method that has them
+	/// asks for the meaning of the methods that it calls, so nobody can ask for its own.
+	/// </summary>
+	private static bool CanBeInCaller(MethodCode code)
 	{
 		// Without unwind information, the size is only a limit.
-		return !code.IsExact || code.Ranges.Sum(r => (long)r.Length) <= MaximumCalleeBytes;
+		return (!code.IsExact || code.Ranges.Sum(r => (long)r.Length) <= MaximumCalleeBytes) && code.Handlers is null;
 	}
 
 	/// <summary>

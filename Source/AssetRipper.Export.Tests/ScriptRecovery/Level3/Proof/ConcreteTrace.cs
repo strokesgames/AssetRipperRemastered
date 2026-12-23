@@ -18,13 +18,20 @@ internal static class ConcreteTrace
 	/// <param name="method">The method.</param>
 	/// <param name="effects">What the body has done.</param>
 	/// <param name="exit">How it has ended, or null if it was stopped.</param>
-	public static List<string> Create(ConcreteValues values, ManagedMethod method, IReadOnlyList<Effect> effects, IlExit? exit)
+	/// <param name="thrown">The effects whose exceptions the body has caught, or null if there are none.</param>
+	public static List<string> Create(ConcreteValues values, ManagedMethod method, IReadOnlyList<Effect> effects, IlExit? exit, IReadOnlySet<Effect>? thrown = null)
 	{
 		List<string> result = [];
 		SortedDictionary<string, string> changes = new(StringComparer.Ordinal);
 		int calls = 0;
 		foreach (Effect effect in effects)
 		{
+			if (thrown is not null && thrown.Contains(effect) && effect.Kind is not (EffectKind.Call or EffectKind.VirtualCall))
+			{
+				result.Add($"throws {(effect.Kind is EffectKind.NullCheck ? RuntimeException.NullReference : effect.Exception)}{Describe(changes)}");
+				changes.Clear();
+				continue;
+			}
 			switch (effect.Kind)
 			{
 				case EffectKind.Store:

@@ -19,4 +19,5 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// <param name="Rules">What the source can name, or null if nobody has decided anything about that yet.</param>
 /// <param name="Defaults">The locals in which the default values of generic parameters are made, or null if there are none.</param>
 /// <param name="HasChangedLoops">Whether the condition of a loop is at another place than in the machine code.</param>
-internal sealed record BodyPlan(LiftedMethod Method, ImmutableArray<ManagedType> Locals, ImmutableArray<VariableBinding> Variables, ImmutableArray<PlannedBlock> Blocks, ImmutableArray<int> Order, ImmutableArray<PlannedClaim> Claims, EmissionRules? Rules = null, ImmutableDictionary<ManagedType, int>? Defaults = null, bool HasChangedLoops = false);
+/// <param name="Handlers">The <c>try</c> blocks and handlers, or null if there are none.</param>
+internal sealed record BodyPlan(LiftedMethod Method, ImmutableArray<ManagedType> Locals, ImmutableArray<VariableBinding> Variables, ImmutableArray<PlannedBlock> Blocks, ImmutableArray<int> Order, ImmutableArray<PlannedClaim> Claims, EmissionRules? Rules = null, ImmutableDictionary<ManagedType, int>? Defaults = null, bool HasChangedLoops = false, HandlerPlan? Handlers = null);

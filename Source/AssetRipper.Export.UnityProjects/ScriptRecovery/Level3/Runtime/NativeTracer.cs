@@ -243,7 +243,7 @@ internal sealed class NativeTracer
 		Term? kept = isArgument && name is null && target != 0 && KeepsResultRegister(target) ? previous : null;
 		Term? buffer = state.Registers.ResultBuffer is { } register && state.Get(register) is { } place && place.Contains(TermContents.StackAddress) ? place : null;
 		bool? isBufferRead = buffer is null || target == 0 || name is not null ? null : Reads(target, state.Registers.ResultBuffer!.Value);
-		state.Events.Add(new NativeCall(target, name, arguments, result, isBufferRead is true ? buffer : null));
+		state.Events.Add(new NativeCall(target, name, arguments, result, isBufferRead is true ? buffer : null, state.FindOwn(arguments[0])));
 		// The function can also change what is at an address that is there only by chance, unless it certainly does not look at the register.
 		state.LeaveForCall(buffer is null || isBufferRead is false ? arguments : arguments.Add(buffer));
 		state.Set(state.Registers.Result, kept ?? result);

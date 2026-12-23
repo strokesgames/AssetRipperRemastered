@@ -121,7 +121,7 @@ internal sealed class NativeBodyEngine
 		}
 		catch (StubException exception) when (exception.Reason is StubReason.NotExpressible)
 		{
-			LiftedMethod? extended = NeededFacts.TryAdd(lifted);
+			LiftedMethod? extended = AddFacts(lifted);
 			LiftedMethod changed = StoreSequence.Apply(extended is null ? lifted : KnownValues.Apply(extended));
 			if (changed == lifted)
 			{
@@ -131,6 +131,16 @@ internal sealed class NativeBodyEngine
 			plan = changed;
 			return generator.Generate(plan);
 		}
+	}
+
+	/// <summary>
+	/// The method with facts that the checker proves, or null if there are none.
+	/// </summary>
+	/// <exception cref="StubException">The new method has other exception handlers. The checker would then look for the wrong ones.</exception>
+	private static LiftedMethod? AddFacts(LiftedMethod lifted)
+	{
+		LiftedMethod? extended = NeededFacts.TryAdd(lifted);
+		return extended is null || LiftedMethodValidator.HasSameHandlers(lifted, extended) ? extended : throw new StubException(StubReason.InternalError, "lost exception handler");
 	}
 
 	private CheckResult CheckAll(LiftedMethod lifted, GeneratedBody body, GenericInstances? instances)
@@ -224,7 +234,7 @@ internal sealed class NativeBodyEngine
 			LiftedMethod lifted = lifter.Lift(instance);
 			CheckResult result = checker.CheckInstance(lifted, first, body);
 			// What is missing in the code of one instance can be missing in that of another one, too.
-			return !result.IsAccepted && NeededFacts.TryAdd(lifted) is { } extended ? checker.CheckInstance(extended, first, body) : result;
+			return !result.IsAccepted && AddFacts(lifted) is { } extended ? checker.CheckInstance(extended, first, body) : result;
 		}
 	}
 }

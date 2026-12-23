@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
@@ -26,6 +27,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 internal sealed class MachineWalk
 {
 	private readonly LiftedMethod method;
+	private readonly bool hasHandlers;
+	private readonly Dictionary<Term, Term> variableLoads = [];
 	private readonly TermFactory terms;
 	private readonly CutPointMap cutPoints;
 	private readonly IlPaths paths;
@@ -51,6 +54,16 @@ internal sealed class MachineWalk
 	public Term? Result { get; private set; }
 
 	/// <summary>
+	/// Where an exception goes that the machine code throws at its end, or null if it leaves the method.
+	/// </summary>
+	public ExceptionWay? EndWay => recorder.Way;
+
+	/// <summary>
+	/// For the effects that both sides have, where an exception from one of them goes on each side.
+	/// </summary>
+	public IReadOnlyCollection<(ExceptionWay? Expected, ExceptionWay? Actual)> Ways { get; private set; } = [];
+
+	/// <summary>
 	/// Prepares a walk for one path.
 	/// </summary>
 	/// <param name="method">The machine code.</param>
@@ -62,6 +75,7 @@ internal sealed class MachineWalk
 	{
 		this.isLeftOut = isLeftOut;
 		this.method = method;
+		hasHandlers = method.Blocks.Any(b => b.Handler is not null);
 		this.cutPoints = cutPoints;
 		this.paths = paths;
 		terms = method.Terms;
@@ -83,6 +97,10 @@ internal sealed class MachineWalk
 		int count = 0;
 		while (true)
 		{
+			if (EnterProtection() is { } unknown)
+			{
+				return CheckResult.Rejected(ProofObligation.EntryFacts, $"{unknown} for the handler in block {block.Handler!.Target}");
+			}
 			if (RepeatEffects() is { } invalid)
 			{
 				return CheckResult.Rejected(ProofObligation.SameEffects, invalid);
@@ -93,6 +111,7 @@ internal sealed class MachineWalk
 			{
 				return CheckResult.Rejected(ProofObligation.SameEffects, difference);
 			}
+			Ways = comparison.Ways;
 			if (edge is null)
 			{
 				Result = block.Exit.Value is null ? null : Resolve(block.Exit.Value);
@@ -106,7 +125,7 @@ internal sealed class MachineWalk
 				visited.Clear();
 			}
 			Enter(edge);
-			if (FindMissingFact() is { } fact)
+			if (FindMissingFact(block, Resolve) is { } fact)
 			{
 				return CheckResult.Rejected(ProofObligation.EntryFacts, $"{fact} on the way to block {block.Index}");
 			}
@@ -127,7 +146,33 @@ internal sealed class MachineWalk
 	/// </summary>
 	public Term Resolve(Term term)
 	{
-		return values.Apply(term);
+		Term value = values.Apply(term);
+		return method.Variables.IsEmpty ? value : recorder.ReadVariablesEarly(value, variableLoads);
+	}
+
+	/// <summary>
+	/// Notes where the exceptions of the current block go, and checks what the handler states on entry.
+	/// </summary>
+	/// <remarks>
+	/// The block can only learn more until one of its effects throws, so what holds at its start is enough.
+	/// </remarks>
+	/// <returns>The first fact that does not hold, or null.</returns>
+	private string? EnterProtection()
+	{
+		if (block.Handler is not { } edge || !block.CanThrow)
+		{
+			recorder.Way = null;
+			return null;
+		}
+		LiftedBlock handler = method.Blocks[edge.Target];
+		ImmutableArray<Term> arguments = [.. edge.Arguments.Select(Resolve)];
+		recorder.Way = new MachineExceptionWay(edge.Target, arguments);
+		Dictionary<Term, Term> parameters = [];
+		for (int i = 0; i < arguments.Length; i++)
+		{
+			parameters.Add(handler.Parameters[i], arguments[i]);
+		}
+		return FindMissingFact(handler, t => terms.Substitute(t, parameters));
 	}
 
 	/// <summary>
@@ -177,27 +222,29 @@ internal sealed class MachineWalk
 	}
 
 	/// <summary>
-	/// The first fact on entry to the current block that does not hold here, or null.
+	/// The first fact on entry to a block that does not hold here, or null.
 	/// </summary>
-	private string? FindMissingFact()
+	/// <param name="target">The block.</param>
+	/// <param name="resolve">Turns the terms of the block into those that are used here.</param>
+	private string? FindMissingFact(LiftedBlock target, Func<Term, Term> resolve)
 	{
-		foreach (Term fact in block.KnownNonNull)
+		foreach (Term fact in target.KnownNonNull)
 		{
-			Term reference = Resolve(fact);
-			if (!recorder.KnownNonNull.Contains(reference) && !paths.Conditions.IsNotNull(reference))
+			Term reference = resolve(fact);
+			if (fact != target.Exception && !recorder.KnownNonNull.Contains(reference) && !paths.Conditions.IsNotNull(reference))
 			{
 				return $"{reference} may be null";
 			}
 		}
-		foreach (Term fact in block.KnownConditions)
+		foreach (Term fact in target.KnownConditions)
 		{
-			Term condition = Resolve(fact);
+			Term condition = resolve(fact);
 			if (!recorder.IsRefuted(terms.Not(condition)) && paths.Conditions.Apply(condition) != terms.True)
 			{
 				return $"{condition} may not hold";
 			}
 		}
-		return block.InitializedClasses.FirstOrDefault(t => !recorder.InitializedClasses.Contains(t)) is { } type
+		return target.InitializedClasses.FirstOrDefault(t => !recorder.InitializedClasses.Contains(t)) is { } type
 			? $"{type} may not be initialized"
 			: null;
 	}
@@ -214,7 +261,10 @@ internal sealed class MachineWalk
 			case BlockExitKind.Jump:
 				return exit.Edges[0];
 			case BlockExitKind.Branch:
-				return exit.Edges[paths.Decide(Resolve(exit.Value!)) ? 0 : 1];
+				Term condition = Resolve(exit.Value!);
+				// The other way would only be possible if a check had failed before, or a fact on entry did not hold.
+				bool isTrue = hasHandlers && ValueRules.TryGetZeroTest(condition, out Term? tested, out bool isZeroIfTrue) && tested.IsReference && recorder.KnownNonNull.Contains(tested) ? !isZeroIfTrue : paths.Decide(condition);
+				return exit.Edges[isTrue ? 0 : 1];
 			case BlockExitKind.Switch:
 				Term index = Resolve(exit.Value!);
 				for (int i = 0; i < exit.Edges.Length - 1; i++)

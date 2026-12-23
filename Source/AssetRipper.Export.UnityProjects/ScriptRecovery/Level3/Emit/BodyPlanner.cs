@@ -64,6 +64,10 @@ internal sealed class BodyPlanner : IBodyPlanner
 	private BodyPlan Plan(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, bool isPlain, bool restoresLate)
 	{
 		method = EdgeConditions.Apply(InitializerCopies.Apply(inlinedCalls.Restore(method, calls)));
+		if (HandlerBuilder.TryCreate(model, method) is { } divided)
+		{
+			return Plan(divided.Method, calls, method.Blocks.Length, restoresLate, divided.Plan);
+		}
 		if (!isPlain && IteratorDispatch.Apply(LoopConditions.Apply(SharedTails.Apply(method))) is { } changed && changed != method)
 		{
 			try
@@ -82,7 +86,8 @@ internal sealed class BodyPlanner : IBodyPlanner
 	/// <param name="calls">The methods that the machine code calls.</param>
 	/// <param name="count">The number of blocks of the machine code. Those behind them have no counterpart there.</param>
 	/// <param name="restoresLate">Whether a class initialization without a source gets a call here.</param>
-	private BodyPlan Plan(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, int count, bool restoresLate)
+	/// <param name="handlers">The <c>try</c> blocks, or null if there are none.</param>
+	private BodyPlan Plan(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, int count, bool restoresLate, HandlerPlan? handlers = null)
 	{
 		LateChecks? checks = null;
 		int moves = 0;
@@ -91,7 +96,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 		{
 			try
 			{
-				BodyPlan plan = PlanStatements(method, count);
+				BodyPlan plan = PlanStatements(method, count, handlers);
 				// The machine code is ahead of the IL at the start of a block that got a check from the one before.
 				return checks is null ? plan : plan with { Claims = plan.Claims.RemoveAll(c => checks.Blocks.Contains(c.Block)) };
 			}
@@ -116,7 +121,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 		}
 	}
 
-	private BodyPlan PlanStatements(LiftedMethod method, int count)
+	private BodyPlan PlanStatements(LiftedMethod method, int count, HandlerPlan? handlers)
 	{
 		foreach (LiftedBlock block in method.Blocks)
 		{
@@ -141,16 +146,38 @@ internal sealed class BodyPlanner : IBodyPlanner
 				variables[variable.Index] = locals.Add(variable.Type);
 			}
 		}
-		ParameterLocals parameters = new(model, method, locals);
+		ParameterLocals parameters = new(model, method, locals, handlers);
 		HashSet<int> used = UnusedBlocks.FindUsed(method.Blocks);
-		PlannedBlock[] blocks = [.. method.Blocks.Select(b => used.Contains(b.Index) ? new StatementScheduler(model, method, b, rules, locals, [.. variables], parameters).Run() : new PlannedBlock(b, [], [], [], new BlockTimeline(method.Terms, b, []), [], []))];
+		if (handlers is not null)
+		{
+			used.RemoveWhere(handlers.IsDispatch);
+		}
+		PlannedBlock[] blocks = [.. method.Blocks.Select(b => used.Contains(b.Index) ? new StatementScheduler(model, method, b, rules, locals, [.. variables], parameters).Run() : CreateUnused(method, b, parameters))];
 		blocks[0] = blocks[0] with { Statements = constructors.Apply(method.Method, blocks[0].Statements) };
 		foreach (PlannedBlock block in blocks.Skip(1))
 		{
 			constructors.CheckBehindBranch(method.Method, block.Statements);
 		}
 		ImmutableArray<int> order = BlockOrder.Find(method);
-		return new BodyPlan(method, locals.Types, [.. method.Variables.Where(v => variables[v.Index] is not null).Select(v => new VariableBinding(variables[v.Index]!.Index, v.Index))], [.. blocks], order, BlockClaims.Find(method, blocks, order, count), rules, locals.Defaults);
+		ImmutableArray<VariableBinding> bindings = [.. method.Variables.Where(v => variables[v.Index] is not null).Select(v => new VariableBinding(variables[v.Index]!.Index, v.Index))];
+		if (handlers is not null)
+		{
+			order = handlers.Arrange([.. order.Where(used.Contains)]);
+			return new BodyPlan(method, locals.Types, bindings, [.. blocks.Select(b => b with { Locals = handlers.Restore(method.Terms, b.Locals) })], order,
+				handlers.Restore(method.Terms, BlockClaims.Find(method, blocks, order, count)), rules, locals.Defaults, Handlers: handlers);
+		}
+		return new BodyPlan(method, locals.Types, bindings, [.. blocks], order, BlockClaims.Find(method, blocks, order, count), rules, locals.Defaults);
+	}
+
+	/// <summary>
+	/// The plan of a block that is not written. Its parameters still have locals, because an exception finds them there.
+	/// </summary>
+	private static PlannedBlock CreateUnused(LiftedMethod method, LiftedBlock block, ParameterLocals parameters)
+	{
+		ImmutableArray<LocalBinding> locals = [.. parameters.GetParameters(block)
+			.Where(p => p.Parameter != block.Exception)
+			.Select(p => new LocalBinding(p.Local.Index, p.Parameter.Width == 1 ? method.Terms.ZeroExtend(p.Parameter, p.Local.Type.Width) : p.Parameter))];
+		return new PlannedBlock(block, locals, [], [], new BlockTimeline(method.Terms, block, []), [], []);
 	}
 
 	private static void CheckEffect(Effect effect)

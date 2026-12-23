@@ -304,6 +304,11 @@ internal sealed class NeededFacts
 		Queue<(int Block, Term Fact)> pending = new(open);
 		while (pending.TryDequeue(out (int Block, Term Fact) current))
 		{
+			if (method.Blocks[current.Block].Exception is not null)
+			{
+				// Every effect of a try block leads to its handler, and not only the end of a block.
+				return false;
+			}
 			foreach (LiftedBlock source in method.Blocks)
 			{
 				for (int i = 0; i < source.Exit.Edges.Length; i++)
@@ -400,7 +405,7 @@ internal sealed class NeededFacts
 		LiftedBlock Extend(LiftedBlock block)
 		{
 			return added.Contains(block.Index)
-				? new LiftedBlock(block.Index, block.Address, block.Parameters, Join(block.KnownNonNull, false), block.InitializedClasses, block.Effects, block.Exit, Join(block.KnownConditions, true))
+				? new LiftedBlock(block.Index, block.Address, block.Parameters, Join(block.KnownNonNull, false), block.InitializedClasses, block.Effects, block.Exit, Join(block.KnownConditions, true)) { Exception = block.Exception, Handler = block.Handler }
 				: block;
 
 			ImmutableArray<Term> Join(ImmutableArray<Term> known, bool areConditions)

@@ -32,6 +32,17 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 		["__stack_chk_fail"] = HelperRole.StackCheckFailed,
 	}.ToFrozenDictionary(StringComparer.Ordinal);
 
+	/// <summary>
+	/// The C++ functions for exceptions.
+	/// </summary>
+	private static readonly FrozenDictionary<string, HelperRole> HandlerRoles = new Dictionary<string, HelperRole>(StringComparer.Ordinal)
+	{
+		["__cxa_begin_catch"] = HelperRole.BeginCatch,
+		["__cxa_end_catch"] = HelperRole.EndCatch,
+		["__cxa_allocate_exception"] = HelperRole.AllocateWrapper,
+		["__cxa_throw"] = HelperRole.ThrowWrapper,
+	}.ToFrozenDictionary(StringComparer.Ordinal);
+
 	private static readonly FrozenDictionary<string, HelperRole> ExceptionRoles = new Dictionary<string, HelperRole>(StringComparer.Ordinal)
 	{
 		[nameof(NullReferenceException)] = HelperRole.ThrowNullReference,
@@ -73,6 +84,7 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 	private readonly Func<ulong, bool> isManaged;
 	private readonly NativeRegister first;
 	private readonly int? listPosition;
+	private readonly NativeThrows? throws;
 
 	/// <inheritdoc/>
 	public ulong? StoreFunction { get; }
@@ -87,9 +99,11 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 	/// <param name="layout">The proven offsets.</param>
 	/// <param name="isManaged">Whether an address belongs to a managed method.</param>
 	/// <param name="listPosition">Where the metadata has its lists of slots, see <see cref="IMetadataUsages.ListPosition"/>.</param>
+	/// <param name="throws">The functions that throw, or null if nobody asks for them.</param>
 	public RuntimeHelpers(CodeRunReader code, IImageSymbols symbols, NativeTracer tracer, NoReturnAnalysis returns, RuntimeFunctions functions,
-		ExceptionNames exceptions, GeneratedCodeCensus census, IRuntimeLayout layout, Func<ulong, bool> isManaged, int? listPosition = null)
+		ExceptionNames exceptions, GeneratedCodeCensus census, IRuntimeLayout layout, Func<ulong, bool> isManaged, int? listPosition = null, NativeThrows? throws = null)
 	{
+		this.throws = throws;
 		this.code = code;
 		this.symbols = symbols;
 		this.tracer = tracer;
@@ -122,6 +136,10 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 	private RuntimeHelper? Prove(ulong address)
 	{
 		// A helper that no method calls in the usual way has no evidence from its callers.
+		if (!isManaged(address) && FindHandlerRole(address) is { } handlerRole)
+		{
+			return new RuntimeHelper(address, handlerRole, handlerRole is HelperRole.ThrowWrapper or HelperRole.Rethrow);
+		}
 		return !isManaged(address)
 			&& census.Calls.TryGetValue(address, out CallTargetUse? use)
 			&& (FindNumberFunction(address) is null ? FindRole(address) : HelperRole.ComputeNumber) is { } role
@@ -146,6 +164,23 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 	{
 		return code.Read(address) is { End: CodeRunEnd.JumpThroughPointer, IsImportStub: true } jump
 			? symbols.FindImport(jump.Pointer) ?? ""
+			: null;
+	}
+
+	/// <summary>
+	/// The role of a function that only code for exceptions calls. It stands on its own, because on Windows that code is outside of the
+	/// methods and does not count as a caller.
+	/// </summary>
+	private HelperRole? FindHandlerRole(ulong address)
+	{
+		if (FindImport(address) is { } name)
+		{
+			return HandlerRoles.TryGetValue(name, out HelperRole imported) ? imported : null;
+		}
+		return throws is null ? null
+			: throws.IsThrow(address) ? HelperRole.ThrowWrapper
+			: throws.PassesOn(address) ? HelperRole.Rethrow
+			: forwarded.IsClassTest(address) ? HelperRole.IsAssignableFrom
 			: null;
 	}
 

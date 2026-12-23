@@ -127,20 +127,22 @@ internal sealed class ElfUnwindTable : IUnwindTable
 		// The size has the format of an address but is never relative to anything.
 		ulong size = ReadPointer(cursor, (byte)(common.CodeEncoding & 0x0F), out _);
 		bool hasHandler = false;
+		ulong information = 0;
 		if (common.HasAugmentation)
 		{
 			cursor.ReadVariable();
 			if (common.HandlerEncoding != Omitted)
 			{
-				ReadPointer(cursor, common.HandlerEncoding, out bool isNull);
+				ulong pointed = ReadPointer(cursor, common.HandlerEncoding, out bool isNull);
 				hasHandler = !isNull;
+				information = isNull ? 0 : pointed;
 			}
 		}
 		if (!cursor.IsValid || cursor.Position > pointerAddress + length || size is 0 or > uint.MaxValue)
 		{
 			return null;
 		}
-		return new UnwindEntry([new CodeRange(start, (uint)size)], hasHandler);
+		return new UnwindEntry([new CodeRange(start, (uint)size)], hasHandler, information);
 	}
 
 	/// <summary>

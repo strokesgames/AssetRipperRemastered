@@ -7,8 +7,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// The machine code of one method.
 /// </summary>
 /// <remarks>
-/// Produced by <see cref="IMethodCodeReader"/> and consumed by <see cref="IMethodLifter"/>. It exists only for a method that is known
-/// to have no exception handler, provided that a method that is not exact turns out to be a leaf function.
+/// Produced by <see cref="IMethodCodeReader"/> and consumed by <see cref="IMethodLifter"/>. It exists only for a method of which it is known
+/// where its exceptions go, provided that a method that is not exact turns out to be a leaf function, which cannot have a handler.
 /// </remarks>
 internal sealed class MethodCode
 {
@@ -38,6 +38,11 @@ internal sealed class MethodCode
 	/// The processor that the code is for.
 	/// </summary>
 	public NativeProcessor Processor { get; }
+
+	/// <summary>
+	/// Where the exceptions go that are thrown in the method, or null if all of them leave it.
+	/// </summary>
+	public FunctionHandlers? Handlers { get; init; }
 
 	public MethodCode(ulong address, ImmutableArray<CodeRange> ranges, ImmutableArray<ImmutableArray<byte>> bytes, bool isExact, NativeProcessor processor = NativeProcessor.X64)
 	{

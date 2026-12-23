@@ -10,4 +10,15 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// <param name="Kind">The kind of the end.</param>
 /// <param name="Value">The value that belongs to it, as in <see cref="BlockExit.Value"/>.</param>
 /// <param name="Edges">Where control goes, in the order of <see cref="BlockExit.Edges"/>.</param>
-internal sealed record BlockFlow(BlockExitKind Kind, Term? Value, ImmutableArray<FlowEdge> Edges);
+internal sealed record BlockFlow(BlockExitKind Kind, Term? Value, ImmutableArray<FlowEdge> Edges)
+{
+	/// <summary>
+	/// The ways to the handler of the block, one for each effect that can throw.
+	/// </summary>
+	public ImmutableArray<HandlerWay> Throws { get; init; } = [];
+
+	/// <summary>
+	/// All ways out of the block, first those to the handler, which is written behind everything else.
+	/// </summary>
+	public IEnumerable<FlowEdge> AllEdges => Throws.Select(t => t.Edge).Concat(Edges);
+}

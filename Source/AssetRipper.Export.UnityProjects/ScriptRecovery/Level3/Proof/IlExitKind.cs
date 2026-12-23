@@ -9,6 +9,8 @@ internal enum IlExitKind
 	Return,
 	/// <summary>The method throws an exception object that is not null.</summary>
 	Throw,
+	/// <summary>An exception object goes on that was caught before or that nobody has caught yet.</summary>
+	Rethrow,
 	/// <summary>Another cut point comes next.</summary>
 	CutPoint,
 }

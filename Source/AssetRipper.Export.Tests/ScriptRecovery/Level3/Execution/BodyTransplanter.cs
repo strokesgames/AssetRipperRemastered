@@ -24,10 +24,6 @@ internal sealed class BodyTransplanter(ModuleDefinition target)
 	/// <param name="body">The body of the same method in the other build. It stays as it is.</param>
 	public void Replace(MethodDefinition method, CilMethodBody body)
 	{
-		if (body.ExceptionHandlers.Count > 0)
-		{
-			throw new InvalidOperationException("Bodies with exception handlers cannot be moved.");
-		}
 		CilMethodBody copy = new();
 		method.CilMethodBody = copy;
 		copy.InitializeLocals = true;
@@ -57,12 +53,31 @@ internal sealed class BodyTransplanter(ModuleDefinition target)
 			};
 		}
 
+		foreach (CilExceptionHandler handler in body.ExceptionHandlers)
+		{
+			CilExceptionHandler clone = new();
+			clone.HandlerType = handler.HandlerType;
+			clone.ExceptionType = handler.ExceptionType is { } type ? (ITypeDefOrRef)MemberReferences.Import(importer, type)! : null;
+			clone.TryStart = FindBorder(handler.TryStart);
+			clone.TryEnd = FindBorder(handler.TryEnd);
+			clone.HandlerStart = FindBorder(handler.HandlerStart);
+			clone.HandlerEnd = FindBorder(handler.HandlerEnd);
+			clone.FilterStart = FindBorder(handler.FilterStart);
+			copy.ExceptionHandlers.Add(clone);
+		}
+
 		copy.Instructions.CalculateOffsets();
 		copy.MaxStack = (ushort)copy.ComputeMaxStack();
 
 		ICilLabel FindLabel(ICilLabel label)
 		{
 			return copies[body.Instructions.GetByOffset(label.Offset)!].CreateLabel();
+		}
+
+		// A block can end with the body.
+		ICilLabel? FindBorder(ICilLabel? label)
+		{
+			return label is null ? null : body.Instructions.GetByOffset(label.Offset) is { } instruction ? copies[instruction].CreateLabel() : copy.Instructions.EndLabel;
 		}
 	}
 

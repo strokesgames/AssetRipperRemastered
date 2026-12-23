@@ -86,6 +86,14 @@ internal sealed class SampleGame
 	}
 
 	/// <summary>
+	/// A type of the class library by its name.
+	/// </summary>
+	public ManagedType FindSystemType(string name)
+	{
+		return Model.GetManagedType(core.TopLevelTypes.Single(t => t.Name == name));
+	}
+
+	/// <summary>
 	/// A type of the script assembly by its name.
 	/// </summary>
 	public ManagedType FindType(string name)
@@ -108,6 +116,18 @@ internal sealed class SampleGame
 	public ManagedMethod FindMethod(string type, string name)
 	{
 		return Model.GetManagedMethod(FindType(type).Definition!.Methods.Single(m => m.Name == name));
+	}
+
+	/// <summary>
+	/// Adds <c>System.Threading.Monitor</c> with the methods that a <c>lock</c> statement calls.
+	/// </summary>
+	public (ManagedMethod Enter, ManagedMethod Exit) AddMonitor()
+	{
+		CorLibTypeFactory types = core.CorLibTypeFactory;
+		TypeDefinition monitor = AddType(core, "System.Threading", "Monitor", Model.ObjectType.Definition);
+		MethodDefinition enter = AddMethod(monitor, "Enter", false, types.Void, types.Object, types.Boolean.MakeByReferenceType());
+		MethodDefinition exit = AddMethod(monitor, "Exit", false, types.Void, types.Object);
+		return (Model.GetManagedMethod(enter), Model.GetManagedMethod(exit));
 	}
 
 	/// <summary>
@@ -151,6 +171,9 @@ internal sealed class SampleGame
 		AddType(core, "System", "Enum", valueType);
 		AddType(core, "System", "Array", systemObject);
 		AddType(core, "System", "String", systemObject);
+		TypeDefinition exception = AddType(core, "System", "Exception", systemObject);
+		AddType(core, "System", "FormatException", exception);
+		AddType(core, "System", "OverflowException", exception);
 		foreach (string name in Primitives)
 		{
 			AddType(core, "System", name, valueType);

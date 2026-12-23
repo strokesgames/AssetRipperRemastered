@@ -23,6 +23,8 @@ internal enum ProofObligation
 	SameResult,
 	/// <summary>The same branches are taken under the same conditions.</summary>
 	SameBranches,
+	/// <summary>An exception from each effect goes to the same handler, and the locals hold there what the cut point of the handler claims.</summary>
+	SameHandlers,
 	/// <summary>The locals hold at the next cut point what it claims.</summary>
 	SameLocals,
 	/// <summary>No value depends on something undefined, on a native address or on a reference used as a number.</summary>

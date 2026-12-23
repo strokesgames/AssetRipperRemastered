@@ -18,12 +18,16 @@ internal sealed class CallExpansion : IIlExpansion
 	private const int MaximumCount = 100;
 	private const int MaximumCountPerMethod = 20;
 	private const int MaximumRecursiveCount = 500;
-	private readonly IlContext context;
 	private readonly Func<ManagedMethod, bool> isExpanded;
 	private readonly ManagedMethod? compared;
 	private readonly Dictionary<ManagedMethod, int> entered = [];
 	private int variableCount;
 	private int count;
+
+	/// <summary>
+	/// What the current part of the path is evaluated with. It changes when an exception is thrown.
+	/// </summary>
+	public IlContext Context { get; set; }
 
 	/// <summary>
 	/// The methods that were called directly, expanded or not.
@@ -44,7 +48,7 @@ internal sealed class CallExpansion : IIlExpansion
 	public CallExpansion(IlContext context, Func<ManagedMethod, bool> isExpanded, ManagedMethod? compared = null)
 	{
 		this.compared = compared;
-		this.context = context;
+		Context = context;
 		this.isExpanded = isExpanded;
 	}
 
@@ -73,7 +77,7 @@ internal sealed class CallExpansion : IIlExpansion
 			return null;
 		}
 		entered[method] = previous + 1;
-		return CreateState(method, body, [.. body.LocalVariables.Select(l => context.Members.GetType(l.VariableType, method))], arguments, true);
+		return CreateState(method, body, [.. body.LocalVariables.Select(l => Context.Members.GetType(l.VariableType, method))], arguments, true);
 	}
 
 	/// <inheritdoc/>
@@ -90,7 +94,7 @@ internal sealed class CallExpansion : IIlExpansion
 
 	private Term GetVariable(ManagedType type)
 	{
-		return context.Terms.VariableAddress(variableCount++, type);
+		return Context.Terms.VariableAddress(variableCount++, type);
 	}
 
 	/// <summary>
@@ -103,7 +107,7 @@ internal sealed class CallExpansion : IIlExpansion
 	/// <param name="isOriginal">Whether the code is original code.</param>
 	public IlState CreateState(ManagedMethod method, CilMethodBody body, ImmutableArray<ManagedType> locals, ImmutableArray<Term> arguments, bool isOriginal)
 	{
-		IlCode code = new(body);
+		IlCode code = new(body, true);
 		ImmutableArray<ManagedType> types = method.ArgumentTypes;
 		IlState names = new(method, code, 0, [.. types.Select(t => new IlSlot(t, (IlValue)null!))], [.. locals.Select(t => new IlSlot(t, (IlValue)null!))]);
 		HashSet<IlSlot> addressed = [];
@@ -121,17 +125,17 @@ internal sealed class CallExpansion : IIlExpansion
 		}
 		return new IlState(method, code, 0,
 			[.. types.Select((t, i) => CreateSlot(t, arguments[i], addressed.Contains(names.Arguments[i])))],
-			[.. locals.Select((t, i) => CreateSlot(t, context.Memory.GetZero(t), addressed.Contains(names.Locals[i])))], isOriginal);
+			[.. locals.Select((t, i) => CreateSlot(t, Context.Memory.GetZero(t), addressed.Contains(names.Locals[i])))], isOriginal);
 	}
 
 	private IlSlot CreateSlot(ManagedType type, Term value, bool isVariable)
 	{
 		if (!isVariable)
 		{
-			return new IlSlot(type, context.FromLocation(value, type));
+			return new IlSlot(type, Context.FromLocation(value, type));
 		}
 		Term address = GetVariable(type);
-		context.Memory.Store(0, address, type, value);
+		Context.Memory.Store(0, address, type, value);
 		return new IlSlot(type, address);
 	}
 }

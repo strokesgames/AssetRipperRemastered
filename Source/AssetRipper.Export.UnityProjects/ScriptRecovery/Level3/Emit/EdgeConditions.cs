@@ -37,7 +37,7 @@ internal static class EdgeConditions
 				? BlockExit.Branch(value, Replace(method.Terms, whenTrue, condition, !isNegated), whenFalse)
 				: BlockExit.Branch(value, whenTrue, Replace(method.Terms, whenFalse, condition, isNegated));
 			changed ??= method.Blocks.ToBuilder();
-			changed[block.Index] = new LiftedBlock(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, block.Effects, exit, block.KnownConditions);
+			changed[block.Index] = new LiftedBlock(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, block.Effects, exit, block.KnownConditions) { Exception = block.Exception, Handler = block.Handler };
 		}
 		return changed is null ? method : new LiftedMethod(method.Method, method.Terms, method.Variables, changed.ToImmutable(), method.Types);
 	}

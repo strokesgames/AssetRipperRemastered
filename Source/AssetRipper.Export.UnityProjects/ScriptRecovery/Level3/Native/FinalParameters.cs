@@ -182,7 +182,7 @@ internal sealed class FinalParameters
 	{
 		foreach (FlowBlock source in blocks)
 		{
-			foreach (FlowEdge edge in source.Flow.Edges)
+			foreach (FlowEdge edge in source.Flow.AllEdges)
 			{
 				if (edge.Target == block.Address)
 				{

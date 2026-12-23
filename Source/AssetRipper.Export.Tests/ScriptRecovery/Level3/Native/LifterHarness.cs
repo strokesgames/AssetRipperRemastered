@@ -45,6 +45,11 @@ internal sealed class LifterHarness
 	public IUnwindTable? UnwindTable { get; set; }
 
 	/// <summary>
+	/// The methods that never throw an exception.
+	/// </summary>
+	public HashSet<ManagedMethod> QuietMethods { get; } = [];
+
+	/// <summary>
 	/// The factory of the next method that is lifted.
 	/// </summary>
 	public TermFactory Terms { get; set; } = new(EngineLimits.Default);
@@ -106,6 +111,29 @@ internal sealed class LifterHarness
 			services = services with { Image = image };
 		}
 		LiftedMethod lifted = new MethodLifter(services, UnwindTable ?? new SampleUnwindTable(Binary), EngineLimits.Default).Lift(method, code, Terms);
+		return LiftedMethodValidator.FindProblem(lifted) is { } problem ? throw new InvalidOperationException(problem) : lifted;
+	}
+
+	/// <summary>
+	/// Lifts code with exception handlers for a method, in the form of the compilers for Linux and Android.
+	/// </summary>
+	/// <param name="method">The method.</param>
+	/// <param name="assemble">
+	/// Writes the code and returns the ranges: the labels of the first instruction, of the one behind the last one, and of the handler, or
+	/// null if an exception leaves the method.
+	/// </param>
+	public LiftedMethod LiftWithHandlers(ManagedMethod method, Func<Assembler, (Label Start, Label End, Label? Handler)[]> assemble)
+	{
+		Assembler assembler = new(64);
+		(Label Start, Label End, Label? Handler)[] ranges = assemble(assembler);
+		using MemoryStream stream = new();
+		AssemblerResult result = assembler.Assemble(new StreamCodeWriter(stream), CodeAddress, BlockEncoderOptions.ReturnNewInstructionOffsets);
+		ulong[] pads = [.. ranges.Where(r => r.Handler is not null).Select(r => result.GetLabelRIP(r.Handler!.Value)).Distinct()];
+		FunctionHandlers handlers = new([.. pads.Select((p, i) => new NativeHandler(i, p, 1, null))], [],
+			ranges.Select(r => new ProtectedRange(result.GetLabelRIP(r.Start), result.GetLabelRIP(r.End), r.Handler is { } pad ? Array.IndexOf(pads, result.GetLabelRIP(pad)) : ProtectedRange.None)), false);
+		MethodCode code = new(CodeAddress, [new CodeRange(CodeAddress, (uint)stream.Length)], [[.. stream.ToArray()]], true) { Handlers = handlers };
+		MethodLifter lifter = new(Services, UnwindTable ?? new SampleUnwindTable(Binary), EngineLimits.Default) { NeverThrows = QuietMethods.Contains };
+		LiftedMethod lifted = lifter.Lift(method, code, Terms);
 		return LiftedMethodValidator.FindProblem(lifted) is { } problem ? throw new InvalidOperationException(problem) : lifted;
 	}
 

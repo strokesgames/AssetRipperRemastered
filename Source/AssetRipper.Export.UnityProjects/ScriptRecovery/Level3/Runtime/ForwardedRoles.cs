@@ -64,6 +64,22 @@ internal sealed class ForwardedRoles
 	}
 
 	/// <summary>
+	/// Whether a function returns whether objects of a class can be used as another class, or passes both on to one that does.
+	/// </summary>
+	public bool IsClassTest(ulong address)
+	{
+		if (functions.Find(address) is { } function)
+		{
+			return function is RuntimeFunction.IsAssignableFrom;
+		}
+		return tracer.Trace(address, functions.Contains, IsPossible, 2).Paths is [{ End: NativePathEnd.Returns, Events: [NativeCall call] } path]
+			&& functions.Find(call.Target) is RuntimeFunction.IsAssignableFrom
+			&& NativeFunctionTrace.IsEntry(call.Arguments[0], first)
+			&& NativeFunctionTrace.IsEntry(call.Arguments[1], second)
+			&& path.Value == call.Result;
+	}
+
+	/// <summary>
 	/// Whether a path hands over the first argument to one of the functions before anything else.
 	/// </summary>
 	/// <remarks>

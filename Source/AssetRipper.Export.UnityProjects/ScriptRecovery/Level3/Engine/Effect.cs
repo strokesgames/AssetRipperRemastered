@@ -56,8 +56,24 @@ internal sealed class Effect
 	/// </summary>
 	public ImmutableArray<CalleeFrame> Frames { get; }
 
+	/// <summary>
+	/// What happens if the effect throws, or null if the exception leaves the method or nobody wants to know.
+	/// </summary>
+	public ExceptionWay? Way { get; }
+
+	/// <summary>
+	/// Whether the effect is the call of a method that is known not to throw.
+	/// </summary>
+	public bool NeverThrows { get; private init; }
+
+	/// <summary>
+	/// Whether the effect can throw an exception. Everything can that runs code of the runtime or of another method.
+	/// </summary>
+	public bool CanThrow => !NeverThrows && Kind is not (EffectKind.Store or EffectKind.MemoryBarrier);
+
 	internal Effect(EffectKind kind, long origin, ImmutableArray<Term> arguments, ManagedType? type = null, ManagedMethod? method = null,
-		RuntimeException exception = RuntimeException.None, Term? result = null, CalleeEvidence evidence = CalleeEvidence.None, ImmutableArray<CalleeFrame> frames = default)
+		RuntimeException exception = RuntimeException.None, Term? result = null, CalleeEvidence evidence = CalleeEvidence.None, ExceptionWay? way = null,
+		ImmutableArray<CalleeFrame> frames = default)
 	{
 		Kind = kind;
 		Origin = origin;
@@ -68,6 +84,23 @@ internal sealed class Effect
 		Result = result;
 		Evidence = evidence;
 		Frames = frames.IsDefault ? [] : frames;
+		Way = way;
+	}
+
+	/// <summary>
+	/// The same effect with other operands.
+	/// </summary>
+	public Effect Change(ImmutableArray<Term> arguments)
+	{
+		return new Effect(Kind, Origin, arguments, Type, Method, Exception, Result, Evidence, Way, Frames) { NeverThrows = NeverThrows };
+	}
+
+	/// <summary>
+	/// The same call, which is known not to throw.
+	/// </summary>
+	public Effect WithoutException()
+	{
+		return new Effect(Kind, Origin, Arguments, Type, Method, Exception, Result, Evidence, Way, Frames) { NeverThrows = true };
 	}
 
 	/// <summary>

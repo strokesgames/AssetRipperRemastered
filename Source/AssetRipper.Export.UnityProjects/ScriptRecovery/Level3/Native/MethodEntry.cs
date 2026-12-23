@@ -82,6 +82,14 @@ internal sealed class MethodEntry
 	}
 
 	/// <summary>
+	/// Adds memory that is not on the stack but that the method alone uses, see <see cref="StackFrame.AddLentMemory"/>.
+	/// </summary>
+	public int AddLentMemory(int number, int size)
+	{
+		return initial.Frame.AddLentMemory(number, size);
+	}
+
+	/// <summary>
 	/// A new state for the first instruction.
 	/// </summary>
 	public NativeState CreateState()

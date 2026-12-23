@@ -43,7 +43,7 @@ internal static class KnownValues
 		List<Effect> effects = [];
 		foreach (Effect effect in block.Effects)
 		{
-			Effect changed = values.Count == 0 ? effect : new Effect(effect.Kind, effect.Origin, [.. effect.Arguments.Select(Replace)], effect.Type, effect.Method, effect.Exception, effect.Result, effect.Evidence, effect.Frames);
+			Effect changed = values.Count == 0 ? effect : effect.Change([.. effect.Arguments.Select(Replace)]);
 			if (changed.Kind is not EffectKind.ThrowIf || !recorder.IsRefuted(changed.Arguments[0]))
 			{
 				effects.Add(changed);
@@ -60,7 +60,11 @@ internal static class KnownValues
 			// Only one of the ways is left. The other one may lead to a block that nothing else leads to.
 			exit = BlockExit.Jump(exit.Edges[decision.IsZero ? 1 : 0]);
 		}
-		return new LiftedBlock(block.Index, block.Address, block.Parameters, [.. block.KnownNonNull.Select(Replace).Distinct()], block.InitializedClasses, [.. effects], exit, [.. block.KnownConditions.Select(Replace).Where(c => !c.IsConstant).Distinct()]);
+		return new LiftedBlock(block.Index, block.Address, block.Parameters, [.. block.KnownNonNull.Select(Replace).Distinct()], block.InitializedClasses, [.. effects], exit, [.. block.KnownConditions.Select(Replace).Where(c => !c.IsConstant).Distinct()])
+		{
+			Exception = block.Exception,
+			Handler = block.Handler is { } handler ? handler with { Arguments = [.. handler.Arguments.Select(Replace)] } : null,
+		};
 
 		Term Replace(Term term)
 		{

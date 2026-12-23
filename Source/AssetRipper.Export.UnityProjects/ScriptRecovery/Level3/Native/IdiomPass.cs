@@ -115,12 +115,14 @@ internal sealed class IdiomPass
 		if (throwBlocks.Find(whenTrue) is { Role: not HelperRole.Throw } helper)
 		{
 			AddCheck((long)branch.IP, helper.Role, condition);
+			throwBlocks.Note(whenTrue, state, memory, terms);
 			state.Simplify(SimplifyCast);
 			return BranchResolution.Continue(whenFalse, state);
 		}
 		if (throwBlocks.Find(whenFalse) is { Role: not HelperRole.Throw } otherHelper)
 		{
 			AddCheck((long)branch.IP, otherHelper.Role, terms.Not(condition));
+			throwBlocks.Note(whenFalse, state, memory, terms);
 			state.Simplify(SimplifyCast);
 			return BranchResolution.Continue(whenTrue, state);
 		}

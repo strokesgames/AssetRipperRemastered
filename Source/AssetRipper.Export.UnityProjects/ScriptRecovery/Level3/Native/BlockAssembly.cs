@@ -72,7 +72,8 @@ internal sealed class BlockAssembly
 			// The first block can be nothing but the way into a loop.
 			bool isEmpty = i == 0 && blocks[0].Address != context.Graph.Address;
 			flows[i] = isEmpty ? evaluators[i].Jump(context.Graph.Address) : evaluators[i].Run(blocks[i].Address, indices.ContainsKey);
-			if (flows[i].Kind != blocks[i].Flow.Kind || !flows[i].Edges.Select(e => e.Target).SequenceEqual(blocks[i].Flow.Edges.Select(e => e.Target)))
+			if (flows[i].Kind != blocks[i].Flow.Kind || !flows[i].Edges.Select(e => e.Target).SequenceEqual(blocks[i].Flow.Edges.Select(e => e.Target))
+				|| !flows[i].Throws.Select(t => t.Edge.Target).SequenceEqual(blocks[i].Flow.Throws.Select(t => t.Edge.Target)))
 			{
 				throw new StubException(StubReason.ControlFlow, "block that ends in two ways");
 			}
@@ -87,16 +88,55 @@ internal sealed class BlockAssembly
 		{
 			BlockExitKind.Return => BlockExit.Return(flow.Value),
 			BlockExitKind.Throw => BlockExit.Throw(flow.Value!),
+			BlockExitKind.Rethrow => BlockExit.Rethrow(flow.Value!),
 			BlockExitKind.Jump => BlockExit.Jump(edges[0]),
 			BlockExitKind.Branch when edges[0].Target == edges[1].Target && edges[0].Arguments.SequenceEqual(edges[1].Arguments) => throw new StubException(StubReason.ControlFlow, "branch without a difference"),
 			BlockExitKind.Branch => BlockExit.Branch(flow.Value!, edges[0], edges[1]),
 			_ => BlockExit.Switch(flow.Value!, edges[..^1], edges[^1]),
 		};
 		ulong address = index == 0 ? context.Graph.Address : blocks[index].Address;
+		BlockEdge? handler = CreateHandlerEdge(index, flow);
 		return entries[index] is { } entry
-			? new LiftedBlock(index, address, [.. entry.Parameters.Select(p => p.Symbol)], RemoveTested(entry, entry.NonNull), entry.InitializedClasses, [.. evaluators[index].Effects], exit,
+			? new LiftedBlock(index, address, [.. entry.Parameters.Select(p => p.Symbol)], GetNonNull(entry, evaluators[index].Exception), entry.InitializedClasses, [.. evaluators[index].Effects], exit,
 				RemoveTested(entry, entry.Conditions.Where(ImpliedFacts.IsAboutCheck)))
-			: new LiftedBlock(index, address, [], EntryFacts.GetNonNull(context.Method, terms), EntryFacts.GetInitializedClasses(context.Method), [.. evaluators[index].Effects], exit);
+			{
+				Exception = evaluators[index].Exception,
+				Handler = handler,
+			}
+			: new LiftedBlock(index, address, [], EntryFacts.GetNonNull(context.Method, terms), EntryFacts.GetInitializedClasses(context.Method), [.. evaluators[index].Effects], exit) { Handler = handler };
+	}
+
+	private static ImmutableArray<Term> GetNonNull(BlockEntry entry, Term? exception)
+	{
+		ImmutableArray<Term> known = RemoveTested(entry, entry.NonNull);
+		return exception is null ? known : [.. known.Append(exception).OrderBy(t => t.Id)];
+	}
+
+	/// <summary>
+	/// Finds the only edge that stands for all ways from a block to its handler.
+	/// </summary>
+	/// <exception cref="SeparationException">The handler finds other values, depending on which effect throws.</exception>
+	private BlockEdge? CreateHandlerEdge(int index, BlockFlow flow)
+	{
+		BlockEdge? result = null;
+		foreach (HandlerWay way in flow.Throws)
+		{
+			BlockEdge edge = CreateEdge(way.Edge);
+			if (!edge.Arguments.All(a => IsKnownOnEntry(index, a)) || (result is not null && !edge.Arguments.SequenceEqual(result.Arguments)))
+			{
+				throw way.Cut is { } address ? new SeparationException(address) : new StubException(StubReason.ExceptionHandler, "value that changes when an exception is thrown");
+			}
+			result = edge;
+		}
+		return result;
+	}
+
+	/// <summary>
+	/// Whether a value depends on nothing that the block does.
+	/// </summary>
+	private bool IsKnownOnEntry(int index, Term value)
+	{
+		return value.Kind is not (TermKind.Result or TermKind.MemoryUpdate) && (value.Kind is not TermKind.Memory || value == terms.Memory(index, 0)) && value.Arguments.All(a => IsKnownOnEntry(index, a));
 	}
 
 	/// <summary>

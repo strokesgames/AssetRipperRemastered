@@ -35,10 +35,11 @@ internal sealed class GameEngine
 		MethodCodeReader codeReader = new(runtime.Image, unwindTable, limits);
 		ConstantFunctions constants = new(runtime.Methods, codeReader, runtime.CallingConvention, runtime.TypeLayout, limits);
 		CalleeResolver resolver = new(runtime.Model, runtime.Methods, runtime.CallingConvention, access, constants);
-		LifterServices services = new(runtime.Model, runtime.Image, runtime.Layout, runtime.Helpers, runtime.MetadataSlots, runtime.Methods, runtime.TypeLayout, runtime.CallingConvention, resolver, runtime.GenericContexts, runtime.EngineCalls);
+		LifterServices services = new(runtime.Model, runtime.Image, runtime.Layout, runtime.Helpers, runtime.MetadataSlots, runtime.Methods, runtime.TypeLayout, runtime.CallingConvention, resolver, runtime.GenericContexts, runtime.EngineCalls, runtime.Defaults);
 		lifter = new MethodLifter(services, unwindTable, limits);
 		LiftedMethods lifted = new(runtime.Methods, codeReader, lifter, limits);
 		CalleeSummaries summaries = new(runtime.Methods, lifted);
+		lifter.NeverThrows = summaries.NeverThrows;
 		BodyGenerator generator = new(new BodyPlanner(runtime.Model, access, summaries), new IlWriter(runtime.Model, access));
 		BodyChecker checker = new(runtime.Model, runtime.TypeLayout, access, summaries);
 		bodies = new NativeBodyEngine(runtime.Methods, lifted, generator, checker, limits);

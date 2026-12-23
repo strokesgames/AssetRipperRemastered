@@ -16,6 +16,7 @@ internal sealed class RegionWalk
 	private readonly LiftedMethod method;
 	private readonly TermFactory terms;
 	private readonly PathConditions conditions;
+	private readonly int start;
 	private readonly EffectRecorder recorder;
 	private EffectRecorder original;
 	private readonly HashSet<int> passed = [];
@@ -42,6 +43,7 @@ internal sealed class RegionWalk
 	public RegionWalk(LiftedMethod method, int start, PathConditions conditions)
 	{
 		this.method = method;
+		this.start = start;
 		this.conditions = conditions;
 		terms = method.Terms;
 		Block = method.Blocks[start];
@@ -72,7 +74,7 @@ internal sealed class RegionWalk
 				Repeat(effect);
 				if (recorder.Effects.Count > count && !DoesNothing(conditions, recorder.Effects[count]))
 				{
-					if (matched == effects.Count || !recorder.Effects[count].IsSameAs(effects[matched]))
+					if (matched == effects.Count || !recorder.Effects[count].IsSameAs(effects[matched]) || (effect.CanThrow && !HasSameHandler()))
 					{
 						return false;
 					}
@@ -135,6 +137,17 @@ internal sealed class RegionWalk
 			EffectKind.ClassInitialization => recorder.InitializedClasses.Contains(effect.Type!),
 			_ => false,
 		};
+	}
+
+	/// <summary>
+	/// Whether an exception goes from the block to where it would go if the walk were still in its first block. A call throws all of its
+	/// exceptions in one place.
+	/// </summary>
+	private bool HasSameHandler()
+	{
+		BlockEdge? first = method.Blocks[start].Handler;
+		return Block.Index == start || (first is null ? Block.Handler is null
+			: Block.Handler is { } handler && handler.Target == first.Target && handler.Arguments.Select(Substitute).SequenceEqual(first.Arguments));
 	}
 
 	private void Repeat(Effect effect)

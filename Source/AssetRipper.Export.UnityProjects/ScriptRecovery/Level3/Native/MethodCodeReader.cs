@@ -4,28 +4,38 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
 /// <summary>
-/// Reads the code of methods that certainly have no exception handler.
+/// Reads the code of methods together with their exception handlers.
 /// </summary>
 /// <remarks>
 /// A handler is code that nothing in the method jumps to, so whoever follows the code from its entry never sees it. The unwind
-/// information is the only witness, and without it the method is refused.
+/// information is the only witness, and without it the method is refused. So is a method whose handlers are not understood.
 /// </remarks>
 internal sealed class MethodCodeReader : IMethodCodeReader
 {
 	private readonly FunctionReader functions;
+	private readonly IUnwindTable unwindTable;
+	private readonly IHandlerTable handlerTable;
 
 	public MethodCodeReader(INativeImage image, IUnwindTable unwindTable, EngineLimits limits)
 	{
 		functions = new FunctionReader(image, unwindTable, limits);
+		this.unwindTable = unwindTable;
+		handlerTable = HandlerTables.Create(image, unwindTable);
 	}
 
 	public MethodCode Read(ulong address)
 	{
 		StubReason? reason = functions.Read(address, out MethodCode? code, out bool hasHandler);
-		if (hasHandler)
+		if (code is null)
 		{
-			throw new StubException(StubReason.ExceptionHandler);
+			throw new StubException(hasHandler ? StubReason.ExceptionHandler : reason!.Value);
 		}
-		return code ?? throw new StubException(reason!.Value);
+		if (!hasHandler)
+		{
+			return code;
+		}
+		return unwindTable.Find(address, out UnwindEntry? entry) is UnwindLookup.Found && handlerTable.Read(entry!) is { } handlers
+			? new MethodCode(code.Address, code.Ranges, code.Bytes, code.IsExact, code.Processor) { Handlers = handlers }
+			: throw new StubException(StubReason.ExceptionHandler, "unknown form");
 	}
 }

@@ -38,7 +38,7 @@ internal sealed class JoinedBranches
 	/// <returns>The new method, or null if there is none.</returns>
 	public static (LiftedMethod Method, JoinedBranches Origin)? TryRun(LiftedMethod method)
 	{
-		if (!method.Variables.IsEmpty)
+		if (!method.Variables.IsEmpty || method.Blocks.Any(b => b.Handler is not null))
 		{
 			return null;
 		}
@@ -154,7 +154,7 @@ internal sealed class JoinedBranches
 
 		IEnumerable<Effect> SimplifyEffects(ImmutableArray<Effect> effects)
 		{
-			return effects.Select(e => new Effect(e.Kind, e.Origin, [.. e.Arguments.Select(t => Simplify(t)!)], e.Type, e.Method, e.Exception, e.Result, e.Evidence, e.Frames))
+			return effects.Select(e => new Effect(e.Kind, e.Origin, [.. e.Arguments.Select(t => Simplify(t)!)], e.Type, e.Method, e.Exception, e.Result, e.Evidence, frames: e.Frames))
 				.Where(e => e.Kind is not EffectKind.ThrowIf || !e.Arguments[0].IsZero);
 		}
 	}

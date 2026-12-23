@@ -18,6 +18,11 @@ internal sealed class FrameInstruction : NativeInstruction
 	private readonly bool isCall;
 	private readonly ulong returnAddress;
 
+	/// <summary>
+	/// Whether the code of the function comes next. Otherwise it has come to its end.
+	/// </summary>
+	public bool IsCall => isCall;
+
 	/// <inheritdoc/>
 	public override ulong IP { get; }
 

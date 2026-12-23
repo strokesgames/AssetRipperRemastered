@@ -227,6 +227,21 @@ internal sealed class StackFrame
 	}
 
 	/// <summary>
+	/// Forgets every byte that is not the same in another frame of the method. The variables stay as they are.
+	/// </summary>
+	public void KeepCommon(StackFrame other)
+	{
+		foreach ((int offset, (Term Value, int Index) entry) in bytes)
+		{
+			if (!other.bytes.TryGetValue(offset, out (Term Value, int Index) known) || known != entry)
+			{
+				// Removing entries does not disturb the enumeration.
+				bytes.Remove(offset);
+			}
+		}
+	}
+
+	/// <summary>
 	/// All values of which a part is in the frame.
 	/// </summary>
 	public IEnumerable<Term> GetValues()
@@ -235,7 +250,8 @@ internal sealed class StackFrame
 	}
 
 	/// <summary>
-	/// The offsets of neighboring bytes that belong to the same value, from the lower end of the frame.
+	/// The offsets of neighboring bytes that belong to the same value, from the lower end of the frame. A value that is put together from
+	/// others counts as those, because a compiler copies several fields of a structure at once.
 	/// </summary>
 	public List<(int Start, int End)> GetRuns()
 	{
@@ -243,7 +259,7 @@ internal sealed class StackFrame
 		(Term? Value, int Index) last = (null, 0);
 		foreach ((int offset, (Term Value, int Index) entry) in bytes.OrderBy(b => b.Key))
 		{
-			if (runs.Count > 0 && runs[^1].End == offset && entry.Value == last.Value && entry.Index == last.Index + 1)
+			if (runs.Count > 0 && runs[^1].End == offset && entry.Value == last.Value && entry.Index == last.Index + 1 && !IsPartStart(entry.Value, entry.Index))
 			{
 				runs[^1] = (runs[^1].Start, offset + 1);
 			}
@@ -298,6 +314,24 @@ internal sealed class StackFrame
 			}
 		}
 		return new StackFrame(a.argumentEnd, a.returnAddressSize, result, a.lentSizes, variables, areExposed);
+	}
+
+	/// <summary>
+	/// Whether another part of a value that is put together starts with a byte.
+	/// </summary>
+	private static bool IsPartStart(Term value, int index)
+	{
+		if (value.Kind is not TermKind.Concat)
+		{
+			return false;
+		}
+		// The most significant part comes first.
+		int bit = 0;
+		for (int i = value.Arguments.Length - 1; i >= 0 && bit < index * 8; i--)
+		{
+			bit += value.Arguments[i].Width;
+		}
+		return bit == index * 8;
 	}
 
 	private void CheckOwnMemory(int offset, int size)

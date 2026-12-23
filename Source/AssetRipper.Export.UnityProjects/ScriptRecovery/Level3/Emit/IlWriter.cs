@@ -47,7 +47,7 @@ internal sealed class IlWriter : IBodyWriter
 			PlannedBlock block = plan.Blocks[plan.Order[i]];
 			starts[block.Block.Index] = assembler.Count;
 			assembler.Place(labels[block.Block.Index]);
-			new BlockWriter(model, plan.Method, rules, block, locals, variables, labels, assembler, emptyCalls, t => locals[plan.Defaults![t]]).Write(i + 1 < plan.Order.Length ? plan.Order[i + 1] : null);
+			new BlockWriter(model, plan.Method, rules, block, locals, variables, labels, assembler, emptyCalls, t => locals[plan.Defaults![t]], plan.Handlers).Write(i + 1 < plan.Order.Length ? plan.Order[i + 1] : null);
 			if (assembler.Count == starts[block.Block.Index])
 			{
 				// A place can only stand for two blocks if the IL does not come back to it while the machine code is in the other one.
@@ -62,7 +62,12 @@ internal sealed class IlWriter : IBodyWriter
 			}
 		}
 		body.Instructions.AddRange(assembler.Instructions);
-		return new GeneratedBody(body, new Witness([.. plan.Claims.Where(c => !empty.Contains(c.Block)).Select(c => new CutPoint(c.Block, starts[c.Place], c.Locals))], plan.Variables, [.. emptyCalls], [.. Enumerable.Range(0, assembler.Count).Where(i => assembler.Instructions[i] is InlinedCall)], [.. GetFrames(assembler.Instructions)]), plan.HasChangedLoops);
+		HandlerWriter? handlers = plan.Handlers is null ? null : new HandlerWriter(plan.Handlers, plan.Order, starts, assembler.Count);
+		handlers?.AddTable(body);
+		IEnumerable<CutPoint> cutPoints = plan.Claims.Where(c => !empty.Contains(c.Block))
+			.Select(c => new CutPoint(c.Block, starts[c.Place], c.Locals) { Handlers = handlers?.GetOpenHandlers(c.Place) ?? [] })
+			.Concat(handlers?.GetArrivals(plan.Blocks, plan.Method.Terms, assembler.Count) ?? []);
+		return new GeneratedBody(body, new Witness([.. cutPoints], plan.Variables, [.. emptyCalls], [.. Enumerable.Range(0, assembler.Count).Where(i => assembler.Instructions[i] is InlinedCall)], [.. GetFrames(assembler.Instructions)]), plan.HasChangedLoops);
 	}
 
 	private static IEnumerable<InlinedFrames> GetFrames(IReadOnlyList<CilInstruction> instructions)

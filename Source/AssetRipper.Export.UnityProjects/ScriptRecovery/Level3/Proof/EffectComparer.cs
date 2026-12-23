@@ -36,23 +36,34 @@ internal static class EffectComparer
 		ImmutableArray<Term> known = [.. nonNull ?? []];
 		List<KnownEffect> a = Simplify(conditions, expected, known);
 		List<KnownEffect> b = Simplify(conditions, actual, known);
+		HashSet<(ExceptionWay?, ExceptionWay?)> ways = [];
 		int i = 0;
 		int j = 0;
 		while (i < a.Count && j < b.Count)
 		{
 			if (a[i].Effect.Kind is EffectKind.NullCheck && b[j].Effect.Kind is EffectKind.NullCheck)
 			{
+				(int startInA, int startInB) = (i, j);
 				HashSet<Term> checkedInA = TakeNullChecks(a, ref i);
 				HashSet<Term> checkedInB = TakeNullChecks(b, ref j);
 				if (!checkedInA.SetEquals(checkedInB))
 				{
 					return new EffectComparison($"null checks before effect {j} of the IL differ", i == a.Count && checkedInA.IsSubsetOf(checkedInB), a.Count);
 				}
+				// Any of them can be the one that throws on each side.
+				foreach (KnownEffect check in a[startInA..i])
+				{
+					ways.UnionWith(b[startInB..j].Select(o => (check.Effect.Way, o.Effect.Way)));
+				}
 				continue;
 			}
 			if (!a[i].IsSameAs(b[j]))
 			{
 				return new EffectComparison($"effect {j} is {b[j]} instead of {a[i]}", false, a.Count);
+			}
+			if (a[i].Effect.CanThrow)
+			{
+				ways.Add((a[i].Effect.Way, b[j].Effect.Way));
 			}
 			i++;
 			j++;
@@ -63,7 +74,7 @@ internal static class EffectComparer
 		}
 		return j < b.Count
 			? new EffectComparison($"{b[j]} is not in the machine code", true, a.Count)
-			: new EffectComparison(null, false, a.Count);
+			: new EffectComparison(null, false, a.Count) { Ways = ways };
 	}
 
 	/// <summary>

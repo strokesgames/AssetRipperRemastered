@@ -136,7 +136,7 @@ internal class EngineValidation
 				missing.Add(method.FullName);
 				continue;
 			}
-			if (original.ExceptionHandlers.Count > 0)
+			if (original.ExceptionHandlers.Count > 0 && method.CilMethodBody!.ExceptionHandlers.Count == 0)
 			{
 				withHandler.Add(method.FullName);
 			}

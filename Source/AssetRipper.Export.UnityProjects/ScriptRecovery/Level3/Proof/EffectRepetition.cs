@@ -24,7 +24,7 @@ internal static class EffectRepetition
 				recorder.Store(effect.Origin, arguments[0], effect.Type!, arguments[1]);
 				return null;
 			case EffectKind.Call:
-				return recorder.Call(effect.Origin, effect.Method!, arguments, effect.Evidence, effect.Frames);
+				return recorder.Call(effect.Origin, effect.Method!, arguments, effect.Evidence, effect.Frames, effect.NeverThrows);
 			case EffectKind.VirtualCall:
 				return recorder.VirtualCall(effect.Origin, effect.Method!, arguments, effect.Evidence);
 			case EffectKind.Allocate:

@@ -34,6 +34,7 @@ internal sealed class BodyComparer : IBodyComparer
 	private const int StateCount = 60;
 	private const int MaximumDepth = 4;
 	private const int MaximumPathCount = 300;
+	private const int MaximumPathCountWithHandlers = 2000;
 	private const int SampledPathCount = 100;
 	private const int MaximumUnfinishedStates = 6;
 	private static readonly ImmutableArray<int> Rounds = [16, 8, 4, 2];
@@ -158,7 +159,7 @@ internal sealed class BodyComparer : IBodyComparer
 			try
 			{
 				TermFactory terms = new(symbolicLimits);
-				IPaths paths = areAll ? new AllPaths(terms, MaximumPathCount) : new SampledPaths(terms, SampledPathCount);
+				IPaths paths = areAll ? new AllPaths(terms, HasHandlers(recovered, original) ? MaximumPathCountWithHandlers : MaximumPathCount) : new SampledPaths(terms, SampledPathCount);
 				return Compare(method, recovered, original, isExpandedInRecovered, isExpandedInOriginal, terms, paths, rounds);
 			}
 			catch (StubException exception) when (exception.Reason is StubReason.WorkLimit or StubReason.TermLimit or StubReason.TermDepthLimit)
@@ -179,26 +180,48 @@ internal sealed class BodyComparer : IBodyComparer
 		SortedSet<string> names = new(StringComparer.Ordinal);
 		string? difference = null;
 		bool isUnfinished = false;
+		bool hasHandlers = HasHandlers(recovered, original);
 		while (difference is null && paths.MoveNext())
 		{
 			BodyRun a = Start(terms, method, recovered, isExpandedInRecovered, _ => paths);
-			a.Continue(rounds);
+			Continue(a, rounds);
 			BodyRun b = Start(terms, method, original, isExpandedInOriginal, _ => paths);
-			b.Continue(a.Exit is null ? rounds : moreRounds);
+			Continue(b, a.Exit is null ? rounds : moreRounds);
 			if (b.Exit is not null)
 			{
-				a.Continue(moreRounds);
+				Continue(a, moreRounds);
 			}
 			names.UnionWith(b.Expansion.Expanded.Select(m => m.ToString()));
 			bool isPathUnfinished = a.Exit is null && b.Exit is null;
 			isUnfinished |= isPathUnfinished;
-			(List<Effect> effectsA, Term? valueA) = HiddenVariables.Normalize(terms, a.Recorder.Effects, a.Exit?.Value);
-			(List<Effect> effectsB, Term? valueB) = HiddenVariables.Normalize(terms, b.Recorder.Effects, b.Exit?.Value);
+			(List<Effect> effectsA, Term? valueA) = HiddenVariables.Normalize(terms, a.Effects, a.Exit?.Value);
+			(List<Effect> effectsB, Term? valueB) = HiddenVariables.Normalize(terms, b.Effects, b.Exit?.Value);
 			difference = TraceComparer.FindDifference(terms, paths.Conditions, effectsA, effectsB, isPathUnfinished)
 				?? FindDifference(paths.Conditions, a.Exit, valueA, b.Exit, valueB);
 		}
 		string? limit = !paths.AreAll ? $"{SampledPathCount} paths" : isUnfinished ? $"{rounds} rounds" : null;
 		return new Verdict(difference, string.Join(", ", names), limit);
+
+		void Continue(BodyRun run, int maximumRounds)
+		{
+			if (hasHandlers)
+			{
+				// Every effect can throw, and both bodies do it at the same one.
+				run.Continue(maximumRounds, (_, number) => paths.Decide(terms.Symbol(int.MaxValue, number, 1, null)));
+			}
+			else
+			{
+				run.Continue(maximumRounds);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Whether it matters where an exception is thrown.
+	/// </summary>
+	private static bool HasHandlers(Side recovered, Side original)
+	{
+		return recovered.Body.ExceptionHandlers.Count > 0 || original.Body.ExceptionHandlers.Count > 0;
 	}
 
 	private static string? FindDifference(PathConditions conditions, IlExit? a, Term? valueA, IlExit? b, Term? valueB)
@@ -221,6 +244,7 @@ internal sealed class BodyComparer : IBodyComparer
 	{
 		ImmutableArray<UInt128> constants = [.. FindConstants(recovered.Body).Concat(FindConstants(original.Body)).Distinct().Order()];
 		int unfinished = 0;
+		bool hasHandlers = HasHandlers(recovered, original);
 		for (int seed = 0; seed < StateCount && unfinished < MaximumUnfinishedStates; seed++)
 		{
 			int state = seed;
@@ -246,18 +270,36 @@ internal sealed class BodyComparer : IBodyComparer
 		// The trace and whether the body has ended, or null if the state says nothing because a local matters whose address is known elsewhere.
 		(List<string> Trace, bool IsEnd)? RunIn(int state, Side side, Func<ManagedMethod, bool> isExpanded)
 		{
-			ConcreteValues? values = null;
-			BodyRun run = Start(new TermFactory(concreteLimits), method, side, isExpanded, recorder => values = new ConcreteValues(this.original, layout, recorder, constants, state));
+			List<ConcreteValues> values = [];
+			BodyRun run = Start(new TermFactory(concreteLimits), method, side, isExpanded, recorder =>
+			{
+				values.Add(new ConcreteValues(this.original, layout, recorder, constants, state));
+				return values[^1];
+			});
 			try
 			{
-				run.Continue(int.MaxValue);
+				if (hasHandlers)
+				{
+					int calls = 0;
+					run.Continue(int.MaxValue, (effect, _) => effect.Kind switch
+					{
+						EffectKind.NullCheck => values[^1].Evaluate(effect.Arguments[0]) == UInt128.Zero,
+						EffectKind.ThrowIf => values[^1].Evaluate(effect.Arguments[0]) != UInt128.Zero,
+						EffectKind.Call or EffectKind.VirtualCall => values[^1].DoesThrow(calls++),
+						_ => false,
+					});
+				}
+				else
+				{
+					run.Continue(int.MaxValue);
+				}
 			}
 			catch (StubException exception) when (exception.Reason is StubReason.WorkLimit or StubReason.TermLimit or StubReason.TermDepthLimit)
 			{
 				// A loop takes too long. What the body has done until then counts.
 			}
-			List<string> trace = ConcreteTrace.Create(values!, method, run.Recorder.Effects, run.Exit);
-			return values!.UsesVariables ? null : (trace, run.Exit is not null);
+			List<string> trace = ConcreteTrace.Create(values[^1], method, run.Effects, run.Exit, run.Thrown);
+			return values.Any(v => v.UsesVariables) ? null : (trace, run.Exit is not null);
 		}
 	}
 
@@ -354,11 +396,22 @@ internal sealed class BodyComparer : IBodyComparer
 
 	private BodyRun Start(TermFactory terms, ManagedMethod method, Side side, Func<ManagedMethod, bool> isExpanded, Func<EffectRecorder, IIlDecisions> createDecisions)
 	{
-		EffectRecorder recorder = new(terms, 0, EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method));
-		IlContext context = new(original, members, layout, terms, recorder, true);
-		CallExpansion expansion = new(context, isExpanded, method);
-		IlState state = expansion.CreateState(method, side.Body, side.Locals, [.. method.ArgumentTypes.Select((t, i) => terms.Argument(i, t))], side.IsOriginal);
-		return new BodyRun(recorder, expansion, new IlEvaluator(context, createDecisions(recorder), new HashSet<int>(), expansion), state);
+		CallExpansion expansion = new(CreateContext([]), isExpanded, method);
+		return new BodyRun(expansion, CreatePart,
+			() => expansion.CreateState(method, side.Body, side.Locals, [.. method.ArgumentTypes.Select((t, i) => terms.Argument(i, t))], side.IsOriginal));
+
+		IlContext CreateContext(IReadOnlyList<Term> exceptions)
+		{
+			EffectRecorder recorder = new(terms, 0, EntryFacts.GetNonNull(method, terms).Concat(exceptions), EntryFacts.GetInitializedClasses(method));
+			return new IlContext(original, members, layout, terms, recorder, true);
+		}
+
+		BodyRunPart CreatePart(CallExpansion expansion, IReadOnlyList<Term> exceptions)
+		{
+			IlContext context = CreateContext(exceptions);
+			expansion.Context = context;
+			return new BodyRunPart(terms, original, context.Recorder, new IlEvaluator(context, createDecisions(context.Recorder), new HashSet<int>(), expansion));
+		}
 	}
 
 	private static IEnumerable<UInt128> FindConstants(CilMethodBody body)

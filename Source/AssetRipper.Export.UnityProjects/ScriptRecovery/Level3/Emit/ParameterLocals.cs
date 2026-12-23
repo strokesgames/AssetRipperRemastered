@@ -29,21 +29,30 @@ internal sealed class ParameterLocals
 	/// <param name="model">The model of the game.</param>
 	/// <param name="method">The method.</param>
 	/// <param name="allocator">Creates the locals.</param>
-	public ParameterLocals(ManagedModel model, LiftedMethod method, LocalAllocator allocator)
+	/// <param name="handlers">The <c>try</c> blocks of the method, or null if there are none.</param>
+	public ParameterLocals(ManagedModel model, LiftedMethod method, LocalAllocator allocator, HandlerPlan? handlers = null)
 	{
 		this.method = method;
-		HashSet<Term> live = ParameterLiveness.Find(method);
+		HashSet<Term> live = ParameterLiveness.Find(method.Blocks, handlers?.Shared.SelectMany(s => s));
 		if (live.Count == 0)
 		{
 			return;
 		}
-		ParameterTypes types = new(model, method, live);
+		ParameterTypes types = new(model, method, live, handlers?.Types);
 		foreach (LiftedBlock block in method.Blocks)
 		{
 			foreach (Term parameter in block.Parameters.Where(live.Contains))
 			{
 				groups.Add(parameter, new Group(types[parameter], block.Index, parameter));
 			}
+			if (block.Exception is { } exception && live.Contains(exception))
+			{
+				groups.Add(exception, new Group(handlers?.Types.GetValueOrDefault(exception) ?? model.ExceptionType, block.Index, exception));
+			}
+		}
+		foreach (ImmutableArray<Term> parameters in handlers?.Shared ?? [])
+		{
+			Share(parameters);
 		}
 		(LiftedBlock Source, BlockEdge Edge)[] edges = [.. method.Blocks.SelectMany(b => b.Exit.Edges.Select(e => (b, e))).OrderBy(p => p.e.Target > p.b.Index)];
 		foreach ((LiftedBlock _, BlockEdge edge) in edges)
@@ -60,7 +69,7 @@ internal sealed class ParameterLocals
 		{
 			JoinByValue(block);
 		}
-		foreach (Term parameter in method.Blocks.SelectMany(b => b.Parameters))
+		foreach (Term parameter in method.Blocks.SelectMany(GetSymbols))
 		{
 			if (groups.TryGetValue(parameter, out Group? group) && !locals.ContainsKey(group))
 			{
@@ -74,7 +83,23 @@ internal sealed class ParameterLocals
 	/// </summary>
 	public IEnumerable<(Term Parameter, ValueLocal Local)> GetParameters(LiftedBlock block)
 	{
-		return block.Parameters.Where(groups.ContainsKey).Select(p => (p, locals[groups[p]]));
+		return GetSymbols(block).Where(groups.ContainsKey).Select(p => (p, locals[groups[p]]));
+	}
+
+	/// <summary>
+	/// The numbers of the locals that a handler reads if the block throws.
+	/// </summary>
+	public ImmutableHashSet<int> GetHandlerLocals(LiftedBlock block)
+	{
+		return block.Handler is { } edge ? [.. GetParameters(method.Blocks[edge.Target]).Select(p => p.Local.Index)] : [];
+	}
+
+	/// <summary>
+	/// The values that a block gets when it starts.
+	/// </summary>
+	private static IEnumerable<Term> GetSymbols(LiftedBlock block)
+	{
+		return block.Exception is { } exception ? block.Parameters.Append(exception) : block.Parameters;
 	}
 
 	/// <summary>
@@ -102,6 +127,24 @@ internal sealed class ParameterLocals
 				{
 					Join(groups[known[value]], group);
 				}
+			}
+		}
+	}
+
+	/// <summary>
+	/// Puts parameters of different blocks into one local, whatever their types say.
+	/// </summary>
+	private void Share(ImmutableArray<Term> parameters)
+	{
+		Group group = groups[parameters[0]];
+		foreach (Term parameter in parameters.Skip(1))
+		{
+			Group other = groups[parameter];
+			group.Blocks.UnionWith(other.Blocks);
+			group.Parameters.AddRange(other.Parameters);
+			foreach (Term member in other.Parameters)
+			{
+				groups[member] = group;
 			}
 		}
 	}

@@ -19,7 +19,8 @@ internal abstract record NativeEvent;
 /// The address at which the function certainly puts a large result, if a register has it that passes nothing else. Otherwise null, and then
 /// it can still be among the arguments.
 /// </param>
-internal sealed record NativeCall(ulong Target, string? Name, ImmutableArray<Term> Arguments, Term Result, Term? ResultBuffer = null) : NativeEvent;
+/// <param name="Pointee">What is at the address in the first argument if that is in the function's own stack frame, otherwise null.</param>
+internal sealed record NativeCall(ulong Target, string? Name, ImmutableArray<Term> Arguments, Term Result, Term? ResultBuffer = null, Term? Pointee = null) : NativeEvent;
 
 /// <summary>
 /// A write to memory outside the function's own stack frame.

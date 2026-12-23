@@ -48,6 +48,15 @@ internal sealed class BlockExit
 	}
 
 	/// <summary>
+	/// Passes on an exception object that was caught before.
+	/// </summary>
+	/// <param name="exception">The object. Only a plan for a body can leave it out, because IL does not name it either.</param>
+	public static BlockExit Rethrow(Term? exception)
+	{
+		return new BlockExit(BlockExitKind.Rethrow, exception, []);
+	}
+
+	/// <summary>
 	/// Continues at another block.
 	/// </summary>
 	public static BlockExit Jump(BlockEdge edge)

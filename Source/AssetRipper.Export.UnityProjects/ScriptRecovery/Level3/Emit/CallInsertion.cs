@@ -117,7 +117,7 @@ internal sealed class CallInsertion
 		}
 		// What the callee has checked needs no check behind the call. The block says so at its start, where nobody asks.
 		IEnumerable<Term> known = added.OrderBy(t => t.Id).Select(Translate).Where(t => !changed.KnownNonNull.Contains(t));
-		return new LiftedBlock(block.Index, block.Address, block.Parameters, [.. block.KnownNonNull.Union(known)], block.InitializedClasses, [.. changed.Effects], TranslateExit(), block.KnownConditions);
+		return new LiftedBlock(block.Index, block.Address, block.Parameters, [.. block.KnownNonNull.Union(known)], block.InitializedClasses, [.. changed.Effects], TranslateExit(), block.KnownConditions) { Exception = block.Exception, Handler = block.Handler };
 	}
 
 	/// <summary>
@@ -128,7 +128,8 @@ internal sealed class CallInsertion
 		bool isValue = code.Start == code.End;
 		long origin = code.Start < block.Effects.Length ? block.Effects[code.Start].Origin : 0;
 		ImmutableArray<Term> arguments = [.. code.Arguments.Select(Translate)];
-		result = changed.Call(origin, code.Callee.Method.Method, arguments, isValue ? CalleeEvidence.InlinedValue : CalleeEvidence.InlinedCode, code.Frames);
+		result = changed.Call(origin, code.Callee.Method.Method, arguments, isValue ? CalleeEvidence.InlinedValue : CalleeEvidence.InlinedCode, code.Frames,
+			!block.Effects[code.Start..code.End].Any(e => e.CanThrow));
 		if (isValue)
 		{
 			SetResult();
@@ -244,6 +245,7 @@ internal sealed class CallInsertion
 		{
 			BlockExitKind.Return => BlockExit.Return(value),
 			BlockExitKind.Throw => BlockExit.Throw(value!),
+			BlockExitKind.Rethrow => BlockExit.Rethrow(value),
 			BlockExitKind.Jump => BlockExit.Jump(edges[0]),
 			BlockExitKind.Branch => BlockExit.Branch(value!, edges[0], edges[1]),
 			_ => BlockExit.Switch(value!, edges[..^1], edges[^1]),

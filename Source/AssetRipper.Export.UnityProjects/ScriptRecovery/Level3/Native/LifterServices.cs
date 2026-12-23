@@ -21,8 +21,9 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// <param name="Resolver">Finds the method that a call means.</param>
 /// <param name="Contexts">What shared generic code finds in the runtime generic contexts.</param>
 /// <param name="EngineCalls">Finds the methods that the engine implements, or null if they are not known.</param>
+/// <param name="Defaults">The classes that generated code takes from the runtime, or null if they are not known.</param>
 internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IRuntimeLayout Layout, IRuntimeHelpers Helpers, IMetadataSlots Slots,
-	IGameMethods Methods, ITypeLayout Types, ICallingConvention Convention, ICalleeResolver Resolver, IGenericContexts Contexts, EngineCallNames? EngineCalls = null)
+	IGameMethods Methods, ITypeLayout Types, ICallingConvention Convention, ICalleeResolver Resolver, IGenericContexts Contexts, EngineCallNames? EngineCalls = null, DefaultClasses? Defaults = null)
 {
 	/// <summary>
 	/// Whether a known function starts at an address: a managed method or a helper of the runtime.
@@ -83,7 +84,7 @@ internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IR
 			? null
 			: GetHelperArgument(state, 0) switch
 			{
-				{ Kind: TermKind.TypeHandle, Tag: ManagedType type } => terms.IsInstance(reference, type),
+				{ Kind: TermKind.TypeHandle, Tag: ManagedType type } => CaughtException.IsInstance(terms, Model, reference, type),
 				{ Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.ObjectElementClass, Subject: Term array } } => terms.FitsArray(reference, array),
 				_ => null,
 			};

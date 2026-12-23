@@ -33,7 +33,7 @@ internal class Level3Validation
 		new("System.Void TMPro.Examples.TextMeshSpawner::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.Void TMPro.Examples.TextMeshProFloatingText::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64"),
 		new("System.Void TMPro.Examples.TMP_ExampleScript_01::Update()", DivisionByConstant, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
-		new("System.Char TMPro.TMP_DigitValidator::Validate(System.String&, System.Int32&, System.Char)", "the native compiler tests with one subtraction and one unsigned comparison whether a character is a digit", "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64"),
+		new("System.Char TMPro.TMP_DigitValidator::Validate(System.String&, System.Int32&, System.Char)", "the native compiler tests with one subtraction and one unsigned comparison whether a character is a digit", "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.String Corpus.Core.MathUtil::Classify(System.Int32)", DivisionByConstant, "2022.3.62f3 Windows"),
 		new("System.Int32 Corpus.Core.MathUtil::CollatzSteps(System.Int32)", "half of a number that is known to be even is a shift, and the number of rounds is tested before it is increased", "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.Int32 Corpus.Core.MathUtil::Clamp(System.Int32, System.Int32, System.Int32)", "a number that is neither less nor greater than the limit is the limit", "6000.0.79f1", "6000.3.1f1", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
@@ -89,14 +89,11 @@ internal class Level3Validation
 		ComparisonGate gate = new();
 		MethodDefinition[] methods = [.. build.Assemblies.Where(a => Level3OutputFormat.IsGameAssembly(a.Name)).SelectMany(GetMethods)];
 		bool isSample = methods.Any(m => m.DeclaringType?.Namespace == SampleScripts.Namespace);
-		List<string> withHandler = [];
+		int withHandler = 0;
+		List<string> withoutHandler = [];
 		foreach (MethodDefinition method in methods)
 		{
 			CilMethodBody? original = build.FindOriginal(method);
-			if (original is { ExceptionHandlers.Count: > 0 })
-			{
-				withHandler.Add(Level3OutputFormat.Describe(method));
-			}
 			if (!Level3OutputFormat.TryGetRecoveredBody(method, out Level3OutputFormat.RecoveredBody? body))
 			{
 				if (method.CilMethodBody is not null && original is { Instructions.Count: <= 3 })
@@ -110,6 +107,15 @@ internal class Level3Validation
 				Count(body.Pattern, "not in the original build");
 				details.AppendLine($"NOT IN THE ORIGINAL BUILD {method.FullName}");
 				continue;
+			}
+			if (original.ExceptionHandlers.Count > 0)
+			{
+				withHandler++;
+				if (method.CilMethodBody!.ExceptionHandlers.Count == 0)
+				{
+					// Nothing that the code can reach shows a handler, so a body without it would look right and be wrong.
+					withoutHandler.Add(Level3OutputFormat.Describe(method));
+				}
 			}
 			BodyComparison result = build.Compare(method, original, out string? detail);
 			Count(body.Pattern, result.ToString().ToLowerInvariant());
@@ -161,11 +167,11 @@ internal class Level3Validation
 			int expectedCount = isSample ? SampleScripts.ExpectedCounts.GetValueOrDefault(name)
 				: build.IsArm64 ? ExpectedArm64Counts.GetValueOrDefault(build.Version) : ExpectedCounts.GetValueOrDefault((build.Version, build.IsWindows));
 			await Assert.That(report.MethodsByConfidence.Where(p => p.Key is not RecoveryConfidence.Stub).Sum(p => p.Value)).IsGreaterThanOrEqualTo(expectedCount);
-			await Assert.That(withHandler).IsNotEmpty();
-			foreach (string method in withHandler)
+			await Assert.That(withHandler).IsGreaterThan(0);
+			await Assert.That(withoutHandler.Except(SampleScripts.MethodsWithRemovedHandlers.Keys)).IsEmpty();
+			foreach (string method in methods.Select(Level3OutputFormat.Describe).Where(SampleScripts.MethodsWithRemovedHandlers.ContainsKey))
 			{
-				// Nothing reachable from the entry of a method shows its handler, so a body for one of these methods would look right and be wrong.
-				StubReason? expected = build.IsWindows ? StubReason.ExceptionHandler : SampleScripts.MethodsWithRemovedHandlers.GetValueOrDefault(method, StubReason.ExceptionHandler);
+				StubReason? expected = SampleScripts.MethodsWithRemovedHandlers[method] is { } removed ? (build.IsWindows ? StubReason.ExceptionHandler : removed) : null;
 				await Assert.That(report.RejectedMethods.Where(r => r.Method == method).Select(r => r.Reason).ToArray()).IsEquivalentTo(expected is { } reason ? [StubReasons.GetText(reason)] : Array.Empty<string>()).Because(method);
 			}
 		}

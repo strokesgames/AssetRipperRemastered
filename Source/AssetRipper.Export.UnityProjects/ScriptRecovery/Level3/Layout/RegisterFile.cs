@@ -42,6 +42,11 @@ internal sealed class RegisterFile
 	public NativeRegister Result { get; }
 
 	/// <summary>
+	/// The register that tells a handler which of its types was thrown. It gets the address of the exception in <see cref="Result"/>.
+	/// </summary>
+	public NativeRegister HandlerSelector => this == X64 ? Register.RDX : NativeRegister.General(1);
+
+	/// <summary>
 	/// The register in which a function returns a floating-point number.
 	/// </summary>
 	public NativeRegister VectorResult => NativeRegister.Vector(0);

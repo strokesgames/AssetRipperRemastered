@@ -27,6 +27,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 		HelperRole.ThrowIndexOutOfRange, HelperRole.ThrowInvalidCast, HelperRole.ThrowArrayTypeMismatch, HelperRole.CreateArrayTypeMismatch, HelperRole.IsAssignableFrom, HelperRole.ComputeNumber,
 		HelperRole.ResolveInternalCall, HelperRole.InitializeMethodMetadata, HelperRole.PrepareClass, HelperRole.PrepareMethod,
 		HelperRole.CreateIndexOutOfRange, HelperRole.GetTypeObject, HelperRole.CompareExchange, HelperRole.GetClass,
+		HelperRole.Rethrow, HelperRole.BeginCatch, HelperRole.EndCatch,
 	];
 
 	/// <summary>
@@ -201,7 +202,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 	RuntimeHelper? IRuntimeHelpers.Find(ulong address)
 	{
 		return Roles.Where(r => GetHelper(r) == address)
-			.Select(r => new RuntimeHelper(address, r, ThrowBlocks.IsThrow(r), r is HelperRole.ComputeNumber ? new NativeNumberFunction(NumberFunction.Power, 32) : null))
+			.Select(r => new RuntimeHelper(address, r, ThrowBlocks.IsThrow(r) || r is HelperRole.Rethrow, r is HelperRole.ComputeNumber ? new NativeNumberFunction(NumberFunction.Power, 32) : null))
 			.FirstOrDefault();
 	}
 

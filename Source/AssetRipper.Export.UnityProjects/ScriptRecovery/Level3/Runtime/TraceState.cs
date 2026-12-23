@@ -215,6 +215,14 @@ internal sealed class TraceState
 	}
 
 	/// <summary>
+	/// The pointer at an address in the function's own stack frame or in the space for its arguments, or null if the address leads somewhere else.
+	/// </summary>
+	public Term? FindOwn(Term address)
+	{
+		return TryGetStackOffset(address, out long offset) && (offset < 0 || IsHomeSpace(offset, 8)) ? LoadFromStack(offset, 8) : null;
+	}
+
+	/// <summary>
 	/// Reads memory.
 	/// </summary>
 	public Term Load(Term address, int size)

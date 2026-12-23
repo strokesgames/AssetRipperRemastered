@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Handlers;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
@@ -26,11 +27,11 @@ internal static class UnusedBlocks
 		Stack<int> open = new([0]);
 		while (open.TryPop(out int index))
 		{
-			foreach (BlockEdge edge in blocks[index].Exit.Edges)
+			foreach (int target in HandlerGraph.GetSuccessors(blocks[index]))
 			{
-				if (used.Add(edge.Target))
+				if (used.Add(target))
 				{
-					open.Push(edge.Target);
+					open.Push(target);
 				}
 			}
 		}

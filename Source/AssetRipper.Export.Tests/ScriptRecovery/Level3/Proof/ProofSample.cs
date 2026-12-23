@@ -30,11 +30,35 @@ internal sealed record ProofSample(
 	public ImmutableArray<VariableBinding> Variables { get; init; } = [];
 
 	/// <summary>
+	/// The handlers in their order. The numbers are the indices of the first instructions and of those behind the last ones.
+	/// </summary>
+	public ImmutableArray<ProofSampleHandler> Handlers { get; init; } = [];
+
+	/// <summary>
 	/// The body with its witness.
 	/// </summary>
 	public GeneratedBody Generate(TermFactory terms)
 	{
-		return new GeneratedBody(CreateBody(Code, Locals), new Witness(CutPoints(terms), Variables, EmptyCalls));
+		CilMethodBody body = CreateBody(Code, Locals);
+		// The label behind the last instruction needs the sizes of all others.
+		body.Instructions.CalculateOffsets();
+		foreach (ProofSampleHandler sample in Handlers)
+		{
+			CilExceptionHandler handler = new();
+			handler.HandlerType = sample.Kind;
+			handler.ExceptionType = sample.Type?.Definition;
+			handler.TryStart = GetLabel(sample.Start);
+			handler.TryEnd = GetLabel(sample.End);
+			handler.HandlerStart = GetLabel(sample.HandlerStart);
+			handler.HandlerEnd = GetLabel(sample.HandlerEnd);
+			body.ExceptionHandlers.Add(handler);
+		}
+		return new GeneratedBody(body, new Witness(CutPoints(terms), Variables, EmptyCalls));
+
+		ICilLabel GetLabel(int index)
+		{
+			return index == body.Instructions.Count ? body.Instructions.EndLabel : index < 0 ? new CilOffsetLabel(-1) : CreateLabel([.. body.Instructions], index);
+		}
 	}
 
 	/// <summary>

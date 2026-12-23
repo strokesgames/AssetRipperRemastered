@@ -39,6 +39,7 @@ internal sealed class StatementScheduler
 	private readonly BlockTimeline timeline;
 	private readonly ExpressionBuilder builder;
 	private readonly HashSet<Term> inlined = [];
+	private readonly ImmutableHashSet<int> handlerLocals;
 	private readonly List<Term> firstChecks = [];
 	private readonly ImmutableArray<PlannedStatement>.Builder statements = ImmutableArray.CreateBuilder<PlannedStatement>();
 	private int position;
@@ -62,6 +63,7 @@ internal sealed class StatementScheduler
 		this.rules = rules;
 		this.allocator = allocator;
 		returnType = method.Method.ReturnType;
+		handlerLocals = variables.GetHandlerLocals(block);
 		moves = [.. block.Exit.Edges.Select(variables.GetMoves)];
 		values = new SharedValues(block, [.. moves.SelectMany(m => m).Select(m => m.Value)], ThreadedCode.IsIn(method));
 		timeline = new BlockTimeline(method.Terms, block, values.Leaves.Where(l => l.Kind is TermKind.Load));
@@ -421,7 +423,15 @@ internal sealed class StatementScheduler
 	/// </summary>
 	private bool IsFree(ValueLocal local, Term value, int next)
 	{
-		return !IsNeeded(builder.Locals.GetOnlyValues(local), GetValuesFrom(next), TermLeaves.Unwrap(value));
+		return !(handlerLocals.Contains(local.Index) && CanThrowFrom(next)) && !IsNeeded(builder.Locals.GetOnlyValues(local), GetValuesFrom(next), TermLeaves.Unwrap(value));
+	}
+
+	/// <summary>
+	/// Whether an effect from a position on, or the end of the block, can throw. The handler expects the old values of the locals then.
+	/// </summary>
+	private bool CanThrowFrom(int position)
+	{
+		return block.Exit.Kind is BlockExitKind.Throw or BlockExitKind.Rethrow || timeline.Effects.Skip(position).Any(e => e.CanThrow);
 	}
 
 	/// <summary>

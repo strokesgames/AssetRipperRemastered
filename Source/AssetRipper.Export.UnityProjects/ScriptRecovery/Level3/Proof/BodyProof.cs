@@ -42,6 +42,7 @@ internal sealed class BodyProof
 	private readonly bool expandsAccessors;
 	private readonly HashSet<int> visited = [];
 	private CheckResult? nameProblem;
+	private CutPointMap? cutPoints;
 
 	/// <summary>
 	/// Prepares the proof.
@@ -65,7 +66,7 @@ internal sealed class BodyProof
 		this.order = order;
 		this.method = method;
 		terms = method.Terms;
-		code = new IlCode(body.Body);
+		code = new IlCode(body.Body, true);
 		witness = body.Witness;
 		members = new ModelMembers(model);
 		locals = [.. body.Body.LocalVariables.Select(l => members.GetType(l.VariableType, method.Method))];
@@ -85,7 +86,7 @@ internal sealed class BodyProof
 		{
 			return CheckResult.Rejected(ProofObligation.WitnessShape, witnessProblem);
 		}
-		CutPointMap cutPoints = new(witness.CutPoints);
+		cutPoints = new CutPointMap(witness.CutPoints);
 		if (IlCycles.FindUncut(code, cutPoints.Instructions) is { } instruction)
 		{
 			return CheckResult.Rejected(ProofObligation.CutCycles, $"instruction {instruction} repeats without a cut point");
@@ -150,6 +151,10 @@ internal sealed class BodyProof
 		{
 			return walkProblem;
 		}
+		if (FindWrongHandler(paths.Conditions, walk, exit) is { } handlerProblem)
+		{
+			return handlerProblem;
+		}
 		// Both sides have done the same, so what one of them has learned holds for the other one, too.
 		PathConditions conditions = EffectComparer.Learn(paths.Conditions, recorder.Effects);
 		return walk.Arrival is null ? CheckEnd(conditions, walk, exit) : CheckArrival(conditions, walk, state, exit);
@@ -193,7 +198,9 @@ internal sealed class BodyProof
 		}
 		ImmutableArray<ManagedType> types = method.Method.ArgumentTypes;
 		ImmutableArray<IlSlot> arguments = [.. types.Select((type, i) => new IlSlot(type, GetArgument(i)))];
-		return new IlState(method.Method, code, cutPoint.Instruction, arguments, slots.MoveToImmutable());
+		IlState state = new(method.Method, code, cutPoint.Instruction, arguments, slots.MoveToImmutable()) { Incoming = method.Blocks[cutPoint.Block].Exception };
+		state.Handlers.AddRange(cutPoint.Handlers);
+		return state;
 	}
 
 	private IlValue GetArgument(int index)
@@ -239,7 +246,12 @@ internal sealed class BodyProof
 	/// </summary>
 	private static CheckResult? CheckEnd(PathConditions conditions, MachineWalk walk, IlExit exit)
 	{
-		BlockExitKind kind = exit.Kind is IlExitKind.Return ? BlockExitKind.Return : BlockExitKind.Throw;
+		BlockExitKind kind = exit.Kind switch
+		{
+			IlExitKind.Return => BlockExitKind.Return,
+			IlExitKind.Rethrow => BlockExitKind.Rethrow,
+			_ => BlockExitKind.Throw,
+		};
 		Term? expected = walk.Result is null ? null : conditions.Apply(walk.Result);
 		Term? actual = exit.Value is null ? null : conditions.Apply(exit.Value);
 		return kind == walk.Ending && expected == actual
@@ -271,6 +283,92 @@ internal sealed class BodyProof
 			if (conditions.Apply(actual.Term) != conditions.Apply(expected.Term))
 			{
 				return CheckResult.Rejected(ProofObligation.SameLocals, $"local {binding.Local} holds {actual.Term} instead of {expected.Term} at instruction {exit.Instruction}");
+			}
+		}
+		return FindWrongOpenHandler(conditions, state.Handlers, walk.Arrival.Handlers, walk.Resolve) is { } problem
+			? CheckResult.Rejected(ProofObligation.SameHandlers, $"{problem} at instruction {exit.Instruction}")
+			: null;
+	}
+
+	/// <summary>
+	/// Shows that an exception from any effect, and one that is thrown at the end, goes to the same handler on both sides and finds
+	/// there what the cut point of the handler claims.
+	/// </summary>
+	/// <remarks>
+	/// Only the branches count that both sides have taken. What the method has learned because an effect did not throw is not known to a
+	/// handler. The branches are taken both ways, so whatever is equal under each of their conditions is always equal.
+	/// </remarks>
+	private CheckResult? FindWrongHandler(PathConditions conditions, MachineWalk walk, IlExit exit)
+	{
+		foreach ((ExceptionWay? expected, ExceptionWay? actual) in walk.Ways)
+		{
+			if (FindWrongHandler(conditions, (MachineExceptionWay?)expected, (IlExceptionWay?)actual) is { } problem)
+			{
+				return CheckResult.Rejected(ProofObligation.SameHandlers, problem);
+			}
+		}
+		return walk.Arrival is null && walk.Ending is BlockExitKind.Throw or BlockExitKind.Rethrow && exit.Kind is IlExitKind.Throw or IlExitKind.Rethrow
+			&& FindWrongHandler(conditions, (MachineExceptionWay?)walk.EndWay, (IlExceptionWay?)exit.Way) is { } endProblem
+				? CheckResult.Rejected(ProofObligation.SameHandlers, endProblem)
+				: null;
+	}
+
+	private string? FindWrongHandler(PathConditions conditions, MachineExceptionWay? expected, IlExceptionWay? actual)
+	{
+		if (expected is null || actual is null)
+		{
+			return expected is null && actual is null ? null
+				: expected is null ? $"an exception goes to block {code.Regions.FindDispatch(actual!.Dispatch)} of the IL and not out of the method"
+				: $"an exception leaves the method and does not go to the handler in block {expected.Block}";
+		}
+		if (cutPoints!.Find(expected.Block, actual.Dispatch) is not { } cutPoint)
+		{
+			return $"nothing connects the handler in block {expected.Block} with block {code.Regions.FindDispatch(actual.Dispatch)} of the IL";
+		}
+		for (int i = 0; i < actual.Arguments.Length; i++)
+		{
+			if (actual.Arguments[i] != GetArgument(i))
+			{
+				return $"argument {i} is changed when an exception is thrown";
+			}
+		}
+		LiftedBlock handler = method.Blocks[expected.Block];
+		Dictionary<Term, Term> parameters = [];
+		for (int i = 0; i < handler.Parameters.Length; i++)
+		{
+			parameters.Add(handler.Parameters[i], expected.Arguments[i]);
+		}
+		foreach (LocalBinding binding in cutPoint.Locals)
+		{
+			IlValue value = IlConversions.FromLocation(terms, terms.Substitute(binding.Value, parameters), locals[binding.Local]);
+			IlValue found = actual.Locals[binding.Local]!;
+			if (conditions.Apply(found.Term) != conditions.Apply(value.Term))
+			{
+				return $"local {binding.Local} holds {found.Term} instead of {value.Term} when an exception is thrown";
+			}
+		}
+		return FindWrongOpenHandler(conditions, actual.Handlers, cutPoint.Handlers, t => terms.Substitute(t, parameters));
+	}
+
+	/// <summary>
+	/// Describes the first open handler that is not the one that a cut point claims, or returns null.
+	/// </summary>
+	private static string? FindWrongOpenHandler(PathConditions conditions, IReadOnlyList<OpenHandler> actual, ImmutableArray<OpenHandler> expected, Func<Term, Term> resolve)
+	{
+		if (actual.Count != expected.Length)
+		{
+			return $"{actual.Count} open handlers instead of {expected.Length}";
+		}
+		for (int i = 0; i < expected.Length; i++)
+		{
+			// A catch block never has a target, so a claim without both says nothing about its exception.
+			bool isSame = actual[i].Region == expected[i].Region && actual[i].Clause == expected[i].Clause && actual[i].Target == expected[i].Target
+				&& (expected[i] is { Exception: null, Target: -1 } || (actual[i].Exception is { } exception
+					? expected[i].Exception is { } claimed && conditions.Apply(exception) == conditions.Apply(resolve(claimed))
+					: expected[i].Exception is null));
+			if (!isSame)
+			{
+				return $"{actual[i]} is open instead of {expected[i]}";
 			}
 		}
 		return null;

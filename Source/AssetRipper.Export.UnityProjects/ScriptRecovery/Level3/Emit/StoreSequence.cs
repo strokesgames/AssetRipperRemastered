@@ -57,7 +57,7 @@ internal static class StoreSequence
 			}
 			position += count;
 		}
-		return isChanged ? new LiftedBlock(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, [.. effects], block.Exit, block.KnownConditions) : block;
+		return isChanged ? new LiftedBlock(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, [.. effects], block.Exit, block.KnownConditions) { Exception = block.Exception, Handler = block.Handler } : block;
 	}
 
 	/// <summary>

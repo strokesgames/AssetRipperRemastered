@@ -46,7 +46,11 @@ internal static class DeadFrameStores
 			if (effects.Length < blocks[i].Effects.Length)
 			{
 				isChanged = true;
-				blocks[i] = new LiftedBlock(i, blocks[i].Address, blocks[i].Parameters, blocks[i].KnownNonNull, blocks[i].InitializedClasses, effects, blocks[i].Exit, blocks[i].KnownConditions);
+				blocks[i] = new LiftedBlock(i, blocks[i].Address, blocks[i].Parameters, blocks[i].KnownNonNull, blocks[i].InitializedClasses, effects, blocks[i].Exit, blocks[i].KnownConditions)
+				{
+					Exception = blocks[i].Exception,
+					Handler = blocks[i].Handler,
+				};
 			}
 		}
 		return isChanged ? new LiftedMethod(method.Method, method.Terms, method.Variables, [.. blocks], method.Types) : method;
@@ -61,7 +65,7 @@ internal static class DeadFrameStores
 	private static ImmutableArray<Effect> Remove(LiftedBlock block, IReadOnlySet<int> variables, HashSet<int> used)
 	{
 		HashSet<Term> visited = [];
-		AddExit(block.Exit, used, visited);
+		AddExit(block, used, visited);
 		Stack<Effect> kept = [];
 		foreach (Effect effect in block.Effects.Reverse())
 		{
@@ -69,7 +73,11 @@ internal static class DeadFrameStores
 			{
 				continue;
 			}
-			used.ExceptWith(GetAssigned(effect));
+			if (block.Handler is null)
+			{
+				// Otherwise the method could throw before it does that, and the handler finds the old value.
+				used.ExceptWith(GetAssigned(effect));
+			}
 			Add(effect, used, visited);
 			kept.Push(effect);
 		}
@@ -87,24 +95,32 @@ internal static class DeadFrameStores
 		{
 			Add(effect, used, visited);
 		}
-		AddExit(block.Exit, used, visited);
+		AddExit(block, used, visited);
 		HashSet<Term> loads = [];
-		foreach (Term value in block.Effects.SelectMany(e => e.Arguments).Concat(GetValues(block.Exit)))
+		foreach (Term value in block.Effects.SelectMany(e => e.Arguments).Concat(GetValues(block)))
 		{
 			AddLoads(value, used, loads);
 		}
 		return used;
 	}
 
-	private static IEnumerable<Term> GetValues(BlockExit exit)
+	private static IEnumerable<Term> GetValues(LiftedBlock block)
 	{
-		IEnumerable<Term> values = exit.Edges.SelectMany(e => e.Arguments);
-		return exit.Value is null ? values : values.Prepend(exit.Value);
+		IEnumerable<Term> values = GetEdges(block).SelectMany(e => e.Arguments);
+		return block.Exit.Value is null ? values : values.Prepend(block.Exit.Value);
 	}
 
-	private static void AddExit(BlockExit exit, HashSet<int> used, HashSet<Term> visited)
+	/// <summary>
+	/// The ways out of a block, counting that to its handler.
+	/// </summary>
+	private static IEnumerable<BlockEdge> GetEdges(LiftedBlock block)
 	{
-		foreach (Term value in GetValues(exit))
+		return block.Handler is null ? block.Exit.Edges : block.Exit.Edges.Append(block.Handler);
+	}
+
+	private static void AddExit(LiftedBlock block, HashSet<int> used, HashSet<Term> visited)
+	{
+		foreach (Term value in GetValues(block))
 		{
 			AddAddresses(value, used, visited);
 		}
@@ -205,7 +221,7 @@ internal static class DeadFrameStores
 		Stack<int> open = new([start]);
 		while (open.TryPop(out int block))
 		{
-			foreach (BlockEdge edge in method.Blocks[block].Exit.Edges)
+			foreach (BlockEdge edge in GetEdges(method.Blocks[block]))
 			{
 				if (reachable.Add(edge.Target))
 				{

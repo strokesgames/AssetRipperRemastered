@@ -71,6 +71,49 @@ internal sealed class LiftedBlock
 	/// </summary>
 	public BlockExit Exit { get; }
 
+	/// <summary>
+	/// The exception object, if the block is where a handler starts, otherwise null. It is a symbol like the parameters but not one of
+	/// them, is never null, and is one of the <see cref="KnownNonNull"/>.
+	/// </summary>
+	public Term? Exception { get; init; }
+
+	/// <summary>
+	/// Where control goes if an effect of the block or a throw at its end throws an exception, or null if that leaves the method.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// It leads to a block with an <see cref="Exception"/>. The arguments are values that are known when the block starts, so they are the
+	/// same for all effects of the block. The memory there is that right behind the effect: a call that throws can have changed
+	/// everything, a check nothing.
+	/// </para>
+	/// <para>
+	/// The facts on entry to the handler hold when this block starts. A block without an effect that can throw may have no handler
+	/// although it is between others that do.
+	/// </para>
+	/// </remarks>
+	public BlockEdge? Handler { get; init; }
+
+	/// <summary>
+	/// The same block with another end.
+	/// </summary>
+	public LiftedBlock Change(BlockExit exit)
+	{
+		return new LiftedBlock(Index, Address, Parameters, KnownNonNull, InitializedClasses, Effects, exit, KnownConditions) { Exception = Exception, Handler = Handler };
+	}
+
+	/// <summary>
+	/// The same block with another way to a handler.
+	/// </summary>
+	public LiftedBlock Change(BlockEdge handler)
+	{
+		return new LiftedBlock(Index, Address, Parameters, KnownNonNull, InitializedClasses, Effects, Exit, KnownConditions) { Exception = Exception, Handler = handler };
+	}
+
+	/// <summary>
+	/// Whether anything in the block can throw.
+	/// </summary>
+	public bool CanThrow => Exit.Kind is BlockExitKind.Throw or BlockExitKind.Rethrow || Effects.Any(e => e.CanThrow);
+
 	public LiftedBlock(int index, ulong address, ImmutableArray<Term> parameters, ImmutableArray<Term> knownNonNull, ImmutableArray<ManagedType> initializedClasses, ImmutableArray<Effect> effects, BlockExit exit, ImmutableArray<Term> knownConditions = default)
 	{
 		Index = index;

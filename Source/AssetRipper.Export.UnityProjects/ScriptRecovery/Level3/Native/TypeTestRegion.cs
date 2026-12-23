@@ -184,9 +184,10 @@ internal sealed class TypeTestRegion : INativeMemory
 				return null;
 			}
 			Check(origin, isRight);
+			Note(whenWrong);
 			return BranchResolution.Continue(found.Address, found.State);
 		}
-		if (recorder.IsRefuted(terms.Not(isRight)))
+		if (recorder.IsRefuted(terms.Not(isRight)) || CaughtException.IsCertain(services.Model, isRight, recorder.KnownNonNull.Contains))
 		{
 			// The method has asked the same before.
 			return BranchResolution.Continue(whenRight.Entries[0].Address, whenRight.Entries[0].State);
@@ -195,6 +196,7 @@ internal sealed class TypeTestRegion : INativeMemory
 		{
 			// Somebody uses the result of the test without asking whether it is null.
 			recorder.CheckNotNull(origin, terms.IfThenElse(isRight, reference, terms.Null()));
+			Note(whenWrong);
 			return BranchResolution.Continue(whenRight.Entries[0].Address, whenRight.Entries[0].State);
 		}
 		if (whenWrong.Any(w => w.Thrown is not null))
@@ -209,6 +211,17 @@ internal sealed class TypeTestRegion : INativeMemory
 		return MeetAll(whenRight, others, isRight, whenNull) is { } end
 			? BranchResolution.Continue(end.Address, end.State)
 			: BranchResolution.Choose(isRight, whenRight.Entries[0], start);
+	}
+
+	/// <summary>
+	/// Notes where the exceptions of a failed test come from.
+	/// </summary>
+	private void Note(ImmutableArray<Way> ways)
+	{
+		foreach (Way way in ways)
+		{
+			throwBlocks.Note(way.End, way.EndState, this, terms);
+		}
 	}
 
 	private void Check(long origin, Term isRight)
@@ -292,7 +305,7 @@ internal sealed class TypeTestRegion : INativeMemory
 		{
 			if (throwBlocks.Find(address) is { Role: not HelperRole.Throw } helper)
 			{
-				return new Way([.. entries], helper.Role);
+				return new Way([.. entries], helper.Role, address, state);
 			}
 			entries.Add((address, state.Clone()));
 			if (graph.FindBlock(address) is not { } block || !block.Instructions.All(i => i.IsMove) || !Execute(state, block, false))
@@ -313,7 +326,7 @@ internal sealed class TypeTestRegion : INativeMemory
 				break;
 			}
 		}
-		return new Way([.. entries], null);
+		return new Way([.. entries], null, address, state);
 	}
 
 	/// <summary>
@@ -523,7 +536,7 @@ internal sealed class TypeTestRegion : INativeMemory
 	/// <summary>
 	/// A way through the code: the starts of its blocks with the states there, and the helper that throws at its end or null.
 	/// </summary>
-	private sealed record Way(ImmutableArray<(ulong Address, NativeState State)> Entries, HelperRole? Thrown)
+	private sealed record Way(ImmutableArray<(ulong Address, NativeState State)> Entries, HelperRole? Thrown, ulong End, NativeState EndState)
 	{
 		public NativeState? Find(ulong address)
 		{

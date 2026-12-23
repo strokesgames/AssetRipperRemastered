@@ -22,14 +22,15 @@ internal sealed class ParameterTypes
 	/// <param name="model">The model of the game.</param>
 	/// <param name="method">The method.</param>
 	/// <param name="live">The parameters.</param>
-	public ParameterTypes(ManagedModel model, LiftedMethod method, IReadOnlySet<Term> live)
+	/// <param name="known">Types that are better than those that the parameters have.</param>
+	public ParameterTypes(ManagedModel model, LiftedMethod method, IReadOnlySet<Term> live, IReadOnlyDictionary<Term, ManagedType>? known = null)
 	{
 		this.model = model;
 		this.method = method;
 		List<Term> open = [];
 		foreach (Term parameter in method.Blocks.SelectMany(b => b.Parameters).Where(live.Contains))
 		{
-			if (parameter.Type is { } type)
+			if ((known?.GetValueOrDefault(parameter) ?? parameter.Type) is { } type)
 			{
 				types.Add(parameter, type);
 			}

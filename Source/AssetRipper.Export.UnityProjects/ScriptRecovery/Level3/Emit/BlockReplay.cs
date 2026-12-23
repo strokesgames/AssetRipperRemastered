@@ -57,10 +57,15 @@ internal sealed class BlockReplay
 	/// An object that is not null in the block but can be here, or null. A check of its type passes for null, as every cast in the source
 	/// does.
 	/// </param>
+	/// <param name="exception">The exception if a handler starts with the block, otherwise null.</param>
 	/// <returns>Whether that is possible.</returns>
-	public bool TryAppend(LiftedBlock block, ImmutableArray<Term> arguments, Term? tested)
+	public bool TryAppend(LiftedBlock block, ImmutableArray<Term> arguments, Term? tested, Term? exception = null)
 	{
 		values = new TermSubstitution(terms);
+		if (block.Exception is not null && exception is not null)
+		{
+			values.Set(block.Exception, exception);
+		}
 		for (int i = 0; i < arguments.Length; i++)
 		{
 			values.Set(block.Parameters[i], arguments[i]);
@@ -110,6 +115,7 @@ internal sealed class BlockReplay
 		{
 			BlockExitKind.Return => BlockExit.Return(value),
 			BlockExitKind.Throw => BlockExit.Throw(value!),
+			BlockExitKind.Rethrow => BlockExit.Rethrow(value),
 			BlockExitKind.Jump => BlockExit.Jump(edges[0]),
 			BlockExitKind.Branch => BlockExit.Branch(value!, edges[0], edges[1]),
 			_ => BlockExit.Switch(value!, edges[..^1], edges[^1]),

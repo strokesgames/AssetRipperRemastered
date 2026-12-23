@@ -80,6 +80,15 @@ internal sealed class ConcreteValues : IIlDecisions
 	}
 
 	/// <summary>
+	/// Whether a call throws an exception in this state.
+	/// </summary>
+	/// <param name="call">The number of the call.</param>
+	public bool DoesThrow(int call)
+	{
+		return Hash($"exception {call}") % 6 == 0;
+	}
+
+	/// <summary>
 	/// The text of a value, which shows every leaf of a structure.
 	/// </summary>
 	public string Describe(Term term, ManagedType type)
@@ -198,6 +207,9 @@ internal sealed class ConcreteValues : IIlDecisions
 				return Choose((ManagedType)term.Tag!, $"argument {term.Value}", isNullAllowed: !nonNull.Contains(term));
 			case TermKind.Result:
 				return FindResult(term);
+			case TermKind.Symbol when CaughtException.IsCaught(term):
+				// Which exceptions a method throws is not known, and every one is another object.
+				return 0x8000 + (term.Value >> 32) % 1000 * 8;
 			case TermKind.Load:
 				string place = Locate(term.Arguments[1]);
 				Term memory = term.Arguments[0];

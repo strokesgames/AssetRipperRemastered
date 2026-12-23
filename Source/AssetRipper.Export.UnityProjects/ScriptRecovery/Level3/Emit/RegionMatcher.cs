@@ -243,6 +243,7 @@ internal sealed class RegionMatcher
 		}
 		List<(RegionWalk Walk, Term? Value)> ends = [];
 		bool isValue = true;
+		bool isQuiet = true;
 		bool isFound = false;
 		int blockCount = 0;
 		IlPaths paths = new(terms, block.KnownConditions, MaximumPathCount);
@@ -265,6 +266,7 @@ internal sealed class RegionMatcher
 				return null;
 			}
 			isValue &= recorder.Effects.Skip(before.Effects.Count).All(e => RegionWalk.DoesNothing(paths.Conditions, e));
+			isQuiet &= ending is BlockExitKind.Return && recorder.Effects.Skip(before.Effects.Count).All(e => !e.CanThrow || RegionWalk.DoesNothing(paths.Conditions, e));
 			blockCount = int.Max(blockCount, walk.BlockCount);
 			isFound |= walk.HasPassed(hidden);
 			if (ending is BlockExitKind.Return)
@@ -282,13 +284,13 @@ internal sealed class RegionMatcher
 		}
 		EffectRecorder changed = Repeat(start);
 		long origin = start < block.Effects.Length ? block.Effects[start].Origin : (long)block.Address;
-		Term? result = changed.Call(origin, Target, arguments, isValue ? CalleeEvidence.InlinedValue : CalleeEvidence.InlinedCode, frames);
+		Term? result = changed.Call(origin, Target, arguments, isValue ? CalleeEvidence.InlinedValue : CalleeEvidence.InlinedCode, frames, isQuiet);
 		RegionEnd region = new(method, block, before, changed, result);
 		if (region.Join(ends) is not { } joined)
 		{
 			return null;
 		}
-		LiftedBlock call = new(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, [.. changed.Effects], joined.Exit, block.KnownConditions);
+		LiftedBlock call = new(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, [.. changed.Effects], joined.Exit, block.KnownConditions) { Exception = block.Exception, Handler = block.Handler };
 		LiftedMethod restored = new(method.Method, terms, method.Variables, UnusedBlocks.Clear(method.Blocks.SetItem(block.Index, call)), method.Types);
 		return new InlinedRegion(restored, callee, blockCount, arguments.Length, joined.IsDirect);
 	}

@@ -108,14 +108,14 @@ internal sealed class LateChecks
 	/// <summary>
 	/// Whether a check cannot fail on one of the ways behind a branch.
 	/// </summary>
-	private static bool IsImplied(BlockExit exit, int edge, Effect check)
+	private bool IsImplied(BlockExit exit, int edge, Effect check)
 	{
 		if (exit.Kind is not BlockExitKind.Branch || check.Kind is not EffectKind.NullCheck)
 		{
 			return false;
 		}
 		HashSet<Term> nonNull = [];
-		ImpliedFacts.AddNonNull(nonNull, exit.Value!, edge == 0);
+		ImpliedFacts.AddNonNull(terms, nonNull, exit.Value!, edge == 0);
 		return nonNull.Contains(check.Arguments[0]);
 	}
 
@@ -183,7 +183,7 @@ internal sealed class LateChecks
 
 	private static LiftedBlock Replace(LiftedBlock block, ImmutableArray<Term> nonNull, ImmutableArray<Term> conditions, ImmutableArray<Effect> effects)
 	{
-		return new LiftedBlock(block.Index, block.Address, block.Parameters, nonNull, block.InitializedClasses, effects, block.Exit, conditions);
+		return new LiftedBlock(block.Index, block.Address, block.Parameters, nonNull, block.InitializedClasses, effects, block.Exit, conditions) { Exception = block.Exception, Handler = block.Handler };
 	}
 
 	/// <summary>

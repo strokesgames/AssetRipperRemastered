@@ -49,6 +49,16 @@ internal enum HelperRole
 	MemoryBarrier,
 	/// <summary>Throws an exception object. Takes the exception.</summary>
 	Throw,
+	/// <summary>Throws an exception object that was thrown before and leaves its stack trace as it is. Takes the exception.</summary>
+	Rethrow,
+	/// <summary>The C++ function that throws. Takes the address of what is thrown and its type, which has to be the wrapper of an exception object.</summary>
+	ThrowWrapper,
+	/// <summary>The C++ function that starts a handler. Takes the address that the handler got, and returns that of the thrown value.</summary>
+	BeginCatch,
+	/// <summary>The C++ function that ends a handler. The generated code does not show it.</summary>
+	EndCatch,
+	/// <summary>The C++ function that makes room for a value that is going to be thrown. Takes the size and returns the address.</summary>
+	AllocateWrapper,
 	/// <summary>Throws a <see cref="NullReferenceException"/>.</summary>
 	ThrowNullReference,
 	/// <summary>Throws an <see cref="IndexOutOfRangeException"/>.</summary>

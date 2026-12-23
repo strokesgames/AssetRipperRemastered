@@ -20,11 +20,6 @@ internal static class IlInstructionComparer
 	/// <param name="original">The original body and the types of its locals.</param>
 	public static string? FindDifference(IIlMembers members, ManagedMethod method, (CilMethodBody Body, IReadOnlyList<ManagedType> Locals) recovered, (CilMethodBody Body, IReadOnlyList<ManagedType> Locals) original)
 	{
-		if (recovered.Body.ExceptionHandlers.Count > 0 || original.Body.ExceptionHandlers.Count > 0)
-		{
-			// The ranges would have to be compared as well.
-			return ReferenceEquals(recovered.Body, original.Body) ? null : "exception handlers";
-		}
 		List<(CilCode Code, object? Operand)> a = Normalize(members, method, recovered.Body, recovered.Locals);
 		List<(CilCode Code, object? Operand)> b = Normalize(members, method, original.Body, original.Locals);
 		for (int i = 0; i < a.Count && i < b.Count; i++)
@@ -34,12 +29,33 @@ internal static class IlInstructionComparer
 				return $"{a[i]} instead of {b[i]}";
 			}
 		}
-		return a.Count == b.Count ? null : $"{a.Count} instructions instead of {b.Count}";
+		return a.Count != b.Count ? $"{a.Count} instructions instead of {b.Count}"
+			: NormalizeHandlers(members, method, recovered.Body).SequenceEqual(NormalizeHandlers(members, method, original.Body)) ? null
+			: "exception handlers";
+	}
+
+	/// <summary>
+	/// The handlers with the positions of their borders among the instructions that count.
+	/// </summary>
+	private static List<(CilExceptionHandlerType Kind, ManagedType? Type, string Range)> NormalizeHandlers(IIlMembers members, ManagedMethod method, CilMethodBody body)
+	{
+		if (body.ExceptionHandlers.Count == 0)
+		{
+			return [];
+		}
+		body.Instructions.CalculateOffsets();
+		return [.. body.ExceptionHandlers.Select(h => (h.HandlerType, h.ExceptionType is null ? null : members.GetType(h.ExceptionType, method),
+			string.Join(",", new[] { h.TryStart, h.TryEnd, h.HandlerStart, h.HandlerEnd, h.FilterStart }.Select(GetPosition))))];
+
+		int GetPosition(ICilLabel? label)
+		{
+			return label is null ? -1 : body.Instructions.Count(i => i.Offset < label.Offset && i.OpCode.Code is not CilCode.Nop);
+		}
 	}
 
 	private static List<(CilCode Code, object? Operand)> Normalize(IIlMembers members, ManagedMethod method, CilMethodBody body, IReadOnlyList<ManagedType> locals)
 	{
-		IlCode code = new(body);
+		IlCode code = new(body, true);
 		int[] positions = new int[code.Instructions.Length + 1];
 		for (int i = 0; i < code.Instructions.Length; i++)
 		{

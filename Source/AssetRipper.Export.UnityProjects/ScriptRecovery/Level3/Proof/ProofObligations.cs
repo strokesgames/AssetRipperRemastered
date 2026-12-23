@@ -22,6 +22,7 @@ internal static class ProofObligations
 			ProofObligation.SameResult => "result differs",
 			ProofObligation.SameBranches => "branches differ",
 			ProofObligation.SameLocals => "locals differ",
+			ProofObligation.SameHandlers => "handlers differ",
 			ProofObligation.DefinedValues => "undefined value",
 			ProofObligation.ConstructorChain => "constructor chain",
 			ProofObligation.EmptyCall => "added call has effects",

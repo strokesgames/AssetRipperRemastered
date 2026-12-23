@@ -34,7 +34,7 @@ IL2CPP binary + global-metadata.dat
   3  Compiler patterns ............ CompilerGeneratedBodies, CompilerPatterns            -> Exact
      (the remaining steps for native code need all assemblies, so they run after every method has its stub)
   4  Runtime facts ................ GameRuntime: offsets and functions of the IL2CPP runtime, proven from the binary
-  5  Exception handler gate ....... MethodCodeReader: PE and ELF unwind information
+  5  Exception handlers ........... MethodCodeReader, *HandlerTable: PE and ELF unwind information
   6  Lifting ...................... MethodLifter: machine code -> terms and effects; CalleeResolver names the callees
   7  IL generation ................ BodyPlanner, IlWriter
   8  Proof ........................ BodyChecker evaluates the IL to the same terms and effects  -> High
@@ -94,7 +94,13 @@ What both sides share, and what a proof therefore cannot show, is tested in othe
 - `RuntimeHelpers` finds out what the native functions do that generated code calls: load metadata, run a static constructor, allocate, throw, tell the garbage collector about a reference, and so on. A role needs evidence from the code of the function and from its callers. That a function never returns is proven separately.
 - `GameMethods` lists every method at an address, because linkers fold functions with the same code. `MetadataSlots` reads types, methods, fields and strings that the code refers to. `TypeLayout` and the two calling conventions say where fields and arguments are.
 
-**5. Exception handlers.** A handler is code that nothing in the method jumps to, so a translation without it would look complete. `MethodCodeReader` asks the unwind information first (`.xdata` flags in PE files, the language specific data of `.eh_frame` in ELF files) and refuses every method that has a handler or for which that is not known. On Windows, a function without an entry in the exception directory is a leaf function, which cannot have a handler. That is only believed if its code never calls another function and never changes the stack pointer (`LeafFunctions`), and a directory with blank entries is not used at all. Compilers also remove handlers around divisions, because they assume that a division never fails. So a division counts as proven only if its divisor cannot be zero (Android and Linux), or if the method does nothing else that could be observed (Windows).
+**5. Exception handlers** (`Native/*Handler*`, `Handlers`). A handler is code that nothing in the method jumps to, so a translation without it would look complete. `MethodCodeReader` asks the unwind information first. If a method has a handler, the tables say from which calls an exception goes where: `ElfHandlerTable` reads `.gcc_except_table`, and `WindowsHandlerTable` reads the tables of `__CxxFrameHandler3` and `__CxxFrameHandler4`. A method whose tables are damaged, say something that generated code never needs or catch another type than the exception wrapper of IL2CPP is refused.
+
+IL2CPP turns every `catch` and `finally` into a C++ `catch` that gets every exception. A `catch` with a type is then a test in ordinary code, and a `finally` block is there once for every way out of the `try` block. The lifter keeps that form: a block says in `LiftedBlock.Handler` where the exceptions of its effects go and what the handler finds in the registers and on the stack at that moment, and `LiftedBlock.Exception` is the object that a handler gets. `HandlerBuilder` makes the source form from it: which blocks belong to a `try` block (`HandlerMembers`), handlers for types, handlers that a compiler has doubled (`HandlerUnion`), and `finally` blocks if all copies are really there (`FinallyCopies`). If the copies cannot be found, the body gets a `catch` that passes the exception on, which does the same.
+
+The checker does not believe any of that. For every effect that both sides have, an exception has to go to the same handler on both sides, or out of the method on both sides, and every local that the handler reads has to hold there what the machine code has. In IL, that includes the order in which the blocks catch, the types, and what each `leave` and `endfinally` runs. Exception filters (`when`) become a `catch` with a test and a `throw;`.
+
+On Windows, a function without an entry in the exception directory is a leaf function, which cannot have a handler. That is only believed if its code never calls another function and never changes the stack pointer (`LeafFunctions`), and a directory with blank entries is not used at all. Compilers also remove handlers around divisions, because they assume that a division never fails. So a division counts as proven only if its divisor cannot be zero (Android and Linux), or if the method does nothing else that could be observed (Windows).
 
 **6. Lifting** (`Native`, `Terms`). `NativeEvaluator` executes the method symbolically. Values are terms in a normal form, so equal values are the same object. Memory is divided into epochs: a call can change everything, a store through a reference can hit every field of the same type. What IL2CPP adds is recognized and left out, but only if it does nothing else: metadata guards, class initialization, null checks, write barriers, saved registers. The result is a list of effects (stores, calls, allocations, class initializations, null checks) and a return value. A register that nothing has set, a stack address, a pointer of the runtime or a reference used as a number must not occur in it.
 
@@ -128,7 +134,11 @@ The checker proves that the IL does what the lifter says. This list has everythi
 
 | What is believed | Where | Checked against |
 |---|---|---|
-| The code of the method is complete, and it has no exception handler | `FunctionReader`, `ControlFlowGraph`, the unwind tables | Unwind information, symbol files |
+| The code of the method is complete, and it has no exception handler that the tables do not name | `FunctionReader`, `ControlFlowGraph`, the unwind tables | Unwind information, symbol files |
+| Which calls an exception handler protects, and what it finds in the registers: those that a call preserves, and the stack | `ElfHandlerTable`, `WindowsHandlerTable`, `HandlerFrames`, `BlockExceptions` | Handmade tables, runs of recovered and original bodies in which calls throw |
+| A method whose machine code has nothing that can throw never throws, so it does not matter which handler is around its call. Compilers leave such calls out of the tables | `CalleeSummaries.NeverThrows` | Runs of recovered and original bodies |
+| Only a call, a check of the runtime and an allocation can throw. Every exception is an object of a class derived from `Exception`, and one that nobody catches ends the method without anything else | `Effect.CanThrow`, `CaughtException` | Runs of recovered and original bodies |
+| An exception runs the handlers from the inside to the outside, as in IL2CPP. The .NET runtime looks for a `catch` first and runs the `finally` blocks then, which only a filter could notice | `IlHandlerControl` | Generated C++ |
 | The meaning of each machine instruction | `X86*Semantics`, `X86Conditions`, `NativeFlags` | The processor |
 | What the lifter leaves out is work of the runtime: metadata guards, class initialization, null checks, write barriers, saved registers, stack protection | `IdiomPass`, `ThrowBlocks`, `WriteBarrier*`, `StackFrame` | Handmade code of every shape, original IL |
 | The facts about the runtime: offsets, what a helper does, which functions never return | `Runtime` | Symbol files |
@@ -274,7 +284,8 @@ Lists are sorted, so the report is deterministic even though bodies are filled i
 | `ScriptRecovery/Level3/Engine` | `GameEngine` and `NativeBodyEngine`, the model of types and members, effects, stub reasons, limits |
 | `ScriptRecovery/Level3/Terms` | Terms and their normal form |
 | `ScriptRecovery/Level3/Runtime`, `Layout` | Binary readers, facts about the runtime, addresses of methods, metadata slots, layouts, calling conventions |
-| `ScriptRecovery/Level3/Native` | Exception handler gate, meaning of x86-64 instructions, recognition of runtime code, lifter |
+| `ScriptRecovery/Level3/Handlers` | `try` blocks, copies of `finally` blocks |
+| `ScriptRecovery/Level3/Native` | Exception handler tables, meaning of x86-64 instructions, recognition of runtime code, lifter |
 | `ScriptRecovery/Level3/Native/Arm64` | Decoder for ARM64 and the meaning of its instructions |
 | `ScriptRecovery/Level3/Calls`, `Emit` | Callee resolution, accessibility, empty methods, planning and writing IL |
 | `ScriptRecovery/Level3/Proof` | IL evaluator and checker |

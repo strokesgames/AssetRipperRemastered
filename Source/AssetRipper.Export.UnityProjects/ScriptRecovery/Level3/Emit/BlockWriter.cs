@@ -12,6 +12,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal sealed class BlockWriter
 {
 	private readonly PlannedBlock block;
+	private readonly HandlerPlan? handlers;
 	private readonly ManagedType returnType;
 	private readonly ImmutableArray<ValueLocal> locals;
 	private readonly ImmutableArray<CilInstructionLabel> labels;
@@ -33,8 +34,10 @@ internal sealed class BlockWriter
 	/// <param name="assembler">Gets the instructions.</param>
 	/// <param name="emptyCalls">Gets the indices of the calls that the machine code does not have.</param>
 	/// <param name="getDefault">The local in which the default value of a type is made.</param>
-	public BlockWriter(ManagedModel model, LiftedMethod method, EmissionRules rules, PlannedBlock block, ImmutableArray<ValueLocal> locals, ImmutableArray<ValueLocal?> variables, ImmutableArray<CilInstructionLabel> labels, IlAssembler assembler, List<int> emptyCalls, Func<ManagedType, ValueLocal> getDefault)
+	/// <param name="handlers">The <c>try</c> blocks of the method, or null if there are none.</param>
+	public BlockWriter(ManagedModel model, LiftedMethod method, EmissionRules rules, PlannedBlock block, ImmutableArray<ValueLocal> locals, ImmutableArray<ValueLocal?> variables, ImmutableArray<CilInstructionLabel> labels, IlAssembler assembler, List<int> emptyCalls, Func<ManagedType, ValueLocal> getDefault, HandlerPlan? handlers = null)
 	{
+		this.handlers = handlers;
 		this.block = block;
 		this.locals = locals;
 		this.labels = labels;
@@ -57,6 +60,11 @@ internal sealed class BlockWriter
 	/// <param name="next">The number of the block that is written behind this one, or null.</param>
 	public void Write(int? next)
 	{
+		if (handlers?.FindClause(block.Block.Index) is { Type: not null })
+		{
+			// The exception is on the stack when a handler starts.
+			assembler.Add(block.Locals.FirstOrDefault(l => l.Value == block.Block.Exception) is { } binding ? locals[binding.Local].Store() : new CilInstruction(CilOpCodes.Pop));
+		}
 		foreach (PlannedStatement statement in block.Statements)
 		{
 			Write(statement);
@@ -73,6 +81,9 @@ internal sealed class BlockWriter
 				break;
 			case BlockExitKind.Throw:
 				builder.BuildExit(exit, returnType).WriteTo(assembler);
+				break;
+			case BlockExitKind.Rethrow:
+				assembler.Add(handlers!.IsFinally(handlers.Places[block.Block.Index].Last(p => !p.IsBlock)) ? CilOpCodes.Endfinally : CilOpCodes.Rethrow);
 				break;
 			case BlockExitKind.Jump:
 				WriteEdge(0, next);
@@ -135,16 +146,16 @@ internal sealed class BlockWriter
 		int second = 1;
 		// The first way is written right behind the branch, so it is the one with statements, or the one whose block comes next. If both
 		// have statements, the block that comes next follows those of the second way.
-		bool isSwapped = block.Moves[0].IsEmpty
-			? !block.Moves[1].IsEmpty || exit.Edges[1].Target == next
-			: !block.Moves[1].IsEmpty && exit.Edges[0].Target == next;
+		bool isSwapped = IsDirect(0)
+			? !IsDirect(1) || exit.Edges[1].Target == next
+			: !IsDirect(1) && exit.Edges[0].Target == next;
 		if (isSwapped)
 		{
 			(first, second) = (second, first);
 		}
-		CilInstructionLabel otherwise = block.Moves[second].IsEmpty ? labels[exit.Edges[second].Target] : new CilInstructionLabel();
+		CilInstructionLabel otherwise = IsDirect(second) ? labels[exit.Edges[second].Target] : new CilInstructionLabel();
 		assembler.Add(first == 0 != isNegated ? CilOpCodes.Brfalse : CilOpCodes.Brtrue, otherwise);
-		if (block.Moves[second].IsEmpty)
+		if (IsDirect(second))
 		{
 			WriteEdge(first, next);
 			return;
@@ -158,13 +169,13 @@ internal sealed class BlockWriter
 	{
 		builder.BuildSwitchValue(exit.Value!).WriteTo(assembler);
 		int last = exit.Edges.Length - 1;
-		ImmutableArray<CilInstructionLabel> targets = [.. exit.Edges.Take(last).Select((e, i) => block.Moves[i].IsEmpty ? labels[e.Target] : new CilInstructionLabel())];
+		ImmutableArray<CilInstructionLabel> targets = [.. exit.Edges.Take(last).Select((e, i) => IsDirect(i) ? labels[e.Target] : new CilInstructionLabel())];
 		assembler.AddSwitch(targets);
-		bool isLast = block.Moves.Take(last).All(m => m.IsEmpty);
+		bool isLast = Enumerable.Range(0, last).All(IsDirect);
 		WriteEdge(last, isLast ? next : null);
 		for (int i = 0; i < last; i++)
 		{
-			if (!block.Moves[i].IsEmpty)
+			if (!IsDirect(i))
 			{
 				assembler.Place(targets[i]);
 				WriteEdge(i, null);
@@ -185,9 +196,26 @@ internal sealed class BlockWriter
 		}
 		builder.Locals = before;
 		int target = block.Block.Exit.Edges[edge].Target;
-		if (target != next)
+		if (Leaves(edge))
+		{
+			assembler.Add(CilOpCodes.Leave, labels[target]);
+		}
+		else if (target != next)
 		{
 			assembler.Add(CilOpCodes.Br, labels[target]);
 		}
+	}
+
+	/// <summary>
+	/// Whether nothing happens on a way out of the block, so that a branch can lead to the next block itself.
+	/// </summary>
+	private bool IsDirect(int edge)
+	{
+		return block.Moves[edge].IsEmpty && !Leaves(edge);
+	}
+
+	private bool Leaves(int edge)
+	{
+		return handlers is not null && handlers.Leaves(block.Block.Index, block.Block.Exit.Edges[edge].Target);
 	}
 }

@@ -50,14 +50,21 @@ internal static class LiftedMethodValidator
 				entries[edge.Target]++;
 				isReached[edge.Target] = true;
 			}
+			if (block.Handler is { } handler)
+			{
+				entries[handler.Target]++;
+				isReached[handler.Target] = true;
+			}
 		}
 		if (entries[0] > 0)
 		{
 			return "a block leads back to the entry";
 		}
+		// Exceptions divide blocks that are one otherwise.
+		bool hasHandlers = method.Blocks.Any(b => b.Handler is not null);
 		foreach (LiftedBlock block in method.Blocks)
 		{
-			if (block.Exit.Kind is BlockExitKind.Jump && entries[block.Exit.Edges[0].Target] == 1 && !HasOnlyChecks(method.Blocks[block.Exit.Edges[0].Target]))
+			if (!hasHandlers && block.Exit.Kind is BlockExitKind.Jump && entries[block.Exit.Edges[0].Target] == 1 && !HasOnlyChecks(method.Blocks[block.Exit.Edges[0].Target]))
 			{
 				return $"block {block.Index} and its successor are one block";
 			}
@@ -133,7 +140,54 @@ internal static class LiftedMethodValidator
 				}
 			}
 		}
-		return FindProblem(method, block, visited);
+		return FindProblem(method, block, visited) ?? FindProblemWithHandler(method, block, visited);
+	}
+
+	/// <summary>
+	/// Checks the start of a handler, and the way to one.
+	/// </summary>
+	private static string? FindProblemWithHandler(LiftedMethod method, LiftedBlock block, HashSet<Term> visited)
+	{
+		if (block.Exception is { } exception)
+		{
+			if (block.Index == 0 || !CaughtException.IsCaught(exception) || !exception.IsReference || exception.Value >> 32 != (UInt128)block.Index || !block.KnownNonNull.Contains(exception))
+			{
+				return $"the exception {exception}";
+			}
+			if (block.KnownNonNull.Concat(block.KnownConditions).Any(ContainsMemory))
+			{
+				return "a fact about the memory when an exception is thrown";
+			}
+		}
+		if (block.Handler is not { } edge)
+		{
+			return null;
+		}
+		if (edge.Target <= 0 || edge.Target >= method.Blocks.Length || method.Blocks[edge.Target] is not { Exception: not null } target)
+		{
+			return $"an exception goes to block {edge.Target}";
+		}
+		foreach (Term argument in edge.Arguments)
+		{
+			if (!IsKnownOnEntry(argument))
+			{
+				return $"the value {argument} for a handler";
+			}
+		}
+		return FindProblem(block, edge, target, visited);
+	}
+
+	/// <summary>
+	/// Whether a value depends on nothing that its block does.
+	/// </summary>
+	private static bool IsKnownOnEntry(Term term)
+	{
+		return term.Kind is not (TermKind.Result or TermKind.MemoryUpdate) && (term.Kind is not TermKind.Memory || (term.Value & uint.MaxValue) == 0) && term.Arguments.All(IsKnownOnEntry);
+	}
+
+	private static bool ContainsMemory(Term term)
+	{
+		return term.Kind is TermKind.Memory or TermKind.MemoryUpdate || term.Arguments.Any(ContainsMemory);
 	}
 
 	private static string? FindProblem(LiftedMethod method, LiftedBlock block, HashSet<Term> visited)
@@ -148,7 +202,7 @@ internal static class LiftedMethodValidator
 		{
 			BlockExitKind.Return when returnType.Kind is ManagedTypeKind.Void => exit.Value is null,
 			BlockExitKind.Return => exit.Value is not null && exit.Value.Width == returnType.Width,
-			BlockExitKind.Throw => exit.Value is { Width: 64 },
+			BlockExitKind.Throw or BlockExitKind.Rethrow => exit.Value is { Width: 64 },
 			BlockExitKind.Branch => exit.Value is { Width: 1, IsConstant: false } && exit.Edges[0] != exit.Edges[1],
 			BlockExitKind.Switch => exit.Value is { Width: > 1, IsConstant: false },
 			_ => exit.Value is null,
@@ -164,25 +218,41 @@ internal static class LiftedMethodValidator
 				return $"an edge to block {edge.Target}";
 			}
 			LiftedBlock target = method.Blocks[edge.Target];
-			if (edge.Arguments.Length != target.Parameters.Length)
+			if (target.Exception is not null)
 			{
-				return $"an edge with {edge.Arguments.Length} arguments for {target.Parameters.Length} parameters";
+				return $"an edge to the handler in block {edge.Target}";
 			}
-			for (int i = 0; i < edge.Arguments.Length; i++)
+			if (FindProblem(block, edge, target, visited) is { } problem)
 			{
-				if (edge.Arguments[i].Width != target.Parameters[i].Width)
-				{
-					return $"argument {i} of an edge to block {edge.Target} has the wrong width";
-				}
-				if (edge.Arguments[i].IsReference && !target.Parameters[i].IsReference)
-				{
-					// Arithmetic on the parameter would not be noticed as arithmetic on a reference.
-					return $"argument {i} of an edge to block {edge.Target} is a reference, but the parameter is not";
-				}
-				if (FindProblem(block.Index, edge.Arguments[i], visited) is { } problem)
-				{
-					return problem;
-				}
+				return problem;
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// Checks that an edge fits the block to which it leads.
+	/// </summary>
+	private static string? FindProblem(LiftedBlock block, BlockEdge edge, LiftedBlock target, HashSet<Term> visited)
+	{
+		if (edge.Arguments.Length != target.Parameters.Length)
+		{
+			return $"an edge with {edge.Arguments.Length} arguments for {target.Parameters.Length} parameters";
+		}
+		for (int i = 0; i < edge.Arguments.Length; i++)
+		{
+			if (edge.Arguments[i].Width != target.Parameters[i].Width)
+			{
+				return $"argument {i} of an edge to block {edge.Target} has the wrong width";
+			}
+			if (edge.Arguments[i].IsReference && !target.Parameters[i].IsReference)
+			{
+				// Arithmetic on the parameter would not be noticed as arithmetic on a reference.
+				return $"argument {i} of an edge to block {edge.Target} is a reference, but the parameter is not";
+			}
+			if (FindProblem(block.Index, edge.Arguments[i], visited) is { } problem)
+			{
+				return problem;
 			}
 		}
 		return null;
@@ -220,5 +290,15 @@ internal static class LiftedMethodValidator
 		// A result of type bool is a single bit inside an extension.
 		Term leaf = result.Kind is TermKind.ZeroExtend ? result.Arguments[0] : result;
 		return leaf.Type ?? throw new InvalidOperationException($"{result} is not the result of an effect.");
+	}
+
+	/// <summary>
+	/// Whether the exceptions of two forms of a method go to the same places. Whoever changes a method for the checker must not lose that.
+	/// </summary>
+	public static bool HasSameHandlers(LiftedMethod a, LiftedMethod b)
+	{
+		return a.Blocks.Length == b.Blocks.Length && a.Blocks.Zip(b.Blocks).All(p => p.First.Exception == p.Second.Exception
+			&& p.First.Handler?.Target == p.Second.Handler?.Target
+			&& (p.First.Handler?.Arguments ?? []).SequenceEqual(p.Second.Handler?.Arguments ?? []));
 	}
 }

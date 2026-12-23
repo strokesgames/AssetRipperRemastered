@@ -29,6 +29,11 @@ internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, Imm
 	public ImmutableArray<BlockParameter> Tested { get; init; } = [];
 
 	/// <summary>
+	/// The handler that starts here, or null.
+	/// </summary>
+	public NativeHandler? Handler { get; init; }
+
+	/// <summary>
 	/// Whether the same is known.
 	/// </summary>
 	public bool IsSameAs(BlockEntry other)

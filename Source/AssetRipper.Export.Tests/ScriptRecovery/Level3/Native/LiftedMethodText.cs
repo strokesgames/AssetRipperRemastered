@@ -16,7 +16,8 @@ internal static class LiftedMethodText
 	{
 		string parameters = string.Join(", ", block.Parameters.Select(p => $"{p}:{p.Width} {p.Type?.ToString() ?? "?"}"));
 		string facts = string.Join(", ", block.KnownNonNull.Select(t => t.ToString()).Order(StringComparer.Ordinal).Concat(block.InitializedClasses.Select(t => t.ToString())));
-		yield return $"{block.Index}({parameters}) [{facts}]";
+		string handler = block.Handler is { } edge ? $" throws to {edge.Target}({string.Join(", ", edge.Arguments)})" : "";
+		yield return $"{block.Index}({parameters}) [{facts}]{(block.Exception is null ? "" : " catches")}{handler}";
 		foreach (Effect effect in block.Effects)
 		{
 			yield return $"  {effect}";

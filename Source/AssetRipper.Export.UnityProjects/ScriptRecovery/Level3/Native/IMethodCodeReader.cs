@@ -3,11 +3,11 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
 /// <summary>
-/// Reads the machine code of a method and refuses methods with exception handlers.
+/// Reads the machine code of a method with its exception handlers, and refuses methods whose handlers are not understood.
 /// </summary>
 /// <remarks>
 /// Produced by the native part from the image, the unwind table and the limits. Consumed by <see cref="NativeBodyEngine"/> before
-/// anything else, so nothing behind it ever sees a method with a handler.
+/// anything else, so nothing behind it ever sees a method with a handler that it does not know about.
 /// </remarks>
 internal interface IMethodCodeReader
 {

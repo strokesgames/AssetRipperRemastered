@@ -136,7 +136,7 @@ internal sealed class ParameterDemand
 			}
 			if (term.Kind is TermKind.Symbol)
 			{
-				if (!ranges.ContainsKey(term) && tested.Add(term))
+				if (!CaughtException.IsCaught(term) && !ranges.ContainsKey(term) && tested.Add(term))
 				{
 					PushArguments(block, term, 0, term.Width);
 				}
@@ -151,6 +151,11 @@ internal sealed class ParameterDemand
 
 	private void Need(FlowBlock block, Term symbol, int low, int width)
 	{
+		if (CaughtException.IsCaught(symbol))
+		{
+			// The runtime gives it to the block, and no other block does.
+			return;
+		}
 		if (!ranges.TryGetValue(symbol, out List<(int Low, int High)>? known))
 		{
 			known = [];
@@ -172,7 +177,7 @@ internal sealed class ParameterDemand
 		BlockParameter parameter = block.Entry!.Parameters.First(p => p.Symbol == symbol);
 		foreach (FlowBlock source in blocks)
 		{
-			foreach (FlowEdge edge in source.Flow.Edges)
+			foreach (FlowEdge edge in source.Flow.AllEdges)
 			{
 				if (edge.Target == block.Address)
 				{

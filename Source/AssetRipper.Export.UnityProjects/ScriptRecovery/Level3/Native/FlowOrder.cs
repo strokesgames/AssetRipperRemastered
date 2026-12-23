@@ -48,9 +48,12 @@ internal sealed class FlowOrder
 	/// <summary>
 	/// Whether more than one way can lead to a place.
 	/// </summary>
+	/// <remarks>
+	/// The end of a separate handler is none. It goes on at another place for each way that leads there, so every way is followed to the end.
+	/// </remarks>
 	public bool IsJoin(ulong address)
 	{
-		return entryCounts.GetValueOrDefault(address) > 1;
+		return entryCounts.GetValueOrDefault(address) > 1 && !IsHandlerEnd(address);
 	}
 
 	/// <summary>
@@ -81,6 +84,12 @@ internal sealed class FlowOrder
 		return false;
 	}
 
+	private bool IsHandlerEnd(ulong address)
+	{
+		return graph.Handlers?.FindSeparate(address) is not null && graph.FindBlock(address) is { Last.FlowControl: FlowControl.Return } block
+			&& block.Instructions.All(i => i.FlowControl is FlowControl.Next || i.IP == block.Last.IP);
+	}
+
 	private NativeBlock? FindContaining(ulong address)
 	{
 		return graph.Blocks.FirstOrDefault(b => address >= b.Address && address < b.End);
@@ -102,7 +111,8 @@ internal sealed class FlowOrder
 			}
 			path.Push(current with { Next = current.Next + 1 });
 			ulong successor = current.Successors[current.Next];
-			entryCounts[successor] = entryCounts.GetValueOrDefault(successor) + 1;
+			// Every call that can throw is a way to a handler.
+			entryCounts[successor] = entryCounts.GetValueOrDefault(successor) + (graph.Handlers?.FindStart(successor) is null ? 1 : 2);
 			if (open.Contains(successor))
 			{
 				loopHeads.Add(successor);
@@ -129,8 +139,25 @@ internal sealed class FlowOrder
 		{
 			return [];
 		}
+		// The handlers come first, so that they get the last positions.
+		List<ulong> successors = [];
 		NativeInstruction last = block.Last;
-		List<ulong> successors = [.. graph.GetTableTargets(last).Reverse().Distinct()];
+		if (graph.Handlers is { } handlers)
+		{
+			foreach (NativeInstruction instruction in block.Instructions)
+			{
+				if (instruction.FlowControl is FlowControl.Call or FlowControl.IndirectCall && handlers.TryFind(graph.FindOuterCall(instruction), out NativeHandler? handler) && handler is not null
+					&& !successors.Contains(handler.Address))
+				{
+					successors.Add(handler.Address);
+				}
+			}
+			if (last.FlowControl is FlowControl.Return && handlers.FindSeparate(last.IP)?.Frame is { } frame)
+			{
+				successors.AddRange(frame.Continuations);
+			}
+		}
+		successors.AddRange(graph.GetTableTargets(last).Reverse().Distinct());
 		if (last.FlowControl is FlowControl.ConditionalBranch || graph.TryGetInnerTarget(last, out _))
 		{
 			successors.Add(last.NearBranchTarget);

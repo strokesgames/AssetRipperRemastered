@@ -25,11 +25,12 @@ internal sealed class ControlFlowGraph
 	private readonly MethodCode code;
 	private readonly IReadOnlyDictionary<ulong, ImmutableArray<ulong>> jumpTables;
 	private readonly InstructionReader[] readers;
+	private readonly ImmutableArray<CodeRange> ranges;
 	private readonly Func<ulong, bool> isFunction;
 	private readonly Func<ulong, bool> neverReturns;
 	private readonly Func<ulong, ControlFlowGraph?>? findInlined;
 	private readonly HashSet<ulong> copied = [];
-	private int copyCount;
+	private readonly List<NativeInstruction> inlinedCalls = [];
 
 	/// <summary>
 	/// The address of the first instruction of the method.
@@ -40,6 +41,16 @@ internal sealed class ControlFlowGraph
 	/// The blocks by the address of their first instruction, in the order of the addresses.
 	/// </summary>
 	public IReadOnlyCollection<NativeBlock> Blocks => blocks.Values;
+
+	/// <summary>
+	/// Where the exceptions go that are thrown in the method, or null if all of them leave it.
+	/// </summary>
+	public FunctionHandlers? Handlers => code.Handlers;
+
+	/// <summary>
+	/// The calls that can throw in the code that the last branch has left out, if the method has handlers.
+	/// </summary>
+	public List<ThrowSite> ThrowSites { get; } = [];
 
 	/// <summary>
 	/// Decodes a method.
@@ -63,11 +74,21 @@ internal sealed class ControlFlowGraph
 		this.isFunction = isFunction;
 		this.neverReturns = neverReturns;
 		this.findInlined = findInlined;
-		readers = [.. code.Bytes.Select((b, i) => InstructionReader.Create(code.Processor, b, code.Ranges[i].Start))];
+		ImmutableArray<HandlerPart> parts = code.Handlers?.Parts ?? [];
+		readers = [.. code.Bytes.Select((b, i) => InstructionReader.Create(code.Processor, b, code.Ranges[i].Start)), .. parts.Select(p => new MovedInstructionReader(code.Processor, p))];
+		ranges = [.. code.Ranges, .. parts.Select(p => new CodeRange(p.Range.Start + p.Distance, p.Range.Length))];
 		List<NativeInstruction> instructions = [];
 		HashSet<ulong> decoded = [];
 		HashSet<ulong> leaders = [code.Address];
 		Stack<ulong> pending = new([code.Address]);
+		foreach (NativeHandler handler in code.Handlers?.GetUsed() ?? [])
+		{
+			foreach (ulong start in handler.Frame is { } frame ? frame.Continuations.Append(handler.Address) : [handler.Address])
+			{
+				leaders.Add(start);
+				pending.Push(start);
+			}
+		}
 		while (pending.TryPop(out ulong address))
 		{
 			while (!decoded.Contains(address) && TryDecode(address, out NativeInstruction? instruction))
@@ -134,6 +155,19 @@ internal sealed class ControlFlowGraph
 	}
 
 	/// <summary>
+	/// Notes a call that can throw in code that is left out.
+	/// </summary>
+	/// <param name="call">The call.</param>
+	/// <param name="state">The state right before it, which is copied.</param>
+	public void NoteThrow(NativeInstruction call, NativeState state)
+	{
+		if (Handlers is not null)
+		{
+			ThrowSites.Add(new ThrowSite(call, state.Clone()));
+		}
+	}
+
+	/// <summary>
 	/// The block that starts at an address, or null if there is none.
 	/// </summary>
 	public NativeBlock? FindBlock(ulong address)
@@ -164,6 +198,19 @@ internal sealed class ControlFlowGraph
 	}
 
 	/// <summary>
+	/// The instruction of the method itself that has led to an instruction: the call that was replaced if the instruction is in the copy of a
+	/// function, otherwise the instruction.
+	/// </summary>
+	public NativeInstruction FindOuterCall(NativeInstruction instruction)
+	{
+		while (instruction.IP >= FirstCopy && (instruction.IP - FirstCopy) / CopyDistance is var number && number < (ulong)inlinedCalls.Count)
+		{
+			instruction = inlinedCalls[(int)number];
+		}
+		return instruction;
+	}
+
+	/// <summary>
 	/// Puts the code of a function in the place of its call, or returns false if the call stays.
 	/// </summary>
 	private bool TryInline(NativeInstruction call, List<NativeInstruction> instructions, HashSet<ulong> leaders, EngineLimits limits, int depth)
@@ -172,7 +219,8 @@ internal sealed class ControlFlowGraph
 		{
 			return false;
 		}
-		ulong start = FirstCopy + ((ulong)copyCount++ * CopyDistance);
+		ulong start = FirstCopy + ((ulong)inlinedCalls.Count * CopyDistance);
+		inlinedCalls.Add(call);
 		instructions.AddRange(InlinedCode.Enter(call, function, start));
 		leaders.Add(call.NextIP);
 		leaders.UnionWith(InlinedCode.GetBlocks(function, start));
@@ -212,9 +260,9 @@ internal sealed class ControlFlowGraph
 
 	private int FindRange(ulong address)
 	{
-		for (int i = 0; i < code.Ranges.Length; i++)
+		for (int i = 0; i < ranges.Length; i++)
 		{
-			if (code.Ranges[i].Contains(address))
+			if (ranges[i].Contains(address))
 			{
 				return i;
 			}

@@ -86,7 +86,22 @@ internal static class CachedLambdas
 				return null;
 			}
 		}
+		BlockEdge? handler = creation.Handler is { } edge ? edge with { Arguments = [.. edge.Arguments.Select(a => method.Terms.Substitute(a, parameters))] } : null;
+		if (block.CanThrow && !AreSame(handler, block.Handler))
+		{
+			// Only one of the two is in a try block.
+			return null;
+		}
 		BlockExit exit = BlockExit.Jump(new BlockEdge(next.Target, arguments.MoveToImmutable()));
-		return new LiftedBlock(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, [.. recorder.Effects], exit, block.KnownConditions);
+		return new LiftedBlock(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, [.. recorder.Effects], exit, block.KnownConditions)
+		{
+			Exception = block.Exception,
+			Handler = handler,
+		};
+	}
+
+	private static bool AreSame(BlockEdge? a, BlockEdge? b)
+	{
+		return ReferenceEquals(a, b) || (a is not null && b is not null && a.Target == b.Target && a.Arguments.SequenceEqual(b.Arguments));
 	}
 }

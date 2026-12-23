@@ -45,6 +45,11 @@ internal sealed class LiftingContext
 	public Outlines Outlines { get; }
 
 	/// <summary>
+	/// The functions that only work on the stack of their caller.
+	/// </summary>
+	public StackFunctions? StackFunctions { get; init; }
+
+	/// <summary>
 	/// The functions that repeat the code of a method.
 	/// </summary>
 	public CodeCopies Copies { get; }
@@ -100,6 +105,28 @@ internal sealed class LiftingContext
 	/// </summary>
 	public IReadOnlySet<ulong> Separations { get; }
 
+	/// <summary>
+	/// Whether a method never throws an exception. Compilers leave a call of such a method out of the tables, also if it is in the middle of
+	/// a <c>try</c> block, so nothing says where an exception from it would go. It is only asked about calls
+	/// without a handler, in methods with handlers.
+	/// </summary>
+	public Func<ManagedMethod, bool> NeverThrows { get; init; } = _ => false;
+
+	/// <summary>
+	/// The addresses of instructions behind which another block has to start, because the source has the border of a block there.
+	/// </summary>
+	public IReadOnlySet<ulong> Cuts { get; init; } = new HashSet<ulong>();
+
+	/// <summary>
+	/// The variables that blocks should find when they start. More are added while the method is followed.
+	/// </summary>
+	public HashSet<WantedVariable> WantedVariables { get; init; } = [];
+
+	/// <summary>
+	/// What the handlers of the method get.
+	/// </summary>
+	public HandlerFrames HandlerFrames { get; }
+
 	public LiftingContext(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, SilentDivisions silentDivisions, Invokers invokers, Outlines outlines, CodeCopies copies, LibraryCalls libraryCalls, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, FlowOrder order, GuardDecisions decisions, IReadOnlySet<ulong>? separations = null, Dictionary<ulong, ImmutableArray<ulong>>? newJumpTables = null)
 	{
 		Services = services;
@@ -118,6 +145,7 @@ internal sealed class LiftingContext
 		Separations = separations ?? new HashSet<ulong>();
 		NewJumpTables = newJumpTables ?? [];
 		Entry = new MethodEntry(method, services.Convention, services.Types, terms);
+		HandlerFrames = new HandlerFrames(services, terms, Entry);
 		undefinedOnEntry = Entry.GetUndefinedValues();
 	}
 

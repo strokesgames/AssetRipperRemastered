@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
@@ -32,6 +33,50 @@ internal sealed class ThrowBlocks
 	/// </summary>
 	public RuntimeHelper? Find(ulong address)
 	{
+		return Find(address, out _);
+	}
+
+	/// <summary>
+	/// Notes the call that throws, with the state right before it, for whoever wants to know where the exception goes.
+	/// </summary>
+	/// <param name="address">Where the code starts that throws, see <see cref="Find(ulong)"/>.</param>
+	/// <param name="state">The state there. It is not changed.</param>
+	/// <param name="memory">The memory of the method.</param>
+	/// <param name="terms">The factory of the method.</param>
+	public void Note(ulong address, NativeState state, INativeMemory memory, TermFactory terms)
+	{
+		if (graph.Handlers is null || Find(address, out NativeInstruction? call) is null)
+		{
+			return;
+		}
+		NativeState inner = state.Clone();
+		while (graph.FindBlock(address) is { } block)
+		{
+			foreach (NativeInstruction instruction in block.Instructions.TakeWhile(i => i.IP != call!.IP))
+			{
+				if (instruction.FlowControl is FlowControl.Next)
+				{
+					instruction.Execute(terms, inner, memory);
+				}
+				else if (instruction.FlowControl is FlowControl.Call)
+				{
+					services.Clobber(terms, inner, 0);
+				}
+			}
+			if (block.Last.IP == call!.IP)
+			{
+				break;
+			}
+			address = graph.TryGetInnerTarget(block.Last, out ulong target) ? target : block.End;
+		}
+		graph.NoteThrow(call!, inner);
+	}
+
+	/// <param name="address">The address.</param>
+	/// <param name="call">The call or jump that throws, if there is one.</param>
+	private RuntimeHelper? Find(ulong address, out NativeInstruction? call)
+	{
+		call = null;
 		HashSet<ulong> visited = [];
 		HashSet<NativeRegister> created = [];
 		HelperRole? thrown = null;
@@ -69,6 +114,7 @@ internal sealed class ThrowBlocks
 					address = target;
 					break;
 				case FlowControl.Call or FlowControl.UnconditionalBranch when last.HasTarget:
+					call = last;
 					return services.Helpers.Find(last.NearBranchTarget) is { NeverReturns: true } helper && IsThrow(helper.Role) ? GetThrown(helper, created, thrown) : null;
 				default:
 					return null;

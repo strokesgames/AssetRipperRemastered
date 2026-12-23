@@ -188,6 +188,7 @@ internal abstract class RuntimeRegion : INativeMemory
 				break;
 			case FlowControl.Call when instruction.HasTarget
 				&& Services.Helpers.Find(instruction.NearBranchTarget) is { } helper && TryCall(instruction.IP, helper.Role, Services.GetHelperArgument(state, 0)):
+				graph.NoteThrow(instruction, state);
 				Services.Clobber(Terms, state, 0);
 				if (CallResult is { } result)
 				{

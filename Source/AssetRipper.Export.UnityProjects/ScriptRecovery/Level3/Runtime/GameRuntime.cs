@@ -43,6 +43,9 @@ internal sealed class GameRuntime
 	/// <inheritdoc cref="ICallingConvention"/>
 	public ICallingConvention CallingConvention { get; }
 
+	/// <inheritdoc cref="DefaultClasses"/>
+	public DefaultClasses Defaults { get; }
+
 	/// <inheritdoc cref="EngineCallNames"/>
 	public EngineCallNames EngineCalls { get; }
 
@@ -82,7 +85,9 @@ internal sealed class GameRuntime
 		FoundOffsets = probe.Find();
 		Layout = new RuntimeLayout(RuntimeLayoutTable.Get(context.UnityVersion), FoundOffsets);
 		ExceptionNames exceptions = new(image, catches, tracer, returns, functions, methods.IsManaged);
-		Helpers = new RuntimeHelpers(code, image, tracer, returns, functions, exceptions, census, Layout, methods.IsManaged, usages.ListPosition);
+		Helpers = new RuntimeHelpers(code, image, tracer, returns, functions, exceptions, census, Layout, methods.IsManaged, usages.ListPosition,
+			new NativeThrows(code, image, tracer, returns, new ExceptionWrappers(image), methods.IsManaged));
+		Defaults = DefaultClasses.Find(context.UnityVersion, image, tracer, Model);
 	}
 
 	/// <summary>

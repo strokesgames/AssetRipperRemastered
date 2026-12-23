@@ -81,7 +81,7 @@ internal sealed class BlockDiscovery
 			}
 		}
 		ImmutableArray<FlowBlock> result = Sort(start);
-		Dictionary<ulong, int> counts = result.SelectMany(b => b.Flow.Edges).CountBy(e => e.Target).ToDictionary();
+		Dictionary<ulong, int> counts = result.SelectMany(b => b.Flow.AllEdges).CountBy(e => e.Target).ToDictionary();
 		bool isComplete = true;
 		foreach (FlowBlock block in result)
 		{
@@ -104,7 +104,7 @@ internal sealed class BlockDiscovery
 	/// <returns>False if a block has already been followed through this place although others lead here too.</returns>
 	private bool TryArrive(ulong address)
 	{
-		List<(FlowBlock Block, FlowEdge Edge)> ways = [.. blocks.Values.OrderBy(b => b.Number).SelectMany(b => b.Flow.Edges.Where(e => e.Target == address).Select(e => (b, e)))];
+		List<(FlowBlock Block, FlowEdge Edge)> ways = [.. blocks.Values.OrderBy(b => b.Number).SelectMany(b => b.Flow.AllEdges.Where(e => e.Target == address).Select(e => (b, e)))];
 		if (ways.Count == 0)
 		{
 			return true;
@@ -116,15 +116,19 @@ internal sealed class BlockDiscovery
 				starts.Add(address);
 				return false;
 			}
-			if (ways is [(FlowBlock only, _)] && only.Flow.Kind is BlockExitKind.Jump && !IsLoopHead(address) && !starts.Contains(address) && !context.Separations.Contains(address))
+			if (ways is [(FlowBlock only, _)] && only.Flow.Kind is BlockExitKind.Jump && !IsLoopHead(address) && !starts.Contains(address) && !context.Separations.Contains(address) && context.Graph.Handlers?.FindStart(address) is null)
 			{
 				passedBy.Add(address, only);
 				SetFlow(only, only.Evaluator.Run(address, IsBoundary));
 				return true;
 			}
 		}
+		if (FindNewVariables(address, ways.Select(w => (w.Block.Flow, w.Edge))))
+		{
+			return false;
+		}
 		int number = block?.Number ?? blocks.Count;
-		BlockEntry entry = BlockJoin.Run(context, number, ways.Select(w => w.Edge), block?.Entry, IsLoopHead(address) || context.Separations.Contains(address));
+		BlockEntry entry = BlockJoin.Run(context, number, ways.Select(w => w.Edge), block?.Entry, IsLoopHead(address) || context.Separations.Contains(address)) with { Handler = context.Graph.Handlers?.FindStart(address) };
 		if (block?.Entry is { } previous && previous.IsSameAs(entry))
 		{
 			return true;
@@ -149,10 +153,30 @@ internal sealed class BlockDiscovery
 		return true;
 	}
 
+	/// <summary>
+	/// Finds places that are variables on the way back in a loop but not on the way into it, where the loop needs them.
+	/// </summary>
+	/// <returns>Whether there is one that nobody has asked for.</returns>
+	private bool FindNewVariables(ulong address, IEnumerable<(BlockFlow Flow, FlowEdge Edge)> ways)
+	{
+		if (context.Graph.Handlers is null || !IsLoopHead(address))
+		{
+			return false;
+		}
+		bool isFound = false;
+		(BlockFlow Flow, FlowEdge Edge)[] all = [.. ways];
+		foreach (StackVariable variable in all.SelectMany(w => w.Edge.Variables).Distinct())
+		{
+			bool canBeCreated = all.All(w => w.Edge.Variables.Contains(variable) || (w.Flow.Kind is BlockExitKind.Jump && w.Edge.State.Frame.FindVariable(variable.Offset, variable.Size) is null));
+			isFound |= canBeCreated && !all.All(w => w.Edge.Variables.Contains(variable)) && context.WantedVariables.Add(new WantedVariable(address, variable));
+		}
+		return isFound;
+	}
+
 	private void SetFlow(FlowBlock block, BlockFlow flow)
 	{
 		block.Flow = flow;
-		foreach (FlowEdge edge in flow.Edges)
+		foreach (FlowEdge edge in flow.AllEdges)
 		{
 			pending.Add((order.GetPosition(edge.Target), edge.Target));
 		}
@@ -176,19 +200,19 @@ internal sealed class BlockDiscovery
 	{
 		List<FlowBlock> finished = [];
 		HashSet<FlowBlock> visited = [start];
+		// What is visited first comes last, and the cases of a switch should come in their order.
+		Dictionary<FlowBlock, FlowEdge[]> edges = blocks.Values.ToDictionary(b => b,
+			b => b.Flow.Throws.Select(t => t.Edge).Concat(b.Flow.Kind is BlockExitKind.Switch ? b.Flow.Edges.Reverse() : b.Flow.Edges).ToArray());
 		Stack<(FlowBlock Block, int Next)> path = new([(start, 0)]);
 		while (path.TryPop(out (FlowBlock Block, int Next) current))
 		{
-			if (current.Next == current.Block.Flow.Edges.Length)
+			if (current.Next == edges[current.Block].Length)
 			{
 				finished.Add(current.Block);
 				continue;
 			}
 			path.Push((current.Block, current.Next + 1));
-			BlockFlow flow = current.Block.Flow;
-			// What is visited first comes last, and the cases of a switch should come in their order.
-			int edge = flow.Kind is BlockExitKind.Switch ? flow.Edges.Length - 1 - current.Next : current.Next;
-			FlowBlock next = blocks[flow.Edges[edge].Target];
+			FlowBlock next = blocks[edges[current.Block][current.Next].Target];
 			if (visited.Add(next))
 			{
 				path.Push((next, 0));

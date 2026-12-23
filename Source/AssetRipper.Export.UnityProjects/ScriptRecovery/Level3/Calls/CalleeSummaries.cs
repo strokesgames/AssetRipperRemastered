@@ -18,6 +18,7 @@ internal sealed class CalleeSummaries : ICalleeSummaries
 	private readonly IGameMethods methods;
 	private readonly LiftedMethods lifted;
 	private readonly ConcurrentDictionary<ManagedMethod, bool> empty = new();
+	private readonly ConcurrentDictionary<ManagedMethod, bool> quiet = new();
 
 	public CalleeSummaries(IGameMethods methods, LiftedMethods lifted)
 	{
@@ -72,6 +73,14 @@ internal sealed class CalleeSummaries : ICalleeSummaries
 	public CalleeMeaning? FindMeaning(ManagedMethod method)
 	{
 		return lifted.FindMeaning(method);
+	}
+
+	/// <summary>
+	/// Whether the code of a method has nothing that can throw an exception.
+	/// </summary>
+	public bool NeverThrows(ManagedMethod method)
+	{
+		return quiet.GetOrAdd(method, m => FindMeaning(m) is { } meaning && meaning.Method.Blocks.All(b => !b.CanThrow));
 	}
 
 	private bool RejectAll(Stack<Search> path)

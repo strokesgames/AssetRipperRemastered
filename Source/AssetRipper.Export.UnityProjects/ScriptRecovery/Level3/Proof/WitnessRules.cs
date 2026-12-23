@@ -66,7 +66,12 @@ internal static class WitnessRules
 		{
 			CutPoint cutPoint = witness.CutPoints[i];
 			bool isBlock = i == 0 || (cutPoint.Block > 0 && cutPoint.Block < method.Blocks.Length);
-			if (!isBlock || !code.IsStart(cutPoint.Instruction) || !places.Add((cutPoint.Block, cutPoint.Instruction)))
+			bool isDispatch = code.Regions.FindDispatch(cutPoint.Instruction) is not null;
+			if (isBlock && isDispatch != method.Blocks[cutPoint.Block].Exception is not null)
+			{
+				return $"cut point {i} connects a handler with something else";
+			}
+			if (!isBlock || !(isDispatch || code.IsStart(cutPoint.Instruction)) || !places.Add((cutPoint.Block, cutPoint.Instruction)))
 			{
 				return $"cut point {i} is at instruction {cutPoint.Instruction} for block {cutPoint.Block}";
 			}
@@ -78,14 +83,50 @@ internal static class WitnessRules
 					return $"cut point {i} claims something about local {binding.Local}";
 				}
 				ManagedType type = locals[binding.Local];
+				// An exception can come from anywhere, so the memory at its start is not known.
 				bool fits = type.Kind is ManagedTypeKind.Struct ? binding.Value.Type == type : binding.Value.Width == type.Width;
-				if (!fits || !IsKnownOnEntry(cutPoint.Block, binding.Value, []))
+				if (!fits || !IsKnownOnEntry(cutPoint.Block, binding.Value, []) || (isDispatch && ContainsMemory(binding.Value)))
 				{
 					return $"cut point {i} claims that local {binding.Local} holds {binding.Value}";
 				}
 			}
+			if (FindProblemWithHandlers(code, cutPoint, isDispatch) is { } problem)
+			{
+				return $"cut point {i} claims {problem}";
+			}
 		}
 		return null;
+	}
+
+	/// <summary>
+	/// Checks that the handlers that a cut point claims to be open are those around its instruction.
+	/// </summary>
+	private static string? FindProblemWithHandlers(IlCode code, CutPoint cutPoint, bool isDispatch)
+	{
+		ImmutableArray<IlPart> parts = [.. code.Regions.GetPlace(cutPoint.Instruction).Where(p => !p.IsBlock)];
+		if (parts.Length != cutPoint.Handlers.Length)
+		{
+			return $"{cutPoint.Handlers.Length} open handlers instead of {parts.Length}";
+		}
+		for (int i = 0; i < parts.Length; i++)
+		{
+			OpenHandler handler = cutPoint.Handlers[i];
+			bool isCatch = code.Regions.GetClause(parts[i]).Kind is IlClauseKind.Catch;
+			bool isRight = handler.Region == parts[i].Region && handler.Clause == parts[i].Clause
+				&& (handler.Exception is { } exception
+					? exception.Width == 64 && handler.Target == -1 && IsKnownOnEntry(cutPoint.Block, exception, []) && !(isDispatch && ContainsMemory(exception))
+					: isCatch ? handler.Target == -1 : handler.Target >= 0 && handler.Target < code.Instructions.Length);
+			if (!isRight)
+			{
+				return $"{handler} to be open";
+			}
+		}
+		return null;
+	}
+
+	private static bool ContainsMemory(Term term)
+	{
+		return term.Kind is TermKind.Memory or TermKind.MemoryUpdate || term.Arguments.Any(ContainsMemory);
 	}
 
 	private static string? FindProblemWithCalls(IlCode code, Witness witness)

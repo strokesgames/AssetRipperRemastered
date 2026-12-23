@@ -78,6 +78,26 @@ internal sealed class ImageCursor
 		return 0;
 	}
 
+	/// <summary>
+	/// Reads a number with a variable length and a sign (LEB128).
+	/// </summary>
+	public long ReadSignedVariable()
+	{
+		long value = 0;
+		for (int i = 0; i < MaximumVariableLength; i++)
+		{
+			byte part = ReadByte();
+			value |= unchecked((long)(part & 0x7F) << (i * 7));
+			if ((part & 0x80) == 0)
+			{
+				int unused = 64 - (i + 1) * 7;
+				return unused > 0 ? unchecked(value << unused) >> unused : value;
+			}
+		}
+		IsValid = false;
+		return 0;
+	}
+
 	private void Read(Span<byte> destination)
 	{
 		IsValid = IsValid && image.TryRead(Position, destination);

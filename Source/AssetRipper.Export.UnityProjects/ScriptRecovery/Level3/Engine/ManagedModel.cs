@@ -24,6 +24,7 @@ internal sealed class ManagedModel
 	private readonly ConcurrentDictionary<GenericParameter, ManagedType> unknownParameters = new();
 	private readonly Lazy<ManagedMethod?> getTypeFromHandle;
 	private readonly Lazy<MethodDefinition?> compareExchange;
+	private ManagedType? exceptionType;
 
 	/// <summary>
 	/// The context that resolves references between the assemblies of the game.
@@ -49,6 +50,11 @@ internal sealed class ManagedModel
 	/// The method <see cref="Type.GetTypeFromHandle"/>, or null if the core library has none.
 	/// </summary>
 	public ManagedMethod? GetTypeFromHandle => getTypeFromHandle.Value;
+
+	/// <summary>
+	/// The type <see cref="Exception"/>, from which everything is derived that a method can throw.
+	/// </summary>
+	public ManagedType ExceptionType => exceptionType ??= FindExceptionType();
 
 	/// <summary>
 	/// The methods that compute with floating-point numbers.
@@ -79,6 +85,18 @@ internal sealed class ManagedModel
 		TypeDefinition? owner = ObjectType.Definition!.DeclaringModule!.TopLevelTypes.FirstOrDefault(t => t.Namespace?.Value == space && t.Name?.Value == type);
 		MethodDefinition[] found = [.. (owner?.Methods ?? []).Where(m => m.Name == name && m.IsStatic && m.Parameters.Count == parameters && m.GenericParameters.Count == genericParameters)];
 		return found is [MethodDefinition only] ? only : null;
+	}
+
+	private ManagedType FindExceptionType()
+	{
+		foreach (TypeDefinition type in ObjectType.Definition!.DeclaringModule!.TopLevelTypes)
+		{
+			if (type.Name?.Value == nameof(Exception) && type.Namespace?.Value == nameof(System))
+			{
+				return GetManagedType(type);
+			}
+		}
+		throw new StubException(StubReason.UnresolvedMetadata, nameof(Exception));
 	}
 
 	/// <summary>

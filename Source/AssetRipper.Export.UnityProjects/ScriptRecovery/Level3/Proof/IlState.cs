@@ -2,6 +2,7 @@ using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.DotNet.Collections;
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
@@ -45,6 +46,16 @@ internal sealed class IlState
 	public ImmutableArray<IlSlot> Locals { get; }
 
 	/// <summary>
+	/// The exception that arrives at a <c>try</c> block, if <see cref="Next"/> stands for that, otherwise null.
+	/// </summary>
+	public Term? Incoming { get; init; }
+
+	/// <summary>
+	/// The handlers that run, from the outside to the inside.
+	/// </summary>
+	public List<OpenHandler> Handlers { get; } = [];
+
+	/// <summary>
 	/// The number of values on the evaluation stack.
 	/// </summary>
 	public int StackDepth => stack.Count;
@@ -66,6 +77,14 @@ internal sealed class IlState
 	{
 		current = index;
 		Next = index + 1;
+	}
+
+	/// <summary>
+	/// Removes everything from the evaluation stack.
+	/// </summary>
+	public void ClearStack()
+	{
+		stack.Clear();
 	}
 
 	public void Push(IlValue value)

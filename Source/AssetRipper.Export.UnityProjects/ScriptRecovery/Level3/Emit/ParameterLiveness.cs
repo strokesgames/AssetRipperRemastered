@@ -14,11 +14,13 @@ internal static class ParameterLiveness
 	/// <summary>
 	/// The parameters that an effect or an exit uses, directly or through the parameters of later blocks.
 	/// </summary>
-	public static HashSet<Term> Find(LiftedMethod method)
+	/// <param name="blocks">The blocks of the method.</param>
+	/// <param name="needed">Parameters that somebody else depends on, or null.</param>
+	public static HashSet<Term> Find(IReadOnlyList<LiftedBlock> blocks, IEnumerable<Term>? needed = null)
 	{
-		HashSet<Term> live = [];
-		HashSet<Term>[] visited = [.. method.Blocks.Select(_ => new HashSet<Term>())];
-		foreach (LiftedBlock block in method.Blocks)
+		HashSet<Term> live = [.. needed ?? []];
+		HashSet<Term>[] visited = [.. blocks.Select(_ => new HashSet<Term>())];
+		foreach (LiftedBlock block in blocks)
 		{
 			foreach (Term value in block.Effects.SelectMany(e => e.Arguments))
 			{
@@ -33,11 +35,11 @@ internal static class ParameterLiveness
 		do
 		{
 			count = live.Count;
-			foreach (LiftedBlock block in method.Blocks.Reverse())
+			foreach (LiftedBlock block in blocks.Reverse())
 			{
-				foreach (BlockEdge edge in block.Exit.Edges)
+				foreach (BlockEdge edge in block is { Handler: { } handler, CanThrow: true } ? block.Exit.Edges.Append(handler) : block.Exit.Edges)
 				{
-					LiftedBlock target = method.Blocks[edge.Target];
+					LiftedBlock target = blocks[edge.Target];
 					for (int i = 0; i < edge.Arguments.Length; i++)
 					{
 						if (live.Contains(target.Parameters[i]))

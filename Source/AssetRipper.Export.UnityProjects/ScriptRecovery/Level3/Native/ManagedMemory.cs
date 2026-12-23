@@ -308,7 +308,7 @@ internal sealed class ManagedMemory : INativeMemory
 		ImmutableArray<Term> values = isAssigned ? [] : ReadLeaves(state, offset, leaves);
 		if (values.Any(v => v.Contains(TermContents.Undefined)))
 		{
-			throw new StubException(StubReason.UndefinedValue, "variable without a value");
+			throw new StubException(StubReason.UndefinedValue, $"{type} variable without a value {string.Join(", ", values)}");
 		}
 		StackVariable variable = new(offset, size, type);
 		state.Frame.AddVariable(variable);
@@ -603,6 +603,10 @@ internal sealed class ManagedMemory : INativeMemory
 			return width == 64 && loadedSlots.Contains(address)
 				? slot.ToTerm(terms)
 				: terms.Runtime(new RuntimeValue(RuntimeValueKind.UnloadedSlot, null, origin), width);
+		}
+		if (width == 64 && services.Defaults?.Find(address) is { } known)
+		{
+			return terms.TypeHandle(known);
 		}
 		if (width == 64 && services.Image.TryReadPointer(address, out ulong target))
 		{

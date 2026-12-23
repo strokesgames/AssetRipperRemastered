@@ -90,6 +90,6 @@ internal static class InitializerCopies
 			}
 		}
 		BlockExit exit = BlockReplay.Create(block.Exit.Kind, block.Exit.Value is null ? null : terms.Substitute(block.Exit.Value, values), [.. block.Exit.Edges.Select(e => e with { Arguments = [.. e.Arguments.Select(a => terms.Substitute(a, values))] })]);
-		return new LiftedBlock(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, [.. changed.Effects], exit, block.KnownConditions);
+		return new LiftedBlock(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, [.. changed.Effects], exit, block.KnownConditions) { Exception = block.Exception, Handler = block.Handler };
 	}
 }

@@ -85,6 +85,11 @@ internal sealed class EffectRecorder
 	public IReadOnlySet<Term> RefutedConditions => refuted;
 
 	/// <summary>
+	/// What happens from now on if an effect throws. Whoever evaluates a method with handlers keeps it up to date.
+	/// </summary>
+	public ExceptionWay? Way { get; set; }
+
+	/// <summary>
 	/// Starts a block.
 	/// </summary>
 	/// <param name="terms">The factory of the method.</param>
@@ -133,6 +138,49 @@ internal sealed class EffectRecorder
 			}
 		}
 		return value;
+	}
+
+	/// <summary>
+	/// The same value, in which each load from a variable of the frame names the first memory that has this content. Two blocks that are
+	/// followed one after the other do not know that no effect between them can have changed the variable.
+	/// </summary>
+	/// <param name="value">A value in the terms of the recorder.</param>
+	/// <param name="known">The loads that were looked at before.</param>
+	public Term ReadVariablesEarly(Term value, Dictionary<Term, Term> known)
+	{
+		if (!value.Contains(TermContents.Load))
+		{
+			return value;
+		}
+		Dictionary<Term, Term> changed = [];
+		HashSet<Term> visited = [];
+		Visit(value);
+		return changed.Count == 0 ? value : terms.Substitute(value, changed);
+
+		void Visit(Term term)
+		{
+			if (!term.Contains(TermContents.Load) || !visited.Add(term))
+			{
+				return;
+			}
+			if (term.Kind is TermKind.Load && VariableUse.FindVariable(term.Arguments[1]) is not null)
+			{
+				if (!known.TryGetValue(term, out Term? early))
+				{
+					early = terms.Truncate(Load(term.Arguments[0], term.Arguments[1], (ManagedType)term.Tag!), term.Width);
+					known.Add(term, early);
+				}
+				if (early != term)
+				{
+					changed.Add(term, early);
+				}
+				return;
+			}
+			foreach (Term argument in term.Arguments)
+			{
+				Visit(argument);
+			}
+		}
 	}
 
 	/// <summary>
@@ -217,10 +265,16 @@ internal sealed class EffectRecorder
 	/// <param name="arguments">One term per IL argument, with the width of its type.</param>
 	/// <param name="evidence">How the method was identified.</param>
 	/// <param name="frames">See <see cref="Effect.Frames"/>.</param>
+	/// <param name="neverThrows">Whether the method is known not to throw.</param>
 	/// <returns>The return value, or null if there is none.</returns>
-	public Term? Call(long origin, ManagedMethod method, ImmutableArray<Term> arguments, CalleeEvidence evidence = CalleeEvidence.None, ImmutableArray<CalleeFrame> frames = default)
+	public Term? Call(long origin, ManagedMethod method, ImmutableArray<Term> arguments, CalleeEvidence evidence = CalleeEvidence.None, ImmutableArray<CalleeFrame> frames = default, bool neverThrows = false)
 	{
-		return Call(EffectKind.Call, origin, method, arguments, evidence, frames);
+		Term? result = Call(EffectKind.Call, origin, method, arguments, evidence, frames);
+		if (neverThrows)
+		{
+			effects[^1] = effects[^1].WithoutException();
+		}
+		return result;
 	}
 
 	/// <summary>
@@ -235,7 +289,7 @@ internal sealed class EffectRecorder
 	public Term CacheLambda(long origin, ManagedType type, Term cache, Term instance, Term lambda)
 	{
 		Term result = terms.Result(block, resultCount++, type);
-		effects.Add(new Effect(EffectKind.LambdaCache, origin, [cache, instance, lambda], type, null, RuntimeException.None, result));
+		effects.Add(new Effect(EffectKind.LambdaCache, origin, [cache, instance, lambda], type, null, RuntimeException.None, result, way: Way));
 		nonNull.Add(result);
 		StartEpoch(VariableUse.None);
 		return result;
@@ -297,7 +351,7 @@ internal sealed class EffectRecorder
 	{
 		if (initialized.Add(type))
 		{
-			effects.Add(new Effect(EffectKind.ClassInitialization, origin, [], type));
+			effects.Add(new Effect(EffectKind.ClassInitialization, origin, [], type, way: Way));
 			StartEpoch(VariableUse.None);
 		}
 	}
@@ -320,14 +374,14 @@ internal sealed class EffectRecorder
 		{
 			if (tested is not null)
 			{
-				if (effects is [.., { Kind: EffectKind.NullCheck } last] && last.Arguments[0] == tested)
+				if (effects is [.., { Kind: EffectKind.NullCheck } last] && last.Arguments[0] == tested && ExceptionWay.AreSame(last.Way, Way))
 				{
 					effects.RemoveAt(effects.Count - 1);
 				}
 				nonNull.Add(tested);
 				Refute(terms.Not(reference.Arguments[0]));
 			}
-			effects.Add(new Effect(EffectKind.NullCheck, origin, [reference]));
+			effects.Add(new Effect(EffectKind.NullCheck, origin, [reference], way: Way));
 		}
 	}
 
@@ -339,7 +393,7 @@ internal sealed class EffectRecorder
 		if (!IsRefuted(condition))
 		{
 			Refute(condition);
-			effects.Add(new Effect(EffectKind.ThrowIf, origin, [condition], exception: exception));
+			effects.Add(new Effect(EffectKind.ThrowIf, origin, [condition], exception: exception, way: Way));
 		}
 	}
 
@@ -387,7 +441,7 @@ internal sealed class EffectRecorder
 
 	private void CheckUnlessNull(long origin, Term reference, Term isRight, RuntimeException exception)
 	{
-		bool wasChecked = effects is [.., { Kind: EffectKind.NullCheck } last] && last.Arguments[0] == reference;
+		bool wasChecked = effects is [.., { Kind: EffectKind.NullCheck } last] && last.Arguments[0] == reference && ExceptionWay.AreSame(last.Way, Way);
 		if (IsRefuted(ConditionFacts.GetMismatch(terms, reference, isRight, nonNull.Contains(reference))))
 		{
 			return;
@@ -459,7 +513,7 @@ internal sealed class EffectRecorder
 			}
 		}
 		Term? result = method.ReturnType.Kind is ManagedTypeKind.Void ? null : terms.Result(block, resultCount++, method.ReturnType);
-		effects.Add(new Effect(kind, origin, arguments, null, method, RuntimeException.None, result, evidence, frames));
+		effects.Add(new Effect(kind, origin, arguments, null, method, RuntimeException.None, result, evidence, Way, frames));
 		if (evidence is not CalleeEvidence.InlinedValue)
 		{
 			StartEpoch(VariableUse.Find(method, arguments));
@@ -470,7 +524,7 @@ internal sealed class EffectRecorder
 	private Term Create(EffectKind kind, long origin, ImmutableArray<Term> arguments, ManagedType type, ManagedType resultType)
 	{
 		Term result = terms.Result(block, resultCount++, resultType);
-		effects.Add(new Effect(kind, origin, arguments, type, null, RuntimeException.None, result));
+		effects.Add(new Effect(kind, origin, arguments, type, null, RuntimeException.None, result, way: Way));
 		if (kind is not EffectKind.Box || !type.IsNullable)
 		{
 			// A nullable value that is empty becomes null.

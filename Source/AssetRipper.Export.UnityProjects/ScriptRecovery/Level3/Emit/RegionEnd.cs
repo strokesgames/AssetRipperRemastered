@@ -193,6 +193,7 @@ internal sealed class RegionEnd
 		{
 			BlockExitKind.Return => BlockExit.Return(value),
 			BlockExitKind.Throw => BlockExit.Throw(value!),
+			BlockExitKind.Rethrow => BlockExit.Rethrow(value),
 			BlockExitKind.Jump => BlockExit.Jump(edges[0]),
 			BlockExitKind.Branch => BlockExit.Branch(value!, edges[0], edges[1]),
 			_ => BlockExit.Switch(value!, edges[..^1], edges[^1]),

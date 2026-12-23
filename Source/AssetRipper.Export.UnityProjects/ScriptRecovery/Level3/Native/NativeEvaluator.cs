@@ -36,6 +36,9 @@ internal sealed class NativeEvaluator
 	private readonly bool isStart;
 	private readonly IReadOnlySet<Term> zeros;
 	private readonly HashSet<ulong> visited = [];
+	private readonly BlockExceptions? exceptions;
+	private readonly BlockEntry? start;
+	private ulong? last;
 	private NativeState state;
 	private int silentCallCount;
 
@@ -46,6 +49,11 @@ internal sealed class NativeEvaluator
 
 	/// <inheritdoc cref="IdiomPass.Decided"/>
 	public IReadOnlyList<Term> Decided => idioms.Decided;
+
+	/// <summary>
+	/// The exception object if a handler starts with the block, otherwise null.
+	/// </summary>
+	public Term? Exception { get; }
 
 	/// <summary>
 	/// Whether the block can fail at a place where the compiler did not expect it.
@@ -71,9 +79,11 @@ internal sealed class NativeEvaluator
 		method = context.Method;
 		graph = context.Graph;
 		entry = context.Entry;
+		this.start = start;
+		Exception = start?.Handler is null ? null : CaughtException.Create(terms, context.Services.Model, block);
 		recorder = start is null
 			? new EffectRecorder(terms, block, EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method))
-			: new EffectRecorder(terms, block, start.NonNull, start.InitializedClasses, start.Conditions);
+			: new EffectRecorder(terms, block, Exception is null ? start.NonNull : start.NonNull.Append(Exception), start.InitializedClasses, start.Conditions);
 		memory = new ManagedMemory(services, terms, recorder, context.Variables, context.WriteBarriers);
 		structures = memory.Structures;
 		zeros = start is null ? new HashSet<Term>() : start.Zeros.ToHashSet();
@@ -81,6 +91,14 @@ internal sealed class NativeEvaluator
 		indirectCalls = new IndirectCalls(services, terms, recorder);
 		isStart = start is null;
 		state = start is null ? entry.CreateState() : start.CreateState(context);
+		if (graph.Handlers is { } handlers)
+		{
+			exceptions = new BlockExceptions(context, handlers, recorder, block, CreateHandlerEdge);
+		}
+		if (Exception is not null)
+		{
+			context.HandlerFrames.SetException(state, Exception);
+		}
 		if (start is not null)
 		{
 			memory.RestoreLoaded(start.LoadedSlots);
@@ -99,6 +117,12 @@ internal sealed class NativeEvaluator
 	/// <param name="isBoundary">Whether another block may start at an address.</param>
 	/// <exception cref="StubException">Something is not understood or not enabled.</exception>
 	public BlockFlow Run(ulong address, Func<ulong, bool> isBoundary)
+	{
+		BlockFlow flow = Follow(address, isBoundary);
+		return exceptions is null ? flow : flow with { Throws = [.. exceptions.Ways] };
+	}
+
+	private BlockFlow Follow(ulong address, Func<ulong, bool> isBoundary)
 	{
 		if (!graph.Contains(address))
 		{
@@ -119,19 +143,36 @@ internal sealed class NativeEvaluator
 				{
 					return Jump(instruction.IP);
 				}
+				exceptions?.Begin(instruction, state);
+				CheckCut(instruction.IP);
 				constructed = instruction.MayStore ? ConstructDelegate(instruction) : null;
 				if (constructed is not null)
 				{
+					last = instruction.IP;
+					exceptions?.End(instruction, state);
 					break;
 				}
 				Execute(instruction);
+				last = instruction.IP;
+				exceptions?.End(instruction, state);
 			}
 			BlockFlow? flow = null;
-			address = constructed ?? Leave(block, out flow);
+			if (constructed is null)
+			{
+				exceptions?.Begin(block.Last, state);
+				address = Leave(block, out flow);
+				exceptions?.End(block.Last, state, flow?.Kind is BlockExitKind.Throw or BlockExitKind.Rethrow);
+			}
+			else
+			{
+				address = constructed.Value;
+			}
 			if (flow is not null)
 			{
+				exceptions?.Finish();
 				return flow;
 			}
+			CheckCut(address);
 			if (isBoundary(address))
 			{
 				return Jump(address);
@@ -166,10 +207,39 @@ internal sealed class NativeEvaluator
 	}
 
 	/// <summary>
+	/// Turns places on the stack into the variables that the next block wants, as far as something is there.
+	/// </summary>
+	private void CreateWantedVariables(ulong target)
+	{
+		foreach (WantedVariable wanted in context.WantedVariables.Where(w => w.Address == target).OrderBy(w => w.Variable.Offset))
+		{
+			StackVariable variable = wanted.Variable;
+			if (state.Frame.FindVariable(variable.Offset, variable.Size) is null
+				&& !memory.ReadLeaves(state, variable.Offset, structures.GetLeaves(variable.Type)).Any(v => v.Contains(TermContents.Inexpressible)))
+			{
+				memory.GetVariableAddress(state, last ?? target, variable.Offset, variable.Type, false);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Makes sure that a block starts at an address if the instruction before it is a border.
+	/// </summary>
+	private void CheckCut(ulong address)
+	{
+		if (last is { } previous && context.Cuts.Contains(previous) && !context.Separations.Contains(address))
+		{
+			throw new SeparationException(address);
+		}
+	}
+
+	/// <summary>
 	/// Ends the block with a jump.
 	/// </summary>
 	public BlockFlow Jump(ulong target)
 	{
+		exceptions?.Finish();
+		CreateWantedVariables(target);
 		return new BlockFlow(BlockExitKind.Jump, null, [CreateEdge(target, state, [.. recorder.KnownNonNull], [], zeros)]);
 	}
 
@@ -232,6 +302,8 @@ internal sealed class NativeEvaluator
 			case FlowControl.UnconditionalBranch when last.HasTarget:
 				flow = ReturnFrom(last.NearBranchTarget, (long)last.IP);
 				return 0;
+			case FlowControl.Return when last.IsPlainReturn && graph.Handlers?.FindSeparate(last.IP) is { } handler:
+				return context.HandlerFrames.Leave(state, handler);
 			case FlowControl.Return when last.IsPlainReturn:
 				entry.CheckReturnAddress(state);
 				entry.CheckRestored(state);
@@ -245,7 +317,7 @@ internal sealed class NativeEvaluator
 				flow = JumpThroughTable(last) ?? throw RefuseIndirect(last, StubReason.JumpTable);
 				return 0;
 			case FlowControl.Call when last.HasTarget && IsThrow(last.NearBranchTarget):
-				flow = Throw((long)last.IP);
+				flow = Throw(last.NearBranchTarget, (long)last.IP);
 				return 0;
 			case FlowControl.Next or FlowControl.Call or FlowControl.IndirectCall:
 				return block.End;
@@ -262,8 +334,8 @@ internal sealed class NativeEvaluator
 		}
 		HashSet<Term> whenTrue = [.. recorder.KnownNonNull];
 		HashSet<Term> whenFalse = [.. recorder.KnownNonNull];
-		ImpliedFacts.AddNonNull(whenTrue, condition, true);
-		ImpliedFacts.AddNonNull(whenFalse, condition, false);
+		ImpliedFacts.AddNonNull(terms, whenTrue, condition, true);
+		ImpliedFacts.AddNonNull(terms, whenFalse, condition, false);
 		HashSet<Term> conditionsWhenTrue = [];
 		HashSet<Term> conditionsWhenFalse = [];
 		ImpliedFacts.AddConditions(terms, conditionsWhenTrue, condition, true);
@@ -404,13 +476,35 @@ internal sealed class NativeEvaluator
 	}
 
 	/// <summary>
+	/// Creates a way to a handler, on which nothing holds that is not known since the start of the block.
+	/// </summary>
+	private FlowEdge CreateHandlerEdge(ulong target, NativeState end, Term lastMemory)
+	{
+		ImmutableArray<StackVariable> variables = end.Frame.Variables;
+		if (!variables.IsEmpty && !end.Frame.AreVariablesExposed)
+		{
+			foreach (StackVariable variable in variables)
+			{
+				memory.Release(end, variable);
+			}
+		}
+		return new FlowEdge(target, end, lastMemory,
+			(start?.NonNull ?? EntryFacts.GetNonNull(method, terms)).ToHashSet(),
+			(start?.Conditions ?? []).ToHashSet(),
+			zeros,
+			(start?.InitializedClasses ?? EntryFacts.GetInitializedClasses(method)).ToHashSet(),
+			memory.LoadedSlots.ToHashSet(),
+			variables);
+	}
+
+	/// <summary>
 	/// Jumps to another method. It returns to the caller of this one, which is a call and a return.
 	/// </summary>
 	private BlockFlow ReturnFrom(ulong target, long origin)
 	{
 		if (IsThrow(target))
 		{
-			return Throw(origin);
+			return Throw(target, origin);
 		}
 		entry.CheckReturnAddress(state);
 		entry.CheckRestored(state);
@@ -425,7 +519,18 @@ internal sealed class NativeEvaluator
 	/// </summary>
 	private bool IsThrow(ulong target)
 	{
-		return services.Helpers.Find(target) is { Role: HelperRole.Throw, NeverReturns: true };
+		return services.Helpers.Find(target) is { Role: HelperRole.Throw or HelperRole.Rethrow or HelperRole.ThrowWrapper, NeverReturns: true };
+	}
+
+	/// <summary>
+	/// Passes on an exception object that was caught before.
+	/// </summary>
+	private BlockFlow Rethrow(Term exception)
+	{
+		ValueRules.CheckExpressible(exception);
+		return exception.IsReference && recorder.KnownNonNull.Contains(exception)
+			? new BlockFlow(BlockExitKind.Rethrow, exception, [])
+			: throw new StubException(StubReason.ExceptionHandler, "unknown exception that goes on");
 	}
 
 	/// <summary>
@@ -435,9 +540,16 @@ internal sealed class NativeEvaluator
 	/// The function of the runtime expects an object. IL throws a <see cref="NullReferenceException"/> for null, so that is recorded
 	/// too.
 	/// </remarks>
-	private BlockFlow Throw(long origin)
+	private BlockFlow Throw(ulong target, long origin)
 	{
 		Term exception = services.GetHelperArgument(state, 0);
+		switch (services.Helpers.Find(target)!.Role)
+		{
+			case HelperRole.Rethrow:
+				return Rethrow(exception);
+			case HelperRole.ThrowWrapper:
+				return Rethrow(context.HandlerFrames.GetThrown(state, exception, services.GetHelperArgument(state, 1)));
+		}
 		ValueRules.CheckExpressible(exception);
 		if (!exception.IsReference)
 		{
@@ -532,7 +644,7 @@ internal sealed class NativeEvaluator
 				CallHelper(origin, new RuntimeHelper(target, HelperRole.WriteBarrier, false));
 				return;
 			}
-			if (TryCallInvoker(origin, target, isTailCall))
+			if (TryCallInvoker(origin, target, isTailCall) || (!isTailCall && TryCallStackFunction(origin, target)))
 			{
 				return;
 			}
@@ -705,6 +817,32 @@ internal sealed class NativeEvaluator
 	}
 
 	/// <summary>
+	/// Executes a function that only works on the stack of the method, or returns false if it does anything else. Only code for
+	/// exceptions uses such functions.
+	/// </summary>
+	private bool TryCallStackFunction(long origin, ulong target)
+	{
+		if (graph.Handlers is null || context.StackFunctions is not { } functions)
+		{
+			return false;
+		}
+		NativeState inner = state.Clone();
+		Term size = terms.Constant((UInt128)inner.Registers.ReturnAddressSize, 64);
+		inner.Write(inner.Registers.StackPointer, terms.Subtract(inner.Read(inner.Registers.StackPointer), size));
+		if (!size.IsZero)
+		{
+			inner.Frame.Store(inner.GetStackPointer(), terms.Runtime(new RuntimeValue(RuntimeValueKind.ReturnAddress, null, (ulong)origin), 64));
+		}
+		if (!functions.TryRun(target, terms, inner, memory))
+		{
+			return false;
+		}
+		inner.Write(inner.Registers.StackPointer, terms.Add(inner.Read(inner.Registers.StackPointer), size));
+		state = inner;
+		return true;
+	}
+
+	/// <summary>
 	/// The objects on which the method has certainly called no constructor so far, in the order in which it got them.
 	/// </summary>
 	/// <remarks>
@@ -763,7 +901,7 @@ internal sealed class NativeEvaluator
 		}
 		else
 		{
-			result = isVirtual ? recorder.VirtualCall(origin, callee, values, evidence) : recorder.Call(origin, callee, values, evidence);
+			result = isVirtual ? recorder.VirtualCall(origin, callee, values, evidence) : recorder.Call(origin, callee, values, evidence, neverThrows: exceptions is not null && exceptions.IsUnprotected() && context.NeverThrows(callee));
 		}
 		services.Clobber(terms, state, isTailCall ? 0 : MethodEntry.GetArgumentSize(services.Convention, placement));
 		foreach ((int offset, int size) in copies)
@@ -1025,6 +1163,15 @@ internal sealed class NativeEvaluator
 				break;
 			case HelperRole.MemoryBarrier:
 				recorder.MemoryBarrier(origin);
+				break;
+			case HelperRole.BeginCatch:
+				result = context.HandlerFrames.GetValueAddress(state, argument);
+				break;
+			case HelperRole.EndCatch:
+				context.HandlerFrames.EndHandler(state);
+				break;
+			case HelperRole.AllocateWrapper:
+				result = context.HandlerFrames.Allocate(state, argument);
 				break;
 			case HelperRole.WriteBarrier:
 				// Some variants take the address first, others the object that contains it.
