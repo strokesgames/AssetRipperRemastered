@@ -288,6 +288,32 @@ internal class InlinedCallTests
 	}
 
 	/// <summary>
+	/// <c>public bool Weigh(Unit unit) { gold = unit.GetHealth(); return gold == 0; }</c> does what the caller does, but the caller needs
+	/// the number.
+	/// </summary>
+	[Test]
+	public async Task AMethodThatKeepsAResultForItselfIsNoSolution()
+	{
+		ManagedMethod getHealth = Game.FindMethod("Unit", "GetHealth");
+		fixture.Define(bank, "Weigh", Public, Game.Boolean, [Game.Unit], (t, r) => t.ZeroExtend(t.Equal(Weigh(t, r, t.Argument(0, bank), t.Argument(1, Game.Unit)), t.Constant(0, 32)), 8));
+		StubReason? reason = fixture.FindReason(fixture.AddMethod("Run", Game.Int32, bank, Game.Unit), (t, r) =>
+		{
+			r.CheckNotNull(0, Bank(t));
+			return Weigh(t, r, Bank(t), t.Argument(2, Game.Unit));
+		});
+
+		await Assert.That(reason).IsEqualTo(StubReason.NullCheckWithoutSource);
+
+		Term Weigh(TermFactory t, EffectRecorder r, Term self, Term unit)
+		{
+			r.CheckNotNull(0, unit);
+			Term health = r.Call(0, getHealth, [unit])!;
+			r.Store(0, t.FieldAddress(self, gold), Game.Int32, health);
+			return health;
+		}
+	}
+
+	/// <summary>
 	/// The object was not checked, so a call on it could throw where the machine code does not.
 	/// </summary>
 	[Test]

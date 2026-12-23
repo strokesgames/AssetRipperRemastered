@@ -48,7 +48,7 @@ internal sealed class CallInsertion
 	public static LiftedMethod? Insert(LiftedMethod method, InlinedCode code)
 	{
 		LiftedBlock block = new CallInsertion(method, code).Run();
-		if (!AreResultsInOrder(block))
+		if (!AreResultsKnown(block))
 		{
 			return null;
 		}
@@ -56,29 +56,29 @@ internal sealed class CallInsertion
 	}
 
 	/// <summary>
-	/// Whether every effect only uses the results of effects before it.
+	/// Whether every effect and the exit only use the results of effects before them. A result of the code that the call has replaced does
+	/// not exist any more, and the callee need not return it.
 	/// </summary>
-	private static bool AreResultsInOrder(LiftedBlock block)
+	private static bool AreResultsKnown(LiftedBlock block)
 	{
-		HashSet<Term> open = [.. block.Effects.Select(e => e.Result).OfType<Term>().Select(TermLeaves.Unwrap)];
+		HashSet<Term> results = [];
 		HashSet<Term> visited = [];
 		foreach (Effect effect in block.Effects)
 		{
-			if (effect.Arguments.Any(Uses))
+			if (!effect.Arguments.All(IsKnown))
 			{
 				return false;
 			}
 			if (effect.Result is not null)
 			{
-				open.Remove(TermLeaves.Unwrap(effect.Result));
-				visited.Clear();
+				results.Add(TermLeaves.Unwrap(effect.Result));
 			}
 		}
-		return true;
+		return GetExitValues(block.Exit).All(IsKnown);
 
-		bool Uses(Term term)
+		bool IsKnown(Term term)
 		{
-			return visited.Add(term) && (open.Contains(term) || term.Arguments.Any(Uses));
+			return visited.Contains(term) || ((term.Kind is not TermKind.Result || results.Contains(term)) && term.Arguments.All(IsKnown) && visited.Add(term));
 		}
 	}
 
