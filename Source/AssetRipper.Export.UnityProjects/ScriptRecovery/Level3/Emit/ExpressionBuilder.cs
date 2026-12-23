@@ -462,9 +462,9 @@ internal sealed class ExpressionBuilder
 	}
 
 	/// <inheritdoc cref="CallExpressions.NeedsLocal"/>
-	internal bool NeedsLocal(Effect call)
+	internal bool NeedsLocal(int effect)
 	{
-		return calls.NeedsLocal(call);
+		return calls.NeedsLocal(effect);
 	}
 
 	/// <summary>

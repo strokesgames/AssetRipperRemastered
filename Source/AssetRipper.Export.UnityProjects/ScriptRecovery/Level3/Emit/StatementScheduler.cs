@@ -476,7 +476,7 @@ internal sealed class StatementScheduler
 	{
 		return root.Last < timeline.End
 			&& timeline.Effects[root.Last] is { Method: not null } call
-			&& builder.NeedsLocal(call)
+			&& builder.NeedsLocal(root.Last)
 			&& builder.GetStaticType(call.Arguments[0]) is { } type
 			&& TryRead(call.Arguments[0], type, out _);
 	}

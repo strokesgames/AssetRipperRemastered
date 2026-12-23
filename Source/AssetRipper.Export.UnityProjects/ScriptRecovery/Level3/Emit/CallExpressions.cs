@@ -56,6 +56,22 @@ internal sealed class CallExpressions
 			ImmutableArray<IlExpression> operands = BuildArguments(call, 1).Insert(0, builder.BuildReference(call.Arguments[0], model.ObjectType));
 			return new IlExpression(new CilInstruction(CilOpCodes.Callvirt, MemberReferences.GetOperand(named)), operands, call.Arguments[0], (ManagedType?)null, null, call);
 		}
+		if (FindParameter(call) is { } parameter && IsInPlace(effect))
+		{
+			// The source calls the method on the field or element. A copy would be the same for a reference, but if somebody uses the method with a
+			// structure, the call can change it.
+			rules.CheckCall(callee, parameter);
+			Term place = call.Arguments[0].Arguments[1];
+			IlExpression address = builder.BuildAddress(place, parameter, false);
+			if (place.Kind is TermKind.ElementAddress)
+			{
+				// Otherwise the array would have to have elements of exactly this type.
+				address = address.WithPrefix(new CilInstruction(CilOpCodes.Readonly));
+			}
+			ImmutableArray<IlExpression> operands = BuildArguments(call, 1).Insert(0, address);
+			return new IlExpression(CreateInstruction(CilOpCodes.Callvirt, call), operands, call.Arguments[0], null, call.Arguments[0], call)
+				.WithPrefix(new CilInstruction(CilOpCodes.Constrained, parameter.Signature.ToTypeDefOrRef()));
+		}
 		if (FindConstraint(call) is { } constraint)
 		{
 			// The source calls the method on the value itself. For a value type, a box would be a copy that nobody else sees.
@@ -76,9 +92,23 @@ internal sealed class CallExpressions
 	/// <summary>
 	/// Whether a call needs the address of a value that is not in an argument or local yet.
 	/// </summary>
-	public bool NeedsLocal(Effect call)
+	/// <param name="effect">The number of the call.</param>
+	public bool NeedsLocal(int effect)
 	{
-		return FindParameter(call) is not null && !builder.Structures.HasAddress(call.Arguments[0]);
+		Effect call = builder.Timeline.Effects[effect];
+		return FindParameter(call) is not null && !builder.Structures.HasAddress(call.Arguments[0]) && !IsInPlace(effect);
+	}
+
+	/// <summary>
+	/// Whether the object of a call is still in the field or element that it was read from when the call is made. A property gives a copy, and so
+	/// does a field that is read-only.
+	/// </summary>
+	private bool IsInPlace(int effect)
+	{
+		return builder.Timeline.Effects[effect].Arguments[0] is { Kind: TermKind.Load, Arguments: [_, { Kind: TermKind.FieldAddress or TermKind.ElementAddress } place] } value
+			&& builder.Locals.Find(value) is null
+			&& !(place.Tag is ManagedField field && (field.Definition.IsInitOnly || rules.FindAccessor(field, false) is not null))
+			&& builder.Timeline.IsAlive(value, effect);
 	}
 
 	/// <summary>

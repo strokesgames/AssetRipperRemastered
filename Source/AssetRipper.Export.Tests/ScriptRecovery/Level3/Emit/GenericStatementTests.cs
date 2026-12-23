@@ -131,7 +131,49 @@ internal class GenericStatementTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(ofArgument).IsEqualTo("return P_0.GetNumber();");
-			await Assert.That(ofField).IsEqualTo("T val = value;\nreturn val.GetNumber();");
+			await Assert.That(ofField).IsEqualTo("return value.GetNumber();");
+		}
+	}
+
+	/// <summary>
+	/// For a reference it makes no difference whether the method is called on the field or on a copy of it. A structure could change itself, so the
+	/// source only has a copy if the field can have another value when the call is made.
+	/// </summary>
+	[Test]
+	public async Task AFieldIsOnlyCopiedForACallIfItHasTo()
+	{
+		ManagedMethod getNumber = AddNumbered();
+		ManagedMethod tick = Game.FindMethod("Unit", "Tick");
+		string ofElement = Print(Game.Int32, [Elements], (t, r) =>
+		{
+			Term array = t.Argument(1, Elements);
+			r.CheckNotNull(0, array);
+			r.CheckIndex(0, array, t.Constant(1, 32));
+			Term value = r.Load(t.ElementAddress(array, t.Constant(1, 32), Shared), Shared);
+			r.CheckNotNull(0, value);
+			return r.VirtualCall(0, getNumber, [value]);
+		});
+		string ofOldValue = Print(Game.Int32, [Game.Unit], (t, r) =>
+		{
+			Term value = r.Load(t.FieldAddress(t.Argument(0, SharedBox), Value(SharedBox)), Shared);
+			r.CheckNotNull(0, t.Argument(1, Game.Unit));
+			r.VirtualCall(0, tick, [t.Argument(1, Game.Unit)]);
+			r.CheckNotNull(0, value);
+			return r.VirtualCall(0, getNumber, [value]);
+		});
+		Value(SharedBox).Definition.IsInitOnly = true;
+		string ofReadOnly = Print(Game.Int32, [], (t, r) =>
+		{
+			Term value = r.Load(t.FieldAddress(t.Argument(0, SharedBox), Value(SharedBox)), Shared);
+			r.CheckNotNull(0, value);
+			return r.VirtualCall(0, getNumber, [value]);
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(ofElement).IsEqualTo("return P_0[1].GetNumber();");
+			await Assert.That(ofOldValue).IsEqualTo("T val = value;\nP_0.Tick();\nreturn val.GetNumber();");
+			await Assert.That(ofReadOnly).IsEqualTo("return value.GetNumber();").Because("C# makes the copy of a field that nobody can change by itself");
 		}
 	}
 
