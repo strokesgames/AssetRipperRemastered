@@ -26,7 +26,7 @@ internal sealed record RuntimeValue(RuntimeValueKind Kind, object? Subject = nul
 		>= RuntimeValueKind.ObjectClass and <= RuntimeValueKind.ObjectAncestor or RuntimeValueKind.ClassNumber => StubReason.TypeTest,
 		RuntimeValueKind.UnloadedSlot => StubReason.UnresolvedMetadata,
 		RuntimeValueKind.UnknownArgument => StubReason.UnknownTypeLayout,
-		RuntimeValueKind.VirtualMethodPointer or RuntimeValueKind.VirtualMethodInfo or RuntimeValueKind.InterfaceEntry or RuntimeValueKind.InterfaceList
+		RuntimeValueKind.VirtualMethodPointer or RuntimeValueKind.VirtualMethodInfo or RuntimeValueKind.GenericVirtualMethodInfo or RuntimeValueKind.GenericVirtualMethodPointer or RuntimeValueKind.InterfaceEntry or RuntimeValueKind.InterfaceList
 			or RuntimeValueKind.ListedInterface or RuntimeValueKind.ListedStart => StubReason.VirtualCall,
 		RuntimeValueKind.ClassFlag => StubReason.RuntimeLayout,
 		_ => StubReason.NotExpressible,
@@ -41,6 +41,8 @@ internal sealed record RuntimeValue(RuntimeValueKind Kind, object? Subject = nul
 		{
 			RuntimeValueKind.UnloadedSlot => "metadata usage read before it is loaded",
 			RuntimeValueKind.MethodInfo => "own MethodInfo",
+			RuntimeValueKind.MethodPointer or RuntimeValueKind.MethodVirtualPointer => "address of a method",
+			RuntimeValueKind.MethodFact => "what the runtime says about a method",
 			RuntimeValueKind.GenericContext => "runtime generic context",
 			RuntimeValueKind.ClassFlag => $"class offset 0x{Origin:x}",
 			RuntimeValueKind.ConstructorFinished => "state of a static constructor",

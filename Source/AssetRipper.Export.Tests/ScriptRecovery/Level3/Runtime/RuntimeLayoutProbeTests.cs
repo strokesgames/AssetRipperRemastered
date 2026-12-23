@@ -9,7 +9,7 @@ internal class RuntimeLayoutProbeTests
 	/// Only generic code uses the first two, and no code that is understood without them shows where they are. The last one is not there
 	/// since 2021.
 	/// </summary>
-	private static readonly RuntimeOffset[] NeverProven = [RuntimeOffset.ClassRuntimeGenericContext, RuntimeOffset.MethodRuntimeGenericContext, RuntimeOffset.ClassHasConstructor];
+	private static readonly RuntimeOffset[] NeverProven = [RuntimeOffset.ClassRuntimeGenericContext, RuntimeOffset.MethodRuntimeGenericContext, RuntimeOffset.MethodPointer, RuntimeOffset.MethodVirtualPointer, RuntimeOffset.ClassHasConstructor];
 
 	private static RuntimeOffsetStatus GetExpectedStatus(RuntimeOffset offset)
 	{

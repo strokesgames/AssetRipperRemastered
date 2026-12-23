@@ -62,6 +62,11 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 	public ulong? StoreFunction { get; set; }
 
 	/// <summary>
+	/// The entries that generic methods have in the virtual table. Most tests have none.
+	/// </summary>
+	public Dictionary<ManagedMethod, int> GenericSlots { get; } = [];
+
+	/// <summary>
 	/// The one-byte variable that says whether a method has loaded its metadata.
 	/// </summary>
 	public ulong GuardFlag => FirstSlot + 0x1000;
@@ -158,7 +163,9 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 		{
 			RuntimeOffset.ClassStaticFields => 184,
 			RuntimeOffset.ClassRuntimeGenericContext => 192,
+			RuntimeOffset.MethodVirtualPointer => 8,
 			RuntimeOffset.MethodClass => 32,
+			RuntimeOffset.MethodSlot => 80,
 			RuntimeOffset.MethodRuntimeGenericContext => 56,
 			RuntimeOffset.ClassConstructorFinished => 224,
 			RuntimeOffset.ClassHasConstructor => HasConstructorBit,
@@ -173,7 +180,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 			RuntimeOffset.ArrayFirstElement => 32,
 			_ => 0,
 		};
-		return value != 0 || offset is RuntimeOffset.ObjectClass or RuntimeOffset.VirtualEntryPointer;
+		return value != 0 || offset is RuntimeOffset.ObjectClass or RuntimeOffset.VirtualEntryPointer or RuntimeOffset.MethodPointer;
 	}
 
 	RuntimeHelper? IRuntimeHelpers.Find(ulong address)
@@ -234,6 +241,27 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 	public ManagedMethod? FindVirtualMethod(ManagedType type, int slot)
 	{
 		return slot == TickSlot && type.Definition is { Name.Value: "Unit" } unit ? game.Model.GetManagedMethod(unit.Methods.Single(m => m.Name == "Tick")) : null;
+	}
+
+	public int? FindSlot(ManagedMethod method)
+	{
+		return GenericSlots.TryGetValue(method, out int slot) ? slot : null;
+	}
+
+	/// <summary>
+	/// Adds a slot for a class.
+	/// </summary>
+	public void AddClassSlot(ManagedType type)
+	{
+		AddSlot(type, MetadataSlot.ForClass(type));
+	}
+
+	/// <summary>
+	/// Adds a slot for a method.
+	/// </summary>
+	public void AddMethodSlot(ManagedMethod method)
+	{
+		AddSlot(method, MetadataSlot.ForMethod(method));
 	}
 
 	public ManagedMethod? FindInterfaceMethod(ManagedType interfaceType, int slot)

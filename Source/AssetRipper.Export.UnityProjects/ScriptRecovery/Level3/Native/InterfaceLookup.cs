@@ -27,7 +27,6 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 internal sealed class InterfaceLookup : INativeMemory
 {
 	private const int MaximumBlocks = 32;
-	private const int MaximumSteps = 48;
 	private const int ElementStartOffset = 8;
 
 	private readonly LifterServices services;
@@ -87,22 +86,22 @@ internal sealed class InterfaceLookup : INativeMemory
 		{
 			throw Refuse("without an end");
 		}
-		List<(ulong Address, NativeState State)> ways = [];
+		WayJoiner ways = new(terms, graph, memory);
 		RuntimeValue? entry = null;
 		foreach ((NativeInstruction call, NativeState before) in missing.Values)
 		{
 			Check(ref entry, CallRuntime(call, before));
-			AddWay(ways, call.NextIP, before);
+			ways.Add(call.NextIP, before);
 		}
 		foreach ((ulong address, NativeState after, InterfacePosition position, ManagedType type) in found.Values)
 		{
 			match = (position, type);
-			(ulong next, RuntimeValue value) = FindEntry(address, after);
+			(ulong next, RuntimeValue value) = FindEntry(ways, address, after);
 			Check(ref entry, value);
-			AddWay(ways, next, after);
+			ways.Add(next, after);
 			match = null;
 		}
-		return [.. ways];
+		return [.. ways.Ways];
 	}
 
 	/// <inheritdoc/>
@@ -272,74 +271,20 @@ internal sealed class InterfaceLookup : INativeMemory
 	/// <summary>
 	/// Goes on from the place where the interface was found until the entry is known.
 	/// </summary>
-	private (ulong Address, RuntimeValue Entry) FindEntry(ulong address, NativeState state)
+	private (ulong Address, RuntimeValue Entry) FindEntry(WayJoiner ways, ulong address, NativeState state)
 	{
-		for (int i = 0; i < MaximumSteps; i++)
+		for (int i = 0; i < WayJoiner.MaximumSteps; i++)
 		{
 			if (Simplify(state) is { } entry)
 			{
 				return (address, entry);
 			}
-			if (!TryStep(ref address, state, this))
+			if (!ways.TryStep(ref address, state, this))
 			{
 				break;
 			}
 		}
 		throw Refuse("whose result is not an entry of the table");
-	}
-
-	/// <summary>
-	/// Adds a way on which the method goes on, or joins it with one that leads to the same instructions.
-	/// </summary>
-	private void AddWay(List<(ulong Address, NativeState State)> ways, ulong address, NativeState state)
-	{
-		for (int i = 0; i < ways.Count; i++)
-		{
-			// The states before all instructions of the other way until something happens that has to be recorded.
-			Dictionary<ulong, NativeState> others = [];
-			ulong other = ways[i].Address;
-			NativeState otherState = ways[i].State.Clone();
-			do
-			{
-				others.TryAdd(other, otherState.Clone());
-			}
-			while (others.Count < MaximumSteps && TryStep(ref other, otherState, memory));
-			ulong next = address;
-			NativeState nextState = state.Clone();
-			for (int step = 0; step < MaximumSteps; step++)
-			{
-				if (others.TryGetValue(next, out NativeState? meeting))
-				{
-					ways[i] = (next, NativeState.Merge(meeting, nextState));
-					return;
-				}
-				if (!TryStep(ref next, nextState, memory))
-				{
-					break;
-				}
-			}
-		}
-		ways.Add((address, state));
-	}
-
-	/// <summary>
-	/// Executes an instruction that only changes registers, or follows a jump.
-	/// </summary>
-	private bool TryStep(ref ulong address, NativeState state, INativeMemory source)
-	{
-		NativeInstruction instruction = graph.GetBlock(address).Instructions[0];
-		if (instruction.FlowControl is FlowControl.UnconditionalBranch && graph.TryGetInnerTarget(instruction, out ulong target))
-		{
-			address = target;
-			return true;
-		}
-		if (instruction.FlowControl is not FlowControl.Next || instruction.IsAtomic || instruction.MayStore)
-		{
-			return false;
-		}
-		instruction.Execute(terms, state, source);
-		address = instruction.NextIP;
-		return true;
 	}
 
 	/// <summary>

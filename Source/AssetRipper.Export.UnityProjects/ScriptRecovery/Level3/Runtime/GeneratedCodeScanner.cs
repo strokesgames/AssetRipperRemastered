@@ -91,7 +91,12 @@ internal sealed class GeneratedCodeScanner : IGeneratedCodeScanner
 					break;
 				case FlowControl.Call or FlowControl.IndirectCall:
 					CountCall(instruction, start, end);
+					bool isMethod = instruction.Op0Kind is OpKind.NearBranch64 && !managed.Contains(instruction.NearBranchTarget) && IsMethodSlot(values[Get(isWindows ? Register.RDX : Register.RSI)]);
 					ForgetAfterCall();
+					if (isMethod)
+					{
+						SetNew(Register.RAX, new Origin(OriginKind.FoundMethod, 0, 0, 0));
+					}
 					break;
 				case FlowControl.ConditionalBranch:
 					(int, int, bool)? test = flagTest;
@@ -267,13 +272,24 @@ internal sealed class GeneratedCodeScanner : IGeneratedCodeScanner
 	{
 		if (instruction.IsIPRelativeMemoryOperand)
 		{
-			return usages.Find(instruction.IPRelativeMemoryAddress) is { } usage
-				? new Origin(usage.Kind is MetadataUsageKind.Class ? OriginKind.Class : OriginKind.OtherMetadata, instruction.IPRelativeMemoryAddress, 0, 0)
-				: default;
+			return GetSlotOrigin(instruction.IPRelativeMemoryAddress);
 		}
-		return IsPlainOffset(instruction)
-			? new Origin(OriginKind.Load, 0, Get(instruction.MemoryBase), GetOffset(instruction))
-			: default;
+		if (!IsPlainOffset(instruction))
+		{
+			return default;
+		}
+		int address = Get(instruction.MemoryBase);
+		int offset = GetOffset(instruction);
+		// Clang often takes the address of the slot first.
+		return offset == 0 && values[address].Kind is OriginKind.SlotAddress ? GetSlotOrigin(values[address].Address) : new Origin(OriginKind.Load, 0, address, offset);
+	}
+
+	/// <summary>
+	/// What a metadata slot holds.
+	/// </summary>
+	private Origin GetSlotOrigin(ulong address)
+	{
+		return usages.Find(address) is { } usage ? new Origin(usage.Kind is MetadataUsageKind.Class ? OriginKind.Class : OriginKind.OtherMetadata, address, 0, 0) : default;
 	}
 
 	private Origin GetAddressOrigin(in Instruction instruction)
@@ -312,6 +328,10 @@ internal sealed class GeneratedCodeScanner : IGeneratedCodeScanner
 			if (instruction.Mnemonic is Mnemonic.Mov && instruction.Op0Kind is OpKind.Memory && instruction.MemorySize is MemorySize.UInt64)
 			{
 				lastStore = GetLocation(Get(instruction.MemoryBase), offset);
+				if (instruction.Op1Kind is OpKind.Register && instruction.Op1Register.IsGPR64() && values[Get(instruction.Op1Register)] is { Kind: OriginKind.Load } stored && IsMethodSlot(values[stored.Base]))
+				{
+					GeneratedCodeCounts.Increase(Counts.VirtualMethodPointers, stored.Offset);
+				}
 			}
 		}
 	}
@@ -374,12 +394,19 @@ internal sealed class GeneratedCodeScanner : IGeneratedCodeScanner
 			{
 				use.TestedBits[tested.Bit] = use.TestedBits.GetValueOrDefault(tested.Bit) + 1;
 			}
-			bool isMethod = origin.Kind is OriginKind.MethodInfo || (origin.Kind is OriginKind.OtherMetadata && usages.Find(origin.Address)?.Kind is MetadataUsageKind.Method or MetadataUsageKind.GenericMethod);
-			if (test.IsPointer && isMethod)
+			if (test.IsPointer && (origin.Kind is OriginKind.MethodInfo || IsMethodSlot(origin)))
 			{
 				GeneratedCodeCounts.Increase(use.SkippedByPointerOfMethod, test.Offset);
 			}
 		}
+	}
+
+	/// <summary>
+	/// Whether a value comes from a metadata slot with the <c>MethodInfo</c> of a method.
+	/// </summary>
+	private bool IsMethodSlot(Origin origin)
+	{
+		return origin.Kind is OriginKind.OtherMetadata && usages.Find(origin.Address)?.Kind is MetadataUsageKind.Method or MetadataUsageKind.GenericMethod;
 	}
 
 	/// <summary>
@@ -406,6 +433,20 @@ internal sealed class GeneratedCodeScanner : IGeneratedCodeScanner
 			OpKind.Memory when IsPlainOffset(instruction) => new Origin(OriginKind.Load, 0, Get(instruction.MemoryBase), GetOffset(instruction)),
 			_ => default,
 		};
+		if (pointer.Kind is OriginKind.Load && IsGenericContext(values[pointer.Base]) && Array.IndexOf(registers, pointer.Base) >= 0)
+		{
+			// The function that calls a method of any type gets the pointer of the method besides, and is not the method itself.
+			if (!registers.Any(r => values[r] is { Kind: OriginKind.Load } other && other.Base == pointer.Base && other.Offset != pointer.Offset))
+			{
+				GeneratedCodeCounts.Increase(Counts.MethodPointers, pointer.Offset);
+			}
+			return;
+		}
+		if (pointer.Kind is OriginKind.Load && values[pointer.Base].Kind is OriginKind.FoundMethod && Array.IndexOf(registers, pointer.Base) >= 0)
+		{
+			GeneratedCodeCounts.Increase(Counts.VirtualMethodPointers, pointer.Offset);
+			return;
+		}
 		// The class itself is the first field of the object.
 		if (pointer.Kind is not OriginKind.Load || values[pointer.Base] is not { Kind: OriginKind.Load, Offset: 0 })
 		{
@@ -422,6 +463,19 @@ internal sealed class GeneratedCodeScanner : IGeneratedCodeScanner
 				GeneratedCodeCounts.Increase(Counts.VirtualMethodDistances, other.Offset - pointer.Offset);
 			}
 		}
+	}
+
+	/// <summary>
+	/// Whether a value comes from a table that the method has found through its own <c>MethodInfo</c>.
+	/// </summary>
+	private bool IsGenericContext(Origin entry)
+	{
+		if (entry.Kind is not OriginKind.Load || values[entry.Base] is not { Kind: OriginKind.Load } table)
+		{
+			return false;
+		}
+		Origin container = values[table.Base];
+		return container.Kind is OriginKind.MethodInfo || (container.Kind is OriginKind.Load && values[container.Base].Kind is OriginKind.MethodInfo);
 	}
 
 	private void ForgetAll()
@@ -494,6 +548,8 @@ internal sealed class GeneratedCodeScanner : IGeneratedCodeScanner
 		OtherMetadata,
 		/// <summary>The <c>MethodInfo</c> of the method itself.</summary>
 		MethodInfo,
+		/// <summary>What a function of the runtime returns that has got the <c>MethodInfo</c> of another method.</summary>
+		FoundMethod,
 		/// <summary>Eight bytes read at an offset from another value.</summary>
 		Load,
 		/// <summary>An offset from another value.</summary>

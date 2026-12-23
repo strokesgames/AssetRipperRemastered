@@ -23,6 +23,8 @@ internal class IndirectCallTests
 	private const int DelegateMethod = 40;
 	private const int DelegateTarget = 48;
 	private const int FirstField = 16;
+	private const ulong UnknownFunction = 0x180009000;
+	private const ulong InterfaceFunction = 0x180009100;
 
 	private readonly LifterHarness harness = new(NativePlatform.Windows);
 	private readonly ManagedType callback;
@@ -115,6 +117,148 @@ internal class IndirectCallTests
 		{
 			await Assert.That(harness.FindReason("Unit", "Enlist", c => CallTick(c, false, setArguments))).IsEqualTo(StubReason.VirtualCall).Because(name);
 		}
+	}
+
+	/// <summary>
+	/// The table has the generic method, and the runtime finds the instance for the arguments.
+	/// </summary>
+	[Test]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task AnInstanceOfAGenericMethodIsAVirtualCall(bool isInterface)
+	{
+		ManagedMethod exchange = AddGenericMethod(isInterface);
+		LiftedMethod lifted = harness.Lift("Unit", "Enlist", c => CallExchange(c, exchange, isInterface, c => { }, c => { }));
+		Effect call = lifted.Blocks[0].Effects.Single();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(call.Kind).IsEqualTo(EffectKind.VirtualCall);
+			await Assert.That(call.Method).IsSameReferenceAs(exchange);
+			await Assert.That(call.Arguments.SequenceEqual([Self, Terms.Int32(3)])).IsTrue();
+			await Assert.That(call.Evidence).IsEqualTo(CalleeEvidence.VirtualSlot);
+		}
+	}
+
+	[Test]
+	public async Task ThePartsOfAGenericCallMustBelongTogether()
+	{
+		ManagedMethod exchange = AddGenericMethod(false);
+		ManagedMethod other = Game.Model.GetManagedMethod(Game.Unit, exchange.Definition, [Game.Unit]);
+		harness.Binary.AddMethodSlot(other);
+
+		using (Assert.Multiple())
+		{
+			await Refuse(StubReason.VirtualCall, "another object", c => { }, c => c.mov(rcx, __qword_ptr[rcx + 0x28]));
+			await Refuse(StubReason.VirtualCall, "the MethodInfo that the source names", c => { }, c => c.mov(r8, rdi));
+			await Refuse(StubReason.VirtualCall, "no MethodInfo", c => { }, c => c.xor(r8d, r8d));
+			await Refuse(StubReason.UnknownNativeFunction, "the entry of another method", c => c.mov(rcx, __qword_ptr[rax + Entry + 24]), c => { });
+			await Refuse(StubReason.UnknownNativeFunction, "the code instead of the MethodInfo", c => c.mov(rcx, __qword_ptr[rax + Entry]), c => { });
+			await Assert.That(harness.FindReason("Unit", "Enlist", c => CallExchange(c, exchange, false, c => c.mov(rdx, __qword_ptr[rdx]), c => { }))).IsNotNull().Because("it is no method");
+		}
+
+		async Task Refuse(StubReason reason, string name, Action<Assembler> beforeSearch, Action<Assembler> beforeCall)
+		{
+			await Assert.That(harness.FindReason("Unit", "Enlist", c => CallExchange(c, exchange, false, beforeSearch, beforeCall))).IsEqualTo(reason).Because(name);
+		}
+	}
+
+	private ManagedMethod AddGenericMethod(bool isInterface)
+	{
+		TypeDefinition owner = isInterface ? Game.Scripts.AddInterface("IExchange") : Game.Unit.Definition!;
+		MethodDefinition definition = owner.AddMethod("Exchange", MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot, Game.Scripts.CorLibTypeFactory.Void, Game.Scripts.CorLibTypeFactory.Int32);
+		definition.GenericParameters.Add(new AsmResolver.DotNet.GenericParameter("T"));
+		definition.Signature!.GenericParameterCount = 1;
+		definition.Signature.IsGeneric = true;
+		ManagedMethod method = Game.Model.GetManagedMethod(Game.Model.GetManagedType(owner), definition, [Game.Int32]);
+		harness.Binary.AddMethodSlot(method);
+		harness.Binary.GenericSlots.Add(method, isInterface ? 0 : SampleBinary.TickSlot);
+		return method;
+	}
+
+	/// <summary>
+	/// Code that calls an instance of a generic method with the object and 3.
+	/// </summary>
+	/// <param name="c">Where to write.</param>
+	/// <param name="method">The instance.</param>
+	/// <param name="isInterface">Whether the entry of the table has been found before, as for an interface.</param>
+	/// <param name="beforeSearch">Changes what the function of the runtime gets.</param>
+	/// <param name="beforeCall">Changes what the method gets.</param>
+	private void CallExchange(Assembler c, ManagedMethod method, bool isInterface, Action<Assembler> beforeSearch, Action<Assembler> beforeCall)
+	{
+		c.push(rbx);
+		c.push(rdi);
+		c.sub(rsp, 0x28);
+		c.mov(rbx, rcx);
+		harness.LoadMetadata(c, [method]);
+		LifterHarness.LoadGlobal(c, rdi, harness.Binary.GetSlot(method));
+		if (isInterface)
+		{
+			WriteInterfaceSearch(c);
+		}
+		else
+		{
+			c.mov(rax, __qword_ptr[rbx]);
+			c.movzx(ecx, __word_ptr[rdi + 80]);
+			c.add(rcx, (Table + 8) / 16);
+			c.add(rcx, rcx);
+			c.mov(rcx, __qword_ptr[rax + (rcx * 8)]);
+		}
+		c.mov(rdx, rdi);
+		beforeSearch(c);
+		c.call(UnknownFunction);
+		c.mov(rcx, rbx);
+		c.mov(edx, 3);
+		c.mov(r8, rax);
+		beforeCall(c);
+		c.call(__qword_ptr[rax + 8]);
+		c.add(rsp, 0x28);
+		c.pop(rdi);
+		c.pop(rbx);
+		c.ret();
+	}
+
+	/// <summary>
+	/// The search for the interface of the method in the list of the object, which leaves the <c>MethodInfo</c> of the entry.
+	/// </summary>
+	private void WriteInterfaceSearch(Assembler c)
+	{
+		Label next = c.CreateLabel();
+		Label missing = c.CreateLabel();
+		Label isFound = c.CreateLabel();
+		Label done = c.CreateLabel();
+		c.mov(r10, __qword_ptr[rbx]);
+		c.movzx(r11d, __word_ptr[rdi + 80]);
+		c.mov(rdx, __qword_ptr[rdi + 32]);
+		c.movzx(r8d, __word_ptr[r10 + 0x12E]);
+		c.xor(ecx, ecx);
+		c.test(r8w, r8w);
+		c.je(missing);
+		c.mov(r9, __qword_ptr[r10 + 176]);
+		c.Label(ref next);
+		c.movzx(eax, cx);
+		c.add(rax, rax);
+		c.cmp(__qword_ptr[r9 + (rax * 8)], rdx);
+		c.je(isFound);
+		c.inc(cx);
+		c.cmp(cx, r8w);
+		c.jb(next);
+		c.Label(ref missing);
+		c.movzx(r8d, r11w);
+		c.mov(rcx, rbx);
+		c.call(InterfaceFunction);
+		c.jmp(done);
+		c.Label(ref isFound);
+		c.movzx(edx, cx);
+		c.add(rdx, rdx);
+		c.mov(eax, __dword_ptr[r9 + (rdx * 8) + 8]);
+		c.add(eax, r11d);
+		c.cdqe();
+		c.shl(rax, 4);
+		c.add(rax, Table);
+		c.add(rax, r10);
+		c.Label(ref done);
+		c.mov(rcx, __qword_ptr[rax + 8]);
 	}
 
 	[Test]

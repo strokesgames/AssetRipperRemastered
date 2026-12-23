@@ -67,6 +67,15 @@ internal interface IGameMethods
 	ManagedMethod? FindVirtualMethod(ManagedType type, int slot);
 
 	/// <summary>
+	/// The number of the entry that a method has in the table of its class, or in the part of the table that belongs to its interface.
+	/// Null if it has none.
+	/// </summary>
+	int? FindSlot(ManagedMethod method)
+	{
+		return null;
+	}
+
+	/// <summary>
 	/// The method of an interface by its position in the interface, or null.
 	/// </summary>
 	ManagedMethod? FindInterfaceMethod(ManagedType interfaceType, int slot);

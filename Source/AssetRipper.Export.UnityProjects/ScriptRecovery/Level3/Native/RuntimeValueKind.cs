@@ -30,6 +30,16 @@ internal enum RuntimeValueKind
 	ObjectAncestor,
 	/// <summary>The <c>MethodInfo*</c> that the caller passed.</summary>
 	MethodInfo,
+	/// <summary>The address of the code of the method in <see cref="RuntimeValue.Subject"/>, read from its <c>MethodInfo</c>.</summary>
+	MethodPointer,
+	/// <summary>The same for the code that a delegate or a call through a table uses.</summary>
+	MethodVirtualPointer,
+	/// <summary>
+	/// What the runtime says about a method or a new delegate, for example whether the method is static. <see cref="RuntimeValue.Subject"/>
+	/// is the method or the delegate, and <see cref="RuntimeValue.Origin"/> an offset or the address of a call. Only the code of a
+	/// delegate's constructor asks for it.
+	/// </summary>
+	MethodFact,
 	/// <summary>
 	/// The address of the runtime generic context of the type or method in <see cref="RuntimeValue.Subject"/>, or null as long as the
 	/// runtime has not made it.
@@ -70,6 +80,13 @@ internal enum RuntimeValueKind
 	VirtualMethodPointer,
 	/// <summary>The <c>MethodInfo*</c> in the same entry.</summary>
 	VirtualMethodInfo,
+	/// <summary>
+	/// The <c>MethodInfo*</c> of the instance of a generic method that an object has for a call. <see cref="RuntimeValue.Subject"/> is a
+	/// <see cref="GenericVirtualMethod"/>.
+	/// </summary>
+	GenericVirtualMethodInfo,
+	/// <summary>The address of its code.</summary>
+	GenericVirtualMethodPointer,
 	/// <summary>The address of an entry in the <see cref="InterfaceTable"/> in <see cref="RuntimeValue.Subject"/>.</summary>
 	InterfaceEntry,
 	/// <summary>The address of the list of interfaces in the class of the object in <see cref="RuntimeValue.Subject"/>.</summary>

@@ -52,6 +52,10 @@ internal sealed class RegionEnd
 			bool hasEffects = changed.Effects.Count > 0 && before.Memory != changed.Memory;
 			return exit is null || (!isResultUsed && !hasEffects) ? null : (exit, !isOppositeUsed);
 		}
+		if (FindReturn(ends) is { } common)
+		{
+			return (common, !isOppositeUsed);
+		}
 		if (groups is not [var first, var second] || result is not { Kind: TermKind.ZeroExtend, Arguments: [{ Width: 1 } bit] })
 		{
 			return null;
@@ -75,6 +79,32 @@ internal sealed class RegionEnd
 		return walk.Block.Exit is { Kind: BlockExitKind.Return, Value: null or { IsConstant: true } } exit && walk.Effect == walk.Block.Effects.Length
 			? (-1, 0, exit.Value)
 			: (walk.Block.Index, walk.Effect, null);
+	}
+
+	/// <summary>
+	/// The return that all paths have directly behind the code, each one in a block of its own, if it returns what the callee returns or a
+	/// value from before the call.
+	/// </summary>
+	private BlockExit? FindReturn(List<(RegionWalk Walk, Term? Value)> ends)
+	{
+		if (!ends.All(e => e.Walk.Block.Exit.Kind is BlockExitKind.Return && e.Walk.Effect == e.Walk.Block.Effects.Length))
+		{
+			return null;
+		}
+		Term?[] values = [.. ends.Select(e => e.Walk.Block.Exit.Value)];
+		if (Array.Exists(values, v => v is null))
+		{
+			return null;
+		}
+		Term[] returned = [.. ends.Select((e, i) => e.Walk.Resolve(values[i]!))];
+		if (result is not null && result.Width == returned[0].Width && ends.Select(e => e.Value).SequenceEqual(returned))
+		{
+			isResultUsed = true;
+			return BlockExit.Return(result);
+		}
+		Term value = ends[0].Walk.Substitute(values[0]!);
+		bool isCommon = ends.Select((e, i) => e.Walk.Substitute(values[i]!)).All(v => v == value) && !IsForeign(value) && InlinedCodeMatcher.Exist([value], before);
+		return isCommon && before.Memory != changed.Memory ? BlockExit.Return(value) : null;
 	}
 
 	private static bool IsConstant(List<(RegionWalk Walk, Term? Value)> ends, bool value)

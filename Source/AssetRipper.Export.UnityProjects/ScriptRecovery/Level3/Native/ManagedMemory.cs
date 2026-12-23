@@ -573,6 +573,10 @@ internal sealed class ManagedMemory : INativeMemory
 	/// </remarks>
 	private RuntimeValue? FindDispatchValue(RuntimeValue target, int offset, int width)
 	{
+		if (target.Kind is RuntimeValueKind.GenericVirtualMethodInfo)
+		{
+			return width == 64 && GenericVirtualMethod.FindPointer(services.Layout) == offset ? target with { Kind = RuntimeValueKind.GenericVirtualMethodPointer } : null;
+		}
 		if (!services.Layout.TryGet(RuntimeOffset.ClassVirtualTable, out int table) || !services.Layout.TryGet(RuntimeOffset.VirtualEntrySize, out int size))
 		{
 			return null;
@@ -634,6 +638,18 @@ internal sealed class ManagedMemory : INativeMemory
 
 	private Term LoadMethod(ManagedMethod method, int offset, int width)
 	{
+		if (width == 64 && services.Layout.TryGet(RuntimeOffset.MethodVirtualPointer, out int virtualPointer) && offset == virtualPointer)
+		{
+			return terms.Runtime(new RuntimeValue(RuntimeValueKind.MethodVirtualPointer, method), 64);
+		}
+		if (width == 64 && services.Layout.TryGet(RuntimeOffset.MethodPointer, out int pointer) && offset == pointer)
+		{
+			return terms.Runtime(new RuntimeValue(RuntimeValueKind.MethodPointer, method), 64);
+		}
+		if (width == 16 && services.Layout.TryGet(RuntimeOffset.MethodSlot, out int methodSlot) && offset == methodSlot && services.Methods.FindSlot(method) is { } slot)
+		{
+			return terms.Constant((UInt128)slot, 16);
+		}
 		if (width == 64 && services.Layout.TryGet(RuntimeOffset.MethodClass, out int methodClass) && offset == methodClass)
 		{
 			return terms.TypeHandle(method.Owner);

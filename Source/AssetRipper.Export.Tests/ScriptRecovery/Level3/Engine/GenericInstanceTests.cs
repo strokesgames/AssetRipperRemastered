@@ -65,6 +65,28 @@ internal class GenericInstanceTests
 	}
 
 	/// <summary>
+	/// The code for reference types can have other methods inside that the code for all types calls, which is closer to the source.
+	/// </summary>
+	[Test]
+	public async Task TheCodeForAllTypesIsTheSecondChoice()
+	{
+		Parts parts = new(new GenericInstances(shared, [numbers], unknown, false));
+		parts.RefusedPair = (shared, unknown);
+		RecoveryOutcome outcome = Recover(parts);
+		Parts others = new(new GenericInstances(shared, [numbers], unknown, false));
+		others.RefusedPair = (shared, unknown);
+		others.Refused = numbers;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(outcome.IsRecovered).IsTrue();
+			await Assert.That(parts.Generated.SequenceEqual([shared, unknown])).IsTrue();
+			await Assert.That(parts.Checked.SequenceEqual([shared, numbers, unknown, unknown, shared, numbers])).IsTrue();
+			await Assert.That(Recover(others).Reason).IsEqualTo(StubReason.ProofFailed).Because("the second body has to be right for all instances, too");
+		}
+	}
+
+	/// <summary>
 	/// The code for all types is often not understood. That only matters if the game can run it.
 	/// </summary>
 	[Test]
@@ -143,6 +165,11 @@ internal class GenericInstanceTests
 	{
 		public ManagedMethod? Refused { get; set; }
 
+		/// <summary>
+		/// An instance, and another one that does something else than the body of the first.
+		/// </summary>
+		public (ManagedMethod Original, ManagedMethod Instance)? RefusedPair { get; set; }
+
 		public ManagedMethod? NotUnderstood { get; set; }
 
 		public List<ManagedMethod> Generated { get; } = [];
@@ -202,7 +229,8 @@ internal class GenericInstanceTests
 
 		public CheckResult CheckInstance(LiftedMethod instance, LiftedMethod original, GeneratedBody body)
 		{
-			return Check(instance, body);
+			CheckResult result = Check(instance, body);
+			return RefusedPair == (original.Method, instance.Method) ? CheckResult.Rejected(ProofObligation.SameEffects, "a call is missing") : result;
 		}
 	}
 }

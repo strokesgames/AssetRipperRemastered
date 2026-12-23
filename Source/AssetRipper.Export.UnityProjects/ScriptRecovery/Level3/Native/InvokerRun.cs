@@ -146,6 +146,10 @@ internal sealed class InvokerRun : INativeMemory
 					case FlowControl.Next:
 						instruction.Execute(terms, state, this);
 						break;
+					case FlowControl.Call when instruction.HasTarget && GenericVirtualMethod.TryFind(services, terms, instruction.NearBranchTarget, state) is { } instance:
+						services.Clobber(terms, state, 0);
+						state.Write(state.Registers.Result, instance);
+						break;
 					case FlowControl.UnconditionalBranch when graph.TryGetInnerTarget(instruction, out ulong target):
 						address = target;
 						break;

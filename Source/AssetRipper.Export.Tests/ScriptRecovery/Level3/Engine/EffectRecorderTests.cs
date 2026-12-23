@@ -62,6 +62,67 @@ internal class EffectRecorderTests
 	/// <summary>
 	/// <c>before = number; number = health; use(number);</c> uses the health, although that was read at the start of the same epoch.
 	/// </summary>
+	/// <summary>
+	/// No static constructor can see a variable of the frame, so it does not matter whether the variable gets its value before or after.
+	/// </summary>
+	[Test]
+	public async Task AVariableIsFilledBeforeAClassInitialization()
+	{
+		Term position = terms.VariableAddress(0, game.Point);
+		(Term X, Term Y) parts = (terms.FieldAddress(position, game.FindField("Point", "X")), terms.FieldAddress(position, game.FindField("Point", "Y")));
+		EffectRecorder early = Create();
+		early.Store(0, parts.X, game.Int32, terms.Constant(1, 32));
+		early.Store(0, parts.Y, game.Int32, terms.Constant(2, 32));
+		early.InitializeClass(0, game.Registry);
+		early.InitializeClass(0, game.Unit);
+		EffectRecorder late = Create();
+		late.InitializeClass(0, game.Registry);
+		late.Store(0, parts.X, game.Int32, terms.Constant(1, 32));
+		late.InitializeClass(0, game.Unit);
+		late.Store(0, parts.Y, game.Int32, terms.Constant(2, 32));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(late.Effects.Select(e => e.Kind).SequenceEqual([EffectKind.Store, EffectKind.Store, EffectKind.ClassInitialization, EffectKind.ClassInitialization])).IsTrue();
+			await Assert.That(late.Effects.Zip(early.Effects).All(p => p.First.IsSameAs(p.Second))).IsTrue();
+			await Assert.That(late.Memory).IsSameReferenceAs(early.Memory);
+			await Assert.That(late.Load(parts.X, game.Int32)).IsSameReferenceAs(terms.Constant(1, 32));
+			await Assert.That(late.Load(Health, game.Int32)).IsSameReferenceAs(early.Load(Health, game.Int32));
+		}
+	}
+
+	/// <summary>
+	/// A static constructor can change every field, and a call can see a variable.
+	/// </summary>
+	[Test]
+	public async Task EverythingElseStaysBehindAClassInitialization()
+	{
+		Term number = terms.VariableAddress(0, game.Int32);
+		EffectRecorder read = Create();
+		Term before = read.Load(Health, game.Int32);
+		read.InitializeClass(0, game.Registry);
+		Term after = read.Load(Health, game.Int32);
+		read.Store(0, number, game.Int32, terms.Add(after, terms.Constant(1, 32)));
+		EffectRecorder readBefore = Create();
+		readBefore.InitializeClass(0, game.Registry);
+		readBefore.Store(0, number, game.Int32, before);
+		EffectRecorder field = Create();
+		field.InitializeClass(0, game.Registry);
+		field.Store(0, Health, game.Int32, terms.Constant(1, 32));
+		EffectRecorder call = Create();
+		call.InitializeClass(0, game.Registry);
+		call.Call(0, game.FindMethod("Unit", "AddTo"), [Self, number]);
+		call.Store(0, number, game.Int32, terms.Constant(1, 32));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(read.Effects.Select(e => e.Kind).SequenceEqual([EffectKind.ClassInitialization, EffectKind.Store])).IsTrue().Because("the value was read behind it");
+			await Assert.That(readBefore.Effects.Select(e => e.Kind).SequenceEqual([EffectKind.Store, EffectKind.ClassInitialization])).IsTrue().Because("the value was read before");
+			await Assert.That(field.Effects.Select(e => e.Kind).SequenceEqual([EffectKind.ClassInitialization, EffectKind.Store])).IsTrue().Because("the static constructor can read a field");
+			await Assert.That(call.Effects.Select(e => e.Kind).SequenceEqual([EffectKind.ClassInitialization, EffectKind.Call, EffectKind.Store])).IsTrue().Because("the call gets the address");
+		}
+	}
+
 	[Test]
 	public async Task AVariableHoldsWhatWasStoredThereLast()
 	{

@@ -47,6 +47,19 @@ internal sealed class GeneratedCodeCensus
 	/// </summary>
 	public FrozenDictionary<int, int> MethodContexts { get; }
 
+	/// <summary>
+	/// The offsets in a structure from a runtime generic context at which shared code finds the address of a function that it calls with
+	/// this structure. Only a <c>MethodInfo</c> is used like that.
+	/// </summary>
+	public FrozenDictionary<int, int> MethodPointers { get; }
+
+	/// <summary>
+	/// The offsets in a <c>MethodInfo</c> at which code finds the address of a function for a delegate or for a generic method that can be
+	/// overridden. The constructor of a delegate copies it from the method of a metadata slot into the new object. For a generic method,
+	/// a function of the runtime gets the method of a slot and returns another one, which the call uses.
+	/// </summary>
+	public FrozenDictionary<int, int> VirtualMethodPointers { get; }
+
 	private GeneratedCodeCensus(GeneratedCodeCounts counts)
 	{
 		Calls = counts.Calls.ToFrozenDictionary();
@@ -55,6 +68,8 @@ internal sealed class GeneratedCodeCensus
 		VirtualMethodDistances = counts.VirtualMethodDistances.ToFrozenDictionary();
 		ClassContexts = counts.ClassContexts.ToFrozenDictionary();
 		MethodContexts = counts.MethodContexts.ToFrozenDictionary();
+		MethodPointers = counts.MethodPointers.ToFrozenDictionary();
+		VirtualMethodPointers = counts.VirtualMethodPointers.ToFrozenDictionary();
 	}
 
 	/// <summary>

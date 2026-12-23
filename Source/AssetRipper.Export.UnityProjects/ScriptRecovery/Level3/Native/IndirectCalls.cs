@@ -12,11 +12,13 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Generated code gets such a pointer from three places. An entry of the virtual table has the code of a method and its
+/// Generated code gets such a pointer from four places. An entry of the virtual table has the code of a method and its
 /// <c>MethodInfo</c>, and the caller passes both the object and that <c>MethodInfo</c>. A delegate has the code in the field
 /// <c>invoke_impl</c>, and its <c>Invoke</c>, which the native compiler puts into its callers, passes two other fields of the
 /// delegate in the places of the object and of the <c>MethodInfo</c>. A function of the engine is found by its name, see
-/// <see cref="EngineFunctionLookup"/>.
+/// <see cref="EngineFunctionLookup"/>. Shared code finds the <c>MethodInfo</c> of a method in its generic context, and calls the code
+/// that this has. For a generic method that can be overridden, a function of the runtime makes one from the entry of the table, see
+/// <see cref="GenericVirtualMethod"/>.
 /// </para>
 /// <para>
 /// The method is only believed if all of these parts belong together, so a call that mixes two objects or two entries is refused.
@@ -61,6 +63,13 @@ internal sealed class IndirectCalls
 				return FindMethodInTable(receiver, method, entry, arguments);
 			case { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.VirtualMethodPointer, Subject: InterfaceTable table } entry }:
 				return FindMethodInTable(table.Instance, services.Methods.FindInterfaceMethod(table.Interface, (int)entry.Origin), entry, arguments);
+			case { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.MethodPointer, Subject: ManagedMethod named } }:
+				return FindNamedMethod(named, arguments);
+			case { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.MethodVirtualPointer, Subject: ManagedMethod named } } when named.IsStatic || named.Owner.Kind is ManagedTypeKind.Reference:
+				// For a method of a structure, this code would expect a boxed one.
+				return FindNamedMethod(named, arguments);
+			case { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.GenericVirtualMethodPointer, Subject: GenericVirtualMethod generic } entry }:
+				return FindGenericMethod(generic, entry, arguments);
 			case { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.EngineFunction, Subject: ManagedMethod function } }:
 				// The function has the same parameters as the method, but gets no MethodInfo behind them.
 				return new IndirectCallee(function, Read(function, services.Convention.GetPlacement(function), arguments), false, CalleeEvidence.EngineName);
@@ -85,6 +94,30 @@ internal sealed class IndirectCalls
 			throw new StubException(StubReason.VirtualCall, "an entry of a virtual table with something else");
 		}
 		return new IndirectCallee(method, values, VirtualMethods.IsOverridable(method), CalleeEvidence.VirtualSlot);
+	}
+
+	/// <summary>
+	/// Makes sure that the code of a method gets the <c>MethodInfo</c> that it comes from.
+	/// </summary>
+	private IndirectCallee FindNamedMethod(ManagedMethod method, ICallArguments arguments)
+	{
+		MethodPlacement placement = services.Convention.GetPlacement(method);
+		ImmutableArray<Term> values = Read(method, placement, arguments);
+		return arguments.ReadMethodInfo(placement) == terms.MethodHandle(method)
+			? new IndirectCallee(method, values, false, CalleeEvidence.MethodInfo)
+			: throw new StubException(StubReason.NoMatchingCallee, "the code of a method with the MethodInfo of another one");
+	}
+
+	/// <summary>
+	/// Makes sure that the instance of a generic method that an object has gets this object and its own <c>MethodInfo</c>.
+	/// </summary>
+	private IndirectCallee FindGenericMethod(GenericVirtualMethod generic, RuntimeValue entry, ICallArguments arguments)
+	{
+		MethodPlacement placement = services.Convention.GetPlacement(generic.Method);
+		ImmutableArray<Term> values = Read(generic.Method, placement, arguments);
+		return values[0] == generic.Instance && arguments.ReadMethodInfo(placement) == terms.Runtime(entry with { Kind = RuntimeValueKind.GenericVirtualMethodInfo }, 64)
+			? new IndirectCallee(generic.Method, values, VirtualMethods.IsOverridable(generic.Method), CalleeEvidence.VirtualSlot)
+			: throw new StubException(StubReason.VirtualCall, "the code of a generic method with something else");
 	}
 
 	private IndirectCallee FindDelegateMethod(Term instance, ICallArguments arguments)

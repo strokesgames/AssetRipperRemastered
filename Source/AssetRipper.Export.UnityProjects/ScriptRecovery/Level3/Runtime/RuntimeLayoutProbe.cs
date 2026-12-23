@@ -87,6 +87,10 @@ internal sealed class RuntimeLayoutProbe
 		{
 			Add(RuntimeOffset.ClassRuntimeGenericContext, FindMostCommon(census.ClassContexts.Where(p => p.Key.ClassOffset == classOffset).ToDictionary(p => p.Key.ContextOffset, p => p.Value)));
 			Add(RuntimeOffset.MethodRuntimeGenericContext, FindMostCommon(census.MethodContexts.Where(p => p.Key != classOffset).ToDictionary()));
+			int? virtualPointer = FindMostCommon(census.VirtualMethodPointers);
+			Add(RuntimeOffset.MethodVirtualPointer, virtualPointer);
+			// Shared code calls through both pointers, so the one that is known already must not hide the other one.
+			Add(RuntimeOffset.MethodPointer, FindMostCommon(census.MethodPointers.Where(p => p.Key != virtualPointer).ToDictionary()));
 		}
 
 		(int? hierarchy, int? depth) = FindHierarchy();

@@ -42,13 +42,50 @@ internal sealed class NativeBodyEngine
 	/// <summary>
 	/// Recovers a method or says why it stays a stub. It never throws because of what is in the game.
 	/// </summary>
+	/// <remarks>
+	/// The body of a generic method comes from the code for reference types, which is the simplest one. The native compiler may have put
+	/// other methods into it that the code for all types calls through a pointer. So if one body does not fit all instances, the other
+	/// code gets a chance. Whichever it comes from, the body has to be right for every instance.
+	/// </remarks>
 	public RecoveryOutcome Recover(ManagedMethod method)
+	{
+		if (!method.IsGeneric)
+		{
+			return Recover(method, null);
+		}
+		GenericInstances instances;
+		try
+		{
+			instances = GetInstances(method);
+		}
+		catch (StubException exception)
+		{
+			return RecoveryOutcome.Stub(exception.Reason, exception.Detail);
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException)
+		{
+			return RecoveryOutcome.Stub(StubReason.InternalError, exception.GetType().Name);
+		}
+		RecoveryOutcome outcome = Recover(instances.ForReferences ?? instances.ForAllTypes!, instances);
+		if (outcome.IsRecovered || instances is not { ForReferences: not null, ForAllTypes: { } forAllTypes })
+		{
+			return outcome;
+		}
+		RecoveryOutcome other = Recover(forAllTypes, instances);
+		return other.IsRecovered ? other : outcome;
+	}
+
+	/// <summary>
+	/// Makes a body from the code of a method or of one of its instances.
+	/// </summary>
+	/// <param name="method">The method or the instance.</param>
+	/// <param name="instances">All instances for which the body has to be right, or null if the method is not generic.</param>
+	private RecoveryOutcome Recover(ManagedMethod method, GenericInstances? instances)
 	{
 		LiftedMethod? lifted = null;
 		try
 		{
-			GenericInstances? instances = method.IsGeneric ? GetInstances(method) : null;
-			lifted = Lift(instances is null ? method : instances.ForReferences ?? instances.ForAllTypes!);
+			lifted = Lift(method);
 			GeneratedBody body = generator.Generate(lifted);
 			CheckResult result = checker.Check(lifted, body);
 			if (!result.IsAccepted && body.HasChangedLoops)
@@ -129,14 +166,14 @@ internal sealed class NativeBodyEngine
 	/// <param name="body">The body.</param>
 	private CheckResult CheckOthers(GenericInstances instances, LiftedMethod first, GeneratedBody body)
 	{
-		foreach (ManagedMethod instance in instances.ForValues)
+		foreach (ManagedMethod instance in instances.ForReferences is { } shared && !IsSameCode(shared) ? instances.ForValues.Insert(0, shared) : instances.ForValues)
 		{
 			if (Check(instance) is { IsAccepted: false } refusal)
 			{
 				return refusal;
 			}
 		}
-		if (instances.ForAllTypes is not { } forAll || forAll == first.Method || methods.GetAddress(forAll) == methods.GetAddress(first.Method))
+		if (instances.ForAllTypes is not { } forAll || IsSameCode(forAll))
 		{
 			return CheckResult.Accepted;
 		}
@@ -148,6 +185,11 @@ internal sealed class NativeBodyEngine
 		catch (StubException exception) when (!instances.IsForAllTypesNamed && exception.Reason is not StubReason.InternalError && !StubReasons.IsLimit(exception.Reason))
 		{
 			return CheckResult.Accepted;
+		}
+
+		bool IsSameCode(ManagedMethod instance)
+		{
+			return instance == first.Method || methods.GetAddress(instance) == methods.GetAddress(first.Method);
 		}
 
 		CheckResult Check(ManagedMethod instance)

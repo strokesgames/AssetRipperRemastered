@@ -116,6 +116,54 @@ internal class InlinedRegionTests
 	}
 
 	/// <summary>
+	/// Nothing comes behind the call, so the compiler has copied the return to the end of each way, as for <c>list.Add(x);</c>.
+	/// </summary>
+	/// <param name="isStored">Whether the callee writes the field, or only reads it.</param>
+	/// <param name="value">What the caller returns, or null if that is what the callee returns.</param>
+	/// <param name="other">What it returns on the other way instead, or null.</param>
+	/// <param name="expected">The source, or null if there is none.</param>
+	[Test]
+	[Arguments(true, null, null, "return Handle.Reset();")]
+	[Arguments(false, null, null, "return Handle.Reset();")]
+	[Arguments(true, 7, null, "Handle.Reset();\nreturn 7;")]
+	[Arguments(true, 7, 8, null)]
+	[Arguments(true, null, 3, null)]
+	public async Task EachWayCanReturnOnItsOwn(bool isStored, int? value, int? other, string? expected)
+	{
+		ManagedField count = fixture.AddField(handle.Definition!, "count", Game.Int32, FieldAttributes.Private | FieldAttributes.Static);
+		ManagedMethod reset = fixture.AddMethod(handle.Definition!, "Reset", PublicStatic, Game.Int32);
+		fixture.Meanings[reset] = new CalleeMeaning(CreateReset(reset, 1, 2));
+		LiftedMethod caller = CreateReset(fixture.AddMethod("Run", Game.Int32), value ?? 1, other ?? value ?? 2);
+
+		if (expected is null)
+		{
+			await Assert.That(fixture.FindReason(caller)).IsEqualTo(StubReason.InaccessibleMember);
+		}
+		else
+		{
+			await Assert.That(fixture.Print(caller)).IsEqualTo(expected);
+		}
+
+		// if (count == 0) { return first; } count = 0; return second;
+		LiftedMethod CreateReset(ManagedMethod method, int first, int second)
+		{
+			TermFactory terms = new(EngineLimits.Default);
+			Term address = terms.FieldAddress(null, count);
+			return Create(method, terms,
+				Block(method, terms, 0, [], r => BlockExit.Branch(terms.Equal(r.Load(address, Game.Int32), terms.Constant(0, 32)), new BlockEdge(1, []), new BlockEdge(2, []))),
+				Block(method, terms, 1, [], r => BlockExit.Return(terms.Constant((UInt128)first, 32))),
+				Block(method, terms, 2, [], r =>
+				{
+					if (isStored)
+					{
+						r.Store(0, address, Game.Int32, terms.Constant(0, 32));
+					}
+					return BlockExit.Return(terms.Constant((UInt128)second, 32));
+				}));
+		}
+	}
+
+	/// <summary>
 	/// <c>IsAlive</c> says more than a getter for the pointer.
 	/// </summary>
 	[Test]

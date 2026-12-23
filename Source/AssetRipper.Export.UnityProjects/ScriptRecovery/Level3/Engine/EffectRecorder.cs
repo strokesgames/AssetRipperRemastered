@@ -27,6 +27,12 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 /// kept anywhere after a call. So their values live on in the next epoch.
 /// </para>
 /// <para>
+/// For the same reason, no static constructor can tell whether a variable gets its value before or after it. Machine code often
+/// initializes the class of a method first and then fills the variables whose addresses the method gets, while the call itself
+/// initializes the class in IL. So such a store always comes before the class initializations that it directly follows, unless its value
+/// was read after them. A handler could tell the difference if the static constructor throws, but no method with one gets here.
+/// </para>
+/// <para>
 /// A null check, class initialization or conditional throw that the block already made, or that a fact on entry makes unnecessary, is
 /// left out. One side may therefore have more of them than the other without a difference.
 /// </para>
@@ -139,9 +145,32 @@ internal sealed class EffectRecorder
 	/// <param name="value">The value, with the width of the type.</param>
 	public void Store(long origin, Term address, ManagedType type, Term value)
 	{
-		if (VariableUse.FindVariable(address) is not null && Load(address, type) == value)
+		if (VariableUse.FindVariable(address) is not null)
 		{
-			return;
+			if (Load(address, type) == value)
+			{
+				return;
+			}
+			int first = effects.Count;
+			while (first > 0 && effects[first - 1].Kind is EffectKind.ClassInitialization)
+			{
+				first--;
+			}
+			int count = effects.Count - first;
+			if (count > 0 && !IsReadAfter(value, epochs.Count - count))
+			{
+				ImmutableArray<Effect> initializations = [.. effects.Skip(first)];
+				effects.RemoveRange(first, count);
+				memory = epochs[^count].End;
+				epochs.RemoveRange(epochs.Count - count, count);
+				Store(origin, address, type, value);
+				foreach (Effect initialization in initializations)
+				{
+					effects.Add(initialization);
+					StartEpoch(VariableUse.None);
+				}
+				return;
+			}
 		}
 		if (effects.Count == 0 || effects[^1].Kind is not EffectKind.Store)
 		{
@@ -162,6 +191,21 @@ internal sealed class EffectRecorder
 		foreach (Effect store in effects.Skip(firstStore))
 		{
 			memory = terms.MemoryUpdate(memory, store.Arguments[0], store.Type!, store.Arguments[1]);
+		}
+	}
+
+	/// <summary>
+	/// Whether a value has something that was read from memory after an epoch.
+	/// </summary>
+	private bool IsReadAfter(Term value, int epoch)
+	{
+		HashSet<Term> visited = [];
+		HashSet<Term> later = [.. Enumerable.Range(epoch + 1, epochs.Count - epoch).Select(e => terms.Memory(block, e))];
+		return Visit(value);
+
+		bool Visit(Term term)
+		{
+			return visited.Add(term) && (later.Contains(term) || term.Arguments.Any(Visit));
 		}
 	}
 

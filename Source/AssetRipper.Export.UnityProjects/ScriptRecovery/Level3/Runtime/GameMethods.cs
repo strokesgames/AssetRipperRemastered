@@ -367,6 +367,12 @@ internal sealed class GameMethods : IGameMethods
 			&& method.GenericArguments.Length == method.Definition.GenericParameters.Count;
 	}
 
+	/// <inheritdoc/>
+	public int? FindSlot(ManagedMethod method)
+	{
+		return GetSlot(method.Definition);
+	}
+
 	private int? GetSlot(MethodDefinition method)
 	{
 		return metadata.Find(method)?.Definition is { slot: not ushort.MaxValue and { } slot } ? slot : null;

@@ -42,6 +42,82 @@ internal class GenericContextEvidenceTests
 	}
 
 	/// <summary>
+	/// Shared code calls a method through the pointer in its <c>MethodInfo</c>. If the method can have parameters of any type, it calls
+	/// another function instead, which gets the pointer.
+	/// </summary>
+	[Test]
+	[Arguments(0, false, RuntimeOffsetStatus.Proven)]
+	[Arguments(0, true, RuntimeOffsetStatus.Proven)]
+	[Arguments(24, false, RuntimeOffsetStatus.Contradicted)]
+	public async Task SharedCodeShowsWhereAMethodHasItsCode(int pointer, bool hasInvokers, RuntimeOffsetStatus expected)
+	{
+		for (int i = 0; i < 6; i++)
+		{
+			bool isInvoker = hasInvokers && i >= 3;
+			library.Image.MethodInfos.Add(library.Image.AddManaged(FirstShared + i, c =>
+			{
+				c.mov(rax, __[rdx + MethodClass]);
+				c.mov(rax, __[rax + ClassContext]);
+				c.mov(rdx, __[rax + 8]);
+				if (isInvoker)
+				{
+					c.mov(rcx, __[rdx]);
+					c.mov(rax, __[rdx + 16]);
+				}
+				else
+				{
+					c.mov(rax, __[rdx + pointer]);
+				}
+				c.jmp(rax);
+			}), Register.RDX);
+		}
+
+		await Assert.That(library.Build().Layout.GetStatus(RuntimeOffset.MethodPointer)).IsEqualTo(expected);
+	}
+
+	/// <summary>
+	/// A delegate and a generic method that can be overridden use another pointer. MSVC shows it in the constructors of delegates, and
+	/// Clang in the calls, for which it takes the address of the metadata slot first.
+	/// </summary>
+	[Test]
+	[Arguments(true, 8, RuntimeOffsetStatus.Proven)]
+	[Arguments(false, 8, RuntimeOffsetStatus.Proven)]
+	[Arguments(true, 0, RuntimeOffsetStatus.Contradicted)]
+	[Arguments(false, 0, RuntimeOffsetStatus.Contradicted)]
+	public async Task OtherCodeShowsWhereAMethodHasItsCodeForADelegate(bool isConstructor, int pointer, RuntimeOffsetStatus expected)
+	{
+		ulong method = library.Image.AddSlot(MetadataUsageKind.GenericMethod, 3);
+		for (int i = 0; i < 3; i++)
+		{
+			library.Image.AddManaged(FirstShared + i, c =>
+			{
+				if (isConstructor)
+				{
+					c.LoadGlobal(rsi, method);
+					c.mov(rax, __[rsi + pointer]);
+					c.mov(__[rcx + 16], rax);
+					c.ret();
+					return;
+				}
+				c.push(rbx);
+				c.sub(rsp, 32);
+				c.mov(rbx, rcx);
+				c.LoadAddress(rax, method);
+				c.mov(rdx, __[rax]);
+				c.call(HandmadeLibrary.AddressOf(InflateMethod));
+				c.mov(rcx, rbx);
+				c.mov(rdx, rax);
+				c.call(__qword_ptr[rax + pointer]);
+				c.add(rsp, 32);
+				c.pop(rbx);
+				c.ret();
+			});
+		}
+
+		await Assert.That(library.Build().Layout.GetStatus(RuntimeOffset.MethodVirtualPointer)).IsEqualTo(expected);
+	}
+
+	/// <summary>
 	/// Usually the function hands over the method to another one. If the native compiler has put that one there, only the callers can tell.
 	/// </summary>
 	[Test]

@@ -109,15 +109,22 @@ internal sealed class NativeEvaluator
 				throw new StubException(StubReason.Loop);
 			}
 			NativeBlock block = graph.GetBlock(address);
+			ulong? constructed = null;
 			foreach (NativeInstruction instruction in block.Instructions)
 			{
 				if (instruction.IP != address && context.Separations.Contains(instruction.IP))
 				{
 					return Jump(instruction.IP);
 				}
+				constructed = instruction.MayStore ? ConstructDelegate(instruction) : null;
+				if (constructed is not null)
+				{
+					break;
+				}
 				Execute(instruction);
 			}
-			address = Leave(block, out BlockFlow? flow);
+			BlockFlow? flow = null;
+			address = constructed ?? Leave(block, out flow);
 			if (flow is not null)
 			{
 				return flow;
@@ -127,6 +134,32 @@ internal sealed class NativeEvaluator
 				return Jump(address);
 			}
 		}
+	}
+
+	/// <summary>
+	/// Goes past the code of a delegate's constructor if an instruction is the start of it.
+	/// </summary>
+	/// <returns>The address behind the code, or null if the instruction is something else.</returns>
+	private ulong? ConstructDelegate(NativeInstruction instruction)
+	{
+		if (DelegateConstruction.FindInstance(recorder.Effects) is not { } instance)
+		{
+			return null;
+		}
+		DelegateConstruction construction = new(services, terms, graph, memory, instance);
+		if (!construction.IsStart(state, instruction))
+		{
+			return null;
+		}
+		(ulong address, state) = construction.Run(state, instruction.IP);
+		ManagedMethod constructor = construction.Constructor;
+		ImmutableArray<Term> arguments = construction.Arguments;
+		for (int i = 0; i < arguments.Length; i++)
+		{
+			CheckValue(arguments[i], constructor.ArgumentTypes[i]);
+		}
+		recorder.Call((long)instruction.IP, constructor, arguments, CalleeEvidence.DelegateFields);
+		return address;
 	}
 
 	/// <summary>
@@ -450,6 +483,12 @@ internal sealed class NativeEvaluator
 				return;
 			}
 			CallHelper(origin, helper);
+			return;
+		}
+		if (GenericVirtualMethod.TryFind(services, terms, target, state) is { } instance)
+		{
+			services.Clobber(terms, state, 0);
+			state.Write(state.Registers.Result, instance);
 			return;
 		}
 		if (!services.Methods.HasOwner(target))

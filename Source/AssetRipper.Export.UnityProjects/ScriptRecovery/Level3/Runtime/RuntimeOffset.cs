@@ -34,6 +34,13 @@ internal enum RuntimeOffset
 	VirtualEntryMethod,
 	/// <summary>The size of an entry of the table.</summary>
 	VirtualEntrySize,
+	/// <summary><c>MethodInfo.methodPointer</c></summary>
+	MethodPointer,
+	/// <summary>
+	/// <c>MethodInfo.virtualMethodPointer</c>, the code for a call through a table or a delegate. Older versions have only one pointer
+	/// for everything, so this is the same as <see cref="MethodPointer"/> there.
+	/// </summary>
+	MethodVirtualPointer,
 	/// <summary><c>MethodInfo.klass</c></summary>
 	MethodClass,
 	/// <summary><c>MethodInfo.rgctx_data</c></summary>
