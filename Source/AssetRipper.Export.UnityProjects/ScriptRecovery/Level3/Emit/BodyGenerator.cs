@@ -1,3 +1,4 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 
@@ -24,7 +25,7 @@ internal sealed class BodyGenerator : IBodyGenerator
 			? joined.Origin.Restore(writer.Write(planner.Plan(joined.Method, isPlain)))
 			: writer.Write(planner.Plan(method, isPlain));
 		body = HoistedClosures.Apply(body);
-		if ((ClosureRules.FindProblem(body.Body) ?? IteratorStartRules.FindProblem(method.Method.Definition, body.Body)) is not { } problem)
+		if ((ClosureRules.FindProblem(body.Body) ?? IteratorStartRules.FindProblem(method.Method.Definition, body.Body) ?? FinalizerRules.FindProblem(method.Method.Definition, body.Body)) is not { } problem)
 		{
 			return body;
 		}

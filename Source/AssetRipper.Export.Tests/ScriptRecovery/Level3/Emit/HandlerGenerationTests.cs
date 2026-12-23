@@ -1,6 +1,7 @@
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
@@ -143,6 +144,54 @@ internal class HandlerGenerationTests
 		Term IsFree(EffectRecorder recorder)
 		{
 			return t.IsZero(recorder.Load(taken, game.Boolean));
+		}
+	}
+
+	/// <summary>
+	/// A finalizer that calls the one of the base class at the end of a <c>try</c> block is a destructor. In any other form, C# has no name for it.
+	/// </summary>
+	[Test]
+	public async Task AFinalizerIsADestructor()
+	{
+		SampleGame game = fixture.Game;
+		const MethodAttributes Attributes = MethodAttributes.Family | MethodAttributes.Virtual | MethodAttributes.HideBySig;
+		ManagedMethod parent = fixture.AddMethod(game.FindType("Entity").Definition!, "Finalize", Attributes, null, []);
+		ManagedMethod finalizer = fixture.AddMethod(game.Unit.Definition!, "Finalize", Attributes, null, []);
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.FindReason(Lift(false))).IsEqualTo(StubReason.CompilerGeneratedMember).Because("the call of the base class is missing");
+			LiftedMethod lifted = Lift(true);
+			GeneratedBody body = fixture.Generate(lifted);
+			await Assert.That(fixture.Check(lifted, body).IsAccepted).IsTrue();
+			new GeneratedBodyImporter().Attach(finalizer.Definition, body);
+			string text = string.Join(' ', fixture.PrintType(game.Unit).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+			await Assert.That(text).Contains("~Unit() { count = 1; Tick(); }");
+		}
+
+		LiftedMethod Lift(bool callsBase)
+		{
+			TermFactory t = new(EngineLimits.Default);
+			Term self = t.Argument(0, game.Unit);
+			Term caught = CaughtException.Create(t, game.Model, 2);
+			return ProofSamples.Method(finalizer, t,
+				FlowSamples.Block(t, 0, [], [self], r =>
+				{
+					r.Store(0, t.FieldAddress(null, game.FindField("Unit", "count")), game.Int32, t.Constant(1, 32));
+					r.VirtualCall(0, game.FindMethod("Unit", "Tick"), [self]);
+					return BlockExit.Jump(new BlockEdge(1, []));
+				}).Change(new BlockEdge(2, [])),
+				FlowSamples.Block(t, 1, [], [self], r => End(r, BlockExit.Jump(new BlockEdge(3, [])))),
+				ProofSamplesWithHandlers.Handler(FlowSamples.Block(t, 2, [], [self, caught], r => End(r, BlockExit.Rethrow(caught))), caught),
+				FlowSamples.Block(t, 3, [], [self], r => BlockExit.Return(null)));
+
+			BlockExit End(EffectRecorder recorder, BlockExit exit)
+			{
+				if (callsBase)
+				{
+					recorder.Call(0, parent, [self]);
+				}
+				return exit;
+			}
 		}
 	}
 

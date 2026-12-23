@@ -179,6 +179,8 @@ internal class AccessRulesTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(rules.IsCompilerGenerated(inEntity, finalizer)).IsTrue();
+			await Assert.That(rules.IsCompilerGenerated(fixture.AddMethod(Game.Unit.Definition!, "Finalize", MethodAttributes.Family | MethodAttributes.Virtual, null), finalizer)).IsFalse().Because("a destructor calls the one of the base class");
+			await Assert.That(rules.IsCompilerGenerated(finalizer, finalizer)).IsTrue();
 			await Assert.That(rules.IsCompilerGenerated(inEntity, implementation)).IsTrue().Because("only the interface can call it");
 			await Assert.That(rules.IsCompilerGenerated(inEntity, Game.FindMethod("Registry", ".cctor"))).IsTrue();
 			await Assert.That(rules.IsCompilerGenerated(inEntity, Game.FindMethod("Unit", ".ctor"))).IsFalse();

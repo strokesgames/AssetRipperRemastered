@@ -87,6 +87,8 @@ internal sealed class AccessRules : IAccessRules
 	{
 		return !SourceNames.CanName(method.Definition)
 			&& !AreInOneGeneratedType(from.Definition, method.Definition.DeclaringType)
+			// A destructor calls that of the base class without saying so. FinalizerRules looks whether the body is one.
+			&& !(FinalizerRules.IsFinalizer(from.Definition) && FinalizerRules.IsFinalizer(method.Definition) && from != method)
 			&& !(method.IsInstanceConstructor
 				&& (SourceNames.IsClosureOf(from.Definition, method.Definition.DeclaringType) || SourceNames.IsIteratorOf(from.Definition, method.Definition.DeclaringType)));
 	}

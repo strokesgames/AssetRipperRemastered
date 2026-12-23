@@ -33,8 +33,7 @@ internal static class SourceNames
 		{
 			return !method.IsStatic;
 		}
-		bool isFinalizer = method.Name == "Finalize" && method.IsVirtual && method.Signature!.ParameterTypes.Count == 0;
-		return !isFinalizer && !method.Name!.Value.Contains('.');
+		return !FinalizerRules.IsFinalizer(method) && !method.Name!.Value.Contains('.');
 	}
 
 	/// <summary>
