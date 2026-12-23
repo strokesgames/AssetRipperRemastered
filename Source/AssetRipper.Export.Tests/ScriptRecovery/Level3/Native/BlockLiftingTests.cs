@@ -92,6 +92,93 @@ internal class BlockLiftingTests
 	}
 
 	/// <summary>
+	/// <c>char c = Read(); if ((ushort)(c - 48) &lt;= 9) { return 1; } return c == '.' ? 2 : 0;</c>
+	/// </summary>
+	/// <remarks>
+	/// One register holds the character and another one the difference. The second block needs only the lower half of the first one.
+	/// </remarks>
+	[Test]
+	public async Task ANumberFromWhichAnotherOneIsMadeIsKept()
+	{
+		ManagedMethod read = harness.AddStaticMethod("Read", harness.Game.Model.GetManagedType(harness.Game.Scripts.CorLibTypeFactory.Char));
+		harness.Binary.AddMethod(read);
+		ulong address = harness.Binary.GetAddress(read)!.Value;
+		LiftedMethod lifted = harness.Lift(harness.AddStaticMethod("Run", harness.Game.Int32), c =>
+		{
+			Label isDigit = c.CreateLabel();
+			Label isOther = c.CreateLabel();
+			Label isDone = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.call(address);
+			c.movzx(ecx, ax);
+			c.lea(eax, __[rcx - 48]);
+			c.cmp(ax, 9);
+			c.jbe(isDigit);
+			c.cmp(cx, 46);
+			c.jne(isOther);
+			c.mov(eax, 2);
+			c.jmp(isDone);
+			c.Label(ref isDigit);
+			c.mov(eax, 1);
+			c.jmp(isDone);
+			c.Label(ref isOther);
+			c.xor(eax, eax);
+			c.Label(ref isDone);
+			c.add(rsp, 0x28);
+			c.ret();
+		});
+
+		LiftedBlock second = lifted.Blocks[1];
+		using (Assert.Multiple())
+		{
+			await Assert.That(second.Parameters.Length).IsEqualTo(1);
+			await Assert.That(second.Exit.Value).IsSameReferenceAs(harness.Terms.Not(harness.Terms.Equal(second.Parameters[0], harness.Terms.Constant(46, 16))));
+			await Assert.That(lifted.Blocks[0].Exit.Edges.Single(e => e.Target == 1).Arguments.Single()).IsSameReferenceAs(lifted.Blocks[0].Effects[^1].Result);
+		}
+	}
+
+	/// <summary>
+	/// The machine code can look at a part of an address, and the address follows from the index. The block needs only a part of the
+	/// index then, which is no reason to forget the address.
+	/// </summary>
+	[Test]
+	public async Task APartOfANumberIsEnoughForAPartOfWhatFollowsFromIt()
+	{
+		ManagedMethod read = harness.AddStaticMethod("Read", harness.Game.Int32);
+		harness.Binary.AddMethod(read);
+		ulong address = harness.Binary.GetAddress(read)!.Value;
+		LiftedMethod lifted = harness.Lift(harness.AddStaticMethod("Run", harness.Game.Int32, harness.Game.Boolean), c =>
+		{
+			Label isZero = c.CreateLabel();
+			Label isDone = c.CreateLabel();
+			c.push(rbx);
+			c.sub(rsp, 0x20);
+			c.movzx(ebx, cl);
+			c.call(address);
+			c.movsxd(rcx, eax);
+			c.lea(r8, __[rcx * 8 + 0x20]);
+			c.xor(eax, eax);
+			c.test(ebx, ebx);
+			c.je(isDone);
+			c.cmp(r8w, 0x40);
+			c.jne(isZero);
+			c.mov(eax, 2);
+			c.jmp(isDone);
+			c.Label(ref isZero);
+			c.cmp(cl, 7);
+			c.sete(al);
+			c.movzx(eax, al);
+			c.Label(ref isDone);
+			c.add(rsp, 0x20);
+			c.pop(rbx);
+			c.ret();
+		});
+
+		await Assert.That(lifted.Blocks[1].Exit.Value!.Contains(TermContents.Inexpressible)).IsFalse();
+		await Assert.That(lifted.Blocks[1].Parameters.Length).IsEqualTo(1);
+	}
+
+	/// <summary>
 	/// The same field holds something else after a call, so what is known about it does not go on.
 	/// </summary>
 	[Test]

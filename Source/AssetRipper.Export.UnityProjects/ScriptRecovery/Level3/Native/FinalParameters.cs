@@ -63,15 +63,28 @@ internal sealed class FinalParameters
 		}
 		Dictionary<Term, Term> replacements = new(whole);
 		replacements.Add(terms.Memory(blocks[index].Number, 0), terms.Memory(index, 0));
+		// Of a place that follows from a parameter, the block needs only what it needs of the parameter.
+		Dictionary<Term, Term> incomplete = new(replacements);
+		foreach (BlockParameter parameter in entry.Parameters)
+		{
+			if (divided[parameter.Symbol] is { Count: > 0 } pieces)
+			{
+				incomplete.Add(parameter.Symbol, BlockEntry.GetValue(context, parameter.Source, pieces, parameter.Symbol.Width));
+			}
+		}
 		List<KnownPart> parts = [];
 		foreach (KnownPart part in entry.Parts)
 		{
 			if (FindParameter(part.Value) is not { } symbol)
 			{
 				// It can still follow from a parameter, but nobody uses the place if nobody needs that.
-				if (CanKeep(part.Value))
+				if (IsComplete(part.Value))
 				{
 					parts.Add(part with { Value = terms.Substitute(part.Value, replacements) });
+				}
+				else if (CanKeep(part.Value, incomplete) && FindDefined(terms.Substitute(part.Value, incomplete)) is { } value)
+				{
+					parts.Add(part with { Value = value });
 				}
 			}
 			else if (whole.Count > 0 && whole.ContainsKey(symbol))
@@ -88,15 +101,37 @@ internal sealed class FinalParameters
 		{
 			parts.RemoveAll(p => p.Location.Kind is StateLocationKind.Flag);
 		}
-		ImmutableArray<Term> nonNull = [.. entry.NonNull.Where(CanKeep).Select(t => terms.Substitute(t, replacements)).Distinct().OrderBy(t => t.Id)];
-		ImmutableArray<Term> conditions = [.. entry.Conditions.Where(CanKeep).Select(t => terms.Substitute(t, replacements)).Where(t => !t.IsConstant).Distinct().OrderBy(t => t.Id)];
-		ImmutableArray<Term> zeros = [.. entry.Zeros.Where(CanKeep).Select(t => terms.Substitute(t, replacements)).Where(t => !t.IsConstant).Distinct().OrderBy(t => t.Id)];
+		ImmutableArray<Term> nonNull = [.. entry.NonNull.Where(IsComplete).Select(t => terms.Substitute(t, replacements)).Distinct().OrderBy(t => t.Id)];
+		ImmutableArray<Term> conditions = [.. entry.Conditions.Where(IsComplete).Select(t => terms.Substitute(t, replacements)).Where(t => !t.IsConstant).Distinct().OrderBy(t => t.Id)];
+		ImmutableArray<Term> zeros = [.. entry.Zeros.Where(IsComplete).Select(t => terms.Substitute(t, replacements)).Where(t => !t.IsConstant).Distinct().OrderBy(t => t.Id)];
 		return entry with { Parameters = [.. parameters], Parts = [.. parts], Flags = hasFlags ? entry.Flags : ComparisonFlags.None, NonNull = nonNull, Conditions = conditions, Zeros = zeros };
 
-		bool CanKeep(Term term)
+		bool IsComplete(Term term)
 		{
-			return context.IsPortable(term) || replacements.ContainsKey(term) || (term.Kind is not TermKind.Symbol && !term.Arguments.IsEmpty && term.Arguments.All(CanKeep));
+			return CanKeep(term, replacements);
 		}
+
+		bool CanKeep(Term term, Dictionary<Term, Term> known)
+		{
+			return context.IsPortable(term) || known.ContainsKey(term) || (term.Kind is not TermKind.Symbol && !term.Arguments.IsEmpty && term.Arguments.All(a => CanKeep(a, known)));
+		}
+	}
+
+	/// <summary>
+	/// The lower bits of a value as far as they do not depend on anything undefined, or null if there are none. Every way into the block is
+	/// checked for exactly these.
+	/// </summary>
+	private Term? FindDefined(Term value)
+	{
+		for (int width = value.Width; width >= 8; width /= 2)
+		{
+			Term low = terms.Truncate(value, width);
+			if (!low.Contains(TermContents.Undefined))
+			{
+				return low;
+			}
+		}
+		return null;
 	}
 
 	/// <summary>

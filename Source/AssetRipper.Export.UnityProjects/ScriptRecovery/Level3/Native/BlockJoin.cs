@@ -240,7 +240,7 @@ internal sealed class BlockJoin
 			Term[] values = [.. own.Values.Select(v => Extend(part.Value, own.Parameter.Symbol, v))];
 			foreach ((BlockParameter number, Term[] counts) in parameters)
 			{
-				if (number != own.Parameter && number.Symbol.Width == 32 && FindRelation(values, counts) is { } relation)
+				if (number != own.Parameter && number.Symbol.Width == 32 && !IsMadeFrom(counts, own.Values) && FindRelation(values, counts) is { } relation)
 				{
 					parts[i] = part with { Value = relation.Apply(terms, number.Symbol) };
 					break;
@@ -249,6 +249,15 @@ internal sealed class BlockJoin
 		}
 		RelateLengths();
 		parameters.RemoveAll(p => !parts.Any(k => Mentions(k.Value, p.Parameter.Symbol)));
+	}
+
+	/// <summary>
+	/// Whether a number is another one plus something, on the only way into the block. Then the source has the other one, and it does not
+	/// follow from the sum: <c>c - 48</c> is made from <c>c</c>.
+	/// </summary>
+	private bool IsMadeFrom(Term[] numbers, Term[] others)
+	{
+		return ways.Length == 1 && numbers[0].Kind is TermKind.Linear && !others[0].IsConstant && others[0].Width <= numbers[0].Width && Mentions(numbers[0], others[0]);
 	}
 
 	/// <summary>

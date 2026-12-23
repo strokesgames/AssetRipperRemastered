@@ -50,7 +50,7 @@ internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, Imm
 		foreach (IGrouping<StateLocation, KnownPart> group in Parts.GroupBy(p => p.Location))
 		{
 			StateLocation location = group.Key;
-			Term value = GetValue(context, location, group);
+			Term value = GetValue(context, location, group, location.Width);
 			switch (location.Kind)
 			{
 				case StateLocationKind.General:
@@ -95,7 +95,11 @@ internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, Imm
 	/// <summary>
 	/// Puts the parts of a place together, with undefined bits between them.
 	/// </summary>
-	private static Term GetValue(LiftingContext context, StateLocation location, IEnumerable<KnownPart> parts)
+	/// <param name="context">The method.</param>
+	/// <param name="location">The place.</param>
+	/// <param name="parts">What is known, from the lowest to the highest bits.</param>
+	/// <param name="width">The number of bits from the lower end that matter.</param>
+	public static Term GetValue(LiftingContext context, StateLocation location, IEnumerable<KnownPart> parts, int width)
 	{
 		List<Term> pieces = [];
 		int end = 0;
@@ -108,9 +112,9 @@ internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, Imm
 			pieces.Add(part.Value);
 			end = part.Low + part.Value.Width;
 		}
-		if (end < location.Width)
+		if (end < width)
 		{
-			pieces.Add(context.Terms.Extract(context.GetUndefined(location), end, location.Width - end));
+			pieces.Add(context.Terms.Extract(context.GetUndefined(location), end, width - end));
 		}
 		pieces.Reverse();
 		return context.Terms.Concat([.. pieces]);
