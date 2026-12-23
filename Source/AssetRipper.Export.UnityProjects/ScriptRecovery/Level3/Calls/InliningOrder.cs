@@ -38,9 +38,13 @@ internal sealed class InliningOrder
 	public bool IsAllowed(ManagedMethod caller, CalleeMeaning callee)
 	{
 		ManagedMethod target = callee.Method.Method;
-		if (IsInLibrary(target.Owner))
+		if (target == caller)
 		{
-			// The class library and the engine are never written again.
+			return false;
+		}
+		if (IsInLibrary(target.Owner) && !IsInLibrary(caller.Owner))
+		{
+			// The class library and the engine are never written again, so nothing in them becomes a call of a script.
 			return true;
 		}
 		if (AutoProperties.IsAccessor(target.Definition))

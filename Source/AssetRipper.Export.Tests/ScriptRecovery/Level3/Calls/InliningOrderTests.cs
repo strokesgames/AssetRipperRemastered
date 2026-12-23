@@ -131,6 +131,28 @@ internal class InliningOrderTests
 		}
 	}
 
+	/// <summary>
+	/// <c>TextureId(int index) { this = new TextureId(index); }</c> came out of the engine. Libraries follow the same rules, or running
+	/// their recovered bodies says nothing.
+	/// </summary>
+	[Test]
+	public async Task ALibraryDoesNotCallItselfEither()
+	{
+		ManagedMethod constructor = fixture.Define(Game.Point, ".ctor", MethodAttributes.Public, null, [Game.Int32], (t, r) => null);
+		ManagedMethod other = fixture.Define(Game.Point, ".ctor", MethodAttributes.Public, null, [Game.Int64], (t, r) => null);
+		ManagedMethod small = Define(holder, "GetSmall", (t, r) => Load(t, r, hidden));
+		ManagedMethod large = Define(holder, "GetLarge", (t, r) => t.Add(Load(t, r, hidden), t.Constant(7, 32)));
+		Game.Scripts.Assembly!.Name = "UnityEngine.TestModule";
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(IsAllowed(constructor, constructor)).IsFalse();
+			await Assert.That(IsAllowed(constructor, other) || IsAllowed(other, constructor)).IsFalse();
+			await Assert.That(IsAllowed(large, small)).IsTrue();
+			await Assert.That(IsAllowed(small, large)).IsFalse();
+		}
+	}
+
 	private bool IsAllowed(ManagedMethod caller, ManagedMethod callee)
 	{
 		return order.IsAllowed(caller, fixture.Meanings[callee]);
