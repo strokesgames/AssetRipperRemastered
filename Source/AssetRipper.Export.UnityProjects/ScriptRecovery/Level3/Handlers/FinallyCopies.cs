@@ -118,10 +118,44 @@ internal sealed class FinallyCopies
 		{
 			return null;
 		}
+		first = copies.FindEarlierStart(graph, all, exits, first);
 		copies.cuts.Clear();
 		members.UnionWith(all);
 		entry = first;
 		return [.. exits];
+	}
+
+	/// <summary>
+	/// Adds the tests with which the <c>try</c> block starts. They cannot throw, so nothing in the tables shows them. But if the other way of
+	/// a test leads to a copy of the handler, too, it is in the block.
+	/// </summary>
+	/// <returns>The block with which the <c>try</c> block starts then.</returns>
+	private int FindEarlierStart(HandlerGraph graph, HashSet<int> all, List<FinallyExit> exits, int first)
+	{
+		while (graph.GetPredecessors(first).Where(p => !all.Contains(p)).ToArray() is [int previous])
+		{
+			LiftedBlock block = blocks[previous];
+			if (block.CanThrow || block.Exception is not null || block.Exit.Kind is not BlockExitKind.Branch)
+			{
+				break;
+			}
+			List<FinallyExit> found = [];
+			for (int i = 0; i < block.Exit.Edges.Length; i++)
+			{
+				if (block.Exit.Edges[i].Target != first && Compare(block, i, 0) is { } exit)
+				{
+					found.Add(exit);
+				}
+			}
+			if (found.Count != 1 || block.Exit.Edges.Count(e => e.Target == first) != 1)
+			{
+				break;
+			}
+			exits.AddRange(found);
+			all.Add(previous);
+			first = previous;
+		}
+		return first;
 	}
 
 	/// <summary>

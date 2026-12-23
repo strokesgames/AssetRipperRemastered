@@ -312,6 +312,32 @@ internal sealed class ProofSamplesWithHandlers
 	}
 
 	/// <summary>
+	/// <c>static void Maybe(Unit unit, bool isWanted) { try { if (isWanted) { unit.Tick(); } } finally { Unit.count = 1; } }</c>, where nothing
+	/// says that the test is in the <c>try</c> block.
+	/// </summary>
+	public ProofSample Maybe()
+	{
+		ManagedMethod method = samples.AddMethod("Maybe", samples.VoidType, game.Unit, game.Boolean);
+		return new ProofSample(method,
+			t =>
+			{
+				Term caught = Catch(t, 3);
+				return ProofSamples.Method(method, t,
+					FlowSamples.Block(t, 0, [], [], r => BlockExit.Branch(t.IsZero(t.Argument(1, game.Boolean)), new BlockEdge(2, []), new BlockEdge(1, []))),
+					Protect(FlowSamples.Block(t, 1, [], [], r =>
+					{
+						r.CheckNotNull(0, t.Argument(0, game.Unit));
+						r.VirtualCall(0, Tick, [t.Argument(0, game.Unit)]);
+						return BlockExit.Jump(new BlockEdge(2, []));
+					}), 3),
+					FlowSamples.Block(t, 2, [], [], r => SetCount(t, r, 1, BlockExit.Jump(new BlockEdge(4, [])))),
+					Handler(FlowSamples.Block(t, 3, [], [caught], r => SetCount(t, r, 1, BlockExit.Rethrow(caught))), caught),
+					FlowSamples.Block(t, 4, [], [], r => BlockExit.Return(null)));
+			},
+			[], [], _ => [], []);
+	}
+
+	/// <summary>
 	/// <c>static int Doubled(Unit unit) { int x = 5; try { unit.Tick(); x = Unit.count; unit.Tick(); } finally { Unit.count = x; } return x; }</c>,
 	/// where the handler for the first call knows that <c>x</c> is 5.
 	/// </summary>

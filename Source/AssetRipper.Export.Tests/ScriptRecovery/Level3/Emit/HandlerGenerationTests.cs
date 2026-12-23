@@ -49,6 +49,12 @@ internal class HandlerGenerationTests
 		await Assert.That(Print(samples.Nested())).IsEqualTo("try { try { P_0.Tick(); } finally { P_0.Tick(); } } catch { Unit.count = 5; }");
 	}
 
+	[Test]
+	public async Task ATestThatLeadsToACopyIsInTheBlock()
+	{
+		await Assert.That(Print(samples.Maybe())).IsEqualTo("try { if (P_1) { P_0.Tick(); } } finally { Unit.count = 1; }");
+	}
+
 	/// <summary>
 	/// If a way out of the block does something else, the handler is no <c>finally</c> block.
 	/// </summary>
