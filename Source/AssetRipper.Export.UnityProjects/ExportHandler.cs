@@ -81,6 +81,7 @@ public class ExportHandler
 		}
 		if (Settings.ImportSettings.ScriptContentLevel == ScriptContentLevel.Level3)
 		{
+			yield return new IndexerRecoveryProcessor();
 			yield return new Level3Processor(Settings);
 		}
 		if (Settings.ExportSettings.JustMakeItCompile)
