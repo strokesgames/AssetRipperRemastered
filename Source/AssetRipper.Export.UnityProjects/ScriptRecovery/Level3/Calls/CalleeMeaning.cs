@@ -79,6 +79,27 @@ internal sealed class CalleeMeaning
 	}
 
 	/// <summary>
+	/// Forgets what was only needed to lift the method. There are many thousand meanings, and they stay until the end.
+	/// </summary>
+	public void Trim()
+	{
+		Method.Terms.KeepOnly(
+		[
+			.. Arguments,
+			.. Memories.SelectMany(m => m).OfType<Term>(),
+			.. Method.Blocks.SelectMany(b => (IEnumerable<Term>)
+			[
+				.. b.Parameters,
+				.. b.KnownNonNull,
+				.. b.KnownConditions,
+				.. b.Effects.SelectMany(e => e.Arguments),
+				.. b.Exit.Edges.SelectMany(e => e.Arguments),
+				.. b.Exit.Value is { } value ? [value] : Array.Empty<Term>(),
+			]),
+		]);
+	}
+
+	/// <summary>
 	/// The values that the method reads from a memory.
 	/// </summary>
 	public IEnumerable<Term> GetLoads(Term memory)

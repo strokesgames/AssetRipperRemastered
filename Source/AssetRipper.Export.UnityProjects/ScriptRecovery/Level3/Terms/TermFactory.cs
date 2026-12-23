@@ -32,6 +32,7 @@ internal sealed class TermFactory
 	private readonly TermTable terms = new();
 	private readonly Dictionary<(Term, int, int), Term> slices = [];
 	private int undefinedCount;
+	private int lastId;
 
 	/// <summary>
 	/// The limits of the method.
@@ -109,7 +110,7 @@ internal sealed class TermFactory
 		{
 			return existing;
 		}
-		Term candidate = new(kind, width, value, tag, [.. arguments], [.. factors], terms.Count + 1);
+		Term candidate = new(kind, width, value, tag, [.. arguments], [.. factors], lastId + 1);
 		if (candidate.Depth > Limits.TermDepth)
 		{
 			throw new StubException(StubReason.TermDepthLimit);
@@ -119,7 +120,33 @@ internal sealed class TermFactory
 			throw new StubException(StubReason.TermLimit);
 		}
 		terms.Add(hash, candidate);
+		lastId++;
 		return candidate;
+	}
+
+	/// <summary>
+	/// Forgets all terms but some and what they consist of. Most terms are only needed while a method is lifted.
+	/// </summary>
+	/// <remarks>
+	/// Nothing may use one of the others any more, because the same operation then gives another object. No number is used twice.
+	/// </remarks>
+	/// <param name="roots">The terms to keep.</param>
+	public void KeepOnly(IEnumerable<Term> roots)
+	{
+		HashSet<Term> kept = [];
+		Stack<Term> pending = new(roots);
+		while (pending.TryPop(out Term? term))
+		{
+			if (kept.Add(term))
+			{
+				foreach (Term argument in term.Arguments)
+				{
+					pending.Push(argument);
+				}
+			}
+		}
+		terms.KeepOnly(kept);
+		slices.Clear();
 	}
 
 	/// <inheritdoc cref="Intern(TermKind, int, UInt128, object?, ReadOnlySpan{Term}, ReadOnlySpan{UInt128})"/>

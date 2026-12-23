@@ -88,7 +88,13 @@ internal sealed class CalleeSummaries : ICalleeSummaries
 				return null;
 			}
 			LiftedMethod lifted = lifter.Lift(method, code, new TermFactory(limits));
-			return lifted.Blocks.Length <= MaximumBlocks && LiftedMethodValidator.FindProblem(lifted) is null ? new CalleeMeaning(lifted) : null;
+			if (lifted.Blocks.Length > MaximumBlocks || LiftedMethodValidator.FindProblem(lifted) is not null)
+			{
+				return null;
+			}
+			CalleeMeaning meaning = new(lifted);
+			meaning.Trim();
+			return meaning;
 		}
 		catch (StubException)
 		{
