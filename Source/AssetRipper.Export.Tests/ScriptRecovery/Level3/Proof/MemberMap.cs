@@ -118,8 +118,10 @@ internal sealed class MemberMap
 		{
 			return null;
 		}
-		// Builds for different targets can have a type in different assemblies of the class library.
-		return Single(candidates.Where(c => c.DeclaringModule?.Assembly?.Name == definition.DeclaringModule?.Assembly?.Name)) ?? Single(candidates);
+		// Builds for different targets can have a type in different assemblies of the class library. A type that the compiler made has a
+		// number for a name, so in another assembly it is another type.
+		TypeDefinition? sameAssembly = Single(candidates.Where(c => c.DeclaringModule?.Assembly?.Name == definition.DeclaringModule?.Assembly?.Name));
+		return sameAssembly ?? (definition.FullName.Contains('<', StringComparison.Ordinal) ? null : Single(candidates));
 	}
 
 	private ManagedMethod? FindMethod(ManagedMethod method)

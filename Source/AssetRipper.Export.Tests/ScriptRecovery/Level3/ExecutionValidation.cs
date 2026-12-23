@@ -31,12 +31,29 @@ internal class ExecutionValidation
 		["System.UInt64 Truth.Conversions::FloatToUnsignedLong(System.Single)"] = "no rule says what a negative number becomes. The recovered body has what the processor of the build does",
 	};
 
+	private const string InfinityAsNumber = "IL2CPP makes the smallest number of infinity on ARM64, as x86 processors do, and this runtime makes the largest one of it";
+
 	/// <summary>
 	/// The same for builds for ARM64 only.
 	/// </summary>
 	private static readonly Dictionary<string, string> KnownArm64Differences = new(StringComparer.Ordinal)
 	{
 		["System.Void Corpus.Core.InventoryEntry::set_Weight(System.Single)"] = "the native compiler uses an instruction for Mathf.Max(0, x) that makes 0 of -0. The recovered body does the same",
+		["System.Int16 Truth.Conversions::FloatToShort(System.Single)"] = InfinityAsNumber,
+		["System.Int32 Truth.Calls::Over(System.Double)"] = InfinityAsNumber,
+		["System.Int32 Truth.Calls::Over(System.Single)"] = InfinityAsNumber,
+		["System.Int32 Truth.Casts::PatternChain(System.Object)"] = InfinityAsNumber,
+		["System.Int32 Truth.Conversions::DoubleToInt(System.Double)"] = InfinityAsNumber,
+		["System.Int32 Truth.Conversions::FloatToInt(System.Single)"] = InfinityAsNumber,
+		["System.Int32 Truth.Floats::FloorToInt(System.Single)"] = InfinityAsNumber,
+		["System.Int32 Truth.Oddities::StaticMixed(System.Single, System.Int32, System.Double, System.Int64, System.Byte)"] = InfinityAsNumber,
+		["System.Int32 Truth.Structures::ReadAfterOthers(System.Int32, System.Single, Truth.ThreeFloats, System.Int32)"] = InfinityAsNumber,
+		["System.Int32 Truth.Structures::ReadTwoStructures(Truth.OneInt, Truth.OneFloat, Truth.TwoTexts)"] = InfinityAsNumber,
+		["System.Int32 Truth.TruthBehaviour::FloorOf(System.Single)"] = InfinityAsNumber,
+		["System.Int64 Truth.Conversions::DoubleToLong(System.Double)"] = InfinityAsNumber,
+		["System.Int64 Truth.Conversions::FloatToLong(System.Single)"] = InfinityAsNumber,
+		["System.Int64 Truth.Oddities::MixedArguments(System.Int32, System.Single, System.Int64, System.Double, System.String, System.Boolean, System.Int16)"] = InfinityAsNumber,
+		["UnityEngine.Vector3Int Truth.TruthBehaviour::CellOf(UnityEngine.Vector3)"] = InfinityAsNumber,
 	};
 
 	/// <summary>
@@ -52,6 +69,8 @@ internal class ExecutionValidation
 		["System.Void Truth.Loops::NestedOuterExit(System.Int32)"] = "the question for 1 is always answered with yes, so more than one outer round never comes. The rounds are counted right",
 		["System.Int32 Truth.Loops::MaxOf(System.Int32)"] = "each number is larger than the one before, so the old maximum never stays",
 		["System.Int32 Truth.Loops::Product(System.Int32)"] = "it multiplies four numbers per round and chooses those of the last round. Two of the choices always go the same way",
+		["System.Int32 Truth.Switches::InLoop(System.Int32)"] = "the question for 0 is always answered with no, so the state is never 1, 3 or 4. The states follow each other as in the source",
+		["System.Int32 Truth.HardSwitches::TableLong(System.Int64)"] = "it first tests whether the number is less than 5 without a sign, and then the cases one by one. The compiler of the original never uses its first case for them",
 		["System.Void Corpus.GameController::FixedUpdate()"] = "a position becomes a Vector2 with a constructor and not with the conversion of Vector3, and the rays of random values hit nothing",
 		["System.Void Truth.HardLoops::LoopUntilDone()"] = "it stores a flag that it has read once before the loop and that is always false behind it",
 	};

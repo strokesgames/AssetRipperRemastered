@@ -172,6 +172,7 @@ internal sealed class WorldComparer(RandomWorld first, RandomWorld second)
 			double x => $"{x:R}",
 			string x => $"\"{x}\"",
 			TypeInitializationException { InnerException: { } inner } x => $"{x.GetType().Name} of {x.TypeName} because of {inner.GetType().Name} at {inner.StackTrace?.Split('\n')[0].Trim()}",
+			Exception x => $"{x.GetType().Name} ({x.Message.Split('\n')[0].Trim()})",
 			_ when value.GetType().IsPrimitive || value.GetType().IsEnum => $"{value}",
 			_ => value.GetType().Name,
 		};

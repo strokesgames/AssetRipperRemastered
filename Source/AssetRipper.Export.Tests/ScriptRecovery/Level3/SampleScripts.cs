@@ -1,3 +1,4 @@
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3;
@@ -20,13 +21,15 @@ internal static class SampleScripts
 	private const string SharedCode = "the binary has one copy of two methods with the same code, and only the other one can be named here";
 
 	/// <summary>
-	/// The number of recovered methods of each build. It may only grow.
+	/// The number of recovered methods of each build, by <see cref="ReviewedBody.GetBuildName"/>. It may only grow.
 	/// </summary>
-	public static Dictionary<(string Version, bool IsWindows), int> ExpectedCounts { get; } = new()
+	public static Dictionary<string, int> ExpectedCounts { get; } = new(StringComparer.Ordinal)
 	{
-		[("2022.3.62f3", true)] = 1955,
-		[("2022.3.62f3", false)] = 1946,
-		[("6000.0.79f1", false)] = 1883,
+		["2022.3.62f3 Windows"] = 1955,
+		["2022.3.62f3"] = 1946,
+		["2022.3.62f3 ARM64"] = 1896,
+		["6000.0.79f1"] = 1883,
+		["6000.0.79f1 ARM64"] = 1834,
 	};
 
 	/// <summary>

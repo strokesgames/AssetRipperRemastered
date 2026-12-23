@@ -141,6 +141,7 @@ internal class Level3Validation
 		using (Assert.Multiple())
 		{
 			await Assert.That(report.EngineAvailable).IsTrue().Because(report.EngineNote ?? "");
+			string name = ReviewedBody.GetBuildName(build.Version, build.IsWindows, build.IsArm64);
 			if (isSample)
 			{
 				// ExecutionValidation runs the bodies that are undecided here.
@@ -148,11 +149,11 @@ internal class Level3Validation
 			}
 			else
 			{
-				string name = ReviewedBody.GetBuildName(build.Version, build.IsWindows, build.IsArm64);
 				await Assert.That(gate.FindProblems(ReviewedBodies.Where(b => b.Builds.Contains(name)).Select(b => b.Method))).IsEmpty();
 				await Assert.That(report.RefusedBodies).IsEmpty().Because("a body of the pattern matcher that is refused is a body that was recovered before");
 			}
-			int expectedCount = build.IsArm64 ? ExpectedArm64Counts.GetValueOrDefault(build.Version) : (isSample ? SampleScripts.ExpectedCounts : ExpectedCounts).GetValueOrDefault((build.Version, build.IsWindows));
+			int expectedCount = isSample ? SampleScripts.ExpectedCounts.GetValueOrDefault(name)
+				: build.IsArm64 ? ExpectedArm64Counts.GetValueOrDefault(build.Version) : ExpectedCounts.GetValueOrDefault((build.Version, build.IsWindows));
 			await Assert.That(report.MethodsByConfidence.Where(p => p.Key is not RecoveryConfidence.Stub).Sum(p => p.Value)).IsGreaterThanOrEqualTo(expectedCount);
 			await Assert.That(withHandler).IsNotEmpty();
 			foreach (string method in withHandler)
