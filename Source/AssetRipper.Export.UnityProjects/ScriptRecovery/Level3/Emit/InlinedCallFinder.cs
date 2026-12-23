@@ -191,11 +191,16 @@ internal sealed class InlinedCallFinder
 	/// </summary>
 	private InlinedRegion? FindBestRegion(LiftedMethod method, InlinedCallSearch search, EmissionRules rules, HiddenMember hidden)
 	{
+		return search.GetRegion(method, hidden, reads => FindBestRegionAnew(method, reads, search, rules, hidden));
+	}
+
+	private InlinedRegion? FindBestRegionAnew(LiftedMethod method, BlockReads reads, InlinedCallSearch search, EmissionRules rules, HiddenMember hidden)
+	{
 		InlinedRegion? best = null;
 		bool isAmbiguous = false;
 		foreach (CalleeMeaning callee in FindCandidates(method, hidden))
 		{
-			if (RegionMatcher.Find(method, rules, summaries, search.Calls, hidden, callee) is not { } found)
+			if (RegionMatcher.Find(method, reads, rules, summaries, search.Calls, hidden, callee) is not { } found)
 			{
 				continue;
 			}

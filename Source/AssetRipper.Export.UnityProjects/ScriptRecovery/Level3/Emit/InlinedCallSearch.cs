@@ -12,6 +12,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal sealed class InlinedCallSearch
 {
 	private readonly Dictionary<(LiftedBlock Block, HiddenMember Place), InlinedCode?> codes = [];
+	private readonly Dictionary<HiddenMember, BlockReads> withoutRegions = [];
 	private readonly Dictionary<LiftedMethod, LiftedMethod> restored = [];
 
 	/// <summary>
@@ -38,6 +39,30 @@ internal sealed class InlinedCallSearch
 			codes.Add((block, place), code);
 		}
 		return code;
+	}
+
+	/// <summary>
+	/// The code with branches around a place that belongs to another method, or null.
+	/// </summary>
+	/// <remarks>
+	/// Most places have none, and it takes long to find that out. It is still true after a change of blocks that nobody has looked at.
+	/// </remarks>
+	/// <param name="method">The method.</param>
+	/// <param name="place">The place.</param>
+	/// <param name="find">Looks for it and notes the blocks that it needs.</param>
+	public InlinedRegion? GetRegion(LiftedMethod method, HiddenMember place, Func<BlockReads, InlinedRegion?> find)
+	{
+		if (withoutRegions.TryGetValue(place, out BlockReads? known) && known.AreSame(method))
+		{
+			return null;
+		}
+		BlockReads reads = new(method);
+		InlinedRegion? region = find(reads);
+		if (region is null)
+		{
+			withoutRegions[place] = reads;
+		}
+		return region;
 	}
 
 	/// <summary>

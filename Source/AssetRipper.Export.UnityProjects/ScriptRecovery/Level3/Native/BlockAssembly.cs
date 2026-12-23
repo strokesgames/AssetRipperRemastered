@@ -144,7 +144,8 @@ internal sealed class BlockAssembly
 	/// </summary>
 	private bool IsKnownOnEntry(int index, Term value)
 	{
-		return value.Kind is not (TermKind.Result or TermKind.MemoryUpdate) && (value.Kind is not TermKind.Memory || value == terms.Memory(index, 0)) && value.Arguments.All(a => IsKnownOnEntry(index, a));
+		Term memory = terms.Memory(index, 0);
+		return !TermSearch.Exists(value, v => v.Kind is TermKind.Result or TermKind.MemoryUpdate || (v.Kind is TermKind.Memory && v != memory));
 	}
 
 	/// <summary>

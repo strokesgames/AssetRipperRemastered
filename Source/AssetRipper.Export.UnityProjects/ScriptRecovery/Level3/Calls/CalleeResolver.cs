@@ -23,12 +23,17 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 /// </remarks>
 internal sealed class CalleeResolver : ICalleeResolver
 {
+	/// <summary>
+	/// How many methods keep their placement.
+	/// </summary>
+	private const int MaximumPlacements = 16384;
+
 	private readonly ManagedModel model;
 	private readonly IGameMethods methods;
 	private readonly ICallingConvention convention;
 	private readonly IAccessRules access;
 	private readonly IConstantFunctions? constants;
-	private readonly ConcurrentDictionary<ManagedMethod, MethodPlacement?> placements = new();
+	private readonly RecentAnswers<ManagedMethod, MethodPlacement?> placements = new(MaximumPlacements);
 	private readonly ConcurrentDictionary<ulong, FoldedMethods> foldedMethods = new();
 
 	/// <param name="model">The types.</param>
@@ -408,7 +413,7 @@ internal sealed class CalleeResolver : ICalleeResolver
 	/// </summary>
 	private MethodPlacement? GetPlacement(ManagedMethod method)
 	{
-		return placements.GetOrAdd(method, FindPlacement);
+		return placements.TryGet(method, out MethodPlacement? placement) ? placement : placements.Add(method, FindPlacement(method));
 	}
 
 	private MethodPlacement? FindPlacement(ManagedMethod method)

@@ -25,6 +25,7 @@ internal sealed class RegionMatcher
 {
 	private const int MaximumPathCount = 32;
 	private readonly LiftedMethod method;
+	private readonly BlockReads reads;
 	private readonly TermFactory terms;
 	private readonly EmissionRules rules;
 	private readonly ICalleeSummaries summaries;
@@ -34,9 +35,10 @@ internal sealed class RegionMatcher
 
 	private ManagedMethod Target => callee.Method.Method;
 
-	private RegionMatcher(LiftedMethod method, EmissionRules rules, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, CalleeMeaning callee, LiftedBlock block)
+	private RegionMatcher(LiftedMethod method, BlockReads reads, EmissionRules rules, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, CalleeMeaning callee, LiftedBlock block)
 	{
 		this.method = method;
+		this.reads = reads;
 		this.rules = rules;
 		this.summaries = summaries;
 		this.calls = calls;
@@ -49,13 +51,14 @@ internal sealed class RegionMatcher
 	/// Finds the code around the use of a hidden member.
 	/// </summary>
 	/// <param name="method">The method to look in.</param>
+	/// <param name="reads">Notes which of its blocks the result depends on.</param>
 	/// <param name="rules">What its source can name.</param>
 	/// <param name="summaries">What methods do.</param>
 	/// <param name="calls">The methods that the machine code calls.</param>
 	/// <param name="hidden">The use, which has to be a part of the code.</param>
 	/// <param name="callee">The method to look for.</param>
 	/// <returns>The caller with a call in place of the code, or null.</returns>
-	public static InlinedRegion? Find(LiftedMethod method, EmissionRules rules, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, HiddenMember hidden, CalleeMeaning callee)
+	public static InlinedRegion? Find(LiftedMethod method, BlockReads reads, EmissionRules rules, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, HiddenMember hidden, CalleeMeaning callee)
 	{
 		if (callee.Method.Blocks.Length < 2)
 		{
@@ -65,8 +68,8 @@ internal sealed class RegionMatcher
 		bool isHere = hidden.Member is ManagedType || hidden.Constructed is not null;
 		foreach (int index in isHere ? [hidden.Block] : FindBlocksBefore(method, hidden.Block, callee.Method.Blocks.Length))
 		{
-			RegionMatcher matcher = new(method, rules, summaries, calls, callee, method.Blocks[index]);
-			int end = method.Blocks[index].Effects.Length;
+			RegionMatcher matcher = new(method, reads, rules, summaries, calls, callee, reads.Get(index));
+			int end = matcher.block.Effects.Length;
 			for (int start = isHere ? hidden.Effect : 0; start <= (isHere ? hidden.Effect : end); start++)
 			{
 				try
@@ -254,7 +257,7 @@ internal sealed class RegionMatcher
 
 		void CompareNext(int index, BlockEdge edge, bool isRepeated)
 		{
-			LiftedBlock next = method.Blocks[edge.Target];
+			LiftedBlock next = reads.Get(edge.Target);
 			TermSubstitution parameters = new(terms);
 			for (int i = 0; i < next.Parameters.Length; i++)
 			{
@@ -310,7 +313,7 @@ internal sealed class RegionMatcher
 				// The caller can go on in different ways for true and false.
 				paths.Decide(terms.Truncate(value!, 1));
 			}
-			RegionWalk walk = new(method, block.Index, paths.Conditions);
+			RegionWalk walk = new(method, reads, block.Index, paths.Conditions);
 			List<Effect> effects = [.. recorder.Effects.Where(e => !RegionWalk.DoesNothing(paths.Conditions, e))];
 			bool isChanged = places.Any(p => p.Value.Value != arguments[p.Key]);
 			if (ending is null || isChanged || !walk.Follow(effects))

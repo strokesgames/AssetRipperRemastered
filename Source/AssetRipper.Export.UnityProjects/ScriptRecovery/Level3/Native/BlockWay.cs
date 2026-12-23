@@ -105,7 +105,7 @@ internal sealed class BlockWay
 		AreVariablesExposed = previous.AreVariablesExposed;
 		StackRuns = [.. previous.Parts.Where(p => p.Location.Kind is StateLocationKind.Stack).Select(p => (p.Location.Position, p.Location.Position + p.Value.Width / 8))];
 		Flags = previous.Flags;
-		FlagWidth = previous.Parts.FirstOrDefault(p => p.Location.Kind is StateLocationKind.Flag)?.Location.Width ?? 0;
+		FlagWidth = previous.Parts.FirstOrDefault(p => p.Location.Kind is StateLocationKind.Flag).Location.Width;
 	}
 
 	/// <summary>
@@ -179,7 +179,7 @@ internal sealed class BlockWay
 
 	private Term? FindPart(StateLocation location)
 	{
-		if (parts.TryGetValue(location, out KnownPart? part))
+		if (parts.TryGetValue(location, out KnownPart part))
 		{
 			return part.Value;
 		}

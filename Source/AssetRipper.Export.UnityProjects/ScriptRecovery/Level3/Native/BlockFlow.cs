@@ -20,5 +20,5 @@ internal sealed record BlockFlow(BlockExitKind Kind, Term? Value, ImmutableArray
 	/// <summary>
 	/// All ways out of the block, first those to the handler, which is written behind everything else.
 	/// </summary>
-	public IEnumerable<FlowEdge> AllEdges => Throws.Select(t => t.Edge).Concat(Edges);
+	public ImmutableArray<FlowEdge> AllEdges => Throws.IsEmpty ? Edges : [.. Throws.Select(t => t.Edge), .. Edges];
 }

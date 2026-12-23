@@ -190,7 +190,7 @@ internal sealed class BlockExceptions
 		return effect.Kind switch
 		{
 			EffectKind.NullCheck => effect.Arguments[0],
-			EffectKind.ThrowIf => FindArray(effect.Arguments[0]),
+			EffectKind.ThrowIf => FindArray(effect.Arguments[0], []),
 			_ => null,
 		};
 	}
@@ -198,9 +198,9 @@ internal sealed class BlockExceptions
 	/// <summary>
 	/// The first array whose length a condition compares, or null.
 	/// </summary>
-	private static Term? FindArray(Term condition)
+	private static Term? FindArray(Term condition, HashSet<Term> visited)
 	{
-		return condition.Kind is TermKind.ArrayLength ? condition.Arguments[0] : condition.Arguments.Select(FindArray).FirstOrDefault(a => a is not null);
+		return condition.Kind is TermKind.ArrayLength ? condition.Arguments[0] : condition.Arguments.Where(visited.Add).Select(a => FindArray(a, visited)).FirstOrDefault(a => a is not null);
 	}
 
 	private int CountThrowing()

@@ -18,7 +18,12 @@ internal abstract class CallingConventionBase : ICallingConvention
 	/// </summary>
 	protected const int WordSize = 8;
 
-	private readonly ConcurrentDictionary<ManagedMethod, MethodPlacement> placements = new();
+	/// <summary>
+	/// How many methods keep their placement. Without that, a large game would have hundreds of thousands.
+	/// </summary>
+	private const int MaximumPlacements = 16384;
+
+	private readonly RecentAnswers<ManagedMethod, MethodPlacement> placements = new(MaximumPlacements);
 	private readonly ITypeLayout layout;
 	private readonly Func<ManagedMethod, bool> usesFullySharedCode;
 
@@ -41,7 +46,7 @@ internal abstract class CallingConventionBase : ICallingConvention
 	/// <inheritdoc/>
 	public MethodPlacement GetPlacement(ManagedMethod method)
 	{
-		if (!placements.TryGetValue(method, out MethodPlacement? placement))
+		if (!placements.TryGet(method, out MethodPlacement? placement))
 		{
 			bool isOpen = method.Owner.HasGenericParameters || method.GenericArguments.Any(a => a.HasGenericParameters)
 				|| method.GenericArguments.Length != method.Definition.GenericParameters.Count;
@@ -49,7 +54,7 @@ internal abstract class CallingConventionBase : ICallingConvention
 			{
 				throw new StubException(StubReason.GenericCode, method.ToString());
 			}
-			placement = placements.GetOrAdd(method, Place(method));
+			placement = placements.Add(method, Place(method));
 		}
 		return placement;
 	}

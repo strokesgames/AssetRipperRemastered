@@ -183,7 +183,7 @@ internal sealed class BlockDiscovery
 			{
 				return block.Evaluator.Run(block.Address, IsBoundary);
 			}
-			catch (SeparationException exception) when (exception.Address != block.Address && context.TrySeparate?.Invoke(exception) is true)
+			catch (SeparationException exception) when ((exception.IsBehind || exception.Address != block.Address) && context.TrySeparate?.Invoke(exception) is true)
 			{
 				context.Variables.RestartAt(variables);
 				block.Evaluator = new NativeEvaluator(context, block.Number, block.Entry);

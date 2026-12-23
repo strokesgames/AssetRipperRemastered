@@ -13,7 +13,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// </remarks>
 internal sealed class RegionWalk
 {
-	private readonly LiftedMethod method;
+	private readonly BlockReads reads;
 	private readonly TermFactory terms;
 	private readonly PathConditions conditions;
 	private readonly int start;
@@ -45,17 +45,18 @@ internal sealed class RegionWalk
 	public IEnumerable<RegionWalk> Stops => Enumerable.Reverse(stops).Prepend(this);
 
 	/// <param name="method">The method.</param>
+	/// <param name="reads">Notes the blocks through which the walk goes.</param>
 	/// <param name="start">The number of the block where the walk begins.</param>
 	/// <param name="conditions">What is known on the path.</param>
-	public RegionWalk(LiftedMethod method, int start, PathConditions conditions)
+	public RegionWalk(LiftedMethod method, BlockReads reads, int start, PathConditions conditions)
 	{
 		passed = [];
-		this.method = method;
+		this.reads = reads;
 		this.start = start;
 		this.conditions = conditions;
 		terms = method.Terms;
 		values = new TermSubstitution(terms);
-		Block = method.Blocks[start];
+		Block = reads.Get(start);
 		recorder = CreateRecorder(Block);
 		original = CreateRecorder(Block);
 	}
@@ -65,7 +66,7 @@ internal sealed class RegionWalk
 	/// </summary>
 	private RegionWalk(RegionWalk other)
 	{
-		method = other.method;
+		reads = other.reads;
 		terms = other.terms;
 		conditions = other.conditions;
 		recorder = other.recorder;
@@ -191,7 +192,7 @@ internal sealed class RegionWalk
 	/// </summary>
 	private bool HasSameHandler()
 	{
-		BlockEdge? first = method.Blocks[start].Handler;
+		BlockEdge? first = reads.Get(start).Handler;
 		return Block.Index == start || (first is null ? Block.Handler is null
 			: Block.Handler is { } handler && handler.Target == first.Target && handler.Arguments.Select(Substitute).SequenceEqual(first.Arguments));
 	}
@@ -236,7 +237,7 @@ internal sealed class RegionWalk
 	private void Enter(BlockEdge edge)
 	{
 		passed.Add(Block.Index);
-		LiftedBlock next = method.Blocks[edge.Target];
+		LiftedBlock next = reads.Get(edge.Target);
 		TermSubstitution parameters = new(terms);
 		for (int i = 0; i < next.Parameters.Length; i++)
 		{

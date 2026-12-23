@@ -301,13 +301,8 @@ internal sealed class HandlerBuilder
 		LiftedBlock block = blocks[entry];
 		bool isUsed = block.Effects.SelectMany(e => e.Arguments).Concat(block.Exit.Edges.SelectMany(e => e.Arguments))
 			.Concat(block.Exit is { Value: { } value, Kind: not BlockExitKind.Rethrow } ? [value] : [])
-			.Any(t => Mentions(t, block.Exception!));
+			.Any(t => TermSearch.Mentions(t, block.Exception!));
 		return isUsed ? model.ExceptionType : model.ObjectType;
-	}
-
-	private static bool Mentions(Term term, Term wanted)
-	{
-		return term == wanted || term.Arguments.Any(a => Mentions(a, wanted));
 	}
 
 	/// <summary>
@@ -376,7 +371,7 @@ internal sealed class HandlerBuilder
 				}
 				BlockEdge start = edge with { Arguments = [.. edge.Arguments.Select(a => terms.Substitute(a, own))] };
 				blocks.Add(new LiftedBlock(number, handler.Address, parameters, [exception], [], [], BlockExit.Jump(start)) { Exception = exception });
-				bool isUsed = start.Arguments.Any(a => Mentions(a, exception)) || type != model.ExceptionType;
+				bool isUsed = start.Arguments.Any(a => TermSearch.Mentions(a, exception)) || type != model.ExceptionType;
 				region.Clauses.Add(new PlannedClause(isUsed ? type : model.ObjectType, number));
 				sources.Add(number, region.Handler);
 				NameTypes(exception, type, start);

@@ -430,6 +430,6 @@ internal sealed class FinallyCopies
 	/// </summary>
 	private bool IsFromWalk(Term term)
 	{
-		return (term.Kind is TermKind.Result or TermKind.Memory && term.Value >> 32 == (UInt128)number) || handler.Parameters.Contains(term) || term == handler.Exception || term.Arguments.Any(IsFromWalk);
+		return TermSearch.Exists(term, t => (t.Kind is TermKind.Result or TermKind.Memory && t.Value >> 32 == (UInt128)number) || handler.Parameters.Contains(t) || t == handler.Exception);
 	}
 }

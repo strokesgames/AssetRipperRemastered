@@ -36,7 +36,8 @@ internal sealed class TermPattern
 	public bool TryMatch(Term own, Term other)
 	{
 		Term?[] before = [.. values];
-		if (Match(own, other))
+		// Terms share their parts, and a pair that was the same once is the same again.
+		if (Match(own, other, []))
 		{
 			return true;
 		}
@@ -73,7 +74,7 @@ internal sealed class TermPattern
 		return terms.Substitute(own, known);
 	}
 
-	private bool Match(Term own, Term other)
+	private bool Match(Term own, Term other, HashSet<(Term, Term)> matched)
 	{
 		int parameter = handler.Parameters.IndexOf(own);
 		if (parameter >= 0)
@@ -94,6 +95,15 @@ internal sealed class TermPattern
 		{
 			return false;
 		}
-		return own.Arguments.Zip(other.Arguments).All(p => Match(p.First, p.Second));
+		if (matched.Contains((own, other)))
+		{
+			return true;
+		}
+		bool result = own.Arguments.Zip(other.Arguments).All(p => Match(p.First, p.Second, matched));
+		if (result)
+		{
+			matched.Add((own, other));
+		}
+		return result;
 	}
 }

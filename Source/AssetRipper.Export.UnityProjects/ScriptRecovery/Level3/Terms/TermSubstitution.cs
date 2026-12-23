@@ -16,15 +16,17 @@ internal sealed class TermSubstitution
 	private readonly TermFactory factory;
 	private readonly Dictionary<Term, Term> replacements;
 
+	// Most substitutions are never applied, so the next two are only created when they are needed.
+
 	/// <summary>
 	/// The result for each term with operands that was looked at, also if it was not changed.
 	/// </summary>
-	private readonly Dictionary<Term, Term> results = [];
+	private Dictionary<Term, Term>? results;
 
 	/// <summary>
 	/// The terms without operands that were looked at and not replaced.
 	/// </summary>
-	private readonly HashSet<Term> leaves = [];
+	private HashSet<Term>? leaves;
 
 	/// <summary>
 	/// The lowest number of a term that is replaced. A term is created after its parts, so an older one stays as it is.
@@ -74,12 +76,12 @@ internal sealed class TermSubstitution
 	public void Set(Term term, Term replacement)
 	{
 		bool isNew = !replacements.TryGetValue(term, out Term? previous);
-		previous ??= results.GetValueOrDefault(term) ?? (leaves.Contains(term) ? term : null);
+		previous ??= results?.GetValueOrDefault(term) ?? (leaves?.Contains(term) is true ? term : null);
 		// The result of a term that was looked at is a part of other results. Nobody has noted whether an older one was.
 		if (previous is not null ? previous != replacement : term.Id < oldest)
 		{
-			results.Clear();
-			leaves.Clear();
+			results?.Clear();
+			leaves?.Clear();
 			oldest = int.Min(oldest, term.Id);
 		}
 		if (isNew || previous != replacement)
@@ -106,10 +108,10 @@ internal sealed class TermSubstitution
 		ImmutableArray<Term> arguments = term.Arguments;
 		if (arguments.IsEmpty)
 		{
-			leaves.Add(term);
+			(leaves ??= []).Add(term);
 			return term;
 		}
-		if (results.TryGetValue(term, out result))
+		if (results is not null && results.TryGetValue(term, out result))
 		{
 			return result;
 		}
@@ -127,7 +129,7 @@ internal sealed class TermSubstitution
 			}
 		}
 		result = changed is null ? term : TermRules.Rebuild(factory, term, ImmutableCollectionsMarshal.AsImmutableArray(changed));
-		results.Add(term, result);
+		(results ??= []).Add(term, result);
 		return result;
 	}
 }

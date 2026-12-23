@@ -182,12 +182,12 @@ internal static class LiftedMethodValidator
 	/// </summary>
 	private static bool IsKnownOnEntry(Term term)
 	{
-		return term.Kind is not (TermKind.Result or TermKind.MemoryUpdate) && (term.Kind is not TermKind.Memory || (term.Value & uint.MaxValue) == 0) && term.Arguments.All(IsKnownOnEntry);
+		return !TermSearch.Exists(term, t => t.Kind is TermKind.Result or TermKind.MemoryUpdate || (t.Kind is TermKind.Memory && (t.Value & uint.MaxValue) != 0));
 	}
 
 	private static bool ContainsMemory(Term term)
 	{
-		return term.Kind is TermKind.Memory or TermKind.MemoryUpdate || term.Arguments.Any(ContainsMemory);
+		return TermSearch.Exists(term, t => t.Kind is TermKind.Memory or TermKind.MemoryUpdate);
 	}
 
 	private static string? FindProblem(LiftedMethod method, LiftedBlock block, HashSet<Term> visited)

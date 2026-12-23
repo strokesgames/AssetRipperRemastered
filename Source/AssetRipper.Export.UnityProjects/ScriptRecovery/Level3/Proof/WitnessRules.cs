@@ -126,7 +126,7 @@ internal static class WitnessRules
 
 	private static bool ContainsMemory(Term term)
 	{
-		return term.Kind is TermKind.Memory or TermKind.MemoryUpdate || term.Arguments.Any(ContainsMemory);
+		return TermSearch.Exists(term, t => t.Kind is TermKind.Memory or TermKind.MemoryUpdate);
 	}
 
 	private static string? FindProblemWithCalls(IlCode code, Witness witness)

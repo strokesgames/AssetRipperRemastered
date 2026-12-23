@@ -1,8 +1,8 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native.Arm64;
 using Iced.Intel;
 using System.Buffers.Binary;
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
@@ -16,6 +16,12 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 internal sealed class CodeRunReader
 {
 	private const int MaximumInstructions = 64;
+
+	/// <summary>
+	/// How many runs are kept. Most are read a few times in a row while somebody finds out what a function does.
+	/// </summary>
+	private const int MaximumRuns = 8192;
+
 	private const int MaximumInstructionLength = 15;
 
 	/// <summary>
@@ -23,7 +29,7 @@ internal sealed class CodeRunReader
 	/// </summary>
 	private const int UsualLength = 112;
 
-	private readonly ConcurrentDictionary<ulong, CodeRun> runs = new();
+	private readonly RecentAnswers<ulong, CodeRun> runs = new(MaximumRuns);
 	private readonly INativeImage image;
 
 	/// <summary>
@@ -41,7 +47,7 @@ internal sealed class CodeRunReader
 	/// </summary>
 	public CodeRun Read(ulong address)
 	{
-		return runs.GetOrAdd(address, Decode);
+		return runs.TryGet(address, out CodeRun? run) ? run : runs.Add(address, Decode(address));
 	}
 
 	private CodeRun Decode(ulong address)

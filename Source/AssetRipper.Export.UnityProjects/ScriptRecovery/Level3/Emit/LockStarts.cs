@@ -69,6 +69,6 @@ internal static class LockStarts
 	/// </summary>
 	private static bool DependsOn(Term value, Term variable)
 	{
-		return value.Kind is TermKind.MemoryUpdate || value == variable || value.Arguments.Any(a => DependsOn(a, variable));
+		return TermSearch.Exists(value, v => v.Kind is TermKind.MemoryUpdate || v == variable);
 	}
 }

@@ -35,6 +35,11 @@ internal sealed class BlockJoin
 	private TermSubstitution? withLoads;
 	private TermSubstitution[]? valuesOnWays;
 	private readonly HashSet<Term> memoriesFound = [];
+
+	// The values of one place on all ways, in full, shortened, and without their extension. There are too many places for new arrays.
+	private readonly Term[] placeValues;
+	private readonly Term[] lowValues;
+	private readonly Term[] narrowValues;
 	private readonly Dictionary<Term, bool> own = [];
 
 	private BlockJoin(LiftingContext context, int block, ImmutableArray<BlockWay> ways, BlockEntry? previous, bool canReadAgain)
@@ -45,6 +50,9 @@ internal sealed class BlockJoin
 		this.ways = ways;
 		this.previous = previous;
 		terms = context.Terms;
+		placeValues = new Term[ways.Length];
+		lowValues = new Term[ways.Length];
+		narrowValues = new Term[ways.Length];
 		variables = [.. ways[0].Variables.Where(v => ways.All(w => w.Variables.Contains(v)))];
 	}
 
@@ -95,7 +103,7 @@ internal sealed class BlockJoin
 	/// <returns>Whether all of its bits are known.</returns>
 	private bool AddPlace(StateLocation location)
 	{
-		Term[] values = new Term[ways.Length];
+		Term[] values = placeValues;
 		int width = location.Width;
 		for (int i = 0; i < ways.Length; i++)
 		{
@@ -108,7 +116,7 @@ internal sealed class BlockJoin
 		}
 		for (; width >= 8; width /= 2)
 		{
-			Term[] low = Truncate(values, width);
+			Term[] low = Truncate(values, width, lowValues);
 			Term? value = AreEqual(low) && context.IsPortable(low[0]) ? low[0]
 				: canReadAgain && FindInMemory(low) is { } current ? current
 				: Array.Exists(low, v => v.Contains(TermContents.Inexpressible)) ? null
@@ -125,14 +133,18 @@ internal sealed class BlockJoin
 	/// <summary>
 	/// The lower bits of some values, which can be the values themselves. Nobody may change the result.
 	/// </summary>
-	private Term[] Truncate(Term[] values, int width)
+	private Term[] Truncate(Term[] values, int width, Term[] buffer)
 	{
 		Term[] result = values;
 		for (int i = 0; i < values.Length; i++)
 		{
 			if (values[i].Width != width)
 			{
-				result = result == values ? [.. values] : result;
+				if (result == values)
+				{
+					values.CopyTo(buffer, 0);
+					result = buffer;
+				}
 				result[i] = terms.Truncate(values[i], width);
 			}
 		}
@@ -199,7 +211,7 @@ internal sealed class BlockJoin
 	private Term? AddParameter(StateLocation location, Term[] values, int width)
 	{
 		(int narrow, bool isSigned) = FindExtension(values, width);
-		Term[] arguments = Truncate(values, narrow);
+		Term[] arguments = Truncate(values, narrow, narrowValues);
 		foreach ((BlockParameter known, Term[] others) in parameters)
 		{
 			if (others.AsSpan().SequenceEqual(arguments))
@@ -212,7 +224,7 @@ internal sealed class BlockJoin
 			return null;
 		}
 		BlockParameter parameter = new(terms.Symbol(block, location.Number, narrow, type), location, 0, hasConflict);
-		parameters.Add((parameter, arguments));
+		parameters.Add((parameter, [.. arguments]));
 		return Extend(parameter.Symbol, width, isSigned);
 	}
 

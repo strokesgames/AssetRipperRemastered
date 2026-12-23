@@ -1,6 +1,7 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
@@ -20,16 +21,31 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 /// </remarks>
 internal sealed class Term
 {
+	/// <summary>
+	/// The depth is a number of nine bits. The limits of the engine are far below that.
+	/// </summary>
+	private const int MaximumDepth = 511;
+
+	private const int ReferenceFlag = 1 << 6;
+	private const int ContentsMask = ReferenceFlag - 1;
+	private const int DepthShift = 7;
+
 	private const int MaximumTextLength = 400;
 	private const int MaximumTextDepth = 8;
 
+	// A game has more terms than anything else, so the small numbers share eight bytes. A linear term has factors in place of a tag.
+	private readonly object? tagOrFactors;
+	private readonly byte kind;
+	private readonly byte width;
+	private readonly ushort depthAndContents;
+
 	/// <inheritdoc cref="TermKind"/>
-	public TermKind Kind { get; }
+	public TermKind Kind => (TermKind)kind;
 
 	/// <summary>
 	/// The number of bits, from 1 to <see cref="TermFactory.MaximumWidth"/>, or 0 for a memory state or a structure.
 	/// </summary>
-	public int Width { get; }
+	public int Width => width;
 
 	/// <summary>
 	/// The number that belongs to the operation. <see cref="TermKind"/> says what it means.
@@ -39,7 +55,7 @@ internal sealed class Term
 	/// <summary>
 	/// The type, member, string or runtime value that belongs to the operation. <see cref="TermKind"/> says what it is.
 	/// </summary>
-	public object? Tag { get; }
+	public object? Tag => Kind is TermKind.Linear ? null : tagOrFactors;
 
 	/// <summary>
 	/// The operands.
@@ -49,7 +65,7 @@ internal sealed class Term
 	/// <summary>
 	/// The factor of each argument of a <see cref="TermKind.Linear"/> term, or an empty array.
 	/// </summary>
-	public ImmutableArray<UInt128> Factors { get; }
+	public ImmutableArray<UInt128> Factors => Kind is TermKind.Linear ? ImmutableCollectionsMarshal.AsImmutableArray((UInt128[])tagOrFactors!) : [];
 
 	/// <summary>
 	/// The number of the term in its factory, starting at 1. Operands of commutative operations are sorted by it.
@@ -59,10 +75,10 @@ internal sealed class Term
 	/// <summary>
 	/// The number of operations on the longest path to a leaf.
 	/// </summary>
-	public int Depth { get; }
+	public int Depth => depthAndContents >> DepthShift;
 
 	/// <inheritdoc cref="TermContents"/>
-	public TermContents Contents { get; }
+	public TermContents Contents => (TermContents)(depthAndContents & ContentsMask);
 
 	/// <summary>
 	/// The type of a value that has one: an argument, symbol, result, load, structure or structure member. Null for operations,
@@ -87,18 +103,19 @@ internal sealed class Term
 	/// <summary>
 	/// Whether the value is a reference to an object, a string or a location, or a handle of the runtime. Null alone is not one.
 	/// </summary>
-	public bool IsReference { get; }
+	public bool IsReference => (depthAndContents & ReferenceFlag) != 0;
 
 	internal Term(TermKind kind, int width, UInt128 value, object? tag, ImmutableArray<Term> arguments, ImmutableArray<UInt128> factors, int id)
 	{
-		Kind = kind;
-		Width = width;
+		this.kind = (byte)kind;
+		this.width = (byte)width;
 		Value = value;
-		Tag = tag;
+		tagOrFactors = kind is TermKind.Linear ? ImmutableCollectionsMarshal.AsArray(factors) : tag;
 		Arguments = arguments;
-		Factors = factors;
 		Id = id;
-		IsReference = kind switch
+		int depth = 0;
+		TermContents contents = TermContents.None;
+		bool isReference = kind switch
 		{
 			TermKind.StringLiteral or TermKind.TypeHandle or TermKind.TypeToken or TermKind.MethodHandle or TermKind.FieldHandle
 				or TermKind.VariableAddress or TermKind.FieldAddress or TermKind.ElementAddress or TermKind.BoxedValueAddress => true,
@@ -107,18 +124,18 @@ internal sealed class Term
 		};
 		foreach (Term argument in arguments)
 		{
-			Depth = int.Max(Depth, argument.Depth + 1);
-			Contents |= argument.Contents;
+			depth = int.Max(depth, argument.Depth + 1);
+			contents |= argument.Contents;
 			if (argument.IsReference && IsArithmetic(kind))
 			{
-				Contents |= TermContents.ReferenceArithmetic;
+				contents |= TermContents.ReferenceArithmetic;
 			}
 		}
 		if (kind is TermKind.Equal or TermKind.IfThenElse && MixesReferenceAndNumber(arguments[^2], arguments[^1]))
 		{
-			Contents |= TermContents.ReferenceArithmetic;
+			contents |= TermContents.ReferenceArithmetic;
 		}
-		Contents |= kind switch
+		contents |= kind switch
 		{
 			TermKind.Undefined => TermContents.Undefined,
 			TermKind.StackPointer => TermContents.StackAddress,
@@ -127,6 +144,7 @@ internal sealed class Term
 			TermKind.Load => TermContents.Load,
 			_ => TermContents.None,
 		};
+		depthAndContents = (ushort)((int.Min(depth, MaximumDepth) << DepthShift) | (isReference ? ReferenceFlag : 0) | (int)contents);
 	}
 
 	/// <summary>
