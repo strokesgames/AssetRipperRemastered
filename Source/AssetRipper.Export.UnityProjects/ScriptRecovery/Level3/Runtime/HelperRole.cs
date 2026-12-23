@@ -67,6 +67,8 @@ internal enum HelperRole
 	CreateIndexOutOfRange,
 	/// <summary>Returns the <see cref="Type"/> object of a type. Takes the type, not the class.</summary>
 	GetTypeObject,
+	/// <summary>Finds the class of a type. Takes the type.</summary>
+	GetClass,
 	/// <summary>Reports a damaged stack. The generated code does not show it.</summary>
 	StackCheckFailed,
 	/// <summary>

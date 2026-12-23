@@ -33,6 +33,7 @@ internal sealed class RuntimeFunctions
 		(RuntimeFunction.RaiseException, "il2cpp_raise_exception", 1),
 		(RuntimeFunction.ResolveInternalCall, "il2cpp_resolve_icall", 1),
 		(RuntimeFunction.GetTypeObject, "il2cpp_type_get_object", 1),
+		(RuntimeFunction.GetClass, "il2cpp_class_from_type", 1),
 	];
 
 	private readonly Dictionary<ulong, RuntimeFunction> functions = [];

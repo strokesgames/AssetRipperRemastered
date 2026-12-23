@@ -50,6 +50,7 @@ internal class RuntimeLayoutTableTests
 			await Assert.That(offsets[RuntimeOffset.MethodClass]).IsEqualTo(methodClass);
 			await Assert.That(offsets[RuntimeOffset.MethodRuntimeGenericContext]).IsEqualTo(methodContext);
 			await Assert.That(offsets[RuntimeOffset.MethodSlot]).IsEqualTo(slot);
+			await Assert.That(offsets[RuntimeOffset.ClassType]).IsEqualTo(32);
 			await Assert.That(offsets[RuntimeOffset.ClassElementClass]).IsEqualTo(64);
 			await Assert.That(offsets[RuntimeOffset.VirtualEntrySize]).IsEqualTo(16);
 			await Assert.That(offsets[RuntimeOffset.ArrayLength]).IsEqualTo(24);

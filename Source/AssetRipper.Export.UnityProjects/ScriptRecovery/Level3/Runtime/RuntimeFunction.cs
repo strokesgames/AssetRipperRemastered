@@ -28,6 +28,8 @@ internal enum RuntimeFunction
 	ResolveInternalCall,
 	/// <summary>Returns the <see cref="Type"/> object of a type: <c>il2cpp_type_get_object</c>.</summary>
 	GetTypeObject,
+	/// <summary>Finds the class of a type. It has a second argument in some versions, which says whether it may fail with an exception.</summary>
+	GetClass,
 	/// <summary>
 	/// Tells the garbage collector about a reference that has just been stored at an address. It is the second half of
 	/// <c>il2cpp_gc_wbarrier_set_field</c>.

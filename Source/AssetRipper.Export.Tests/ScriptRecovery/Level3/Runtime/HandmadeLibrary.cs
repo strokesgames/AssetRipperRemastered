@@ -219,6 +219,11 @@ internal sealed class HandmadeLibrary
 
 		AddReader("il2cpp_object_get_class", RuntimeOffset.ObjectClass);
 		AddReader("il2cpp_class_get_element_class", RuntimeOffset.ClassElementClass);
+		AddExport("il2cpp_class_get_type", c =>
+		{
+			c.lea(rax, __[first + offsets[RuntimeOffset.ClassType]]);
+			c.ret();
+		});
 		AddReader("il2cpp_class_get_static_field_data", RuntimeOffset.ClassStaticFields);
 		AddReader("il2cpp_method_get_class", RuntimeOffset.MethodClass);
 		AddShortReader("il2cpp_array_length", RuntimeOffset.ArrayLength);

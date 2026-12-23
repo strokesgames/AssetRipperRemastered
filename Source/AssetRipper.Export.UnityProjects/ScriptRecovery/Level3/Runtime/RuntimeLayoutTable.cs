@@ -47,6 +47,7 @@ internal static class RuntimeLayoutTable
 		Dictionary<RuntimeOffset, int> result = new()
 		{
 			[RuntimeOffset.ObjectClass] = 0,
+			[RuntimeOffset.ClassType] = 32,
 			[RuntimeOffset.ClassElementClass] = 64,
 			[RuntimeOffset.ClassInterfaceOffsets] = 176,
 			[RuntimeOffset.ClassStaticFields] = 184,

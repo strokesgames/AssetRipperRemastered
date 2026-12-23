@@ -68,6 +68,7 @@ internal sealed class RuntimeLayoutProbe
 	{
 		ImmutableArray<(RuntimeOffset, int)>.Builder result = ImmutableArray.CreateBuilder<(RuntimeOffset, int)>();
 		Add(RuntimeOffset.ObjectClass, FindReadField("il2cpp_object_get_class", 8));
+		Add(RuntimeOffset.ClassType, FindReturnedAddress("il2cpp_class_get_type"));
 		Add(RuntimeOffset.ClassElementClass, FindReadField("il2cpp_class_get_element_class", 8));
 		Add(RuntimeOffset.ClassStaticFields, FindReadField("il2cpp_class_get_static_field_data", 8));
 		Add(RuntimeOffset.ClassStaticFields, FindStaticFields());

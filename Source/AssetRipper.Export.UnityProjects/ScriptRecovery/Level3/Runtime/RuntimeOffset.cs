@@ -7,6 +7,8 @@ internal enum RuntimeOffset
 {
 	/// <summary><c>Il2CppObject.klass</c></summary>
 	ObjectClass,
+	/// <summary><c>Il2CppClass.byval_arg</c>, the type that belongs to the class.</summary>
+	ClassType,
 	/// <summary><c>Il2CppClass.element_class</c></summary>
 	ClassElementClass,
 	/// <summary><c>Il2CppClass.interfaceOffsets</c>, which some versions do not have.</summary>

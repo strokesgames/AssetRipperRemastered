@@ -904,9 +904,24 @@ internal sealed class NativeEvaluator
 	/// </summary>
 	private Term GetTypeObject(long origin, Term argument)
 	{
-		return argument.Kind is TermKind.TypeToken && services.Model.GetTypeFromHandle is { } method
-			? recorder.Call(origin, method, [terms.Aggregate(method.ArgumentTypes[0], [argument])], CalleeEvidence.RuntimeFunction)!
+		return FindToken(argument) is { } token && services.Model.GetTypeFromHandle is { } method
+			? recorder.Call(origin, method, [terms.Aggregate(method.ArgumentTypes[0], [token])], CalleeEvidence.RuntimeFunction)!
 			: throw new StubException(StubReason.UnknownNativeFunction, "object of a type that is not constant");
+	}
+
+	/// <summary>
+	/// The type at an address: a type itself, or the one that a class contains.
+	/// </summary>
+	private Term? FindToken(Term address)
+	{
+		if (address.Kind is TermKind.TypeToken)
+		{
+			return address;
+		}
+		return address.Kind is TermKind.Linear && address.Arguments is [{ Kind: TermKind.TypeHandle, Tag: ManagedType type }]
+			&& services.Layout.TryGet(RuntimeOffset.ClassType, out int offset) && ManagedMemory.Split(address).Offset == offset
+			? terms.TypeToken(type)
+			: null;
 	}
 
 	/// <summary>
@@ -950,6 +965,11 @@ internal sealed class NativeEvaluator
 			case HelperRole.CompareExchange:
 				CompareExchange(origin, argument);
 				return;
+			case HelperRole.GetClass:
+				result = argument is { Kind: TermKind.TypeToken, Tag: ManagedType named }
+					? terms.TypeHandle(named)
+					: throw new StubException(StubReason.UnknownNativeFunction, "class of a type that is not constant");
+				break;
 			case HelperRole.GetTypeObject:
 				result = GetTypeObject(origin, argument);
 				break;

@@ -37,6 +37,7 @@ internal class RuntimeLayoutProbeTests
 	}
 
 	[Test]
+	[Arguments(RuntimeOffset.ClassType, 24)]
 	[Arguments(RuntimeOffset.ClassElementClass, 72)]
 	[Arguments(RuntimeOffset.ClassInterfaceOffsets, 152)]
 	[Arguments(RuntimeOffset.ClassStaticFields, 160)]

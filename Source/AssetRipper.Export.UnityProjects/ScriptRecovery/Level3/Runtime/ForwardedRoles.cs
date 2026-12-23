@@ -55,6 +55,7 @@ internal sealed class ForwardedRoles
 			RuntimeFunction.UnboxObject when isOnlyCall && returnsResult => HelperRole.Unbox,
 			RuntimeFunction.IsAssignableFrom when isOnlyCall && returnsResult && NativeFunctionTrace.IsEntry(call.Arguments[1], second) => HelperRole.IsAssignableFrom,
 			RuntimeFunction.GetTypeObject when isOnlyCall && returnsResult => HelperRole.GetTypeObject,
+			RuntimeFunction.GetClass when isOnlyCall && returnsResult => HelperRole.GetClass,
 			RuntimeFunction.InitializeClass when isOnlyCall && NativeFunctionTrace.IsWithoutResult(path) => HelperRole.InitializeClass,
 			RuntimeFunction.WriteBarrier when isOnlyCall && NativeFunctionTrace.IsWithoutResult(path) => HelperRole.WriteBarrier,
 			RuntimeFunction.ResolveInternalCall when returnsResult && IsCheckedResult(trace, path, call) => HelperRole.ResolveInternalCall,
@@ -95,6 +96,7 @@ internal sealed class ForwardedRoles
 			RuntimeFunction.RaiseException => HelperRole.Throw,
 			RuntimeFunction.ResolveInternalCall => HelperRole.ResolveInternalCall,
 			RuntimeFunction.GetTypeObject => HelperRole.GetTypeObject,
+			RuntimeFunction.GetClass => HelperRole.GetClass,
 			RuntimeFunction.WriteBarrier => HelperRole.WriteBarrier,
 			// Generated code calls a function around it that returns the class.
 			RuntimeFunction.PrepareClass => null,

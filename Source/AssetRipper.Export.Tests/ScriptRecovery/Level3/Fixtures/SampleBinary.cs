@@ -26,7 +26,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 		HelperRole.CheckNull, HelperRole.MemoryBarrier, HelperRole.AllocateArray, HelperRole.Box, HelperRole.Unbox, HelperRole.IsInstance, HelperRole.CastClass, HelperRole.Throw,
 		HelperRole.ThrowIndexOutOfRange, HelperRole.ThrowInvalidCast, HelperRole.ThrowArrayTypeMismatch, HelperRole.CreateArrayTypeMismatch, HelperRole.IsAssignableFrom, HelperRole.ComputeNumber,
 		HelperRole.ResolveInternalCall, HelperRole.InitializeMethodMetadata, HelperRole.PrepareClass, HelperRole.PrepareMethod,
-		HelperRole.CreateIndexOutOfRange, HelperRole.GetTypeObject, HelperRole.CompareExchange,
+		HelperRole.CreateIndexOutOfRange, HelperRole.GetTypeObject, HelperRole.CompareExchange, HelperRole.GetClass,
 	];
 
 	/// <summary>
@@ -185,6 +185,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 			RuntimeOffset.ClassVirtualTable => 312,
 			RuntimeOffset.VirtualEntryMethod => 8,
 			RuntimeOffset.VirtualEntrySize => 16,
+			RuntimeOffset.ClassType => 32,
 			RuntimeOffset.ClassElementClass => 64,
 			RuntimeOffset.ClassTypeHierarchy => 200,
 			RuntimeOffset.ClassTypeHierarchyDepth => 304,

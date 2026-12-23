@@ -17,6 +17,7 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Native;
 internal class RuntimeIdiomTests
 {
 	private const int StaticFields = 184;
+	private const int ClassType = 32;
 	private const int ConstructorFinished = 224;
 	private readonly LifterHarness harness = new(NativePlatform.Windows);
 
@@ -921,12 +922,19 @@ internal class RuntimeIdiomTests
 		ulong token = harness.Binary.AddTypeSlot(Game.Unit);
 		harness.Binary.Lists.Add(1, [token, harness.Binary.GetSlot(Game.Unit)]);
 
-		void Assemble(Assembler c, ulong slot)
+		void Assemble(Assembler c, ulong slot, int? offset = null)
 		{
 			c.sub(rsp, 0x28);
 			c.mov(ecx, 1);
 			c.call(harness.Binary.GetHelper(HelperRole.InitializeMethodMetadata));
 			LifterHarness.LoadGlobal(c, rcx, slot);
+			if (offset is { } inClass)
+			{
+				// The runtime goes from the type to its class and back.
+				c.mov(dl, 1);
+				c.call(harness.Binary.GetHelper(HelperRole.GetClass));
+				c.lea(rcx, __[rax + inClass]);
+			}
 			c.call(harness.Binary.GetHelper(HelperRole.GetTypeObject));
 			c.add(rsp, 0x28);
 			c.ret();
@@ -935,12 +943,16 @@ internal class RuntimeIdiomTests
 		ManagedMethod method = harness.AddStaticMethod("GetUnitType", Game.Model.GetManagedType(type));
 		LiftedMethod lifted = harness.Lift(method, c => Assemble(c, token));
 		Effect call = lifted.Blocks[0].Effects.Single();
+		Effect throughClass = harness.Lift(method, c => Assemble(c, token, ClassType)).Blocks[0].Effects.Single();
 
 		using (Assert.Multiple())
 		{
 			await Assert.That(call.Kind).IsEqualTo(EffectKind.Call);
 			await Assert.That(call.Method!.Definition).IsEqualTo(get);
 			await Assert.That(call.Arguments.Single().Arguments.Single()).IsSameReferenceAs(Terms.TypeToken(Game.Unit));
+			await Assert.That(throughClass.IsSameAs(call)).IsTrue();
+			await Assert.That(harness.FindReason(method, c => Assemble(c, token, ClassType + 8))).IsEqualTo(StubReason.UnknownNativeFunction).Because("another part of the class is no type");
+			await Assert.That(harness.FindReason(method, c => Assemble(c, harness.Binary.GetSlot(Game.Unit), ClassType))).IsEqualTo(StubReason.UnknownNativeFunction).Because("only a type has a class");
 			await Assert.That(harness.FindReason(method, c => Assemble(c, harness.Binary.GetSlot(Game.Unit)))).IsEqualTo(StubReason.UnknownNativeFunction).Because("a class is no type");
 		}
 	}
