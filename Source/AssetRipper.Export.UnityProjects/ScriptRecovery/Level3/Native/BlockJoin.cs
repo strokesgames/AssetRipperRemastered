@@ -128,6 +128,7 @@ internal sealed class BlockJoin
 			Term[] low = Truncate(values, width, lowValues);
 			Term? value = AreEqual(low) && context.IsPortable(low[0]) ? low[0]
 				: canReadAgain && FindInMemory(low) is { } current ? current
+				: AddFieldAddress(location, low) is { } address ? address
 				: Array.Exists(low, v => v.Contains(TermContents.Inexpressible)) ? null
 				: AddParameter(location, low, width);
 			if (value is not null)
@@ -253,10 +254,41 @@ internal sealed class BlockJoin
 	}
 
 	/// <summary>
+	/// Finds or creates a parameter for the object if a place has the address of the same field on every way.
+	/// </summary>
+	/// <remarks>
+	/// For <c>target.Changed += handler;</c>, a compiler computes the address of the field only once. The source has a variable for the
+	/// object at most.
+	/// </remarks>
+	/// <returns>The address, or null if the values are anything else.</returns>
+	private Term? AddFieldAddress(StateLocation location, Term[] values)
+	{
+		Stack<Term> steps = [];
+		while (Array.TrueForAll(values, v => BlockParameter.GetContainer(v) is not null && v.Kind == values[0].Kind && v.Tag == values[0].Tag && v.Value == values[0].Value))
+		{
+			steps.Push(values[0]);
+			values = [.. values.Select(v => v.Arguments[0])];
+		}
+		if (steps.Count == 0 || Array.Exists(values, v => v.Contains(TermContents.Inexpressible)) || AddParameter(location, values, 64, steps.Count) is not { } address)
+		{
+			return null;
+		}
+		foreach (Term step in steps)
+		{
+			address = step.Kind is TermKind.FieldAddress ? terms.FieldAddress(address, (ManagedField)step.Tag!) : terms.Add(address, terms.Constant(step.Value, 64));
+		}
+		return address;
+	}
+
+	/// <summary>
 	/// Finds or creates the parameter for a place.
 	/// </summary>
+	/// <param name="location">The place.</param>
+	/// <param name="values">Its value on each way, or that of the object whose field it is the address of.</param>
+	/// <param name="width">The number of bits.</param>
+	/// <param name="depth">How many steps are between the two, see <see cref="BlockParameter.Depth"/>.</param>
 	/// <returns>The value of the place, or null if the values do not go together.</returns>
-	private Term? AddParameter(StateLocation location, Term[] values, int width)
+	private Term? AddParameter(StateLocation location, Term[] values, int width, int depth = 0)
 	{
 		(int narrow, bool isSigned) = FindExtension(values, width);
 		Term[] arguments = Truncate(values, narrow, narrowValues);
@@ -271,7 +303,7 @@ internal sealed class BlockJoin
 		{
 			return null;
 		}
-		BlockParameter parameter = new(terms.Symbol(block, location.Number, narrow, type), location, 0, hasConflict);
+		BlockParameter parameter = new(terms.Symbol(block, location.Number, narrow, type), location, 0, hasConflict) { Depth = depth };
 		parameters.Add((parameter, [.. arguments]));
 		return Extend(parameter.Symbol, width, isSigned);
 	}
@@ -517,7 +549,28 @@ internal sealed class BlockJoin
 		{
 			type = null;
 		}
+		else if (isReference && type is not null)
+		{
+			type = FindCastType(values, type) ?? type;
+		}
 		return true;
+	}
+
+	/// <summary>
+	/// The type that one way has and to which all others that have another type have cast their object, or null.
+	/// </summary>
+	/// <remarks>
+	/// For <c>unit ??= (Unit)Load();</c>, the object that comes from the cast is still only an <see cref="object"/> in the machine code.
+	/// </remarks>
+	/// <param name="values">The value of the parameter on each way.</param>
+	/// <param name="common">The type that all of them have without the casts.</param>
+	private ManagedType? FindCastType(Term[] values, ManagedType common)
+	{
+		ManagedModel model = context.Services.Model;
+		ManagedType?[] types = [.. values.Select(v => v.IsZero ? null : ValueTypes.Find(model, v))];
+		return types.FirstOrDefault(wanted => wanted is not null && wanted != common && Enumerable.Range(0, values.Length).All(i => types[i] is not { } own
+			|| model.IsAssignable(own, wanted)
+			|| (ways[i].FindCast(values[i]) is { } cast && model.IsAssignable(cast, wanted))));
 	}
 
 	/// <summary>

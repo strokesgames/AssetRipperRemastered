@@ -123,7 +123,7 @@ internal sealed class BlockWay
 			return null;
 		}
 		Term value = location.Read(context.Terms, state);
-		if (context.IsPortable(value))
+		if (context.IsPortable(value) || BlockParameter.IsFieldAddress(value))
 		{
 			return value;
 		}
@@ -161,6 +161,14 @@ internal sealed class BlockWay
 	public bool IsNonNull(Term reference)
 	{
 		return nonNull.Contains(reference) || context.Terms.IsZero(reference).IsZero;
+	}
+
+	/// <summary>
+	/// The type to which the method has cast an object, or null if it has not.
+	/// </summary>
+	public ManagedType? FindCast(Term reference)
+	{
+		return Conditions.Select(c => ConditionFacts.FindCast(context.Terms.Not(c), reference)).FirstOrDefault(t => t is { Kind: ManagedTypeKind.Reference });
 	}
 
 	/// <inheritdoc cref="WideNumbers.Expand"/>

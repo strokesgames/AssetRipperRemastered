@@ -48,7 +48,7 @@ internal sealed class FinalParameters
 				bool isBit = width == 8 && !notBits.Contains((parameter.Symbol, low));
 				ManagedType? type = isWhole && !isBit ? parameter.Symbol.Type : FindType(blocks[index], parameter, low, isBit ? 1 : width);
 				Term symbol = terms.Symbol(index, parameters.Count, isBit ? 1 : width, type);
-				parameters.Add(new BlockParameter(symbol, parameter.Source, low, parameter.HasTypeConflict));
+				parameters.Add(parameter with { Symbol = symbol, Low = low });
 				Term value = terms.ZeroExtend(symbol, width);
 				if (isWhole)
 				{

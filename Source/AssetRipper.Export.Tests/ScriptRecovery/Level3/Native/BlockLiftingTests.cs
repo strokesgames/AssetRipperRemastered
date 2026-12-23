@@ -247,6 +247,39 @@ internal class BlockLiftingTests
 	}
 
 	/// <summary>
+	/// <c>if (amount == 0) { amount = 7; } unit.target.health = amount;</c>, where the address of the field is computed before the branch.
+	/// </summary>
+	[Test]
+	public async Task TheAddressOfAFieldGoesOnAsItsObject()
+	{
+		SampleGame game = harness.Game;
+		LiftedMethod lifted = harness.Lift(harness.AddStaticMethod("Choose", null, game.Unit, game.Int32), c =>
+		{
+			Label isSet = c.CreateLabel();
+			Label isNull = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.mov(rcx, __qword_ptr[rcx + 0x28]);
+			c.test(rcx, rcx);
+			c.je(isNull);
+			c.add(rcx, 0x10);
+			c.test(edx, edx);
+			c.jne(isSet);
+			c.mov(edx, 7);
+			c.Label(ref isSet);
+			c.mov(__dword_ptr[rcx], edx);
+			c.add(rsp, 0x28);
+			c.ret();
+			c.Label(ref isNull);
+			c.call(harness.Binary.GetHelper(HelperRole.ThrowNullReference));
+			c.int3();
+		});
+		LiftedBlock last = lifted.Blocks.Single(b => b.Exit.Kind is BlockExitKind.Return);
+		Effect store = last.Effects.Single();
+
+		await Assert.That(store.Arguments[0]).IsSameReferenceAs(lifted.Terms.FieldAddress(last.Parameters.Single(p => p.IsReference), game.FindField("Unit", "health")));
+	}
+
+	/// <summary>
 	/// The comparison of two objects of Unity has three ways with a comparison each, and one instruction for all of them.
 	/// </summary>
 	[Test]

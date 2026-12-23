@@ -376,6 +376,66 @@ internal class TypeTestLiftingTests
 	}
 
 	/// <summary>
+	/// <c>if (unit == null) { unit = (Unit)x; } return unit.health;</c>
+	/// </summary>
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public async Task AnObjectHasTheTypeOfACastWhereTwoWaysMeet(bool isCast)
+	{
+		ManagedMethod method = harness.AddStaticMethod("Choose", Game.Int32, Game.Model.ObjectType, Game.Unit);
+		void Assemble(Assembler c)
+		{
+			Label isOther = c.CreateLabel();
+			Label isNull = c.CreateLabel();
+			Label isThere = c.CreateLabel();
+			c.push(rbx);
+			c.push(rdi);
+			c.sub(rsp, 0x28);
+			c.mov(rdi, rcx);
+			c.mov(rbx, rdx);
+			harness.LoadMetadata(c, [Game.Unit]);
+			c.test(rbx, rbx);
+			c.jne(isThere);
+			c.mov(rcx, rdi);
+			if (isCast)
+			{
+				c.test(rcx, rcx);
+				c.je(isNull);
+				LifterHarness.LoadGlobal(c, rdx, harness.Binary.GetSlot(Game.Unit));
+				CompareAncestors(c, isOther);
+			}
+			c.mov(rbx, rcx);
+			c.Label(ref isThere);
+			c.test(rbx, rbx);
+			c.je(isNull);
+			c.mov(eax, __dword_ptr[rbx + 0x10]);
+			c.add(rsp, 0x28);
+			c.pop(rdi);
+			c.pop(rbx);
+			c.ret();
+			c.Label(ref isNull);
+			c.call(harness.Binary.GetHelper(HelperRole.ThrowNullReference));
+			c.int3();
+			c.Label(ref isOther);
+			c.call(harness.Binary.GetHelper(HelperRole.ThrowInvalidCast));
+			c.int3();
+		}
+
+		if (isCast)
+		{
+			LiftedMethod lifted = harness.Lift(method, Assemble);
+			Term parameter = lifted.Blocks.Single(b => b.Exit.Kind is BlockExitKind.Return).Parameters.Single();
+
+			await Assert.That(parameter.Type).IsSameReferenceAs(Game.Unit);
+		}
+		else
+		{
+			await Assert.That(harness.FindReason(method, Assemble)).IsNotNull().Because("nothing says that the object is a unit");
+		}
+	}
+
+	/// <summary>
 	/// <c>return x as Unit;</c>, where only the depths are compared with a branch.
 	/// </summary>
 	[Test]
