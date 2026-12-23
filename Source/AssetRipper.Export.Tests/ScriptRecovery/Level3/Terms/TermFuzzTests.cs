@@ -65,6 +65,11 @@ internal class TermFuzzTests
 		private readonly List<(Term Term, UInt128 Value)> pool = [];
 		private readonly HashSet<Term> rebuilt = [];
 
+		/// <summary>
+		/// The number of the first operation whose result is a floating-point number.
+		/// </summary>
+		private const int FirstArithmetic = 33;
+
 		public FuzzRound(Random random)
 		{
 			this.random = random;
@@ -301,6 +306,11 @@ internal class TermFuzzTests
 		{
 			expected &= TermEvaluator.Mask(result.Width);
 			UInt128 actual = new TermEvaluator(inputs).Evaluate(result);
+			if (operation >= FirstArithmetic && actual != expected && result.Width is 32 or 64 && IsNaN(actual, result.Width) && IsNaN(expected, result.Width))
+			{
+				// Which bits a result has that is not a number is open. It is not used any further, because its bits would be.
+				return null;
+			}
 			if (actual != expected)
 			{
 				return $"operation {operation} on {a} and {b} gives {result}, which is {actual:x} instead of {expected:x}";
