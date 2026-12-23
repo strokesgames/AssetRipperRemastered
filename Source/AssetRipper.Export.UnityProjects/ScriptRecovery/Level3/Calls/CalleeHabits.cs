@@ -18,6 +18,11 @@ internal static class CalleeHabits
 	private const string OperatorPrefix = "op_";
 
 	/// <summary>
+	/// How deep structures can be inside of each other.
+	/// </summary>
+	private const int MaximumDepth = 8;
+
+	/// <summary>
 	/// Whether a method calls the one that it overrides with its own arguments.
 	/// </summary>
 	/// <param name="model">The types.</param>
@@ -73,7 +78,7 @@ internal static class CalleeHabits
 		for (int i = method.HasThis ? 1 : 0; i < arguments.Length; i++)
 		{
 			ManagedType parameter = method.ArgumentTypes[i];
-			if (parameter.Kind is ManagedTypeKind.Struct ? !IsStructure(parameter, arguments[i]) : !HasType(model, parameter, arguments[i]))
+			if (parameter.Kind is ManagedTypeKind.Struct ? !IsStructure(model, parameter, arguments[i]) : !HasType(model, parameter, arguments[i]))
 			{
 				return false;
 			}
@@ -151,7 +156,7 @@ internal static class CalleeHabits
 	/// <summary>
 	/// Whether the parts of a structure come from a structure of that type or from a computation.
 	/// </summary>
-	private static bool IsStructure(ManagedType structure, Term argument)
+	private static bool IsStructure(ManagedModel model, ManagedType structure, Term argument)
 	{
 		if (argument.Kind is not TermKind.Aggregate)
 		{
@@ -164,6 +169,7 @@ internal static class CalleeHabits
 			{
 				TermKind.Load => !IsInStructure(structure, value.Arguments[1]),
 				TermKind.Argument or TermKind.Result => value.Type is { } type && type != structure,
+				TermKind.Member => value.Arguments[0].Type is { } owner && !HasInside(model, owner, structure, 0),
 				_ => false,
 			};
 			if (isOther)
@@ -172,6 +178,16 @@ internal static class CalleeHabits
 			}
 		}
 		return true;
+	}
+
+	/// <summary>
+	/// Whether a structure is one of a type or has one inside.
+	/// </summary>
+	private static bool HasInside(ManagedModel model, ManagedType structure, ManagedType wanted, int depth)
+	{
+		return structure == wanted
+			|| (depth < MaximumDepth && structure is { Kind: ManagedTypeKind.Struct, Definition: { } definition }
+				&& definition.Fields.Any(f => !f.IsStatic && HasInside(model, model.GetManagedField(structure, f).Type, wanted, depth + 1)));
 	}
 
 	/// <summary>
