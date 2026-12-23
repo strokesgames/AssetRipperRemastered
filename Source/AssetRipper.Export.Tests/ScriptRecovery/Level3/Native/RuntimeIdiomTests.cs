@@ -958,6 +958,87 @@ internal class RuntimeIdiomTests
 	}
 
 	[Test]
+	public async Task TheTypeInTheClassOfAnObjectIsACallOfGetType()
+	{
+		ModuleDefinition core = Game.GetCore();
+		TypeDefinition type = core.AddType("System", "Type");
+		MethodDefinition get = Game.Model.ObjectType.Definition!.AddMethod("GetType", MethodAttributes.Public, type.ToTypeSignature());
+
+		void Assemble(Assembler c, int offset)
+		{
+			Label isNull = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.test(rcx, rcx);
+			c.je(isNull);
+			c.mov(rcx, __qword_ptr[rcx]);
+			c.add(rcx, offset);
+			c.call(harness.Binary.GetHelper(HelperRole.GetTypeObject));
+			c.add(rsp, 0x28);
+			c.ret();
+			c.Label(ref isNull);
+			c.call(harness.Binary.GetHelper(HelperRole.ThrowNullReference));
+			c.int3();
+		}
+
+		ManagedMethod method = harness.AddStaticMethod("Describe", Game.Model.GetManagedType(type), Game.Unit);
+		LiftedMethod lifted = harness.Lift(method, c => Assemble(c, ClassType));
+		Effect call = lifted.Blocks[0].Effects[^1];
+		ManagedMethod getType = Game.Model.GetManagedMethod(get);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks[0].Effects.Select(e => e.Kind).SequenceEqual([EffectKind.NullCheck, EffectKind.Call])).IsTrue();
+			await Assert.That(call.Method).IsSameReferenceAs(getType);
+			await Assert.That(call.Arguments.Single()).IsSameReferenceAs(Terms.Argument(0, Game.Unit));
+			await Assert.That(harness.FindReason(method, c => Assemble(c, ClassType + 8))).IsEqualTo(StubReason.UnknownNativeFunction).Because("another part of the class is no type");
+			await Assert.That(harness.FindReason(getType, c => Assemble(c, ClassType))).IsEqualTo(StubReason.UnknownNativeFunction).Because("the method would call itself without end");
+		}
+	}
+
+	/// <summary>
+	/// <c>if (target as Unit == null) { Registry.Use(); }</c>
+	/// </summary>
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public async Task TheResultOfAFailedTypeTestIsZero(bool isFailed)
+	{
+		StubReason? reason = harness.FindReason("Unit", "Attack", c =>
+		{
+			Label ready = c.CreateLabel();
+			Label end = c.CreateLabel();
+			c.push(rbx);
+			c.sub(rsp, 0x20);
+			c.mov(rbx, rdx);
+			harness.LoadMetadata(c, [Game.Unit, Game.Registry]);
+			LifterHarness.LoadGlobal(c, rdx, harness.Binary.GetSlot(Game.Unit));
+			c.mov(rcx, rbx);
+			c.call(harness.Binary.GetHelper(HelperRole.IsInstance));
+			c.test(rax, rax);
+			if (isFailed)
+			{
+				c.jne(end);
+			}
+			else
+			{
+				c.je(end);
+			}
+			LifterHarness.LoadGlobal(c, rcx, harness.Binary.GetSlot(Game.Registry));
+			c.cmp(__dword_ptr[rcx + ConstructorFinished], eax);
+			c.jne(ready);
+			c.call(harness.Binary.GetHelper(HelperRole.InitializeClass));
+			c.Label(ref ready);
+			c.nop();
+			c.Label(ref end);
+			c.add(rsp, 0x20);
+			c.pop(rbx);
+			c.ret();
+		});
+
+		await Assert.That(reason).IsEqualTo(isFailed ? null : StubReason.ControlFlow);
+	}
+
+	[Test]
 	public async Task AnAtomicExchangeOfAFieldIsACallOfCompareExchange()
 	{
 		ModuleDefinition core = Game.GetCore();

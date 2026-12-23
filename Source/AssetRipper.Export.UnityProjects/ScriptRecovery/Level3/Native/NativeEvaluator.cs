@@ -293,9 +293,10 @@ internal sealed class NativeEvaluator
 		switch (last.FlowControl)
 		{
 			case FlowControl.ConditionalBranch:
+				Term? compared = state.Flags.Comparison is ({ } left, { IsZero: true }) ? left : null;
 				BranchResolution resolution = idioms.Resolve(state, last);
 				state = resolution.First.State;
-				flow = resolution.Condition is { } condition ? Branch(condition, resolution) : null;
+				flow = resolution.Condition is { } condition ? Branch(condition, resolution, compared) : null;
 				return resolution.First.Address;
 			case FlowControl.UnconditionalBranch when graph.TryGetInnerTarget(last, out ulong target):
 				return target;
@@ -326,7 +327,7 @@ internal sealed class NativeEvaluator
 		}
 	}
 
-	private BlockFlow Branch(Term condition, BranchResolution resolution)
+	private BlockFlow Branch(Term condition, BranchResolution resolution, Term? compared)
 	{
 		if ((FindSwitch(condition, resolution.First, resolution.Second) ?? FindSwitch(terms.Not(condition), resolution.Second, resolution.First)) is { } flow)
 		{
@@ -344,6 +345,10 @@ internal sealed class NativeEvaluator
 		HashSet<Term> zerosWhenFalse = [.. zeros];
 		KnownZeros.Add(zerosWhenTrue, condition, true);
 		KnownZeros.Add(zerosWhenFalse, condition, false);
+		if (compared is not null)
+		{
+			KnownZeros.Add(terms, zerosWhenTrue, zerosWhenFalse, condition, compared);
+		}
 		AddRange(conditionsWhenTrue, condition, resolution.First.Address);
 		AddRange(conditionsWhenFalse, terms.Not(condition), resolution.Second.Address);
 		return new BlockFlow(BlockExitKind.Branch, condition,
@@ -1072,8 +1077,12 @@ internal sealed class NativeEvaluator
 	/// </summary>
 	private Term GetTypeObject(long origin, Term argument)
 	{
-		return FindToken(argument) is { } token && services.Model.GetTypeFromHandle is { } method
-			? recorder.Call(origin, method, [terms.Aggregate(method.ArgumentTypes[0], [token])], CalleeEvidence.RuntimeFunction)!
+		if (FindObject(argument) is { } instance && services.Model.GetTypeOfObject is { } getType && getType != method)
+		{
+			return recorder.Call(origin, getType, [instance], CalleeEvidence.RuntimeFunction)!;
+		}
+		return FindToken(argument) is { } token && services.Model.GetTypeFromHandle is { } fromHandle
+			? recorder.Call(origin, fromHandle, [terms.Aggregate(fromHandle.ArgumentTypes[0], [token])], CalleeEvidence.RuntimeFunction)!
 			: throw new StubException(StubReason.UnknownNativeFunction, "object of a type that is not constant");
 	}
 
@@ -1082,13 +1091,27 @@ internal sealed class NativeEvaluator
 	/// </summary>
 	private Term? FindToken(Term address)
 	{
-		if (address.Kind is TermKind.TypeToken)
-		{
-			return address;
-		}
-		return address.Kind is TermKind.Linear && address.Arguments is [{ Kind: TermKind.TypeHandle, Tag: ManagedType type }]
+		return address.Kind is TermKind.TypeToken ? address
+			: FindClass(address) is { Kind: TermKind.TypeHandle, Tag: ManagedType type } ? terms.TypeToken(type)
+			: null;
+	}
+
+	/// <summary>
+	/// The object whose class contains the type at an address, or null if it is another address.
+	/// </summary>
+	private Term? FindObject(Term address)
+	{
+		return FindClass(address) is { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.ObjectClass, Subject: Term instance } } ? instance : null;
+	}
+
+	/// <summary>
+	/// The class that contains the type at an address, or null if it is another address.
+	/// </summary>
+	private Term? FindClass(Term address)
+	{
+		return address.Kind is TermKind.Linear && address.Arguments is [Term type]
 			&& services.Layout.TryGet(RuntimeOffset.ClassType, out int offset) && ManagedMemory.Split(address).Offset == offset
-			? terms.TypeToken(type)
+			? type
 			: null;
 	}
 

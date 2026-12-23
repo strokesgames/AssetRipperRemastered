@@ -23,6 +23,7 @@ internal sealed class ManagedModel
 	private readonly ConcurrentDictionary<GenericParameter, ManagedType> sharedParameters = new();
 	private readonly ConcurrentDictionary<GenericParameter, ManagedType> unknownParameters = new();
 	private readonly Lazy<ManagedMethod?> getTypeFromHandle;
+	private readonly Lazy<ManagedMethod?> getTypeOfObject;
 	private readonly Lazy<MethodDefinition?> compareExchange;
 	private readonly ConcurrentDictionary<ManagedType, ManagedType?> baseTypes = new();
 	private readonly ConcurrentDictionary<ManagedType, ManagedType[]> interfaces = new();
@@ -67,6 +68,11 @@ internal sealed class ManagedModel
 	public ManagedType ExceptionType => exceptionType ??= FindExceptionType();
 
 	/// <summary>
+	/// The method <see cref="object.GetType"/>, or null if the core library has none.
+	/// </summary>
+	public ManagedMethod? GetTypeOfObject => getTypeOfObject.Value;
+
+	/// <summary>
 	/// The methods that compute with floating-point numbers.
 	/// </summary>
 	public NumberMethods NumberMethods { get; }
@@ -76,6 +82,9 @@ internal sealed class ManagedModel
 		Context = context;
 		NumberMethods = new NumberMethods(this);
 		getTypeFromHandle = new Lazy<ManagedMethod?>(() => FindStaticMethod("System", nameof(Type), nameof(Type.GetTypeFromHandle), 1, 0) is { } method ? GetManagedMethod(method) : null);
+		getTypeOfObject = new Lazy<ManagedMethod?>(() => ObjectType.Definition!.Methods.FirstOrDefault(m => !m.IsStatic && m.Name == nameof(GetType) && m.Parameters.Count == 0) is { } method
+			? GetManagedMethod(method)
+			: null);
 		compareExchange = new Lazy<MethodDefinition?>(() => FindStaticMethod("System.Threading", nameof(Interlocked), nameof(Interlocked.CompareExchange), 3, 1));
 	}
 
