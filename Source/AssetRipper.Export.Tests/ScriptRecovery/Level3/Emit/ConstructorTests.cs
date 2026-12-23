@@ -1,9 +1,11 @@
 using AsmResolver.DotNet;
+using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Terms;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Emit;
@@ -147,6 +149,42 @@ internal class ConstructorTests
 		{
 			await Assert.That(alone).IsNull();
 			await Assert.That(fixture.FindReason(method)).IsEqualTo(StubReason.ConstructorChain).Because("the decompiler moves only what all constructors have");
+		}
+	}
+
+	/// <summary>
+	/// Nobody notices when a constructor runs that does nothing. So its call can come first, and the fields get their values in the body.
+	/// </summary>
+	[Test]
+	public async Task AnEmptyBaseConstructorCanBeCalledEarlier()
+	{
+		ManagedMethod constructor = AddConstructor();
+		AddConstructor(Game.Int32);
+		LiftedMethod method = EmissionFixture.Lift(constructor, (terms, recorder) =>
+		{
+			SetHeight(terms, recorder, terms.Constant(5, 32));
+			return recorder.Call(0, entityConstructor, [terms.Argument(0, towerType)]);
+		});
+		StubReason? unknown = fixture.FindReason(method);
+		fixture.EmptyMethods.Add(entityConstructor);
+		GeneratedBody body = fixture.Generate(method);
+		CheckResult early = fixture.Check(method, body);
+		fixture.EmptyMethods.Clear();
+		CheckResult late = fixture.Check(method, body);
+		LiftedMethod other = EmissionFixture.Lift(constructor, (terms, recorder) =>
+		{
+			SetHeight(terms, recorder, terms.Constant(6, 32));
+			return recorder.Call(0, entityConstructor, [terms.Argument(0, towerType)]);
+		});
+		fixture.EmptyMethods.Add(entityConstructor);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(unknown).IsEqualTo(StubReason.ConstructorChain);
+			await Assert.That(body.Body.Instructions[1].OpCode.Code).IsEqualTo(CilCode.Call);
+			await Assert.That(early.IsAccepted).IsTrue().Because($"{early.Obligation} {early.Detail}");
+			await Assert.That(late.IsAccepted).IsFalse().Because("the constructor could do something");
+			await Assert.That(fixture.Check(other, body).Obligation).IsEqualTo(ProofObligation.SameEffects);
 		}
 	}
 

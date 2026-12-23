@@ -120,6 +120,8 @@ internal sealed class TermEvaluator
 					return ConvertToSigned(ReadNumber(a[0], argumentWidth), width);
 				case TermKind.FloatRound:
 					return FromDouble(Round((FloatRounding)(int)term.Value, ReadNumber(a[0], width)), width);
+				case TermKind.FloatFunction:
+					return FromDouble(Compute((NumberFunction)(int)term.Value, [.. a.Select(x => ReadNumber(x, argumentWidth))]), width);
 				default:
 					return ComputeFloat(term.Kind, [.. a.Select(x => ReadNumber(x, argumentWidth))], width);
 			}
@@ -145,6 +147,37 @@ internal sealed class TermEvaluator
 			TermKind.FloatGreaterOrEqual => Bit(a[0] >= a[1]),
 			TermKind.FloatUnordered => Bit(double.IsNaN(a[0]) || double.IsNaN(a[1])),
 			_ => throw new NotSupportedException(kind.ToString()),
+		};
+	}
+
+	/// <summary>
+	/// Computes a function of the C library. Its last bit can be another one there, but it is the same on both sides of a comparison.
+	/// </summary>
+	private static double Compute(NumberFunction function, ImmutableArray<double> a)
+	{
+		return function switch
+		{
+			NumberFunction.Absolute => Math.Abs(a[0]),
+			NumberFunction.SquareRoot => Math.Sqrt(a[0]),
+			NumberFunction.Floor => Math.Floor(a[0]),
+			NumberFunction.Ceiling => Math.Ceiling(a[0]),
+			NumberFunction.RoundToEven => Math.Round(a[0], MidpointRounding.ToEven),
+			NumberFunction.Remainder => a[0] % a[1],
+			NumberFunction.Sine => Math.Sin(a[0]),
+			NumberFunction.Cosine => Math.Cos(a[0]),
+			NumberFunction.Tangent => Math.Tan(a[0]),
+			NumberFunction.ArcSine => Math.Asin(a[0]),
+			NumberFunction.ArcCosine => Math.Acos(a[0]),
+			NumberFunction.ArcTangent => Math.Atan(a[0]),
+			NumberFunction.ArcTangentOfPoint => Math.Atan2(a[0], a[1]),
+			NumberFunction.HyperbolicSine => Math.Sinh(a[0]),
+			NumberFunction.HyperbolicCosine => Math.Cosh(a[0]),
+			NumberFunction.HyperbolicTangent => Math.Tanh(a[0]),
+			NumberFunction.Exponential => Math.Exp(a[0]),
+			NumberFunction.Logarithm => Math.Log(a[0]),
+			NumberFunction.Logarithm10 => Math.Log10(a[0]),
+			NumberFunction.Power => Math.Pow(a[0], a[1]),
+			_ => throw new NotSupportedException(function.ToString()),
 		};
 	}
 

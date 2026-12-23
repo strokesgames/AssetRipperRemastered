@@ -128,7 +128,7 @@ internal sealed class BodyProof
 		IIlExpansion? expansion = expandsAccessors ? new AccessorExpansion(context) : inlinedCalls.Count > 0 ? new WitnessedExpansion(context, paths, summaries, inlinedCalls, machineCalls) : null;
 		IlExit exit = new IlEvaluator(context, paths, emptyCalls, expansion).Run(state, cutPoints.Instructions, visited);
 		// This can add conditions to the path, so it comes before everything that uses them.
-		MachineWalk walk = new(method, block.Index, cutPoints, paths);
+		MachineWalk walk = new(method, block.Index, cutPoints, paths, IsEmptyConstructor);
 		CheckResult? walkProblem = walk.Run(recorder.Effects, exit);
 
 		if (CheckMembers(block, context, paths.Conditions) is { } memberProblem)
@@ -146,6 +146,19 @@ internal sealed class BodyProof
 		// Both sides have done the same, so what one of them has learned holds for the other one, too.
 		PathConditions conditions = EffectComparer.Learn(paths.Conditions, recorder.Effects);
 		return walk.Arrival is null ? CheckEnd(conditions, walk, exit) : CheckArrival(conditions, walk, state, exit);
+	}
+
+	/// <summary>
+	/// Whether an effect only calls another constructor for the object, and that one does nothing. If the witness says that the IL has a
+	/// call that the machine code does not have there, the machine code can have it somewhere else.
+	/// </summary>
+	private bool IsEmptyConstructor(Effect effect)
+	{
+		return emptyCalls.Count > 0
+			&& method.Method.IsInstanceConstructor
+			&& effect is { Kind: EffectKind.Call, Method: { IsInstanceConstructor: true } constructor, Arguments: [Term self] }
+			&& self == terms.Argument(0, method.Method.ArgumentTypes[0])
+			&& summaries.IsEmpty(constructor);
 	}
 
 	/// <summary>

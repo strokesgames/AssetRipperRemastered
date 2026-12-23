@@ -529,6 +529,91 @@ internal class InlinedCallTests
 		}
 	}
 
+	/// <summary>
+	/// <c>private static extern int Weigh(Point point, float scale); public static int Weigh(Point point) => Weigh(point, 2);</c>
+	/// </summary>
+	[Test]
+	public async Task AStructureIsPutTogetherFromItsParts()
+	{
+		SampleTypeLayout layout = new(Game.Model);
+		ManagedField health = Game.FindField("Unit", "health");
+		ManagedMethod hidden = fixture.AddMethod(bank.Definition!, "Weigh", MethodAttributes.Private | MethodAttributes.Static, Game.Int32, Game.Point, Game.Int32);
+		ManagedMethod weigh = fixture.AddMethod(bank.Definition!, "Weigh", PublicStatic, Game.Int32, Game.Point);
+		fixture.Meanings[weigh] = new CalleeMeaning(EmissionFixture.Lift(weigh, (t, r) =>
+		{
+			Term point = t.Argument(0, Game.Point);
+			return r.Call(0, hidden, [t.Aggregate(Game.Point, [t.Add(t.Member(point, 0, Game.Int32), t.Constant(1, 32)), t.Member(point, 1, Game.Int32)]), t.Constant(2, 32)]);
+		}, null, layout));
+		string source = fixture.Print(EmissionFixture.Lift(fixture.AddMethod("Run", Game.Int32, Game.Int32), (t, r) =>
+		{
+			Term amount = Load(r, t, t.Argument(0, Game.Unit), health);
+			return r.Call(0, hidden, [t.Aggregate(Game.Point, [t.Constant(1, 32), amount]), t.Constant(2, 32)]);
+		}, null, layout));
+
+		await Assert.That(source).IsEqualTo("return Bank.Weigh(new Point\n{\nY = health\n});");
+	}
+
+	/// <summary>
+	/// <c>public static int Larger(int a, int b) => a &lt; b ? b : a;</c> of a class with a static constructor.
+	/// </summary>
+	[Test]
+	public async Task ACalculationExplainsAnInitialization()
+	{
+		fixture.Define(Game.Registry, "Larger", PublicStatic, Game.Int32, [Game.Int32, Game.Int32], (t, r) => Larger(t, t.Argument(0, Game.Int32), t.Argument(1, Game.Int32)));
+		string source = fixture.Print(fixture.AddMethod("Run", Game.Int32, Game.Int32), (t, r) =>
+		{
+			Term health = Load(r, t, t.Argument(0, Game.Unit), Game.FindField("Unit", "health"));
+			r.InitializeClass(0, Game.Registry);
+			return t.Add(Larger(t, t.Argument(1, Game.Int32), health), t.Constant(1, 32));
+		});
+		StubReason? late = fixture.FindReason(fixture.AddMethod("RunLate", Game.Int32, Game.Int32), (t, r) =>
+		{
+			r.InitializeClass(0, Game.Registry);
+			return Larger(t, t.Argument(1, Game.Int32), Load(r, t, t.Argument(0, Game.Unit), Game.FindField("Unit", "health")));
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(source).IsEqualTo("return Registry.Larger(P_0, health) + 1;");
+			await Assert.That(late).IsEqualTo(StubReason.ClassInitializationWithoutSource).Because("the arguments of a call are computed before the static constructor runs");
+		}
+
+		static Term Larger(TermFactory terms, Term a, Term b)
+		{
+			return terms.IfThenElse(terms.Less(true, a, b), b, a);
+		}
+	}
+
+	/// <summary>
+	/// <c>class Vault : Bank { private int size = 9; public Vault() : base(8) { } public Vault(int size) { } }</c>, where the constructor
+	/// of <c>Bank</c> is only its code.
+	/// </summary>
+	[Test]
+	public async Task AConstructorWithoutAnyCallFindsTheOneOfItsBaseType()
+	{
+		fixture.Define(bank, ".ctor", Public, null, [Game.Int32], (t, r) =>
+		{
+			Construct(t, r, t.Argument(0, bank), t.Argument(1, Game.Int32), false);
+			return null;
+		});
+		TypeDefinition vault = fixture.AddType("Vault", bank.Definition!);
+		ManagedType type = Game.Model.GetManagedType(vault);
+		LiftedMethod method = EmissionFixture.Lift(fixture.AddMethod(vault, ".ctor", Public, null), (t, r) =>
+		{
+			Construct(t, r, t.Argument(0, type), t.Constant(8, 32), false);
+			return null;
+		});
+		GeneratedBody body = fixture.Generate(method);
+		CheckResult result = fixture.Check(method, body);
+		new GeneratedBodyImporter().Attach(method.Method.Definition, body);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.IsAccepted).IsTrue().Because($"{result.Obligation} {result.Detail}");
+			await Assert.That(fixture.PrintType(type)).Contains("public Vault()\n\t\t: base(8)\n\t{\n\t}");
+		}
+	}
+
 	private ManagedMethod DefineConstructor()
 	{
 		return fixture.Define(bank, ".ctor", Public, null, [Game.Int32], (t, r) =>

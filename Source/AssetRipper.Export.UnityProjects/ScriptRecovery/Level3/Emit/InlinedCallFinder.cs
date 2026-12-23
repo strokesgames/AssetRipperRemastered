@@ -45,13 +45,14 @@ internal sealed class InlinedCallFinder
 	public LiftedMethod Restore(LiftedMethod method, IReadOnlySet<ManagedMethod> calls)
 	{
 		EmissionRules rules = new(model, access, method.Method);
-		for (int i = 0; i < MaximumCalls && HiddenMember.Find(model, rules, method) is { } hidden; i++)
+		for (int i = 0; i < MaximumCalls; i++)
 		{
-			if (FindBest(method, calls, rules, hidden) is not { } call)
+			LiftedMethod current = method;
+			if (HiddenMember.FindAll(model, rules, current).Select(h => FindBest(current, calls, rules, h)).FirstOrDefault(c => c is not null) is not { } call)
 			{
 				break;
 			}
-			method = CallInsertion.Insert(method, call);
+			method = CallInsertion.Insert(current, call);
 		}
 		return method;
 	}

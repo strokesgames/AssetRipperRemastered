@@ -85,7 +85,7 @@ internal sealed class StatementScheduler
 		while (position <= timeline.End)
 		{
 			List<StatementRoot> roots = FindRoots();
-			if (!TryCast() && !TryShareValue(roots[0].Last) && !TryFill(roots[^1]) && !TryStatement(roots, out List<Term> endangered) && !TryReadAny(endangered, []) && !TryReadAny(FindLoadsBehindCheck(), []))
+			if (!TryCast() && !TryShareValue(roots[0].Last) && !Enumerable.Reverse(roots).Any(TryFill) && !TryStatement(roots, out List<Term> endangered) && !TryReadAny(endangered, []) && !TryReadAny(FindLoadsBehindCheck(), []))
 			{
 				throw CreateException(roots[0]);
 			}

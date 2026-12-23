@@ -16,9 +16,9 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, object? Member, Term? Load = null, Term? Constructed = null)
 {
 	/// <summary>
-	/// The first such place in a method, or null.
+	/// All such places in a method, in the order of the code. A constructor of which the base type is unclear comes last.
 	/// </summary>
-	public static HiddenMember? Find(ManagedModel model, EmissionRules rules, LiftedMethod method)
+	public static IEnumerable<HiddenMember> FindAll(ManagedModel model, EmissionRules rules, LiftedMethod method)
 	{
 		HashSet<Term> visited = [];
 		foreach (LiftedBlock block in method.Blocks)
@@ -28,16 +28,21 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 				StoreGroup? copy = FindCopy(method, block, i);
 				if (Find(model, rules, method, block, i, copy, visited) is { } found)
 				{
-					return found;
+					yield return found;
 				}
 				if (FindMissingConstructor(model, method, block, i) is { } missing)
 				{
-					return missing;
+					yield return missing;
 				}
 				i += copy is null ? 0 : copy.Count - 1;
 			}
 		}
-		return null;
+		if (method.Method is { IsInstanceConstructor: true, Owner.Kind: ManagedTypeKind.Reference }
+			&& model.GetBaseType(method.Method.Owner) is { } baseType
+			&& !method.Blocks.Any(b => b.Effects.Any(rules.IsConstructorChain)))
+		{
+			yield return new HiddenMember(0, method.Blocks[0].Effects.Length, baseType, null, null, method.Terms.Argument(0, method.Method.ArgumentTypes[0]));
+		}
 	}
 
 	/// <summary>

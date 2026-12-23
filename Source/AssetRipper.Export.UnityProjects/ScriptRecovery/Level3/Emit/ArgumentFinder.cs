@@ -1,4 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
@@ -16,16 +18,17 @@ internal sealed class ArgumentFinder
 	private readonly TermFactory terms;
 	private readonly CalleeMeaning callee;
 	private readonly Term?[] found;
+	private readonly Dictionary<(int Argument, int Leaf), Term> leaves = [];
 
 	/// <summary>
 	/// Whether every argument is known.
 	/// </summary>
-	public bool IsComplete => !found.Contains(null);
+	public bool IsComplete => Enumerable.Range(0, found.Length).All(i => Get(i) is not null);
 
 	/// <summary>
 	/// The arguments. Only meaningful if every one is known.
 	/// </summary>
-	public ImmutableArray<Term> Arguments => [.. found.Select(a => a!)];
+	public ImmutableArray<Term> Arguments => [.. Enumerable.Range(0, found.Length).Select(i => Get(i)!)];
 
 	/// <param name="terms">The factory of the caller.</param>
 	/// <param name="callee">The method.</param>
@@ -43,6 +46,10 @@ internal sealed class ArgumentFinder
 	{
 		ArgumentFinder clone = new(terms, callee);
 		found.CopyTo(clone.found, 0);
+		foreach (((int, int) key, Term leaf) in leaves)
+		{
+			clone.leaves.Add(key, leaf);
+		}
 		return clone;
 	}
 
@@ -70,6 +77,24 @@ internal sealed class ArgumentFinder
 			}
 			return;
 		}
+		if (IsStructureLeaf(original))
+		{
+			if (original.Width == value.Width)
+			{
+				leaves.TryAdd(((int)original.Arguments[0].Value, (int)original.Value), value);
+			}
+			return;
+		}
+		if (original.Kind is TermKind.FloatMultiply && value.IsConstant && original.Arguments is [Term first, Term second])
+		{
+			// The product of a constant argument is one number. This is undone by a division, which can be a little wrong.
+			(Term operand, Term factor) = first.IsConstant ? (second, first) : (first, second);
+			if (factor.IsConstant && !factor.IsZero)
+			{
+				Compare(operand, terms.FloatOperation(TermKind.FloatDivide, value, terms.Constant(factor.Value, factor.Width)));
+			}
+			return;
+		}
 		if (!LooksLike(original, value))
 		{
 			return;
@@ -92,7 +117,7 @@ internal sealed class ArgumentFinder
 		if (IsCommutative(original.Kind))
 		{
 			List<Term> open = [.. value.Arguments];
-			foreach (Term operand in original.Arguments.OrderBy(a => a.Kind is TermKind.Argument))
+			foreach (Term operand in original.Arguments.OrderBy(IsParameter))
 			{
 				if (open.FirstOrDefault(v => LooksLike(operand, v)) is { } match)
 				{
@@ -120,7 +145,7 @@ internal sealed class ArgumentFinder
 			List<(Term Part, UInt128 Factor)> parameters = [];
 			foreach ((Term part, UInt128 factor) in GetParts(original))
 			{
-				if (part.Kind is TermKind.Argument)
+				if (IsParameter(part))
 				{
 					parameters.Add((part, factor));
 					continue;
@@ -135,7 +160,7 @@ internal sealed class ArgumentFinder
 			}
 			foreach ((Term parameter, UInt128 factor) in parameters.ToList())
 			{
-				Term? known = found[(int)parameter.Value];
+				Term? known = GetKnown(parameter);
 				int position = known is null ? -1 : open.IndexOf((known, factor));
 				if (position >= 0)
 				{
@@ -181,7 +206,7 @@ internal sealed class ArgumentFinder
 	{
 		foreach (Term operand in original.Arguments)
 		{
-			Compare(operand, operand.Kind is TermKind.Argument ? terms.Constant(value.Factors[0], value.Width) : value.Arguments[0]);
+			Compare(operand, IsParameter(operand) ? terms.Constant(value.Factors[0], value.Width) : value.Arguments[0]);
 		}
 	}
 
@@ -205,9 +230,13 @@ internal sealed class ArgumentFinder
 	/// </summary>
 	public static bool LooksLike(Term original, Term value)
 	{
-		if (original.Kind is TermKind.Argument)
+		if (IsParameter(original))
 		{
 			return original.Width == value.Width;
+		}
+		if (original.Kind is TermKind.FloatMultiply && value.IsConstant)
+		{
+			return original.Width == value.Width && original.Arguments.Any(a => a.IsConstant);
 		}
 		if (IsWideArgument(original))
 		{
@@ -218,8 +247,8 @@ internal sealed class ArgumentFinder
 			// A constant argument is a part of the constant of the sum.
 			List<(Term Part, UInt128 Factor)> parts = GetParts(value);
 			return original.Width == value.Width
-				&& (original.Value == GetConstant(value) || original.Arguments.Any(a => a.Kind is TermKind.Argument))
-				&& GetParts(original).All(o => o.Part.Kind is TermKind.Argument || parts.Any(p => p.Factor == o.Factor && LooksLike(o.Part, p.Part)));
+				&& (original.Value == GetConstant(value) || original.Arguments.Any(IsParameter))
+				&& GetParts(original).All(o => IsParameter(o.Part) || parts.Any(p => p.Factor == o.Factor && LooksLike(o.Part, p.Part)));
 		}
 		if (original.Kind is TermKind.Multiply && value is { Kind: TermKind.Linear, Arguments: [Term factor] })
 		{
@@ -227,13 +256,65 @@ internal sealed class ArgumentFinder
 			return original.Arguments is [Term first, Term second]
 				&& original.Width == value.Width
 				&& value.Value == UInt128.Zero
-				&& (first.Kind is TermKind.Argument ? LooksLike(second, factor) : second.Kind is TermKind.Argument && LooksLike(first, factor));
+				&& (IsParameter(first) ? LooksLike(second, factor) : IsParameter(second) && LooksLike(first, factor));
 		}
 		return original.Kind == value.Kind
 			&& original.Width == value.Width
 			&& Equals(original.Tag, value.Tag)
 			&& original.Arguments.Length == value.Arguments.Length
 			&& (original.Value == value.Value || original.Kind is TermKind.Result or TermKind.Memory or TermKind.Symbol);
+	}
+
+	/// <summary>
+	/// An argument, put together from its parts if it is a structure of which only those are known.
+	/// </summary>
+	private Term? Get(int index)
+	{
+		if (found[index] is { } argument)
+		{
+			return argument;
+		}
+		ManagedType type = callee.Method.Method.ArgumentTypes[index];
+		if (type.Kind is not ManagedTypeKind.Struct || callee.Method.Types?.GetLeaves(type) is not { } parts)
+		{
+			return null;
+		}
+		ImmutableArray<Term>.Builder values = ImmutableArray.CreateBuilder<Term>(parts.Length);
+		for (int i = 0; i < parts.Length; i++)
+		{
+			if (!leaves.TryGetValue((index, i), out Term? value))
+			{
+				return null;
+			}
+			values.Add(value);
+		}
+		return terms.Aggregate(type, values.MoveToImmutable());
+	}
+
+	/// <summary>
+	/// The value of an argument or of a part of one, or null if it is not known.
+	/// </summary>
+	private Term? GetKnown(Term parameter)
+	{
+		return parameter.Kind is TermKind.Argument
+			? found[(int)parameter.Value]
+			: leaves.GetValueOrDefault(((int)parameter.Arguments[0].Value, (int)parameter.Value));
+	}
+
+	/// <summary>
+	/// Whether a value is an argument or a part of one.
+	/// </summary>
+	private static bool IsParameter(Term term)
+	{
+		return term.Kind is TermKind.Argument || IsStructureLeaf(term);
+	}
+
+	/// <summary>
+	/// Whether a value is a part of an argument that is a structure.
+	/// </summary>
+	private static bool IsStructureLeaf(Term term)
+	{
+		return term is { Kind: TermKind.Member, Arguments: [{ Kind: TermKind.Argument }] };
 	}
 
 	/// <summary>

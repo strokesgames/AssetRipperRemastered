@@ -16,7 +16,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// </para>
 /// <para>
 /// The values that the source gives to fields where it declares them are stored before the call, which is only allowed if there is
-/// one constructor: see <see cref="ManagedType.HasSingleConstructor"/>.
+/// one constructor: see <see cref="ManagedType.HasSingleConstructor"/>. If the other constructor does nothing, its call comes first and the
+/// fields get their values in the body.
 /// </para>
 /// </remarks>
 internal sealed class ConstructorRules
@@ -58,6 +59,11 @@ internal sealed class ConstructorRules
 				bool hasInitializers = call > 0;
 				if (hasInitializers && !CanHaveInitializers(method, statements, call))
 				{
+					if (statements[call] is EffectStatement { Effects: [{ Arguments: [_], Method: { } constructor }] } && summaries.IsEmpty(constructor))
+					{
+						// Nobody can tell when a constructor runs that does nothing, so it can also come before the fields get their values.
+						return statements.RemoveAt(call).Insert(0, new EmptyConstructorStatement(constructor));
+					}
 					throw new StubException(StubReason.ConstructorChain, "code before the call of the other constructor");
 				}
 				if (((EffectStatement)statements[call]).Effects[^1].Arguments.Skip(1).Any(UsesThis))

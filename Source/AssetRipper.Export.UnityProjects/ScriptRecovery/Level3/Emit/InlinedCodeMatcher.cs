@@ -62,7 +62,9 @@ internal sealed class InlinedCodeMatcher
 				return null;
 			}
 			InlinedCodeMatcher matcher = new(method, rules, summaries, calls, hidden, expanded);
-			return matcher.calleeBlock.Effects.IsEmpty && hidden.Constructed is null ? matcher.FindValue() : matcher.FindEffects();
+			return matcher.calleeBlock.Effects.IsEmpty && hidden.Constructed is null ? matcher.FindValue()
+				: matcher.calleeBlock.Effects.IsEmpty && !matcher.IsHere ? null
+				: matcher.FindEffects();
 		}
 		catch (StubException exception) when (!StubReasons.IsLimit(exception.Reason))
 		{
@@ -126,7 +128,7 @@ internal sealed class InlinedCodeMatcher
 	/// <summary>
 	/// Whether the code begins exactly where the search does and not somewhere before.
 	/// </summary>
-	private bool IsHere => hidden.Member is null or ManagedType;
+	private bool IsHere => hidden.Member is ManagedType || (hidden.Member is null && hidden.Constructed!.Kind is TermKind.Result);
 
 	/// <summary>
 	/// Whether an effect of the block is of the kind of one of the first effects of the callee. The checks before that can be missing.
@@ -209,7 +211,7 @@ internal sealed class InlinedCodeMatcher
 			return null;
 		}
 		int end = recorder.Effects.Count;
-		if (end > block.Effects.Length || end <= hidden.Effect && !IsHere && hidden.Load is null)
+		if (end > block.Effects.Length || end <= hidden.Effect && !IsHere && hidden is { Load: null, Member: not null })
 		{
 			return null;
 		}
@@ -233,13 +235,14 @@ internal sealed class InlinedCodeMatcher
 	/// </summary>
 	private InlinedCode? FindValue()
 	{
-		if (hidden.Load is null || calleeBlock.Exit.Value is not { } original)
+		if ((hidden.Load is null && !IsHere) || calleeBlock.Exit.Value is not { } original)
 		{
 			return null;
 		}
-		foreach (Term used in GetValues(hidden.Effect).Where(t => Contains(t, hidden.Load)))
+		// Anything could be a value that is only an argument or a constant.
+		foreach (Term used in GetValues(hidden.Effect).Where(t => hidden.Load is null ? !t.Arguments.IsEmpty : Contains(t, hidden.Load)))
 		{
-			foreach (ValueForm form in ValueForm.GetAll(original).Where(f => ArgumentFinder.LooksLike(f.Form, used)))
+			foreach (ValueForm form in ValueForm.GetAll(original).Where(f => !f.Form.Arguments.IsEmpty && ArgumentFinder.LooksLike(f.Form, used)))
 			{
 				ArgumentFinder finder = new(terms, callee);
 				finder.Compare(form.Form, used);
@@ -259,7 +262,7 @@ internal sealed class InlinedCodeMatcher
 	private InlinedCode? FindPlace(ImmutableArray<Term> arguments, Term used)
 	{
 		InlinedCode? last = null;
-		for (int position = 0; position <= hidden.Effect; position++)
+		for (int position = IsHere ? hidden.Effect : 0; position <= hidden.Effect; position++)
 		{
 			EffectRecorder recorder = Repeat(position);
 			if (!CanCall(recorder, arguments) || Run(recorder, arguments, out Term? value) is null || recorder.Effects.Count != position || value is null || !IsForm(used, value))
@@ -290,7 +293,7 @@ internal sealed class InlinedCodeMatcher
 	private bool CanCall(EffectRecorder recorder, ImmutableArray<Term> arguments)
 	{
 		ManagedMethod target = callee.Method.Method;
-		if (hidden is { Constructed: not null, Member: null })
+		if (hidden is { Constructed.Kind: TermKind.Result, Member: null })
 		{
 			return rules.CanConstruct(target);
 		}

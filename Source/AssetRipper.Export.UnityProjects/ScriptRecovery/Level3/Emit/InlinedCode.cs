@@ -16,7 +16,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal sealed record InlinedCode(CalleeMeaning Callee, ImmutableArray<Term> Arguments, int Block, int Start, int End, Term? Value) : IComparable<InlinedCode>
 {
 	/// <summary>
-	/// Whether a call explains more than another one: more of the effects, more of the value, and more with fewer arguments.
+	/// Whether a call explains more than another one: more of the effects, more of the value, and more with fewer arguments. A structure
+	/// that has to be put together for the call counts more than its parts would as arguments.
 	/// </summary>
 	/// <returns>Zero if nothing makes one of them more likely.</returns>
 	public int CompareTo(InlinedCode? other)
@@ -32,7 +33,7 @@ internal sealed record InlinedCode(CalleeMeaning Callee, ImmutableArray<Term> Ar
 		}
 		if (result == 0)
 		{
-			result = other.Arguments.Length.CompareTo(Arguments.Length);
+			result = other.Arguments.Sum(GetCost).CompareTo(Arguments.Sum(GetCost));
 		}
 		if (result == 0)
 		{
@@ -45,6 +46,20 @@ internal sealed record InlinedCode(CalleeMeaning Callee, ImmutableArray<Term> Ar
 	/// Whether the method belongs to a property or is an operator, which the source has no other name for.
 	/// </summary>
 	private bool IsAccessor => Callee.Method.Method.Definition.IsSpecialName;
+
+	private static int GetCost(Term argument)
+	{
+		return argument.Kind is TermKind.Aggregate && !IsWhole(argument) ? argument.Arguments.Length + 1 : 1;
+	}
+
+	/// <summary>
+	/// Whether all parts of a structure come from the same place.
+	/// </summary>
+	private static bool IsWhole(Term structure)
+	{
+		IEnumerable<Term?> places = structure.Arguments.Select(TermLeaves.Unwrap).Select(l => l.Kind is TermKind.Member ? l.Arguments[0] : TermLeaves.GetRoot(l));
+		return places.Distinct().Take(2).ToArray() is [not null];
+	}
 
 	private static int GetSize(Term? value)
 	{

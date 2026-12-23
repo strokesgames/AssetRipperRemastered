@@ -29,6 +29,7 @@ internal sealed class MachineWalk
 	private readonly TermFactory terms;
 	private readonly CutPointMap cutPoints;
 	private readonly IlPaths paths;
+	private readonly Predicate<Effect> isLeftOut;
 	private readonly EffectRecorder recorder;
 	private LiftedBlock block;
 	private Dictionary<Term, Term> values = [];
@@ -55,8 +56,10 @@ internal sealed class MachineWalk
 	/// <param name="start">The number of the block where the walk begins. Its facts hold.</param>
 	/// <param name="cutPoints">Where the witness says that both sides can meet.</param>
 	/// <param name="paths">The path, which is split if the IL has not decided where the machine code goes.</param>
-	public MachineWalk(LiftedMethod method, int start, CutPointMap cutPoints, IlPaths paths)
+	/// <param name="isLeftOut">Whether an effect is a call that does nothing, so that the IL does not need to have it in the same place.</param>
+	public MachineWalk(LiftedMethod method, int start, CutPointMap cutPoints, IlPaths paths, Predicate<Effect> isLeftOut)
 	{
+		this.isLeftOut = isLeftOut;
 		this.method = method;
 		this.cutPoints = cutPoints;
 		this.paths = paths;
@@ -137,7 +140,7 @@ internal sealed class MachineWalk
 		{
 			ImmutableArray<Term> arguments = [.. effect.Arguments.Select(Resolve)];
 			Term? result = EffectRepetition.Repeat(original, effect, effect.Arguments);
-			Term? here = EffectRepetition.Repeat(recorder, effect, arguments);
+			Term? here = isLeftOut(effect) ? null : EffectRepetition.Repeat(recorder, effect, arguments);
 			if (result != effect.Result)
 			{
 				return $"{effect} has the result {result?.ToString() ?? "nothing"}";
