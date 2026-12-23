@@ -85,6 +85,7 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 	private readonly NativeRegister first;
 	private readonly int? listPosition;
 	private readonly NativeThrows? throws;
+	private readonly MathLibrary? mathLibrary;
 
 	/// <inheritdoc/>
 	public ulong? StoreFunction { get; }
@@ -100,8 +101,9 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 	/// <param name="isManaged">Whether an address belongs to a managed method.</param>
 	/// <param name="listPosition">Where the metadata has its lists of slots, see <see cref="IMetadataUsages.ListPosition"/>.</param>
 	/// <param name="throws">The functions that throw, or null if nobody asks for them.</param>
+	/// <param name="mathLibrary">Finds the functions of a C runtime inside the image, or null if there is none.</param>
 	public RuntimeHelpers(CodeRunReader code, IImageSymbols symbols, NativeTracer tracer, NoReturnAnalysis returns, RuntimeFunctions functions,
-		ExceptionNames exceptions, GeneratedCodeCensus census, IRuntimeLayout layout, Func<ulong, bool> isManaged, int? listPosition = null, NativeThrows? throws = null)
+		ExceptionNames exceptions, GeneratedCodeCensus census, IRuntimeLayout layout, Func<ulong, bool> isManaged, int? listPosition = null, NativeThrows? throws = null, MathLibrary? mathLibrary = null)
 	{
 		this.throws = throws;
 		this.code = code;
@@ -114,6 +116,7 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 		this.layout = layout;
 		this.isManaged = isManaged;
 		this.listPosition = listPosition;
+		this.mathLibrary = mathLibrary;
 		forwarded = new ForwardedRoles(tracer, functions);
 		typeTests = new TypeTestFunctions(tracer, functions, layout);
 		first = tracer.ArgumentRegisters[0];
@@ -149,11 +152,11 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 	}
 
 	/// <summary>
-	/// The function of the C library that computes a number and that the loader finds by its name.
+	/// The function of the C library that computes a number. The loader finds it by its name, or it is a part of the image.
 	/// </summary>
 	private NativeNumberFunction? FindNumberFunction(ulong address)
 	{
-		return FindImport(address) is { Length: > 0 } name ? NativeNumberFunction.Find(name) : null;
+		return FindImport(address) is { Length: > 0 } name ? NativeNumberFunction.Find(name) : mathLibrary?.Find(address);
 	}
 
 	/// <summary>

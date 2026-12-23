@@ -86,7 +86,7 @@ internal sealed class GameRuntime
 		Layout = new RuntimeLayout(RuntimeLayoutTable.Get(context.UnityVersion), FoundOffsets);
 		ExceptionNames exceptions = new(image, catches, tracer, returns, functions, methods.IsManaged);
 		Helpers = new RuntimeHelpers(code, image, tracer, returns, functions, exceptions, census, Layout, methods.IsManaged, usages.ListPosition,
-			new NativeThrows(code, image, tracer, returns, new ExceptionWrappers(image), methods.IsManaged));
+			new NativeThrows(code, image, tracer, returns, new ExceptionWrappers(image), methods.IsManaged), new MathLibrary(image));
 		Defaults = DefaultClasses.Find(context.UnityVersion, image, tracer, Model);
 	}
 

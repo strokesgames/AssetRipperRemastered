@@ -32,6 +32,22 @@ internal static class GlobalInstructions
 	}
 
 	/// <summary>
+	/// Compares a variable of 32 bits with a small number.
+	/// </summary>
+	public static void CompareGlobal(this Assembler assembler, ulong address, int number)
+	{
+		assembler.AddInstruction(Instruction.Create(Code.Cmp_rm32_imm8, Global(address), number));
+	}
+
+	/// <summary>
+	/// Adds a constant of 64 bits to a floating-point number.
+	/// </summary>
+	public static void AddGlobal(this Assembler assembler, AssemblerRegisterXMM register, ulong address)
+	{
+		assembler.AddInstruction(Instruction.Create(Code.Addsd_xmm_xmmm64, register, Global(address)));
+	}
+
+	/// <summary>
 	/// Calls the function that a variable points to.
 	/// </summary>
 	public static void CallThrough(this Assembler assembler, ulong address)
