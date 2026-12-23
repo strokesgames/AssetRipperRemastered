@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 
@@ -10,7 +11,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// <para>
 /// For <c>Math.Sqrt(x)</c>, compilers test whether <c>x</c> is negative. If it is, they call a function that also reports the error, otherwise
 /// they use the instruction. Both ways have the same result, so the source has no condition there, and the function is called in the block
-/// before it.
+/// before it. If nobody else goes to the block behind them, it is a part of that block, too.
 /// </para>
 /// <para>
 /// This is only a plan: the checker compares the result with both ways of the original blocks, and the body is generated again without this
@@ -34,10 +35,38 @@ internal static class EqualBranches
 			{
 				LiftedBlock block = current[i];
 				blocks ??= [.. method.Blocks];
-				blocks[i] = new LiftedBlock(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, block.Effects, exit, block.KnownConditions);
+				blocks[i] = WithExit(block, block.Effects, exit);
+				TryAppendNext(method.Terms, blocks, i);
 			}
 		}
 		return blocks is null ? method : new LiftedMethod(method.Method, method.Terms, method.Variables, [.. blocks], method.Types);
+	}
+
+	/// <summary>
+	/// Puts what the next block does behind a block, if that is the only one that goes there.
+	/// </summary>
+	private static void TryAppendNext(TermFactory terms, LiftedBlock[] blocks, int index)
+	{
+		LiftedBlock block = blocks[index];
+		if (block.Exit is not { Kind: BlockExitKind.Jump, Edges: [BlockEdge edge] } || edge.Target <= index || blocks[edge.Target] is not { Handler: null, Exception: null } next)
+		{
+			return;
+		}
+		HashSet<int> used = UnusedBlocks.FindUsed([.. blocks]);
+		if (blocks.Any(b => b.Index != index && used.Contains(b.Index) && b.Exit.Edges.Any(e => e.Target == next.Index)))
+		{
+			return;
+		}
+		BlockReplay replay = new(terms, index, (block.KnownNonNull, block.InitializedClasses, block.KnownConditions), false);
+		if (replay.TryAppend(block, [.. block.Parameters], null) && replay.TryAppend(next, [.. edge.Arguments.Select(replay.Resolve)], null))
+		{
+			blocks[index] = WithExit(block, replay.Effects, replay.Resolve(next.Exit));
+		}
+	}
+
+	private static LiftedBlock WithExit(LiftedBlock block, ImmutableArray<Effect> effects, BlockExit exit)
+	{
+		return new LiftedBlock(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, effects, exit, block.KnownConditions);
 	}
 
 	/// <summary>

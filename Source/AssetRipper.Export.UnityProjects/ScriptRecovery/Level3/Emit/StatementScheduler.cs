@@ -96,12 +96,28 @@ internal sealed class StatementScheduler
 			}
 			List<StatementRoot> roots = FindRoots();
 			if (!TryCast() && !TryMoveEarly(roots) && !TryShareValue(roots[0].Last) && !Enumerable.Reverse(roots).Any(TryFill) && !Enumerable.Reverse(roots).Any(TryKeepObject) && !TryStatement(roots, out List<Term> endangered)
-				&& !TryReadAny(endangered, []) && !TryReadAny(FindLoadsBehindCheck(), []) && !TryDeferChecks())
+				&& !TryReadAny(endangered, []) && !TryReadAny(FindLoadsBehindCheck(), []) && !TryPassNumber() && !TryDeferChecks())
 			{
 				throw CreateException(roots[0]);
 			}
 		}
 		return new PlannedBlock(block, parameters, statements.ToImmutable(), [.. moves.Select(PlanMoves)], timeline, [.. firstChecks], deferredChecks);
+	}
+
+	/// <summary>
+	/// Computes a number for the next block, if that is what initializes the next class: <c>double distance = Math.Sqrt(x);</c>.
+	/// </summary>
+	private bool TryPassNumber()
+	{
+		return position < timeline.End && timeline.Effects[position].Kind is EffectKind.ClassInitialization && moves.Length == 1
+			&& moves[0].Any(m => m.Local.Type.Kind is ManagedTypeKind.Integer or ManagedTypeKind.Float && !builder.Locals.IsIn(m.Value, m.Local) && !HasLaterResult(m.Value)
+				&& CanInitialize(m.Value, m.Local.Type) && TryRead(m.Value, m.Local.Type, out _, m.Local));
+	}
+
+	private bool CanInitialize(Term value, ManagedType type)
+	{
+		EffectMatcher matcher = new(timeline, position);
+		return matcher.Match(builder.BuildLocal(value, type)) && matcher.Position > position;
 	}
 
 	/// <summary>
