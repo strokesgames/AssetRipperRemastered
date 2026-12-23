@@ -48,6 +48,11 @@ internal sealed class RegionEnd
 		List<(RegionWalk Walk, Term? Value)>[] groups = [.. ends.GroupBy(e => GetPlace(e.Walk)).Select(g => g.ToList())];
 		if (groups is [var only])
 		{
+			if (HasOnlyChecks(only[0].Walk) && before.Memory != changed.Memory && CreateEdge(only) is { } edge)
+			{
+				// The checks belong to the start of the next round of a loop, and their block says where that is.
+				return (BlockExit.Jump(edge), true);
+			}
 			BlockExit? exit = Continue(only);
 			bool hasEffects = changed.Effects.Count > 0 && before.Memory != changed.Memory;
 			return exit is null || (!isResultUsed && !hasEffects) ? null : (exit, !isOppositeUsed);
@@ -105,6 +110,14 @@ internal sealed class RegionEnd
 		Term value = ends[0].Walk.Substitute(values[0]!);
 		bool isCommon = ends.Select((e, i) => e.Walk.Substitute(values[i]!)).All(v => v == value) && !IsForeign(value) && InlinedCodeMatcher.Exist([value], before);
 		return isCommon && before.Memory != changed.Memory ? BlockExit.Return(value) : null;
+	}
+
+	/// <summary>
+	/// Whether a path has ended at a block that is only there for the null checks before a loop.
+	/// </summary>
+	private static bool HasOnlyChecks(RegionWalk walk)
+	{
+		return walk is { Effect: 0, Block: { Exit.Kind: BlockExitKind.Jump, Effects: { IsEmpty: false } effects } } && effects.All(e => e.Kind is EffectKind.NullCheck);
 	}
 
 	private static bool IsConstant(List<(RegionWalk Walk, Term? Value)> ends, bool value)

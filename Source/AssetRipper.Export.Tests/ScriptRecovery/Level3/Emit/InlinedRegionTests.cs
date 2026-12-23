@@ -164,6 +164,52 @@ internal class InlinedRegionTests
 	}
 
 	/// <summary>
+	/// <c>for (int i = 0; i != target.health; i++) { Handle.GetCount(); }</c>, where the check for the next round comes behind the code of the
+	/// call. It must stay in its own block.
+	/// </summary>
+	[Test]
+	public async Task ACheckForTheNextRoundStaysBehindTheCall()
+	{
+		ManagedField count = fixture.AddField(handle.Definition!, "count", Game.Int32, FieldAttributes.Private | FieldAttributes.Static);
+		ManagedMethod getCount = fixture.AddMethod(handle.Definition!, "GetCount", PublicStatic, Game.Int32);
+		fixture.Meanings[getCount] = new CalleeMeaning(CreateCounter(getCount, count, 0));
+		ManagedMethod method = fixture.AddMethod("Run", null);
+		TermFactory terms = new(EngineLimits.Default);
+		Term address = terms.FieldAddress(null, count);
+		Term target = terms.FieldAddress(terms.Argument(0, Game.Unit), Game.FindField("Unit", "target"));
+		Term round = terms.Symbol(2, 0, 32, Game.Int32);
+		Term counter = terms.Symbol(3, 0, 32, Game.Int32);
+		Term next = terms.Symbol(5, 0, 32, Game.Int32);
+		Term last = terms.Symbol(4, 0, 32, Game.Int32);
+		LiftedMethod lifted = Create(method, terms,
+			Block(method, terms, 0, [], r => BlockExit.Jump(new BlockEdge(1, []))),
+			Block(method, terms, 1, [], r => CheckTarget(r, terms.Constant(0, 32))),
+			new LiftedBlock(2, 2, [round], [.. EntryFacts.GetNonNull(method, terms).Append(ReadTarget(2)).OrderBy(t => t.Id)], [], [],
+				BlockExit.Branch(terms.Equal(round, terms.Load(terms.Memory(2, 0), terms.FieldAddress(ReadTarget(2), Game.FindField("Unit", "health")), Game.Int32)), new BlockEdge(6, []), new BlockEdge(3, [round]))),
+			Block(method, terms, 3, [counter], r => BlockExit.Branch(terms.Equal(r.Load(address, Game.Int32), terms.Constant(0, 32)), new BlockEdge(4, [counter]), new BlockEdge(5, [counter]))),
+			Block(method, terms, 4, [last], r =>
+			{
+				r.Store(0, address, Game.Int32, terms.Constant(5, 32));
+				return BlockExit.Jump(new BlockEdge(5, [last]));
+			}),
+			Block(method, terms, 5, [next], r => CheckTarget(r, terms.Add(next, terms.Constant(1, 32)))),
+			Block(method, terms, 6, [], r => BlockExit.Return(null)));
+
+		await Assert.That(fixture.Print(lifted)).IsEqualTo("for (int i = 0; i != target.health; i++)\n{\nHandle.GetCount();\n}");
+
+		Term ReadTarget(int block)
+		{
+			return terms.Load(terms.Memory(block, 0), target, Game.Unit);
+		}
+
+		BlockExit CheckTarget(EffectRecorder recorder, Term value)
+		{
+			recorder.CheckNotNull(0, recorder.Load(target, Game.Unit));
+			return BlockExit.Jump(new BlockEdge(2, [value]));
+		}
+	}
+
+	/// <summary>
 	/// <c>IsAlive</c> says more than a getter for the pointer.
 	/// </summary>
 	[Test]

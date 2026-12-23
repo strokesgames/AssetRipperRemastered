@@ -53,11 +53,11 @@ internal static class BlockClaims
 			}
 			foreach (int target in source.Exit.Edges.Select(e => e.Target).Distinct())
 			{
-				if (!method.Blocks.Any(b => b.Index >= target && b.Exit.Edges.Any(e => e.Target == target)))
+				if (!IsLoop(method, target))
 				{
-					claims[target] = null;
+					continue;
 				}
-				else if (source.Index > 0 && block.Statements.IsEmpty && source.Exit.Edges is [BlockEdge edge] && edge.Arguments.All(a => TermLeaves.Unwrap(a).Kind is not TermKind.Result))
+				if (source.Index > 0 && block.Statements.IsEmpty && source.Exit.Edges is [BlockEdge edge] && edge.Arguments.All(a => TermLeaves.Unwrap(a).Kind is not TermKind.Result))
 				{
 					claims[source.Index] = new PlannedClaim(source.Index, target, Pass(method, blocks[target], edge));
 				}
@@ -66,8 +66,57 @@ internal static class BlockClaims
 					throw new UnusedCheckException(source.Index, first, StubReason.NullCheckWithoutSource, null);
 				}
 			}
+			if (!TryRemove(method, blocks, claims, source, checks))
+			{
+				throw new UnusedCheckException(source.Index, first, StubReason.NullCheckWithoutSource, null);
+			}
 		}
 		return [.. claims.OfType<PlannedClaim>()];
+	}
+
+	/// <summary>
+	/// Whether the method can come back to the start of a block.
+	/// </summary>
+	private static bool IsLoop(LiftedMethod method, int index)
+	{
+		return method.Blocks.Any(b => b.Index >= index && b.Exit.Edges.Any(e => e.Target == index));
+	}
+
+	/// <summary>
+	/// Removes the claims of all blocks between a block and the places where the IL checks its references: the machine code has done that
+	/// already when it gets there.
+	/// </summary>
+	/// <returns>False if there is a loop in between, whose start needs its claim.</returns>
+	private static bool TryRemove(LiftedMethod method, IReadOnlyList<PlannedBlock> blocks, PlannedClaim?[] claims, LiftedBlock source, ImmutableArray<Term> checks)
+	{
+		foreach (BlockEdge edge in source.Exit.Edges)
+		{
+			PlannedBlock target = blocks[edge.Target];
+			if (IsLoop(method, edge.Target))
+			{
+				// The claim of the block before it stands for both.
+				if (claims[source.Index] is not { } claim || claim.Place != edge.Target)
+				{
+					return false;
+				}
+				continue;
+			}
+			claims[edge.Target] = null;
+			List<Term> open = [];
+			foreach (Term check in checks)
+			{
+				List<Term> names = FindNames(method.Terms, source, edge, target.Block, check);
+				if (!names.Any(n => target.FirstChecks.Contains(n)))
+				{
+					open.Add(names.First(n => IsCheckedNext(method.Terms, blocks, target.Block, n, MaximumDepth)));
+				}
+			}
+			if (open.Count > 0 && !TryRemove(method, blocks, claims, target.Block, [.. open]))
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/// <summary>
@@ -78,21 +127,30 @@ internal static class BlockClaims
 		return depth > 0 && !block.Exit.Edges.IsEmpty && block.Exit.Edges.All(edge =>
 		{
 			PlannedBlock target = blocks[edge.Target];
-			// The reference has the names of the parameters that get it. If it was read from memory, the next block can read it again.
-			Dictionary<Term, Term> passed = [];
-			for (int i = 0; i < edge.Arguments.Length; i++)
-			{
-				passed.TryAdd(edge.Arguments[i], target.Block.Parameters[i]);
-			}
-			List<Term> names = [.. target.Block.Parameters.Where((_, i) => edge.Arguments[i] == reference)];
-			if (new TermMove(terms, block, terms.Memory(edge.Target, 0), passed).Move(reference) is { } name)
-			{
-				names.Add(name);
-			}
+			List<Term> names = FindNames(terms, block, edge, target.Block, reference);
 			return names.Any(n => target.FirstChecks.Contains(n))
 				|| (target.Block.Effects.IsEmpty && names.Any(n => IsCheckedNext(terms, blocks, target.Block, n, depth - 1)));
 		});
 	}
+	/// <summary>
+	/// What a reference is called in the next block: the names of the parameters that get it. If it was read from memory, the next block can
+	/// read it again.
+	/// </summary>
+	private static List<Term> FindNames(TermFactory terms, LiftedBlock block, BlockEdge edge, LiftedBlock target, Term reference)
+	{
+		Dictionary<Term, Term> passed = [];
+		for (int i = 0; i < edge.Arguments.Length; i++)
+		{
+			passed.TryAdd(edge.Arguments[i], target.Parameters[i]);
+		}
+		List<Term> names = [.. target.Parameters.Where((_, i) => edge.Arguments[i] == reference)];
+		if (new TermMove(terms, block, terms.Memory(edge.Target, 0), passed).Move(reference) is { } name)
+		{
+			names.Add(name);
+		}
+		return names;
+	}
+
 
 	/// <summary>
 	/// What the locals of a block hold when it is entered in a certain way, in the values of the block before it.

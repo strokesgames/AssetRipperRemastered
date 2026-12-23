@@ -1,6 +1,7 @@
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
@@ -115,6 +116,44 @@ internal class BranchTests
 		string source = fixture.Print(lifted);
 
 		await Assert.That(source).IsEqualTo("if (!P_1)\n{\nreturn 0;\n}\nreturn P_0.health + P_0.GetHealth();");
+	}
+
+	/// <summary>
+	/// The machine code checks a reference early on one of the ways, and the source only when it calls the method. There is an empty block in
+	/// between.
+	/// </summary>
+	[Test]
+	public async Task ACheckCanWaitForMoreThanOneBlock()
+	{
+		ManagedMethod method = fixture.AddMethod("Run", null, Game.Int32, Game.Unit);
+		TermFactory terms = new(EngineLimits.Default);
+		Term self = terms.Argument(0, Game.Unit);
+		Term other = terms.Argument(2, Game.Unit);
+		Term health = terms.Symbol(4, 0, 32, Game.Int32);
+		LiftedMethod lifted = new(method, terms, [],
+		[
+			Create(0, [], [self], BlockExit.Branch(terms.IsZero(terms.Argument(1, Game.Int32)), new BlockEdge(2, []), new BlockEdge(1, [])), r => { }),
+			Create(1, [], [self], BlockExit.Jump(new BlockEdge(4, [terms.Constant(5, 32)])), r =>
+			{
+				r.CheckNotNull(0, other);
+				r.Call(0, Game.FindMethod("Unit", "SetHealth"), [other, terms.Constant(3, 32)]);
+			}),
+			Create(2, [], [self], BlockExit.Jump(new BlockEdge(3, [])), r => r.CheckNotNull(0, other)),
+			Create(3, [], [self, other], BlockExit.Jump(new BlockEdge(4, [terms.Constant(7, 32)])), r => { }),
+			Create(4, [health], [self, other], BlockExit.Return(null), r => r.Call(0, Game.FindMethod("Unit", "SetHealth"), [other, health])),
+		]);
+		GeneratedBody body = fixture.Generate(lifted);
+		CheckResult result = fixture.Check(lifted, body);
+
+		await Assert.That(result.IsAccepted).IsTrue().Because($"{result.Obligation} {result.Detail}");
+
+		LiftedBlock Create(int index, ImmutableArray<Term> parameters, ImmutableArray<Term> nonNull, BlockExit exit, Action<EffectRecorder> run)
+		{
+			ImmutableArray<Term> known = [.. nonNull.OrderBy(t => t.Id)];
+			EffectRecorder recorder = new(terms, index, known, []);
+			run(recorder);
+			return new LiftedBlock(index, (ulong)index, parameters, known, [], [.. recorder.Effects], exit);
+		}
 	}
 
 	/// <summary>
