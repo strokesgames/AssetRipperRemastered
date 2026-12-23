@@ -63,7 +63,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 	private BodyPlan Plan(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, bool isPlain, bool restoresLate)
 	{
 		method = EdgeConditions.Apply(inlinedCalls.Restore(method, calls));
-		if (!isPlain && LoopConditions.Apply(method) is { } changed && changed != method)
+		if (!isPlain && LoopConditions.Apply(SharedTails.Apply(method)) is { } changed && changed != method)
 		{
 			try
 			{
@@ -71,7 +71,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 			}
 			catch (StubException)
 			{
-				// The loops can stay as they are.
+				// The blocks can stay as they are.
 			}
 		}
 		return Plan(method, calls, method.Blocks.Length, restoresLate);

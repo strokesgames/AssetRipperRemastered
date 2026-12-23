@@ -28,6 +28,7 @@ internal class Level3Validation
 	internal static readonly ReviewedBody[] ReviewedBodies =
 	[
 		new("System.Void TMPro.Examples.Benchmark02::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
+		new("System.Void TMPro.Examples.Benchmark03::Start()", OverlappingFields, "2022.3.62f3 Windows"),
 		new("System.Void TMPro.Examples.TextMeshSpawner::Start()", OverlappingFields, "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.Void TMPro.Examples.TextMeshProFloatingText::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64"),
 		new("System.Void TMPro.Examples.TMP_ExampleScript_01::Update()", DivisionByConstant, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
@@ -51,11 +52,11 @@ internal class Level3Validation
 	/// </summary>
 	private static readonly Dictionary<(string Version, bool IsWindows), int> ExpectedCounts = new()
 	{
-		[("2021.3.58f1", false)] = 417,
-		[("2022.3.62f3", false)] = 426,
-		[("2022.3.62f3", true)] = 420,
-		[("6000.0.79f1", false)] = 414,
-		[("6000.3.1f1", false)] = 362,
+		[("2021.3.58f1", false)] = 419,
+		[("2022.3.62f3", false)] = 428,
+		[("2022.3.62f3", true)] = 422,
+		[("6000.0.79f1", false)] = 418,
+		[("6000.3.1f1", false)] = 366,
 	};
 
 	/// <summary>
