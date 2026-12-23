@@ -17,6 +17,7 @@ internal static class SampleScripts
 	public const string Namespace = "Truth";
 
 	private const string CallThatReturnsItsObject = "it reads a structure through a method that returns the structure as it is";
+	private const string MissingValueIsNull = "a Nullable equals null exactly if it has no value";
 	private const string FieldThroughProperty = "the code of a getter is in the caller, and the private field in it has a property of its own";
 	private const string SharedCode = "the binary has one copy of two methods with the same code, and only the other one can be named here";
 
@@ -44,6 +45,8 @@ internal static class SampleScripts
 		["System.Void Truth.Aliases::ViaMeter(Truth.Meter&)"] = CallThatReturnsItsObject,
 		["System.Boolean Truth.Meter::Equals(System.Object)"] = CallThatReturnsItsObject,
 		["System.Boolean Truth.Structures::CallEquals()"] = CallThatReturnsItsObject,
+		["System.Int32 Truth.Nullables::MeterValue()"] = MissingValueIsNull,
+		["System.Int64 Truth.Nullables::WideOrThrow()"] = MissingValueIsNull,
 		["System.Single Truth.TruthBehaviour::ScreenWidth()"] = "the sum of position and width is what xMax returns",
 		["System.Int32 Truth.FoldedCalls::GetWorth()"] = FieldThroughProperty,
 		["System.Int32 Truth.FoldedCalls::GetWorthTwice()"] = FieldThroughProperty,
