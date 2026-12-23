@@ -507,7 +507,7 @@ internal class IlEvaluatorTests
 		EffectRecorder recorder = CreateRecorder(method);
 		IlContext context = new(game.Model, new ModelMembers(game.Model), new SampleTypeLayout(game.Model), terms, recorder, knowsZero);
 		CilMethodBody body = ProofSample.CreateBody(code, []);
-		IlPaths paths = new(terms);
+		IlPaths paths = new(terms, []);
 		paths.MoveNext();
 		ImmutableArray<IlSlot> arguments = [.. method.ArgumentTypes.Select((t, i) => new IlSlot(t, IlConversions.FromLocation(terms, terms.Argument(i, t), t)))];
 		IlState state = new(method, new IlCode(body), 0, arguments, [], isInputOfIl2Cpp);

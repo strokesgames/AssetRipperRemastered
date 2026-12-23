@@ -19,6 +19,11 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
 /// missing.
 /// </para>
 /// <para>
+/// A loop has endlessly many paths. Then all those with a few rounds are compared, together with what both bodies have done by then on
+/// the longer ones, and the concrete states run it to its end. If there are still too many, some of them have to be enough. The result
+/// says that this is not a proof.
+/// </para>
+/// <para>
 /// A method that only the original body calls was probably put into its caller by the native compiler. Then its original code takes
 /// the place of the call, and the detail names it. If that does not explain a difference, all calls in both bodies are replaced.
 /// </para>
@@ -27,12 +32,16 @@ internal sealed class BodyComparer : IBodyComparer
 {
 	private const int StateCount = 60;
 	private const int MaximumDepth = 4;
+	private const int MaximumPathCount = 300;
+	private const int SampledPathCount = 100;
+	private const int MaximumUnfinishedStates = 6;
+	private static readonly ImmutableArray<int> Rounds = [16, 8, 4, 2];
 	private readonly ManagedModel recovered;
 	private readonly ManagedModel original;
 	private readonly MatchedMembers members;
 	private readonly MemberMap map;
 	private readonly ITypeLayout layout;
-	private readonly EngineLimits symbolicLimits = EngineLimits.Default with { TermWork = 100000 };
+	private readonly EngineLimits symbolicLimits = EngineLimits.Default with { TermWork = 400000 };
 	private readonly EngineLimits concreteLimits = EngineLimits.Default with { TermWork = 5000 };
 
 	/// <param name="recovered">The build with the recovered bodies.</param>
@@ -86,22 +95,18 @@ internal sealed class BodyComparer : IBodyComparer
 	private BodyComparison Compare(ManagedMethod method, Side recovered, Side original, out string? detail)
 	{
 		HashSet<ManagedMethod> callees = FindCallees(method, recovered.Body, 0);
-		string? difference = TryFindDifference(method, recovered, original, _ => false, m => !callees.Contains(m), out string expanded);
-		if (difference is null)
+		Verdict verdict = Compare(method, recovered, original, _ => false, m => !callees.Contains(m));
+		string? contradiction = verdict.IsProof ? null : FindContradiction(method, recovered, original, _ => false, m => !callees.Contains(m));
+		if (contradiction is null)
 		{
-			detail = expanded.Length == 0 ? null : $"expanded: {expanded}";
-			return BodyComparison.Equivalent;
-		}
-		if (FindContradiction(method, recovered, original, _ => false, m => !callees.Contains(m)) is null)
-		{
-			detail = difference;
-			return BodyComparison.Undecided;
+			detail = verdict.Difference ?? verdict.Describe();
+			return verdict.Result;
 		}
 		// The compiler may have put only some calls of a method into the caller.
-		string? remaining = TryFindDifference(method, recovered, original, _ => true, _ => true, out expanded);
-		if (remaining is not null && FindContradiction(method, recovered, original, _ => true, _ => true) is { } contradiction)
+		verdict = Compare(method, recovered, original, _ => true, _ => true);
+		if (!verdict.IsProof && FindContradiction(method, recovered, original, _ => true, _ => true) is { } remaining)
 		{
-			detail = contradiction;
+			detail = remaining;
 			return BodyComparison.Different;
 		}
 		HashSet<ManagedMethod> known = FindCallees(method, original.Body, MaximumDepth);
@@ -110,51 +115,73 @@ internal sealed class BodyComparer : IBodyComparer
 			detail = $"the original does not call {unknown}";
 			return BodyComparison.Different;
 		}
-		detail = remaining ?? $"expanded: {expanded}";
-		return remaining is null ? BodyComparison.Equivalent : BodyComparison.Undecided;
+		detail = verdict.Difference ?? verdict.Describe();
+		return verdict.Result;
 	}
 
 	/// <summary>
-	/// Does the same as <see cref="FindDifference"/>, but a loop or too many branches count as a difference that the terms cannot
-	/// decide.
+	/// Compares the terms. If the loops have too many paths, fewer rounds have to be enough.
 	/// </summary>
-	private string? TryFindDifference(ManagedMethod method, Side recovered, Side original, Func<ManagedMethod, bool> isExpandedInRecovered, Func<ManagedMethod, bool> isExpandedInOriginal, out string expanded)
+	private Verdict Compare(ManagedMethod method, Side recovered, Side original, Func<ManagedMethod, bool> isExpandedInRecovered, Func<ManagedMethod, bool> isExpandedInOriginal)
 	{
-		try
+		string? limit = null;
+		foreach ((int rounds, bool areAll) in Rounds.Select(r => (r, true)).Append((Rounds[0], false)))
 		{
-			return FindDifference(method, recovered, original, isExpandedInRecovered, isExpandedInOriginal, out expanded);
-		}
-		catch (StubException exception) when (exception.Reason is StubReason.WorkLimit or StubReason.TermLimit or StubReason.TermDepthLimit)
-		{
-			expanded = "";
-			return exception.Message;
-		}
-	}
-
-	/// <summary>
-	/// Goes through all pairs of paths and returns the first difference that the terms show, or null if there is none.
-	/// </summary>
-	private string? FindDifference(ManagedMethod method, Side recovered, Side original, Func<ManagedMethod, bool> isExpandedInRecovered, Func<ManagedMethod, bool> isExpandedInOriginal, out string expanded)
-	{
-		TermFactory terms = new(symbolicLimits);
-		IlPaths paths = new(terms);
-		SortedSet<string> names = new(StringComparer.Ordinal);
-		string? difference = null;
-		while (difference is null && paths.MoveNext())
-		{
-			Run a = Evaluate(terms, method, recovered, isExpandedInRecovered, _ => paths);
-			Run b = Evaluate(terms, method, original, isExpandedInOriginal, _ => paths);
-			names.UnionWith(b.Expansion.Expanded.Select(m => m.ToString()));
-			difference = TraceComparer.FindDifference(terms, paths.Conditions, HiddenVariables.RemoveStores(a.Recorder.Effects, a.Exit.Value), HiddenVariables.RemoveStores(b.Recorder.Effects, b.Exit.Value));
-			Term? valueA = a.Exit.Value is null ? null : paths.Conditions.Apply(a.Exit.Value);
-			Term? valueB = b.Exit.Value is null ? null : paths.Conditions.Apply(b.Exit.Value);
-			if (difference is null && (a.Exit.Kind != b.Exit.Kind || valueA != valueB))
+			try
 			{
-				difference = $"{a.Exit.Kind} {valueA?.ToString() ?? "nothing"} instead of {b.Exit.Kind} {valueB?.ToString() ?? "nothing"}";
+				TermFactory terms = new(symbolicLimits);
+				IPaths paths = areAll ? new AllPaths(terms, MaximumPathCount) : new SampledPaths(terms, SampledPathCount);
+				return Compare(method, recovered, original, isExpandedInRecovered, isExpandedInOriginal, terms, paths, rounds);
+			}
+			catch (StubException exception) when (exception.Reason is StubReason.WorkLimit or StubReason.TermLimit or StubReason.TermDepthLimit)
+			{
+				limit = exception.Message;
 			}
 		}
-		expanded = string.Join(", ", names);
-		return difference;
+		return new Verdict(limit, "", null);
+	}
+
+	/// <summary>
+	/// Goes through all pairs of paths until the terms show a difference.
+	/// </summary>
+	private Verdict Compare(ManagedMethod method, Side recovered, Side original, Func<ManagedMethod, bool> isExpandedInRecovered, Func<ManagedMethod, bool> isExpandedInOriginal, TermFactory terms, IPaths paths, int rounds)
+	{
+		// One of two loops that do the same can come to its start more often, for example because it is tested at the end.
+		int moreRounds = 2 * rounds + 4;
+		SortedSet<string> names = new(StringComparer.Ordinal);
+		string? difference = null;
+		bool isUnfinished = false;
+		while (difference is null && paths.MoveNext())
+		{
+			BodyRun a = Start(terms, method, recovered, isExpandedInRecovered, _ => paths);
+			a.Continue(rounds);
+			BodyRun b = Start(terms, method, original, isExpandedInOriginal, _ => paths);
+			b.Continue(a.Exit is null ? rounds : moreRounds);
+			if (b.Exit is not null)
+			{
+				a.Continue(moreRounds);
+			}
+			names.UnionWith(b.Expansion.Expanded.Select(m => m.ToString()));
+			bool isPathUnfinished = a.Exit is null && b.Exit is null;
+			isUnfinished |= isPathUnfinished;
+			difference = TraceComparer.FindDifference(terms, paths.Conditions, HiddenVariables.RemoveStores(a.Recorder.Effects, a.Exit?.Value), HiddenVariables.RemoveStores(b.Recorder.Effects, b.Exit?.Value), isPathUnfinished)
+				?? FindDifference(paths.Conditions, a.Exit, b.Exit);
+		}
+		string? limit = !paths.AreAll ? $"{SampledPathCount} paths" : isUnfinished ? $"{rounds} rounds" : null;
+		return new Verdict(difference, string.Join(", ", names), limit);
+	}
+
+	private static string? FindDifference(PathConditions conditions, IlExit? a, IlExit? b)
+	{
+		if (a is null || b is null)
+		{
+			return a == b ? null : $"{(a is null ? "the recovered body" : "the original")} makes more rounds than the other one";
+		}
+		Term? valueA = a.Value is null ? null : conditions.Apply(a.Value);
+		Term? valueB = b.Value is null ? null : conditions.Apply(b.Value);
+		return a.Kind != b.Kind || valueA != valueB
+			? $"{a.Kind} {valueA?.ToString() ?? "nothing"} instead of {b.Kind} {valueB?.ToString() ?? "nothing"}"
+			: null;
 	}
 
 	/// <summary>
@@ -163,35 +190,44 @@ internal sealed class BodyComparer : IBodyComparer
 	private string? FindContradiction(ManagedMethod method, Side recovered, Side original, Func<ManagedMethod, bool> isExpandedInRecovered, Func<ManagedMethod, bool> isExpandedInOriginal)
 	{
 		ImmutableArray<UInt128> constants = [.. FindConstants(recovered.Body).Concat(FindConstants(original.Body)).Distinct().Order()];
-		for (int seed = 0; seed < StateCount; seed++)
+		int unfinished = 0;
+		for (int seed = 0; seed < StateCount && unfinished < MaximumUnfinishedStates; seed++)
 		{
 			int state = seed;
-			if (RunIn(state, recovered, isExpandedInRecovered) is not { } a || RunIn(state, original, isExpandedInOriginal) is not { } b)
+			if (RunIn(state, recovered, isExpandedInRecovered) is not var (a, isEndA) || RunIn(state, original, isExpandedInOriginal) is not var (b, isEndB))
 			{
 				continue;
 			}
-			if (!a.SequenceEqual(b) && !IsExplained(a, b))
+			if (!isEndA && !isEndB)
 			{
-				int index = Enumerable.Range(0, int.Min(a.Count, b.Count)).FirstOrDefault(i => a[i] != b[i], int.Min(a.Count, b.Count));
+				unfinished++;
+			}
+			int count = int.Min(a.Count, b.Count);
+			int index = Enumerable.Range(0, count).FirstOrDefault(i => a[i] != b[i], count);
+			// A body that takes too long could still do what the other one has done.
+			bool isDifferent = index < count || (isEndA && a.Count < b.Count) || (isEndB && b.Count < a.Count);
+			if (isDifferent && !IsExplained(a, b))
+			{
 				return $"in state {state}: \"{a.ElementAtOrDefault(index) ?? "nothing"}\" instead of \"{b.ElementAtOrDefault(index) ?? "nothing"}\"";
 			}
 		}
 		return null;
 
-		// The trace, or null if the state says nothing: a loop takes too long, or a local whose address is known elsewhere matters.
-		List<string>? RunIn(int state, Side side, Func<ManagedMethod, bool> isExpanded)
+		// The trace and whether the body has ended, or null if the state says nothing because a local matters whose address is known elsewhere.
+		(List<string> Trace, bool IsEnd)? RunIn(int state, Side side, Func<ManagedMethod, bool> isExpanded)
 		{
 			ConcreteValues? values = null;
+			BodyRun run = Start(new TermFactory(concreteLimits), method, side, isExpanded, recorder => values = new ConcreteValues(this.original, layout, recorder, constants, state));
 			try
 			{
-				Run run = Evaluate(new TermFactory(concreteLimits), method, side, isExpanded, recorder => values = new ConcreteValues(this.original, layout, recorder, constants, state));
-				List<string> trace = ConcreteTrace.Create(values!, method, run.Recorder.Effects, run.Exit);
-				return values!.UsesVariables ? null : trace;
+				run.Continue(int.MaxValue);
 			}
 			catch (StubException exception) when (exception.Reason is StubReason.WorkLimit or StubReason.TermLimit or StubReason.TermDepthLimit)
 			{
-				return null;
+				// A loop takes too long. What the body has done until then counts.
 			}
+			List<string> trace = ConcreteTrace.Create(values!, method, run.Recorder.Effects, run.Exit);
+			return values!.UsesVariables ? null : (trace, run.Exit is not null);
 		}
 	}
 
@@ -253,14 +289,13 @@ internal sealed class BodyComparer : IBodyComparer
 		}
 	}
 
-	private Run Evaluate(TermFactory terms, ManagedMethod method, Side side, Func<ManagedMethod, bool> isExpanded, Func<EffectRecorder, IIlDecisions> createDecisions)
+	private BodyRun Start(TermFactory terms, ManagedMethod method, Side side, Func<ManagedMethod, bool> isExpanded, Func<EffectRecorder, IIlDecisions> createDecisions)
 	{
 		EffectRecorder recorder = new(terms, 0, EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method));
 		IlContext context = new(original, members, layout, terms, recorder, true);
-		CallExpansion expansion = new(context, isExpanded);
+		CallExpansion expansion = new(context, isExpanded, method);
 		IlState state = expansion.CreateState(method, side.Body, side.Locals, [.. method.ArgumentTypes.Select((t, i) => terms.Argument(i, t))], side.IsOriginal);
-		IlExit exit = new IlEvaluator(context, createDecisions(recorder), new HashSet<int>(), expansion).Run(state, new HashSet<int>());
-		return new Run(recorder, expansion, exit);
+		return new BodyRun(recorder, expansion, new IlEvaluator(context, createDecisions(recorder), new HashSet<int>(), expansion), state);
 	}
 
 	private static IEnumerable<UInt128> FindConstants(CilMethodBody body)
@@ -278,5 +313,24 @@ internal sealed class BodyComparer : IBodyComparer
 
 	private sealed record Side(CilMethodBody Body, bool IsOriginal, ImmutableArray<ManagedType> Locals);
 
-	private sealed record Run(EffectRecorder Recorder, CallExpansion Expansion, IlExit Exit);
+	/// <summary>
+	/// What the terms say.
+	/// </summary>
+	/// <param name="Difference">The first difference, or null if there is none.</param>
+	/// <param name="Expanded">The names of the methods whose code took the place of a call in the original.</param>
+	/// <param name="Limit">What was looked at, or null if every path came to its end.</param>
+	private sealed record Verdict(string? Difference, string Expanded, string? Limit)
+	{
+		public bool IsProof => Difference is null && Limit is null;
+
+		public BodyComparison Result => Difference is not null ? BodyComparison.Undecided
+			: Limit is null ? BodyComparison.Equivalent
+			: BodyComparison.EquivalentOnSomePaths;
+
+		public string? Describe()
+		{
+			string[] parts = [.. Expanded.Length == 0 ? Array.Empty<string>() : [$"expanded: {Expanded}"], .. Limit is null ? Array.Empty<string>() : [$"only {Limit}"]];
+			return parts.Length == 0 ? null : string.Join("; ", parts);
+		}
+	}
 }

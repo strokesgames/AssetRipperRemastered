@@ -5,6 +5,7 @@ using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
 
@@ -19,8 +20,29 @@ internal class BodyComparerTests
 		["Heal: exchange statements 0 and 3"] = "the stores go to different fields, and nothing looks at them in between",
 		["Place: exchange statements 0 and 4"] = "the stores go to different fields, and nothing looks at them in between",
 		["GreaterWithoutBranch: repeat 4"] = "the second jump is never reached",
-		["TickIfAny: 1 brfalse.s 5 -> brfalse.s 4"] = "both targets are ret",
 		["TickIfAny: remove 4"] = "the next instruction is ret too",
+		["Sum: 1 stloc.0 -> stloc.1"] = "all locals start with 0",
+		["Sum: 3 stloc.1 -> stloc.0"] = "all locals start with 0",
+		["Sum: repeat 15"] = "the second jump is never reached",
+		["Fibonacci: 1 stloc.0 -> stloc.1"] = "all locals start with 0",
+		["Fibonacci: repeat 19"] = "the second jump is never reached",
+		["Drain: repeat 7"] = "the second jump is never reached",
+		["Drain: 7 br.s 1 -> br.s 0"] = "the first instruction does nothing",
+		["Serve: repeat 2"] = "the second jump is never reached",
+		["Pairs: 1 stloc.0 -> stloc.1"] = "all locals start with 0",
+		["Pairs: 3 stloc.1 -> stloc.0"] = "all locals start with 0",
+		["Pairs: 11 bge.s 21 -> bge.un.s 21"] = "both counters are never negative",
+		["Pairs: 11 bge.s 21 -> beq.s 21"] = "the inner counter never jumps over the outer one",
+		["Pairs: 7 ldc.i4.0 -> ldc.i4.1"] = "the first round of the inner loop adds nothing",
+		["Pairs: repeat 20"] = "the second jump is never reached",
+		["Pairs: repeat 25"] = "the second jump is never reached",
+		["Finish: exchange 4"] = "the argument stays the same during the call",
+		["Finish: exchange 11"] = "the argument stays the same during the call",
+		["Clamp: repeat 8"] = "the second jump is never reached",
+		["Clamp: repeat 10"] = "the second jump is never reached",
+		["Park: 1 brfalse.s 6 -> brfalse.s 5"] = "the local is empty before it is cleared",
+		["Park: 1 brfalse.s 6 -> brfalse.s 8"] = "the local is empty before it is cleared",
+		["Park: repeat 5"] = "the second jump is never reached",
 	};
 
 	private readonly SampleGame game = new();
@@ -42,7 +64,7 @@ internal class BodyComparerTests
 	{
 		using (Assert.Multiple())
 		{
-			foreach (ProofSample sample in samples.GetStraightLine().Concat(samples.GetBranching()))
+			foreach (ProofSample sample in samples.GetStraightLine().Concat(samples.GetBranching()).Concat(new FlowSamples(game, samples).GetAll()))
 			{
 				await Expect(BodyComparison.Identical, sample.Method, sample.Locals, [.. sample.Code], [.. sample.Code]);
 			}
@@ -213,7 +235,7 @@ internal class BodyComparerTests
 
 		(BodyComparison result, _) = Compare(method, [game.Int32], call, [.. five, .. call]);
 
-		await Assert.That(result is BodyComparison.Identical or BodyComparison.Equivalent).IsFalse();
+		await Assert.That(result is BodyComparison.Identical or BodyComparison.Equivalent or BodyComparison.EquivalentOnSomePaths).IsFalse();
 	}
 
 	[Test]
@@ -281,7 +303,7 @@ internal class BodyComparerTests
 	}
 
 	[Test]
-	public async Task ALoopIsOnlyDecidedIfItIsWrong()
+	public async Task ALoopIsComparedForSomeRounds()
 	{
 		ProofSample sum = samples.Sum();
 		CilInstruction[] reordered = [.. sum.Code.SetItem(7, sum.Code[8]).SetItem(8, sum.Code[7])];
@@ -289,8 +311,77 @@ internal class BodyComparerTests
 
 		using (Assert.Multiple())
 		{
-			await Expect(BodyComparison.Undecided, sum.Method, sum.Locals, reordered, [.. sum.Code]);
+			await Expect(BodyComparison.EquivalentOnSomePaths, sum.Method, sum.Locals, reordered, [.. sum.Code]);
 			await Expect(BodyComparison.Different, sum.Method, sum.Locals, wrong, [.. sum.Code]);
+		}
+	}
+
+	/// <summary>
+	/// Compilers test a loop at its end and ask once before it whether there is a first round.
+	/// </summary>
+	[Test]
+	public async Task ALoopCanBeTestedAtItsEnd()
+	{
+		ProofSample sum = samples.Sum();
+		ImmutableArray<CilInstruction> code = sum.Code;
+		// int s = 0; int i = 0; if (n > 0) { do { s += i; i++; } while (i < n); } return s;
+		CilInstruction[] rotated =
+		[
+			.. code[..4], new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_0), new(CilOpCodes.Ble_S, 18),
+			.. code[7..15], new(CilOpCodes.Ldloc_1), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Blt_S, 7), .. code[16..],
+		];
+
+		using (Assert.Multiple())
+		{
+			await Expect(BodyComparison.EquivalentOnSomePaths, sum.Method, sum.Locals, rotated, [.. code]);
+			await Expect(BodyComparison.Different, sum.Method, sum.Locals, [.. rotated[..17], new(CilOpCodes.Ble_S, 7), .. rotated[18..]], [.. code]);
+		}
+	}
+
+	[Test]
+	public async Task AnEndlessLoopIsComparedByWhatItDoes()
+	{
+		ProofSample serve = new FlowSamples(game, samples).Serve();
+		MethodDefinition setHealth = game.FindMethod("Unit", "SetHealth").Definition;
+		CilInstruction[] twice = [.. serve.Code[..2], .. serve.Code[..2], new(CilOpCodes.Br_S, 0)];
+		CilInstruction[] other = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_0), new(CilOpCodes.Callvirt, setHealth), new(CilOpCodes.Br_S, 0)];
+		CilInstruction[] once = [.. serve.Code[..2], new(CilOpCodes.Ret)];
+
+		using (Assert.Multiple())
+		{
+			await Expect(BodyComparison.EquivalentOnSomePaths, serve.Method, [], twice, [.. serve.Code]);
+			await Expect(BodyComparison.Different, serve.Method, [], other, [.. serve.Code]);
+			await Expect(BodyComparison.Different, serve.Method, [], once, [.. serve.Code]);
+		}
+	}
+
+	/// <summary>
+	/// Twelve branches in a row have 4,096 paths.
+	/// </summary>
+	[Test]
+	public async Task SomeOfManyPathsAreCompared()
+	{
+		ManagedMethod method = samples.AddMethod("CountBits", game.Int32, game.Int32);
+
+		using (Assert.Multiple())
+		{
+			await Expect(BodyComparison.EquivalentOnSomePaths, method, [game.Int32], CountBits(12, false), CountBits(12, true));
+			CilInstruction[] wrong = CountBits(12, false);
+			wrong[^5] = new CilInstruction(CilOpCodes.Ldc_I4_2);
+			await Expect(BodyComparison.Different, method, [game.Int32], wrong, CountBits(12, true));
+		}
+
+		// int n = 0; if ((x & 1) != 0) { n++; } if ((x & 2) != 0) { n++; } ... return n;
+		static CilInstruction[] CountBits(int count, bool isExchanged)
+		{
+			List<CilInstruction> code = [new(CilOpCodes.Ldc_I4_0), new(CilOpCodes.Stloc_0)];
+			for (int i = 0; i < count; i++)
+			{
+				CilInstruction[] operands = [new(CilOpCodes.Ldloc_0), new(CilOpCodes.Ldc_I4_1)];
+				code.AddRange([new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4, 1 << i), new(CilOpCodes.And), new(CilOpCodes.Brfalse, code.Count + 8)]);
+				code.AddRange([operands[isExchanged ? 1 : 0], operands[isExchanged ? 0 : 1], new(CilOpCodes.Add), new(CilOpCodes.Stloc_0)]);
+			}
+			return [.. code, new(CilOpCodes.Ldloc_0), new(CilOpCodes.Ret)];
 		}
 	}
 
@@ -353,7 +444,7 @@ internal class BodyComparerTests
 		List<string> accepted = [];
 		SortedDictionary<BodyComparison, int> results = [];
 		BodyComparer comparer = new(game.Model, game.Model);
-		foreach (ProofSample sample in samples.GetStraightLine().Concat(samples.GetBranching()).ToList())
+		foreach (ProofSample sample in samples.GetStraightLine().Concat(samples.GetBranching()).Concat(new FlowSamples(game, samples).GetAll()).ToList())
 		{
 			CilMethodBody original = ProofSample.CreateBody(sample.Code, sample.Locals);
 			foreach ((string description, ProofSample mutant) in IlMutations.GetAll(game, sample))
@@ -365,7 +456,7 @@ internal class BodyComparerTests
 				}
 				BodyComparison result = comparer.Compare(sample.Method, ProofSample.CreateBody(mutant.Code, mutant.Locals), original, out _);
 				results[result] = results.GetValueOrDefault(result) + 1;
-				if (result is BodyComparison.Identical or BodyComparison.Equivalent)
+				if (result is BodyComparison.Identical or BodyComparison.Equivalent or BodyComparison.EquivalentOnSomePaths)
 				{
 					accepted.Add($"{sample.Method.Name}: {description}");
 				}

@@ -17,8 +17,10 @@ internal sealed class CallExpansion : IIlExpansion
 {
 	private const int MaximumCount = 100;
 	private const int MaximumCountPerMethod = 20;
+	private const int MaximumRecursiveCount = 500;
 	private readonly IlContext context;
 	private readonly Func<ManagedMethod, bool> isExpanded;
+	private readonly ManagedMethod? compared;
 	private readonly Dictionary<ManagedMethod, int> entered = [];
 	private int variableCount;
 	private int count;
@@ -35,8 +37,13 @@ internal sealed class CallExpansion : IIlExpansion
 
 	/// <param name="context">What the path is evaluated with.</param>
 	/// <param name="isExpanded">Chooses the methods to expand.</param>
-	public CallExpansion(IlContext context, Func<ManagedMethod, bool> isExpanded)
+	/// <param name="compared">
+	/// The method that is compared, or null. If it calls itself, the native compiler can make a loop from some of these calls. A trace
+	/// that has only some of them says nothing then, so all of them are expanded, or the body counts as one that takes too long.
+	/// </param>
+	public CallExpansion(IlContext context, Func<ManagedMethod, bool> isExpanded, ManagedMethod? compared = null)
 	{
+		this.compared = compared;
 		this.context = context;
 		this.isExpanded = isExpanded;
 	}
@@ -54,12 +61,18 @@ internal sealed class CallExpansion : IIlExpansion
 			return null;
 		}
 		int previous = entered.GetValueOrDefault(method);
-		if (previous >= MaximumCountPerMethod || count >= MaximumCount)
+		if (method == compared)
+		{
+			if (previous >= MaximumRecursiveCount)
+			{
+				throw new StubException(StubReason.WorkLimit);
+			}
+		}
+		else if (previous >= MaximumCountPerMethod || count++ >= MaximumCount)
 		{
 			return null;
 		}
 		entered[method] = previous + 1;
-		count++;
 		return CreateState(method, body, [.. body.LocalVariables.Select(l => context.Members.GetType(l.VariableType, method))], arguments, true);
 	}
 

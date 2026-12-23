@@ -86,7 +86,7 @@ internal class PathConditionsTests
 	{
 		Term a = terms.Unknown(1);
 		Term b = terms.Unknown(1, 1);
-		IlPaths paths = new(terms);
+		IlPaths paths = new(terms, []);
 		List<string> visited = [];
 		while (paths.MoveNext())
 		{
@@ -102,7 +102,7 @@ internal class PathConditionsTests
 	[Test]
 	public async Task TooManyPathsAreAStub()
 	{
-		IlPaths paths = new(terms);
+		IlPaths paths = new(terms, []);
 
 		StubException? exception = await Assert.That(() =>
 		{
@@ -116,7 +116,7 @@ internal class PathConditionsTests
 		}).Throws<StubException>();
 		StubException? endless = await Assert.That(() =>
 		{
-			IlPaths loop = new(terms);
+			IlPaths loop = new(terms, []);
 			loop.MoveNext();
 			for (int i = 0; i < 1000; i++)
 			{

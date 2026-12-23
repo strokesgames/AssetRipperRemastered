@@ -14,8 +14,9 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 /// </remarks>
 internal sealed class IlPaths : IIlDecisions
 {
-	private const int MaximumCount = 256;
+	private const int DefaultMaximumCount = 256;
 	private readonly TermFactory terms;
+	private readonly int maximumCount;
 	private readonly ImmutableArray<Term> knownConditions;
 	private readonly List<bool> choices = [];
 	private int position;
@@ -28,9 +29,11 @@ internal sealed class IlPaths : IIlDecisions
 
 	/// <param name="terms">The factory of the method.</param>
 	/// <param name="knownConditions">What holds at the start of every path.</param>
-	public IlPaths(TermFactory terms, params ImmutableArray<Term> knownConditions)
+	/// <param name="maximumCount">The number of paths after which it is too much work.</param>
+	public IlPaths(TermFactory terms, ImmutableArray<Term> knownConditions, int maximumCount = DefaultMaximumCount)
 	{
 		this.terms = terms;
+		this.maximumCount = maximumCount;
 		this.knownConditions = knownConditions;
 		Conditions = CreateConditions();
 	}
@@ -54,7 +57,7 @@ internal sealed class IlPaths : IIlDecisions
 			}
 			choices[^1] = false;
 		}
-		if (++count > MaximumCount)
+		if (++count > maximumCount)
 		{
 			throw new StubException(StubReason.WorkLimit);
 		}
@@ -72,7 +75,7 @@ internal sealed class IlPaths : IIlDecisions
 		}
 		if (position == choices.Count)
 		{
-			if (position == MaximumCount)
+			if (position == maximumCount)
 			{
 				// Each of these branches adds at least one path.
 				throw new StubException(StubReason.WorkLimit);

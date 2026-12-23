@@ -14,7 +14,11 @@ internal static class ConcreteTrace
 	/// <remarks>
 	/// Class initializations and barriers are not part of it. Only the comparison of terms looks at them.
 	/// </remarks>
-	public static List<string> Create(ConcreteValues values, ManagedMethod method, IReadOnlyList<Effect> effects, IlExit exit)
+	/// <param name="values">The state.</param>
+	/// <param name="method">The method.</param>
+	/// <param name="effects">What the body has done.</param>
+	/// <param name="exit">How it has ended, or null if it was stopped.</param>
+	public static List<string> Create(ConcreteValues values, ManagedMethod method, IReadOnlyList<Effect> effects, IlExit? exit)
 	{
 		List<string> result = [];
 		SortedDictionary<string, string> changes = new(StringComparer.Ordinal);
@@ -59,6 +63,10 @@ internal static class ConcreteTrace
 					result.Add($"throws {effect.Exception}{Describe(changes)}");
 					return result;
 			}
+		}
+		if (exit is null)
+		{
+			return result;
 		}
 		string ending = exit.Kind is IlExitKind.Throw ? $"throws {values.Evaluate(exit.Value!):x}"
 			: exit.Value is null ? "returns"

@@ -121,7 +121,7 @@ internal class BodyMutationTests
 	/// <summary>
 	/// Why a body is rejected, or null if it is accepted.
 	/// </summary>
-	private static string? FindReason(BodyChecker checker, ProofSample sample)
+	internal static string? FindReason(BodyChecker checker, ProofSample sample)
 	{
 		TermFactory terms = new(EngineLimits.Default);
 		try

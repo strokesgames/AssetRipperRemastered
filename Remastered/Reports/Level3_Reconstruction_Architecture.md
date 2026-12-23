@@ -110,9 +110,39 @@ The members that the instructions name stay the definitions of the module. An ex
 
 **8. Proof** (`Proof`). `BodyChecker` evaluates the generated IL with its own evaluator and compares both sides. It also checks on its own that the IL is valid, that the constructor chain is right, that every added call is empty and that every member is accessible. If a body uses the accessor of an auto-property and the machine code uses the backing field, the code of the accessor takes the place of the call. Only then does the method get the body.
 
+Branches and loops are proven from cut point to cut point. A cut point says: when the IL is at this instruction, the machine code is at the start of that block, and these locals hold these values. The generator claims them (`Witness`), and the checker shows for each one, and for every path through the IL behind it:
+- the IL ends its path at another cut point or leaves the method. Every cycle of the IL has a cut point, or the body is refused;
+- the machine code, followed along the same path through one or more blocks (`MachineWalk`), has the same effects in the same order, and arrives at the block of that cut point or leaves the method with the same result;
+- the locals hold what the next cut point claims, once the arguments of the edge take the place of the parameters of the block, and the arguments of the method are unchanged;
+- the facts that the next block states on entry (references that are not null, initialized classes, conditions that hold) are true on this way into it.
+
+By induction, both sides then do the same forever, and one of them ends exactly if the other one does. A claim that is wrong can only make the proof fail. A block may have several cut points, if the IL has its code twice, or none, if it is reached only through the blocks before it.
+
 The engine handles methods **without branches of their own**: assignments, integer and floating-point arithmetic, direct calls, `new`, strings, static fields, fields of other objects, delegates of known methods and constructors. Branches, loops, structures by value, by-reference values, arrays, casts, boxing, `throw` and virtual calls are recognized and give the method a stub with the matching reason.
 
 `EngineLimits` bounds the work per method by counting it, never by time, so the result is the same on every machine and with any number of threads.
+
+#### What a proof rests on
+
+The checker proves that the IL does what the lifter says. This list has everything that it takes for granted. Whatever is on it needs a test against something else, and whatever is not on it is not trusted, above all the generator with its witness.
+
+| What is believed | Where | Checked against |
+|---|---|---|
+| The code of the method is complete, and it has no exception handler | `FunctionReader`, `ControlFlowGraph`, the unwind tables | Unwind information, symbol files |
+| The meaning of each machine instruction | `X86*Semantics`, `X86Conditions`, `NativeFlags` | The processor |
+| What the lifter leaves out is work of the runtime: metadata guards, class initialization, null checks, write barriers, saved registers, stack protection | `IdiomPass`, `ThrowBlocks`, `WriteBarrier*`, `StackFrame` | Handmade code of every shape, original IL |
+| The facts about the runtime: offsets, what a helper does, which functions never return | `Runtime` | Symbol files |
+| The names: which method an address belongs to, which field an offset, which argument a register | `CalleeResolver`, `MetadataSlots`, `TypeLayout`, the calling conventions | Symbol files, generated C++, original IL |
+| Every rule for terms is an identity for all inputs | `Terms` | Random inputs, computed with and without the rules |
+| Fields of different types or names do not overlap, and a by-reference argument does not point into the frame of the method | `MemoryRules` | Nothing: unsafe code could break it |
+| What changes memory: calls, static constructors and barriers can change everything, allocations and checks nothing. Other threads are ignored between two of these | `EffectRecorder` | Original IL |
+| What holds when a method starts: `this` is not null, and the static constructor has run if calling the method runs it | `EntryFacts` | Generated C++ |
+| The meaning of each IL instruction, and where IL2CPP runs static constructors | `IlEvaluator` and its parts, `EmissionRules` | The .NET runtime, generated C++ |
+| Null checks in a row may come in any order, because all throw the same exception from the same state. A check that cannot fail on a path does not count | `EffectComparer` | Unit tests |
+| The induction itself | `BodyProof`, `MachineWalk`, `IlPaths`, `PathConditions`, `IlCycles`, `EffectRepetition` | More than 2,600 small changes to correct bodies, of which only harmless ones may pass |
+| Running out of memory or stack space and the time a method takes do not count | | Nothing |
+
+That the C# text means the same as the IL is not part of the proof. The decompiler and the rules for what C# can say (`AccessRules`, `ConstructorRules`, `MemberRules`) are tested by compiling the exported source again and comparing it with the bodies (`SourceValidation`).
 
 ### 9. Pattern matcher
 

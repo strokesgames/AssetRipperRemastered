@@ -70,7 +70,7 @@ internal class OriginalCodeValidation
 				CilMethodBody changed = Copy(body, i, CilInstruction.CreateLdcI4(unchecked(instruction.GetLdcI4Constant() + 1)));
 				BodyComparison result = comparer.Compare(method, changed, body, out _);
 				results.AddOrUpdate(result, 1, (_, count) => count + 1);
-				if (result is BodyComparison.Identical or BodyComparison.Equivalent)
+				if (result is BodyComparison.Identical or BodyComparison.Equivalent or BodyComparison.EquivalentOnSomePaths)
 				{
 					problems.Add($"{result}: {method}: constant {instruction.GetLdcI4Constant()} at {i}");
 				}
@@ -217,7 +217,7 @@ internal class OriginalCodeValidation
 		ImmutableArray<ManagedType> types = [.. body.LocalVariables.Select(l => members.GetType(l.VariableType, method))];
 		ImmutableArray<IlSlot> locals = [.. types.Select(t => new IlSlot(t, context.FromLocation(context.Memory.GetZero(t), t)))];
 		IlState state = new(method, new IlCode(body), 0, arguments, locals);
-		IlExit exit = new IlEvaluator(context, new IlPaths(terms), new HashSet<int>()).Run(state, new HashSet<int>());
+		IlExit exit = new IlEvaluator(context, new IlPaths(terms, []), new HashSet<int>()).Run(state, new HashSet<int>());
 		BlockExit end = exit.Kind is IlExitKind.Throw ? BlockExit.Throw(exit.Value!) : BlockExit.Return(exit.Value);
 		return new LiftedMethod(method, terms, [], [new LiftedBlock(0, 0, [], nonNull, initialized, [.. recorder.Effects], end)]);
 	}

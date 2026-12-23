@@ -13,23 +13,45 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
 /// </remarks>
 internal static class TraceComparer
 {
+	private const int MaximumLead = 4;
+
 	/// <summary>
 	/// Describes the first difference, or returns null.
 	/// </summary>
-	public static string? FindDifference(TermFactory terms, PathConditions conditions, IReadOnlyList<Effect> recovered, IReadOnlyList<Effect> original)
+	/// <param name="terms">The factory of all values.</param>
+	/// <param name="conditions">What is known on the path.</param>
+	/// <param name="recovered">The effects of one body.</param>
+	/// <param name="original">The effects of the other body.</param>
+	/// <param name="isUnfinished">Whether both bodies go on, so that one of them may be further than the other, but not much.</param>
+	public static string? FindDifference(TermFactory terms, PathConditions conditions, IReadOnlyList<Effect> recovered, IReadOnlyList<Effect> original, bool isUnfinished = false)
 	{
+		if (isUnfinished && int.Max(recovered.Count, original.Count) > MaximumLead * (int.Min(recovered.Count, original.Count) + 1))
+		{
+			return $"{recovered.Count} effects instead of {original.Count} after some rounds";
+		}
 		int i = 0;
 		int j = 0;
 		while (true)
 		{
 			List<Effect> storesA = TakeStores(recovered, ref i);
 			List<Effect> storesB = TakeStores(original, ref j);
+			if (isUnfinished && (i == recovered.Count || j == original.Count))
+			{
+				// More stores can follow.
+				return null;
+			}
 			if (FindDifference(terms, conditions, storesA, storesB) is { } difference)
 			{
 				return difference;
 			}
 			List<Effect> otherA = TakeOthers(recovered, ref i);
 			List<Effect> otherB = TakeOthers(original, ref j);
+			if (isUnfinished && (i == recovered.Count || j == original.Count))
+			{
+				EffectComparison ahead = EffectComparer.Compare(conditions, otherA, otherB);
+				EffectComparison behind = EffectComparer.Compare(conditions, otherB, otherA);
+				return ahead.IsUnfinished || behind.IsUnfinished ? null : behind.Difference;
+			}
 			if (EffectComparer.FindDifference(conditions, otherB, otherA) is { } other)
 			{
 				return other;
