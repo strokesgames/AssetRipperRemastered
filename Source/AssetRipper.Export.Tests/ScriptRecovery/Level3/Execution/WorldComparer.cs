@@ -99,6 +99,11 @@ internal sealed class WorldComparer(RandomWorld first, RandomWorld second)
 		{
 			return null;
 		}
+		if (type.Namespace == "System.Linq.Expressions.Interpreter")
+		{
+			// A static field can still have a delegate that the test made for an earlier method. Behind it are only the objects of the test.
+			return null;
+		}
 		FieldInfo[] fields = WorldTypes.GetFields(type);
 		FieldInfo[] others = WorldTypes.GetFields(b.GetType());
 		for (int i = 0; i < fields.Length; i++)
