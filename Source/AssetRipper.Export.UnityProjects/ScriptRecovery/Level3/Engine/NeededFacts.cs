@@ -32,10 +32,16 @@ internal sealed class NeededFacts
 	/// </summary>
 	private const int MaximumNumbers = 32;
 
+	/// <summary>
+	/// The number of types of which an object could be.
+	/// </summary>
+	private const int MaximumTypes = 8;
+
 	private readonly LiftedMethod method;
 	private readonly TermFactory terms;
 	private readonly EffectRecorder?[] ends;
 	private readonly HashSet<(int Block, Term Fact)> facts = [];
+	private ImmutableArray<ManagedType>? tested;
 
 	private NeededFacts(LiftedMethod method)
 	{
@@ -63,6 +69,7 @@ internal sealed class NeededFacts
 				needed.TryProve(block.Index, fact);
 			}
 			needed.AddNumbers(block);
+			needed.AddTypes(block);
 		}
 		return needed.facts.Count == 0 ? null : needed.CreateMethod();
 	}
@@ -198,28 +205,11 @@ internal sealed class NeededFacts
 	private void AddNumbers(LiftedBlock block)
 	{
 		HashSet<Term> numbers = [];
-		foreach (Effect effect in block.Effects)
+		foreach ((Term value, ManagedType type) in GetTypedValues(block))
 		{
-			for (int i = 0; i < effect.Arguments.Length; i++)
+			if (type.IsBoolean && value is not ({ IsConstant: true } or { Kind: TermKind.ZeroExtend }) && value.Type is null)
 			{
-				ManagedType? type = effect.Kind switch
-				{
-					EffectKind.Store when i == 1 => effect.Type,
-					EffectKind.Call or EffectKind.VirtualCall => effect.Method!.ArgumentTypes[i],
-					_ => null,
-				};
-				Add(effect.Arguments[i], type);
-			}
-		}
-		if (block.Exit is { Kind: BlockExitKind.Return, Value: { } result })
-		{
-			Add(result, method.Method.ReturnType);
-		}
-		foreach (BlockEdge edge in block.Exit.Edges)
-		{
-			for (int i = 0; i < edge.Arguments.Length; i++)
-			{
-				Add(edge.Arguments[i], method.Blocks[edge.Target].Parameters[i].Type);
+				FindNumbers(value, numbers, []);
 			}
 		}
 		foreach (Term number in numbers)
@@ -233,12 +223,62 @@ internal sealed class NeededFacts
 				}
 			}
 		}
+	}
 
-		void Add(Term value, ManagedType? type)
+	/// <summary>
+	/// Finds objects that have a more special type than their variables, because a branch has tested it: behind <c>if (x is T)</c>, the
+	/// source can use <c>(T)x</c>.
+	/// </summary>
+	private void AddTypes(LiftedBlock block)
+	{
+		tested ??= [.. method.Blocks.Select(b => b.Exit.Value).OfType<Term>().Select(v => v.Kind is TermKind.Not ? v.Arguments[0] : v).Where(v => v.Kind is TermKind.IsInstance).Select(v => (ManagedType)v.Tag!).Distinct().Take(MaximumTypes)];
+		if (tested.Value.IsEmpty)
 		{
-			if (type is { IsBoolean: true } && value is not ({ IsConstant: true } or { Kind: TermKind.ZeroExtend }) && value.Type is null)
+			return;
+		}
+		foreach (Term value in GetTypedValues(block).Where(v => v.Type.Kind is ManagedTypeKind.Reference && v.Value.IsReference && v.Value.Type is { } own && own != v.Type).Select(v => v.Value).Distinct())
+		{
+			foreach (ManagedType type in tested.Value)
 			{
-				FindNumbers(value, numbers, []);
+				if (IsFromStart(block.Index, value, []) && terms.IsInstance(value, type) is { IsConstant: false } fact)
+				{
+					TryProve(block.Index, fact);
+				}
+			}
+		}
+	}
+
+	/// <summary>
+	/// The values that a block passes to something with a type.
+	/// </summary>
+	private IEnumerable<(Term Value, ManagedType Type)> GetTypedValues(LiftedBlock block)
+	{
+		foreach (Effect effect in block.Effects)
+		{
+			if (effect.Kind is EffectKind.Store)
+			{
+				yield return (effect.Arguments[1], effect.Type!);
+			}
+			else if (effect.Kind is EffectKind.Call or EffectKind.VirtualCall)
+			{
+				for (int i = 0; i < effect.Arguments.Length; i++)
+				{
+					yield return (effect.Arguments[i], effect.Method!.ArgumentTypes[i]);
+				}
+			}
+		}
+		if (block.Exit is { Kind: BlockExitKind.Return, Value: { } result })
+		{
+			yield return (result, method.Method.ReturnType);
+		}
+		foreach (BlockEdge edge in block.Exit.Edges)
+		{
+			for (int i = 0; i < edge.Arguments.Length; i++)
+			{
+				if (method.Blocks[edge.Target].Parameters[i].Type is { } type)
+				{
+					yield return (edge.Arguments[i], type);
+				}
 			}
 		}
 	}

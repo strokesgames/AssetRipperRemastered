@@ -74,6 +74,39 @@ internal class NeededFactsTests
 	}
 
 	/// <summary>
+	/// <c>if (entity is Unit) { target = (Unit)entity; }</c>, where nothing in the machine code of the second block shows the type.
+	/// </summary>
+	[Test]
+	public async Task AnObjectHasTheTypeForWhichItWasTested()
+	{
+		LiftedMethod right = Create(false);
+		LiftedMethod wrong = Create(true);
+		Term fact = terms.IsInstance(terms.Symbol(1, 0, 64, Entity), Game.Unit);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.FindReason(right)).IsEqualTo(StubReason.NotExpressible);
+			await Assert.That(Print(right)).IsEqualTo("if (P_0 is Unit)\n{\ntarget = (Unit)P_0;\n}");
+			await Assert.That(NeededFacts.TryAdd(wrong)).IsNull();
+			await Refuse(Claim(wrong, 1, fact), ProofObligation.EntryFacts);
+		}
+
+		LiftedMethod Create(bool isOpposite)
+		{
+			ManagedMethod method = fixture.AddMethod($"Run{count++}", null, Entity);
+			Term entity = terms.Argument(1, Entity);
+			Term isUnit = terms.IsInstance(entity, Game.Unit);
+			Term parameter = terms.Symbol(1, 0, 64, Entity);
+			return new LiftedMethod(method, terms, [],
+			[
+				Block(0, [], BlockExit.Branch(isOpposite ? terms.Not(isUnit) : isUnit, new BlockEdge(1, [entity]), new BlockEdge(2, [])), r => { }),
+				Block(1, [parameter], BlockExit.Return(null), r => r.Store(0, terms.FieldAddress(terms.Argument(0, Game.Unit), Target), Game.Unit, parameter)),
+				Block(2, [], BlockExit.Return(null), r => { }),
+			]);
+		}
+	}
+
+	/// <summary>
 	/// Behind the test of the same object, the machine code checks the type once more, which nothing in the source would say.
 	/// </summary>
 	[Test]
