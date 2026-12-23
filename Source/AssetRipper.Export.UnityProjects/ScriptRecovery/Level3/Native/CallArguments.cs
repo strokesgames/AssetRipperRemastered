@@ -53,6 +53,11 @@ internal sealed class CallArguments : ICallArguments
 
 	public Term ReadMethodInfo(MethodPlacement placement)
 	{
+		if (placement.MethodInfo.IsOnStack && state.Frame.FindVariable(calleeStackPointer + placement.MethodInfo.StackOffset, 8) is not null)
+		{
+			// A method with this many arguments is only one of several that the call could mean, and it is not this one.
+			return terms.Undefined(64);
+		}
 		return Read(new PlacedPiece(placement.MethodInfo, 0, 8));
 	}
 
@@ -82,7 +87,7 @@ internal sealed class CallArguments : ICallArguments
 	private Term Read(PlacedPiece piece)
 	{
 		return piece.Location.IsOnStack
-			? state.Frame.Load(terms, calleeStackPointer + piece.Location.StackOffset, piece.Size)
+			? memory.ReadStack(state, calleeStackPointer + piece.Location.StackOffset, piece.Size)
 			: terms.Truncate(state.Read(piece.Location.Register), piece.Size * 8);
 	}
 

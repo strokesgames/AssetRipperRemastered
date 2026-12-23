@@ -178,10 +178,11 @@ internal sealed class BlockWay
 		// The place may have been a part of a larger one before.
 		foreach (KnownPart other in parts.Values)
 		{
-			int low = (location.Position - other.Location.Position) * 8;
+			// The memory that the caller lends to the method is very far away, so the distance in bits may need more than 32 bits.
+			long low = 8L * (location.Position - other.Location.Position);
 			if (other.Location.Kind is StateLocationKind.Stack && low >= 0 && low + location.Width <= other.Value.Width)
 			{
-				return context.Terms.Extract(other.Value, low, location.Width);
+				return context.Terms.Extract(other.Value, (int)low, location.Width);
 			}
 		}
 		return null;

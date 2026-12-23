@@ -126,7 +126,7 @@ internal sealed class ManagedMemory : INativeMemory
 	{
 		if (NativeState.GetStackOffset(address) is { } stackOffset)
 		{
-			return LoadStack(state, stackOffset, width / 8);
+			return ReadStack(state, stackOffset, width / 8);
 		}
 		if (RuntimeValue.GetImageAddress(address) is { } imageAddress)
 		{
@@ -319,6 +319,18 @@ internal sealed class ManagedMemory : INativeMemory
 	}
 
 	/// <summary>
+	/// Uses a place on the stack for something else, in code whose effects do not count. A variable there is not needed any more.
+	/// </summary>
+	public void Overwrite(NativeState state, int offset, Term value)
+	{
+		while (state.Frame.FindVariable(offset, value.Width / 8) is { } variable)
+		{
+			Release(state, variable);
+		}
+		state.Frame.Store(offset, value);
+	}
+
+	/// <summary>
 	/// Forgets a range of the stack. A variable that has a part of it is no variable any more.
 	/// </summary>
 	public void Forget(NativeState state, int offset, int size)
@@ -343,7 +355,7 @@ internal sealed class ManagedMemory : INativeMemory
 	/// </summary>
 	public ImmutableArray<Term> ReadLeaves(NativeState state, int offset, ImmutableArray<LayoutLeaf> leaves)
 	{
-		return [.. leaves.Select(l => LoadStack(state, offset + l.Offset, l.Size))];
+		return [.. leaves.Select(l => ReadStack(state, offset + l.Offset, l.Size))];
 	}
 
 	/// <summary>
@@ -399,7 +411,7 @@ internal sealed class ManagedMemory : INativeMemory
 	/// <summary>
 	/// Reads from the stack, where a part can belong to variables.
 	/// </summary>
-	private Term LoadStack(NativeState state, int offset, int size)
+	public Term ReadStack(NativeState state, int offset, int size)
 	{
 		// The parts from the least significant to the most.
 		List<Term> parts = [];

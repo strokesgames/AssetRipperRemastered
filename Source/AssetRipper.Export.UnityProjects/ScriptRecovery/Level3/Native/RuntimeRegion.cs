@@ -114,7 +114,7 @@ internal abstract class RuntimeRegion : INativeMemory
 	{
 		if (NativeState.GetStackOffset(address) is { } offset)
 		{
-			state.Frame.Store(offset, value);
+			Memory.Overwrite(state, offset, value);
 		}
 		else if (!TryStore(address, value))
 		{

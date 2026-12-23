@@ -1,3 +1,4 @@
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
@@ -517,6 +518,93 @@ internal class BlockLiftingTests
 			  Return 
 			2() [arg0, arg1]
 			  Throw arg1
+			""");
+	}
+
+	/// <summary>
+	/// <c>if (target != null) { target.Tick(); }</c> reads the field twice and checks it once. The fact goes on to the second block as long as
+	/// nothing can have changed the field.
+	/// </summary>
+	[Test]
+	public async Task ATestedFieldIsStillNotNullInTheNextBlock()
+	{
+		await Expect("Unit", "SetHealth", c => TickTarget(c, false),
+			"""
+			0() [arg0]
+			  Branch Equal(Load:64<Unit>(memory0.0, FieldAddress:64<Unit::target>(arg0)), 0:64) -> 2() -> 1()
+			1() [Load:64<Unit>(memory1.0, FieldAddress:64<Unit::target>(arg0)), arg0]
+			  Call<Unit::Tick()>(Load:64<Unit>(memory1.0, FieldAddress:64<Unit::target>(arg0)))
+			  Jump  -> 2()
+			2() [arg0]
+			  Return 
+			""");
+		await Expect("Unit", "SetHealth", c => TickTarget(c, true),
+			"""
+			0() [arg0]
+			  Store<Unit>(FieldAddress:64<Unit::target>(arg0), 0:64)
+			  Branch Equal(Load:64<Unit>(memory0.0, FieldAddress:64<Unit::target>(arg0)), 0:64) -> 2() -> 1()
+			1() [arg0]
+			  Call<Unit::Tick()>(Load:64<Unit>(memory1.0, FieldAddress:64<Unit::target>(arg0)))
+			  Jump  -> 2()
+			2() [arg0]
+			  Return 
+			""");
+	}
+
+	private void TickTarget(Assembler c, bool isChanged)
+	{
+		ulong tick = harness.Binary.GetAddress(harness.Game.FindMethod("Unit", "Tick"))!.Value;
+		Label end = c.CreateLabel();
+		c.sub(rsp, 0x28);
+		c.mov(rax, __qword_ptr[rcx + SampleMethods.TargetOffset]);
+		if (isChanged)
+		{
+			c.mov(__qword_ptr[rcx + SampleMethods.TargetOffset], 0);
+		}
+		c.test(rax, rax);
+		c.je(end);
+		c.mov(rcx, __qword_ptr[rcx + SampleMethods.TargetOffset]);
+		c.call(tick);
+		c.Label(ref end);
+		c.add(rsp, 0x28);
+		c.ret();
+	}
+
+	/// <summary>
+	/// <c>Unit unit = Spawn(); if (unit != null &amp;&amp; unit.target != null) { unit.target.Tick(); }</c>, where the object is a parameter of the block.
+	/// </summary>
+	[Test]
+	public async Task AFactAboutAFieldOfAParameterGoesOn()
+	{
+		ulong spawn = harness.Binary.GetAddress(harness.Game.FindMethod("Unit", "Spawn"))!.Value;
+		ulong tick = harness.Binary.GetAddress(harness.Game.FindMethod("Unit", "Tick"))!.Value;
+
+		await Expect("Unit", "SetHealth", c =>
+		{
+			Label end = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.call(spawn);
+			c.test(rax, rax);
+			c.je(end);
+			c.cmp(__qword_ptr[rax + SampleMethods.TargetOffset], 0);
+			c.je(end);
+			c.mov(rcx, __qword_ptr[rax + SampleMethods.TargetOffset]);
+			c.call(tick);
+			c.Label(ref end);
+			c.add(rsp, 0x28);
+			c.ret();
+		},
+			"""
+			0() [arg0]
+			  result0.0 = Call<Unit::Spawn()>(arg0)
+			  Branch Equal(result0.0, 0:64) -> 3() -> 1(result0.0)
+			1(symbol1.0:64 Unit) [arg0, symbol1.0]
+			  Branch Equal(Load:64<Unit>(memory1.0, FieldAddress:64<Unit::target>(symbol1.0)), 0:64) -> 3() -> 2(symbol1.0)
+			2(symbol2.0:64 Unit) [Load:64<Unit>(memory2.0, FieldAddress:64<Unit::target>(symbol2.0)), arg0, symbol2.0]
+			  Call<Unit::Tick()>(Load:64<Unit>(memory2.0, FieldAddress:64<Unit::target>(symbol2.0)))
+			  Jump  -> 3()
+			3() [arg0]
+			  Return 
 			""");
 	}
 

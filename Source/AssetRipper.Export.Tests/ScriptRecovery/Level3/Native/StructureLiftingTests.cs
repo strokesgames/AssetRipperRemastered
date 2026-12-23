@@ -29,6 +29,39 @@ internal class StructureLiftingTests
 		await Assert.That(Describe(lifted)).IsEqualTo("X=Member:32<System.Int32>[0](arg1) Y=Member:32<System.Int32>[1](arg1)");
 	}
 
+	/// <summary>
+	/// <c>spot.place = position; while (spot.place.X &lt; 5) { spot.place.X++; } SetHealth(spot.place.Y);</c>, where the place is copied at once and
+	/// changed in parts. The copy of the argument is far away from the rest of the stack.
+	/// </summary>
+	[Test]
+	public async Task APartOfALargeArgumentCanChangeInALoop()
+	{
+		LiftedMethod lifted = windows.Lift("Unit", "Turn", c =>
+		{
+			Label start = c.CreateLabel();
+			Label end = c.CreateLabel();
+			c.push(rbx);
+			c.mov(rax, __qword_ptr[rcx + 0x30]);
+			c.mov(__qword_ptr[rdx], rax);
+			c.Label(ref start);
+			c.cmp(__dword_ptr[rdx], 5);
+			c.jge(end);
+			c.inc(__dword_ptr[rdx]);
+			c.jmp(start);
+			c.Label(ref end);
+			c.mov(eax, __dword_ptr[rdx + 4]);
+			c.mov(__dword_ptr[rcx + 0x10], eax);
+			c.pop(rbx);
+			c.ret();
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks.SelectMany(b => b.Effects).Count(e => e.Kind is EffectKind.Store)).IsEqualTo(1);
+			await Assert.That(lifted.Blocks.Any(b => b.Exit.Edges.Any(e => e.Target <= b.Index))).IsTrue();
+		}
+	}
+
 	[Test]
 	public async Task ASmallStructureIsReturnedInARegister()
 	{

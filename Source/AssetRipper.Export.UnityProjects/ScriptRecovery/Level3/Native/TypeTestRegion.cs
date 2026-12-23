@@ -89,7 +89,7 @@ internal sealed class TypeTestRegion : INativeMemory
 	{
 		if (NativeState.GetStackOffset(address) is { } offset)
 		{
-			state.Frame.Store(offset, value);
+			memory.Overwrite(state, offset, value);
 		}
 		else
 		{

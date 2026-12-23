@@ -215,6 +215,91 @@ internal class FlowProofTests
 		}
 	}
 
+	/// <summary>
+	/// <c>static void TickTarget(Unit unit, Unit other) { if (unit.target != null) { unit.target.Tick(); } }</c>, whose machine code reads the
+	/// field again and does not check it again. That is only right as long as the field still has the value that was tested.
+	/// </summary>
+	[Test]
+	public async Task AFactAboutAFieldMustHoldForWhatTheFieldHoldsThen()
+	{
+		ManagedField target = game.FindField("Unit", "target");
+		ManagedField health = game.FindField("Unit", "health");
+		ManagedMethod tick = game.FindMethod("Unit", "Tick");
+		ManagedMethod enlist = game.FindMethod("Unit", "Enlist");
+		ManagedMethod method = samples.AddMethod("TickTarget", game.Model.GetManagedType(game.Scripts.CorLibTypeFactory.Void), game.Unit, game.Unit);
+		ProofSample nothing = Create(null, Fact);
+		ProofSample changesHealth = Create((t, r) => r.Store(0, t.FieldAddress(Other(t), health), game.Int32, t.Constant(5, 32)), Fact,
+			new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ldc_I4_5), new(CilOpCodes.Stfld, health.Definition));
+		ProofSample changesField = Create((t, r) => r.Store(0, t.FieldAddress(Unit(t), target), game.Unit, r.Load(t.FieldAddress(Other(t), target), game.Unit)), Fact,
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ldfld, target.Definition), new(CilOpCodes.Stfld, target.Definition));
+		ProofSample changesToKnown = Create((t, r) => r.Store(0, t.FieldAddress(Unit(t), target), game.Unit, Other(t)), Fact,
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Stfld, target.Definition));
+		ProofSample changesOther = Create((t, r) => r.Store(0, t.FieldAddress(Other(t), target), game.Unit, t.Constant(0, 64)), Fact,
+			new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ldnull), new(CilOpCodes.Stfld, target.Definition));
+		ProofSample calls = Create((t, r) => r.Call(0, enlist, [Other(t)]), Fact, new(CilOpCodes.Ldarg_1), new(CilOpCodes.Callvirt, enlist.Definition));
+
+		using (Assert.Multiple())
+		{
+			await Accept(nothing);
+			await Accept(changesHealth);
+			await Accept(changesToKnown);
+			await Refuse("the fact is not stated", ProofObligation.SameEffects, Create(null, (t, b) => null));
+			await Refuse("another object", ProofObligation.EntryFacts, Create(null, (t, b) => b == 1 ? ReadTarget(t, b, Other(t)) : null));
+			await Refuse("a field of the field", ProofObligation.EntryFacts, Create(null, (t, b) => b == 1 ? ReadTarget(t, b, ReadTarget(t, b, Unit(t))) : null));
+			await Refuse("the ways have met again", ProofObligation.EntryFacts, Create(null, (t, b) => ReadTarget(t, b, Unit(t))));
+			await Refuse("the field has got another value", ProofObligation.EntryFacts, changesField);
+			await Refuse("an object that can be the same has got another value", ProofObligation.EntryFacts, changesOther);
+			await Refuse("a called method can have changed it", ProofObligation.EntryFacts, calls);
+			await Refuse("the other way", ProofObligation.EntryFacts, nothing with { Lift = t => Turn(nothing.Lift(t)) });
+		}
+
+		Term Unit(TermFactory t) => t.Argument(0, game.Unit);
+		Term Other(TermFactory t) => t.Argument(1, game.Unit);
+		Term ReadTarget(TermFactory t, int block, Term unit) => t.Load(t.Memory(block, 0), t.FieldAddress(unit, target), game.Unit);
+		Term? Fact(TermFactory t, int block) => block == 1 ? ReadTarget(t, block, Unit(t)) : null;
+
+		static LiftedMethod Turn(LiftedMethod lifted)
+		{
+			LiftedBlock first = lifted.Blocks[0];
+			BlockExit exit = BlockExit.Branch(first.Exit.Value!, first.Exit.Edges[1], first.Exit.Edges[0]);
+			return new LiftedMethod(lifted.Method, lifted.Terms, [], lifted.Blocks.SetItem(0, new LiftedBlock(0, 0, [], first.KnownNonNull, [], first.Effects, exit)));
+		}
+
+		// The field is tested, then something can happen, and only then the method branches.
+		ProofSample Create(Action<TermFactory, EffectRecorder>? change, Func<TermFactory, int, Term?> getFact, params CilInstruction[] code)
+		{
+			CilInstruction[] checkOther = [new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ldfld, health.Definition), new(CilOpCodes.Pop)];
+			ImmutableArray<CilInstruction> start =
+			[
+				.. checkOther, new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, target.Definition), new(CilOpCodes.Ldnull), new(CilOpCodes.Cgt_Un), .. code,
+			];
+			int use = start.Length + 1;
+			return new ProofSample(method,
+				t => ProofSamples.Method(method, t,
+				[
+					FlowSamples.Block(t, 0, [], [], r =>
+					{
+						r.CheckNotNull(0, Other(t));
+						r.CheckNotNull(0, Unit(t));
+						Term tested = r.Load(t.FieldAddress(Unit(t), target), game.Unit);
+						change?.Invoke(t, r);
+						return BlockExit.Branch(t.IsZero(tested), new BlockEdge(2, []), new BlockEdge(1, []));
+					}),
+					FlowSamples.Block(t, 1, [], getFact(t, 1) is { } fact ? [Unit(t), fact] : [Unit(t)], r =>
+					{
+						r.VirtualCall(0, tick, [r.Load(t.FieldAddress(Unit(t), target), game.Unit)]);
+						return BlockExit.Jump(new BlockEdge(2, []));
+					}),
+					FlowSamples.Block(t, 2, [], getFact(t, 2) is { } last ? [last] : [], r => BlockExit.Return(null)),
+				]),
+				[
+					.. start, new(CilOpCodes.Brfalse_S, use + 3),
+					new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, target.Definition), new(CilOpCodes.Callvirt, tick.Definition), new(CilOpCodes.Ret),
+				],
+				[], t => [new CutPoint(0, 0, []), new CutPoint(1, use, []), new CutPoint(2, use + 3, [])], []);
+		}
+	}
+
 	[Test]
 	public async Task AWrongWitnessNeverHelps()
 	{

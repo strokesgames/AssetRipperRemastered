@@ -7,6 +7,7 @@ using AssetRipper.Export.Tests.ScriptRecovery.Level3.Terms;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
@@ -251,6 +252,27 @@ internal class FrameVariableTests
 			{
 				c.lea(rax, __[rsp + 0x30]);
 			})).IsEqualTo(StubReason.StackAddressEscapes);
+		}
+	}
+
+	/// <summary>
+	/// A method with many parameters could be meant, whose <c>MethodInfo</c> would be where the variable is. That is no reason to give up.
+	/// </summary>
+	[Test]
+	public async Task AVariableIsNoArgumentOfACallee()
+	{
+		NativeState state = new(Terms, new StackFrame(0x40));
+		EffectRecorder recorder = new(Terms, 0, [], []);
+		ManagedMemory memory = new(harness.Services, Terms, recorder, new FrameVariables(Terms));
+		state.Frame.Store(-0x18, Terms.Int32(5));
+		memory.GetVariableAddress(state, 0, -0x18, Game.Int32, false);
+		CallArguments arguments = new(Terms, state, memory, -0x40);
+		MethodPlacement placement = new([new ArgumentPlacement(Game.Int32, [new PlacedPiece(NativeLocation.OnStack(0x28), 0, 4)], false)], NativeLocation.OnStack(0x28), [], null, false);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(arguments.ReadMethodInfo(placement).Contains(TermContents.Undefined)).IsTrue();
+			await Assert.That(arguments.Read(placement)!.Value[0]).IsSameReferenceAs(Terms.Int32(5));
 		}
 	}
 
