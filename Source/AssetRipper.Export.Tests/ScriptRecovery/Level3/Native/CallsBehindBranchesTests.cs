@@ -49,6 +49,35 @@ internal class CallsBehindBranchesTests
 	}
 
 	[Test]
+	public async Task AVirtualCallCanBeTheLastInstructionBeforeTheWaysMeet()
+	{
+		// if (value != 0) { Tick(); } return;
+		string lifted = LiftedMethodText.Create(harness.Lift("Unit", "SetHealth", c =>
+		{
+			Label end = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.test(edx, edx);
+			c.je(end);
+			c.mov(rax, __qword_ptr[rcx]);
+			c.mov(rdx, __qword_ptr[rax + Entry + 8]);
+			c.call(__qword_ptr[rax + Entry]);
+			c.Label(ref end);
+			c.add(rsp, 0x28);
+			c.ret();
+		}));
+
+		await Assert.That(lifted).IsEqualTo("""
+			0() [arg0]
+			  Branch Equal(arg1, 0:32) -> 2() -> 1()
+			1() [arg0]
+			  VirtualCall<Unit::Tick()>(arg0)
+			  Jump  -> 2()
+			2() [arg0]
+			  Return 
+			""".ReplaceLineEndings("\n"));
+	}
+
+	[Test]
 	public async Task TheObjectOfATableMustBeTheSameOnEveryWay()
 	{
 		// (value != 0 ? this : target).Tick(), but the class is always the one of this.

@@ -194,7 +194,7 @@ internal sealed class NativeEvaluator
 			case FlowControl.Call when last.Op0Kind is OpKind.NearBranch64 && IsThrow(last.NearBranchTarget):
 				flow = Throw();
 				return 0;
-			case FlowControl.Next or FlowControl.Call:
+			case FlowControl.Next or FlowControl.Call or FlowControl.IndirectCall:
 				return block.End;
 			default:
 				throw new StubException(StubReason.UnsupportedInstruction, last.Mnemonic.ToString());
