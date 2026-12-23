@@ -307,6 +307,66 @@ internal class TypeTestLiftingTests
 	}
 
 	/// <summary>
+	/// <c>if (Check()) { return x as Unit; } return null;</c>, where the result of the call is still in the register that the test uses for
+	/// its own answer. Nobody needs it any more, so it must not matter that the ways through the test leave something else there.
+	/// </summary>
+	[Test]
+	public async Task AForgottenResultDoesNotDisturbATest()
+	{
+		ManagedMethod check = harness.AddStaticMethod("Check", Game.Boolean);
+		harness.Binary.AddMethod(check);
+		LiftedMethod lifted = Lift(Game.Unit, c =>
+		{
+			Label isNothing = c.CreateLabel();
+			Label isObject = c.CreateLabel();
+			Label isOther = c.CreateLabel();
+			Label isTested = c.CreateLabel();
+			Label isDone = c.CreateLabel();
+			c.push(rbx);
+			c.sub(rsp, 0x20);
+			c.mov(rbx, rcx);
+			harness.LoadMetadata(c, [Game.Unit]);
+			c.call(harness.Binary.GetAddress(check)!.Value);
+			c.test(al, al);
+			c.je(isNothing);
+			c.test(rbx, rbx);
+			c.jne(isObject);
+			c.xor(edx, edx);
+			c.jmp(isDone);
+			c.Label(ref isObject);
+			LifterHarness.LoadGlobal(c, r10, harness.Binary.GetSlot(Game.Unit));
+			c.mov(r9, __qword_ptr[rbx]);
+			c.movzx(eax, __byte_ptr[r10 + Depth]);
+			c.cmp(__byte_ptr[r9 + Depth], al);
+			c.jb(isOther);
+			c.movzx(ecx, al);
+			c.mov(rax, __qword_ptr[r9 + Hierarchy]);
+			c.cmp(__qword_ptr[rax + rcx * 8 - 8], r10);
+			c.jne(isOther);
+			c.mov(al, 1);
+			c.jmp(isTested);
+			c.Label(ref isOther);
+			c.xor(al, al);
+			c.Label(ref isTested);
+			c.xor(edx, edx);
+			c.test(al, al);
+			c.cmovne(rdx, rbx);
+			c.Label(ref isDone);
+			c.mov(rax, rdx);
+			c.add(rsp, 0x20);
+			c.pop(rbx);
+			c.ret();
+			c.Label(ref isNothing);
+			c.xor(eax, eax);
+			c.add(rsp, 0x20);
+			c.pop(rbx);
+			c.ret();
+		});
+
+		await Assert.That(lifted.Blocks.Any(b => b.Exit.Value == Terms.IfThenElse(Terms.IsInstance(Self, Game.Unit), Self, Terms.Null()))).IsTrue();
+	}
+
+	/// <summary>
 	/// <c>return x as Unit;</c>, where the class is sealed.
 	/// </summary>
 	[Test]

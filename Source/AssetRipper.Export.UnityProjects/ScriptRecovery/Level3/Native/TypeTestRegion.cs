@@ -477,9 +477,9 @@ internal sealed class TypeTestRegion : INativeMemory
 			{
 				Term low = terms.Truncate(a, width);
 				Term otherLow = terms.Truncate(b, width);
-				if (IsValue(low) && IsValue(otherLow))
+				if (IsValue(low) && IsValue(otherLow) && Choose(low, otherLow, condition) is { } value)
 				{
-					return Choose(low, otherLow, condition) is { } value ? terms.Concat(terms.Undefined(a.Width - width), value) : null;
+					return terms.Concat(terms.Undefined(a.Width - width), value);
 				}
 			}
 			// Only the comparison itself needed it.
