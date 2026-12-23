@@ -87,7 +87,7 @@ internal sealed class NativeEvaluator
 		memory = new ManagedMemory(services, terms, recorder, context.Variables, context.WriteBarriers);
 		structures = memory.Structures;
 		zeros = start is null ? new HashSet<Term>() : start.Zeros.ToHashSet();
-		idioms = new IdiomPass(context, memory, recorder, zeros);
+		idioms = new IdiomPass(context, memory, recorder, zeros) { IsBehindOthers = start is not null };
 		indirectCalls = new IndirectCalls(services, terms, recorder);
 		isStart = start is null;
 		state = start is null ? entry.CreateState() : start.CreateState(context);

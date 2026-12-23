@@ -683,6 +683,46 @@ internal class RuntimeIdiomTests
 		}
 	}
 
+	/// <summary>
+	/// <c>if (target != null) { this.target = this; } else { this.target = target; }</c>, with one barrier for both stores behind them.
+	/// </summary>
+	[Test]
+	public async Task TwoWaysCanShareACopyOfTheWriteBarrier()
+	{
+		harness.SetImageCode(harness.Binary.GetHelper(HelperRole.WriteBarrier), c =>
+		{
+			WriteBarrier(c, rcx, r8, rdx, 0);
+			c.ret();
+		});
+
+		void Assemble(Assembler c, Action<Assembler> beforeBarrier, Action<Assembler>? inside)
+		{
+			Label isNull = c.CreateLabel();
+			Label isStored = c.CreateLabel();
+			c.lea(r9, __[rcx + 0x28]);
+			c.test(rdx, rdx);
+			c.je(isNull);
+			c.mov(__qword_ptr[r9], rcx);
+			c.jmp(isStored);
+			c.Label(ref isNull);
+			c.mov(__qword_ptr[r9], rdx);
+			c.Label(ref isStored);
+			beforeBarrier(c);
+			WriteBarrier(c, r9, r8, r10, 0, inside);
+			c.ret();
+		}
+
+		LiftedMethod lifted = harness.Lift("Unit", "Attack", c => Assemble(c, c => c.nop(), null));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks.SelectMany(b => b.Effects).Select(e => e.Kind).SequenceEqual([EffectKind.Store, EffectKind.Store])).IsTrue();
+			await Assert.That(harness.FindReason("Unit", "Attack", c => Assemble(c, c => c.mov(r9, rcx), null))).IsEqualTo(StubReason.ControlFlow).Because("it marks the object itself");
+			await Assert.That(harness.FindReason("Unit", "Attack", c => Assemble(c, c => c.nop(), c => c.shr(r9, 1)))).IsEqualTo(StubReason.ControlFlow).Because("it marks something else");
+			await Assert.That(harness.FindReason("Unit", "Attack", c => Assemble(c, c => c.nop(), c => c.mov(__dword_ptr[rcx + 0x10], 1)))).IsEqualTo(StubReason.ControlFlow).Because("it stores to a field");
+		}
+	}
+
 	[Test]
 	public async Task ACopyOfTheWriteBarrierMustMarkTheStoredReference()
 	{

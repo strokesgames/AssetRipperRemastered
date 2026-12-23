@@ -37,6 +37,11 @@ internal sealed class IdiomPass
 	public IReadOnlyList<Term> Decided => decided;
 
 	/// <summary>
+	/// Whether other blocks lead to the block, which can have done something that it does not know.
+	/// </summary>
+	public bool IsBehindOthers { get; init; }
+
+	/// <summary>
 	/// Prepares a block.
 	/// </summary>
 	/// <param name="context">The method.</param>
@@ -132,7 +137,7 @@ internal sealed class IdiomPass
 			switch (value)
 			{
 				case { Kind: RuntimeValueKind.BarrierNeeded, Subject: ulong flag }:
-					return Enter(state, branch.IP, new WriteBarrierCopy(services, terms, graph, memory, context.WriteBarriers.First(b => b.Flag == flag)), whenSet, whenZero);
+					return Enter(state, branch.IP, new WriteBarrierCopy(services, terms, graph, memory, context.WriteBarriers.First(b => b.Flag == flag), IsBehindOthers ? state.GetValues().Where(BlockParameter.IsFieldAddress).Distinct() : []), whenSet, whenZero);
 				case { Kind: RuntimeValueKind.GlobalVariable, Subject: ulong flag } when tested.Width == MetadataFlagWidth:
 					return Enter(state, branch.IP, new MetadataGuard(services, terms, graph, memory, flag), whenZero, whenSet);
 				case { Kind: RuntimeValueKind.GlobalVariable, Subject: ulong variable } when tested.Width == PointerWidth && context.LibraryCalls.IsKnown(variable):

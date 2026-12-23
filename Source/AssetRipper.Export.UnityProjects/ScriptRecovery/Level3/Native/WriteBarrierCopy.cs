@@ -8,6 +8,10 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// <remarks>
 /// It must set exactly the marks that the original would set for one of the references that the method has just stored. For a place on
 /// the stack any address is good, as it is for a call of the barrier, see <see cref="ManagedMemory.CanHaveBarrier"/>.
+/// <para>
+/// If two ways store something in the same field, compilers write one barrier for both behind them. That block does not know what the ways
+/// have stored, so there the marks can be for any field whose address is in a register. They mean nothing to the method, whatever the field.
+/// </para>
 /// </remarks>
 internal sealed class WriteBarrierCopy : RuntimeRegion
 {
@@ -19,10 +23,11 @@ internal sealed class WriteBarrierCopy : RuntimeRegion
 
 	private readonly WriteBarrierCode original;
 	private readonly WriteBarrierMarks marks;
+	private readonly IEnumerable<Term> earlier;
 
 	protected override string Name => "write barrier";
 
-	protected override bool IsComplete => Memory.StoredReferences.TakeLast(MaximumCandidates).Reverse().Concat(marks.StackAddresses).Any(r => original.GetMarks(Services, Terms, r).IsSameAs(marks));
+	protected override bool IsComplete => Memory.StoredReferences.TakeLast(MaximumCandidates).Reverse().Concat(marks.StackAddresses).Concat(earlier).Any(r => original.GetMarks(Services, Terms, r).IsSameAs(marks));
 
 	/// <summary>
 	/// Creates a copy.
@@ -32,9 +37,11 @@ internal sealed class WriteBarrierCopy : RuntimeRegion
 	/// <param name="graph">The code of the method.</param>
 	/// <param name="memory">The memory of the method, which knows the stored references.</param>
 	/// <param name="original">The code that should have been copied.</param>
-	public WriteBarrierCopy(LifterServices services, TermFactory terms, ControlFlowGraph graph, ManagedMemory memory, WriteBarrierCode original)
+	/// <param name="earlier">The addresses of the fields to which the ways into the block can have stored something.</param>
+	public WriteBarrierCopy(LifterServices services, TermFactory terms, ControlFlowGraph graph, ManagedMemory memory, WriteBarrierCode original, IEnumerable<Term> earlier)
 		: base(services, terms, graph, memory)
 	{
+		this.earlier = earlier;
 		this.original = original;
 		marks = new WriteBarrierMarks(terms);
 	}
