@@ -90,7 +90,8 @@ internal sealed class FinalParameters
 		}
 		ImmutableArray<Term> nonNull = [.. entry.NonNull.Where(CanKeep).Select(t => terms.Substitute(t, replacements)).Distinct().OrderBy(t => t.Id)];
 		ImmutableArray<Term> conditions = [.. entry.Conditions.Where(CanKeep).Select(t => terms.Substitute(t, replacements)).Where(t => !t.IsConstant).Distinct().OrderBy(t => t.Id)];
-		return entry with { Parameters = [.. parameters], Parts = [.. parts], Flags = hasFlags ? entry.Flags : ComparisonFlags.None, NonNull = nonNull, Conditions = conditions };
+		ImmutableArray<Term> zeros = [.. entry.Zeros.Where(CanKeep).Select(t => terms.Substitute(t, replacements)).Where(t => !t.IsConstant).Distinct().OrderBy(t => t.Id)];
+		return entry with { Parameters = [.. parameters], Parts = [.. parts], Flags = hasFlags ? entry.Flags : ComparisonFlags.None, NonNull = nonNull, Conditions = conditions, Zeros = zeros };
 
 		bool CanKeep(Term term)
 		{

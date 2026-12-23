@@ -3,6 +3,7 @@ using LibCpp2IL;
 using LibCpp2IL.BinaryStructures;
 using LibCpp2IL.Metadata;
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 
@@ -56,6 +57,12 @@ internal sealed class MetadataSlots : IMetadataSlots
 		{
 			return null;
 		}
+	}
+
+	/// <inheritdoc/>
+	public ImmutableArray<ulong>? FindList(uint number)
+	{
+		return usages.FindList(number);
 	}
 
 	/// <summary>

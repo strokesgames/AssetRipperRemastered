@@ -40,6 +40,11 @@ internal enum RuntimeValueKind
 	/// instruction at <see cref="RuntimeValue.Origin"/>.
 	/// </summary>
 	GlobalVariable,
+	/// <summary>
+	/// Whether the garbage collector needs marks for stored references: the variable of a <see cref="WriteBarrierCode"/>, whose address is
+	/// <see cref="RuntimeValue.Subject"/>. The runtime sets it before the first method runs, so it is the same whenever it is read.
+	/// </summary>
+	BarrierNeeded,
 	/// <summary>A metadata slot, read by the instruction at <see cref="RuntimeValue.Origin"/>, which may come before it is loaded.</summary>
 	UnloadedSlot,
 	/// <summary>
@@ -73,6 +78,8 @@ internal enum RuntimeValueKind
 	/// <see cref="RuntimeValue.Origin"/> the address of the block.
 	/// </summary>
 	LoopValue,
+	/// <summary>The address of the function of the engine that implements the method in <see cref="RuntimeValue.Subject"/>.</summary>
+	EngineFunction,
 	/// <summary>The address behind a call, where a function that the lifter enters returns to.</summary>
 	ReturnAddress,
 }

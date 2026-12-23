@@ -34,9 +34,9 @@ internal sealed class ManagedMemory : INativeMemory
 	private readonly EffectRecorder recorder;
 	private readonly KnownTypes types;
 	private readonly FrameVariables variables;
+	private readonly ImmutableArray<WriteBarrierCode> writeBarriers;
 	private readonly HashSet<ulong> loadedSlots = [];
 	private readonly List<Term> storedReferences = [];
-	private bool isEverythingLoaded;
 
 	/// <summary>
 	/// The addresses where the method has stored references, in order.
@@ -60,8 +60,10 @@ internal sealed class ManagedMemory : INativeMemory
 	/// <param name="terms">The factory of the method.</param>
 	/// <param name="recorder">The effects of the block.</param>
 	/// <param name="variables">The variables of the method.</param>
-	public ManagedMemory(LifterServices services, TermFactory terms, EffectRecorder recorder, FrameVariables variables)
+	/// <param name="writeBarriers">The write barriers of which the method may contain copies.</param>
+	public ManagedMemory(LifterServices services, TermFactory terms, EffectRecorder recorder, FrameVariables variables, ImmutableArray<WriteBarrierCode> writeBarriers)
 	{
+		this.writeBarriers = writeBarriers;
 		this.services = services;
 		this.terms = terms;
 		this.recorder = recorder;
@@ -87,11 +89,18 @@ internal sealed class ManagedMemory : INativeMemory
 	}
 
 	/// <summary>
-	/// Notes that all metadata slots the method uses hold their handles from now on.
+	/// Notes that the metadata slots in a list hold their handles from now on.
 	/// </summary>
-	public void MarkEverythingLoaded()
+	/// <param name="number">The number of the list, which generated code passes as a constant with 32 bits.</param>
+	/// <exception cref="StubException">There is no such list.</exception>
+	public void MarkListLoaded(Term number)
 	{
-		isEverythingLoaded = true;
+		Term low = terms.Truncate(number, 32);
+		if (!low.IsConstant || services.Slots.FindList((uint)low.Value) is not { } slots)
+		{
+			throw new StubException(StubReason.UnresolvedMetadata, "unknown list of metadata slots");
+		}
+		loadedSlots.UnionWith(slots);
 	}
 
 	/// <summary>
@@ -100,17 +109,11 @@ internal sealed class ManagedMemory : INativeMemory
 	public IReadOnlySet<ulong> LoadedSlots => loadedSlots;
 
 	/// <summary>
-	/// Whether all metadata slots the method uses hold their handles.
-	/// </summary>
-	public bool IsEverythingLoaded => isEverythingLoaded;
-
-	/// <summary>
 	/// Starts with the metadata slots that an earlier block has loaded.
 	/// </summary>
-	public void RestoreLoaded(IEnumerable<ulong> slots, bool isEverything)
+	public void RestoreLoaded(IEnumerable<ulong> slots)
 	{
 		loadedSlots.UnionWith(slots);
-		isEverythingLoaded = isEverything;
 	}
 
 	/// <summary>
@@ -531,7 +534,7 @@ internal sealed class ManagedMemory : INativeMemory
 	{
 		if (services.Slots.Find(address) is { } slot)
 		{
-			return width == 64 && (isEverythingLoaded || loadedSlots.Contains(address))
+			return width == 64 && loadedSlots.Contains(address)
 				? slot.ToTerm(terms)
 				: terms.Runtime(new RuntimeValue(RuntimeValueKind.UnloadedSlot, null, origin), width);
 		}
@@ -546,7 +549,9 @@ internal sealed class ManagedMemory : INativeMemory
 			}
 			return terms.Constant(value, width);
 		}
-		return terms.Runtime(new RuntimeValue(RuntimeValueKind.GlobalVariable, address, origin), width);
+		return terms.Runtime(writeBarriers.Any(b => b.Flag == address && width == WriteBarrierCode.FlagWidth)
+			? new RuntimeValue(RuntimeValueKind.BarrierNeeded, address)
+			: new RuntimeValue(RuntimeValueKind.GlobalVariable, address, origin), width);
 	}
 
 	/// <summary>
@@ -589,6 +594,21 @@ internal sealed class ManagedMemory : INativeMemory
 		if (width == 32 && services.Layout.TryGet(RuntimeOffset.ClassConstructorFinished, out int constructorFinished) && offset == constructorFinished)
 		{
 			return terms.Runtime(new RuntimeValue(RuntimeValueKind.ConstructorFinished, type), 32);
+		}
+		if (width == 8 && services.Layout.TryGet(RuntimeOffset.ClassHasConstructor, out int hasConstructor) && offset == hasConstructor / 8)
+		{
+			// Only one bit of the byte is known, but it is known for each class.
+			List<Term> parts = [terms.Constant(type.HasStaticConstructor ? UInt128.One : UInt128.Zero, 1)];
+			int bit = hasConstructor % 8;
+			if (bit > 0)
+			{
+				parts.Add(terms.Undefined(bit));
+			}
+			if (bit < 7)
+			{
+				parts.Insert(0, terms.Undefined(7 - bit));
+			}
+			return terms.Concat([.. parts]);
 		}
 		throw new StubException(StubReason.RuntimeLayout, $"class offset 0x{offset:x}");
 	}

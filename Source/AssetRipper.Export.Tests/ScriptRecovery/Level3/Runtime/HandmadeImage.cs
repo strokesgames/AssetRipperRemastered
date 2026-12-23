@@ -180,6 +180,16 @@ internal sealed class HandmadeImage : INativeImage, IImageSymbols, ICatchTable, 
 		return imports.GetValueOrDefault(address);
 	}
 
+	/// <summary>
+	/// Where the header of the metadata has the offset of the lists.
+	/// </summary>
+	public int? ListPosition { get; set; }
+
+	public ImmutableArray<ulong>? FindList(uint number)
+	{
+		return null;
+	}
+
 	public MetadataUsageReference? Find(ulong address)
 	{
 		return slots.TryGetValue(address, out MetadataUsageReference usage) ? usage : null;

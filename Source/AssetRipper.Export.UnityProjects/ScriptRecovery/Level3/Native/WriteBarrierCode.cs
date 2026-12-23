@@ -15,24 +15,36 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// in a table. Only code of this form is of use here; a barrier of any other form is only known by its address.
 /// </para>
 /// <para>
+/// Usually generated code calls the barrier, and it is copied besides. If the linker optimizes the whole binary, which it does for the
+/// compiler configuration <c>Master</c>, nothing calls it any more. Then the exported function that stores a reference and tells the
+/// garbage collector contains a copy too, and that one shows what a barrier does.
+/// </para>
+/// <para>
 /// It is found once for each game and never changes.
 /// </para>
 /// </remarks>
 internal sealed class WriteBarrierCode
 {
+	/// <summary>
+	/// The number of bits of the variable that says whether marks are needed.
+	/// </summary>
+	public const int FlagWidth = 32;
+
 	private const int MaximumInstructions = 64;
 	private const int MaximumInstructionLength = 15;
 	private readonly ImmutableArray<Instruction> instructions;
+	private readonly bool isStore;
 
 	/// <summary>
 	/// The address of the variable that says whether marks are needed at all.
 	/// </summary>
 	public ulong Flag { get; }
 
-	private WriteBarrierCode(ulong flag, ImmutableArray<Instruction> instructions)
+	private WriteBarrierCode(ulong flag, ImmutableArray<Instruction> instructions, bool isStore)
 	{
 		Flag = flag;
 		this.instructions = instructions;
+		this.isStore = isStore;
 	}
 
 	/// <summary>
@@ -40,7 +52,12 @@ internal sealed class WriteBarrierCode
 	/// </summary>
 	public static ImmutableArray<WriteBarrierCode> FindAll(LifterServices services)
 	{
-		return [.. services.Helpers.GetAll(HelperRole.WriteBarrier).Select(h => Read(services.Image, h.Address)).OfType<WriteBarrierCode>()];
+		List<WriteBarrierCode> result = [.. services.Helpers.GetAll(HelperRole.WriteBarrier).Select(h => Read(services.Image, h.Address, false)).OfType<WriteBarrierCode>()];
+		if (services.Helpers.StoreFunction is { } address && Read(services.Image, address, true) is { } store && result.All(b => b.Flag != store.Flag) && store.IsBarrier(services))
+		{
+			result.Add(store);
+		}
+		return [.. result];
 	}
 
 	/// <summary>
@@ -55,20 +72,49 @@ internal sealed class WriteBarrierCode
 		services.SetHelperArgument(state, 0, address);
 		services.SetHelperArgument(state, 1, address);
 		WriteBarrierMarks marks = new(terms);
+		Table table = new(marks);
+		if (isStore)
+		{
+			Term reference = terms.Runtime(new EntryRegister(services.GetHelperRegister(2)), 64);
+			services.SetHelperArgument(state, 0, terms.Runtime(new EntryRegister(services.GetHelperRegister(0)), 64));
+			services.SetHelperArgument(state, 2, reference);
+			table.Expected = (address, reference);
+		}
 		foreach (Instruction instruction in instructions)
 		{
-			if (!marks.TryExecute(state, new Table(marks), instruction))
+			if (!marks.TryExecute(state, table, instruction))
 			{
-				X86Semantics.Execute(terms, state, new Table(marks), instruction);
+				X86Semantics.Execute(terms, state, table, instruction);
 			}
 		}
-		return marks;
+		return table.Expected is null ? marks : throw Refuse();
+	}
+
+	/// <summary>
+	/// Whether the function does what its name says for any address: it stores the reference there and sets marks, and nothing else.
+	/// </summary>
+	private bool IsBarrier(LifterServices services)
+	{
+		TermFactory terms = new(EngineLimits.Default);
+		try
+		{
+			return !GetMarks(services, terms, terms.Runtime(new EntryRegister(services.GetHelperRegister(1)), 64)).IsEmpty;
+		}
+		catch (StubException)
+		{
+			return false;
+		}
+	}
+
+	private static StubException Refuse()
+	{
+		return new StubException(StubReason.UnknownNativeFunction, "write barrier");
 	}
 
 	/// <summary>
 	/// Follows the code from the start to the return on the way where marks are needed.
 	/// </summary>
-	private static WriteBarrierCode? Read(INativeImage image, ulong address)
+	private static WriteBarrierCode? Read(INativeImage image, ulong address, bool isStore)
 	{
 		ImmutableArray<Instruction>.Builder instructions = ImmutableArray.CreateBuilder<Instruction>();
 		ulong? flag = null;
@@ -82,7 +128,7 @@ internal sealed class WriteBarrierCode
 			address = instruction.NextIP;
 			switch (instruction.FlowControl)
 			{
-				case FlowControl.Next when instruction is { Mnemonic: Mnemonic.Cmp, IsIPRelativeMemoryOperand: true } && instruction.GetImmediate(1) == 0:
+				case FlowControl.Next when instruction is { Mnemonic: Mnemonic.Cmp, IsIPRelativeMemoryOperand: true, MemorySize: MemorySize.UInt32 or MemorySize.Int32 } && instruction.GetImmediate(1) == 0:
 					tested = instruction.IPRelativeMemoryAddress;
 					break;
 				case FlowControl.Next:
@@ -99,7 +145,7 @@ internal sealed class WriteBarrierCode
 					instructions.Add(instruction);
 					break;
 				case FlowControl.Return when flag is not null:
-					return new WriteBarrierCode(flag.Value, instructions.ToImmutable());
+					return new WriteBarrierCode(flag.Value, instructions.ToImmutable(), isStore);
 				default:
 					return null;
 			}
@@ -123,11 +169,16 @@ internal sealed class WriteBarrierCode
 	}
 
 	/// <summary>
-	/// The memory that the barrier may use: its table, and nothing else.
+	/// The memory that the barrier may use: its table, and nothing else besides the place where the reference is stored.
 	/// </summary>
 	private sealed class Table : INativeMemory
 	{
 		private readonly WriteBarrierMarks marks;
+
+		/// <summary>
+		/// The store that the function must still do, or null.
+		/// </summary>
+		public (Term Address, Term Value)? Expected { get; set; }
 
 		public Table(WriteBarrierMarks marks)
 		{
@@ -136,16 +187,21 @@ internal sealed class WriteBarrierCode
 
 		public Term Load(NativeState state, ulong origin, Term address, int width)
 		{
-			return WriteBarrierMarks.IsInTable(address) ? marks.Load(address, width) : throw new StubException(StubReason.UnknownNativeFunction, "write barrier");
+			return WriteBarrierMarks.IsInTable(address) ? marks.Load(address, width) : throw Refuse();
 		}
 
 		public void Store(NativeState state, ulong origin, Term address, Term value)
 		{
-			if (!WriteBarrierMarks.IsInTable(address))
+			if (WriteBarrierMarks.IsInTable(address))
 			{
-				throw new StubException(StubReason.UnknownNativeFunction, "write barrier");
+				marks.Store(address, value);
+				return;
 			}
-			marks.Store(address, value);
+			if (Expected is not { } expected || address != expected.Address || value != expected.Value)
+			{
+				throw Refuse();
+			}
+			Expected = null;
 		}
 	}
 }

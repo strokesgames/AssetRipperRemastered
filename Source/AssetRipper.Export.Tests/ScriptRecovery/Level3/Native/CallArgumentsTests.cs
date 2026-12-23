@@ -25,7 +25,7 @@ internal class CallArgumentsTests
 	{
 		state = new NativeState(terms, new StackFrame(0x40));
 		LifterServices services = new LifterHarness(NativePlatform.Windows).Services with { Model = game.Model, Types = new SampleTypeLayout(game.Model) };
-		arguments = new CallArguments(terms, state, new ManagedMemory(services, terms, new EffectRecorder(terms, 0, [], []), new FrameVariables(terms)), CalleeStackPointer);
+		arguments = new CallArguments(terms, state, new ManagedMemory(services, terms, new EffectRecorder(terms, 0, [], []), new FrameVariables(terms), []), CalleeStackPointer);
 	}
 
 	[Test]

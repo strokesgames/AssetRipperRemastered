@@ -6,9 +6,10 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Runtime;
 internal class RuntimeLayoutProbeTests
 {
 	/// <summary>
-	/// Only generic code uses these, and no code that is understood without them shows where they are.
+	/// Only generic code uses the first two, and no code that is understood without them shows where they are. The last one is not there
+	/// since 2021.
 	/// </summary>
-	private static readonly RuntimeOffset[] NeverProven = [RuntimeOffset.ClassRuntimeGenericContext, RuntimeOffset.MethodRuntimeGenericContext];
+	private static readonly RuntimeOffset[] NeverProven = [RuntimeOffset.ClassRuntimeGenericContext, RuntimeOffset.MethodRuntimeGenericContext, RuntimeOffset.ClassHasConstructor];
 
 	private static RuntimeOffsetStatus GetExpectedStatus(RuntimeOffset offset)
 	{

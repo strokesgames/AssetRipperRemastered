@@ -42,7 +42,9 @@ internal sealed record RuntimeValue(RuntimeValueKind Kind, object? Subject = nul
 			RuntimeValueKind.MethodInfo => "own MethodInfo",
 			RuntimeValueKind.ConstructorFinished => "state of a static constructor",
 			RuntimeValueKind.GlobalVariable => "global variable",
+			RuntimeValueKind.BarrierNeeded => "state of the garbage collector",
 			RuntimeValueKind.LoadBias => "address in the binary",
+			RuntimeValueKind.EngineFunction => "function of the engine",
 			_ => null,
 		});
 	}

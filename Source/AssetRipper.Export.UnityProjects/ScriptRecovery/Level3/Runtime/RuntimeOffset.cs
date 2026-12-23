@@ -21,6 +21,11 @@ internal enum RuntimeOffset
 	ClassTypeHierarchyDepth,
 	/// <summary><c>Il2CppClass.cctor_finished_or_no_cctor</c>, or <c>cctor_finished</c> in older versions.</summary>
 	ClassConstructorFinished,
+	/// <summary>
+	/// <c>Il2CppClass.has_cctor</c>, which generated code tests besides in versions that have <c>cctor_finished</c>. It is a single bit, so
+	/// this is its number, counted from the start of the class.
+	/// </summary>
+	ClassHasConstructor,
 	/// <summary><c>Il2CppClass.vtable</c></summary>
 	ClassVirtualTable,
 	/// <summary><c>VirtualInvokeData.methodPtr</c>, relative to an entry of the table.</summary>

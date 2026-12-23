@@ -76,10 +76,10 @@ internal sealed class BlockJoin
 			AddPlace(new StateLocation(StateLocationKind.Stack, offset, size * 8));
 		}
 		RelatePlaces();
-		return new BlockEntry([.. parameters.Select(p => p.Parameter)], [.. parts], flags, GetNonNull(), GetConditions(),
+		return new BlockEntry([.. parameters.Select(p => p.Parameter)], [.. parts], flags, GetNonNull(), GetConditions(), GetZeros(),
 			[.. ways[0].InitializedClasses.Where(t => ways.All(w => w.InitializedClasses.Contains(t))).OrderBy(t => t.ToString(), StringComparer.Ordinal)],
 			[.. ways[0].LoadedSlots.Where(s => ways.All(w => w.LoadedSlots.Contains(s))).Order()],
-			ways.All(w => w.IsEverythingLoaded), variables, areExposed);
+			variables, areExposed);
 	}
 
 	/// <summary>
@@ -422,6 +422,18 @@ internal sealed class BlockJoin
 			return [];
 		}
 		return [.. ways[0].Conditions.SelectMany(c => FindGeneral(c, (w, t) => w.Holds(t))).Distinct().OrderBy(t => t.Id)];
+	}
+
+	/// <summary>
+	/// The values that are zero on every way, in terms of the parameters.
+	/// </summary>
+	private ImmutableArray<Term> GetZeros()
+	{
+		if (ways.Any(w => w.Zeros.Count == 0))
+		{
+			return [];
+		}
+		return [.. ways[0].Zeros.SelectMany(z => FindGeneral(z, (w, t) => t.IsZero || w.Zeros.Contains(t))).Distinct().OrderBy(t => t.Id)];
 	}
 
 	/// <summary>

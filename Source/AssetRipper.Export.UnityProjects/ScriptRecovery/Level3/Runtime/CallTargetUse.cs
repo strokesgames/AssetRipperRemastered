@@ -45,6 +45,11 @@ internal sealed class CallTargetUse
 	public Dictionary<int, int> SkippedByOffset { get; } = [];
 
 	/// <summary>
+	/// The number of the same calls before which the caller has tested a single bit of the structure, by the number of the bit.
+	/// </summary>
+	public Dictionary<int, int> TestedBits { get; } = [];
+
+	/// <summary>
 	/// Adds the numbers of another part of the code.
 	/// </summary>
 	public void Add(CallTargetUse other)
@@ -58,6 +63,10 @@ internal sealed class CallTargetUse
 		foreach ((int offset, int count) in other.SkippedByOffset)
 		{
 			SkippedByOffset[offset] = SkippedByOffset.GetValueOrDefault(offset) + count;
+		}
+		foreach ((int bit, int count) in other.TestedBits)
+		{
+			TestedBits[bit] = TestedBits.GetValueOrDefault(bit) + count;
 		}
 	}
 }

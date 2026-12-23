@@ -8,16 +8,21 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 /// </summary>
 /// <remarks>
 /// The numbers are facts about the structures in the headers of Unity's editors, measured with a compiler for 2018.4, 2020.3, 2021.3,
-/// 2022.3, 6000.0, 6000.3, 6000.5 and 7000.0. A version between them gets the numbers of the last one before it. That can be wrong, and
-/// <see cref="RuntimeLayoutProbe"/> then says so.
+/// 2022.3, 6000.0, 6000.3, 6000.5 and 7000.0. Those for 2019 are what a game made with 2019.4 shows. A version between them gets the
+/// numbers of the last one before it. That can be wrong, and <see cref="RuntimeLayoutProbe"/> then says so.
 /// </remarks>
 internal static class RuntimeLayoutTable
 {
 	private static readonly (UnityVersion Since, RuntimeOffset Offset, int? Value)[] Changes =
 	[
-		(new UnityVersion(2019), RuntimeOffset.ClassVirtualTable, 312),
-		(new UnityVersion(2019), RuntimeOffset.ClassTypeHierarchyDepth, 300),
+		(new UnityVersion(2019), RuntimeOffset.ClassVirtualTable, 304),
+		(new UnityVersion(2019), RuntimeOffset.ClassTypeHierarchyDepth, 296),
 		(new UnityVersion(2019), RuntimeOffset.ClassConstructorFinished, 224),
+		(new UnityVersion(2019), RuntimeOffset.ClassHasConstructor, (303 * 8) + 1),
+		(new UnityVersion(2020), RuntimeOffset.ClassVirtualTable, 312),
+		(new UnityVersion(2020), RuntimeOffset.ClassTypeHierarchyDepth, 300),
+		(new UnityVersion(2020), RuntimeOffset.ClassHasConstructor, (307 * 8) + 2),
+		(new UnityVersion(2021), RuntimeOffset.ClassHasConstructor, null),
 		(new UnityVersion(2021), RuntimeOffset.MethodClass, 32),
 		(new UnityVersion(2021), RuntimeOffset.MethodRuntimeGenericContext, 56),
 		(new UnityVersion(2021), RuntimeOffset.MethodSlot, 80),
@@ -48,6 +53,7 @@ internal static class RuntimeLayoutTable
 			[RuntimeOffset.ClassTypeHierarchy] = 200,
 			[RuntimeOffset.ClassTypeHierarchyDepth] = 288,
 			[RuntimeOffset.ClassConstructorFinished] = 216,
+			[RuntimeOffset.ClassHasConstructor] = (295 * 8) + 1,
 			[RuntimeOffset.ClassVirtualTable] = 296,
 			[RuntimeOffset.VirtualEntryPointer] = 0,
 			[RuntimeOffset.VirtualEntryMethod] = 8,

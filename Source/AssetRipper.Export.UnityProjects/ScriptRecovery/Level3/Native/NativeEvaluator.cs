@@ -34,6 +34,7 @@ internal sealed class NativeEvaluator
 	private readonly IdiomPass idioms;
 	private readonly IndirectCalls indirectCalls;
 	private readonly bool isStart;
+	private readonly IReadOnlySet<Term> zeros;
 	private readonly HashSet<ulong> visited = [];
 	private NativeState state;
 	private int silentCallCount;
@@ -70,15 +71,16 @@ internal sealed class NativeEvaluator
 		recorder = start is null
 			? new EffectRecorder(terms, block, EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method))
 			: new EffectRecorder(terms, block, start.NonNull, start.InitializedClasses, start.Conditions);
-		memory = new ManagedMemory(services, terms, recorder, context.Variables);
+		memory = new ManagedMemory(services, terms, recorder, context.Variables, context.WriteBarriers);
 		structures = memory.Structures;
-		idioms = new IdiomPass(context, memory, recorder);
+		zeros = start is null ? new HashSet<Term>() : start.Zeros.ToHashSet();
+		idioms = new IdiomPass(context, memory, recorder, zeros);
 		indirectCalls = new IndirectCalls(services, terms, recorder);
 		isStart = start is null;
 		state = start is null ? entry.CreateState() : start.CreateState(context);
 		if (start is not null)
 		{
-			memory.RestoreLoaded(start.LoadedSlots, start.IsEverythingLoaded);
+			memory.RestoreLoaded(start.LoadedSlots);
 			if (!start.Conditions.IsEmpty)
 			{
 				// An earlier block has computed a value for both answers to a question that is answered now.
@@ -132,7 +134,7 @@ internal sealed class NativeEvaluator
 	/// </summary>
 	public BlockFlow Jump(ulong target)
 	{
-		return new BlockFlow(BlockExitKind.Jump, null, [CreateEdge(target, state, [.. recorder.KnownNonNull], [])]);
+		return new BlockFlow(BlockExitKind.Jump, null, [CreateEdge(target, state, [.. recorder.KnownNonNull], [], zeros)]);
 	}
 
 	/// <summary>
@@ -224,14 +226,18 @@ internal sealed class NativeEvaluator
 		HashSet<Term> conditionsWhenFalse = [];
 		ImpliedFacts.AddConditions(terms, conditionsWhenTrue, condition, true);
 		ImpliedFacts.AddConditions(terms, conditionsWhenFalse, condition, false);
+		HashSet<Term> zerosWhenTrue = [.. zeros];
+		HashSet<Term> zerosWhenFalse = [.. zeros];
+		KnownZeros.Add(zerosWhenTrue, condition, true);
+		KnownZeros.Add(zerosWhenFalse, condition, false);
 		return new BlockFlow(BlockExitKind.Branch, condition,
 		[
-			CreateEdge(resolution.First.Address, resolution.First.State, whenTrue, conditionsWhenTrue),
-			CreateEdge(resolution.Second.Address, resolution.Second.State, whenFalse, conditionsWhenFalse),
+			CreateEdge(resolution.First.Address, resolution.First.State, whenTrue, conditionsWhenTrue, zerosWhenTrue),
+			CreateEdge(resolution.Second.Address, resolution.Second.State, whenFalse, conditionsWhenFalse, zerosWhenFalse),
 		]);
 	}
 
-	private FlowEdge CreateEdge(ulong target, NativeState end, HashSet<Term> nonNull, HashSet<Term> conditions)
+	private FlowEdge CreateEdge(ulong target, NativeState end, HashSet<Term> nonNull, HashSet<Term> conditions, IReadOnlySet<Term> zeros)
 	{
 		foreach (Term condition in recorder.RefutedConditions)
 		{
@@ -246,7 +252,7 @@ internal sealed class NativeEvaluator
 				memory.Release(end, variable);
 			}
 		}
-		return new FlowEdge(target, end, recorder.Memory, nonNull, conditions, recorder.InitializedClasses, memory.LoadedSlots, memory.IsEverythingLoaded, variables);
+		return new FlowEdge(target, end, recorder.Memory, nonNull, conditions, zeros, recorder.InitializedClasses, memory.LoadedSlots, variables);
 	}
 
 	/// <summary>
@@ -666,7 +672,7 @@ internal sealed class NativeEvaluator
 				result = memory.MarkLoaded(argument);
 				break;
 			case HelperRole.InitializeMethodMetadata:
-				memory.MarkEverythingLoaded();
+				memory.MarkListLoaded(argument);
 				break;
 			case HelperRole.InitializeClass:
 				recorder.InitializeClass(origin, GetClass(argument));

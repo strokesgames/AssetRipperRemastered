@@ -119,9 +119,9 @@ internal sealed class BlockAssembly
 			&& entry.Parts.All(p => way.AreSame(terms.Substitute(p.Value, values), terms.Extract(p.Location.Read(terms, edge.State), p.Low, p.Value.Width)))
 			&& entry.NonNull.All(t => way.IsNonNull(terms.Substitute(t, values)))
 			&& entry.Conditions.All(c => way.Holds(terms.Substitute(c, values)))
+			&& entry.Zeros.Select(z => terms.Substitute(z, values)).All(z => z.IsZero || way.Zeros.Contains(z))
 			&& entry.InitializedClasses.All(edge.InitializedClasses.Contains)
 			&& entry.LoadedSlots.All(edge.LoadedSlots.Contains)
-			&& (edge.IsEverythingLoaded || !entry.IsEverythingLoaded)
 			&& entry.Variables.All(edge.Variables.Contains)
 			&& (entry.AreVariablesExposed || !edge.State.Frame.AreVariablesExposed);
 		return holds ? new BlockEdge(target, arguments) : throw new StubException(StubReason.ControlFlow, "state that differs between two ways");

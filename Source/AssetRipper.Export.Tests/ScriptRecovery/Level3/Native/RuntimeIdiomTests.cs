@@ -35,6 +35,65 @@ internal class RuntimeIdiomTests
 	}
 
 	[Test]
+	public async Task AGuardCanCompareWithAValueThatIsZero()
+	{
+		StubReason? Guard(Action<Assembler, Label> test)
+		{
+			return harness.FindReason("Unit", "Attack", c =>
+			{
+				Label loaded = c.CreateLabel();
+				Label end = c.CreateLabel();
+				c.push(rbx);
+				c.sub(rsp, 0x20);
+				c.mov(rbx, rdx);
+				test(c, end);
+				c.AddInstruction(Instruction.Create(Code.Cmp_rm8_r8, LifterHarness.Global(harness.Binary.GuardFlag), bl));
+				c.jne(loaded);
+				c.AddInstruction(Instruction.Create(Code.Lea_r64_m, rcx, LifterHarness.Global(harness.Binary.GetSlot("unit"))));
+				c.call(harness.Binary.GetHelper(HelperRole.InitializeMetadata));
+				c.AddInstruction(Instruction.Create(Code.Mov_rm8_imm8, LifterHarness.Global(harness.Binary.GuardFlag), 1));
+				c.Label(ref loaded);
+				c.nop();
+				c.Label(ref end);
+				c.add(rsp, 0x20);
+				c.pop(rbx);
+				c.ret();
+			});
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Guard((c, end) =>
+			{
+				c.test(rbx, rbx);
+				c.jne(end);
+			})).IsNull();
+			await Assert.That(Guard((c, end) =>
+			{
+				c.test(rbx, rbx);
+				c.je(end);
+			})).IsEqualTo(StubReason.ControlFlow).Because("the object is there");
+			await Assert.That(Guard((c, end) =>
+			{
+				c.mov(rax, __qword_ptr[rcx + 0x28]);
+				c.test(rax, rax);
+				c.jne(end);
+			})).IsEqualTo(StubReason.ControlFlow).Because("another object is null");
+			await Assert.That(Guard((c, end) =>
+			{
+				Label join = c.CreateLabel();
+				c.cmp(__dword_ptr[rcx + 0x10], 5);
+				c.je(join);
+				c.test(rbx, rbx);
+				c.jne(end);
+				c.Label(ref join);
+				c.nop();
+			})).IsEqualTo(StubReason.ControlFlow).Because("nobody has asked on the other way");
+			await Assert.That(Guard((c, end) => c.nop())).IsEqualTo(StubReason.ControlFlow).Because("nobody has asked");
+		}
+	}
+
+	[Test]
 	public async Task AMetadataGuardMustDoNothingElse()
 	{
 		using (Assert.Multiple())
@@ -154,6 +213,81 @@ internal class RuntimeIdiomTests
 		});
 
 		await Assert.That(lifted.Blocks[0].Effects.Select(e => e.Kind).SequenceEqual([EffectKind.Store, EffectKind.MemoryBarrier])).IsTrue();
+	}
+
+	[Test]
+	[Arguments("Registry", 1)]
+	[Arguments("Unit", 0)]
+	public async Task OldVersionsAskFirstWhetherThereIsAStaticConstructor(string type, int count)
+	{
+		const int HasConstructor = 303;
+		harness.Binary.HasConstructorBit = (HasConstructor * 8) + 1;
+		ManagedType owner = type == "Unit" ? Game.Unit : Game.Registry;
+
+		LiftedMethod Lift(int offset, int mask)
+		{
+			return harness.Lift("Unit", "Enlist", c =>
+			{
+				Label ready = c.CreateLabel();
+				c.sub(rsp, 0x28);
+				harness.LoadMetadata(c, [owner]);
+				LifterHarness.LoadGlobal(c, rcx, harness.Binary.GetSlot(owner));
+				c.test(__byte_ptr[rcx + offset], mask);
+				c.je(ready);
+				c.cmp(__dword_ptr[rcx + ConstructorFinished], 0);
+				c.jne(ready);
+				c.call(harness.Binary.GetHelper(HelperRole.InitializeClass));
+				c.Label(ref ready);
+				c.add(rsp, 0x28);
+				c.ret();
+			});
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Lift(HasConstructor, 2).Blocks[0].Effects.Count(e => e.Kind is EffectKind.ClassInitialization)).IsEqualTo(count);
+			await Assert.That(() => Lift(HasConstructor, 4)).Throws<StubException>().Because("nothing is known about the other bits");
+			await Assert.That(() => Lift(HasConstructor - 1, 2)).Throws<StubException>().Because("nothing is known about the other bytes");
+		}
+	}
+
+	[Test]
+	public async Task AMethodCanLoadAListOfMetadata()
+	{
+		harness.Binary.Lists.Add(7, [harness.Binary.GetSlot("unit"), harness.Binary.GetSlot(Game.Unit)]);
+		harness.Binary.Lists.Add(8, [harness.Binary.GetSlot(Game.Unit)]);
+
+		StubReason? Describe(Action<Assembler> number, Action<Assembler>? more = null)
+		{
+			return harness.FindReason("Unit", "Describe", c =>
+			{
+				Label loaded = c.CreateLabel();
+				c.push(rbx);
+				c.sub(rsp, 0x20);
+				c.mov(rbx, rcx);
+				c.AddInstruction(Instruction.Create(Code.Cmp_rm8_imm8, LifterHarness.Global(harness.Binary.GuardFlag), 0));
+				c.jne(loaded);
+				number(c);
+				c.call(harness.Binary.GetHelper(HelperRole.InitializeMethodMetadata));
+				more?.Invoke(c);
+				c.AddInstruction(Instruction.Create(Code.Mov_rm8_imm8, LifterHarness.Global(harness.Binary.GuardFlag), 1));
+				c.Label(ref loaded);
+				LifterHarness.LoadGlobal(c, rax, harness.Binary.GetSlot("unit"));
+				c.add(rsp, 0x20);
+				c.pop(rbx);
+				c.ret();
+			});
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Describe(c => c.mov(ecx, 7))).IsNull();
+			await Assert.That(Describe(c => c.mov(ecx, 8))).IsEqualTo(StubReason.UnresolvedMetadata).Because("the text is not in the list");
+			await Assert.That(Describe(c => c.mov(ecx, 9))).IsEqualTo(StubReason.UnresolvedMetadata).Because("there is no such list");
+			await Assert.That(Describe(c => c.mov(ecx, __dword_ptr[rbx + 0x10]))).IsEqualTo(StubReason.UnresolvedMetadata).Because("the number is not constant");
+			await Assert.That(Describe(c => c.mov(ecx, 7), c => c.mov(__dword_ptr[rbx + 0x10], 1))).IsEqualTo(StubReason.ControlFlow).Because("it stores to a field");
+			await Assert.That(Describe(c => c.mov(ecx, 7), c => c.call(harness.Binary.GetHelper(HelperRole.InitializeClass)))).IsEqualTo(StubReason.ControlFlow).Because("it initializes a class");
+		}
 	}
 
 	[Test]
@@ -542,6 +676,130 @@ internal class RuntimeIdiomTests
 	}
 
 	[Test]
+	public async Task ACopyOfTheWriteBarrierCanMarkAPlaceOnTheStack()
+	{
+		harness.SetImageCode(harness.Binary.GetHelper(HelperRole.WriteBarrier), c =>
+		{
+			WriteBarrier(c, rcx, r8, rdx, 0);
+			c.ret();
+		});
+
+		StubReason? Mark(Action<Assembler> address, Action<Assembler>? inside = null)
+		{
+			return harness.FindReason("Unit", "Attack", c =>
+			{
+				c.sub(rsp, 0x28);
+				c.mov(__qword_ptr[rsp + 0x20], rdx);
+				address(c);
+				WriteBarrier(c, r9, r8, r10, 0, inside);
+				c.add(rsp, 0x28);
+				c.ret();
+			});
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Mark(c => c.lea(r9, __[rsp + 0x20]))).IsNull();
+			await Assert.That(Mark(c => c.lea(r9, __[rcx + 0x20]))).IsEqualTo(StubReason.ControlFlow).Because("nothing is stored to the field");
+			await Assert.That(Mark(c => c.lea(r9, __[rsp + 0x20]), c => c.shr(r9, 1))).IsEqualTo(StubReason.ControlFlow).Because("it marks another page");
+			await Assert.That(Mark(c => c.lea(r9, __[rsp + 0x20]), c => c.mov(__dword_ptr[rcx + 0x10], 1))).IsEqualTo(StubReason.ControlFlow).Because("it stores to a field");
+		}
+	}
+
+	[Test]
+	public async Task CopiesOfTheWriteBarrierCanShareOneTestedValue()
+	{
+		ulong flag = harness.Binary.GuardFlag + 0x10;
+		harness.SetImageCode(harness.Binary.GetHelper(HelperRole.WriteBarrier), c =>
+		{
+			WriteBarrier(c, rcx, r8, rdx, 0);
+			c.ret();
+		});
+
+		StubReason? Store(Action<Assembler> between, bool isBranching)
+		{
+			return harness.FindReason("Unit", "Attack", c =>
+			{
+				Label other = c.CreateLabel();
+				c.mov(r11, rcx);
+				c.lea(r9, __[rcx + 0x28]);
+				c.mov(__qword_ptr[r9], rdx);
+				WriteBarrier(c, r9, r8, r10, 0, value: ecx);
+				if (isBranching)
+				{
+					// Each way has read the variable at another place, or not at all since the first time.
+					c.cmp(__dword_ptr[r11 + 0x10], 5);
+					c.je(other);
+					c.mov(__dword_ptr[r11 + 0x10], 5);
+					LoadFlag(c);
+					c.Label(ref other);
+				}
+				between(c);
+				c.lea(r9, __[r11 + 0x28]);
+				c.mov(__qword_ptr[r9], 0);
+				WriteBarrier(c, r9, r8, r10, 0, value: ecx, isRead: true);
+				c.ret();
+			});
+		}
+
+		void LoadFlag(Assembler c)
+		{
+			c.AddInstruction(Instruction.Create(Code.Mov_r32_rm32, ecx, LifterHarness.Global(flag)));
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Store(c => c.nop(), false)).IsNull();
+			await Assert.That(Store(c => c.nop(), true)).IsNull();
+			await Assert.That(Store(c => c.mov(ecx, __dword_ptr[r11 + 0x10]), false)).IsEqualTo(StubReason.UntypedMemory).Because("a field decides whether the page is marked");
+			await Assert.That(Store(c => c.mov(__dword_ptr[r11 + 0x10], ecx), false)).IsEqualTo(StubReason.NotExpressible).Because("the state of the garbage collector gets into a field");
+		}
+	}
+
+	[Test]
+	public async Task ACopyIsRecognizedByTheExportedFunctionIfNothingCallsTheBarrier()
+	{
+		StubReason? Copy(Action<Assembler> export, bool isExported = true)
+		{
+			const ulong Address = 0x180009000;
+			harness.SetImageCode(Address, export);
+			harness.Binary.StoreFunction = isExported ? Address : null;
+			return harness.FindReason("Unit", "Attack", c =>
+			{
+				c.lea(r9, __[rcx + 0x28]);
+				c.mov(__qword_ptr[r9], rdx);
+				WriteBarrier(c, r9, r11, r10, 0x40);
+				c.ret();
+			});
+		}
+
+		void Store(Assembler c, Action<Assembler> store, Action<Assembler>? inside = null)
+		{
+			c.mov(r9, rdx);
+			store(c);
+			WriteBarrier(c, r9, rcx, rdx, 0, inside);
+			c.ret();
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Copy(c => Store(c, c2 => c2.mov(__qword_ptr[rdx], r8)))).IsNull();
+			await Assert.That(Copy(c => Store(c, c2 => c2.mov(__qword_ptr[rdx], r8)), false)).IsEqualTo(StubReason.ControlFlow).Because("nothing shows what a barrier is");
+			await Assert.That(Copy(c => Store(c, c2 => c2.nop()))).IsEqualTo(StubReason.ControlFlow).Because("it stores nothing");
+			await Assert.That(Copy(c => Store(c, c2 => c2.mov(__qword_ptr[rdx], rcx)))).IsEqualTo(StubReason.ControlFlow).Because("it stores another argument");
+			await Assert.That(Copy(c => Store(c, c2 => c2.mov(__qword_ptr[rdx + 8], r8)))).IsEqualTo(StubReason.ControlFlow).Because("it stores next to the address");
+			await Assert.That(Copy(c => Store(c, c2 => c2.mov(__dword_ptr[rdx], r8d)))).IsEqualTo(StubReason.ControlFlow).Because("it stores half of the reference");
+			await Assert.That(Copy(c => Store(c, c2 => c2.mov(__qword_ptr[rdx], r8), c2 => c2.mov(__qword_ptr[r9], r8)))).IsEqualTo(StubReason.ControlFlow).Because("it stores twice");
+			await Assert.That(Copy(c => Store(c, c2 => c2.mov(__qword_ptr[rdx], r8), c2 => c2.add(r9, 0x1000)))).IsEqualTo(StubReason.ControlFlow).Because("it marks another page");
+			await Assert.That(Copy(c => Store(c, c2 => c2.mov(__qword_ptr[rdx], r8), c2 => c2.call(harness.Binary.GetHelper(HelperRole.InitializeClass))))).IsEqualTo(StubReason.ControlFlow).Because("it calls something");
+			await Assert.That(Copy(c =>
+			{
+				c.mov(__qword_ptr[rdx], r8);
+				c.ret();
+			})).IsEqualTo(StubReason.ControlFlow).Because("it marks nothing");
+		}	}
+
+	[Test]
 	public async Task AMemoryBarrierIsKept()
 	{
 		LiftedMethod lifted = harness.Lift("Unit", "GetHealth", c =>
@@ -579,13 +837,26 @@ internal class RuntimeIdiomTests
 	/// <param name="distance">How far before the table the register for it points.</param>
 	/// <param name="inside">Writes further code between the test and the marks.</param>
 	/// <param name="otherEnd">Where to go on if no mark is needed, unless it is behind the marks.</param>
-	private void WriteBarrier(Assembler c, AssemblerRegister64 address, AssemblerRegister64 table, AssemblerRegister64 mark, int distance, Action<Assembler>? inside = null, Label? otherEnd = null)
+	/// <param name="value">The register that gets the value of the variable, before the test and again behind the marks, or null for none.</param>
+	/// <param name="isRead">Whether the register already has the value.</param>
+	private void WriteBarrier(Assembler c, AssemblerRegister64 address, AssemblerRegister64 table, AssemblerRegister64 mark, int distance, Action<Assembler>? inside = null, Label? otherEnd = null, AssemblerRegister32? value = null, bool isRead = false)
 	{
 		ulong flag = harness.Binary.GuardFlag + 0x10;
 		ulong marks = harness.Binary.GuardFlag + 0x1000;
 		Label end = c.CreateLabel();
 		Label retry = c.CreateLabel();
-		c.AddInstruction(Instruction.Create(Code.Cmp_rm32_imm8, LifterHarness.Global(flag), 0));
+		if (value is { } register)
+		{
+			if (!isRead)
+			{
+				c.AddInstruction(Instruction.Create(Code.Mov_r32_rm32, register, LifterHarness.Global(flag)));
+			}
+			c.test(register, register);
+		}
+		else
+		{
+			c.AddInstruction(Instruction.Create(Code.Cmp_rm32_imm8, LifterHarness.Global(flag), 0));
+		}
 		c.je(otherEnd ?? end);
 		inside?.Invoke(c);
 		c.mov(mark, address);
@@ -602,6 +873,10 @@ internal class RuntimeIdiomTests
 		c.bts(address, mark);
 		c.@lock.cmpxchg(__qword_ptr[table + distance], address);
 		c.jne(retry);
+		if (value is { } again && !isRead)
+		{
+			c.AddInstruction(Instruction.Create(Code.Mov_r32_rm32, again, LifterHarness.Global(flag)));
+		}
 		c.Label(ref end);
 	}
 
@@ -661,6 +936,8 @@ internal class RuntimeIdiomTests
 	/// </summary>
 	private sealed class ReturningHelpers(IRuntimeHelpers helpers) : IRuntimeHelpers
 	{
+		public ulong? StoreFunction => helpers.StoreFunction;
+
 		public RuntimeHelper? Find(ulong address)
 		{
 			return helpers.Find(address) is { } helper ? helper with { NeverReturns = false } : null;

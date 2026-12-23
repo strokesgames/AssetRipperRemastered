@@ -46,14 +46,14 @@ internal sealed class BlockWay
 	/// <inheritdoc cref="FlowEdge.Conditions"/>
 	public HashSet<Term> Conditions { get; }
 
+	/// <inheritdoc cref="FlowEdge.Zeros"/>
+	public IReadOnlySet<Term> Zeros { get; }
+
 	/// <inheritdoc cref="FlowEdge.InitializedClasses"/>
 	public IReadOnlySet<ManagedType> InitializedClasses { get; }
 
 	/// <inheritdoc cref="FlowEdge.LoadedSlots"/>
 	public IReadOnlySet<ulong> LoadedSlots { get; }
-
-	/// <inheritdoc cref="FlowEdge.IsEverythingLoaded"/>
-	public bool IsEverythingLoaded { get; }
 
 	/// <inheritdoc cref="FlowEdge.Variables"/>
 	public ImmutableArray<StackVariable> Variables { get; }
@@ -71,9 +71,9 @@ internal sealed class BlockWay
 		Memory = edge.Memory;
 		nonNull = edge.NonNull;
 		Conditions = [.. edge.Conditions];
+		Zeros = edge.Zeros;
 		InitializedClasses = edge.InitializedClasses;
 		LoadedSlots = edge.LoadedSlots;
-		IsEverythingLoaded = edge.IsEverythingLoaded;
 		Variables = edge.Variables;
 		AreVariablesExposed = state.Frame.AreVariablesExposed;
 		// What is below the stack pointer is lost.
@@ -97,9 +97,9 @@ internal sealed class BlockWay
 		parts = previous.Parts.ToDictionary(p => p.Location);
 		nonNull = previous.NonNull.ToHashSet();
 		Conditions = previous.Conditions.ToHashSet();
+		Zeros = previous.Zeros.ToHashSet();
 		InitializedClasses = previous.InitializedClasses.ToHashSet();
 		LoadedSlots = previous.LoadedSlots.ToHashSet();
-		IsEverythingLoaded = previous.IsEverythingLoaded;
 		Variables = previous.Variables;
 		AreVariablesExposed = previous.AreVariablesExposed;
 		StackRuns = [.. previous.Parts.Where(p => p.Location.Kind is StateLocationKind.Stack).Select(p => (p.Location.Position, p.Location.Position + p.Value.Width / 8))];

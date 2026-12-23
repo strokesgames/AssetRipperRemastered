@@ -41,7 +41,7 @@ internal sealed class HandmadeRuntime
 		FoundOffsets = probe.Find();
 		Layout = new RuntimeLayout(RuntimeLayoutTable.Get(version), FoundOffsets);
 		Exceptions = new ExceptionNames(image, image, Tracer, Returns, Functions, image.Managed.Contains);
-		Helpers = new RuntimeHelpers(Code, image, Tracer, Returns, Functions, Exceptions, Census, Layout, image.Managed.Contains);
+		Helpers = new RuntimeHelpers(Code, image, Tracer, Returns, Functions, Exceptions, Census, Layout, image.Managed.Contains, image.ListPosition);
 	}
 
 	public HandmadeRuntime(HandmadeImage image)

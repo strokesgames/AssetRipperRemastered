@@ -29,6 +29,7 @@ internal sealed class GeneratedCodeScanner
 	private readonly Stack<int[]> unusedRegisters = [];
 	private byte[] bytes = [];
 	private (int Value, int Offset)? flagTest;
+	private (int Value, int Bit)? bitTest;
 	private (int Base, long Offset)? lastStore;
 
 	/// <summary>
@@ -155,6 +156,11 @@ internal sealed class GeneratedCodeScanner
 	/// </summary>
 	private void Follow(in Instruction instruction)
 	{
+		if (instruction is { Mnemonic: Mnemonic.Test, Op0Kind: OpKind.Memory, Op1Kind: OpKind.Immediate8, MemorySize: MemorySize.UInt8 or MemorySize.Int8 }
+			&& IsPlainOffset(instruction) && byte.IsPow2(instruction.Immediate8))
+		{
+			bitTest = (Get(instruction.MemoryBase), GetOffset(instruction) * 8 + byte.Log2(instruction.Immediate8));
+		}
 		bool isWholeRegister = instruction.Op0Kind is OpKind.Register && instruction.Op0Register.IsGPR64();
 		if (isWholeRegister && instruction.Mnemonic is Mnemonic.Mov && instruction.Op1Kind is OpKind.Register)
 		{
@@ -291,6 +297,10 @@ internal sealed class GeneratedCodeScanner
 		if (flagTest is { } test && test.Value == argument)
 		{
 			use.SkippedByOffset[test.Offset] = use.SkippedByOffset.GetValueOrDefault(test.Offset) + 1;
+			if (bitTest is { } tested && tested.Value == argument)
+			{
+				use.TestedBits[tested.Bit] = use.TestedBits.GetValueOrDefault(tested.Bit) + 1;
+			}
 		}
 	}
 
@@ -343,6 +353,7 @@ internal sealed class GeneratedCodeScanner
 			SetNew(Register.RAX + i, default);
 		}
 		flagTest = null;
+		bitTest = null;
 		lastStore = null;
 	}
 
@@ -359,6 +370,7 @@ internal sealed class GeneratedCodeScanner
 			}
 		}
 		flagTest = null;
+		bitTest = null;
 		lastStore = null;
 	}
 

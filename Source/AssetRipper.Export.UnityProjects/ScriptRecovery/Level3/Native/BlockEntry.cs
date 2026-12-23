@@ -13,13 +13,13 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// <param name="Flags">What the status flags say about the two numbers in <see cref="StateLocationKind.Flag"/>.</param>
 /// <param name="NonNull">The references that are not null, in the order of their <see cref="Term.Id"/>.</param>
 /// <param name="Conditions">The conditions that hold, in the order of their <see cref="Term.Id"/>.</param>
+/// <param name="Zeros">The values that are zero, in the order of their <see cref="Term.Id"/>, see <see cref="KnownZeros"/>.</param>
 /// <param name="InitializedClasses">The classes whose static constructor has run, by name.</param>
 /// <param name="LoadedSlots">The metadata slots that hold their handles, by address.</param>
-/// <param name="IsEverythingLoaded">Whether all slots of the method do.</param>
 /// <param name="Variables">The places of variables that are in use, from the lower end of the stack.</param>
 /// <param name="AreVariablesExposed">Whether something else may lead to them, see <see cref="StackFrame.AreVariablesExposed"/>.</param>
 internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, ImmutableArray<KnownPart> Parts, ComparisonFlags Flags, ImmutableArray<Term> NonNull,
-	ImmutableArray<Term> Conditions, ImmutableArray<ManagedType> InitializedClasses, ImmutableArray<ulong> LoadedSlots, bool IsEverythingLoaded,
+	ImmutableArray<Term> Conditions, ImmutableArray<Term> Zeros, ImmutableArray<ManagedType> InitializedClasses, ImmutableArray<ulong> LoadedSlots,
 	ImmutableArray<StackVariable> Variables, bool AreVariablesExposed)
 {
 	/// <summary>
@@ -32,9 +32,9 @@ internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, Imm
 			&& Flags == other.Flags
 			&& NonNull.SequenceEqual(other.NonNull)
 			&& Conditions.SequenceEqual(other.Conditions)
+			&& Zeros.SequenceEqual(other.Zeros)
 			&& InitializedClasses.SequenceEqual(other.InitializedClasses)
 			&& LoadedSlots.SequenceEqual(other.LoadedSlots)
-			&& IsEverythingLoaded == other.IsEverythingLoaded
 			&& Variables.SequenceEqual(other.Variables)
 			&& AreVariablesExposed == other.AreVariablesExposed;
 	}

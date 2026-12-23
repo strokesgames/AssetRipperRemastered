@@ -25,6 +25,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 		HelperRole.InitializeMetadata, HelperRole.InitializeClass, HelperRole.AllocateObject, HelperRole.WriteBarrier, HelperRole.ThrowNullReference,
 		HelperRole.CheckNull, HelperRole.MemoryBarrier, HelperRole.AllocateArray, HelperRole.Box, HelperRole.Unbox, HelperRole.IsInstance, HelperRole.CastClass, HelperRole.Throw,
 		HelperRole.ThrowIndexOutOfRange, HelperRole.ThrowInvalidCast, HelperRole.ThrowArrayTypeMismatch, HelperRole.CreateArrayTypeMismatch, HelperRole.ComputeNumber,
+		HelperRole.ResolveInternalCall, HelperRole.InitializeMethodMetadata,
 	];
 
 	/// <summary>
@@ -44,6 +45,21 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 	public ulong BaseAddress => 0x180000000;
 
 	public CodeRange? UnwindTable => null;
+
+	/// <summary>
+	/// The number of the bit that says whether a class has a static constructor, or 0 as in new versions, which have none.
+	/// </summary>
+	public int HasConstructorBit { get; set; }
+
+	/// <summary>
+	/// The lists of metadata slots that methods can load. Most tests have none.
+	/// </summary>
+	public Dictionary<uint, ImmutableArray<ulong>> Lists { get; } = [];
+
+	/// <summary>
+	/// The exported function that stores a reference. Most tests have none.
+	/// </summary>
+	public ulong? StoreFunction { get; set; }
 
 	/// <summary>
 	/// The one-byte variable that says whether a method has loaded its metadata.
@@ -141,6 +157,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 		{
 			RuntimeOffset.ClassStaticFields => 184,
 			RuntimeOffset.ClassConstructorFinished => 224,
+			RuntimeOffset.ClassHasConstructor => HasConstructorBit,
 			RuntimeOffset.ClassInterfaceOffsets => 176,
 			RuntimeOffset.ClassVirtualTable => 312,
 			RuntimeOffset.VirtualEntryMethod => 8,
@@ -165,6 +182,11 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 	public IReadOnlyList<RuntimeHelper> GetAll(HelperRole role)
 	{
 		return Roles.Contains(role) ? [((IRuntimeHelpers)this).Find(GetHelper(role))!] : [];
+	}
+
+	public ImmutableArray<ulong>? FindList(uint number)
+	{
+		return Lists.TryGetValue(number, out ImmutableArray<ulong> list) ? list : null;
 	}
 
 	MetadataSlot? IMetadataSlots.Find(ulong address)

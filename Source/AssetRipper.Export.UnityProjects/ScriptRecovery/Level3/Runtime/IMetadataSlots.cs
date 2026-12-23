@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 
@@ -25,4 +26,7 @@ internal interface IMetadataSlots
 	/// <see cref="StubReason.GenericCode"/> for a generic usage that is not supported.
 	/// </exception>
 	MetadataSlot? Find(ulong address);
+
+	/// <inheritdoc cref="IMetadataUsages.FindList"/>
+	ImmutableArray<ulong>? FindList(uint number);
 }

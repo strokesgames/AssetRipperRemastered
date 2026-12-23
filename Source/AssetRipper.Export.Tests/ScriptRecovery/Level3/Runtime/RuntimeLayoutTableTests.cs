@@ -6,10 +6,27 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Runtime;
 internal class RuntimeLayoutTableTests
 {
 	/// <summary>
+	/// Where the bit is that says whether a class has a static constructor. It was removed in 2021.
+	/// </summary>
+	[Test]
+	[Arguments("2018.4.36f1", 295, 1)]
+	[Arguments("2019.4.26f1", 303, 1)]
+	[Arguments("2020.3.48f1", 307, 2)]
+	public async Task OldVersionsHaveABitForStaticConstructors(string version, int offset, int bit)
+	{
+		using (Assert.Multiple())
+		{
+			await Assert.That(RuntimeLayoutTable.Get(UnityVersion.Parse(version))[RuntimeOffset.ClassHasConstructor]).IsEqualTo((offset * 8) + bit);
+			await Assert.That(RuntimeLayoutTable.Get(UnityVersion.Parse("2021.3.58f1")).ContainsKey(RuntimeOffset.ClassHasConstructor)).IsFalse();
+		}
+	}
+
+	/// <summary>
 	/// The offsets of the headers that come with each version's editor. -1 stands for a field that is not there.
 	/// </summary>
 	[Test]
 	[Arguments("2018.4.36f1", 296, 184, 192, 200, 288, 176, 216, 24, 48, 72)]
+	[Arguments("2019.4.26f1", 304, 184, 192, 200, 296, 176, 224, 24, 48, 72)]
 	[Arguments("2020.3.48f1", 312, 184, 192, 200, 300, 176, 224, 24, 48, 72)]
 	[Arguments("2021.3.58f1", 312, 184, 192, 200, 300, 176, 224, 32, 56, 80)]
 	[Arguments("2022.3.62f3", 312, 184, 192, 200, 304, 176, 224, 32, 56, 80)]

@@ -259,6 +259,8 @@ internal class SilentDivisionTests
 	/// </summary>
 	private sealed class ThrowingHelper : IRuntimeHelpers
 	{
+		public ulong? StoreFunction => null;
+
 		public RuntimeHelper? Find(ulong address)
 		{
 			return address == ThrowHelper ? new RuntimeHelper(address, HelperRole.ThrowNullReference, true) : null;

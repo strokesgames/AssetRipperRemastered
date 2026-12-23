@@ -56,9 +56,13 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 	private readonly IRuntimeLayout layout;
 	private readonly Func<ulong, bool> isManaged;
 	private readonly Register first;
+	private readonly int? listPosition;
+
+	/// <inheritdoc/>
+	public ulong? StoreFunction { get; }
 
 	/// <param name="code">The code of the image.</param>
-	/// <param name="symbols">The names of imported functions.</param>
+	/// <param name="symbols">The names of imported and exported functions.</param>
 	/// <param name="tracer">Shows what a function does.</param>
 	/// <param name="returns">Tells which functions do not return.</param>
 	/// <param name="functions">The functions inside the runtime.</param>
@@ -66,8 +70,9 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 	/// <param name="census">How generated code calls the functions.</param>
 	/// <param name="layout">The proven offsets.</param>
 	/// <param name="isManaged">Whether an address belongs to a managed method.</param>
+	/// <param name="listPosition">Where the metadata has its lists of slots, see <see cref="IMetadataUsages.ListPosition"/>.</param>
 	public RuntimeHelpers(CodeRunReader code, IImageSymbols symbols, NativeTracer tracer, NoReturnAnalysis returns, RuntimeFunctions functions,
-		ExceptionNames exceptions, GeneratedCodeCensus census, IRuntimeLayout layout, Func<ulong, bool> isManaged)
+		ExceptionNames exceptions, GeneratedCodeCensus census, IRuntimeLayout layout, Func<ulong, bool> isManaged, int? listPosition = null)
 	{
 		this.code = code;
 		this.symbols = symbols;
@@ -78,9 +83,11 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 		this.census = census;
 		this.layout = layout;
 		this.isManaged = isManaged;
+		this.listPosition = listPosition;
 		forwarded = new ForwardedRoles(tracer, functions);
 		typeTests = new TypeTestFunctions(tracer, functions, layout);
 		first = tracer.ArgumentRegisters[0];
+		StoreFunction = symbols.FindExport(RuntimeFunctions.StoreExport);
 		helpersByRole = new Lazy<ILookup<HelperRole, RuntimeHelper>>(() => census.Calls.Keys.Order().AsParallel().AsOrdered().Select(Find).OfType<RuntimeHelper>().ToLookup(h => h.Role));
 	}
 
@@ -154,6 +161,7 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 			: IsMemoryBarrier(trace) ? HelperRole.MemoryBarrier
 			: StackProbe.IsMatch(code, address) ? HelperRole.ProbeStack
 			: MetadataInitialization.IsMatch(tracer, address) ? HelperRole.InitializeMetadata
+			: listPosition is { } position && MethodMetadataInitialization.IsMatch(tracer, address, position) ? HelperRole.InitializeMethodMetadata
 			: typeTests.Find(address, isManaged, exceptions.FindThrown);
 	}
 
@@ -177,6 +185,7 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 	{
 		return role switch
 		{
+			HelperRole.InitializeMethodMetadata => use.SlotAddresses == 0 && use.Classes == 0 && use.OtherMetadata == 0 && use.StoredAddresses == 0,
 			HelperRole.InitializeMetadata => use.SlotAddresses > 0 && use.Classes == 0 && use.OtherMetadata == 0 && use.OtherConstants == 0,
 			HelperRole.InitializeClass or HelperRole.AllocateObject or HelperRole.AllocateArray or HelperRole.Box
 				=> use.SlotAddresses == 0 && use.OtherMetadata == 0 && use.OtherConstants == 0,

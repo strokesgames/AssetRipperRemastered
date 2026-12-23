@@ -15,6 +15,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 /// </remarks>
 internal sealed class RuntimeFunctions
 {
+	/// <summary>
+	/// The name of the function that stores a reference at an address and tells the garbage collector.
+	/// </summary>
+	public const string StoreExport = "il2cpp_gc_wbarrier_set_field";
+
 	private const int MaximumHops = 8;
 
 	private static readonly (RuntimeFunction Function, string Export, int ArgumentCount)[] Exports =
@@ -46,7 +51,7 @@ internal sealed class RuntimeFunctions
 		{
 			AddChain(symbols.FindExport(export), function, argumentCount);
 		}
-		AddChain(FindWriteBarrier(symbols.FindExport("il2cpp_gc_wbarrier_set_field")), RuntimeFunction.WriteBarrier, 1);
+		AddChain(FindWriteBarrier(symbols.FindExport(StoreExport)), RuntimeFunction.WriteBarrier, 1);
 		// The linker can fold two functions that do the same, and then neither name is right for the other's callers.
 		foreach (ulong address in ambiguous)
 		{

@@ -17,6 +17,7 @@ internal sealed class IdiomPass
 	/// The number of bits of the variable that says whether a method has loaded its metadata, which is a <c>bool</c>.
 	/// </summary>
 	private const int MetadataFlagWidth = 8;
+	private const int PointerWidth = 64;
 
 	private readonly LiftingContext context;
 	private readonly LifterServices services;
@@ -25,6 +26,7 @@ internal sealed class IdiomPass
 	private readonly ManagedMemory memory;
 	private readonly EffectRecorder recorder;
 	private readonly ThrowBlocks throwBlocks;
+	private readonly IReadOnlySet<Term> zeros;
 	private int count;
 
 	/// <summary>
@@ -33,8 +35,10 @@ internal sealed class IdiomPass
 	/// <param name="context">The method.</param>
 	/// <param name="memory">The memory of the block.</param>
 	/// <param name="recorder">The effects of the block.</param>
-	public IdiomPass(LiftingContext context, ManagedMemory memory, EffectRecorder recorder)
+	/// <param name="zeros">The values that are zero when the block starts.</param>
+	public IdiomPass(LiftingContext context, ManagedMemory memory, EffectRecorder recorder, IReadOnlySet<Term> zeros)
 	{
+		this.zeros = zeros;
 		this.context = context;
 		services = context.Services;
 		terms = context.Terms;
@@ -57,6 +61,7 @@ internal sealed class IdiomPass
 			throw new StubException(StubReason.PassLimit);
 		}
 		Term condition = branch.GetCondition(terms, state) ?? throw new StubException(StubReason.UnsupportedInstruction, branch.Name);
+		condition = KnownZeros.Simplify(terms, zeros, condition);
 		ulong whenTrue = branch.NearBranchTarget;
 		ulong whenFalse = branch.NextIP;
 		if (whenTrue == whenFalse)
@@ -97,10 +102,12 @@ internal sealed class IdiomPass
 			(ulong whenZero, ulong whenSet) = isZeroIfTrue ? (whenTrue, whenFalse) : (whenFalse, whenTrue);
 			switch (value)
 			{
-				case { Kind: RuntimeValueKind.GlobalVariable, Subject: ulong flag } when context.WriteBarriers.FirstOrDefault(b => b.Flag == flag) is { } barrier:
-					return Enter(state, branch.IP, new WriteBarrierCopy(services, terms, graph, memory, barrier), whenSet, whenZero);
+				case { Kind: RuntimeValueKind.BarrierNeeded, Subject: ulong flag }:
+					return Enter(state, branch.IP, new WriteBarrierCopy(services, terms, graph, memory, context.WriteBarriers.First(b => b.Flag == flag)), whenSet, whenZero);
 				case { Kind: RuntimeValueKind.GlobalVariable, Subject: ulong flag } when tested.Width == MetadataFlagWidth:
 					return Enter(state, branch.IP, new MetadataGuard(services, terms, graph, memory, flag), whenZero, whenSet);
+				case { Kind: RuntimeValueKind.GlobalVariable, Subject: ulong variable } when tested.Width == PointerWidth:
+					return Enter(state, branch.IP, new EngineFunctionLookup(services, terms, graph, memory, variable, tested), whenZero, whenSet);
 				case { Kind: RuntimeValueKind.ConstructorFinished, Subject: ManagedType type }:
 					return Enter(state, branch.IP, new ClassInitialization(services, terms, graph, memory, recorder, type, (long)branch.IP), whenZero, whenSet);
 			}
@@ -120,6 +127,7 @@ internal sealed class IdiomPass
 	private BranchResolution Enter(NativeState state, ulong guard, RuntimeRegion region, ulong start, ulong end)
 	{
 		(ulong address, NativeState inner) = region.Run(state, start, end);
+		region.Explain(state);
 		if (address == end)
 		{
 			return BranchResolution.Continue(end, NativeState.Merge(state, inner));

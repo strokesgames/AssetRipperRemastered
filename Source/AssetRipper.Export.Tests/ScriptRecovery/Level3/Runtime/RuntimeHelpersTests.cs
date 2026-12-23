@@ -100,6 +100,64 @@ internal class RuntimeHelpersTests
 		await Assert.That(runtime.Helpers.Find(AddressOf(Functions.NewObjectHelper))).IsEqualTo(new RuntimeHelper(AddressOf(Functions.NewObjectHelper), HelperRole.AllocateObject, false));
 	}
 
+	[Test]
+	public async Task TheFunctionThatReadsTheListsOfTheMetadataLoadsThem()
+	{
+		const int Position = 184;
+
+		HelperRole? Find(int? position, Action<Assembler, ulong, ulong> body)
+		{
+			HandmadeLibrary library = new(NativePlatform.Windows);
+			library.Image.ListPosition = position;
+			ulong file = library.Image.AddData();
+			ulong header = library.Image.AddData();
+			library.Replace(Functions.Unknown, c =>
+			{
+				c.sub(rsp, 72);
+				body(c, file, header);
+				c.call(AddressOf(Functions.NewObject));
+				c.add(rsp, 72);
+				c.ret();
+			});
+			return library.Build().Helpers.Find(AddressOf(Functions.Unknown))?.Role;
+		}
+
+		static Action<Assembler, ulong, ulong> Read(int position = Position, int scale = 8, bool isFirst = true, bool isCalling = false)
+		{
+			return (c, file, header) =>
+			{
+				c.LoadGlobal(rax, header);
+				c.movsxd(rdx, __dword_ptr[rax + position]);
+				c.mov(r8d, isFirst ? ecx : r9d);
+				if (isCalling)
+				{
+					c.call(AddressOf(Functions.NewArray));
+				}
+				c.LoadGlobal(rcx, file);
+				c.add(rcx, rdx);
+				c.mov(eax, __dword_ptr[rcx + r8 * scale]);
+				c.mov(edx, __dword_ptr[rcx + r8 * scale + 4]);
+				c.mov(ecx, eax);
+			};
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Find(Position, Read())).IsEqualTo(HelperRole.InitializeMethodMetadata);
+			await Assert.That(Find(null, Read())).IsNull().Because("the metadata has no lists");
+			await Assert.That(Find(Position, Read(position: Position + 8))).IsNull().Because("it reads another table");
+			await Assert.That(Find(Position, Read(scale: 4))).IsNull().Because("the entries have another size");
+			await Assert.That(Find(Position, Read(isFirst: false))).IsNull().Because("the number is not the first argument");
+			await Assert.That(Find(Position, Read(isCalling: true))).IsNull().Because("it does something else before");
+			await Assert.That(Find(Position, (c, file, header) =>
+			{
+				Read()(c, file, header);
+				c.LoadGlobal(rcx, file);
+				c.xor(edx, edx);
+			})).IsNull().Because("it does not use the list");
+		}
+	}
+
 	/// <summary>
 	/// Functions that look like a helper and do something more or something else.
 	/// </summary>

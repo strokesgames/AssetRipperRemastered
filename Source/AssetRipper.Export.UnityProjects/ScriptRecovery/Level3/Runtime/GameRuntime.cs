@@ -75,7 +75,7 @@ internal sealed class GameRuntime
 		FoundOffsets = probe.Find();
 		Layout = new RuntimeLayout(RuntimeLayoutTable.Get(context.UnityVersion), FoundOffsets);
 		ExceptionNames exceptions = new(image, catches, tracer, returns, functions, methods.IsManaged);
-		Helpers = new RuntimeHelpers(code, image, tracer, returns, functions, exceptions, census, Layout, methods.IsManaged);
+		Helpers = new RuntimeHelpers(code, image, tracer, returns, functions, exceptions, census, Layout, methods.IsManaged, usages.ListPosition);
 	}
 
 	/// <summary>

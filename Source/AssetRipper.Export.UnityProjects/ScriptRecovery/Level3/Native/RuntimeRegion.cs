@@ -87,6 +87,11 @@ internal abstract class RuntimeRegion : INativeMemory
 					address = target;
 					continue;
 				}
+				if (instruction.FlowControl is FlowControl.ConditionalBranch && FindNext(inner, instruction) is { } next)
+				{
+					address = next;
+					continue;
+				}
 				NativeState before = instruction.MayStore ? inner.Clone() : inner;
 				Execute(inner, instruction);
 				if (refused is not null)
@@ -96,6 +101,14 @@ internal abstract class RuntimeRegion : INativeMemory
 			}
 		}
 		return IsComplete ? (end, inner) : throw Refuse("nothing");
+	}
+
+	/// <summary>
+	/// Changes what is known where the code does not run, now that its work is known.
+	/// </summary>
+	/// <param name="state">The state before the code.</param>
+	public virtual void Explain(NativeState state)
+	{
 	}
 
 	/// <summary>
@@ -142,6 +155,19 @@ internal abstract class RuntimeRegion : INativeMemory
 	}
 
 	/// <summary>
+	/// What the last accepted call has returned, or null if nobody needs it.
+	/// </summary>
+	protected virtual Term? CallResult => null;
+
+	/// <summary>
+	/// Where the code goes on after a branch that is a part of the work, or null to refuse the branch.
+	/// </summary>
+	protected virtual ulong? FindNext(NativeState state, NativeInstruction branch)
+	{
+		return null;
+	}
+
+	/// <summary>
 	/// Executes an instruction that no other part of a method may contain, or returns false.
 	/// </summary>
 	protected virtual bool TryExecute(NativeState state, NativeInstruction instruction)
@@ -163,6 +189,10 @@ internal abstract class RuntimeRegion : INativeMemory
 			case FlowControl.Call when instruction.HasTarget
 				&& Services.Helpers.Find(instruction.NearBranchTarget) is { } helper && TryCall(instruction.IP, helper.Role, Services.GetHelperArgument(state, 0)):
 				Services.Clobber(Terms, state, 0);
+				if (CallResult is { } result)
+				{
+					state.Write(Register.RAX, result);
+				}
 				break;
 			case FlowControl.Call:
 				refused = "a call";

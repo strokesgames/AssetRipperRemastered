@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 
@@ -15,12 +16,21 @@ internal sealed class EncodedMetadataUsages : IMetadataUsages
 	private readonly INativeImage image;
 	private readonly bool hasTypes;
 
+	/// <inheritdoc/>
+	public int? ListPosition => null;
+
 	/// <param name="image">The image.</param>
 	/// <param name="metadataVersion">The version of the metadata, which decides about the numbers of the kinds.</param>
 	public EncodedMetadataUsages(INativeImage image, float metadataVersion)
 	{
 		this.image = image;
 		hasTypes = metadataVersion <= 106.1f;
+	}
+
+	/// <inheritdoc/>
+	public ImmutableArray<ulong>? FindList(uint number)
+	{
+		return null;
 	}
 
 	/// <inheritdoc/>

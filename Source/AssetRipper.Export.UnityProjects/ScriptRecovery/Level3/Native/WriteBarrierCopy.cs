@@ -6,21 +6,23 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// A copy of the runtime's write barrier inside a method.
 /// </summary>
 /// <remarks>
-/// It must set exactly the marks that the original would set for one of the references that the method has just stored.
+/// It must set exactly the marks that the original would set for one of the references that the method has just stored. For a place on
+/// the stack any address is good, as it is for a call of the barrier, see <see cref="ManagedMemory.CanHaveBarrier"/>.
 /// </remarks>
 internal sealed class WriteBarrierCopy : RuntimeRegion
 {
 	/// <summary>
-	/// How many of the last stored references are considered. The barrier usually comes right behind the store.
+	/// How many of the last stored references are considered. The barrier usually comes right behind the store. If a large structure is
+	/// copied, only the first reference in it has one.
 	/// </summary>
-	private const int MaximumCandidates = 8;
+	private const int MaximumCandidates = 64;
 
 	private readonly WriteBarrierCode original;
 	private readonly WriteBarrierMarks marks;
 
 	protected override string Name => "write barrier";
 
-	protected override bool IsComplete => Memory.StoredReferences.TakeLast(MaximumCandidates).Any(r => original.GetMarks(Services, Terms, r).IsSameAs(marks));
+	protected override bool IsComplete => Memory.StoredReferences.TakeLast(MaximumCandidates).Reverse().Concat(marks.StackAddresses).Any(r => original.GetMarks(Services, Terms, r).IsSameAs(marks));
 
 	/// <summary>
 	/// Creates a copy.

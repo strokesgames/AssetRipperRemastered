@@ -51,7 +51,7 @@ internal sealed class MetadataGuard : RuntimeRegion
 				Memory.MarkLoaded(argument);
 				break;
 			case HelperRole.InitializeMethodMetadata:
-				Memory.MarkEverythingLoaded();
+				Memory.MarkListLoaded(argument);
 				break;
 			default:
 				return false;

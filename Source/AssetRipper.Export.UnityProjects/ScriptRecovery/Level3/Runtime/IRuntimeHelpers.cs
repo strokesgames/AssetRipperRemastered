@@ -26,4 +26,10 @@ internal interface IRuntimeHelpers
 	/// The functions with a role. There may be several, or none.
 	/// </summary>
 	IReadOnlyList<RuntimeHelper> GetAll(HelperRole role);
+
+	/// <summary>
+	/// The exported function <c>il2cpp_gc_wbarrier_set_field</c>, or null. It takes an object, an address and a reference, stores the
+	/// reference at the address and tells the garbage collector.
+	/// </summary>
+	ulong? StoreFunction { get; }
 }

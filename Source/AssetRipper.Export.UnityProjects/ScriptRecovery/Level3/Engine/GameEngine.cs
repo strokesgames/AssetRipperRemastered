@@ -33,7 +33,7 @@ internal sealed class GameEngine
 		CalleeResolver resolver = new(runtime.Model, runtime.Methods, runtime.CallingConvention, access);
 		IUnwindTable unwindTable = UnwindTables.Create(runtime.Image);
 		MethodCodeReader codeReader = new(runtime.Image, unwindTable, limits);
-		LifterServices services = new(runtime.Model, runtime.Image, runtime.Layout, runtime.Helpers, runtime.MetadataSlots, runtime.Methods, runtime.TypeLayout, runtime.CallingConvention, resolver);
+		LifterServices services = new(runtime.Model, runtime.Image, runtime.Layout, runtime.Helpers, runtime.MetadataSlots, runtime.Methods, runtime.TypeLayout, runtime.CallingConvention, resolver, runtime.EngineCalls);
 		MethodLifter lifter = new(services, unwindTable, limits);
 		CalleeSummaries summaries = new(runtime.Methods, codeReader, lifter, limits);
 		BodyGenerator generator = new(new BodyPlanner(runtime.Model, access, summaries), new IlWriter(runtime.Model, access));

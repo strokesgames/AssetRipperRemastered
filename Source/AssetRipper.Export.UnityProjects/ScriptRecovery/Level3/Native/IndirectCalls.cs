@@ -12,10 +12,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Generated code gets such a pointer from two places. An entry of the virtual table has the code of a method and its
+/// Generated code gets such a pointer from three places. An entry of the virtual table has the code of a method and its
 /// <c>MethodInfo</c>, and the caller passes both the object and that <c>MethodInfo</c>. A delegate has the code in the field
 /// <c>invoke_impl</c>, and its <c>Invoke</c>, which the native compiler puts into its callers, passes two other fields of the
-/// delegate in the places of the object and of the <c>MethodInfo</c>.
+/// delegate in the places of the object and of the <c>MethodInfo</c>. A function of the engine is found by its name, see
+/// <see cref="EngineFunctionLookup"/>.
 /// </para>
 /// <para>
 /// The method is only believed if all of these parts belong together, so a call that mixes two objects or two entries is refused.
@@ -60,6 +61,9 @@ internal sealed class IndirectCalls
 				return FindMethodInTable(receiver, method, entry, arguments);
 			case { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.VirtualMethodPointer, Subject: InterfaceTable table } entry }:
 				return FindMethodInTable(table.Instance, services.Methods.FindInterfaceMethod(table.Interface, (int)entry.Origin), entry, arguments);
+			case { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.EngineFunction, Subject: ManagedMethod function } }:
+				// The function has the same parameters as the method, but gets no MethodInfo behind them.
+				return new IndirectCallee(function, Read(function, services.Convention.GetPlacement(function), arguments), false, CalleeEvidence.EngineName);
 		}
 		return GetDelegate(target) is { } instance ? FindDelegateMethod(instance, arguments) : null;
 	}

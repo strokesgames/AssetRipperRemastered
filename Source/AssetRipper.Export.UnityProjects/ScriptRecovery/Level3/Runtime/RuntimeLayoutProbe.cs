@@ -79,6 +79,7 @@ internal sealed class RuntimeLayoutProbe
 		Add(RuntimeOffset.StringLength, FindReadField("il2cpp_string_length", 4));
 		Add(RuntimeOffset.StringFirstCharacter, FindReturnedAddress("il2cpp_string_chars"));
 		Add(RuntimeOffset.ClassConstructorFinished, FindConstructorFinished());
+		Add(RuntimeOffset.ClassHasConstructor, FindHasConstructor());
 
 		(int? hierarchy, int? depth) = FindHierarchy();
 		Add(RuntimeOffset.ClassTypeHierarchy, hierarchy);
@@ -156,6 +157,18 @@ internal sealed class RuntimeLayoutProbe
 		return FindMostCommon(census.Calls
 			.Where(p => p.Value.SkippedByOffset.Count > 0 && initializesClass(p.Key))
 			.SelectMany(p => p.Value.SkippedByOffset)
+			.GroupBy(p => p.Key)
+			.ToDictionary(g => g.Key, g => g.Sum(p => p.Value)));
+	}
+
+	/// <summary>
+	/// The bit that generated code tests before it looks at that number.
+	/// </summary>
+	private int? FindHasConstructor()
+	{
+		return FindMostCommon(census.Calls
+			.Where(p => p.Value.TestedBits.Count > 0 && initializesClass(p.Key))
+			.SelectMany(p => p.Value.TestedBits)
 			.GroupBy(p => p.Key)
 			.ToDictionary(g => g.Key, g => g.Sum(p => p.Value)));
 	}

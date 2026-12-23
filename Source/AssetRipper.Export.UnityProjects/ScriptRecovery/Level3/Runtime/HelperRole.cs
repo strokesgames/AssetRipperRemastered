@@ -12,7 +12,7 @@ internal enum HelperRole
 {
 	/// <summary>Loads a metadata usage. Takes the address of its slot. The generated code does not show it.</summary>
 	InitializeMetadata,
-	/// <summary>Loads all metadata usages of a method. Takes the number of the method. Unity 2020.3 and older.</summary>
+	/// <summary>Loads all metadata usages of a method. Takes the number of their list. Unity 2020.1 and older.</summary>
 	InitializeMethodMetadata,
 	/// <summary>Runs the static constructor of a class if it has not run. Takes the class and returns nothing or the class.</summary>
 	InitializeClass,

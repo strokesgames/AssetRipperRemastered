@@ -12,11 +12,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// <param name="Memory">The memory there.</param>
 /// <param name="NonNull">The references that are not null.</param>
 /// <param name="Conditions">Conditions that hold, as far as they can be of use.</param>
+/// <param name="Zeros">Values that are zero, see <see cref="KnownZeros"/>.</param>
 /// <param name="InitializedClasses">The classes whose static constructor has run.</param>
 /// <param name="LoadedSlots">The metadata slots that hold their handles.</param>
-/// <param name="IsEverythingLoaded">Whether all slots of the method do.</param>
 /// <param name="Variables">
 /// The places of variables. In the state they are ordinary places with the values of the variables, for a block that does not know the variables.
 /// </param>
-internal sealed record FlowEdge(ulong Target, NativeState State, Term Memory, IReadOnlySet<Term> NonNull, IReadOnlySet<Term> Conditions, IReadOnlySet<ManagedType> InitializedClasses, IReadOnlySet<ulong> LoadedSlots, bool IsEverythingLoaded,
+internal sealed record FlowEdge(ulong Target, NativeState State, Term Memory, IReadOnlySet<Term> NonNull, IReadOnlySet<Term> Conditions, IReadOnlySet<Term> Zeros, IReadOnlySet<ManagedType> InitializedClasses, IReadOnlySet<ulong> LoadedSlots,
 	ImmutableArray<StackVariable> Variables);

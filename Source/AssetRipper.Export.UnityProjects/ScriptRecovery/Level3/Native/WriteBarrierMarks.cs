@@ -15,6 +15,16 @@ internal sealed class WriteBarrierMarks
 	private readonly TermFactory terms;
 	private readonly List<(Term Address, Term Value)> marks = [];
 
+	/// <summary>
+	/// Whether no mark is set.
+	/// </summary>
+	public bool IsEmpty => marks.Count == 0;
+
+	/// <summary>
+	/// The places on the stack that the marks can be for.
+	/// </summary>
+	public IEnumerable<Term> StackAddresses => marks.Take(1).SelectMany(m => FindStackAddresses(m.Address));
+
 	public WriteBarrierMarks(TermFactory terms)
 	{
 		this.terms = terms;
@@ -59,6 +69,13 @@ internal sealed class WriteBarrierMarks
 			return true;
 		}
 		return marks.Count > 0 && instruction.Code is Code.Jne_rel8_64 or Code.Jne_rel32_64 && instruction.NearBranchTarget < instruction.IP;
+	}
+
+	private static IEnumerable<Term> FindStackAddresses(Term term)
+	{
+		return !term.Contains(TermContents.StackAddress) ? []
+			: NativeState.GetStackOffset(term) is not null ? [term]
+			: term.Arguments.SelectMany(FindStackAddresses).Distinct();
 	}
 
 	/// <summary>

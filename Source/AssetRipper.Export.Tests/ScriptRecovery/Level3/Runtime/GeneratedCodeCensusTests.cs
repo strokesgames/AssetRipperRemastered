@@ -126,6 +126,49 @@ internal class GeneratedCodeCensusTests
 	}
 
 	[Test]
+	public async Task TheBitThatIsTestedBeforeACallIsCounted()
+	{
+		CallTargetUse use = Take(c =>
+		{
+			Label skip = c.CreateLabel();
+			c.test(__byte_ptr[rcx + 303], 2);
+			c.je(skip);
+			c.cmp(__dword_ptr[rcx + 224], 0);
+			c.jne(skip);
+			c.call(helper);
+			c.Label(ref skip);
+			c.ret();
+		}, c =>
+		{
+			Label skip = c.CreateLabel();
+			c.test(__byte_ptr[rdx + 303], 2);
+			c.je(skip);
+			c.cmp(__dword_ptr[rcx + 224], 0);
+			c.jne(skip);
+			c.call(helper);
+			c.Label(ref skip);
+			c.ret();
+		}, c =>
+		{
+			Label skip = c.CreateLabel();
+			c.test(__byte_ptr[rcx + 303], 6);
+			c.je(skip);
+			c.cmp(__dword_ptr[rcx + 224], 0);
+			c.jne(skip);
+			c.call(helper);
+			c.Label(ref skip);
+			c.ret();
+		}).Calls[helper];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(use.TestedBits.Count).IsEqualTo(1).Because("the others test another structure or two bits");
+			await Assert.That(use.TestedBits[(303 * 8) + 1]).IsEqualTo(1);
+			await Assert.That(use.SkippedByOffset[224]).IsEqualTo(3);
+		}
+	}
+
+	[Test]
 	public async Task AccessesBehindAClassAreCounted()
 	{
 		ulong type = image.AddSlot(MetadataUsageKind.Class, 1);
