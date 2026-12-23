@@ -60,7 +60,8 @@ internal static class ImpliedFacts
 	}
 
 	/// <summary>
-	/// Whether a condition can make a check in a later block unnecessary: an object has a type, or a number is in an array.
+	/// Whether a condition can make a check in a later block unnecessary, or says that a counter does not overflow: an object has a type,
+	/// a number is in an array, or a number is less than another one.
 	/// </summary>
 	private static bool IsUseful(Term condition, bool isTrue)
 	{
@@ -68,6 +69,7 @@ internal static class ImpliedFacts
 		{
 			TermKind.Not => IsUseful(condition.Arguments[0], !isTrue),
 			TermKind.IsInstance or TermKind.IsBoxed or TermKind.FitsArray => isTrue,
+			TermKind.LessSigned => isTrue && condition.Arguments[0].Width == 32 && !condition.Arguments[0].IsConstant,
 			TermKind.Equal or TermKind.LessUnsigned => condition.Arguments.Any(a => a.Kind is TermKind.ArrayLength || a is { Kind: TermKind.ZeroExtend, Arguments: [{ Kind: TermKind.ArrayLength }] }),
 			_ => false,
 		};

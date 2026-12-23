@@ -75,6 +75,7 @@ internal sealed class BlockJoin
 		{
 			AddPlace(new StateLocation(StateLocationKind.Stack, offset, size * 8));
 		}
+		RelatePlaces();
 		return new BlockEntry([.. parameters.Select(p => p.Parameter)], [.. parts], flags, GetNonNull(), GetConditions(),
 			[.. ways[0].InitializedClasses.Where(t => ways.All(w => w.InitializedClasses.Contains(t))).OrderBy(t => t.ToString(), StringComparer.Ordinal)],
 			[.. ways[0].LoadedSlots.Where(s => ways.All(w => w.LoadedSlots.Contains(s))).Order()],
@@ -154,17 +155,101 @@ internal sealed class BlockJoin
 		{
 			if (narrow >= minimum && narrow < width)
 			{
-				if (Array.TrueForAll(values, v => Extend(terms.Truncate(v, narrow), width, false) == v))
+				if (AreExtended(narrow, false))
 				{
 					return (narrow, false);
 				}
-				if (narrow > 1 && Array.TrueForAll(values, v => Extend(terms.Truncate(v, narrow), width, true) == v))
+				if (narrow > 1 && AreExtended(narrow, true))
 				{
 					return (narrow, true);
 				}
 			}
 		}
 		return (width, false);
+
+		bool AreExtended(int narrow, bool isSigned)
+		{
+			for (int i = 0; i < values.Length; i++)
+			{
+				if (!ways[i].AreSame(Extend(terms.Truncate(values[i], narrow), width, isSigned), values[i]))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+	}
+
+	/// <summary>
+	/// Finds places that go up and down together with another number: the address of an element with the index, for example.
+	/// </summary>
+	/// <remarks>
+	/// Such a place needs no parameter of its own, and the source has no variable for it.
+	/// </remarks>
+	private void RelatePlaces()
+	{
+		for (int i = 0; i < parts.Count; i++)
+		{
+			KnownPart part = parts[i];
+			if (part.Low != 0 || part.Value.Width != 64 || FindParameter(part.Value) is not { } own)
+			{
+				continue;
+			}
+			Term[] values = [.. own.Values.Select(v => Extend(part.Value, own.Parameter.Symbol, v))];
+			foreach ((BlockParameter number, Term[] counts) in parameters)
+			{
+				if (number != own.Parameter && number.Symbol.Width == 32 && FindRelation(values, counts) is { } relation)
+				{
+					parts[i] = part with { Value = relation.Apply(terms, number.Symbol) };
+					break;
+				}
+			}
+		}
+		parameters.RemoveAll(p => !parts.Any(k => Mentions(k.Value, p.Parameter.Symbol)));
+	}
+
+	/// <summary>
+	/// The parameter whose value is in a place, maybe widened, or null.
+	/// </summary>
+	private (BlockParameter Parameter, Term[] Values)? FindParameter(Term value)
+	{
+		Term symbol = value.Kind is TermKind.ZeroExtend or TermKind.SignExtend ? value.Arguments[0] : value;
+		if (symbol.Kind is not TermKind.Symbol || symbol.IsReference)
+		{
+			return null;
+		}
+		int index = parameters.FindIndex(p => p.Parameter.Symbol == symbol);
+		return index < 0 ? null : parameters[index];
+	}
+
+	/// <summary>
+	/// The value of a place if a parameter has a value.
+	/// </summary>
+	private Term Extend(Term place, Term symbol, Term value)
+	{
+		return place == symbol ? value : Extend(value, place.Width, place.Kind is TermKind.SignExtend);
+	}
+
+	/// <summary>
+	/// Finds how a value follows from a number on every way.
+	/// </summary>
+	private LinearRelation? FindRelation(Term[] values, Term[] counts)
+	{
+		LinearRelation? relation = null;
+		for (int i = 0; i < ways.Length && relation is null; i++)
+		{
+			relation = LinearRelation.Find(terms, ways[i].Expand(values[i]), ways[i].Expand(terms.SignExtend(counts[i], 64)));
+			for (int j = 0; j < i && relation is null; j++)
+			{
+				relation = LinearRelation.Find((counts[j], values[j]), (counts[i], values[i]));
+			}
+		}
+		return relation is not null && Enumerable.Range(0, ways.Length).All(i => ways[i].AreSame(relation.Apply(terms, counts[i]), values[i])) ? relation : null;
+	}
+
+	private static bool Mentions(Term term, Term wanted)
+	{
+		return term == wanted || term.Arguments.Any(a => Mentions(a, wanted));
 	}
 
 	private Term Extend(Term value, int width, bool isSigned)

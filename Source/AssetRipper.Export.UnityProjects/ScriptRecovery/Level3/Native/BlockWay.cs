@@ -45,7 +45,7 @@ internal sealed class BlockWay
 	public IEnumerable<Term> NonNull => nonNull;
 
 	/// <inheritdoc cref="FlowEdge.Conditions"/>
-	public IReadOnlySet<Term> Conditions { get; }
+	public HashSet<Term> Conditions { get; }
 
 	/// <inheritdoc cref="FlowEdge.InitializedClasses"/>
 	public IReadOnlySet<ManagedType> InitializedClasses { get; }
@@ -71,7 +71,7 @@ internal sealed class BlockWay
 		state = edge.State;
 		Memory = edge.Memory;
 		nonNull = edge.NonNull;
-		Conditions = edge.Conditions;
+		Conditions = [.. edge.Conditions];
 		InitializedClasses = edge.InitializedClasses;
 		LoadedSlots = edge.LoadedSlots;
 		IsEverythingLoaded = edge.IsEverythingLoaded;
@@ -139,6 +139,20 @@ internal sealed class BlockWay
 	public bool IsNonNull(Term reference)
 	{
 		return nonNull.Contains(reference) || context.Terms.IsZero(reference).IsZero;
+	}
+
+	/// <inheritdoc cref="WideNumbers.Expand"/>
+	public Term Expand(Term value)
+	{
+		return WideNumbers.Expand(context.Terms, Conditions, value);
+	}
+
+	/// <summary>
+	/// Whether two values are certainly the same at the end of the way.
+	/// </summary>
+	public bool AreSame(Term a, Term b)
+	{
+		return WideNumbers.AreSame(context.Terms, Conditions, a, b);
 	}
 
 	/// <summary>

@@ -61,12 +61,18 @@ internal sealed class FinalParameters
 			}
 			divided.Add(parameter.Symbol, pieces);
 		}
+		Dictionary<Term, Term> replacements = new(whole);
+		replacements.Add(terms.Memory(blocks[index].Number, 0), terms.Memory(index, 0));
 		List<KnownPart> parts = [];
 		foreach (KnownPart part in entry.Parts)
 		{
 			if (FindParameter(part.Value) is not { } symbol)
 			{
-				parts.Add(part);
+				// It can still follow from a parameter, but nobody uses the place if nobody needs that.
+				if (CanKeep(part.Value))
+				{
+					parts.Add(part with { Value = terms.Substitute(part.Value, whole) });
+				}
 			}
 			else if (whole.Count > 0 && whole.ContainsKey(symbol))
 			{
@@ -82,8 +88,6 @@ internal sealed class FinalParameters
 		{
 			parts.RemoveAll(p => p.Location.Kind is StateLocationKind.Flag);
 		}
-		Dictionary<Term, Term> replacements = new(whole);
-		replacements.Add(terms.Memory(blocks[index].Number, 0), terms.Memory(index, 0));
 		ImmutableArray<Term> nonNull = [.. entry.NonNull.Where(CanKeep).Select(t => terms.Substitute(t, replacements)).Distinct().OrderBy(t => t.Id)];
 		ImmutableArray<Term> conditions = [.. entry.Conditions.Where(CanKeep).Select(t => terms.Substitute(t, replacements)).Where(t => !t.IsConstant).Distinct().OrderBy(t => t.Id)];
 		return entry with { Parameters = [.. parameters], Parts = [.. parts], Flags = hasFlags ? entry.Flags : ComparisonFlags.None, NonNull = nonNull, Conditions = conditions };

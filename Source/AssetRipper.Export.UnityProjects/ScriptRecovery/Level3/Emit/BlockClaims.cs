@@ -24,16 +24,21 @@ internal static class BlockClaims
 	/// <summary>
 	/// The places for a method whose blocks are planned.
 	/// </summary>
-	/// <exception cref="StubException">A check has no place in the source.</exception>
+	/// <exception cref="UnusedCheckException">A check has no place in the source yet.</exception>
 	public static ImmutableArray<PlannedClaim> Find(LiftedMethod method, IReadOnlyList<PlannedBlock> blocks)
 	{
 		PlannedClaim?[] claims = [.. blocks.Select(b => new PlannedClaim(b.Block.Index, b.Block.Index, b.Locals))];
 		foreach (PlannedBlock block in blocks.Where(b => !b.DeferredChecks.IsEmpty))
 		{
 			LiftedBlock source = block.Block;
-			if (!block.DeferredChecks.All(c => IsCheckedNext(blocks, source, c, MaximumDepth)))
+			// The checks are the last effects of the block.
+			int first = source.Effects.Length - block.DeferredChecks.Length;
+			for (int i = 0; i < block.DeferredChecks.Length; i++)
 			{
-				throw new StubException(StubReason.NullCheckWithoutSource);
+				if (!IsCheckedNext(blocks, source, block.DeferredChecks[i], MaximumDepth))
+				{
+					throw new UnusedCheckException(source.Index, first + i, StubReason.NullCheckWithoutSource, null);
+				}
 			}
 			foreach (int target in source.Exit.Edges.Select(e => e.Target).Distinct())
 			{
@@ -47,7 +52,7 @@ internal static class BlockClaims
 				}
 				else
 				{
-					throw new StubException(StubReason.NullCheckWithoutSource);
+					throw new UnusedCheckException(source.Index, first, StubReason.NullCheckWithoutSource, null);
 				}
 			}
 		}

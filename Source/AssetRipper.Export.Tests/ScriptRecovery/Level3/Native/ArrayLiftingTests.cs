@@ -275,6 +275,97 @@ internal class ArrayLiftingTests
 		}
 	}
 
+	/// <summary>
+	/// <c>for (int i = 1; i &lt; count; i++) { numbers[i] = 5; }</c>, where the machine code counts the distance from the array, too.
+	/// </summary>
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public async Task ADistanceThatGoesUpWithTheIndexIsTheIndex(bool isChecked)
+	{
+		ManagedType numbers = Game.Model.GetArrayType(Game.Int32);
+		void Assemble(Assembler c)
+		{
+			Label isNull = c.CreateLabel();
+			Label isOutside = c.CreateLabel();
+			Label isDone = c.CreateLabel();
+			Label next = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.test(rcx, rcx);
+			c.je(isNull);
+			c.mov(eax, 1);
+			c.mov(r8d, 0x24);
+			c.cmp(edx, 1);
+			c.jle(isDone);
+			c.Label(ref next);
+			if (isChecked)
+			{
+				c.cmp(eax, __dword_ptr[rcx + 0x18]);
+				c.jae(isOutside);
+			}
+			c.mov(__dword_ptr[rcx + r8], 5);
+			c.inc(eax);
+			c.add(r8, 4);
+			c.cmp(eax, edx);
+			c.jl(next);
+			c.Label(ref isDone);
+			c.add(rsp, 0x28);
+			c.ret();
+			Throw(c, isNull, isOutside);
+		}
+
+		if (!isChecked)
+		{
+			await Assert.That(FindReason(AddMethod("Run", null, numbers, Game.Int32), Assemble)).IsEqualTo(StubReason.ArrayAccess).Because("nothing says that the index does not overflow");
+			return;
+		}
+		LiftedMethod lifted = Lift(AddMethod("Run", null, numbers, Game.Int32), Assemble);
+		LiftedBlock loop = lifted.Blocks.Single(b => b.Exit.Edges.Any(e => e.Target == b.Index));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(loop.Parameters.Length).IsEqualTo(1).Because("the distance is no variable");
+			await Assert.That(loop.Effects[^1].Arguments[0]).IsSameReferenceAs(Terms.ElementAddress(Terms.Argument(0, numbers), loop.Parameters[0], Game.Int32));
+		}
+	}
+
+	/// <summary>
+	/// <c>for (int i = 0; i &lt; numbers.Length; i++) { numbers[i] = 5; }</c>, where the machine code counts with 64 bits.
+	/// </summary>
+	[Test]
+	public async Task AWideCounterIsTheIndex()
+	{
+		ManagedType numbers = Game.Model.GetArrayType(Game.Int32);
+		LiftedMethod lifted = Lift(AddMethod("Run", null, numbers), c =>
+		{
+			Label isNull = c.CreateLabel();
+			Label isOutside = c.CreateLabel();
+			Label isDone = c.CreateLabel();
+			Label next = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.test(rcx, rcx);
+			c.je(isNull);
+			c.xor(eax, eax);
+			c.Label(ref next);
+			c.mov(edx, __dword_ptr[rcx + 0x18]);
+			c.cmp(rax, rdx);
+			c.jge(isDone);
+			c.cmp(eax, edx);
+			c.jae(isOutside);
+			c.mov(__dword_ptr[rcx + rax * 4 + 0x20], 5);
+			c.inc(rax);
+			c.jmp(next);
+			c.Label(ref isDone);
+			c.add(rsp, 0x28);
+			c.ret();
+			Throw(c, isNull, isOutside);
+		});
+
+		LiftedBlock body = lifted.Blocks.Single(b => b.Effects.Any(e => e.Kind is EffectKind.Store));
+		await Assert.That(body.Parameters is [{ Width: 32 }]).IsTrue();
+		await Assert.That(body.Effects[^1].Arguments[0]).IsSameReferenceAs(Terms.ElementAddress(Terms.Argument(0, numbers), body.Parameters[0], Game.Int32));
+	}
+
 	private ManagedMethod AddStore()
 	{
 		return AddMethod("Store", null, Game.Model.GetArrayType(Game.Unit), Game.Int32, Game.Unit);

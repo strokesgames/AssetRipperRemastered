@@ -116,7 +116,7 @@ internal sealed class BlockAssembly
 		}
 		bool holds = entry.Flags is ComparisonFlags.None || entry.Flags == way.Flags || (entry.Flags is ComparisonFlags.IntegersWithoutCarry && way.Flags is ComparisonFlags.Integers);
 		holds = holds
-			&& entry.Parts.All(p => terms.Substitute(p.Value, values) == terms.Extract(p.Location.Read(terms, edge.State), p.Low, p.Value.Width))
+			&& entry.Parts.All(p => way.AreSame(terms.Substitute(p.Value, values), terms.Extract(p.Location.Read(terms, edge.State), p.Low, p.Value.Width)))
 			&& entry.NonNull.All(t => way.IsNonNull(terms.Substitute(t, values)))
 			&& entry.Conditions.All(c => way.Holds(terms.Substitute(c, values)))
 			&& entry.InitializedClasses.All(edge.InitializedClasses.Contains)
