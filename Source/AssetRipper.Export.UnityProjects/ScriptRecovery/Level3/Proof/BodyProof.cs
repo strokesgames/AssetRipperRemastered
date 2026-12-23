@@ -270,7 +270,7 @@ internal sealed class BodyProof
 		{
 			return CheckResult.Rejected(ProofObligation.ConstructorChain, problem);
 		}
-		return context.Trace.SkippedCalls.FirstOrDefault(m => !summaries.IsEmpty(m)) is { } callee
+		return context.Trace.SkippedCalls.FirstOrDefault(m => !summaries.IsEmpty(m) && !ConstructorRules.ShowsThatBaseIsEmpty(model, summaries, method, m)) is { } callee
 			? CheckResult.Rejected(ProofObligation.EmptyCall, callee.ToString())
 			: null;
 	}

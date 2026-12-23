@@ -53,6 +53,52 @@ internal class ConstructorTests
 		}
 	}
 
+	/// <summary>
+	/// The code of the base constructor is in the one that calls it. If that has none at all, both do nothing.
+	/// </summary>
+	[Test]
+	public async Task AConstructorThatDoesNothingHasABaseConstructorThatDoesNothing()
+	{
+		ManagedMethod constructor = AddConstructor(Game.Int32);
+		LiftedMethod nothing = EmissionFixture.Lift(constructor, (terms, recorder) => null);
+		LiftedMethod store = EmissionFixture.Lift(constructor, (terms, recorder) => SetHeight(terms, recorder, terms.Argument(1, Game.Int32)));
+		LiftedMethod other = EmissionFixture.Lift(constructor, (terms, recorder) => recorder.Call(0, Game.ObjectConstructor, [terms.Argument(0, towerType)]));
+		GeneratedBody body = fixture.Generate(nothing);
+		StubReason? unknown = fixture.FindReason(other);
+		CheckResult wrong = fixture.Check(store, body);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.Check(nothing, body).IsAccepted).IsTrue();
+			await Assert.That(body.Witness.EmptyCalls.Length).IsEqualTo(1);
+			await Assert.That(fixture.FindReason(store)).IsEqualTo(StubReason.ConstructorChain).Because("the store could belong to the other constructor");
+			await Assert.That(wrong.IsAccepted).IsFalse();
+			await Assert.That(unknown).IsEqualTo(StubReason.ConstructorChain).Because("nobody knows what it calls");
+		}
+	}
+
+	/// <summary>
+	/// <c>class Entity { public Entity() { count++; } public Entity(int id) { } }</c>, where the source has called the second constructor.
+	/// </summary>
+	[Test]
+	public async Task ABaseTypeWithTwoConstructorsIsNotEmpty()
+	{
+		fixture.AddMethod(Game.FindType("Entity").Definition!, ".ctor", MethodAttributes.Public, null, Game.Int32);
+
+		await Assert.That(fixture.FindReason(AddConstructor(Game.Int32), (terms, recorder) => null)).IsEqualTo(StubReason.ConstructorChain);
+	}
+
+	/// <summary>
+	/// Calling the constructor of a type runs its static constructor, which the machine code would have to show.
+	/// </summary>
+	[Test]
+	public async Task ABaseTypeWithAStaticConstructorIsNotEmpty()
+	{
+		fixture.AddMethod(Game.FindType("Entity").Definition!, ".cctor", MethodAttributes.Private | MethodAttributes.Static, null);
+
+		await Assert.That(fixture.FindReason(AddConstructor(Game.Int32), (terms, recorder) => null)).IsEqualTo(StubReason.ConstructorChain);
+	}
+
 	[Test]
 	public async Task ABaseConstructorWithParametersCannotBeAdded()
 	{

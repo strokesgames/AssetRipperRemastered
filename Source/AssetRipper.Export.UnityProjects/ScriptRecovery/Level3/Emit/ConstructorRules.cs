@@ -39,8 +39,9 @@ internal sealed class ConstructorRules
 	/// <param name="method">The method, which may be anything.</param>
 	/// <param name="statements">The statements of its entry block.</param>
 	/// <exception cref="StubException">C# has no such constructor.</exception>
-	public ImmutableArray<PlannedStatement> Apply(ManagedMethod method, ImmutableArray<PlannedStatement> statements)
+	public ImmutableArray<PlannedStatement> Apply(LiftedMethod lifted, ImmutableArray<PlannedStatement> statements)
 	{
+		ManagedMethod method = lifted.Method;
 		if (!method.IsInstanceConstructor || method.Owner.Kind is not ManagedTypeKind.Reference)
 		{
 			// The constructor of a structure does not have to call another one.
@@ -54,7 +55,7 @@ internal sealed class ConstructorRules
 		switch (calls)
 		{
 			case []:
-				return statements.Insert(0, new EmptyConstructorStatement(FindEmptyConstructor(method, baseType)));
+				return statements.Insert(0, new EmptyConstructorStatement(FindEmptyConstructor(lifted, baseType)));
 			case [int call]:
 				bool hasInitializers = call > 0;
 				if (hasInitializers && !CanHaveInitializers(method, statements, call))
@@ -98,7 +99,7 @@ internal sealed class ConstructorRules
 			&& VirtualMethods.IsThis(method, call.Arguments[0]);
 	}
 
-	private ManagedMethod FindEmptyConstructor(ManagedMethod method, ManagedType baseType)
+	private ManagedMethod FindEmptyConstructor(LiftedMethod method, ManagedType baseType)
 	{
 		MethodDefinition? definition = baseType.Definition?.Methods.FirstOrDefault(m => m.IsConstructor && !m.IsStatic && m.Signature!.ParameterTypes.Count == 0);
 		if (definition is null)
@@ -106,11 +107,11 @@ internal sealed class ConstructorRules
 			throw new StubException(StubReason.ConstructorChain, $"{baseType} has no constructor without parameters");
 		}
 		ManagedMethod constructor = model.GetManagedMethod(baseType, definition, []);
-		if (!access.CanAccess(method, constructor, method.Owner))
+		if (!access.CanAccess(method.Method, constructor, method.Method.Owner))
 		{
 			throw new StubException(StubReason.InaccessibleMember, constructor.ToString());
 		}
-		return summaries.IsEmpty(constructor)
+		return summaries.IsEmpty(constructor) || Proof.ConstructorRules.ShowsThatBaseIsEmpty(model, summaries, method, constructor)
 			? constructor
 			: throw new StubException(StubReason.ConstructorChain, $"{constructor} is not known to be empty");
 	}

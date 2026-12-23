@@ -199,7 +199,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 			used.RemoveWhere(handlers.IsDispatch);
 		}
 		PlannedBlock[] blocks = [.. method.Blocks.Select(b => used.Contains(b.Index) ? new StatementScheduler(model, method, b, rules, locals, [.. variables], parameters).Run() : CreateUnused(method, b, parameters))];
-		blocks[0] = blocks[0] with { Statements = constructors.Apply(method.Method, blocks[0].Statements) };
+		blocks[0] = blocks[0] with { Statements = constructors.Apply(method, blocks[0].Statements) };
 		foreach (PlannedBlock block in blocks.Skip(1))
 		{
 			constructors.CheckBehindBranch(method.Method, block.Statements);

@@ -511,13 +511,17 @@ internal class BodyCheckerTests
 	{
 		SampleMethod unitConstructor = SampleMethods.GetAll(game).Single(s => s.Method == game.FindMethod("Unit", ".ctor"));
 		ProofSample sample = ProofSamples.Convert(unitConstructor);
+		TypeDefinition entity = game.FindType("Entity").Definition!;
 
 		using (Assert.Multiple())
 		{
 			await Assert.That(Check(sample).IsAccepted).IsTrue();
 			await Assert.That(Check(sample with { EmptyCalls = [] }).Obligation).IsEqualTo(ProofObligation.SameEffects).Because("the call is not claimed to be empty");
 			rules.Empty.Clear();
-			await Assert.That(Check(sample).Obligation).IsEqualTo(ProofObligation.EmptyCall);
+			await Assert.That(Check(sample).IsAccepted).IsTrue().Because("the only constructor of the base type is a part of this one, which does nothing");
+			MethodDefinition other = new(".ctor", entity.Methods.First(m => m.IsConstructor).Attributes, MethodSignature.CreateInstance(entity.DeclaringModule!.CorLibTypeFactory.Void, [entity.DeclaringModule.CorLibTypeFactory.Int32]));
+			entity.Methods.Add(other);
+			await Assert.That(Check(sample).Obligation).IsEqualTo(ProofObligation.EmptyCall).Because("the source could have called the other constructor");
 		}
 	}
 

@@ -1,3 +1,4 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
@@ -57,6 +58,30 @@ internal static class ConstructorRules
 		return hasInitializers && (call.Method.Owner == method.Owner || !method.Owner.HasSingleConstructor)
 			? $"a field gets its value before the constructor call, and {method.Owner} has other constructors"
 			: null;
+	}
+
+	/// <summary>
+	/// Whether the machine code of a constructor shows that the constructor of the base type does nothing, although nobody knows its code.
+	/// </summary>
+	/// <remarks>
+	/// If the base type has a single constructor, every constructor calls that one. If the native compiler has put its code into the caller
+	/// and the caller does nothing at all, then the other one does nothing either. That happens for generic base types, of which a game often
+	/// has no code for the right arguments. With a second constructor, the source could have called the other one.
+	/// </remarks>
+	/// <param name="model">The types.</param>
+	/// <param name="summaries">What is known about the methods that the machine code does call.</param>
+	/// <param name="method">The constructor.</param>
+	/// <param name="callee">The constructor that its source calls.</param>
+	public static bool ShowsThatBaseIsEmpty(ManagedModel model, ICalleeSummaries summaries, LiftedMethod method, ManagedMethod callee)
+	{
+		return method.Method is { IsInstanceConstructor: true, Owner.Kind: ManagedTypeKind.Reference }
+			&& callee is { IsInstanceConstructor: true, ArgumentTypes.Length: 1 }
+			&& callee.Owner == model.GetBaseType(method.Method.Owner)
+			&& callee.Owner.HasSingleConstructor
+			&& EntryFacts.GetInitializedClasses(callee).IsEmpty
+			&& !callee.Owner.HasStaticConstructor
+			&& method.Blocks is [{ Exit.Kind: BlockExitKind.Return, Effects: { } effects }]
+			&& effects.All(e => e is { Kind: EffectKind.Call, Method.IsInstanceConstructor: true, Arguments: [Term self] } && self == method.Terms.Argument(0, method.Method.ArgumentTypes[0]) && summaries.IsEmpty(e.Method));
 	}
 
 	/// <summary>
