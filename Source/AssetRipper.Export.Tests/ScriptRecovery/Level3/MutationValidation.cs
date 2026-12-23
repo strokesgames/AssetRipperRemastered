@@ -16,6 +16,10 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3;
 /// Many changes make no difference, such as another order of the operands of an addition. So whatever the checker accepts runs next to the
 /// original body. <c>ASSETRIPPER_MUTANTS</c> is the number of changes per method, <c>ASSETRIPPER_ROUNDS</c> the number of accepted ones that
 /// run, <c>ASSETRIPPER_SEED</c> chooses them, and <c>ASSETRIPPER_METHOD</c> is a part of the names of the methods.
+/// <para>
+/// This looks for gaps and is no gate: it fails for everything that somebody has to read. For example, no rule says what a <c>float</c>
+/// outside of the range of a <c>byte</c> becomes, so <c>conv.i4</c> for <c>conv.u1</c> is right in the game and something else here.
+/// </para>
 /// </remarks>
 internal class MutationValidation
 {
@@ -51,6 +55,7 @@ internal class MutationValidation
 		});
 
 		List<string> different = [];
+		List<string> known = [];
 		SortedDictionary<ExecutionVerdict, int> results = [];
 		List<string> open = [];
 		for (int round = 0; round < rounds; round++)
@@ -74,7 +79,11 @@ internal class MutationValidation
 			}
 			// Every assembly has some methods with the same names.
 			Dictionary<string, Mutant> names = chosen.GroupBy(c => c.Key.FullName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Value.Mutant, StringComparer.Ordinal);
-			different.AddRange(execution.Different.Where(d => !ExecutionValidation.KnownDifferences.ContainsKey(d.Key)).Select(d => $"{d.Key}: {names.GetValueOrDefault(d.Key)?.Description}: {d.Value}"));
+			foreach ((string name, string difference) in execution.Different)
+			{
+				// Without a change, these are different, too. So the runs say nothing about the change, and somebody has to read it.
+				(ExecutionValidation.KnownDifferences.ContainsKey(name) ? known : different).Add($"{name}: {names.GetValueOrDefault(name)?.Description}: {difference}");
+			}
 			open.AddRange(execution.Unproven.Select(u => $"{u.Verdict}: {u.Method.FullName}: {names[u.Method.FullName].Description}: {u.Note}"));
 			foreach ((ExecutionVerdict verdict, int count) in execution.Results)
 			{
@@ -83,7 +92,7 @@ internal class MutationValidation
 		}
 
 		string summary = $"Unity {build.Version}, {methods.Length} bodies, {refusals.Values.Sum()} changes refused, {accepted.Values.Sum(m => m.Count)} accepted. Of these: {string.Join(", ", results.Select(r => $"{r.Key} {r.Value}"))}";
-		File.WriteAllLines(build.Output, [summary, .. refusals.OrderByDescending(r => r.Value).Select(r => $"  {r.Value} {r.Key}"), .. different.Select(d => $"Different: {d}"), .. open,
+		File.WriteAllLines(build.Output, [summary, .. refusals.OrderByDescending(r => r.Value).Select(r => $"  {r.Value} {r.Key}"), .. different.Select(d => $"Different: {d}"), .. known.Select(d => $"Different without the change, too: {d}"), .. open,
 			.. accepted.OrderBy(a => a.Key.FullName, StringComparer.Ordinal).SelectMany(a => a.Value.Select(m => $"Accepted: {a.Key.FullName}: {m.Description}"))]);
 		TestContext.Current?.Output.WriteLine(summary);
 		using (Assert.Multiple())

@@ -20,6 +20,10 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3;
 /// that makes a difference is as good as any other one: the source only has to do the same. It needs only the assemblies of a Mono build,
 /// in <c>ASSETRIPPER_MONO_MANAGED</c>. The other variables are those of <see cref="MutationValidation"/>, and
 /// <c>ASSETRIPPER_CHANGE</c> is a part of the description of a change.
+/// <para>
+/// This looks for gaps and is no gate: it fails for everything that somebody has to read, such as a change after which the source does not
+/// compile.
+/// </para>
 /// </remarks>
 internal class IteratorMutationValidation
 {

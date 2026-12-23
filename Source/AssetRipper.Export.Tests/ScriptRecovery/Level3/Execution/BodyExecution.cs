@@ -94,6 +94,13 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs,
 					methods.Add((method, counterpart));
 				}
 			}
+			catch (StackImbalanceException exception)
+			{
+				counterpart.CilMethodBody = old;
+				Different[method.FullName] = exception.Message;
+				Listener?.Invoke($"Different: {method.FullName}: {exception.Message}");
+				Add(method, ExecutionVerdict.Different, exception.Message);
+			}
 			catch (InvalidOperationException exception)
 			{
 				counterpart.CilMethodBody = old;
