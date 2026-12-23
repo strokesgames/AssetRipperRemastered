@@ -131,6 +131,51 @@ internal class StructureConstructorTests
 		await Assert.That(reason).IsEqualTo(StubReason.InaccessibleMember);
 	}
 
+	/// <summary>
+	/// <c>public struct Order { public int Amount { get; set; } public int Price { get; } public Order(int price) { ... } }</c>
+	/// </summary>
+	[Test]
+	public async Task PropertiesOfStructuresAreUsedLikeInTheSource()
+	{
+		TypeDefinition definition = fixture.AddType("Order", Game.Point.Definition!.BaseType!, TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed);
+		ManagedType order = Game.Model.GetManagedType(definition);
+		ManagedField amount = fixture.AddProperty(definition, "Amount", Game.Int32);
+		ManagedField price = fixture.AddProperty(definition, "Price", Game.Int32, hasSetter: false);
+		foreach ((string name, ManagedField field) in new[] { ("get_Amount", amount), ("get_Price", price) })
+		{
+			ManagedMethod getter = Game.Model.GetManagedMethod(definition.Methods.Single(m => m.Name == name));
+			fixture.Meanings[getter] = new CalleeMeaning(EmissionFixture.Lift(getter, (t, r) => r.Load(t.FieldAddress(t.Argument(0, getter.ArgumentTypes[0]), field), Game.Int32), null, layout));
+		}
+		ManagedMethod setter = Game.Model.GetManagedMethod(definition.Methods.Single(m => m.Name == "set_Amount"));
+		fixture.Meanings[setter] = new CalleeMeaning(EmissionFixture.Lift(setter, (t, r) =>
+		{
+			r.Store(0, t.FieldAddress(t.Argument(0, setter.ArgumentTypes[0]), amount), Game.Int32, t.Argument(1, Game.Int32));
+			return null;
+		}, null, layout));
+		ManagedMethod constructor = fixture.AddMethod(definition, ".ctor", MethodAttributes.Public, null, Game.Int32);
+		string filled = Print(order, [Game.Int32], (t, r) => t.Aggregate(order, [t.Argument(1, Game.Int32), t.Constant(0, 32)]));
+		string read = Print(Game.Int32, [order], (t, r) => t.Multiply(t.Member(t.Argument(1, order), 0, Game.Int32), t.Member(t.Argument(1, order), 1, Game.Int32)));
+		StubReason? impossible = fixture.FindReason(EmissionFixture.Lift(fixture.AddMethod("Run", order, Game.Int32), (t, r) => t.Aggregate(order, [t.Constant(0, 32), t.Argument(1, Game.Int32)]), null, layout));
+		LiftedMethod construct = EmissionFixture.Lift(constructor, (t, r) =>
+		{
+			Term self = t.Argument(0, constructor.ArgumentTypes[0]);
+			r.Store(0, t.FieldAddress(self, amount), Game.Int32, t.Constant(1, 32));
+			r.Store(0, t.FieldAddress(self, price), Game.Int32, t.Argument(1, Game.Int32));
+			return null;
+		}, null, layout);
+		GeneratedBody body = fixture.Generate(construct);
+		CheckResult result = fixture.Check(construct, body);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(filled).IsEqualTo("return new Order\n{\nAmount = P_0\n};");
+			await Assert.That(read).IsEqualTo("return P_0.Amount * P_0.Price;");
+			await Assert.That(impossible).IsEqualTo(StubReason.CompilerGeneratedMember).Because("nobody can change the price outside of the constructor");
+			await Assert.That(result.IsAccepted).IsTrue().Because($"{result.Obligation} {result.Detail}");
+			await Assert.That(body.Body.LocalVariables.Count).IsEqualTo(0).Because("a constructor gives its fields their values one by one");
+		}
+	}
+
 	[Test]
 	public async Task AWrongConstructorIsRefused()
 	{

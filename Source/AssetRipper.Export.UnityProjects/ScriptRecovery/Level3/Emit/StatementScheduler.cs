@@ -27,6 +27,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal sealed class StatementScheduler
 {
 	private readonly ManagedModel model;
+	private readonly LiftedMethod method;
 	private readonly LiftedBlock block;
 	private readonly ManagedType returnType;
 	private readonly EmissionRules rules;
@@ -56,6 +57,7 @@ internal sealed class StatementScheduler
 	public StatementScheduler(ManagedModel model, LiftedMethod method, LiftedBlock block, EmissionRules rules, LocalAllocator allocator, ImmutableArray<ValueLocal> frame, ParameterLocals variables)
 	{
 		this.model = model;
+		this.method = method;
 		this.block = block;
 		this.rules = rules;
 		this.allocator = allocator;
@@ -229,7 +231,7 @@ internal sealed class StatementScheduler
 		{
 			if (timeline.Effects[effect].Kind is EffectKind.Store)
 			{
-				roots.AddRange(builder.FindStores(effect).Select(g => g.Last).Distinct().Where(l => l >= minimum).Select(l => new StatementRoot(effect, l)));
+				roots.AddRange(builder.FindStores(effect).Where(g => !IsOwnFill(g)).Select(g => g.Last).Distinct().Where(l => l >= minimum).Select(l => new StatementRoot(effect, l)));
 				return roots;
 			}
 			int root = builder.GetRoot(effect);
@@ -453,6 +455,16 @@ internal sealed class StatementScheduler
 		firstChecks.AddRange(matcher.FirstChecks);
 		position = matcher.Position;
 		return true;
+	}
+
+	/// <summary>
+	/// Whether some stores fill the structure whose constructor this is. The source gives each field its value there.
+	/// </summary>
+	private bool IsOwnFill(StoreGroup store)
+	{
+		return method.Method is { IsInstanceConstructor: true, Owner.Kind: ManagedTypeKind.Struct }
+			&& store.Address == method.Terms.Argument(0, method.Method.ArgumentTypes[0])
+			&& builder.Structures.IsAssembled(store.Value, store.Type);
 	}
 
 	/// <summary>

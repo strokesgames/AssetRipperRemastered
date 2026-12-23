@@ -154,10 +154,11 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 				: null;
 		}
 
-		// The innermost field on the way to a part of a structure that the source cannot name.
+		// The innermost field on the way to a part of a structure that the source cannot name. A property has to be called, even if it
+		// only returns its field, because that needs a local.
 		ManagedField? FindHidden(ImmutableArray<ManagedField> path)
 		{
-			return path.LastOrDefault(f => !rules.CanUse(f, f.Owner, false, null));
+			return path.LastOrDefault(f => !rules.CanUse(f, f.Owner, false, null) || rules.FindAccessor(f, false) is not null);
 		}
 
 		// The first field on the way to a location that the source cannot name.

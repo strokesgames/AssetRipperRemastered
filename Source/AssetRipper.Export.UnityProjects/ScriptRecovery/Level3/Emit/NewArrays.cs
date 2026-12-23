@@ -16,7 +16,7 @@ internal sealed class NewArrays
 	private readonly Dictionary<Term, (UInt128 Length, UInt128 Filled)> open = [];
 
 	/// <summary>
-	/// Whether every array has been filled and used exactly once.
+	/// Whether every array has been filled, or left empty, and used exactly once.
 	/// </summary>
 	public bool AreUsed => open.Count == 0;
 
@@ -59,7 +59,8 @@ internal sealed class NewArrays
 	{
 		if (all.Contains(value))
 		{
-			return open.Remove(value, out (UInt128 Length, UInt128 Filled) state) && state.Filled == state.Length;
+			// An array without any value, such as new int[6], is an expression, too.
+			return open.Remove(value, out (UInt128 Length, UInt128 Filled) state) && (state.Filled == state.Length || state.Filled == UInt128.Zero);
 		}
 		foreach (Term operand in TermLeaves.GetOperands(value).ToArray())
 		{

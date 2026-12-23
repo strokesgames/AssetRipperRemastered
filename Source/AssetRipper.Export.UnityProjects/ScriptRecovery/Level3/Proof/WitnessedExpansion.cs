@@ -48,7 +48,8 @@ internal sealed class WitnessedExpansion : IIlExpansion
 		{
 			return null;
 		}
-		if (accessors.Evaluate(caller, index, method, arguments, evaluate) is { } exit)
+		bool isInLocal = method is { HasThis: true, Owner.Kind: ManagedTypeKind.Struct } && FindSlot(caller, arguments[0]) is not null;
+		if (!isInLocal && accessors.Evaluate(caller, index, method, arguments, evaluate) is { } exit)
 		{
 			return exit;
 		}
@@ -91,6 +92,23 @@ internal sealed class WitnessedExpansion : IIlExpansion
 	}
 
 	/// <summary>
+	/// The local or argument in which an address lies, if the machine code has no memory for it, and the address of its start.
+	/// </summary>
+	private static (IlSlot Slot, Term Root)? FindSlot(IlState caller, Term address)
+	{
+		while (address is { Kind: TermKind.FieldAddress, Arguments: [Term container] })
+		{
+			address = container;
+		}
+		if (address.Kind is not TermKind.VariableAddress || address.Value < (UInt128)IlEvaluator.PrivateVariableStart)
+		{
+			return null;
+		}
+		int number = (int)address.Value - IlEvaluator.PrivateVariableStart;
+		return (number < caller.Locals.Length ? caller.Locals[number] : caller.Arguments[number - caller.Locals.Length], address);
+	}
+
+	/// <summary>
 	/// The locals and arguments to which managed pointers in the arguments lead, if the machine code has no memory for them.
 	/// </summary>
 	/// <param name="caller">The state of the caller.</param>
@@ -106,17 +124,10 @@ internal sealed class WitnessedExpansion : IIlExpansion
 			{
 				continue;
 			}
-			Term root = arguments[i];
-			while (root is { Kind: TermKind.FieldAddress, Arguments: [Term container] })
-			{
-				root = container;
-			}
-			if (root.Kind is not TermKind.VariableAddress || root.Value < (UInt128)IlEvaluator.PrivateVariableStart)
+			if (FindSlot(caller, arguments[i]) is not var (slot, root))
 			{
 				continue;
 			}
-			int number = (int)root.Value - IlEvaluator.PrivateVariableStart;
-			IlSlot slot = number < caller.Locals.Length ? caller.Locals[number] : caller.Arguments[number - caller.Locals.Length];
 			if (slot.Type.Kind is not ManagedTypeKind.Struct)
 			{
 				throw IlEvaluationException.Unknown($"a pointer to a {slot.Type} for {method}");

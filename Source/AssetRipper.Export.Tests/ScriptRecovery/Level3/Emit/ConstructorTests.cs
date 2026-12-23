@@ -132,6 +132,37 @@ internal class ConstructorTests
 		}
 	}
 
+	/// <summary>
+	/// <c>private int[] numbers = new int[6];</c>
+	/// </summary>
+	[Test]
+	public async Task AnArrayWithoutValuesIsAnInitializer()
+	{
+		ManagedType array = Game.Model.GetArrayType(Game.Int32);
+		ManagedField numbers = fixture.AddField(towerType.Definition!, "numbers", array);
+		ManagedMethod constructor = AddConstructor();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(FindReason(0)).IsNull();
+			await Assert.That(FindReason(1)).IsNotNull().Because("a part of the values is no expression");
+		}
+
+		StubReason? FindReason(int count)
+		{
+			return fixture.FindReason(EmissionFixture.Lift(constructor, (terms, recorder) =>
+			{
+				Term created = recorder.AllocateArray(0, array, terms.Constant(6, 32));
+				for (int i = 0; i < count; i++)
+				{
+					recorder.Store(0, terms.ElementAddress(created, terms.Constant((UInt128)i, 32), Game.Int32), Game.Int32, terms.Constant(3, 32));
+				}
+				recorder.Store(0, terms.FieldAddress(terms.Argument(0, towerType), numbers), array, created);
+				return recorder.Call(0, entityConstructor, [terms.Argument(0, towerType)]);
+			}));
+		}
+	}
+
 	[Test]
 	public async Task InitializersNeedASingleConstructor()
 	{

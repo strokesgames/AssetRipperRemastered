@@ -91,6 +91,14 @@ internal sealed class StructureExpressions
 	}
 
 	/// <summary>
+	/// Whether a structure has to be put together from values that are in different places.
+	/// </summary>
+	public bool IsAssembled(Term value, ManagedType type)
+	{
+		return value.Kind is TermKind.Aggregate && !builder.HasLocal(value) && FindPart(value, type) is null && FindLocation(value, type) is null;
+	}
+
+	/// <summary>
 	/// The constructor call that makes a structure from its parts, or null if there is none that C# could have here.
 	/// </summary>
 	private (ManagedMethod Constructor, ImmutableArray<Term> Arguments)? FindConstructor(Term value, ManagedType type)
@@ -263,13 +271,31 @@ internal sealed class StructureExpressions
 				continue;
 			}
 			Term part = field.Type.Kind is ManagedTypeKind.Struct ? builder.Terms.Aggregate(field.Type, parts) : parts[0];
+			ManagedMethod? setter = rules.FindAccessor(field, true);
+			if (setter is null)
+			{
+				rules.CheckWrite(field, null, field.Owner);
+			}
+			else
+			{
+				rules.CheckCall(setter, field.Owner);
+			}
 			if (field.Type.Kind is ManagedTypeKind.Struct && !HasExpression(part, field.Type))
 			{
+				if (setter is not null)
+				{
+					// The property gives a copy of the structure, so the source could not fill it.
+					throw new StubException(StubReason.CompilerGeneratedMember, field.ToString());
+				}
 				AddStores(steps, part, field.Type, local, path.Add(field));
 				continue;
 			}
-			rules.CheckWrite(field, null, field.Owner);
 			ImmutableArray<CilInstruction> target = [LoadAddress(local), .. path.Select(f => new CilInstruction(CilOpCodes.Ldflda, MemberReferences.GetOperand(f)))];
+			if (setter is not null)
+			{
+				steps.Add(new IlExpression([new IlExpression([], target), builder.Build(part, field.Type)], new InlinedCall(CilOpCodes.Call, MemberReferences.GetOperand(setter))));
+				continue;
+			}
 			steps.Add(new IlExpression([new IlExpression([], target), builder.Build(part, field.Type)], new CilInstruction(CilOpCodes.Stfld, MemberReferences.GetOperand(field))));
 		}
 	}
