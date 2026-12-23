@@ -15,6 +15,8 @@ internal interface IBodyPlanner
 	/// <summary>
 	/// Plans the body of a method.
 	/// </summary>
+	/// <param name="method">The method.</param>
+	/// <param name="isPlain">Whether loops stay as they are in the machine code, which is easier to prove.</param>
 	/// <exception cref="StubException">The method has no counterpart in C#. The reason names what is missing.</exception>
-	BodyPlan Plan(LiftedMethod method);
+	BodyPlan Plan(LiftedMethod method, bool isPlain = false);
 }

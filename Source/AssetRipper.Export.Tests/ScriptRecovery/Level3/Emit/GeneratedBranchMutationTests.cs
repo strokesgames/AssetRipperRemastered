@@ -28,13 +28,10 @@ internal class GeneratedBranchMutationTests
 		["Strike: exchange 10"] = "both instructions are ret",
 		["Score: exchange 10"] = "the order of the operands of an addition does not matter",
 		["Score: exchange 14"] = "the order of the operands of a product does not matter",
-		["Sum: exchange 8"] = "both locals start with 0",
-		["Sum: exchange 11"] = "the order of the operands of an addition does not matter",
-		["Sum: exchange 15"] = "the order of the operands of an addition does not matter",
+		["Sum: exchange 1"] = "both locals start with 0",
+		["Sum: exchange 8"] = "the order of the operands of an addition does not matter",
+		["Sum: exchange 12"] = "the order of the operands of an addition does not matter",
 		["TotalHealth: exchange 4"] = "the order of the two sides of an equality does not matter",
-		["TotalHealth: exchange 16"] = "the order of the two sides of an equality does not matter",
-		["TotalHealth: 7 brtrue.s 20 -> brtrue.s 16"] = "null is compared with null again",
-		["TotalHealth: 19 brfalse.s 8 -> brfalse.s 4"] = "the object is compared with null again",
 	};
 
 	[Test]

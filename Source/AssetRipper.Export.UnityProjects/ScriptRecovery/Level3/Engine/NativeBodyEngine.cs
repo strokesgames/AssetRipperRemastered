@@ -50,6 +50,11 @@ internal sealed class NativeBodyEngine
 			lifted = Lift(method);
 			GeneratedBody body = generator.Generate(lifted);
 			CheckResult result = checker.Check(lifted, body);
+			if (!result.IsAccepted && body.HasChangedLoops)
+			{
+				body = generator.Generate(lifted, true);
+				result = checker.Check(lifted, body);
+			}
 			return result.IsAccepted
 				? RecoveryOutcome.Recovered(body, [.. lifted.Blocks.SelectMany(b => b.Effects).Where(e => e.Kind is EffectKind.Call or EffectKind.VirtualCall).Select(e => e.Evidence)])
 				: RecoveryOutcome.Stub(StubReason.ProofFailed, ProofObligations.GetText(result.Obligation), lifted);

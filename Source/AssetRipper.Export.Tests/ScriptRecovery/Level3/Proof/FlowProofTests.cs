@@ -454,6 +454,41 @@ internal class FlowProofTests
 		return Refuse(mistake, obligation, sample with { Code = sample.Code.SetItem(index, instruction) });
 	}
 
+	/// <summary>
+	/// A local can hold what is in memory at the start of a block, but only there and only what is there at that moment.
+	/// </summary>
+	[Test]
+	public async Task ClaimsAboutMemoryAreChecked()
+	{
+		ProofSample follow = flow.Follow(false);
+		ManagedField target = game.FindField("Unit", "target");
+		ManagedField current = game.FindField("Registry", "current");
+
+		using (Assert.Multiple())
+		{
+			await Accept(follow);
+			await RefuseClaim("reads another field", ProofObligation.SameLocals, t => t.Load(t.Memory(1, 0), t.FieldAddress(null, current), game.Unit));
+			await RefuseClaim("holds the object itself", ProofObligation.SameLocals, t => t.Argument(0, game.Unit));
+			await RefuseClaim("reads the field of the target", ProofObligation.SameLocals, t => Read(t, t.Memory(1, 0), Read(t, t.Memory(1, 0), t.Argument(0, game.Unit))));
+			await RefuseClaim("reads the memory of another block", ProofObligation.WitnessShape, t => Read(t, t.Memory(2, 0), t.Argument(0, game.Unit)));
+			await RefuseClaim("reads the memory of the start", ProofObligation.WitnessShape, t => Read(t, t.Memory(0, 0), t.Argument(0, game.Unit)));
+			await RefuseClaim("reads the memory after a call", ProofObligation.WitnessShape, t => Read(t, t.Memory(1, 1), t.Argument(0, game.Unit)));
+			await RefuseClaim("reads the memory after a store", ProofObligation.WitnessShape, t => Read(t, t.MemoryUpdate(t.Memory(1, 0), t.FieldAddress(t.Argument(0, game.Unit), target), game.Unit, t.Argument(0, game.Unit)), Read(t, t.Memory(1, 0), t.Argument(0, game.Unit))));
+			await Refuse("has read the field before it was changed", ProofObligation.SameLocals, flow.Follow(true));
+		}
+
+		Term Read(TermFactory terms, Term memory, Term unit)
+		{
+			return terms.Load(memory, terms.FieldAddress(unit, target), game.Unit);
+		}
+
+		Task RefuseClaim(string mistake, ProofObligation obligation, Func<TermFactory, Term> claim)
+		{
+			return Refuse(mistake, obligation, follow with { CutPoints = t => follow.CutPoints(t).SetItem(1, new CutPoint(1, 3, [new LocalBinding(0, claim(t))])) });
+		}
+	}
+
+
 	private async Task Refuse(string mistake, ProofObligation obligation, ProofSample sample)
 	{
 		CheckResult result = Check(sample);

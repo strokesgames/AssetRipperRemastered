@@ -1,4 +1,3 @@
-using AsmResolver.DotNet.Signatures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
@@ -103,24 +102,16 @@ internal sealed class SharedValues
 		{
 			return (ManagedType)term.Tag!;
 		}
-		bool isInteger = term.Kind is (>= TermKind.Linear and <= TermKind.ShiftRightSigned) or TermKind.ConvertFloatToSigned;
-		bool isFloat = term.Kind is (>= TermKind.FloatAdd and <= TermKind.FloatFunction) or TermKind.ConvertFloat or TermKind.ConvertSignedToFloat;
-		if (uses.GetValueOrDefault(term) < 2 || (!isInteger && !isFloat))
+		if (uses.GetValueOrDefault(term) < 2)
 		{
 			return null;
 		}
-		CorLibTypeFactory types = model.Context.CorLibTypeFactory;
-		CorLibTypeSignature? type = (isFloat, term.Width) switch
+		return term.Kind switch
 		{
-			(true, 32) => types.Single,
-			(true, 64) => types.Double,
-			(false, 8) => types.Byte,
-			(false, 16) => types.UInt16,
-			(false, 32) => types.Int32,
-			(false, 64) => types.Int64,
-			_ => null,
+			(>= TermKind.Linear and <= TermKind.ShiftRightSigned) or TermKind.ConvertFloatToSigned when term.Width > 1 => NumberTypes.Get(model, term.Width, false),
+			TermKind.IfThenElse when term.Width > 1 => NumberTypes.FindChoice(model, term),
+			_ => NumberTypes.IsFloat(term.Kind) ? NumberTypes.Get(model, term.Width, true) : null,
 		};
-		return type is null ? null : model.GetManagedType(type);
 	}
 
 	/// <summary>

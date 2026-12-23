@@ -49,6 +49,6 @@ internal sealed class IlWriter : IBodyWriter
 			new BlockWriter(model, plan.Method, rules, block, locals, variables, labels, assembler, emptyCalls).Write(i + 1 < plan.Order.Length ? plan.Order[i + 1] : null);
 		}
 		body.Instructions.AddRange(assembler.Instructions);
-		return new GeneratedBody(body, new Witness([.. plan.Claims.Select(c => new CutPoint(c.Block, starts[c.Place], c.Locals))], plan.Variables, [.. emptyCalls], [.. Enumerable.Range(0, assembler.Count).Where(i => assembler.Instructions[i] is InlinedCall)]));
+		return new GeneratedBody(body, new Witness([.. plan.Claims.Select(c => new CutPoint(c.Block, starts[c.Place], c.Locals))], plan.Variables, [.. emptyCalls], [.. Enumerable.Range(0, assembler.Count).Where(i => assembler.Instructions[i] is InlinedCall)]), plan.HasChangedLoops);
 	}
 }

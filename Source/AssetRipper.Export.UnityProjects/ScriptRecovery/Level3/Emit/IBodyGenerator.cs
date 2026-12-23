@@ -14,6 +14,8 @@ internal interface IBodyGenerator
 	/// <summary>
 	/// Generates the body of a method.
 	/// </summary>
+	/// <param name="method">The method.</param>
+	/// <param name="isPlain">Whether loops stay as they are in the machine code, which is easier to prove.</param>
 	/// <exception cref="StubException">The method has no counterpart in C#. The reason names what is missing.</exception>
-	GeneratedBody Generate(LiftedMethod method);
+	GeneratedBody Generate(LiftedMethod method, bool isPlain = false);
 }

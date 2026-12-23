@@ -100,11 +100,11 @@ internal static class WitnessRules
 	}
 
 	/// <summary>
-	/// Whether a value depends only on the parameters of a block and on what never changes.
+	/// Whether a value depends only on the parameters of a block, on the memory at its start and on what never changes.
 	/// </summary>
 	private static bool IsKnownOnEntry(int block, Term term, HashSet<Term> visited)
 	{
-		if (term.Contains(TermContents.Inexpressible | TermContents.Load))
+		if (term.Contains(TermContents.Inexpressible))
 		{
 			return false;
 		}
@@ -114,7 +114,9 @@ internal static class WitnessRules
 		}
 		return term.Kind switch
 		{
-			TermKind.Result or TermKind.Memory => false,
+			TermKind.Result or TermKind.MemoryUpdate => false,
+			// Only the memory at the start of the block. Both sides have the same one when they come there.
+			TermKind.Memory => term.Value == (UInt128)block << 32,
 			TermKind.Symbol => term.Value >> 32 == (UInt128)block,
 			_ => term.Arguments.All(a => IsKnownOnEntry(block, a, visited)),
 		};

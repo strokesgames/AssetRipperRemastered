@@ -49,6 +49,30 @@ internal class NativeBodyEngineTests
 		}
 	}
 
+	/// <summary>
+	/// A body whose loops look nicer is worth a try, but the plain one counts if that fails.
+	/// </summary>
+	[Test]
+	public async Task ABodyWithChangedLoopsHasAPlainOneBehindIt()
+	{
+		SampleParts parts = new(game);
+		parts.HasChangedLoops = true;
+		RecoveryOutcome outcome = Recover(parts);
+		SampleParts others = new(game);
+		others.HasChangedLoops = true;
+		others.Result = CheckResult.Rejected(ProofObligation.SameEffects, "a store is missing");
+		RecoveryOutcome refused = Recover(others);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(outcome.IsRecovered).IsTrue();
+			await Assert.That(outcome.Body!.HasChangedLoops).IsFalse();
+			await Assert.That(parts.GeneratedCount).IsEqualTo(2);
+			await Assert.That(refused.Reason).IsEqualTo(StubReason.ProofFailed);
+			await Assert.That(others.GeneratedCount).IsEqualTo(2);
+		}
+	}
+
 	[Test]
 	public async Task AReasonFromAPartIsKept()
 	{
@@ -210,6 +234,11 @@ internal class NativeBodyEngineTests
 
 		public bool IsMalformed { get; set; }
 
+		/// <summary>
+		/// Whether the first body has changed loops, which are refused here.
+		/// </summary>
+		public bool HasChangedLoops { get; set; }
+
 		public int GeneratedCount { get; private set; }
 
 		public SampleParts(SampleGame game)
@@ -226,15 +255,17 @@ internal class NativeBodyEngineTests
 			return IsMalformed ? new LiftedMethod(method, terms, [], []) : Find(method).Lift(terms);
 		}
 
-		public GeneratedBody Generate(LiftedMethod method)
+		public GeneratedBody Generate(LiftedMethod method, bool isPlain = false)
 		{
 			GeneratedCount++;
-			return Find(method.Method).Generate();
+			return Find(method.Method).Generate() with { HasChangedLoops = HasChangedLoops && !isPlain };
 		}
 
 		public CheckResult Check(LiftedMethod method, GeneratedBody body)
 		{
-			return CheckFailure is null ? Result : throw CheckFailure;
+			return CheckFailure is not null ? throw CheckFailure
+				: body.HasChangedLoops ? CheckResult.Rejected(ProofObligation.CutCycles, "a loop has no cut point")
+				: Result;
 		}
 
 		private SampleMethod Find(ManagedMethod method)

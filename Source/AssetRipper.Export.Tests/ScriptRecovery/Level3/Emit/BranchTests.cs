@@ -19,8 +19,8 @@ internal class BranchTests
 	[Arguments("Smaller", "if (P_0 > P_1)\n{\nreturn P_1;\n}\nreturn P_0;")]
 	[Arguments("Strike", "if (P_0 != null && P_0.alive)\n{\nP_0.SetHealth(5);\n}")]
 	[Arguments("Score", "int health = P_0.GetHealth();\nint num = ((!P_1) ? (health + 5) : (health - 10));\nreturn num * 3;")]
-	[Arguments("Sum", "int num;\nif (P_0 <= 0)\n{\nnum = 0;\n}\nelse\n{\nnum = 0;\nint num2 = 0;\ndo\n{\nnum += num2;\nnum2++;\n}\nwhile (num2 < P_0);\n}\nreturn num;")]
-	[Arguments("TotalHealth", "int num = 0;\nUnit unit = P_0;\nif (unit != null)\n{\ndo\n{\nnum += unit.health;\nunit = unit.target;\n}\nwhile (unit != null);\n}\nreturn num;")]
+	[Arguments("Sum", "int num = 0;\nfor (int i = 0; i < P_0; i++)\n{\nnum += i;\n}\nreturn num;")]
+	[Arguments("TotalHealth", "int num = 0;\nfor (Unit unit = P_0; unit != null; unit = unit.target)\n{\nnum += unit.health;\n}\nreturn num;")]
 	[Arguments("Repeat", "int num = P_1;\nint num2 = 0;\ndo\n{\nnum2 += P_0.GetHealth();\nnum--;\n}\nwhile (num > 0);\nreturn num2;")]
 	[Arguments("AnyAlive", "if (P_0.alive)\n{\nreturn true;\n}\nreturn P_1.alive;")]
 	[Arguments("Clear", "if (P_0)\n{\nRegistry.size = 0;\n}")]
@@ -115,6 +115,25 @@ internal class BranchTests
 		string source = fixture.Print(lifted);
 
 		await Assert.That(source).IsEqualTo("if (!P_1)\n{\nreturn 0;\n}\nreturn P_0.health + P_0.GetHealth();");
+	}
+
+	/// <summary>
+	/// A compiler can choose between two values without a branch. The source has a variable if the choice is used twice.
+	/// </summary>
+	[Test]
+	public async Task ChoiceThatIsUsedTwiceIsMadeOnce()
+	{
+		ManagedType number = Game.Model.GetManagedType(Game.Scripts.CorLibTypeFactory.Single);
+		ManagedMethod method = fixture.AddMethod("Run", number, number, Game.Boolean);
+
+		string source = fixture.Print(EmissionFixture.Lift(method, (t, r) =>
+		{
+			Term half = t.FloatOperation(TermKind.FloatMultiply, t.Argument(1, number), t.Constant(BitConverter.SingleToUInt32Bits(0.5f), 32));
+			Term choice = t.IfThenElse(t.IsZero(t.Argument(2, Game.Boolean)), t.Constant(BitConverter.SingleToUInt32Bits(1f), 32), half);
+			return t.FloatOperation(TermKind.FloatMultiply, choice, choice);
+		}));
+
+		await Assert.That(source).IsEqualTo("float num = ((!P_1) ? 1f : (P_0 * 0.5f));\nreturn num * num;");
 	}
 
 	private static LiftedBlock CreateBlock(int index, BlockExit exit, params ImmutableArray<Term> parameters)

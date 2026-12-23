@@ -37,10 +37,29 @@ internal sealed class BodyPlanner : IBodyPlanner
 	}
 
 	/// <inheritdoc/>
-	public BodyPlan Plan(LiftedMethod method)
+	public BodyPlan Plan(LiftedMethod method, bool isPlain = false)
 	{
 		IReadOnlySet<ManagedMethod> calls = CalleeReplay.FindCalls(method);
 		method = EdgeConditions.Apply(inlinedCalls.Restore(method, calls));
+		if (!isPlain && LoopConditions.Apply(method) is { } changed && changed != method)
+		{
+			try
+			{
+				return Plan(changed, calls, method.Blocks.Length) with { HasChangedLoops = true };
+			}
+			catch (StubException)
+			{
+				// The loops can stay as they are.
+			}
+		}
+		return Plan(method, calls, method.Blocks.Length);
+	}
+
+	/// <param name="method">The method.</param>
+	/// <param name="calls">The methods that the machine code calls.</param>
+	/// <param name="count">The number of blocks of the machine code. Those behind them have no counterpart there.</param>
+	private BodyPlan Plan(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, int count)
+	{
 		LateChecks? checks = null;
 		int moves = 0;
 		int initializations = 0;
@@ -48,7 +67,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 		{
 			try
 			{
-				BodyPlan plan = PlanStatements(method);
+				BodyPlan plan = PlanStatements(method, count);
 				// The machine code is ahead of the IL at the start of a block that got a check from the one before.
 				return checks is null ? plan : plan with { Claims = plan.Claims.RemoveAll(c => checks.Blocks.Contains(c.Block)) };
 			}
@@ -73,7 +92,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 		}
 	}
 
-	private BodyPlan PlanStatements(LiftedMethod method)
+	private BodyPlan PlanStatements(LiftedMethod method, int count)
 	{
 		foreach (LiftedBlock block in method.Blocks)
 		{
@@ -98,7 +117,8 @@ internal sealed class BodyPlanner : IBodyPlanner
 		{
 			constructors.CheckBehindBranch(method.Method, block.Statements);
 		}
-		return new BodyPlan(method, locals.Types, [.. variables.Select((v, i) => new VariableBinding(v.Index, i))], [.. blocks], BlockOrder.Find(method), BlockClaims.Find(method, blocks), rules);
+		ImmutableArray<int> order = BlockOrder.Find(method);
+		return new BodyPlan(method, locals.Types, [.. variables.Select((v, i) => new VariableBinding(v.Index, i))], [.. blocks], order, BlockClaims.Find(method, blocks, order, count), rules);
 	}
 
 	private static void CheckEffect(Effect effect)

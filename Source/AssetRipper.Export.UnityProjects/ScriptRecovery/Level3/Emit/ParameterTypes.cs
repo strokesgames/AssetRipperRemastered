@@ -1,4 +1,3 @@
-using AsmResolver.DotNet.Signatures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
@@ -121,7 +120,9 @@ internal sealed class ParameterTypes
 		{
 			return type;
 		}
-		return IsFloat(value.Kind) ? GetNumberType(value.Width, true) : null;
+		return NumberTypes.IsFloat(value.Kind) ? GetNumberType(value.Width, true)
+			: value.Kind is TermKind.IfThenElse ? FindType(value.Arguments[1]) ?? FindType(value.Arguments[2])
+			: null;
 	}
 
 	/// <summary>
@@ -169,7 +170,7 @@ internal sealed class ParameterTypes
 			}
 			if (visited.Add(term))
 			{
-				bool isFloat = IsFloat(term.Kind) && term.Kind is not TermKind.ConvertSignedToFloat || term.Kind is (>= TermKind.FloatEqual and <= TermKind.FloatUnordered) or TermKind.ConvertFloatToSigned;
+				bool isFloat = NumberTypes.IsFloat(term.Kind) && term.Kind is not TermKind.ConvertSignedToFloat || term.Kind is (>= TermKind.FloatEqual and <= TermKind.FloatUnordered) or TermKind.ConvertFloatToSigned;
 				foreach (Term operand in TermLeaves.GetOperands(term))
 				{
 					Visit(operand, isFloat ? GetNumberType(operand.Width, true) : null);
@@ -189,24 +190,7 @@ internal sealed class ParameterTypes
 
 	private ManagedType GetNumberType(int width, bool isFloat)
 	{
-		CorLibTypeFactory factory = model.Context.CorLibTypeFactory;
-		CorLibTypeSignature type = (isFloat, width) switch
-		{
-			(true, 32) => factory.Single,
-			(true, 64) => factory.Double,
-			(false, 1) => factory.Boolean,
-			(false, 8) => factory.Byte,
-			(false, 16) => factory.UInt16,
-			(false, 32) => factory.Int32,
-			(false, 64) => factory.Int64,
-			_ => throw new StubException(StubReason.NotExpressible, $"variable with {width} bits"),
-		};
-		return model.GetManagedType(type);
-	}
-
-	private static bool IsFloat(TermKind kind)
-	{
-		return kind is (>= TermKind.FloatAdd and <= TermKind.FloatSquareRoot) or TermKind.ConvertFloat or TermKind.ConvertSignedToFloat;
+		return NumberTypes.Get(model, width, isFloat) ?? throw new StubException(StubReason.NotExpressible, $"variable with {width} bits");
 	}
 
 	private static (int Block, int Position) GetPosition(Term parameter)

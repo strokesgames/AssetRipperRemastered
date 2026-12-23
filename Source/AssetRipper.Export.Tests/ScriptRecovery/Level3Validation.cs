@@ -34,7 +34,6 @@ internal class Level3Validation
 		new("System.String Corpus.Core.MathUtil::Classify(System.Int32)", DivisionByConstant, "2022.3.62f3 Windows"),
 		new("System.Int32 Corpus.Core.MathUtil::CollatzSteps(System.Int32)", "half of a number that is known to be even is a shift, and the number of rounds is tested before it is increased", "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1"),
 		new("System.Int32 Corpus.Core.MathUtil::Clamp(System.Int32, System.Int32, System.Int32)", "a number that is neither less nor greater than the limit is the limit", "6000.0.79f1", "6000.3.1f1"),
-		new("System.Void DropdownSample::OnButtonClick()", "it reads a field after the getter of another object and not before it, and the getter only returns a field", "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1"),
 		new("System.Void TMPro.Examples.Benchmark04::Start()", DivisionByConstant, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1"),
 		new("System.Boolean TMPro.Examples.Benchmark01+<Start>d__10::MoveNext()", DivisionByConstant, "2022.3.62f3 Windows"),
 		new("System.Boolean TMPro.Examples.Benchmark01_UGUI+<Start>d__10::MoveNext()", DivisionByConstant, "2022.3.62f3 Windows"),
@@ -56,11 +55,11 @@ internal class Level3Validation
 	/// </summary>
 	private static readonly Dictionary<(string Version, bool IsWindows), int> ExpectedCounts = new()
 	{
-		[("2021.3.58f1", false)] = 408,
-		[("2022.3.62f3", false)] = 412,
-		[("2022.3.62f3", true)] = 389,
-		[("6000.0.79f1", false)] = 399,
-		[("6000.3.1f1", false)] = 347,
+		[("2021.3.58f1", false)] = 414,
+		[("2022.3.62f3", false)] = 418,
+		[("2022.3.62f3", true)] = 410,
+		[("6000.0.79f1", false)] = 406,
+		[("6000.3.1f1", false)] = 354,
 	};
 
 	[Test]

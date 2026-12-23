@@ -20,7 +20,7 @@ internal class InlinedMethodTests
 	/// <summary>
 	/// The samples with loops. A call has no place for the cut points that a loop needs.
 	/// </summary>
-	private static readonly string[] Loops = ["Sum", "Fibonacci", "Digits", "Drain", "Serve", "Pairs"];
+	private static readonly string[] Loops = ["Sum", "Fibonacci", "Digits", "Drain", "Follow", "Serve", "Pairs"];
 
 	[Test]
 	public async Task ACallIsTheCodeOfItsMethod()

@@ -24,19 +24,29 @@ internal static class BlockClaims
 	/// <summary>
 	/// The places for a method whose blocks are planned.
 	/// </summary>
+	/// <param name="method">The method.</param>
+	/// <param name="blocks">Its blocks.</param>
+	/// <param name="order">The blocks that are written.</param>
+	/// <param name="count">The number of blocks that the machine code has, too.</param>
 	/// <exception cref="UnusedCheckException">A check has no place in the source yet.</exception>
-	public static ImmutableArray<PlannedClaim> Find(LiftedMethod method, IReadOnlyList<PlannedBlock> blocks)
+	public static ImmutableArray<PlannedClaim> Find(LiftedMethod method, IReadOnlyList<PlannedBlock> blocks, ImmutableArray<int> order, int count)
 	{
-		HashSet<int> used = UnusedBlocks.FindUsed(method.Blocks);
-		PlannedClaim?[] claims = [.. blocks.Select(b => used.Contains(b.Block.Index) ? new PlannedClaim(b.Block.Index, b.Block.Index, b.Locals) : null)];
-		foreach (PlannedBlock block in blocks.Where(b => !b.DeferredChecks.IsEmpty))
+		PlannedClaim?[] claims = [.. blocks.Select(b => b.Block.Index < count && order.Contains(b.Block.Index) ? new PlannedClaim(b.Block.Index, b.Block.Index, b.Locals) : null)];
+		foreach (PlannedBlock block in blocks.Where(b => b.Block.Index < count))
 		{
 			LiftedBlock source = block.Block;
-			// The checks are the last effects of the block.
-			int first = source.Effects.Length - block.DeferredChecks.Length;
-			for (int i = 0; i < block.DeferredChecks.Length; i++)
+			// A block of checks before a loop is not written at all if the loop starts with its condition.
+			bool isLeftOut = !order.Contains(source.Index) && source.Effects.All(e => e.Kind is EffectKind.NullCheck);
+			ImmutableArray<Term> checks = isLeftOut ? [.. source.Effects.Select(e => e.Arguments[0])] : block.DeferredChecks;
+			if (checks.IsEmpty)
 			{
-				if (!IsCheckedNext(blocks, source, block.DeferredChecks[i], MaximumDepth))
+				continue;
+			}
+			// The checks are the last effects of the block.
+			int first = source.Effects.Length - checks.Length;
+			for (int i = 0; i < checks.Length; i++)
+			{
+				if (!IsCheckedNext(method.Terms, blocks, source, checks[i], MaximumDepth))
 				{
 					throw new UnusedCheckException(source.Index, first + i, StubReason.NullCheckWithoutSource, null);
 				}
@@ -63,19 +73,24 @@ internal static class BlockClaims
 	/// <summary>
 	/// Whether the statements check a reference on every way out of a block before they do anything else.
 	/// </summary>
-	private static bool IsCheckedNext(IReadOnlyList<PlannedBlock> blocks, LiftedBlock block, Term reference, int depth)
+	private static bool IsCheckedNext(TermFactory terms, IReadOnlyList<PlannedBlock> blocks, LiftedBlock block, Term reference, int depth)
 	{
 		return depth > 0 && !block.Exit.Edges.IsEmpty && block.Exit.Edges.All(edge =>
 		{
 			PlannedBlock target = blocks[edge.Target];
-			// The reference has the names of the parameters that get it, and an argument of the method keeps its own.
-			List<Term> names = [.. target.Block.Parameters.Where((_, i) => edge.Arguments[i] == reference)];
-			if (reference.Kind is TermKind.Argument)
+			// The reference has the names of the parameters that get it. If it was read from memory, the next block can read it again.
+			Dictionary<Term, Term> passed = [];
+			for (int i = 0; i < edge.Arguments.Length; i++)
 			{
-				names.Add(reference);
+				passed.TryAdd(edge.Arguments[i], target.Block.Parameters[i]);
+			}
+			List<Term> names = [.. target.Block.Parameters.Where((_, i) => edge.Arguments[i] == reference)];
+			if (new TermMove(terms, block, terms.Memory(edge.Target, 0), passed).Move(reference) is { } name)
+			{
+				names.Add(name);
 			}
 			return names.Any(n => target.FirstChecks.Contains(n))
-				|| (target.Block.Effects.IsEmpty && names.Any(n => IsCheckedNext(blocks, target.Block, n, depth - 1)));
+				|| (target.Block.Effects.IsEmpty && names.Any(n => IsCheckedNext(terms, blocks, target.Block, n, depth - 1)));
 		});
 	}
 

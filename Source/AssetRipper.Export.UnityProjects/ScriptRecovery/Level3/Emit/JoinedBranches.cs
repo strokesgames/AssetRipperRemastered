@@ -60,7 +60,7 @@ internal sealed class JoinedBranches
 	public GeneratedBody Restore(GeneratedBody body)
 	{
 		Witness witness = body.Witness;
-		return new GeneratedBody(body.Body, new Witness([.. witness.CutPoints.Select(Restore)], witness.Variables, witness.EmptyCalls, witness.InlinedCalls));
+		return body with { Witness = new Witness([.. witness.CutPoints.Select(Restore)], witness.Variables, witness.EmptyCalls, witness.InlinedCalls) };
 	}
 
 	private CutPoint Restore(CutPoint point)

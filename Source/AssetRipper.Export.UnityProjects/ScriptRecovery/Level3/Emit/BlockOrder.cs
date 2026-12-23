@@ -41,7 +41,7 @@ internal static class BlockOrder
 			positions[order[i]] = i;
 		}
 		List<int>[] predecessors = [.. Enumerable.Range(0, count).Select(_ => new List<int>())];
-		foreach (LiftedBlock block in method.Blocks)
+		foreach (LiftedBlock block in order.Select(i => method.Blocks[i]))
 		{
 			foreach (BlockEdge edge in block.Exit.Edges)
 			{
@@ -49,7 +49,7 @@ internal static class BlockOrder
 			}
 		}
 		int[] dominators = FindDominators(order, positions, predecessors);
-		foreach (LiftedBlock block in method.Blocks)
+		foreach (LiftedBlock block in order.Select(i => method.Blocks[i]))
 		{
 			foreach (int header in block.Exit.Edges.Select(e => e.Target).Distinct())
 			{

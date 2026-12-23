@@ -18,11 +18,15 @@ internal sealed class BodyGenerator : IBodyGenerator
 	}
 
 	/// <inheritdoc/>
-	public GeneratedBody Generate(LiftedMethod method)
+	public GeneratedBody Generate(LiftedMethod method, bool isPlain = false)
 	{
 		GeneratedBody body = JoinedBranches.TryRun(method) is { } joined
-			? joined.Origin.Restore(writer.Write(planner.Plan(joined.Method)))
-			: writer.Write(planner.Plan(method));
-		return ClosureRules.FindProblem(body.Body) is { } problem ? throw new StubException(StubReason.CompilerGeneratedMember, problem) : body;
+			? joined.Origin.Restore(writer.Write(planner.Plan(joined.Method, isPlain)))
+			: writer.Write(planner.Plan(method, isPlain));
+		if (ClosureRules.FindProblem(body.Body) is not { } problem)
+		{
+			return body;
+		}
+		return body.HasChangedLoops ? Generate(method, true) : throw new StubException(StubReason.CompilerGeneratedMember, problem);
 	}
 }

@@ -25,12 +25,14 @@ internal sealed class BlockJoin
 	private readonly int block;
 	private readonly BlockEntry? previous;
 	private readonly ImmutableArray<BlockWay> ways;
+	private readonly bool canReadAgain;
 	private readonly ImmutableArray<StackVariable> variables;
 	private readonly List<KnownPart> parts = [];
 	private readonly List<(BlockParameter Parameter, Term[] Values)> parameters = [];
 
-	private BlockJoin(LiftingContext context, int block, ImmutableArray<BlockWay> ways, BlockEntry? previous)
+	private BlockJoin(LiftingContext context, int block, ImmutableArray<BlockWay> ways, BlockEntry? previous, bool canReadAgain)
 	{
+		this.canReadAgain = canReadAgain;
 		this.context = context;
 		this.block = block;
 		this.ways = ways;
@@ -46,14 +48,15 @@ internal sealed class BlockJoin
 	/// <param name="block">The number of the block, for its parameters.</param>
 	/// <param name="edges">The ways, at least one.</param>
 	/// <param name="previous">What was known before, or null for the first time.</param>
-	public static BlockEntry Run(LiftingContext context, int block, IEnumerable<FlowEdge> edges, BlockEntry? previous)
+	/// <param name="canReadAgain">Whether a value that every way has read from the same place is the one that is there now.</param>
+	public static BlockEntry Run(LiftingContext context, int block, IEnumerable<FlowEdge> edges, BlockEntry? previous, bool canReadAgain = false)
 	{
 		List<BlockWay> ways = [.. edges.Select(e => new BlockWay(context, e))];
 		if (previous is not null)
 		{
 			ways.Add(new BlockWay(context, previous));
 		}
-		return new BlockJoin(context, block, [.. ways], previous).Run();
+		return new BlockJoin(context, block, [.. ways], previous, canReadAgain).Run();
 	}
 
 	private BlockEntry Run()
@@ -100,6 +103,7 @@ internal sealed class BlockJoin
 		{
 			Term[] low = [.. values.Select(v => terms.Truncate(v, width))];
 			Term? value = Array.TrueForAll(low, v => v == low[0]) && context.IsPortable(low[0]) ? low[0]
+				: canReadAgain && FindInMemory(low) is { } current ? current
 				: Array.Exists(low, v => v.Contains(TermContents.Inexpressible)) ? null
 				: AddParameter(location, low, width);
 			if (value is not null)
@@ -109,6 +113,47 @@ internal sealed class BlockJoin
 			}
 		}
 		return false;
+	}
+
+	/// <summary>
+	/// The field that a place holds on every way, read at the start of the block, or null.
+	/// </summary>
+	/// <remarks>
+	/// For <c>i &lt; items.Length</c>, a compiler reads the field once before the loop and once at the end of each round. It is always
+	/// the value that the field has when a round starts, which is what the source says.
+	/// </remarks>
+	private Term? FindInMemory(Term[] values)
+	{
+		Term memory = terms.Memory(block, 0);
+		if (values[0].Kind is not TermKind.Load || !IsPath(values[0]))
+		{
+			return null;
+		}
+		Term current = Replace(values[0], memory);
+		for (int i = 0; i < values.Length; i++)
+		{
+			if (Replace(current, ways[i].Memory ?? memory) != values[i])
+			{
+				return null;
+			}
+		}
+		return current;
+
+		bool IsPath(Term term)
+		{
+			return term.Kind is TermKind.Memory or TermKind.MemoryUpdate || context.IsPortable(term) || (term.Kind is TermKind.Load or TermKind.FieldAddress && term.Arguments.All(IsPath));
+		}
+
+		Term Replace(Term term, Term other)
+		{
+			return term.Kind switch
+			{
+				TermKind.Memory or TermKind.MemoryUpdate => other,
+				TermKind.Load => terms.Load(other, Replace(term.Arguments[1], other), (ManagedType)term.Tag!),
+				TermKind.FieldAddress when !term.Arguments.IsEmpty => terms.FieldAddress(Replace(term.Arguments[0], other), (ManagedField)term.Tag!),
+				_ => term,
+			};
+		}
 	}
 
 	/// <summary>

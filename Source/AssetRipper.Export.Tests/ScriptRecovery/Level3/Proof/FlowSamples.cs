@@ -38,7 +38,7 @@ internal sealed class FlowSamples
 	/// </summary>
 	public ImmutableArray<ProofSample> GetAll()
 	{
-		return [Fibonacci(), Digits(), Drain(), Serve(), Pairs(), AreBothPositive(), IsNegative(), Finish(), Restore(), Clamp(), Park()];
+		return [Fibonacci(), Digits(), Drain(), Serve(), Pairs(), AreBothPositive(), IsNegative(), Finish(), Restore(), Clamp(), Park(), Follow(false)];
 	}
 
 	/// <summary><c>static int Fibonacci(int n) { int a = 0, b = 1; for (int i = 0; i &lt; n; i++) { int c = a + b; a = b; b = c; } return a; }</c></summary>
@@ -173,6 +173,62 @@ internal sealed class FlowSamples
 			],
 			[],
 			t => [new CutPoint(0, 0, []), new CutPoint(1, 1, []), new CutPoint(2, 5, []), new CutPoint(3, 8, [])],
+			[]);
+	}
+
+	/// <summary>
+	/// <c>static void Follow(Unit unit, bool more) { Unit target = unit.target; do { target.Tick(); } while (more); }</c>. The compiler
+	/// checks the target before the loop, where the IL has already read it. So the local holds what is in memory there.
+	/// </summary>
+	/// <param name="isCleared">Whether the machine code sets the field to null before it reads it, but the IL behind that.</param>
+	public ProofSample Follow(bool isCleared)
+	{
+		ManagedMethod method = samples.AddMethod("Follow", Void, game.Unit, game.Boolean);
+		ManagedField target = game.FindField("Unit", "target");
+		int start = isCleared ? 6 : 3;
+		return new ProofSample(method,
+			t =>
+			{
+				Term unit = t.Argument(0, game.Unit);
+				Term address = t.FieldAddress(unit, target);
+				Term followed = t.Symbol(2, 0, 64, game.Unit);
+				return ProofSamples.Method(method, t,
+					Block(t, 0, [], [], r =>
+					{
+						r.CheckNotNull(0, unit);
+						if (isCleared)
+						{
+							r.Store(0, address, game.Unit, t.Constant(0, 64));
+						}
+						return BlockExit.Jump(new BlockEdge(1, []));
+					}),
+					Block(t, 1, [], [unit], r =>
+					{
+						Term found = r.Load(address, game.Unit);
+						r.CheckNotNull(0, found);
+						return BlockExit.Jump(new BlockEdge(2, [found]));
+					}),
+					Block(t, 2, [followed], [unit, followed], r =>
+					{
+						r.VirtualCall(0, Tick, [followed]);
+						return BlockExit.Branch(t.IsZero(t.Argument(1, game.Boolean)), new BlockEdge(3, []), new BlockEdge(2, [followed]));
+					}),
+					Block(t, 3, [], [unit], r => BlockExit.Return(null)));
+			},
+			[
+				new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, target.Definition), new(CilOpCodes.Stloc_0),
+				.. isCleared ? [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldnull), new(CilOpCodes.Stfld, target.Definition)] : Array.Empty<CilInstruction>(),
+				new(CilOpCodes.Ldloc_0), new(CilOpCodes.Callvirt, Tick.Definition), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Brtrue_S, start),
+				new(CilOpCodes.Ret),
+			],
+			[game.Unit],
+			t =>
+			[
+				new CutPoint(0, 0, []),
+				new CutPoint(1, start, [new LocalBinding(0, t.Load(t.Memory(1, 0), t.FieldAddress(t.Argument(0, game.Unit), target), game.Unit))]),
+				new CutPoint(2, start, [new LocalBinding(0, t.Symbol(2, 0, 64, game.Unit))]),
+				new CutPoint(3, start + 4, []),
+			],
 			[]);
 	}
 

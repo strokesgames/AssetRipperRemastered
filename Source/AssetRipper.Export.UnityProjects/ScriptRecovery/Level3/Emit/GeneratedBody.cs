@@ -24,4 +24,5 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// </remarks>
 /// <param name="Body">The IL.</param>
 /// <param name="Witness">What the checker needs to know about it.</param>
-internal sealed record GeneratedBody(CilMethodBody Body, Witness Witness);
+/// <param name="HasChangedLoops">Whether another body that is closer to the machine code can be generated.</param>
+internal sealed record GeneratedBody(CilMethodBody Body, Witness Witness, bool HasChangedLoops = false);

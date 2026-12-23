@@ -5,10 +5,11 @@ using System.Collections.Immutable;
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
 /// <summary>
-/// Finds null checks that a compiler has moved out of a loop.
+/// Finds null checks that a compiler has moved to a place before the start of a loop.
 /// </summary>
 /// <remarks>
-/// If an object is the same in every round, one check before the loop is enough. In the source it belongs to the first use in the loop.
+/// If an object is the same in every round, one check before the loop is enough. If it is read again in every round, there is another one
+/// at the end of each round. In the source it belongs to the first use in the loop.
 /// To put it back there, the checks need a block of their own, because only the start of a block can be compared with a place in IL.
 /// </remarks>
 internal static class LoopChecks
@@ -22,7 +23,7 @@ internal static class LoopChecks
 		HashSet<ulong> result = [];
 		foreach (LiftedBlock block in blocks)
 		{
-			if (block.Exit is { Kind: BlockExitKind.Jump, Edges: [BlockEdge edge] } && edge.Target > block.Index
+			if (block.Exit is { Kind: BlockExitKind.Jump, Edges: [BlockEdge edge] }
 				&& blocks.Any(b => b.Index >= edge.Target && b.Exit.Edges.Any(e => e.Target == edge.Target)))
 			{
 				int first = block.Effects.Length;

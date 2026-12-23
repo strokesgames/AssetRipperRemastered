@@ -91,7 +91,7 @@ internal sealed class StatementScheduler
 				throw new StubException(StubReason.WorkLimit);
 			}
 			List<StatementRoot> roots = FindRoots();
-			if (!TryCast() && !TryMoveEarly() && !TryShareValue(roots[0].Last) && !Enumerable.Reverse(roots).Any(TryFill) && !TryStatement(roots, out List<Term> endangered)
+			if (!TryCast() && !TryMoveEarly(roots) && !TryShareValue(roots[0].Last) && !Enumerable.Reverse(roots).Any(TryFill) && !TryStatement(roots, out List<Term> endangered)
 				&& !TryReadAny(endangered, []) && !TryReadAny(FindLoadsBehindCheck(), []) && !TryDeferChecks())
 			{
 				throw CreateException(roots[0]);
@@ -548,9 +548,10 @@ internal sealed class StatementScheduler
 	/// Gives the local of a later block its new value before the block branches, if the value goes there on every way or the branch
 	/// depends on it. That is the end of a loop: <c>sum += i; i++;</c>, and then <c>i</c> is compared.
 	/// </summary>
-	private bool TryMoveEarly()
+	/// <param name="roots">The candidates for the next statement. If only the branch comes next, a call in its condition is behind the new values.</param>
+	private bool TryMoveEarly(List<StatementRoot> roots)
 	{
-		if (position != timeline.End || moves.Length < 2)
+		if (moves.Length < 2 || roots[^1].Last != timeline.End)
 		{
 			return false;
 		}
@@ -566,6 +567,16 @@ internal sealed class StatementScheduler
 	}
 
 	/// <summary>
+	/// Whether a value depends on an effect that has not happened yet.
+	/// </summary>
+	private bool HasLaterResult(Term value)
+	{
+		List<Term> leaves = [];
+		TermLeaves.Collect(value, builder.Locals, [], leaves);
+		return leaves.Any(l => l.Kind is TermKind.Result ? timeline.GetEffect(l) >= position : timeline.GetChecks(l).Any(c => c >= position));
+	}
+
+	/// <summary>
 	/// Gives a local its new value. If another local needs the old one, that one is first.
 	/// </summary>
 	private bool TryMove((ValueLocal Local, Term Value) move, (ValueLocal Local, Term Value)[] candidates, HashSet<ValueLocal> visited)
@@ -574,7 +585,7 @@ internal sealed class StatementScheduler
 		{
 			return false;
 		}
-		if (TryRead(move.Value, move.Local.Type, out _, move.Local))
+		if (!HasLaterResult(move.Value) && TryRead(move.Value, move.Local.Type, out _, move.Local))
 		{
 			return true;
 		}

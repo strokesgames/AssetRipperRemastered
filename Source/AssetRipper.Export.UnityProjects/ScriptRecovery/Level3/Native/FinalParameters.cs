@@ -71,7 +71,7 @@ internal sealed class FinalParameters
 				// It can still follow from a parameter, but nobody uses the place if nobody needs that.
 				if (CanKeep(part.Value))
 				{
-					parts.Add(part with { Value = terms.Substitute(part.Value, whole) });
+					parts.Add(part with { Value = terms.Substitute(part.Value, replacements) });
 				}
 			}
 			else if (whole.Count > 0 && whole.ContainsKey(symbol))
