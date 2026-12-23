@@ -52,6 +52,7 @@ internal sealed class RuntimeFunctions
 			AddChain(symbols.FindExport(export), function, argumentCount);
 		}
 		AddChain(FindWriteBarrier(symbols.FindExport(StoreExport)), RuntimeFunction.WriteBarrier, 1);
+		AddChain(FindClassPreparation(), RuntimeFunction.PrepareClass, 1);
 		// The linker can fold two functions that do the same, and then neither name is right for the other's callers.
 		foreach (ulong address in ambiguous)
 		{
@@ -85,6 +86,20 @@ internal sealed class RuntimeFunctions
 	public RuntimeFunction? Find(ulong address)
 	{
 		return functions.TryGetValue(address, out RuntimeFunction function) ? function : null;
+	}
+
+	/// <summary>
+	/// The function that comes first when an object or an array is created, or null if there is no such function.
+	/// </summary>
+	/// <remarks>
+	/// Both need the size of an object, which a class has only after it is prepared.
+	/// </remarks>
+	private ulong? FindClassPreparation()
+	{
+		ulong[] first = [.. functions.Where(p => p.Value is RuntimeFunction.NewObject or RuntimeFunction.NewArray)
+			.Where(p => FindReceiver(p.Key, p.Value is RuntimeFunction.NewArray ? 2 : 1) is null)
+			.Select(p => tracer.FindFirstCall(p.Key) is { } call && NativeFunctionTrace.IsEntry(call.Arguments[0], tracer.ArgumentRegisters[0]) ? call.Target : 0)];
+		return first is [ulong a, ulong b] && a == b && a != 0 ? a : null;
 	}
 
 	/// <summary>

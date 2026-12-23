@@ -50,6 +50,17 @@ internal sealed class CallTargetUse
 	public Dictionary<int, int> TestedBits { get; } = [];
 
 	/// <summary>
+	/// The number of calls that a caller skips if a pointer in the structure in the first argument is not null, by the offset of the
+	/// pointer.
+	/// </summary>
+	public Dictionary<int, int> SkippedByPointer { get; } = [];
+
+	/// <summary>
+	/// The part of <see cref="SkippedByPointer"/> for which the structure is certainly a <c>MethodInfo</c>.
+	/// </summary>
+	public Dictionary<int, int> SkippedByPointerOfMethod { get; } = [];
+
+	/// <summary>
 	/// Adds the numbers of another part of the code.
 	/// </summary>
 	public void Add(CallTargetUse other)
@@ -67,6 +78,14 @@ internal sealed class CallTargetUse
 		foreach ((int bit, int count) in other.TestedBits)
 		{
 			TestedBits[bit] = TestedBits.GetValueOrDefault(bit) + count;
+		}
+		foreach ((int offset, int count) in other.SkippedByPointer)
+		{
+			SkippedByPointer[offset] = SkippedByPointer.GetValueOrDefault(offset) + count;
+		}
+		foreach ((int offset, int count) in other.SkippedByPointerOfMethod)
+		{
+			SkippedByPointerOfMethod[offset] = SkippedByPointerOfMethod.GetValueOrDefault(offset) + count;
 		}
 	}
 }

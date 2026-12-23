@@ -81,9 +81,23 @@ internal sealed class ObjectExpressions
 		if (builder.Timeline.IsTested(reference, target))
 		{
 			// The source has `(x as T).M()`, which throws another exception than a cast.
-			return new IlExpression([expression], new CilInstruction(CilOpCodes.Isinst, target.Signature.ToTypeDefOrRef()));
+			return ToParameter(new IlExpression([expression], new CilInstruction(CilOpCodes.Isinst, target.Signature.ToTypeDefOrRef())), target, type);
 		}
-		return new IlExpression(new CilInstruction(CilOpCodes.Castclass, target.Signature.ToTypeDefOrRef()), [expression], null, [Guard.ForCast(builder.Terms, reference, target)], []);
+		// Only this instruction casts to a generic parameter, for which nothing says that it is a class.
+		CilOpCode opCode = target.Parameter is null ? CilOpCodes.Castclass : CilOpCodes.Unbox_Any;
+		IlExpression cast = new(new CilInstruction(opCode, target.Signature.ToTypeDefOrRef()), [expression], null, [Guard.ForCast(builder.Terms, reference, target)], []);
+		return target.Parameter is null || type == target ? cast : cast.Then(new CilInstruction(CilOpCodes.Box, target.Signature.ToTypeDefOrRef()));
+	}
+
+	/// <summary>
+	/// Makes a value of a generic parameter out of an object that a type test has left, if that is what is needed.
+	/// </summary>
+	/// <param name="tested">The object, or null if it has another type.</param>
+	/// <param name="target">The type of the test.</param>
+	/// <param name="type">The type that is needed, or null if any reference will do.</param>
+	public static IlExpression ToParameter(IlExpression tested, ManagedType target, ManagedType? type)
+	{
+		return target.Parameter is not null && type == target ? tested.Then(new CilInstruction(CilOpCodes.Unbox_Any, target.Signature.ToTypeDefOrRef())) : tested;
 	}
 
 	/// <summary>

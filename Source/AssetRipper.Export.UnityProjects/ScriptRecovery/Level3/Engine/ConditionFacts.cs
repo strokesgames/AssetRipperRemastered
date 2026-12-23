@@ -20,7 +20,7 @@ internal static class ConditionFacts
 	/// <param name="condition">The condition.</param>
 	public static bool IsRefuted(IEnumerable<Term> refuted, Predicate<Term> isNonNull, Term condition)
 	{
-		if (condition.IsZero)
+		if (condition.IsZero || IsMismatchOfTested(condition))
 		{
 			return true;
 		}
@@ -132,6 +132,19 @@ internal static class ConditionFacts
 			&& (a == condition || b == condition)
 			&& (a == condition ? b : a) is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.Equal, Arguments: [Term reference, { IsZero: true }] }] }
 			&& reference == isRight.Arguments[0];
+	}
+
+	/// <summary>
+	/// Whether a condition is that an object is neither null nor of the type for which it was just tested. The test has left null in
+	/// place of an object of another type, so that never holds.
+	/// </summary>
+	private static bool IsMismatchOfTested(Term condition)
+	{
+		return condition is { Kind: TermKind.And, Arguments: [Term first, Term second] }
+			&& (first is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsInstance }] } ? first : second) is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsInstance } isInstance] } mismatch
+			&& IsMismatchOf(condition, mismatch)
+			&& FindTested(isInstance.Arguments[0]) is not null
+			&& isInstance.Arguments[0].Arguments[0].Tag == isInstance.Tag;
 	}
 
 	/// <summary>

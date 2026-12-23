@@ -4,6 +4,7 @@ using Cpp2IL.Core.Model.Contexts;
 using Cpp2IL.Core.Utils;
 using Cpp2IL.Core.Utils.AsmResolver;
 using LibCpp2IL.BinaryStructures;
+using System.Collections.Immutable;
 using System.Reflection;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
@@ -29,6 +30,16 @@ internal sealed class GameMetadata
 	/// The game as the engine sees it.
 	/// </summary>
 	public ManagedModel Model { get; }
+
+	/// <summary>
+	/// Held while something is resolved through Cpp2IL, which fills caches on the way.
+	/// </summary>
+	public Lock Resolution { get; } = new();
+
+	/// <summary>
+	/// The assemblies.
+	/// </summary>
+	public IEnumerable<ModuleDefinition> Modules => types.Keys.Select(t => t.DeclaringModule).OfType<ModuleDefinition>().Distinct();
 
 	/// <param name="context">The game, for which an output format has already built the assemblies.</param>
 	/// <exception cref="InvalidOperationException">There are no assemblies yet.</exception>
@@ -58,6 +69,36 @@ internal sealed class GameMetadata
 				}
 			}
 		}
+	}
+
+	/// <summary>
+	/// All instances of generic types that the binary names, without those that still have generic parameters.
+	/// </summary>
+	public IReadOnlyCollection<ManagedType> FindTypeInstances()
+	{
+		HashSet<ManagedType> result = [];
+		lock (Resolution)
+		{
+			foreach (Il2CppType type in Context.Binary.AllTypes)
+			{
+				if (type.Type is not Il2CppTypeEnum.IL2CPP_TYPE_GENERICINST)
+				{
+					continue;
+				}
+				try
+				{
+					if (GetManagedType(type) is { HasGenericParameters: false, Definition: not null } instance)
+					{
+						result.Add(instance);
+					}
+				}
+				catch (StubException)
+				{
+					// No method of the model can belong to such a type.
+				}
+			}
+		}
+		return result;
 	}
 
 	/// <summary>
@@ -102,6 +143,18 @@ internal sealed class GameMetadata
 		return GetManagedType(Resolve(type));
 	}
 
+	/// <summary>
+	/// The type that a type of the runtime stands for in generic code.
+	/// </summary>
+	/// <param name="type">The type, which may contain generic parameters.</param>
+	/// <param name="owner">The instance of the type whose code it is.</param>
+	/// <param name="methodArguments">The generic arguments of the method whose code it is.</param>
+	/// <inheritdoc cref="GetManagedType(Il2CppType)"/>
+	public ManagedType GetManagedType(Il2CppType type, ManagedType owner, ImmutableArray<ManagedType> methodArguments)
+	{
+		return Model.GetManagedType(Resolve(type).ToTypeSignature(), owner, methodArguments);
+	}
+
 	/// <inheritdoc cref="GetManagedType(Il2CppType)"/>
 	public ManagedType GetManagedType(TypeAnalysisContext type)
 	{
@@ -125,6 +178,18 @@ internal sealed class GameMetadata
 	/// <inheritdoc cref="GetManagedMethod(MethodAnalysisContext)"/>
 	public ManagedMethod GetManagedMethod(Il2CppMethodSpec method)
 	{
+		return GetManagedMethod(method, null, []);
+	}
+
+	/// <summary>
+	/// The method that a reference in generic code stands for.
+	/// </summary>
+	/// <param name="method">The reference, whose generic arguments may contain generic parameters.</param>
+	/// <param name="context">The instance of the type whose code it is, or null for ordinary code.</param>
+	/// <param name="methodArguments">The generic arguments of the method whose code it is.</param>
+	/// <inheritdoc cref="GetManagedMethod(MethodAnalysisContext)"/>
+	public ManagedMethod GetManagedMethod(Il2CppMethodSpec method, ManagedType? context, ImmutableArray<ManagedType> methodArguments)
+	{
 		MethodAnalysisContext definition = Context.ResolveContextForMethod(method.MethodDefinition) ?? throw new StubException(StubReason.UnresolvedMetadata);
 		TypeAnalysisContext? owner = definition.DeclaringType;
 		Il2CppType[] typeArguments = method.GenericClassParams;
@@ -132,7 +197,7 @@ internal sealed class GameMetadata
 		{
 			owner = owner.MakeGenericInstanceType(typeArguments.Select(Resolve));
 		}
-		return GetManagedMethod(definition, owner, [.. method.GenericMethodParams.Select(Resolve)]);
+		return GetManagedMethod(definition, owner, [.. method.GenericMethodParams.Select(Resolve)], context, methodArguments);
 	}
 
 	/// <summary>
@@ -151,7 +216,8 @@ internal sealed class GameMetadata
 		return Model.GetManagedField(GetManagedType(type), field ?? throw new StubException(StubReason.UnresolvedMetadata, definition.FullName));
 	}
 
-	private ManagedMethod GetManagedMethod(MethodAnalysisContext method, TypeAnalysisContext? owner, IReadOnlyList<TypeAnalysisContext> arguments)
+	private ManagedMethod GetManagedMethod(MethodAnalysisContext method, TypeAnalysisContext? owner, IReadOnlyList<TypeAnalysisContext> arguments,
+		ManagedType? context = null, ImmutableArray<ManagedType> methodArguments = default)
 	{
 		if (owner is null || method.GetExtraData<MethodDefinition>("AsmResolverMethod") is not { } definition)
 		{
@@ -161,7 +227,13 @@ internal sealed class GameMetadata
 		{
 			throw new StubException(StubReason.GenericCode, method.Name);
 		}
-		return Model.GetManagedMethod(GetManagedType(owner), definition, [.. arguments.Select(GetManagedType)]);
+		ImmutableArray<ManagedType> replacements = methodArguments.IsDefault ? [] : methodArguments;
+		return Model.GetManagedMethod(Convert(owner), definition, [.. arguments.Select(Convert)]);
+
+		ManagedType Convert(TypeAnalysisContext type)
+		{
+			return Model.GetManagedType(type.ToTypeSignature(), context, replacements);
+		}
 	}
 
 	private TypeAnalysisContext Resolve(Il2CppType type)

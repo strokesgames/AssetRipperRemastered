@@ -87,6 +87,32 @@ internal sealed class NativeTracer
 	}
 
 	/// <summary>
+	/// The first call of a function, or null if anything can branch before it.
+	/// </summary>
+	public NativeCall? FindFirstCall(ulong address)
+	{
+		CodeRun run = code.Read(address);
+		if (run.End is not CodeRunEnd.Call)
+		{
+			return null;
+		}
+		TraceState state = new(new TermFactory(EngineLimits.Default), address, platform);
+		try
+		{
+			for (int i = 0; i < run.Instructions.Length - 1; i++)
+			{
+				NativeTraceSemantics.Execute(state, run.Instructions[i]);
+			}
+		}
+		catch (StubException)
+		{
+			return null;
+		}
+		Call(state, run.Last.NearBranchTarget, null);
+		return state.Events.OfType<NativeCall>().First();
+	}
+
+	/// <summary>
 	/// Follows the next run of a path. Returns the path if it ends there.
 	/// </summary>
 	private NativePath? Follow(TraceState state, Func<ulong, bool> isFunction, Stack<TraceState> pending)

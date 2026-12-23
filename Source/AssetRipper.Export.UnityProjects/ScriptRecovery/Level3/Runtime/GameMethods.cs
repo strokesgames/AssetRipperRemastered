@@ -1,4 +1,5 @@
 using AsmResolver.DotNet;
+using AsmResolver.DotNet.Signatures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using Cpp2IL.Core.Model.Contexts;
 using LibCpp2IL.BinaryStructures;
@@ -33,6 +34,7 @@ internal sealed class GameMethods : IGameMethods
 	private readonly ILookup<int, Il2CppMethodSpec> references;
 	private readonly ConcurrentDictionary<ulong, OwnerList> owners = new();
 	private readonly ConcurrentDictionary<MethodAnalysisContext, InstanceTable> tables = new();
+	private readonly Lazy<ILookup<TypeDefinition, ManagedType>> typeInstances;
 	private readonly ConcurrentDictionary<MethodAnalysisContext, ILookup<ulong?, ManagedMethod>> instanceOwners = new();
 
 	/// <summary>
@@ -44,7 +46,8 @@ internal sealed class GameMethods : IGameMethods
 	{
 		this.metadata = metadata;
 		slots = new VirtualSlotResolver(metadata.Model, GetSlot);
-		sharing = new GenericSharing(metadata.Model);
+		sharing = new GenericSharing(metadata.Model, metadata.Modules);
+		typeInstances = new Lazy<ILookup<TypeDefinition, ManagedType>>(() => metadata.FindTypeInstances().ToLookup(t => t.Definition!));
 		references = metadata.Context.Metadata.AllGenericMethodSpecs.ToLookup(s => s.methodDefinitionIndex.Value);
 		foreach (MethodAnalysisContext method in metadata.Context.AllTypes.SelectMany(t => t.Methods))
 		{
@@ -81,11 +84,46 @@ internal sealed class GameMethods : IGameMethods
 	}
 
 	/// <summary>
-	/// Whether the code of a method is shared with instances for all types, which take their arguments in another way.
+	/// Whether the code at an address only belongs to instances of generic methods, which all of its callers tell which one they mean.
+	/// </summary>
+	public bool HasOnlyInstances(ulong address)
+	{
+		return contexts.TryGetValue(address, out List<MethodAnalysisContext>? methods) && methods.All(m => m is ConcreteGenericMethodAnalysisContext);
+	}
+
+	/// <summary>
+	/// Whether the code of a method is shared with instances for all types and takes arguments in another way because of that: a value whose
+	/// size depends on the type is passed by its address, and it is returned to one.
 	/// </summary>
 	public bool UsesFullySharedCode(ManagedMethod method)
 	{
-		return IsClosedInstance(method) && metadata.Find(method.Definition) is { } context && FindInstance(GetTable(context), method).Compiled is { } instance && sharing.IsForAllTypes(instance);
+		return IsClosedInstance(method) && method.Definition.Signature is { } signature && signature.ParameterTypes.Append(signature.ReturnType).Any(HasUnknownSize)
+			&& metadata.Find(method.Definition) is { } context && FindInstance(GetTable(context), method).Compiled is { } instance && sharing.IsForAllTypes(instance);
+	}
+
+	/// <summary>
+	/// Whether the size of a value depends on the generic arguments.
+	/// </summary>
+	private static bool HasUnknownSize(TypeSignature type)
+	{
+		return type switch
+		{
+			GenericParameterSignature => true,
+			GenericInstanceTypeSignature { IsValueType: true } instance => instance.TypeArguments.Any(HasGenericParameters),
+			CustomModifierTypeSignature modified => HasUnknownSize(modified.BaseType),
+			_ => false,
+		};
+	}
+
+	private static bool HasGenericParameters(TypeSignature type)
+	{
+		return type switch
+		{
+			GenericParameterSignature => true,
+			GenericInstanceTypeSignature instance => instance.TypeArguments.Any(HasGenericParameters),
+			TypeSpecificationSignature specification => HasGenericParameters(specification.BaseType),
+			_ => false,
+		};
 	}
 
 	/// <inheritdoc/>
@@ -100,6 +138,39 @@ internal sealed class GameMethods : IGameMethods
 			return context.Definition is not null && !context.IsAbstract && context.UnderlyingPointer != 0 ? context.UnderlyingPointer : null;
 		}
 		return IsClosedInstance(method) ? FindInstance(GetTable(context), method).Address : null;
+	}
+
+	/// <inheritdoc/>
+	public GenericInstances? FindInstances(ManagedMethod method)
+	{
+		if (metadata.Find(method.Definition) is not { } context || !IsGeneric(context) || GetTable(context) is not { Compiled.Count: > 0 } table)
+		{
+			return null;
+		}
+		MethodDefinition definition = method.Definition;
+		ManagedMethod shared = GetInstance(definition,
+			[.. definition.DeclaringType!.GenericParameters.Select(metadata.Model.GetSharedReference)],
+			[.. definition.GenericParameters.Select(metadata.Model.GetSharedReference)]);
+		bool hasReferences = FindInstance(table, shared).Compiled is { } used && !sharing.IsForAllTypes(used);
+		ManagedMethod? forAll = table.Compiled.Keys.FirstOrDefault(sharing.IsForAllTypes);
+		return new GenericInstances(hasReferences ? shared : null,
+			[.. table.Compiled.Keys.Where(k => !sharing.IsForAllTypes(k)).Select(GetStandIn).Where(k => k != shared).Distinct()],
+			forAll is null ? null : GetStandIn(forAll),
+			forAll is not null && IsNamed(table, definition));
+	}
+
+	/// <summary>
+	/// Whether the metadata names an instance that runs the code for all types: the method itself, or a type that has the method.
+	/// </summary>
+	private bool IsNamed(InstanceTable table, MethodDefinition method)
+	{
+		return table.Referenced.Exists(UsesCodeForAllTypes)
+			|| (method.GenericParameters.Count == 0 && typeInstances.Value[method.DeclaringType!].Any(t => UsesCodeForAllTypes(metadata.Model.GetManagedMethod(t, method, []))));
+
+		bool UsesCodeForAllTypes(ManagedMethod instance)
+		{
+			return FindInstance(table, instance).Compiled is { } compiled && sharing.IsForAllTypes(compiled);
+		}
 	}
 
 	/// <inheritdoc/>
@@ -226,11 +297,24 @@ internal sealed class GameMethods : IGameMethods
 
 	private ManagedMethod GetInstance(MethodDefinition method, ImmutableArray<ManagedType> typeArguments, ImmutableArray<ManagedType> methodArguments)
 	{
-		TypeDefinition type = method.DeclaringType!;
-		ManagedType owner = typeArguments.IsEmpty
-			? metadata.Model.GetManagedType(type)
-			: metadata.Model.GetManagedType(type.MakeGenericInstanceType(type.IsValueType, typeArguments.Select(a => a.Signature)));
-		return metadata.Model.GetManagedMethod(owner, method, methodArguments);
+		return metadata.Model.GetManagedMethod(metadata.Model.GetInstance(method.DeclaringType!, typeArguments), method, methodArguments);
+	}
+
+	/// <summary>
+	/// The same instance with generic parameters in place of <see cref="object"/> and the type for all types, because its code stands for
+	/// all types that could be there.
+	/// </summary>
+	private ManagedMethod GetStandIn(ManagedMethod instance)
+	{
+		MethodDefinition definition = instance.Definition;
+		return GetInstance(definition, Replace(instance.Owner.GenericArguments, definition.DeclaringType!.GenericParameters), Replace(instance.GenericArguments, definition.GenericParameters));
+
+		ImmutableArray<ManagedType> Replace(ImmutableArray<ManagedType> arguments, IList<GenericParameter> parameters)
+		{
+			return [.. arguments.Select((a, i) => a == metadata.Model.ObjectType ? metadata.Model.GetSharedReference(parameters[i])
+				: sharing.IsAnyType(a) ? metadata.Model.GetUnknownType(parameters[i])
+				: a)];
+		}
 	}
 
 	private InstanceTable GetTable(MethodAnalysisContext definition)

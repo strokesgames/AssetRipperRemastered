@@ -131,6 +131,11 @@ internal class CodeCopiesTests
 			return methods.GetAddress(method);
 		}
 
+		public GenericInstances? FindInstances(ManagedMethod method)
+		{
+			return methods.FindInstances(method);
+		}
+
 		public ImmutableArray<ManagedMethod> GetOwners(ulong address)
 		{
 			return methods.GetOwners(address);

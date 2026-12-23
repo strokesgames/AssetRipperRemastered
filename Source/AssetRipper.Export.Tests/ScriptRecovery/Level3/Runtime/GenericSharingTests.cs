@@ -2,7 +2,9 @@ using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Runtime;
@@ -81,6 +83,30 @@ internal class GenericSharingTests
 			await Assert.That(isMissing).IsTrue();
 			await Assert.That(new GenericSharing(game.Model).GetFullySharedArguments(type.GenericParameters)!.Value
 				.SequenceEqual([anyType, anyObject, anyStructure, anyType, anyObject, anyStructure, anyType])).IsTrue();
+		}
+	}
+
+	/// <summary>
+	/// The type for all types is in an assembly of its own. What stands for a generic parameter in shared code is found like a real type.
+	/// </summary>
+	[Test]
+	public async Task WhatStandsForAParameterUsesTheSameCode()
+	{
+		ManagedType anyType = game.Model.GetManagedType(game.Scripts.AddType("Unity.IL2CPP.Metadata", "__Il2CppFullySharedGenericType"));
+		ManagedType anyStructure = game.Model.GetManagedType(game.Scripts.AddType("Unity.IL2CPP.Metadata", "__Il2CppFullySharedGenericStructType"));
+		TypeDefinition type = game.Scripts.AddType(null, "Pair`2");
+		type.AddGenericParameter("Free");
+		type.AddGenericParameter("Struct", GenericParameterAttributes.NotNullableValueTypeConstraint);
+		GenericSharing sharing = new(game.Model, game.Scripts);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(new GenericSharing(game.Model).GetFullySharedArguments(type.GenericParameters)).IsNull();
+			await Assert.That(sharing.GetFullySharedArguments(type.GenericParameters)!.Value.SequenceEqual([anyType, anyStructure])).IsTrue();
+			await Assert.That(sharing.GetSharedArguments([.. type.GenericParameters.Select(game.Model.GetUnknownType)]).SequenceEqual([anyType, anyStructure])).IsTrue();
+			await Assert.That(sharing.GetSharedArguments([.. type.GenericParameters.Select(game.Model.GetSharedReference)]).All(t => t == game.Model.ObjectType)).IsTrue();
+			await Assert.That(game.Model.GetSharedReference(type.GenericParameters[0])).IsSameReferenceAs(game.Model.GetSharedReference(type.GenericParameters[0]));
+			await Assert.That(new TypeLayout(game.Model, new HandmadeFieldTables(), false).GetSize(game.Model.GetUnknownType(type.GenericParameters[0]))).IsNull();
 		}
 	}
 

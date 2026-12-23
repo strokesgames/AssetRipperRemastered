@@ -41,7 +41,7 @@ internal sealed class EmissionFixture
 	/// </summary>
 	public Dictionary<ManagedMethod, CalleeMeaning> Meanings { get; } = [];
 
-	private FixedSummaries Summaries => new(EmptyMethods) { Meanings = Meanings };
+	internal FixedSummaries Summaries => new(EmptyMethods) { Meanings = Meanings };
 
 	/// <summary>
 	/// Writes what a method means.

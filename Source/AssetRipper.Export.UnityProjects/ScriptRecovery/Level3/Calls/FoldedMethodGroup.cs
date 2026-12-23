@@ -11,6 +11,7 @@ internal sealed class FoldedMethodGroup
 {
 	private readonly bool hasThis;
 	private readonly HashSet<ManagedMethod> contents = [];
+	private readonly HashSet<MethodDefinition> definitions = [];
 	private readonly List<ManagedMethod> methods = [];
 	private readonly Dictionary<TypeDefinition, List<ManagedMethod>> methodsByOwner = [];
 	private readonly List<ManagedMethod> interfaceMethods = [];
@@ -33,6 +34,7 @@ internal sealed class FoldedMethodGroup
 	{
 		methods.Add(method);
 		contents.Add(method);
+		definitions.Add(method.Definition);
 		TypeDefinition owner = method.Owner.Definition!;
 		if (owner.IsInterface)
 		{
@@ -53,6 +55,14 @@ internal sealed class FoldedMethodGroup
 	public bool Contains(ManagedMethod method)
 	{
 		return contents.Contains(method);
+	}
+
+	/// <summary>
+	/// Whether a method or an instance of it is one of them.
+	/// </summary>
+	public bool HasDefinition(MethodDefinition method)
+	{
+		return definitions.Contains(method);
 	}
 
 	/// <summary>

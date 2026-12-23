@@ -120,18 +120,6 @@ internal class StructureConstructorTests
 	}
 
 	/// <summary>
-	/// <c>public Cell(Cell other)</c> would need the structure itself, and that again the same constructor.
-	/// </summary>
-	[Test]
-	public async Task AConstructorThatCopiesIsNoSolution()
-	{
-		DefineConstructor((t, r, a) => t.Member(a[0], 0, Game.Int32), (t, r, a) => t.Member(a[0], 1, Game.Int32), cell);
-		StubReason? reason = fixture.FindReason(EmissionFixture.Lift(fixture.AddMethod("Run", cell, Game.Int32), (t, r) => t.Aggregate(cell, [t.Argument(1, Game.Int32), t.Constant(4, 32)]), null, layout));
-
-		await Assert.That(reason).IsEqualTo(StubReason.InaccessibleMember);
-	}
-
-	/// <summary>
 	/// <c>public struct Order { public int Amount { get; set; } public int Price { get; } public Order(int price) { ... } }</c>
 	/// </summary>
 	[Test]
@@ -174,6 +162,18 @@ internal class StructureConstructorTests
 			await Assert.That(result.IsAccepted).IsTrue().Because($"{result.Obligation} {result.Detail}");
 			await Assert.That(body.Body.LocalVariables.Count).IsEqualTo(0).Because("a constructor gives its fields their values one by one");
 		}
+	}
+
+	/// <summary>
+	/// <c>public Cell(Cell other)</c> would need the structure itself, and that again the same constructor.
+	/// </summary>
+	[Test]
+	public async Task AConstructorThatCopiesIsNoSolution()
+	{
+		DefineConstructor((t, r, a) => t.Member(a[0], 0, Game.Int32), (t, r, a) => t.Member(a[0], 1, Game.Int32), cell);
+		StubReason? reason = fixture.FindReason(EmissionFixture.Lift(fixture.AddMethod("Run", cell, Game.Int32), (t, r) => t.Aggregate(cell, [t.Argument(1, Game.Int32), t.Constant(4, 32)]), null, layout));
+
+		await Assert.That(reason).IsEqualTo(StubReason.InaccessibleMember);
 	}
 
 	[Test]

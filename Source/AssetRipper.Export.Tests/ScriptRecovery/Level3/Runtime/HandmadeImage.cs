@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using Iced.Intel;
 using System.Collections.Immutable;
@@ -45,6 +46,11 @@ internal sealed class HandmadeImage : INativeImage, IImageSymbols, ICatchTable, 
 	/// The functions of managed methods.
 	/// </summary>
 	public HashSet<ulong> Managed { get; } = [];
+
+	/// <summary>
+	/// The registers in which shared methods get their own <c>MethodInfo</c>, by the address of the method.
+	/// </summary>
+	public Dictionary<ulong, NativeRegister> MethodInfos { get; } = [];
 
 	public HandmadeImage(NativePlatform platform)
 	{

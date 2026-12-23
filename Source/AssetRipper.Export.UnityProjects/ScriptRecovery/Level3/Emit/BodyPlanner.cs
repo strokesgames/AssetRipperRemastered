@@ -118,7 +118,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 			constructors.CheckBehindBranch(method.Method, block.Statements);
 		}
 		ImmutableArray<int> order = BlockOrder.Find(method);
-		return new BodyPlan(method, locals.Types, [.. variables.Select((v, i) => new VariableBinding(v.Index, i))], [.. blocks], order, BlockClaims.Find(method, blocks, order, count), rules);
+		return new BodyPlan(method, locals.Types, [.. variables.Select((v, i) => new VariableBinding(v.Index, i))], [.. blocks], order, BlockClaims.Find(method, blocks, order, count), rules, locals.Defaults);
 	}
 
 	private static void CheckEffect(Effect effect)

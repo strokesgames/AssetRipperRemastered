@@ -28,6 +28,9 @@ internal sealed class GameRuntime
 	/// <inheritdoc cref="IMetadataSlots"/>
 	public IMetadataSlots MetadataSlots { get; }
 
+	/// <inheritdoc cref="IGenericContexts"/>
+	public IGenericContexts GenericContexts { get; }
+
 	/// <inheritdoc cref="IRuntimeLayout"/>
 	public IRuntimeLayout Layout { get; }
 
@@ -58,6 +61,7 @@ internal sealed class GameRuntime
 		Methods = methods;
 		MetadataSlots slots = new(metadata, usages);
 		MetadataSlots = slots;
+		GenericContexts = new GenericContexts(metadata);
 		TypeLayout = new TypeLayout(Model, new GameFieldTables(metadata), image.Platform is NativePlatform.SystemV);
 		CallingConvention = image.Platform is NativePlatform.Windows
 			? new WindowsCallingConvention(TypeLayout, methods.UsesFullySharedCode)
@@ -69,7 +73,7 @@ internal sealed class GameRuntime
 		NoReturnAnalysis returns = new(code, image, catches, methods.IsManaged);
 		NativeTracer tracer = new(code, image, returns, image.Platform);
 		RuntimeFunctions functions = new(code, image, tracer, methods.IsManaged);
-		GeneratedCodeCensus census = GeneratedCodeCensus.Take(image, usages, methods.Addresses);
+		GeneratedCodeCensus census = GeneratedCodeCensus.Take(image, usages, methods.Addresses, a => FindMethodInfo(methods, a));
 		ForwardedRoles forwarded = new(tracer, functions);
 		RuntimeLayoutProbe probe = new(image, tracer, catches, functions, census, a => forwarded.Find(a) is HelperRole.InitializeClass, a => IsStaticField(slots, a));
 		FoundOffsets = probe.Find();
@@ -88,6 +92,26 @@ internal sealed class GameRuntime
 		ImageContent content = () => context.Binary.GetRawBinaryContent();
 		NativeImage? image = PortableExecutableReader.Read(content) ?? ElfReader.Read(content);
 		return image is null ? null : new GameRuntime(context, image);
+	}
+
+	/// <summary>
+	/// The register in which the shared code at an address gets its <c>MethodInfo</c>, or null if there is other code or it is not certain.
+	/// </summary>
+	private NativeRegister? FindMethodInfo(GameMethods methods, ulong address)
+	{
+		if (!methods.HasOnlyInstances(address))
+		{
+			return null;
+		}
+		try
+		{
+			NativeLocation[] places = [.. methods.GetOwners(address).Select(o => CallingConvention.GetPlacement(o).MethodInfo).Distinct()];
+			return places is [{ IsOnStack: false } place] ? place.Register : null;
+		}
+		catch (StubException)
+		{
+			return null;
+		}
 	}
 
 	/// <summary>

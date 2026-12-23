@@ -81,6 +81,14 @@ internal sealed class RuntimeLayoutProbe
 		Add(RuntimeOffset.ClassConstructorFinished, FindConstructorFinished());
 		Add(RuntimeOffset.ClassHasConstructor, FindHasConstructor());
 
+		// Without the class, its fields would look like a table of the method.
+		int[] classOffsets = [.. result.Where(f => f.Item1 is RuntimeOffset.MethodClass).Select(f => f.Item2).Distinct()];
+		if (classOffsets is [int classOffset])
+		{
+			Add(RuntimeOffset.ClassRuntimeGenericContext, FindMostCommon(census.ClassContexts.Where(p => p.Key.ClassOffset == classOffset).ToDictionary(p => p.Key.ContextOffset, p => p.Value)));
+			Add(RuntimeOffset.MethodRuntimeGenericContext, FindMostCommon(census.MethodContexts.Where(p => p.Key != classOffset).ToDictionary()));
+		}
+
 		(int? hierarchy, int? depth) = FindHierarchy();
 		Add(RuntimeOffset.ClassTypeHierarchy, hierarchy);
 		Add(RuntimeOffset.ClassTypeHierarchyDepth, depth);

@@ -31,6 +31,16 @@ internal enum RuntimeValueKind
 	/// <summary>The <c>MethodInfo*</c> that the caller passed.</summary>
 	MethodInfo,
 	/// <summary>
+	/// The address of the runtime generic context of the type or method in <see cref="RuntimeValue.Subject"/>, or null as long as the
+	/// runtime has not made it.
+	/// </summary>
+	GenericContext,
+	/// <summary>
+	/// A flag in the class in <see cref="RuntimeValue.Subject"/> that is none of the known fields. <see cref="RuntimeValue.Origin"/> is its
+	/// offset.
+	/// </summary>
+	ClassFlag,
+	/// <summary>
 	/// How far the binary is loaded from the address it was made for. It is a part of every address in the binary, so that such an
 	/// address is never taken for a number.
 	/// </summary>

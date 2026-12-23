@@ -1,8 +1,11 @@
 using AsmResolver.DotNet;
+using AsmResolver.DotNet.Code.Cil;
+using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 
@@ -48,6 +51,51 @@ internal sealed class BodyChecker : IBodyChecker
 		}
 		CheckResult expanded = Check(method, body, true);
 		return expanded.IsAccepted ? expanded : result;
+	}
+
+	/// <inheritdoc/>
+	/// <remarks>
+	/// The witness only fits the other instance as long as its code has the same shape. If it does not, two things are tried. Without loops,
+	/// the proof can do without the places between the start and the end. And the native compiler can have put other methods into the code
+	/// of the other instance.
+	/// </remarks>
+	public CheckResult CheckInstance(LiftedMethod instance, LiftedMethod original, GeneratedBody body)
+	{
+		CheckResult? first = null;
+		ImmutableArray<int> missing = [.. FindMissingCalls(instance, body.Body)];
+		foreach (Witness? witness in (Witness?[])[InstanceWitness.Transfer(body.Witness, original, instance), body.Witness.CutPoints.Length == 1 ? null : InstanceWitness.WithoutCutPoints(body.Witness)])
+		{
+			foreach (ImmutableArray<int> inlined in (ImmutableArray<int>[])[body.Witness.InlinedCalls, missing])
+			{
+				if (witness is null || (inlined != body.Witness.InlinedCalls && inlined.SequenceEqual(body.Witness.InlinedCalls)))
+				{
+					continue;
+				}
+				CheckResult result = Check(instance, new GeneratedBody(body.Body, new Witness(witness.CutPoints, witness.Variables, witness.EmptyCalls, inlined)));
+				if (result.IsAccepted || result.Obligation is ProofObligation.AccessibleMembers)
+				{
+					// The names come last, so everything else is shown, and they have been checked with the parameters of the method.
+					return CheckResult.Accepted;
+				}
+				first ??= result;
+			}
+		}
+		return first ?? CheckResult.Rejected(ProofObligation.WitnessShape, "other blocks");
+	}
+
+	/// <summary>
+	/// The indices of the calls in a body whose callee the machine code does not call.
+	/// </summary>
+	private IEnumerable<int> FindMissingCalls(LiftedMethod method, CilMethodBody body)
+	{
+		HashSet<ManagedMethod> called = [.. method.Blocks.SelectMany(b => b.Effects).Select(e => e.Method).OfType<ManagedMethod>()];
+		for (int i = 0; i < body.Instructions.Count; i++)
+		{
+			if (body.Instructions[i] is { OpCode.Code: CilCode.Call or CilCode.Callvirt or CilCode.Newobj, Operand: IMethodDescriptor callee } && !called.Contains(model.GetManagedMethod(callee, method.Method)))
+			{
+				yield return i;
+			}
+		}
 	}
 
 	private static bool IsAccessorName(string name)

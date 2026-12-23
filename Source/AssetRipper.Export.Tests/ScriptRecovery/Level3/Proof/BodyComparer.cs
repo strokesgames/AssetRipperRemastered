@@ -76,7 +76,8 @@ internal sealed class BodyComparer : IBodyComparer
 		try
 		{
 			ManagedMethod counterpart = this.recovered == this.original ? method : map.Find(method) ?? throw new StubException(StubReason.UnresolvedMetadata, $"{method} is not in the original build");
-			Side a = new(recovered, !isRecovered, [.. recovered.LocalVariables.Select(l => this.recovered == this.original ? members.GetType(l.VariableType, counterpart) : members.GetRecoveredType(l.VariableType))]);
+			counterpart = members.GetInstance(counterpart);
+			Side a = new(recovered, !isRecovered, [.. recovered.LocalVariables.Select(l => this.recovered == this.original ? members.GetType(l.VariableType, counterpart) : members.GetRecoveredType(l.VariableType, counterpart))]);
 			Side b = new(original, true, [.. original.LocalVariables.Select(l => members.GetType(l.VariableType, counterpart))]);
 			if (isRecovered && IlInstructionComparer.FindDifference(members, counterpart, (a.Body, a.Locals), (b.Body, b.Locals)) is null)
 			{

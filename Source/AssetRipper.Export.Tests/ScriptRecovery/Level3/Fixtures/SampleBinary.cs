@@ -25,7 +25,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 		HelperRole.InitializeMetadata, HelperRole.InitializeClass, HelperRole.AllocateObject, HelperRole.WriteBarrier, HelperRole.ThrowNullReference,
 		HelperRole.CheckNull, HelperRole.MemoryBarrier, HelperRole.AllocateArray, HelperRole.Box, HelperRole.Unbox, HelperRole.IsInstance, HelperRole.CastClass, HelperRole.Throw,
 		HelperRole.ThrowIndexOutOfRange, HelperRole.ThrowInvalidCast, HelperRole.ThrowArrayTypeMismatch, HelperRole.CreateArrayTypeMismatch, HelperRole.ComputeNumber,
-		HelperRole.ResolveInternalCall, HelperRole.InitializeMethodMetadata,
+		HelperRole.ResolveInternalCall, HelperRole.InitializeMethodMetadata, HelperRole.PrepareClass, HelperRole.PrepareMethod,
 	];
 
 	/// <summary>
@@ -156,6 +156,9 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 		value = offset switch
 		{
 			RuntimeOffset.ClassStaticFields => 184,
+			RuntimeOffset.ClassRuntimeGenericContext => 192,
+			RuntimeOffset.MethodClass => 32,
+			RuntimeOffset.MethodRuntimeGenericContext => 56,
 			RuntimeOffset.ClassConstructorFinished => 224,
 			RuntimeOffset.ClassHasConstructor => HasConstructorBit,
 			RuntimeOffset.ClassInterfaceOffsets => 176,
@@ -209,6 +212,11 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 	public ImmutableArray<ManagedMethod> GetOwners(ulong address)
 	{
 		return [.. addresses.Where(a => a.Address == address).Select(a => a.Method)];
+	}
+
+	public GenericInstances? FindInstances(ManagedMethod method)
+	{
+		return null;
 	}
 
 	public ManagedMethod? FindVirtualMethod(ManagedType type, int slot)

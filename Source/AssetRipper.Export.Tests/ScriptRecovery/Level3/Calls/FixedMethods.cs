@@ -44,6 +44,11 @@ internal sealed class FixedMethods : IGameMethods
 		return null;
 	}
 
+	public GenericInstances? FindInstances(ManagedMethod method)
+	{
+		return null;
+	}
+
 	public ImmutableArray<ManagedMethod> GetOwners(ulong address)
 	{
 		return owners.GetValueOrDefault(address, []);

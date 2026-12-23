@@ -59,11 +59,15 @@ internal sealed class IlArrayOperations
 	/// <summary>
 	/// <c>stelem</c>
 	/// </summary>
+	/// <remarks>
+	/// <c>stelem.ref</c> checks the type of the object. IL2CPP does not do that for the instruction that names the type of the elements,
+	/// which compilers only use for structures and generic parameters: <c>List&lt;T&gt;.Add</c> has no check.
+	/// </remarks>
 	/// <inheritdoc cref="Load"/>
 	public void Store(IlState state, int index, IlAccess access)
 	{
 		IlValue value = state.Pop();
-		(Term address, ManagedType elementType) = GetAddress(state, index, access, value);
+		(Term address, ManagedType elementType) = GetAddress(state, index, access, access.Type is null ? value : null);
 		context.Memory.Store(index, address, elementType, context.ToLocation(value, elementType));
 	}
 

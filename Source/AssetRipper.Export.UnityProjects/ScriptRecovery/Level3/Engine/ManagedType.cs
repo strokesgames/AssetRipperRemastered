@@ -64,6 +64,15 @@ internal sealed class ManagedType
 	public bool HasGenericParameters { get; }
 
 	/// <summary>
+	/// The generic parameter for which a type stands in shared code, or null for any other type. It is a reference if the code is that for
+	/// all reference types, and otherwise a structure of which nothing is known.
+	/// </summary>
+	/// <remarks>
+	/// The type has no <see cref="Definition"/>. It does not count as one with generic parameters, because its representation is known.
+	/// </remarks>
+	public GenericParameter? Parameter { get; }
+
+	/// <summary>
 	/// Whether the type is a structure or class whose fields may overlap, so that different fields may share memory.
 	/// </summary>
 	public bool HasExplicitLayout => Definition is { IsExplicitLayout: true };
@@ -112,7 +121,7 @@ internal sealed class ManagedType
 	public bool IsReference => Kind is ManagedTypeKind.Reference or ManagedTypeKind.ByReference;
 
 	internal ManagedType(TypeSignature signature, TypeDefinition? definition, ManagedTypeKind kind, int width, bool isSigned, bool isBoolean, bool isArray,
-		ManagedType? elementType, ImmutableArray<ManagedType> genericArguments, bool hasGenericParameters)
+		ManagedType? elementType, ImmutableArray<ManagedType> genericArguments, bool hasGenericParameters, GenericParameter? parameter = null)
 	{
 		Signature = signature;
 		Definition = definition;
@@ -124,6 +133,7 @@ internal sealed class ManagedType
 		ElementType = elementType;
 		GenericArguments = genericArguments;
 		HasGenericParameters = hasGenericParameters;
+		Parameter = parameter;
 	}
 
 	/// <inheritdoc/>

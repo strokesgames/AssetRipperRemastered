@@ -19,9 +19,10 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// <param name="Types">The offsets of fields.</param>
 /// <param name="Convention">The calling convention.</param>
 /// <param name="Resolver">Finds the method that a call means.</param>
+/// <param name="Contexts">What shared generic code finds in the runtime generic contexts.</param>
 /// <param name="EngineCalls">Finds the methods that the engine implements, or null if they are not known.</param>
 internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IRuntimeLayout Layout, IRuntimeHelpers Helpers, IMetadataSlots Slots,
-	IGameMethods Methods, ITypeLayout Types, ICallingConvention Convention, ICalleeResolver Resolver, EngineCallNames? EngineCalls = null)
+	IGameMethods Methods, ITypeLayout Types, ICallingConvention Convention, ICalleeResolver Resolver, IGenericContexts Contexts, EngineCallNames? EngineCalls = null)
 {
 	/// <summary>
 	/// Whether a known function starts at an address: a managed method or a helper of the runtime.

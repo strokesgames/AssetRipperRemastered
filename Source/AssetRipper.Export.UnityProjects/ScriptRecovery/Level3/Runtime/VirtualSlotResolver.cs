@@ -33,7 +33,12 @@ internal sealed class VirtualSlotResolver
 		}
 		// Whatever implements an interface has the table of object at the start.
 		ManagedMethod? nearest = null;
-		ManagedType? start = type.Definition is { IsInterface: true } ? model.ObjectType : type.Definition is null ? null : type;
+		ManagedType? start = type.Definition is { IsInterface: true } ? model.ObjectType : type.Definition is null && type.Parameter is null ? null : type;
+		while (start is { Parameter: not null })
+		{
+			// Only the class in the constraints is known.
+			start = model.GetBaseType(start);
+		}
 		for (ManagedType? current = start; current is not null; current = model.GetBaseType(current))
 		{
 			if (FindMethod(current, slot) is { } method)

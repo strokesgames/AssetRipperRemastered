@@ -29,6 +29,11 @@ internal sealed class LifterHarness
 	public SampleBinary Binary { get; }
 
 	/// <summary>
+	/// What the code finds in the runtime generic contexts.
+	/// </summary>
+	public HandmadeContexts Contexts { get; } = new();
+
+	/// <summary>
 	/// What the lifter gets to know. A test can replace a part.
 	/// </summary>
 	public LifterServices Services { get; set; }
@@ -52,7 +57,7 @@ internal sealed class LifterHarness
 	{
 		Binary = new SampleBinary(Game, platform);
 		SampleCallingConvention convention = new(platform);
-		Services = new LifterServices(Game.Model, Binary, Binary, Binary, Binary, Binary, new SampleTypeLayout(Game.Model), convention, new SoleOwnerResolver(Binary, convention));
+		Services = new LifterServices(Game.Model, Binary, Binary, Binary, Binary, Binary, new SampleTypeLayout(Game.Model), convention, new SoleOwnerResolver(Binary, convention), Contexts);
 	}
 
 	/// <summary>

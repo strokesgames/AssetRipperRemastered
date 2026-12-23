@@ -94,7 +94,7 @@ internal class MethodCodeReaderTests
 	[Test]
 	public async Task ALargeMethodIsRefused()
 	{
-		EngineLimits limits = new(0x40, 6000, 60000, 400, 2000000, 24, 400);
+		EngineLimits limits = new(0x40, 6000, 60000, 400, 2000000, 24, 400, 40);
 		SyntheticImage image = SyntheticUnwindInformation.Create(NativePlatform.Windows, new(0x1000, 0x1040), new(0x1040, 0x1081), new(0x10A0, 0x10B0), new(0x10B0, 0x10D8), new(0x10D8, 0x10F1, Parent: 3));
 		MethodCodeReader reader = new(image, UnwindTables.Create(image), limits);
 

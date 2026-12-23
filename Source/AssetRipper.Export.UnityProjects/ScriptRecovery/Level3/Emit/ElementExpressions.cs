@@ -64,7 +64,7 @@ internal sealed class ElementExpressions
 			return null;
 		}
 		CheckType(address, store.Type);
-		Term? checkedReference = store.Type is { Kind: ManagedTypeKind.Reference, IsExact: false } ? store.Value : null;
+		Term? checkedReference = store.Type is { Kind: ManagedTypeKind.Reference, IsExact: false, Parameter: null } ? store.Value : null;
 		return BuildAccess(address, GetStoreInstruction(store.Type), builder.Build(store.Value, store.Type), checkedReference, [], effects);
 	}
 
@@ -138,7 +138,7 @@ internal sealed class ElementExpressions
 	{
 		return type.Kind switch
 		{
-			ManagedTypeKind.Reference => new CilInstruction(CilOpCodes.Ldelem_Ref),
+			ManagedTypeKind.Reference when type.Parameter is null => new CilInstruction(CilOpCodes.Ldelem_Ref),
 			ManagedTypeKind.Float => new CilInstruction(type.Width == 32 ? CilOpCodes.Ldelem_R4 : CilOpCodes.Ldelem_R8),
 			ManagedTypeKind.Integer when ExpressionBuilder.IsNativeInteger(type) => new CilInstruction(CilOpCodes.Ldelem_I),
 			ManagedTypeKind.Integer => new CilInstruction((type.Width, type.IsSigned) switch
@@ -151,7 +151,7 @@ internal sealed class ElementExpressions
 				(32, false) => CilOpCodes.Ldelem_U4,
 				_ => CilOpCodes.Ldelem_I8,
 			}),
-			ManagedTypeKind.Struct => new CilInstruction(CilOpCodes.Ldelem, type.Signature.ToTypeDefOrRef()),
+			ManagedTypeKind.Struct or ManagedTypeKind.Reference => new CilInstruction(CilOpCodes.Ldelem, type.Signature.ToTypeDefOrRef()),
 			_ => throw new StubException(StubReason.ArrayAccess, type.ToString()),
 		};
 	}
@@ -160,7 +160,7 @@ internal sealed class ElementExpressions
 	{
 		return type.Kind switch
 		{
-			ManagedTypeKind.Reference => new CilInstruction(CilOpCodes.Stelem_Ref),
+			ManagedTypeKind.Reference when type.Parameter is null => new CilInstruction(CilOpCodes.Stelem_Ref),
 			ManagedTypeKind.Float => new CilInstruction(type.Width == 32 ? CilOpCodes.Stelem_R4 : CilOpCodes.Stelem_R8),
 			ManagedTypeKind.Integer when ExpressionBuilder.IsNativeInteger(type) => new CilInstruction(CilOpCodes.Stelem_I),
 			ManagedTypeKind.Integer => new CilInstruction(type.Width switch
@@ -170,7 +170,7 @@ internal sealed class ElementExpressions
 				32 => CilOpCodes.Stelem_I4,
 				_ => CilOpCodes.Stelem_I8,
 			}),
-			ManagedTypeKind.Struct => new CilInstruction(CilOpCodes.Stelem, type.Signature.ToTypeDefOrRef()),
+			ManagedTypeKind.Struct or ManagedTypeKind.Reference => new CilInstruction(CilOpCodes.Stelem, type.Signature.ToTypeDefOrRef()),
 			_ => throw new StubException(StubReason.ArrayAccess, type.ToString()),
 		};
 	}

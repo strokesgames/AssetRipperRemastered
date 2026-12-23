@@ -17,7 +17,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 /// For the address of a local or argument that is no variable of the frame, what it points to. <paramref name="Term"/> is then an
 /// address that occurs nowhere in the machine code, so nothing can be proven about code that passes it on.
 /// </param>
-internal sealed record IlValue(Term Term, IlStackKind Kind, ManagedType? Type, IlSlotPart? Target = null)
+/// <param name="IsBoxed">
+/// Whether a value whose type is a generic parameter has gone through <c>box</c>. Without it, IL does not take the value for an object, even
+/// if the parameter can only be a reference type.
+/// </param>
+internal sealed record IlValue(Term Term, IlStackKind Kind, ManagedType? Type, IlSlotPart? Target = null, bool IsBoxed = false)
 {
 	/// <summary>
 	/// Whether the value is an integer.

@@ -110,7 +110,14 @@ internal sealed class IdiomPass
 					return Enter(state, branch.IP, new EngineFunctionLookup(services, terms, graph, memory, variable, tested), whenZero, whenSet);
 				case { Kind: RuntimeValueKind.ConstructorFinished, Subject: ManagedType type }:
 					return Enter(state, branch.IP, new ClassInitialization(services, terms, graph, memory, recorder, type, (long)branch.IP), whenZero, whenSet);
+				case { Kind: RuntimeValueKind.GenericContext, Subject: ManagedMethod method }:
+					return Enter(state, branch.IP, new HandlePreparation(services, terms, graph, memory, HelperRole.PrepareMethod, terms.MethodHandle(method)), whenZero, whenSet);
 			}
+		}
+		if (TryGetClassFlag(condition, out ManagedType? flagged, out bool isFlagSetIfTrue))
+		{
+			(ulong whenFlagSet, ulong whenFlagClear) = isFlagSetIfTrue ? (whenTrue, whenFalse) : (whenFalse, whenTrue);
+			return Enter(state, branch.IP, new HandlePreparation(services, terms, graph, memory, HelperRole.PrepareClass, terms.TypeHandle(flagged)), whenFlagClear, whenFlagSet);
 		}
 		if (TypeTestRegion.TryRun(services, terms, graph, memory, recorder, throwBlocks, state, condition, whenTrue, whenFalse, (long)branch.IP) is { } test)
 		{
@@ -207,6 +214,29 @@ internal sealed class IdiomPass
 		}
 		isTrue = true;
 		return recorder.IsRefuted(terms.Not(condition));
+	}
+
+	/// <summary>
+	/// Recognizes the test of a flag in a class, which may be a bit in a byte with others.
+	/// </summary>
+	private bool TryGetClassFlag(Term condition, [NotNullWhen(true)] out ManagedType? type, out bool isSetIfTrue)
+	{
+		type = null;
+		isSetIfTrue = false;
+		if (!condition.Contains(TermContents.RuntimeValue) || ValueRules.FindRuntimeValue(condition) is not { Kind: RuntimeValueKind.ClassFlag, Subject: ManagedType subject } value)
+		{
+			return false;
+		}
+		Term flags = terms.Runtime(value, 8);
+		Term whenClear = terms.Substitute(condition, new Dictionary<Term, Term> { [flags] = terms.Constant(UInt128.Zero, 8) });
+		Term whenSet = terms.Substitute(condition, new Dictionary<Term, Term> { [flags] = terms.Constant(byte.MaxValue, 8) });
+		if (!whenClear.IsConstant || !whenSet.IsConstant || whenClear.IsZero == whenSet.IsZero)
+		{
+			return false;
+		}
+		type = subject;
+		isSetIfTrue = !whenSet.IsZero;
+		return true;
 	}
 
 	/// <summary>

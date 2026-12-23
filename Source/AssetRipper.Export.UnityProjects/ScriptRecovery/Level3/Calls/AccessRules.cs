@@ -163,6 +163,11 @@ internal sealed class AccessRules : IAccessRules
 
 	private bool HasFamilyAccess(TypeDefinition from, TypeDefinition owner, ManagedType? receiver)
 	{
+		while (receiver is { Parameter: not null })
+		{
+			// A value of a generic parameter has the members of the class in its constraints.
+			receiver = model.GetBaseType(receiver);
+		}
 		if (IsInside(from, owner))
 		{
 			return true;

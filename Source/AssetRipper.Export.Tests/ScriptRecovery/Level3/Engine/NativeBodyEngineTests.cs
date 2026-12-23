@@ -120,7 +120,7 @@ internal class NativeBodyEngineTests
 	}
 
 	[Test]
-	public async Task MethodsWithoutCodeAndGenericMethodsAreStubs()
+	public async Task MethodsWithoutCodeAreStubs()
 	{
 		SampleBinary binary = new(game, NativePlatform.Windows);
 		SampleParts parts = new(game);
@@ -129,7 +129,7 @@ internal class NativeBodyEngineTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(engine.Recover(game.FindMethod("Unit", "AddTo")).Reason).IsEqualTo(StubReason.NoNativeCode);
-			await Assert.That(engine.Recover(game.FindMethod("Box`1", "Get")).Reason).IsEqualTo(StubReason.GenericCode);
+			await Assert.That(engine.Recover(game.FindMethod("Box`1", "Get")).Reason).IsEqualTo(StubReason.NoNativeCode);
 		}
 	}
 
@@ -266,6 +266,11 @@ internal class NativeBodyEngineTests
 			return CheckFailure is not null ? throw CheckFailure
 				: body.HasChangedLoops ? CheckResult.Rejected(ProofObligation.CutCycles, "a loop has no cut point")
 				: Result;
+		}
+
+		public CheckResult CheckInstance(LiftedMethod instance, LiftedMethod original, GeneratedBody body)
+		{
+			return Check(instance, body);
 		}
 
 		private SampleMethod Find(ManagedMethod method)

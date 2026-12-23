@@ -42,6 +42,22 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 		[nameof(ArrayTypeMismatchException)] = HelperRole.ThrowArrayTypeMismatch,
 	}.ToFrozenDictionary(StringComparer.Ordinal);
 
+	/// <summary>
+	/// How many of a hundred calls have to come after a certain test if the function itself says nothing. In the others, the test is too far
+	/// away to be seen.
+	/// </summary>
+	private const int MinimumShare = 90;
+
+	/// <summary>
+	/// The same for a function that could be the right one by what it does.
+	/// </summary>
+	private const int MinimumShareWithCode = 50;
+
+	/// <summary>
+	/// The number of calls for which the object of the test has to be known.
+	/// </summary>
+	private const int MinimumUses = 3;
+
 	private readonly ConcurrentDictionary<ulong, RuntimeHelper?> helpers = new();
 	private readonly Lazy<ILookup<HelperRole, RuntimeHelper>> helpersByRole;
 	private readonly CodeRunReader code;
@@ -159,6 +175,8 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 		return IsConditionalClassInitialization(trace) ? HelperRole.InitializeClass
 			: IsNullCheck(trace) ? HelperRole.CheckNull
 			: IsMemoryBarrier(trace) ? HelperRole.MemoryBarrier
+			: IsClassPreparation(address) ? HelperRole.PrepareClass
+			: IsMethodPreparation(address) ? HelperRole.PrepareMethod
 			: StackProbe.IsMatch(code, address) ? HelperRole.ProbeStack
 			: MetadataInitialization.IsMatch(tracer, address) ? HelperRole.InitializeMetadata
 			: listPosition is { } position && MethodMetadataInitialization.IsMatch(tracer, address, position) ? HelperRole.InitializeMethodMetadata
@@ -187,7 +205,7 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 		{
 			HelperRole.InitializeMethodMetadata => use.SlotAddresses == 0 && use.Classes == 0 && use.OtherMetadata == 0 && use.StoredAddresses == 0,
 			HelperRole.InitializeMetadata => use.SlotAddresses > 0 && use.Classes == 0 && use.OtherMetadata == 0 && use.OtherConstants == 0,
-			HelperRole.InitializeClass or HelperRole.AllocateObject or HelperRole.AllocateArray or HelperRole.Box
+			HelperRole.InitializeClass or HelperRole.PrepareClass or HelperRole.AllocateObject or HelperRole.AllocateArray or HelperRole.Box
 				=> use.SlotAddresses == 0 && use.OtherMetadata == 0 && use.OtherConstants == 0,
 			HelperRole.WriteBarrier => use.StoredAddresses > 0 && use.SlotAddresses == 0 && use.Classes == 0 && use.OtherMetadata == 0 && use.OtherConstants == 0,
 			_ => true,
@@ -211,6 +229,56 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 		return trace.Paths.Any(p => p.Events is [NativeCondition condition] && condition.Condition == terms.Not(isUnfinished))
 			&& trace.Paths.Any(p => p.Events is [NativeCondition condition, NativeCall call] && condition.Condition == isUnfinished
 				&& functions.Find(call.Target) is RuntimeFunction.InitializeClass && call.Arguments[0] == type);
+	}
+
+	/// <summary>
+	/// Whether a function prepares the class that it gets and returns it, unless the preparation has failed.
+	/// </summary>
+	private bool IsClassPreparation(ulong address)
+	{
+		if (code.Read(address) is not { End: CodeRunEnd.Call } start || functions.Find(start.Last.NearBranchTarget) is not RuntimeFunction.PrepareClass)
+		{
+			return false;
+		}
+		NativeFunctionTrace trace = tracer.Trace(address, functions.Contains, IsPossiblePreparation, 2);
+		return trace.IsComplete && trace.ReturningPaths.Any() && trace.ReturningPaths.All(p => IsPassedThrough(p, out NativeCall? call) && functions.Find(call.Target) is RuntimeFunction.PrepareClass);
+	}
+
+	/// <summary>
+	/// Whether a function makes the runtime generic context of the method that it gets.
+	/// </summary>
+	/// <remarks>
+	/// No exported function leads there. But generated code calls it only if the method has no context yet, and nothing else could be done
+	/// about that. Usually the function hands over the method to another one and returns it. The native compiler can also have put the code
+	/// of the other one there, and then nearly all calls have to show the test.
+	/// </remarks>
+	private bool IsMethodPreparation(ulong address)
+	{
+		CallTargetUse use = census.Calls[address];
+		if (!layout.TryGet(RuntimeOffset.MethodRuntimeGenericContext, out int offset) || use.SkippedByPointerOfMethod.GetValueOrDefault(offset) < MinimumUses
+			|| use.SkippedByPointer.Count > 1)
+		{
+			return false;
+		}
+		long share = use.SkippedByPointer[offset] * 100L / use.Calls;
+		return share >= MinimumShare || share >= MinimumShareWithCode && tracer.Trace(address, functions.Contains, IsPossiblePreparation, 1) is { IsComplete: true, Paths: [{ End: NativePathEnd.Returns } path] } && IsPassedThrough(path, out _);
+	}
+
+	/// <summary>
+	/// Whether a path can belong to a function that hands over its argument to another one before anything else.
+	/// </summary>
+	private bool IsPossiblePreparation(ReadOnlySpan<NativeEvent> events, NativePathEnd? end)
+	{
+		return end is not NativePathEnd.Unknown && (events.IsEmpty ? end is null : events[0] is NativeCall call && NativeFunctionTrace.IsEntry(call.Arguments[0], first));
+	}
+
+	/// <summary>
+	/// Whether a path has a single call, with the first argument of the function, and then returns that argument.
+	/// </summary>
+	private bool IsPassedThrough(NativePath path, [NotNullWhen(true)] out NativeCall? call)
+	{
+		call = path.Calls.ToArray() is [NativeCall only] && NativeFunctionTrace.IsEntry(only.Arguments[0], first) ? only : null;
+		return call is not null && path.Value is { } value && NativeFunctionTrace.IsEntry(value, first) && path.Events.All(e => e is NativeCall or NativeCondition);
 	}
 
 	private bool IsNullCheck(NativeFunctionTrace trace)

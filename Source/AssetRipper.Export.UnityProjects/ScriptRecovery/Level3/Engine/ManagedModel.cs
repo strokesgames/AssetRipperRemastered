@@ -20,6 +20,8 @@ internal sealed class ManagedModel
 	private readonly ConcurrentDictionary<TypeKey, ManagedType> types = new();
 	private readonly ConcurrentDictionary<(ManagedType, FieldDefinition), ManagedField> fields = new();
 	private readonly ConcurrentDictionary<MethodKey, ManagedMethod> methods = new();
+	private readonly ConcurrentDictionary<GenericParameter, ManagedType> sharedParameters = new();
+	private readonly ConcurrentDictionary<GenericParameter, ManagedType> unknownParameters = new();
 
 	/// <summary>
 	/// The context that resolves references between the assemblies of the game.
@@ -69,6 +71,25 @@ internal sealed class ManagedModel
 	}
 
 	/// <summary>
+	/// The type of a signature in the code of a generic method.
+	/// </summary>
+	/// <param name="type">The type.</param>
+	/// <param name="owner">The type whose generic arguments replace the parameters of the type, or null to keep them.</param>
+	/// <param name="methodArguments">What replaces the parameters of the method. Those behind its end are kept.</param>
+	public ManagedType GetManagedType(TypeSignature type, ManagedType? owner, ImmutableArray<ManagedType> methodArguments)
+	{
+		return Convert(type, owner, methodArguments);
+	}
+
+	/// <summary>
+	/// The instance of a generic type, or the type itself if it has no generic parameters.
+	/// </summary>
+	public ManagedType GetInstance(TypeDefinition type, ImmutableArray<ManagedType> arguments)
+	{
+		return GetDefinedType(type, arguments);
+	}
+
+	/// <summary>
 	/// The type of managed pointers to <paramref name="target"/>.
 	/// </summary>
 	public ManagedType GetByReferenceType(ManagedType target)
@@ -85,11 +106,45 @@ internal sealed class ManagedModel
 	}
 
 	/// <summary>
+	/// The type that stands for a generic parameter in code that is compiled for all reference types at once.
+	/// </summary>
+	/// <remarks>
+	/// It is a reference of which only the constraints of the parameter are known. In IL it has the name of the parameter, so what is said
+	/// about the code in terms of it holds for every reference type.
+	/// </remarks>
+	public ManagedType GetSharedReference(GenericParameter parameter)
+	{
+		return sharedParameters.TryGetValue(parameter, out ManagedType? result)
+			? result
+			: sharedParameters.GetOrAdd(parameter, CreateParameterType(parameter, ManagedTypeKind.Reference, 64));
+	}
+
+	/// <summary>
+	/// The type that stands for a generic parameter in code that is compiled for all types at once.
+	/// </summary>
+	/// <remarks>
+	/// It is a structure of which nothing is known, not even the size. Code that never touches such a value can be understood all the same.
+	/// </remarks>
+	public ManagedType GetUnknownType(GenericParameter parameter)
+	{
+		return unknownParameters.TryGetValue(parameter, out ManagedType? result)
+			? result
+			: unknownParameters.GetOrAdd(parameter, CreateParameterType(parameter, ManagedTypeKind.Struct, 0));
+	}
+
+	/// <summary>
 	/// The base type of a class or structure with its generic arguments applied, or null for <see cref="object"/>, interfaces,
 	/// arrays and pointers.
 	/// </summary>
+	/// <remarks>
+	/// A generic parameter behaves like a class that is derived from the class in its constraints.
+	/// </remarks>
 	public ManagedType? GetBaseType(ManagedType type)
 	{
+		if (type.Parameter is not null)
+		{
+			return GetConstraints(type).FirstOrDefault(c => c.Definition is not { IsInterface: true }) ?? ObjectType;
+		}
 		return type.Definition is { BaseType: { } baseType } && type.ElementType is null ? Convert(baseType, type, []) : null;
 	}
 
@@ -98,6 +153,10 @@ internal sealed class ManagedModel
 	/// </summary>
 	public IEnumerable<ManagedType> GetInterfaces(ManagedType type)
 	{
+		foreach (ManagedType constraint in GetConstraints(type).Where(c => c.Definition is { IsInterface: true }))
+		{
+			yield return constraint;
+		}
 		if (type.Definition is null)
 		{
 			yield break;
@@ -197,6 +256,28 @@ internal sealed class ManagedModel
 	public bool IsAssignable(ManagedType from, ManagedType to)
 	{
 		return TypeAssignability.IsAssignable(this, from, to);
+	}
+
+	private static ManagedType CreateParameterType(GenericParameter parameter, ManagedTypeKind kind, int width)
+	{
+		GenericParameterSignature signature = new(parameter.Owner is MethodDefinition ? GenericParameterType.Method : GenericParameterType.Type, parameter.Number);
+		return new ManagedType(signature, null, kind, width, false, false, false, null, [], false, parameter);
+	}
+
+	/// <summary>
+	/// The constraints of a generic parameter that stands for a type, or nothing for any other type.
+	/// </summary>
+	private IEnumerable<ManagedType> GetConstraints(ManagedType type)
+	{
+		if (type.Parameter is not { } parameter)
+		{
+			return [];
+		}
+		MethodDefinition? method = parameter.Owner as MethodDefinition;
+		TypeDefinition owner = method?.DeclaringType ?? (TypeDefinition)parameter.Owner!;
+		ManagedType instance = GetDefinedType(owner, [.. owner.GenericParameters.Select(GetSharedReference)]);
+		ImmutableArray<ManagedType> methodArguments = method is null ? [] : [.. method.GenericParameters.Select(GetSharedReference)];
+		return parameter.Constraints.Select(c => c.Constraint).OfType<ITypeDefOrRef>().Select(c => Convert(c, instance, methodArguments));
 	}
 
 	private ManagedType Convert(ITypeDefOrRef type, ManagedType? owner, ImmutableArray<ManagedType> methodArguments)

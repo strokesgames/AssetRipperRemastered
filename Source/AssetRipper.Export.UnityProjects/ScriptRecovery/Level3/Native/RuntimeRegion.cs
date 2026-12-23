@@ -44,6 +44,11 @@ internal abstract class RuntimeRegion : INativeMemory
 	protected abstract bool IsComplete { get; }
 
 	/// <summary>
+	/// What the last accepted call has returned, or null if nobody uses it.
+	/// </summary>
+	protected virtual Term? CallResult => null;
+
+	/// <summary>
 	/// Whether whatever comes next can be left to the method.
 	/// </summary>
 	protected virtual bool CanLeave => IsComplete;
@@ -153,11 +158,6 @@ internal abstract class RuntimeRegion : INativeMemory
 	{
 		return false;
 	}
-
-	/// <summary>
-	/// What the last accepted call has returned, or null if nobody needs it.
-	/// </summary>
-	protected virtual Term? CallResult => null;
 
 	/// <summary>
 	/// Where the code goes on after a branch that is a part of the work, or null to refuse the branch.

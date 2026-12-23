@@ -13,7 +13,6 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 internal sealed class MetadataSlots : IMetadataSlots
 {
 	private readonly ConcurrentDictionary<ulong, Entry> entries = new();
-	private readonly Lock resolution = new();
 	private readonly GameMetadata metadata;
 	private readonly IMetadataUsages usages;
 
@@ -48,7 +47,7 @@ internal sealed class MetadataSlots : IMetadataSlots
 		}
 		try
 		{
-			lock (resolution)
+			lock (metadata.Resolution)
 			{
 				return metadata.GetManagedType(metadata.Context.Binary.AllTypes[usage.Index]);
 			}
@@ -82,7 +81,7 @@ internal sealed class MetadataSlots : IMetadataSlots
 		try
 		{
 			// Cpp2IL fills caches while it resolves, and nothing says that several threads may do so.
-			lock (resolution)
+			lock (metadata.Resolution)
 			{
 				return Check(Read(usage));
 			}

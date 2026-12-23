@@ -1,3 +1,4 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 
@@ -36,12 +37,24 @@ internal sealed class GeneratedCodeCensus
 	/// </summary>
 	public FrozenDictionary<int, int> VirtualMethodDistances { get; }
 
+	/// <summary>
+	/// How often shared code reads a pointer from a table that it finds through the first pointer in its own <c>MethodInfo</c>.
+	/// </summary>
+	public FrozenDictionary<ClassContextAccess, int> ClassContexts { get; }
+
+	/// <summary>
+	/// The offsets in its own <c>MethodInfo</c> at which shared code finds the address of a table of pointers.
+	/// </summary>
+	public FrozenDictionary<int, int> MethodContexts { get; }
+
 	private GeneratedCodeCensus(GeneratedCodeCounts counts)
 	{
 		Calls = counts.Calls.ToFrozenDictionary();
 		StaticAccesses = counts.StaticAccesses.ToFrozenDictionary();
 		VirtualEntries = counts.VirtualEntries.ToFrozenDictionary();
 		VirtualMethodDistances = counts.VirtualMethodDistances.ToFrozenDictionary();
+		ClassContexts = counts.ClassContexts.ToFrozenDictionary();
+		MethodContexts = counts.MethodContexts.ToFrozenDictionary();
 	}
 
 	/// <summary>
@@ -50,7 +63,8 @@ internal sealed class GeneratedCodeCensus
 	/// <param name="image">The image.</param>
 	/// <param name="usages">The metadata slots.</param>
 	/// <param name="starts">The addresses at which methods start, sorted.</param>
-	public static GeneratedCodeCensus Take(INativeImage image, IMetadataUsages usages, ImmutableArray<ulong> starts)
+	/// <param name="findMethodInfo">The register in which shared code gets its own <c>MethodInfo</c>, or null for other code.</param>
+	public static GeneratedCodeCensus Take(INativeImage image, IMetadataUsages usages, ImmutableArray<ulong> starts, Func<ulong, NativeRegister?> findMethodInfo)
 	{
 		FrozenSet<ulong> managed = starts.ToFrozenSet();
 		GeneratedCodeCounts total = new();
@@ -58,7 +72,7 @@ internal sealed class GeneratedCodeCensus
 		Parallel.For(0, starts.Length, () => new GeneratedCodeScanner(image, usages, managed), (index, _, scanner) =>
 		{
 			ulong end = index + 1 < starts.Length ? starts[index + 1] : ulong.MaxValue;
-			scanner.Scan(starts[index], (int)ulong.Min(end - starts[index], MaximumCodeLength));
+			scanner.Scan(starts[index], (int)ulong.Min(end - starts[index], MaximumCodeLength), findMethodInfo(starts[index]));
 			return scanner;
 		}, scanner =>
 		{

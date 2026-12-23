@@ -1,5 +1,7 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using Iced.Intel;
 using System.Collections.Frozen;
+using System.Runtime.InteropServices;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 
@@ -7,14 +9,19 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 /// Counts what generated code does with the runtime, one method after the other.
 /// </summary>
 /// <remarks>
-/// It reads the instructions in the order of their addresses. Where a jump leads to, it takes over the registers of the jump if that is
-/// the only way to get there, and otherwise forgets them. What it knows about a register is therefore true whichever way the code
-/// got there.
+/// It reads the instructions in the order of their addresses. Where jumps lead to, it goes on with what the registers have in common on
+/// all ways there, and forgets everything if a jump comes from below. What it knows about a register is therefore true whichever way the
+/// code got there.
 /// </remarks>
 internal sealed class GeneratedCodeScanner
 {
 	private const int RegisterCount = 16;
 	private const int MaximumInstructionLength = 15;
+
+	/// <summary>
+	/// In place of the number of a value: the ways to a place leave different ones.
+	/// </summary>
+	private const int Different = -1;
 
 	private readonly InstructionInfoFactory information = new();
 	private readonly INativeImage image;
@@ -28,7 +35,7 @@ internal sealed class GeneratedCodeScanner
 	private readonly Dictionary<ulong, Snapshot> snapshots = [];
 	private readonly Stack<int[]> unusedRegisters = [];
 	private byte[] bytes = [];
-	private (int Value, int Offset)? flagTest;
+	private (int Value, int Offset, bool IsPointer)? flagTest;
 	private (int Value, int Bit)? bitTest;
 	private (int Base, long Offset)? lastStore;
 
@@ -53,7 +60,8 @@ internal sealed class GeneratedCodeScanner
 	/// </summary>
 	/// <param name="start">The address of its first instruction.</param>
 	/// <param name="maximumLength">The number of bytes after which something else begins.</param>
-	public void Scan(ulong start, int maximumLength)
+	/// <param name="methodInfo">The register that certainly has the method's own <c>MethodInfo</c>, or null.</param>
+	public void Scan(ulong start, int maximumLength, NativeRegister? methodInfo)
 	{
 		ulong end = Decode(start, maximumLength);
 		values.Clear();
@@ -63,21 +71,16 @@ internal sealed class GeneratedCodeScanner
 		}
 		snapshots.Clear();
 		ForgetAll();
+		if (methodInfo is { } register)
+		{
+			SetNew(Register.RAX + register.Index, new Origin(OriginKind.MethodInfo, 0, 0, 0));
+		}
 		bool isReachedFromAbove = true;
 		foreach (Instruction instruction in instructions)
 		{
 			if (jumpTargets.TryGetValue(instruction.IP, out int jumps))
 			{
-				if (jumps == 1 && !isReachedFromAbove && snapshots.TryGetValue(instruction.IP, out Snapshot snapshot))
-				{
-					snapshot.Registers.CopyTo(registers, 0);
-					flagTest = snapshot.FlagTest;
-					lastStore = snapshot.LastStore;
-				}
-				else
-				{
-					ForgetAll();
-				}
+				Enter(instruction.IP, jumps, isReachedFromAbove);
 			}
 			isReachedFromAbove = true;
 			CountMemoryAccess(instruction);
@@ -91,7 +94,7 @@ internal sealed class GeneratedCodeScanner
 					ForgetAfterCall();
 					break;
 				case FlowControl.ConditionalBranch:
-					(int, int)? test = flagTest;
+					(int, int, bool)? test = flagTest;
 					flagTest = instruction.ConditionCode is ConditionCode.e ? test : null;
 					CountCall(instruction, start, end);
 					TakeSnapshot(instruction);
@@ -108,15 +111,65 @@ internal sealed class GeneratedCodeScanner
 	}
 
 	/// <summary>
-	/// Keeps the registers for the place that a jump leads to.
+	/// Keeps the registers for the place that a jump leads to. If there is another jump to the same place, only what is the same in both
+	/// is kept.
 	/// </summary>
 	private void TakeSnapshot(in Instruction jump)
 	{
-		if (jump.Op0Kind is OpKind.NearBranch64 && jump.NearBranchTarget > jump.IP && jumpTargets[jump.NearBranchTarget] == 1)
+		if (jump.Op0Kind is not OpKind.NearBranch64 || jump.NearBranchTarget <= jump.IP)
 		{
-			int[] copy = unusedRegisters.TryPop(out int[]? unused) ? unused : new int[RegisterCount];
-			registers.CopyTo(copy, 0);
-			snapshots.Add(jump.NearBranchTarget, new Snapshot(copy, flagTest, lastStore));
+			return;
+		}
+		ref Snapshot snapshot = ref CollectionsMarshal.GetValueRefOrAddDefault(snapshots, jump.NearBranchTarget, out bool exists);
+		if (exists)
+		{
+			KeepSame(snapshot.Registers, registers);
+			snapshot = new Snapshot(snapshot.Registers, snapshot.FlagTest == flagTest ? flagTest : null, snapshot.LastStore == lastStore ? lastStore : null, snapshot.BitTest == bitTest ? bitTest : null, snapshot.Jumps + 1);
+			return;
+		}
+		int[] copy = unusedRegisters.TryPop(out int[]? unused) ? unused : new int[RegisterCount];
+		registers.CopyTo(copy, 0);
+		snapshot = new Snapshot(copy, flagTest, lastStore, bitTest, 1);
+	}
+
+	/// <summary>
+	/// Goes on at the target of jumps with what is known on all ways there. If one comes from below, that is nothing.
+	/// </summary>
+	private void Enter(ulong address, int jumps, bool isReachedFromAbove)
+	{
+		if (!snapshots.TryGetValue(address, out Snapshot snapshot) || snapshot.Jumps != jumps)
+		{
+			ForgetAll();
+			return;
+		}
+		if (isReachedFromAbove)
+		{
+			KeepSame(snapshot.Registers, registers);
+		}
+		flagTest = isReachedFromAbove && snapshot.FlagTest != flagTest ? null : snapshot.FlagTest;
+		lastStore = isReachedFromAbove && snapshot.LastStore != lastStore ? null : snapshot.LastStore;
+		bitTest = isReachedFromAbove && snapshot.BitTest != bitTest ? null : snapshot.BitTest;
+		for (int i = 0; i < RegisterCount; i++)
+		{
+			if (snapshot.Registers[i] == Different)
+			{
+				SetNew(Register.RAX + i, default);
+			}
+			else
+			{
+				registers[i] = snapshot.Registers[i];
+			}
+		}
+	}
+
+	private static void KeepSame(int[] known, int[] other)
+	{
+		for (int i = 0; i < RegisterCount; i++)
+		{
+			if (known[i] != other[i])
+			{
+				known[i] = Different;
+			}
 		}
 	}
 
@@ -190,9 +243,9 @@ internal sealed class GeneratedCodeScanner
 		}
 		if (instruction.Mnemonic is Mnemonic.Cmp)
 		{
-			flagTest = instruction is { Op0Kind: OpKind.Memory, MemorySize: MemorySize.UInt32 or MemorySize.Int32 } && IsPlainOffset(instruction)
+			flagTest = instruction is { Op0Kind: OpKind.Memory, MemorySize: MemorySize.UInt32 or MemorySize.Int32 or MemorySize.UInt64 or MemorySize.Int64 } && IsPlainOffset(instruction)
 				&& instruction.GetOpKind(1) is not OpKind.Register && instruction.GetImmediate(1) == 0
-					? (Get(instruction.MemoryBase), GetOffset(instruction))
+					? (Get(instruction.MemoryBase), GetOffset(instruction), instruction.MemorySize is MemorySize.UInt64 or MemorySize.Int64)
 					: null;
 			return;
 		}
@@ -252,10 +305,30 @@ internal sealed class GeneratedCodeScanner
 			{
 				GeneratedCodeCounts.Increase(Counts.StaticAccesses, new StaticAccess(values[pointer.Base].Address, pointer.Offset, offset, instruction.MemorySize.GetSize()));
 			}
+			if (pointer.Kind is OriginKind.Load && instruction.Mnemonic is Mnemonic.Mov && instruction.Op1Kind is OpKind.Memory && instruction.MemorySize is MemorySize.UInt64 && offset >= 0 && offset % 8 == 0)
+			{
+				CountTableAccess(pointer);
+			}
 			if (instruction.Mnemonic is Mnemonic.Mov && instruction.Op0Kind is OpKind.Memory && instruction.MemorySize is MemorySize.UInt64)
 			{
 				lastStore = GetLocation(Get(instruction.MemoryBase), offset);
 			}
+		}
+	}
+
+	/// <summary>
+	/// Counts the use of a table of pointers if the method has found it through its own <c>MethodInfo</c>.
+	/// </summary>
+	private void CountTableAccess(Origin table)
+	{
+		Origin container = values[table.Base];
+		if (container.Kind is OriginKind.MethodInfo)
+		{
+			GeneratedCodeCounts.Increase(Counts.MethodContexts, table.Offset);
+		}
+		else if (container.Kind is OriginKind.Load && values[container.Base].Kind is OriginKind.MethodInfo)
+		{
+			GeneratedCodeCounts.Increase(Counts.ClassContexts, new ClassContextAccess(container.Offset, table.Offset));
 		}
 	}
 
@@ -296,10 +369,15 @@ internal sealed class GeneratedCodeScanner
 		}
 		if (flagTest is { } test && test.Value == argument)
 		{
-			use.SkippedByOffset[test.Offset] = use.SkippedByOffset.GetValueOrDefault(test.Offset) + 1;
+			GeneratedCodeCounts.Increase(test.IsPointer ? use.SkippedByPointer : use.SkippedByOffset, test.Offset);
 			if (bitTest is { } tested && tested.Value == argument)
 			{
 				use.TestedBits[tested.Bit] = use.TestedBits.GetValueOrDefault(tested.Bit) + 1;
+			}
+			bool isMethod = origin.Kind is OriginKind.MethodInfo || (origin.Kind is OriginKind.OtherMetadata && usages.Find(origin.Address)?.Kind is MetadataUsageKind.Method or MetadataUsageKind.GenericMethod);
+			if (test.IsPointer && isMethod)
+			{
+				GeneratedCodeCounts.Increase(use.SkippedByPointerOfMethod, test.Offset);
 			}
 		}
 	}
@@ -414,6 +492,8 @@ internal sealed class GeneratedCodeScanner
 		Class,
 		/// <summary>Anything else from a metadata slot.</summary>
 		OtherMetadata,
+		/// <summary>The <c>MethodInfo</c> of the method itself.</summary>
+		MethodInfo,
 		/// <summary>Eight bytes read at an offset from another value.</summary>
 		Load,
 		/// <summary>An offset from another value.</summary>
@@ -432,5 +512,10 @@ internal sealed class GeneratedCodeScanner
 	/// <summary>
 	/// What is known at a jump.
 	/// </summary>
-	private readonly record struct Snapshot(int[] Registers, (int, int)? FlagTest, (int, long)? LastStore);
+	/// <param name="Registers">The number of the value in each register, or <see cref="Different"/>.</param>
+	/// <param name="FlagTest">The test before the jump.</param>
+	/// <param name="LastStore">The last store before the jump.</param>
+	/// <param name="BitTest">The last test of a single bit before the jump.</param>
+	/// <param name="Jumps">The number of jumps that were seen.</param>
+	private readonly record struct Snapshot(int[] Registers, (int, int, bool)? FlagTest, (int, long)? LastStore, (int, int)? BitTest, int Jumps);
 }

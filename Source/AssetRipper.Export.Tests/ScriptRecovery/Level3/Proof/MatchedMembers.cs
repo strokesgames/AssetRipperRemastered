@@ -29,7 +29,7 @@ internal sealed class MatchedMembers : IIlMembers
 	public ManagedType GetType(ITypeDefOrRef type, ManagedMethod context)
 	{
 		return IsRecovered(type)
-			? Require(map.Find(recovered.GetManagedType(type)), type.FullName)
+			? Close(Require(map.Find(recovered.GetManagedType(type)), type.FullName), context)
 			: original.GetManagedType(type, context);
 	}
 
@@ -41,23 +41,55 @@ internal sealed class MatchedMembers : IIlMembers
 	/// <summary>
 	/// The type of a local variable of a recovered body.
 	/// </summary>
-	public ManagedType GetRecoveredType(TypeSignature type)
+	public ManagedType GetRecoveredType(TypeSignature type, ManagedMethod context)
 	{
-		return Require(map.Find(recovered.GetManagedType(type)), type.FullName);
+		return Close(Require(map.Find(recovered.GetManagedType(type)), type.FullName), context);
+	}
+
+	/// <summary>
+	/// The instance of a generic method for all reference types, or the method itself if it is not generic. That is what is compared.
+	/// </summary>
+	public ManagedMethod GetInstance(ManagedMethod method)
+	{
+		MethodDefinition definition = method.Definition;
+		return method.IsGeneric
+			? original.GetManagedMethod(original.GetInstance(definition.DeclaringType!, [.. definition.DeclaringType!.GenericParameters.Select(original.GetSharedReference)]), definition,
+				[.. definition.GenericParameters.Select(original.GetSharedReference)])
+			: method;
 	}
 
 	public ManagedField GetField(IFieldDescriptor field, ManagedMethod context)
 	{
 		return IsRecovered(field)
-			? Require(map.Find(recovered.GetManagedField(field)), field.FullName)
+			? Close(Require(map.Find(recovered.GetManagedField(field)), field.FullName), context)
 			: original.GetManagedField(field, context);
 	}
 
 	public ManagedMethod GetMethod(IMethodDescriptor method, ManagedMethod context)
 	{
 		return IsRecovered(method)
-			? Require(map.Find(recovered.GetManagedMethod(method)), method.FullName)
+			? Close(Require(map.Find(recovered.GetManagedMethod(method)), method.FullName), context)
 			: original.GetManagedMethod(method, context);
+	}
+
+	/// <summary>
+	/// Replaces the generic parameters of the method in which a member is named.
+	/// </summary>
+	private ManagedType Close(ManagedType type, ManagedMethod context)
+	{
+		return type.HasGenericParameters ? original.GetManagedType(type.Signature, context) : type;
+	}
+
+	private ManagedField Close(ManagedField field, ManagedMethod context)
+	{
+		return field.Owner.HasGenericParameters ? original.GetManagedField(Close(field.Owner, context), field.Definition) : field;
+	}
+
+	private ManagedMethod Close(ManagedMethod method, ManagedMethod context)
+	{
+		return method.Owner.HasGenericParameters || method.GenericArguments.Any(a => a.HasGenericParameters)
+			? original.GetManagedMethod(Close(method.Owner, context), method.Definition, [.. method.GenericArguments.Select(a => Close(a, context))])
+			: method;
 	}
 
 	private bool IsRecovered(IMemberDescriptor member)

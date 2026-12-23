@@ -288,6 +288,11 @@ internal class SilentDivisionTests
 			return address >= start && address < start + (ulong)count * FunctionSize && (address - start) % FunctionSize == 0 ? [game.ObjectConstructor] : [];
 		}
 
+		public GenericInstances? FindInstances(ManagedMethod method)
+		{
+			return null;
+		}
+
 		public ManagedMethod? FindVirtualMethod(ManagedType type, int slot)
 		{
 			return null;

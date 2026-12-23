@@ -1,5 +1,7 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Primitives;
+using Iced.Intel;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Runtime;
@@ -35,7 +37,7 @@ internal sealed class HandmadeRuntime
 		Returns = new NoReturnAnalysis(Code, image, image, image.Managed.Contains);
 		Tracer = new NativeTracer(Code, image, Returns, image.Platform);
 		Functions = new RuntimeFunctions(Code, image, Tracer, image.Managed.Contains);
-		Census = GeneratedCodeCensus.Take(image, image, [.. image.Managed.Order()]);
+		Census = GeneratedCodeCensus.Take(image, image, [.. image.Managed.Order()], a => image.MethodInfos.TryGetValue(a, out NativeRegister register) ? register : null);
 		ForwardedRoles forwarded = new(Tracer, Functions);
 		RuntimeLayoutProbe probe = new(image, Tracer, image, Functions, Census, a => forwarded.Find(a) is HelperRole.InitializeClass, a => a is { Offset: 8, Size: 4 });
 		FoundOffsets = probe.Find();

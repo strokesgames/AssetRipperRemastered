@@ -1,7 +1,9 @@
 using AsmResolver.DotNet;
+using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 
@@ -279,6 +281,9 @@ internal sealed class IlEvaluator
 				arrays.LoadAddress(state, index, GetType(state, index), isReadOnly);
 				return null;
 
+			case CilCode.Box when IsOnlyTestedForNull(state, index):
+				types.BoxForTest(state, index, GetType(state, index));
+				return null;
 			case CilCode.Box:
 				types.Box(state, index, GetType(state, index));
 				return null;
@@ -309,6 +314,17 @@ internal sealed class IlEvaluator
 				ExecuteTyped(state, index, instruction, isVolatile);
 				return null;
 		}
+	}
+
+	/// <summary>
+	/// Whether a value of a generic parameter is only boxed to compare the box with null.
+	/// </summary>
+	private static bool IsOnlyTestedForNull(IlState state, int index)
+	{
+		ImmutableArray<CilInstruction> code = state.Code.Instructions;
+		return code[index].Operand is TypeSpecification { Signature: GenericParameterSignature } && index + 2 < code.Length
+			&& (code[index + 1].OpCode.Code is CilCode.Brtrue or CilCode.Brtrue_S or CilCode.Brfalse or CilCode.Brfalse_S
+				|| (code[index + 1].OpCode.Code is CilCode.Ldnull && code[index + 2].OpCode.Code is CilCode.Ceq or CilCode.Cgt_Un));
 	}
 
 	/// <summary>

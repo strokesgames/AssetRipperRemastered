@@ -24,6 +24,13 @@ internal interface IGameMethods
 	ulong? GetAddress(ManagedMethod method);
 
 	/// <summary>
+	/// The instances of a generic method with code of their own, or null if it has none. An instance without code cannot run, and there is
+	/// nothing that a body could contradict.
+	/// </summary>
+	/// <exception cref="StubException">The type of a generic argument cannot be expressed.</exception>
+	GenericInstances? FindInstances(ManagedMethod method);
+
+	/// <summary>
 	/// All methods whose code is at an address, in metadata order. Empty if the address is not that of a managed method.
 	/// </summary>
 	/// <remarks>

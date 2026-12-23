@@ -263,7 +263,7 @@ internal class FrameVariableTests
 	{
 		NativeState state = new(Terms, new StackFrame(0x40));
 		EffectRecorder recorder = new(Terms, 0, [], []);
-		ManagedMemory memory = new(harness.Services, Terms, recorder, new FrameVariables(Terms));
+		ManagedMemory memory = new(harness.Services, Terms, recorder, new FrameVariables(Terms), []);
 		state.Frame.Store(-0x18, Terms.Int32(5));
 		memory.GetVariableAddress(state, 0, -0x18, Game.Int32, false);
 		CallArguments arguments = new(Terms, state, memory, -0x40);

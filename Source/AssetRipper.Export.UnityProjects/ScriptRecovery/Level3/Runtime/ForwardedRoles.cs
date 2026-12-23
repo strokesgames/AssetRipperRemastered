@@ -94,6 +94,8 @@ internal sealed class ForwardedRoles
 			RuntimeFunction.RaiseException => HelperRole.Throw,
 			RuntimeFunction.ResolveInternalCall => HelperRole.ResolveInternalCall,
 			RuntimeFunction.WriteBarrier => HelperRole.WriteBarrier,
+			// Generated code calls a function around it that returns the class.
+			RuntimeFunction.PrepareClass => null,
 			_ => throw new ArgumentOutOfRangeException(nameof(function), function, null),
 		};
 	}

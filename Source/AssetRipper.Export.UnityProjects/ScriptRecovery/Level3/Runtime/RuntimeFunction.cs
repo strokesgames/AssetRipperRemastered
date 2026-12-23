@@ -17,6 +17,11 @@ internal enum RuntimeFunction
 	IsAssignableFrom,
 	/// <summary>Returns the address of the value in an object: <c>il2cpp_object_unbox</c>.</summary>
 	UnboxObject,
+	/// <summary>
+	/// Builds the tables of a class unless it has them. It is what the functions that create an object and an array do first, and runs no
+	/// managed code.
+	/// </summary>
+	PrepareClass,
 	/// <summary>Throws an exception object: <c>il2cpp_raise_exception</c>.</summary>
 	RaiseException,
 	/// <summary>Finds the engine function with a name: <c>il2cpp_resolve_icall</c>.</summary>

@@ -66,13 +66,23 @@ internal sealed class CalleeResolver : ICalleeResolver
 		// The convention says why it cannot place the arguments, which is the better reason.
 		MethodPlacement placement = GetPlacement(owner) ?? convention.GetPlacement(owner);
 		ImmutableArray<Term> arguments = Read(site, owner, placement);
-		if (site.Arguments.ReadMethodInfo(placement) is { Kind: TermKind.MethodHandle } handle && handle.Tag == owner)
+		if (site.Arguments.ReadMethodInfo(placement) is { Kind: TermKind.MethodHandle, Tag: ManagedMethod passed } && IsAt(site.Target, passed, owner))
 		{
-			return new CalleeResolution(owner, arguments, CalleeEvidence.SoleOwner);
+			return passed == owner ? new CalleeResolution(owner, arguments, CalleeEvidence.SoleOwner)
+				: new CalleeResolution(passed, Read(site, passed, GetPlacement(passed) ?? placement), CalleeEvidence.MethodInfo);
 		}
 		return FindInstance(site, owner, arguments) is { } instance
 			? Accept(instance, instance == owner ? arguments : Read(site, instance, GetPlacement(instance) ?? placement), CalleeEvidence.SoleOwner)
 			: throw new StubException(StubReason.NoMatchingCallee, owner.ToString());
+	}
+
+	/// <summary>
+	/// Whether the method that a caller passes is the owner of an address or another instance of it with the same code. The metadata does not
+	/// name every instance, for example those that shared code only finds through its generic context.
+	/// </summary>
+	private bool IsAt(ulong address, ManagedMethod passed, ManagedMethod owner)
+	{
+		return passed == owner || (passed.Definition == owner.Definition && passed.IsGeneric && methods.GetAddress(passed) == address);
 	}
 
 	/// <summary>
@@ -85,13 +95,14 @@ internal sealed class CalleeResolver : ICalleeResolver
 			?? ResolveByArguments(site, folded);
 	}
 
-	private static CalleeResolution? ResolveByMethodInfo(CallSite site, FoldedMethods folded)
+	private CalleeResolution? ResolveByMethodInfo(CallSite site, FoldedMethods folded)
 	{
 		foreach (FoldedMethodGroup group in folded.Groups)
 		{
-			if (site.Arguments.ReadMethodInfo(group.Placement) is { Kind: TermKind.MethodHandle, Tag: ManagedMethod method } && group.Contains(method))
+			if (site.Arguments.ReadMethodInfo(group.Placement) is { Kind: TermKind.MethodHandle, Tag: ManagedMethod method }
+				&& (group.Contains(method) || (method.IsGeneric && group.HasDefinition(method.Definition) && methods.GetAddress(method) == site.Target)))
 			{
-				return new CalleeResolution(method, Read(site, method, group.Placement), CalleeEvidence.MethodInfo);
+				return new CalleeResolution(method, Read(site, method, GetPlacement(method) ?? group.Placement), CalleeEvidence.MethodInfo);
 			}
 		}
 		return null;

@@ -36,6 +36,7 @@ internal sealed class ExpressionBuilder
 	private readonly MemoryExpressions memory;
 	private readonly ElementExpressions elements;
 	private readonly CallExpressions calls;
+	private readonly Func<ManagedType, ValueLocal>? getDefault;
 	private int size;
 	private int work;
 	private int depth;
@@ -88,8 +89,10 @@ internal sealed class ExpressionBuilder
 	/// <param name="rules">The rules for the method.</param>
 	/// <param name="timeline">The effects of the block.</param>
 	/// <param name="variables">The locals that are variables of the native frame, by the number of the variable.</param>
-	public ExpressionBuilder(ManagedModel model, LiftedMethod lifted, EmissionRules rules, BlockTimeline timeline, ImmutableArray<ValueLocal> variables)
+	/// <param name="getDefault">The local in which the default value of a generic parameter is made, or null if there is none.</param>
+	public ExpressionBuilder(ManagedModel model, LiftedMethod lifted, EmissionRules rules, BlockTimeline timeline, ImmutableArray<ValueLocal> variables, Func<ManagedType, ValueLocal>? getDefault = null)
 	{
+		this.getDefault = getDefault;
 		TermFactory terms = lifted.Terms;
 		types = lifted.Types;
 		method = lifted.Method;
@@ -272,7 +275,9 @@ internal sealed class ExpressionBuilder
 	{
 		if (value.IsZero)
 		{
-			return new IlExpression([], new CilInstruction(CilOpCodes.Ldnull));
+			return type is { Parameter: { } parameter } && GenericConstraints.GetRestriction(model, parameter) is not ParameterRestriction.Reference
+				? BuildDefault(type)
+				: new IlExpression([], new CilInstruction(CilOpCodes.Ldnull));
 		}
 		if (!TryBuildLeaf(value, out IlExpression? leaf, out ManagedType? actual))
 		{
@@ -285,15 +290,31 @@ internal sealed class ExpressionBuilder
 				return BuildReferenceChoice(value, type);
 			}
 			leaf = Objects.BuildTypeTest(test.Arguments[0], tested);
+			if (tested.Parameter is not null)
+			{
+				return type is null || model.IsAssignable(tested, type) ? ObjectExpressions.ToParameter(leaf, tested, type) : throw new StubException(StubReason.NotExpressible, $"{tested} as {type}");
+			}
 			actual = tested;
 		}
 		if (actual.Kind is not ManagedTypeKind.Reference)
 		{
 			throw new StubException(actual.Kind is ManagedTypeKind.ByReference ? StubReason.ByReference : StubReason.NotExpressible, value.Kind.ToString());
 		}
-		return type is null || model.IsAssignable(actual, type)
-			? leaf
-			: Objects.TryBuildCast(value, leaf, type) ?? throw new StubException(StubReason.NotExpressible, $"{actual} as {type}");
+		if (type is not null && !model.IsAssignable(actual, type))
+		{
+			return Objects.TryBuildCast(value, leaf, type) ?? throw new StubException(StubReason.NotExpressible, $"{actual} as {type}");
+		}
+		// IL only takes a value of a generic parameter for an object after an instruction that does nothing for a reference.
+		return actual.Parameter is not null && type != actual ? leaf.Then(new CilInstruction(CilOpCodes.Box, actual.Signature.ToTypeDefOrRef())) : leaf;
+	}
+
+	/// <summary>
+	/// The default value of a generic parameter, for which IL needs a variable.
+	/// </summary>
+	private IlExpression BuildDefault(ManagedType type)
+	{
+		ValueLocal local = getDefault?.Invoke(type) ?? throw new StubException(StubReason.NotExpressible, $"default value of {type}");
+		return new IlExpression([], local.LoadAddress(), new CilInstruction(CilOpCodes.Initobj, type.Signature.ToTypeDefOrRef()), local.Load());
 	}
 
 	/// <summary>

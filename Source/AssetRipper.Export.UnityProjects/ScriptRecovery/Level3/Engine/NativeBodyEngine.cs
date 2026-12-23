@@ -47,13 +47,18 @@ internal sealed class NativeBodyEngine
 		LiftedMethod? lifted = null;
 		try
 		{
-			lifted = Lift(method);
+			GenericInstances? instances = method.IsGeneric ? GetInstances(method) : null;
+			lifted = Lift(instances is null ? method : instances.ForReferences ?? instances.ForAllTypes!);
 			GeneratedBody body = generator.Generate(lifted);
 			CheckResult result = checker.Check(lifted, body);
 			if (!result.IsAccepted && body.HasChangedLoops)
 			{
 				body = generator.Generate(lifted, true);
 				result = checker.Check(lifted, body);
+			}
+			if (instances is not null && result.IsAccepted)
+			{
+				result = CheckOthers(instances, lifted, body);
 			}
 			return result.IsAccepted
 				? RecoveryOutcome.Recovered(body, [.. lifted.Blocks.SelectMany(b => b.Effects).Where(e => e.Kind is EffectKind.Call or EffectKind.VirtualCall).Select(e => e.Evidence)])
@@ -100,14 +105,62 @@ internal sealed class NativeBodyEngine
 	}
 
 	/// <summary>
+	/// The instances of a generic method, of which at least one has the names of the generic parameters in its code.
+	/// </summary>
+	private GenericInstances GetInstances(ManagedMethod method)
+	{
+		GenericInstances instances = methods.FindInstances(method) ?? throw new StubException(StubReason.NoNativeCode);
+		if (instances.ForReferences is null && instances.ForAllTypes is null)
+		{
+			throw new StubException(StubReason.GenericCode, "only code for value types");
+		}
+		return instances.Count <= limits.Instances ? instances : throw new StubException(StubReason.GenericCode, "too many instances");
+	}
+
+	/// <summary>
+	/// Compares a body with the code of the other instances of a method.
+	/// </summary>
+	/// <remarks>
+	/// Code for all types is often not understood, because it handles values of an unknown size. It matters as soon as anything in the game
+	/// can run it. If nothing can, the body only has to do the same as the code of all other instances.
+	/// </remarks>
+	/// <param name="instances">The instances.</param>
+	/// <param name="first">The one that the body was generated from and compared with.</param>
+	/// <param name="body">The body.</param>
+	private CheckResult CheckOthers(GenericInstances instances, LiftedMethod first, GeneratedBody body)
+	{
+		foreach (ManagedMethod instance in instances.ForValues)
+		{
+			if (Check(instance) is { IsAccepted: false } refusal)
+			{
+				return refusal;
+			}
+		}
+		if (instances.ForAllTypes is not { } forAll || forAll == first.Method || methods.GetAddress(forAll) == methods.GetAddress(first.Method))
+		{
+			return CheckResult.Accepted;
+		}
+		try
+		{
+			CheckResult result = Check(forAll);
+			return result.Obligation is ProofObligation.KnownInstructions && !instances.IsForAllTypesNamed ? CheckResult.Accepted : result;
+		}
+		catch (StubException exception) when (!instances.IsForAllTypesNamed && exception.Reason is not StubReason.InternalError && !StubReasons.IsLimit(exception.Reason))
+		{
+			return CheckResult.Accepted;
+		}
+
+		CheckResult Check(ManagedMethod instance)
+		{
+			return checker.CheckInstance(Lift(instance), first, body);
+		}
+	}
+
+	/// <summary>
 	/// Reads the machine code of a method and finds out what it means.
 	/// </summary>
 	private LiftedMethod Lift(ManagedMethod method)
 	{
-		if (method.IsGeneric)
-		{
-			throw new StubException(StubReason.GenericCode);
-		}
 		ulong address = methods.GetAddress(method) ?? throw new StubException(StubReason.NoNativeCode);
 		MethodCode code = codeReader.Read(address);
 		LiftedMethod lifted = lifter.Lift(method, code, new TermFactory(limits));

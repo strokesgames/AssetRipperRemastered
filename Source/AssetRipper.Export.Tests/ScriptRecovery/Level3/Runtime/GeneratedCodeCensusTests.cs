@@ -1,3 +1,4 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using Iced.Intel;
 using static Iced.Intel.AssemblerRegisters;
@@ -15,7 +16,7 @@ internal class GeneratedCodeCensusTests
 		{
 			image.AddManaged(i, bodies[i]);
 		}
-		return GeneratedCodeCensus.Take(image, image, [.. image.Managed.Order()]);
+		return GeneratedCodeCensus.Take(image, image, [.. image.Managed.Order()], a => image.MethodInfos.TryGetValue(a, out NativeRegister register) ? register : null);
 	}
 
 	[Test]
@@ -80,6 +81,97 @@ internal class GeneratedCodeCensusTests
 		{
 			await Assert.That(use.Calls).IsEqualTo(2);
 			await Assert.That(use.Classes).IsEqualTo(1);
+		}
+	}
+
+	/// <summary>
+	/// Two ways that lead to the same place leave the same class in one register and different ones in another.
+	/// </summary>
+	[Test]
+	public async Task WhatAllWaysHaveInCommonIsKnown()
+	{
+		ulong type = image.AddSlot(MetadataUsageKind.Class, 1);
+		GeneratedCodeCensus census = Take(c =>
+		{
+			Label skip = c.CreateLabel();
+			Label done = c.CreateLabel();
+			c.LoadGlobal(rbx, type);
+			c.mov(rcx, rbx);
+			c.test(edx, edx);
+			c.je(done);
+			c.test(r8d, r8d);
+			c.je(skip);
+			c.mov(rcx, r8);
+			c.jmp(done);
+			c.Label(ref skip);
+			c.nop();
+			c.Label(ref done);
+			c.call(helper);
+			c.mov(rcx, rbx);
+			c.call(helper);
+			c.ret();
+		}, c =>
+		{
+			// The second round of a loop comes from below.
+			Label again = c.CreateLabel();
+			c.LoadGlobal(rbx, type);
+			c.Label(ref again);
+			c.mov(rcx, rbx);
+			c.call(helper);
+			c.mov(rbx, rax);
+			c.test(eax, eax);
+			c.jne(again);
+			c.ret();
+		});
+
+		await Assert.That(census.Calls[helper].Calls).IsEqualTo(3);
+		await Assert.That(census.Calls[helper].Classes).IsEqualTo(1);
+	}
+
+	[Test]
+	public async Task SharedCodeShowsWhereItsContextsAre()
+	{
+		for (int i = 0; i < 2; i++)
+		{
+			image.MethodInfos.Add(HandmadeImage.GetFunction(i), Register.RDX);
+		}
+		GeneratedCodeCensus census = Take(c =>
+		{
+			c.mov(rax, __[rdx + 32]);
+			c.mov(rcx, __[rax + 192]);
+			c.mov(rax, __[rcx + 8]);
+			c.ret();
+		}, c =>
+		{
+			Label isReady = c.CreateLabel();
+			c.push(rbx);
+			c.sub(rsp, 32);
+			c.mov(rbx, rdx);
+			c.cmp(__qword_ptr[rdx + 56], 0);
+			c.jne(isReady);
+			c.mov(rcx, rdx);
+			c.call(helper);
+			c.Label(ref isReady);
+			c.mov(rax, __[rbx + 56]);
+			c.mov(rax, __[rax + 16]);
+			c.add(rsp, 32);
+			c.pop(rbx);
+			c.ret();
+		}, c =>
+		{
+			// Nothing says that this register has a MethodInfo.
+			c.mov(rax, __[rdx + 40]);
+			c.mov(rcx, __[rax + 8]);
+			c.mov(rax, __[rcx + 8]);
+			c.ret();
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(census.ClassContexts.Single()).IsEqualTo(new KeyValuePair<ClassContextAccess, int>(new ClassContextAccess(32, 192), 1));
+			await Assert.That(census.MethodContexts.Where(p => p.Key != 32).Single()).IsEqualTo(new KeyValuePair<int, int>(56, 1));
+			await Assert.That(census.Calls[helper].SkippedByPointer.Single()).IsEqualTo(new KeyValuePair<int, int>(56, 1));
+			await Assert.That(census.Calls[helper].SkippedByPointerOfMethod.Single()).IsEqualTo(new KeyValuePair<int, int>(56, 1));
 		}
 	}
 

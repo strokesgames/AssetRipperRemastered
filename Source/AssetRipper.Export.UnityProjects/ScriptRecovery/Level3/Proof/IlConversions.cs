@@ -78,11 +78,26 @@ internal static class IlConversions
 		{
 			// Any other number would be a bool that is neither true nor false. C# has no way to write that.
 			IlStackKind.Int32 => !type.IsBoolean || value.IsBoolean,
-			IlStackKind.Reference => value.Type is null || model.IsAssignable(value.Type, type),
+			IlStackKind.Reference => FitsReference(model, value, type),
 			IlStackKind.ByReference => IsSamePointer(value.Type, type),
 			IlStackKind.Struct => value.Type == type,
 			_ => true,
 		};
+	}
+
+	/// <summary>
+	/// Whether a location can hold a reference. A value of a generic parameter only fits where the same parameter is declared, and a boxed
+	/// one everywhere else.
+	/// </summary>
+	private static bool FitsReference(ManagedModel model, IlValue value, ManagedType type)
+	{
+		if (value.Type is null)
+		{
+			return type.Parameter is null || GenericConstraints.GetRestriction(model, type.Parameter) is ParameterRestriction.Reference;
+		}
+		return value.Type.Parameter is null || value.IsBoxed != (value.Type == type)
+			? model.IsAssignable(value.Type, type)
+			: false;
 	}
 
 	/// <summary>

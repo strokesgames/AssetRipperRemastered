@@ -152,6 +152,14 @@ internal sealed class ManagedMemory : INativeMemory
 		{
 			return LoadClass((ManagedType)target.Tag!, offset, width);
 		}
+		if (target.Kind is TermKind.MethodHandle)
+		{
+			return LoadMethod((ManagedMethod)target.Tag!, offset, width);
+		}
+		if (target is { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.GenericContext, Subject: { } owner } })
+		{
+			return LoadGenericContext(owner, offset, width);
+		}
 		if (width == 64 && IsObject(target) && services.Layout.TryGet(RuntimeOffset.ObjectClass, out int classOffset) && offset == classOffset)
 		{
 			return terms.Runtime(new RuntimeValue(RuntimeValueKind.ObjectClass, target), 64);
@@ -610,7 +618,42 @@ internal sealed class ManagedMemory : INativeMemory
 			}
 			return terms.Concat([.. parts]);
 		}
+		if (width == 64 && services.Layout.TryGet(RuntimeOffset.ClassRuntimeGenericContext, out int genericContext) && offset == genericContext)
+		{
+			return terms.Runtime(new RuntimeValue(RuntimeValueKind.GenericContext, type), 64);
+		}
+		if (width == 8 && offset >= 0)
+		{
+			// Only a guard may use it, whose work says what the flag stands for.
+			return terms.Runtime(new RuntimeValue(RuntimeValueKind.ClassFlag, type, (ulong)offset), 8);
+		}
 		throw new StubException(StubReason.RuntimeLayout, $"class offset 0x{offset:x}");
+	}
+
+	private Term LoadMethod(ManagedMethod method, int offset, int width)
+	{
+		if (width == 64 && services.Layout.TryGet(RuntimeOffset.MethodClass, out int methodClass) && offset == methodClass)
+		{
+			return terms.TypeHandle(method.Owner);
+		}
+		if (width == 64 && services.Layout.TryGet(RuntimeOffset.MethodRuntimeGenericContext, out int genericContext) && offset == genericContext)
+		{
+			return terms.Runtime(new RuntimeValue(RuntimeValueKind.GenericContext, method), 64);
+		}
+		throw new StubException(StubReason.RuntimeLayout, $"method offset 0x{offset:x}");
+	}
+
+	/// <summary>
+	/// What an entry of the runtime generic context of a type or method stands for.
+	/// </summary>
+	private Term LoadGenericContext(object owner, int offset, int width)
+	{
+		if (width != 64 || offset % 8 != 0)
+		{
+			throw new StubException(StubReason.RuntimeLayout, $"generic context offset 0x{offset:x}");
+		}
+		MetadataSlot entry = owner is ManagedMethod method ? services.Contexts.Find(method, offset / 8) : services.Contexts.Find((ManagedType)owner, offset / 8);
+		return entry.ToTerm(terms);
 	}
 
 	private Term LoadLeaves((Term? Container, ImmutableArray<LayoutLeaf> Leaves) found, int offset, int size)

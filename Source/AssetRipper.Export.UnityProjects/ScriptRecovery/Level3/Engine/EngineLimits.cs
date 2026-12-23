@@ -13,10 +13,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 /// <param name="TermWork">The number of term constructions and of their operands, counting those that return an existing term.</param>
 /// <param name="Passes">The number of passes over the blocks until the lifter's facts are stable.</param>
 /// <param name="Guards">The number of metadata guards and proven conditions the lifter resolves.</param>
-internal sealed record EngineLimits(int CodeBytes, int Instructions, int Terms, int TermDepth, int TermWork, int Passes, int Guards)
+/// <param name="Instances">The number of instances of a generic method with machine code of their own.</param>
+internal sealed record EngineLimits(int CodeBytes, int Instructions, int Terms, int TermDepth, int TermWork, int Passes, int Guards, int Instances)
 {
 	/// <summary>
 	/// The limits used for a game.
 	/// </summary>
-	public static EngineLimits Default { get; } = new(16384, 6000, 60000, 400, 2000000, 24, 400);
+	public static EngineLimits Default { get; } = new(16384, 6000, 60000, 400, 2000000, 24, 400, 40);
 }

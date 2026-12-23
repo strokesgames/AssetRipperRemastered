@@ -43,6 +43,7 @@ internal sealed class TypeLayout : ITypeLayout
 		return type.Kind switch
 		{
 			ManagedTypeKind.Void or ManagedTypeKind.GenericParameter => null,
+			ManagedTypeKind.Struct when type.Definition is null => null,
 			ManagedTypeKind.Struct when IsGeneric(type) => structures.GetOrAdd(type, MapStructure) is { } map ? InstanceLayout.GetSize(map.Leaves) : null,
 			ManagedTypeKind.Struct => tables.GetSize(type.Definition!),
 			_ => type.Width / 8,
@@ -55,6 +56,7 @@ internal sealed class TypeLayout : ITypeLayout
 		return type.Kind switch
 		{
 			ManagedTypeKind.Void or ManagedTypeKind.GenericParameter => null,
+			ManagedTypeKind.Struct when type.Definition is null => null,
 			ManagedTypeKind.Struct => structures.GetOrAdd(type, MapStructure)?.Leaves,
 			_ => [new LayoutLeaf([], 0, type)],
 		};

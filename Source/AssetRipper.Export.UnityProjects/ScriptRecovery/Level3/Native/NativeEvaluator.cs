@@ -677,6 +677,15 @@ internal sealed class NativeEvaluator
 			case HelperRole.InitializeClass:
 				recorder.InitializeClass(origin, GetClass(argument));
 				break;
+			case HelperRole.PrepareClass:
+				result = terms.TypeHandle(GetClass(argument));
+				break;
+			case HelperRole.PrepareMethod:
+				if (argument.Kind is not TermKind.MethodHandle)
+				{
+					throw new StubException(StubReason.NotExpressible, "method that is not constant");
+				}
+				break;
 			case HelperRole.AllocateObject:
 				ManagedType type = GetClass(argument);
 				result = type.Kind is ManagedTypeKind.Reference ? recorder.Allocate(origin, type) : throw new StubException(StubReason.Boxing);

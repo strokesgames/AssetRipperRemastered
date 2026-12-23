@@ -31,7 +31,7 @@ internal sealed class MetadataLayout : ITypeLayout
 		{
 			return type.Width == 0 ? null : [new LayoutLeaf([], 0, type)];
 		}
-		if (type.HasExplicitLayout)
+		if (type.Definition is null || type.HasExplicitLayout)
 		{
 			return null;
 		}

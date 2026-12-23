@@ -65,7 +65,7 @@ internal sealed class StatementScheduler
 		moves = [.. block.Exit.Edges.Select(variables.GetMoves)];
 		values = new SharedValues(block, [.. moves.SelectMany(m => m).Select(m => m.Value)], ThreadedCode.IsIn(method));
 		timeline = new BlockTimeline(method.Terms, block, values.Leaves.Where(l => l.Kind is TermKind.Load));
-		builder = new ExpressionBuilder(model, method, rules, timeline, frame);
+		builder = new ExpressionBuilder(model, method, rules, timeline, frame, allocator.GetDefault);
 		ImmutableArray<LocalBinding>.Builder bindings = ImmutableArray.CreateBuilder<LocalBinding>();
 		foreach ((Term parameter, ValueLocal local) in variables.GetParameters(block))
 		{

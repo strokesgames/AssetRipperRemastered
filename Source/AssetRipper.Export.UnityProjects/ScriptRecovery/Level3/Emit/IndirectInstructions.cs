@@ -29,7 +29,7 @@ internal static class IndirectInstructions
 				_ => CilOpCodes.Ldind_I8,
 			}),
 			ManagedTypeKind.Float => new CilInstruction(type.Width == 32 ? CilOpCodes.Ldind_R4 : CilOpCodes.Ldind_R8),
-			ManagedTypeKind.Reference => new CilInstruction(CilOpCodes.Ldind_Ref),
+			ManagedTypeKind.Reference when type.Parameter is null => new CilInstruction(CilOpCodes.Ldind_Ref),
 			_ => new CilInstruction(CilOpCodes.Ldobj, type.Signature.ToTypeDefOrRef()),
 		};
 	}
@@ -51,7 +51,7 @@ internal static class IndirectInstructions
 				_ => CilOpCodes.Stind_I8,
 			}),
 			ManagedTypeKind.Float => new CilInstruction(type.Width == 32 ? CilOpCodes.Stind_R4 : CilOpCodes.Stind_R8),
-			ManagedTypeKind.Reference => new CilInstruction(CilOpCodes.Stind_Ref),
+			ManagedTypeKind.Reference when type.Parameter is null => new CilInstruction(CilOpCodes.Stind_Ref),
 			_ => new CilInstruction(CilOpCodes.Stobj, type.Signature.ToTypeDefOrRef()),
 		};
 	}

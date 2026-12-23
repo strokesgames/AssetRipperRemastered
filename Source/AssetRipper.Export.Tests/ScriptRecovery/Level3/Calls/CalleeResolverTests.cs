@@ -150,6 +150,33 @@ internal class CalleeResolverTests
 	}
 
 	/// <summary>
+	/// Shared code finds instances in its generic context that the metadata names nowhere else. They have the code of a listed one.
+	/// </summary>
+	[Test]
+	public async Task AnInstanceThatIsNowhereListedIsNamedByItsMethodInfo()
+	{
+		TypeDefinition box = Game.FindType("Box`1").Definition!;
+		ManagedMethod create = fixture.AddMethod(box, "Create", MethodAttributes.Public | MethodAttributes.Static, null, Game.Int32);
+		ManagedMethod ofObjects = GetInstance(box, "Create", Game.Model.ObjectType);
+		ManagedMethod ofShared = Game.Model.GetManagedMethod(Game.Model.GetInstance(box, [Game.Model.GetSharedReference(box.GenericParameters[0])]), create.Definition, []);
+		ManagedMethod elsewhere = GetInstance(box, "Create", Game.Int32);
+		methods.Add(Address, ofObjects);
+		methods.Add(Address + 0x10, ofObjects, AddStatic("Count", Game.Int32));
+		methods.AddUnlisted(Address, ofShared);
+		methods.AddUnlisted(Address + 0x20, elsewhere);
+		arguments.Set(Register.RCX, terms.Constant(1, 64)).Set(Register.RDX, terms.MethodHandle(ofShared));
+		CalleeResolution resolution = Resolve(caller);
+		arguments.Set(Register.RDX, terms.MethodHandle(elsewhere));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(resolution.Method).IsSameReferenceAs(ofShared);
+			await Assert.That(resolution.Evidence).IsEqualTo(CalleeEvidence.MethodInfo);
+			await Assert.That(FindReason(caller)).IsEqualTo(StubReason.AmbiguousCallee).Because("the code of that instance is somewhere else");
+		}
+	}
+
+	/// <summary>
 	/// Nothing may be ruled out that is possible, because the last method that is left counts as proven.
 	/// </summary>
 	[Test]

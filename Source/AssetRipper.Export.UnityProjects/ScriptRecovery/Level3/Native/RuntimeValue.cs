@@ -28,6 +28,7 @@ internal sealed record RuntimeValue(RuntimeValueKind Kind, object? Subject = nul
 		RuntimeValueKind.UnknownArgument => StubReason.UnknownTypeLayout,
 		RuntimeValueKind.VirtualMethodPointer or RuntimeValueKind.VirtualMethodInfo or RuntimeValueKind.InterfaceEntry or RuntimeValueKind.InterfaceList
 			or RuntimeValueKind.ListedInterface or RuntimeValueKind.ListedStart => StubReason.VirtualCall,
+		RuntimeValueKind.ClassFlag => StubReason.RuntimeLayout,
 		_ => StubReason.NotExpressible,
 	};
 
@@ -40,6 +41,8 @@ internal sealed record RuntimeValue(RuntimeValueKind Kind, object? Subject = nul
 		{
 			RuntimeValueKind.UnloadedSlot => "metadata usage read before it is loaded",
 			RuntimeValueKind.MethodInfo => "own MethodInfo",
+			RuntimeValueKind.GenericContext => "runtime generic context",
+			RuntimeValueKind.ClassFlag => $"class offset 0x{Origin:x}",
 			RuntimeValueKind.ConstructorFinished => "state of a static constructor",
 			RuntimeValueKind.GlobalVariable => "global variable",
 			RuntimeValueKind.BarrierNeeded => "state of the garbage collector",

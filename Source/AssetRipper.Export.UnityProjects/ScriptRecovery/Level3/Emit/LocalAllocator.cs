@@ -14,6 +14,12 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal sealed class LocalAllocator
 {
 	private readonly List<ValueLocal> locals = [];
+	private readonly Dictionary<ManagedType, ValueLocal> defaults = [];
+
+	/// <summary>
+	/// The number of the local in which the default value of a type is made, for each type that needs one.
+	/// </summary>
+	public ImmutableDictionary<ManagedType, int> Defaults => defaults.ToImmutableDictionary(p => p.Key, p => p.Value.Index);
 
 	/// <summary>
 	/// The types of the locals.
@@ -27,6 +33,19 @@ internal sealed class LocalAllocator
 	{
 		ValueLocal local = ValueLocal.Create(locals.Count, type);
 		locals.Add(local);
+		return local;
+	}
+
+	/// <summary>
+	/// The local in which the default value of a type is made. All places in the method can use the same one.
+	/// </summary>
+	public ValueLocal GetDefault(ManagedType type)
+	{
+		if (!defaults.TryGetValue(type, out ValueLocal? local))
+		{
+			local = Add(type);
+			defaults.Add(type, local);
+		}
 		return local;
 	}
 }

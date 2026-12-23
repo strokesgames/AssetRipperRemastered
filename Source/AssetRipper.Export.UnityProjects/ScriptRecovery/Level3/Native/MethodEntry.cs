@@ -52,7 +52,8 @@ internal sealed class MethodEntry
 			}
 			Set(argument.Pieces[0].Location, value);
 		}
-		Set(Placement.MethodInfo, terms.Runtime(new RuntimeValue(RuntimeValueKind.MethodInfo), 64));
+		// Every caller of generic code passes the MethodInfo of the instance that it means. For other methods most callers pass null.
+		Set(Placement.MethodInfo, method.IsGeneric ? terms.MethodHandle(method) : terms.Runtime(new RuntimeValue(RuntimeValueKind.MethodInfo), 64));
 		if (Placement.ReturnBuffer is { } buffer)
 		{
 			ReturnBuffer = initial.Frame.AddLentMemory(Placement.Arguments.Length, structures.GetSize(returnType));

@@ -32,7 +32,8 @@ internal sealed class BlockWriter
 	/// <param name="labels">Where each block of the method starts.</param>
 	/// <param name="assembler">Gets the instructions.</param>
 	/// <param name="emptyCalls">Gets the indices of the calls that the machine code does not have.</param>
-	public BlockWriter(ManagedModel model, LiftedMethod method, EmissionRules rules, PlannedBlock block, ImmutableArray<ValueLocal> locals, ImmutableArray<ValueLocal> variables, ImmutableArray<CilInstructionLabel> labels, IlAssembler assembler, List<int> emptyCalls)
+	/// <param name="getDefault">The local in which the default value of a type is made.</param>
+	public BlockWriter(ManagedModel model, LiftedMethod method, EmissionRules rules, PlannedBlock block, ImmutableArray<ValueLocal> locals, ImmutableArray<ValueLocal> variables, ImmutableArray<CilInstructionLabel> labels, IlAssembler assembler, List<int> emptyCalls, Func<ManagedType, ValueLocal> getDefault)
 	{
 		this.block = block;
 		this.locals = locals;
@@ -41,7 +42,7 @@ internal sealed class BlockWriter
 		this.emptyCalls = emptyCalls;
 		returnType = method.Method.ReturnType;
 		timeline = block.Timeline;
-		builder = new ExpressionBuilder(model, method, rules, timeline, variables);
+		builder = new ExpressionBuilder(model, method, rules, timeline, variables, getDefault);
 		foreach (LocalBinding binding in block.Locals)
 		{
 			// A single bit is widened in the binding, but the values of the block use the bit.

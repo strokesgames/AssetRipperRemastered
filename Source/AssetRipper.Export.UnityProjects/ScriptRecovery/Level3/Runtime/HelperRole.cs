@@ -16,6 +16,13 @@ internal enum HelperRole
 	InitializeMethodMetadata,
 	/// <summary>Runs the static constructor of a class if it has not run. Takes the class and returns nothing or the class.</summary>
 	InitializeClass,
+	/// <summary>
+	/// Builds the tables of a class unless it has them, without running any code of the class. Takes the class and returns it. The generated
+	/// code does not show it.
+	/// </summary>
+	PrepareClass,
+	/// <summary>Makes the runtime generic context of a method unless it has one. Takes the method. The generated code does not show it.</summary>
+	PrepareMethod,
 	/// <summary>Creates an object without calling a constructor. Takes the class.</summary>
 	AllocateObject,
 	/// <summary>Creates a one-dimensional array. Takes the class of the array and the length.</summary>

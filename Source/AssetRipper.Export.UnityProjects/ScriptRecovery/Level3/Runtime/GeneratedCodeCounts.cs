@@ -17,6 +17,12 @@ internal sealed class GeneratedCodeCounts
 	/// <inheritdoc cref="GeneratedCodeCensus.VirtualMethodDistances"/>
 	public Dictionary<int, int> VirtualMethodDistances { get; } = [];
 
+	/// <inheritdoc cref="GeneratedCodeCensus.ClassContexts"/>
+	public Dictionary<ClassContextAccess, int> ClassContexts { get; } = [];
+
+	/// <inheritdoc cref="GeneratedCodeCensus.MethodContexts"/>
+	public Dictionary<int, int> MethodContexts { get; } = [];
+
 	/// <summary>
 	/// The numbers of one native function, which are all zero at first.
 	/// </summary>
@@ -50,6 +56,8 @@ internal sealed class GeneratedCodeCounts
 		Add(StaticAccesses, other.StaticAccesses);
 		Add(VirtualEntries, other.VirtualEntries);
 		Add(VirtualMethodDistances, other.VirtualMethodDistances);
+		Add(ClassContexts, other.ClassContexts);
+		Add(MethodContexts, other.MethodContexts);
 	}
 
 	private static void Add<T>(Dictionary<T, int> counts, Dictionary<T, int> other) where T : notnull

@@ -23,7 +23,7 @@ internal sealed class IlTypeOperations
 		IlValue value = state.Pop();
 		if (type.Kind is ManagedTypeKind.Reference)
 		{
-			state.Push(new IlValue(context.ToLocation(value, type), IlStackKind.Reference, type));
+			state.Push(new IlValue(context.ToLocation(value, type), IlStackKind.Reference, type, IsBoxed: type.Parameter is not null));
 			return;
 		}
 		Term result = context.Recorder.Box(index, type, context.ToLocation(value, type), context.Model.ObjectType);
@@ -31,12 +31,36 @@ internal sealed class IlTypeOperations
 	}
 
 	/// <summary>
+	/// <c>box</c> of a value of a generic parameter that is only compared with null.
+	/// </summary>
+	/// <remarks>
+	/// The box of a value is never null, except for that of a <see cref="Nullable{T}"/>. IL2CPP knows that and creates no box: the C++ code
+	/// for <c>value == null</c> is <c>return false</c>.
+	/// </remarks>
+	public void BoxForTest(IlState state, int index, ManagedType type)
+	{
+		if (type is not { IsValueType: true, IsNullable: false, Definition: not null })
+		{
+			Box(state, index, type);
+			return;
+		}
+		context.ToLocation(state.Pop(), type);
+		// Any reference that is not null will do.
+		state.Push(new IlValue(context.Terms.TypeHandle(type), IlStackKind.Reference, context.Model.ObjectType));
+	}
+
+	/// <summary>
 	/// <c>castclass</c>: null passes, and an object of another type throws.
 	/// </summary>
 	public void Cast(IlState state, int index, ManagedType type)
 	{
-		IlValue value = PopReference(state);
 		CheckReferenceType(type);
+		CheckCast(state, index, type);
+	}
+
+	private void CheckCast(IlState state, int index, ManagedType type)
+	{
+		IlValue value = PopReference(state);
 		context.Recorder.CheckCast(index, value.Term, type);
 		state.Push(new IlValue(value.Term, IlStackKind.Reference, type));
 	}
@@ -56,7 +80,7 @@ internal sealed class IlTypeOperations
 	{
 		if (type.Kind is ManagedTypeKind.Reference)
 		{
-			Cast(state, index, type);
+			CheckCast(state, index, type);
 			return;
 		}
 		state.Push(context.FromLocation(context.Memory.Load(GetBoxedValue(state, index, type), type), type));
@@ -85,7 +109,8 @@ internal sealed class IlTypeOperations
 			throw IlEvaluationException.Unknown($"isinst of {type}");
 		}
 		Term result = context.Terms.IfThenElse(context.Terms.IsInstance(value.Term, type), value.Term, context.Terms.Null());
-		state.Push(new IlValue(result, IlStackKind.Reference, type));
+		// The object is still one, even if the type is a generic parameter.
+		state.Push(new IlValue(result, IlStackKind.Reference, type, IsBoxed: type.Parameter is not null));
 	}
 
 	private static IlValue PopReference(IlState state)
@@ -96,7 +121,7 @@ internal sealed class IlTypeOperations
 
 	private static void CheckReferenceType(ManagedType type)
 	{
-		if (type.Kind is not ManagedTypeKind.Reference)
+		if (type.Kind is not ManagedTypeKind.Reference || type.Parameter is not null)
 		{
 			throw IlEvaluationException.Invalid($"castclass to {type}");
 		}

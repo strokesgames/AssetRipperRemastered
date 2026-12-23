@@ -28,7 +28,11 @@ internal sealed class GenericSharing
 	private readonly ManagedType? anyType;
 	private readonly ManagedType? anyStructure;
 
-	public GenericSharing(ManagedModel model)
+	/// <param name="model">The types.</param>
+	/// <param name="others">
+	/// Assemblies besides the class library in which the type for all types can be. IL2CPP adds it to one that has only generated types.
+	/// </param>
+	public GenericSharing(ManagedModel model, params IEnumerable<ModuleDefinition> others)
 	{
 		this.model = model;
 		ModuleDefinition core = model.ObjectType.Definition!.DeclaringModule!;
@@ -39,8 +43,9 @@ internal sealed class GenericSharing
 				enums.TryAdd((type.Width, type.IsSigned), type);
 			}
 		}
-		anyType = FindType(core, FullySharedNamespace, FullySharedType);
-		anyStructure = FindType(core, FullySharedNamespace, FullySharedStructure);
+		ModuleDefinition[] modules = [core, .. others];
+		anyType = modules.Select(m => FindType(m, FullySharedNamespace, FullySharedType)).FirstOrDefault(t => t is not null);
+		anyStructure = modules.Select(m => FindType(m, FullySharedNamespace, FullySharedStructure)).FirstOrDefault(t => t is not null);
 	}
 
 	/// <summary>
@@ -59,7 +64,7 @@ internal sealed class GenericSharing
 	/// </remarks>
 	public bool IsForAllTypes(ManagedMethod method)
 	{
-		return method.Owner.GenericArguments.Concat(method.GenericArguments).Any(a => a == anyType || a == anyStructure);
+		return method.Owner.GenericArguments.Concat(method.GenericArguments).Any(IsAnyType);
 	}
 
 	/// <summary>
@@ -72,16 +77,28 @@ internal sealed class GenericSharing
 		{
 			return null;
 		}
-		return [.. parameters.Select(p => GetRestriction(p) switch
+		return [.. parameters.Select(p => GenericConstraints.GetRestriction(model, p) switch
 		{
-			Restriction.Reference => model.ObjectType,
-			Restriction.Structure => anyStructure,
+			ParameterRestriction.Reference => model.ObjectType,
+			ParameterRestriction.Structure => anyStructure,
 			_ => anyType,
 		})];
 	}
 
+	/// <summary>
+	/// Whether an argument stands for all types.
+	/// </summary>
+	public bool IsAnyType(ManagedType argument)
+	{
+		return argument == anyType || argument == anyStructure;
+	}
+
 	private ManagedType GetSharedType(ManagedType type)
 	{
+		if (type is { Kind: ManagedTypeKind.Struct, Parameter: { } parameter })
+		{
+			return (GenericConstraints.GetRestriction(model, parameter) is ParameterRestriction.Structure ? anyStructure : anyType) ?? type;
+		}
 		if (type.Kind is ManagedTypeKind.Reference)
 		{
 			return model.ObjectType;
@@ -95,53 +112,9 @@ internal sealed class GenericSharing
 			: model.GetManagedType(type.Definition!.MakeGenericInstanceType(type.Definition!.IsValueType, GetSharedArguments(type.GenericArguments).Select(a => a.Signature)));
 	}
 
-	/// <summary>
-	/// What the constraints say about the types that can replace a parameter.
-	/// </summary>
-	private Restriction GetRestriction(GenericParameter parameter)
-	{
-		if (parameter.HasReferenceTypeConstraint)
-		{
-			return Restriction.Reference;
-		}
-		if (parameter.HasNotNullableValueTypeConstraint)
-		{
-			return Restriction.Structure;
-		}
-		foreach (ITypeDefOrRef constraint in parameter.Constraints.Select(c => c.Constraint).OfType<ITypeDefOrRef>())
-		{
-			if (!constraint.TryResolve(model.Context, out TypeDefinition? type) || type.IsInterface)
-			{
-				continue;
-			}
-			if (type is { Namespace.Value: "System", Name.Value: "Enum" })
-			{
-				return Restriction.Structure;
-			}
-			if (type is not { Namespace.Value: "System", Name.Value: "ValueType" })
-			{
-				return Restriction.Reference;
-			}
-		}
-		return Restriction.None;
-	}
-
 	private ManagedType? FindType(ModuleDefinition module, string @namespace, string name)
 	{
 		TypeDefinition? type = module.TopLevelTypes.FirstOrDefault(t => t.Namespace == @namespace && t.Name == name);
 		return type is null ? null : model.GetManagedType(type);
-	}
-
-	/// <summary>
-	/// Which types can replace a generic parameter.
-	/// </summary>
-	private enum Restriction
-	{
-		/// <summary>Any type.</summary>
-		None,
-		/// <summary>Only reference types.</summary>
-		Reference,
-		/// <summary>Only structures and enums.</summary>
-		Structure,
 	}
 }
