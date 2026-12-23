@@ -1,6 +1,7 @@
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.PE.DotNet.Cil;
+using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
@@ -17,6 +18,8 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.StateMachines;
 /// </summary>
 internal class IteratorTests
 {
+	private const MethodAttributes StaticMethod = MethodAttributes.Public | MethodAttributes.Static;
+
 	private readonly SampleIterator iterator = new();
 
 	private EmissionFixture Fixture => iterator.Fixture;
@@ -45,6 +48,67 @@ internal class IteratorTests
 			await Assert.That(startResult.IsAccepted).IsTrue();
 			await Assert.That((outcome, problem)).IsEqualTo((IteratorOutcome.Source, null));
 			await Assert.That(Fixture.PrintType(Game.Unit, "Count")).IsEqualTo("yield return 0;\nif (P_0 < 5)\n{\nyield return 2;\n}");
+		}
+	}
+
+	/// <summary>
+	/// Both states go to the same code, and a native compiler stores the state and the value in the order that it likes. Nobody can see
+	/// that, because nothing happens between the two.
+	/// </summary>
+	[Test]
+	[Arguments(false, false)]
+	[Arguments(true, false)]
+	[Arguments(false, true)]
+	public async Task ALoopHasYieldReturn(bool isStateFirst, bool isRunningLate)
+	{
+		LiftedMethod moveNext = iterator.LiftLoop(isStateFirst, isRunningLate);
+		CheckResult result = Fixture.Check(moveNext, Fixture.Generate(moveNext));
+		iterator.Attach(moveNext);
+		iterator.Attach(iterator.LiftStart());
+		IteratorOutcome? outcome = IteratorFinisher.Finish(iterator.Start.Definition, m => true, out string? problem);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Detail).IsNull();
+			await Assert.That((outcome, problem)).IsEqualTo((IteratorOutcome.Source, null));
+			await Assert.That(Fixture.PrintType(Game.Unit, "Count")).IsEqualTo("while (P_0 < 5)\n{\nint num = P_0 + 1;\nP_0 = num;\nyield return num;\n}");
+		}
+	}
+
+	/// <summary>
+	/// The stores of an iterator only change places if they directly follow each other and go to different places.
+	/// </summary>
+	[Test]
+	public async Task StoresOfAnIteratorHaveAnOrder()
+	{
+		using (Assert.Multiple())
+		{
+			await Assert.That(Store(false, ('c', 2), ('l', 3), ('s', -1), ('s', 1))).IsEqualTo("s-1 l3 c2 s1");
+			await Assert.That(Store(false, ('l', 1), ('s', 0), ('l', 2))).IsEqualTo("s0 l1 l2").Because("the start of an iterator stores its arguments, too");
+			await Assert.That(Store(false, ('s', -1), ('l', 1), ('c', 2), ('s', 1))).IsEqualTo("s-1 l1 c2 s1").Because("that is how compilers write it");
+			await Assert.That(Store(false, ('c', 1), ('c', 2), ('l', 3), ('l', 4))).IsEqualTo("l3 l4 c1 c2").Because("the last value of each place counts");
+			await Assert.That(Store(false, ('c', 1), ('s', -1), ('s', 1))).IsEqualTo("s-1 c1 s1");
+			await Assert.That(Store(false, ('s', 2), ('s', -1))).IsEqualTo("s2 s-1").Because("both go to the same place");
+			await Assert.That(Store(true, ('s', 1), ('c', 2), ('l', 3), ('s', -1))).IsEqualTo("s1 c2 l3 s-1").Because("a call comes after each");
+		}
+
+		string Store(bool hasCalls, params (char Field, int Value)[] stores)
+		{
+			LiftedMethod method = EmissionFixture.Lift(iterator.MoveNext, (t, r) =>
+			{
+				foreach ((char name, int value) in stores)
+				{
+					ManagedField field = name switch { 's' => iterator.State, 'c' => iterator.Current, _ => iterator.Limit };
+					r.Store(0, t.FieldAddress(t.Argument(0, iterator.States), field), Game.Int32, t.Constant(unchecked((uint)value), 32));
+					if (hasCalls)
+					{
+						r.Call(0, Game.FindMethod("Unit", "GetCount"), []);
+					}
+				}
+				return t.Constant(1, 8);
+			});
+			return string.Join(' ', method.Blocks[0].Effects.Where(e => e.Kind is EffectKind.Store).Select(e =>
+				$"{(((ManagedField)e.Arguments[0].Tag!) == iterator.State ? 's' : ((ManagedField)e.Arguments[0].Tag!) == iterator.Current ? 'c' : 'l')}{unchecked((int)(uint)e.Arguments[1].Value)}"));
 		}
 	}
 
@@ -94,6 +158,54 @@ internal class IteratorTests
 		});
 
 		await Assert.That(source).IsEqualTo("Take(Count(3));");
+	}
+
+	/// <summary>
+	/// An iterator that does not use its object does not keep it, so nothing says which one it was. Any object is right, but only one that
+	/// the source has there for sure.
+	/// </summary>
+	[Test]
+	public async Task AnObjectThatTheIteratorDoesNotUseIsOneThatIsThere()
+	{
+		ManagedMethod start = Fixture.Define(Game.Unit, "Count", MethodAttributes.Public, iterator.Enumerator, [], Create);
+		iterator.Start.Definition.Name = "CountAll";
+		Fixture.Meanings.Remove(iterator.Start);
+		ManagedMethod take = Fixture.AddMethod("Take", null, iterator.Enumerator);
+		string source = Fixture.Print(Fixture.AddMethod("Run", null), (t, r) =>
+		{
+			r.Call(0, take, [t.Argument(0, Game.Unit), Create(t, r)]);
+			return null;
+		});
+		ManagedMethod elsewhere = Fixture.AddMethod(Game.Registry.Definition!, "RunFirst", StaticMethod, null, Game.Unit, Game.Unit);
+		string first = Fixture.Print(elsewhere, (t, r) =>
+		{
+			r.CheckNotNull(0, t.Argument(1, Game.Unit));
+			r.Call(0, take, [t.Argument(1, Game.Unit), Create(t, r)]);
+			return null;
+		});
+		StubReason? unclear = Fixture.FindReason(Fixture.AddMethod(Game.Registry.Definition!, "RunBoth", StaticMethod, null, Game.Unit, Game.Unit), (t, r) =>
+		{
+			r.CheckNotNull(0, t.Argument(0, Game.Unit));
+			r.CheckNotNull(0, t.Argument(1, Game.Unit));
+			r.Call(0, take, [t.Argument(1, Game.Unit), Create(t, r)]);
+			return null;
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(source).IsEqualTo("Take(Count());");
+			await Assert.That(first).IsEqualTo("P_1.Take(P_1.Count());");
+			await Assert.That(unclear).IsNotNull();
+			await Assert.That(start.Definition.Name!.Value).IsEqualTo("Count");
+		}
+
+		Term Create(TermFactory terms, EffectRecorder recorder)
+		{
+			Term created = recorder.Allocate(0, iterator.States);
+			recorder.Call(0, Game.ObjectConstructor, [created]);
+			recorder.Store(0, terms.FieldAddress(created, iterator.State), Game.Int32, terms.Constant(0, 32));
+			return created;
+		}
 	}
 
 	[Test]

@@ -15,7 +15,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// <para>
 /// The operands of <see cref="Body"/> are the definitions and signatures of <see cref="ManagedType"/>, <see cref="ManagedField"/> and
 /// <see cref="ManagedMethod"/>, not imported into the module of the method, because importing changes the module and must not happen
-/// for a body that is rejected. No part changes the body after the checker accepted it, except for importing those operands.
+/// for a body that is rejected. No part changes the body after the checker accepted it, except for importing those operands, and for the
+/// one load that <see cref="StateMachines.IteratorFinisher"/> moves.
 /// </para>
 /// <para>
 /// The body belongs to no method yet. Its stack size cannot be computed before <see cref="IGeneratedBodyImporter"/> attaches it,

@@ -11,10 +11,16 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 /// <remarks>
 /// The source has variables and lambda expressions in place of such an object, and the decompiler finds them again. That only works if the
 /// object stays in one local that never gets another value, and if nothing happens to it besides reading and writing its fields and
-/// creating delegates for its methods. Otherwise the name of a class would remain that no source code can have.
+/// creating delegates for its methods. Otherwise the name of a class would remain that no source code can have. An iterator has a field in
+/// place of the local.
 /// </remarks>
 internal static class ClosureRules
 {
+	/// <summary>
+	/// The start of the names of the fields in which an iterator keeps such objects.
+	/// </summary>
+	private const string HoistedPrefix = "<>8__";
+
 	/// <summary>
 	/// Describes the first use that a compiler would not write, or returns null.
 	/// </summary>
@@ -26,10 +32,21 @@ internal static class ClosureRules
 		{
 			if (code[i].OpCode.Code is CilCode.Newobj && code[i].Operand is IMethodDescriptor { DeclaringType: { } type } && SourceNames.IsClosure(type))
 			{
+				if (i > 0 && i + 1 < code.Count && code[i - 1].IsLdarg() && IsHoisted(code[i + 1], CilCode.Stfld))
+				{
+					continue;
+				}
 				if (i + 1 == code.Count || !code[i + 1].IsStloc() || !closures.Add(code[i + 1].GetLocalVariable(body.LocalVariables)))
 				{
 					return $"{type} is not in a local of its own";
 				}
+			}
+		}
+		for (int i = 0; i < code.Count; i++)
+		{
+			if (IsHoisted(code[i], CilCode.Ldfld) ? !IsCompilerUse(body, i) : IsHoisted(code[i], CilCode.Ldflda) || (IsHoisted(code[i], CilCode.Stfld) && code[i - 1].OpCode.Code is not (CilCode.Newobj or CilCode.Ldnull)))
+			{
+				return $"instruction {i} uses the object of an iterator in another way";
 			}
 		}
 		if (closures.Count == 0)
@@ -84,6 +101,17 @@ internal static class ClosureRules
 			}
 		}
 		return false;
+	}
+
+	/// <summary>
+	/// Whether an instruction uses the field of an iterator for such an object.
+	/// </summary>
+	private static bool IsHoisted(CilInstruction instruction, CilCode opCode)
+	{
+		return instruction.OpCode.Code == opCode
+			&& instruction.Operand is IFieldDescriptor { DeclaringType: { } owner, Name.Value: { } name }
+			&& name.StartsWith(HoistedPrefix, StringComparison.Ordinal)
+			&& SourceNames.IsStateMachine(owner);
 	}
 
 	private static bool IsClosureField(CilInstruction instruction)

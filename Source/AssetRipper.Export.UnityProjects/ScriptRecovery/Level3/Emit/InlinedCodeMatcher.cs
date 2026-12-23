@@ -183,10 +183,9 @@ internal sealed class InlinedCodeMatcher
 	/// </summary>
 	private IEnumerable<ArgumentFinder> Complete(ArgumentFinder finder, int end)
 	{
-		if (hidden.IsIterator && callee.Method.Method.HasThis && method.Method.HasThis && method.Method.Owner == callee.Method.Method.Owner)
+		if (hidden.IsIterator && callee.Method.Method.HasThis && FindObject(callee.Method.Method.Owner) is { } unused)
 		{
-			// An iterator that does not use its object does not keep it either, so any object is right.
-			finder.Set(0, terms.Argument(0, method.Method.ArgumentTypes[0]));
+			finder.Set(0, unused);
 		}
 		if (finder.IsComplete)
 		{
@@ -207,6 +206,20 @@ internal sealed class InlinedCodeMatcher
 				}
 			}
 		}
+	}
+
+	/// <summary>
+	/// An object that an iterator can be called on if it does not use its object. It does not keep it then, so any object is right.
+	/// </summary>
+	/// <returns>The object of the method, or the only one that is certainly not null here. Null if the source could have several.</returns>
+	private Term? FindObject(ManagedType type)
+	{
+		if (method.Method.HasThis && method.Method.Owner == type)
+		{
+			return terms.Argument(0, method.Method.ArgumentTypes[0]);
+		}
+		Term[] objects = [.. Repeat(hidden.Effect).KnownNonNull.Where(t => rules.FindStaticType(t) == type).OrderBy(t => t.Id)];
+		return objects is [Term only] ? only : null;
 	}
 
 	/// <summary>

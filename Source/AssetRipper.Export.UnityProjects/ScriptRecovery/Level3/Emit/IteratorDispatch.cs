@@ -94,7 +94,19 @@ internal sealed class IteratorDispatch
 		}
 		HashSet<int> shared = FindShared(ways.Append(idle));
 		BlockEdge otherwise = Add(idle, shared);
-		ImmutableArray<BlockEdge> cases = [.. ways.Select(w => AreSame(w, idle) ? otherwise : Add(w, shared))];
+		List<(BlockEdge Way, BlockEdge Added)> known = [(idle, otherwise)];
+		ImmutableArray<BlockEdge>.Builder targets = ImmutableArray.CreateBuilder<BlockEdge>(ways.Length);
+		foreach (BlockEdge way in ways)
+		{
+			int index = known.FindIndex(k => AreSame(k.Way, way));
+			if (index < 0)
+			{
+				index = known.Count;
+				known.Add((way, Add(way, shared)));
+			}
+			targets.Add(known[index].Added);
+		}
+		ImmutableArray<BlockEdge> cases = targets.MoveToImmutable();
 		LiftedBlock entry = blocks[0];
 		BlockExit exit = cases is [BlockEdge first] ? BlockExit.Branch(terms.IsZero(state), first, otherwise) : BlockExit.Switch(state, cases, otherwise);
 		blocks[0] = new LiftedBlock(0, entry.Address, entry.Parameters, entry.KnownNonNull, entry.InitializedClasses, entry.Effects, exit, entry.KnownConditions);

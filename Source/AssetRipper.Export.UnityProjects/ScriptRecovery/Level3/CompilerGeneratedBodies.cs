@@ -73,11 +73,12 @@ public static class CompilerGeneratedBodies
 
 	/// <summary>
 	/// An iterator class: a compiler-generated nested class named like <c>&lt;Method&gt;d__N</c> that implements <see cref="System.Collections.IEnumerator"/>.
+	/// The class of a local function or a lambda expression has no number.
 	/// </summary>
 	private static bool IsIterator(TypeDefinition type, string typeName)
 	{
-		return typeName.StartsWith('<') && typeName.Contains(">d__", StringComparison.Ordinal)
-			&& type.IsNested && type.GenericParameters.Count == 0
+		return typeName.StartsWith('<') && (typeName.Contains(">d__", StringComparison.Ordinal) || typeName.EndsWith(">d", StringComparison.Ordinal) || typeName.Contains(">d`", StringComparison.Ordinal))
+			&& type.IsNested
 			&& type.Fields.Any(f => f.Name == "<>1__state")
 			&& type.Interfaces.Any(i => i.Interface?.FullName == "System.Collections.IEnumerator");
 	}
@@ -107,14 +108,14 @@ public static class CompilerGeneratedBodies
 		}
 		TypeSignature returnType = method.Signature!.ReturnType;
 		TypeSignature fieldType = current.Signature!.FieldType;
-		List<CilInstruction> il = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, current)];
+		List<CilInstruction> il = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, InstanceField(type, current))];
 		if (!SignatureComparer.Default.Equals(returnType, fieldType))
 		{
 			if (returnType.ElementType != ElementType.Object)
 			{
 				return false;
 			}
-			if (fieldType.IsValueType)
+			if (fieldType.IsValueType || fieldType is GenericParameterSignature)
 			{
 				il.Add(new CilInstruction(CilOpCodes.Box, fieldType.ToTypeDefOrRef()));
 			}

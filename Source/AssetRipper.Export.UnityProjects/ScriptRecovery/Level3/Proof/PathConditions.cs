@@ -15,6 +15,7 @@ internal sealed class PathConditions
 {
 	private readonly TermFactory terms;
 	private readonly TermSubstitution replacements;
+	private readonly Dictionary<Term, ImmutableSortedSet<UInt128>> excluded = [];
 
 	/// <summary>
 	/// The comparisons of two values that are not constant, and whether the values are equal.
@@ -32,6 +33,7 @@ internal sealed class PathConditions
 	{
 		terms = other.terms;
 		replacements = other.replacements.Clone();
+		excluded = new Dictionary<Term, ImmutableSortedSet<UInt128>>(other.excluded);
 		comparisons = [.. other.comparisons];
 	}
 
@@ -119,6 +121,9 @@ internal sealed class PathConditions
 					replacements.Set(known.Number, length);
 				}
 				break;
+			case TermKind.Equal when !value && condition.Arguments[1].IsConstant && !condition.Arguments[0].IsReference:
+				Exclude(condition.Arguments[0], condition.Arguments[1].Value);
+				break;
 			case TermKind.IsInstance when value:
 				if (terms.IsZero(condition.Arguments[0]) is { IsConstant: false } isNull)
 				{
@@ -153,6 +158,50 @@ internal sealed class PathConditions
 				Add(changed, result);
 			}
 		}
+	}
+
+	/// <summary>
+	/// Notes that a value is not a certain number. If it is none of the smallest numbers, it is larger than all of them.
+	/// </summary>
+	/// <remarks>
+	/// One side can look at the cases of a switch one by one, and the other one asks once whether there is a case at all.
+	/// </remarks>
+	private void Exclude(Term value, UInt128 number)
+	{
+		ImmutableSortedSet<UInt128> before = excluded.GetValueOrDefault(value, []);
+		ImmutableSortedSet<UInt128> after = before.Add(number);
+		excluded[value] = after;
+		UInt128 last = CountSmallest(after);
+		for (UInt128 count = CountSmallest(before) + 1; count <= last; count++)
+		{
+			Set(terms.Less(false, value, terms.Constant(count, value.Width)), terms.False);
+			Set(terms.Less(false, terms.Constant(count - 1, value.Width), value), terms.True);
+		}
+
+		void Set(Term comparison, Term result)
+		{
+			if (!comparison.IsConstant)
+			{
+				replacements.Set(comparison, result);
+			}
+		}
+	}
+
+	/// <summary>
+	/// The number of the numbers from 0 on that are all in a set.
+	/// </summary>
+	private static UInt128 CountSmallest(ImmutableSortedSet<UInt128> numbers)
+	{
+		UInt128 count = 0;
+		foreach (UInt128 number in numbers)
+		{
+			if (number != count)
+			{
+				break;
+			}
+			count++;
+		}
+		return count;
 	}
 
 	/// <summary>

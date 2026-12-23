@@ -37,7 +37,7 @@ internal static class BlockClaims
 	public static ImmutableArray<PlannedClaim> Find(LiftedMethod method, IReadOnlyList<PlannedBlock> blocks, ImmutableArray<int> order, int count)
 	{
 		PlannedClaim?[] claims = [.. blocks.Select(b => b.Block.Index < count && order.Contains(b.Block.Index) ? new PlannedClaim(b.Block.Index, b.Block.Index, b.Locals) : null)];
-		foreach (PlannedBlock block in blocks.Where(b => b.Block.Index < count))
+		foreach (PlannedBlock block in blocks.Where(b => b.Block.Index < count || order.Contains(b.Block.Index)))
 		{
 			LiftedBlock source = block.Block;
 			// A block of checks before a loop is not written at all if the loop starts with its condition.
@@ -58,11 +58,11 @@ internal static class BlockClaims
 			}
 			foreach (int target in source.Exit.Edges.Select(e => e.Target).Distinct())
 			{
-				if (!IsLoop(method, target))
+				if (!IsLoop(method, target, count))
 				{
 					continue;
 				}
-				if (source.Index > 0 && block.Statements.IsEmpty && source.Exit.Edges is [BlockEdge edge] && edge.Arguments.All(a => TermLeaves.Unwrap(a).Kind is not TermKind.Result))
+				if (source.Index > 0 && source.Index < count && block.Statements.IsEmpty && source.Exit.Edges is [BlockEdge edge] && edge.Arguments.All(a => TermLeaves.Unwrap(a).Kind is not TermKind.Result))
 				{
 					claims[source.Index] = new PlannedClaim(source.Index, target, Pass(method, blocks[target], edge));
 				}
@@ -71,7 +71,7 @@ internal static class BlockClaims
 					throw new UnusedCheckException(source.Index, first, StubReason.NullCheckWithoutSource, null);
 				}
 			}
-			if (!TryRemove(method, blocks, claims, source, checks))
+			if (!TryRemove(method, blocks, claims, source, checks, count))
 			{
 				throw new UnusedCheckException(source.Index, first, StubReason.NullCheckWithoutSource, null);
 			}
@@ -80,7 +80,7 @@ internal static class BlockClaims
 		{
 			if (source.Effects is [.., { Evidence: CalleeEvidence.InlinedCode or CalleeEvidence.InlinedValue } call])
 			{
-				foreach (BlockEdge edge in source.Exit.Edges.Where(e => !IsLoop(method, e.Target) && IsPassedToCheck(method, source, call, e)))
+				foreach (BlockEdge edge in source.Exit.Edges.Where(e => !IsLoop(method, e.Target, count) && IsPassedToCheck(method, source, call, e)))
 				{
 					claims[edge.Target] = null;
 				}
@@ -102,9 +102,28 @@ internal static class BlockClaims
 	/// <summary>
 	/// Whether the method can come back to the start of a block.
 	/// </summary>
-	private static bool IsLoop(LiftedMethod method, int index)
+	private static bool IsLoop(LiftedMethod method, int index, int count)
 	{
-		return method.Blocks.Any(b => b.Index >= index && b.Exit.Edges.Any(e => e.Target == index));
+		// The number of a new block does not say where it is.
+		return method.Blocks.Any(b => b.Index >= index && b.Exit.Edges.Any(e => e.Target == index) && (b.Index < count || CanReach(method, index, b.Index)));
+	}
+
+	private static bool CanReach(LiftedMethod method, int from, int to)
+	{
+		HashSet<int> visited = [from];
+		Stack<int> open = new([from]);
+		while (open.TryPop(out int index))
+		{
+			if (index == to)
+			{
+				return true;
+			}
+			foreach (BlockEdge edge in method.Blocks[index].Exit.Edges.Where(e => visited.Add(e.Target)))
+			{
+				open.Push(edge.Target);
+			}
+		}
+		return false;
 	}
 
 	/// <summary>
@@ -112,12 +131,12 @@ internal static class BlockClaims
 	/// already when it gets there.
 	/// </summary>
 	/// <returns>False if there is a loop in between, whose start needs its claim.</returns>
-	private static bool TryRemove(LiftedMethod method, IReadOnlyList<PlannedBlock> blocks, PlannedClaim?[] claims, LiftedBlock source, ImmutableArray<Term> checks)
+	private static bool TryRemove(LiftedMethod method, IReadOnlyList<PlannedBlock> blocks, PlannedClaim?[] claims, LiftedBlock source, ImmutableArray<Term> checks, int count)
 	{
 		foreach (BlockEdge edge in source.Exit.Edges)
 		{
 			PlannedBlock target = blocks[edge.Target];
-			if (IsLoop(method, edge.Target))
+			if (IsLoop(method, edge.Target, count))
 			{
 				// The claim of the block before it stands for both.
 				if (claims[source.Index] is not { } claim || claim.Place != edge.Target)
@@ -136,7 +155,7 @@ internal static class BlockClaims
 					open.Add(names.First(n => IsCheckedNext(method.Terms, blocks, target.Block, n, MaximumDepth)));
 				}
 			}
-			if (open.Count > 0 && !TryRemove(method, blocks, claims, target.Block, [.. open]))
+			if (open.Count > 0 && !TryRemove(method, blocks, claims, target.Block, [.. open], count))
 			{
 				return false;
 			}

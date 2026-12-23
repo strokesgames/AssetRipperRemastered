@@ -1,4 +1,5 @@
 using AsmResolver.DotNet;
+using AsmResolver.DotNet.Signatures;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 
@@ -124,7 +125,13 @@ internal static class SourceNames
 	/// </summary>
 	public static bool IsStateMachine(ITypeDescriptor type)
 	{
-		string? name = type.Name;
+		// The name of a generic instance ends with its arguments.
+		string? name = type switch
+		{
+			TypeSpecification { Signature: { } signature } => signature.GetUnderlyingTypeDefOrRef()?.Name,
+			TypeSignature signature => signature.GetUnderlyingTypeDefOrRef()?.Name,
+			_ => type.Name,
+		};
 		return name?.StartsWith('<') is true && name.LastIndexOf('>') is > 1 and int end && name.AsSpan(end + 1).StartsWith("d", StringComparison.Ordinal);
 	}
 

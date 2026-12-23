@@ -3,6 +3,7 @@ using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.DotNet.Serialized;
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Emit;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.StateMachines;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.StateMachines;
@@ -15,7 +16,7 @@ internal sealed class CompiledIterators
 	/// <summary>
 	/// The names of the iterators in <see cref="Source"/> that have no <c>finally</c>.
 	/// </summary>
-	public static readonly string[] Names = ["Three", "Never", "One", "CountTo", "Evens", "Steps", "Break", "Chain", "Search", "Find", "Repeat", "Mixed", "Parts"];
+	public static readonly string[] Names = ["Three", "Never", "One", "CountTo", "Evens", "Steps", "Break", "Chain", "Search", "Find", "Repeat", "Mixed", "Parts", "Lambda", "Lambdas", "Wait", "Generic"];
 
 	private const string Source = """
 		using System.Collections;
@@ -47,7 +48,12 @@ internal sealed class CompiledIterators
 			public IEnumerator Repeat() { while (true) { yield return null; yield return this; } }
 			public IEnumerator Mixed(int x) { switch (x) { case 1: yield return 1; break; case 2: yield return 2; goto case 1; case 5: yield break; default: Take(x); break; } yield return Ask(x); }
 			public IEnumerator Parts(float x) { Place p = default; p.y = x; yield return null; place = p; p.x++; yield return p; place.x = p.x; }
+			public IEnumerator Lambda(int x) { int n = x; yield return new System.Func<int>(() => n + count); n++; yield return n; }
+			public IEnumerator Lambdas(int[] all) { for (int i = 0; i < all.Length; i++) { int n = all[i]; yield return new System.Func<int>(() => n); } }
+			public IEnumerator Wait() { while (count < 5) { yield return null; } }
 			public IEnumerator Guarded(IEnumerable<int> all) { foreach (int x in all) { yield return x; } }
+			public IEnumerable<T> Generic<T>(T x, int n) { for (int i = 0; i < n; i++) { yield return x; } }
+			public int Local() { IEnumerator<int> Next(int x) { yield return x; } return Next(count).MoveNext() ? 1 : 0; }
 			public int NoIterator() { return 1; }
 		}
 		""";
@@ -108,6 +114,11 @@ internal sealed class CompiledIterators
 	{
 		return type.NestedTypes.Single(t => t.Name!.Value.StartsWith($"<{name}>d__", StringComparison.Ordinal));
 	}
+
+	/// <summary>
+	/// The classes of all iterators, also of local functions.
+	/// </summary>
+	public IEnumerable<TypeDefinition> Classes => type.NestedTypes.Where(t => SourceNames.IsStateMachine(t));
 
 	/// <summary>
 	/// The code of the <c>MoveNext</c> of an iterator.

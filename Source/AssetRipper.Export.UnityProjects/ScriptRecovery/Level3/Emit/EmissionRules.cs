@@ -167,6 +167,14 @@ internal sealed class EmissionRules
 	}
 
 	/// <summary>
+	/// The type that the source knows of a value, or null.
+	/// </summary>
+	public ManagedType? FindStaticType(Term value)
+	{
+		return StaticTypes.Find(model, value);
+	}
+
+	/// <summary>
 	/// Whether the source can create an object with a constructor.
 	/// </summary>
 	public bool CanConstruct(ManagedMethod constructor)

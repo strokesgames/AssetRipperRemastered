@@ -2,6 +2,8 @@ using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.StateMachines;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.StateMachines;
@@ -41,6 +43,30 @@ internal class IteratorFlowTests
 			await Assert.That(outcome).IsEqualTo(IteratorOutcome.Class);
 			await Assert.That(problem).IsEqualTo("it has exception handlers");
 			await Assert.That(IsMarked(iterators.GetClass("Guarded"))).IsFalse().Because("the decompiler would hide the class");
+		}
+	}
+
+	/// <summary>
+	/// These two are the same for every iterator, so they need no machine code.
+	/// </summary>
+	[Test]
+	public async Task CurrentAndResetAreThoseOfTheCompiler()
+	{
+		CompiledIterators iterators = await CompiledIterators.Create();
+		int count = 0;
+		using (Assert.Multiple())
+		{
+			foreach (MethodDefinition method in iterators.Classes.SelectMany(t => t.Methods).Where(m => m.Name!.Value.EndsWith(".get_Current", StringComparison.Ordinal) || m.Name.Value.EndsWith(".Reset", StringComparison.Ordinal)))
+			{
+				string[] expected = [.. method.CilMethodBody!.Instructions.Select(i => $"{i.OpCode} {i.Operand}")];
+				bool isRebuilt = CompilerGeneratedBodies.TryRebuild(method, out _);
+
+				await Assert.That(isRebuilt).IsTrue().Because(method.FullName);
+				await Assert.That(method.CilMethodBody!.Instructions.Select(i => $"{i.OpCode} {i.Operand}")).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching).Because(method.FullName);
+				count++;
+			}
+			await Assert.That(count).IsEqualTo(3 * iterators.Classes.Count());
+			await Assert.That(iterators.Classes.Select(t => t.Name!.Value.Split("__")[^1])).Contains(n => n.EndsWith(">d", StringComparison.Ordinal)).Because("a local function is one of them");
 		}
 	}
 
@@ -119,6 +145,26 @@ internal class IteratorFlowTests
 		{
 			await Assert.That((outcome, problem)).IsEqualTo((IteratorOutcome.Class, "nobody knows where n gets its value"));
 			await Assert.That((second, secondProblem)).IsEqualTo((IteratorOutcome.Class, "nobody knows where n gets its value"));
+		}
+	}
+
+	/// <summary>
+	/// The start of a generic iterator creates an instance of the class with its own parameters.
+	/// </summary>
+	[Test]
+	public async Task TheStartOfAGenericIteratorIsChecked()
+	{
+		CompiledIterators iterators = await CompiledIterators.Create();
+		MethodDefinition start = iterators.GetStart("Generic");
+		CilInstructionCollection code = start.CilMethodBody!.Instructions;
+		string? before = IteratorStartRules.FindProblem(start, start.CilMethodBody);
+		code[0].ReplaceWith(CilOpCodes.Ldc_I4, 1);
+		string? after = IteratorStartRules.FindProblem(start, start.CilMethodBody);
+		using (Assert.Multiple())
+		{
+			await Assert.That(code[1].Operand).IsTypeOf<MemberReference>();
+			await Assert.That(before).IsNull();
+			await Assert.That(after).IsNotNull();
 		}
 	}
 

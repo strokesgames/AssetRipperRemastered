@@ -82,12 +82,15 @@ internal sealed class SampleIterator
 	/// <summary>
 	/// Does what the machine code of the start does, wherever a compiler has put it.
 	/// </summary>
+	/// <remarks>
+	/// Native compilers mix the arguments with the state, because nobody can see the order.
+	/// </remarks>
 	public Term Create(TermFactory terms, EffectRecorder recorder, Term unit, Term limit, int state = 0)
 	{
 		Term created = recorder.Allocate(0, States);
 		recorder.Call(0, Game.ObjectConstructor, [created]);
-		recorder.Store(0, terms.FieldAddress(created, State), Game.Int32, terms.Constant(unchecked((uint)state), 32));
 		recorder.Store(0, terms.FieldAddress(created, Unit), Game.Unit, unit);
+		recorder.Store(0, terms.FieldAddress(created, State), Game.Int32, terms.Constant(unchecked((uint)state), 32));
 		recorder.Store(0, terms.FieldAddress(created, Limit), Game.Int32, limit);
 		return created;
 	}
@@ -150,6 +153,54 @@ internal sealed class SampleIterator
 			BlockExit exit = run(recorder);
 			return new LiftedBlock(index, (ulong)index, parameters, [self], [], [.. recorder.Effects], exit);
 		}
+	}
+
+	/// <summary>
+	/// The machine code of <c>while (limit &lt; 5) { limit++; yield return limit; }</c>, which does the same in both states.
+	/// </summary>
+	/// <param name="isStateFirst">Whether the machine code stores the next state before the value.</param>
+	/// <param name="isRunningLate">Whether the machine code only says that the iterator runs when it already has the value.</param>
+	public LiftedMethod LiftLoop(bool isStateFirst = false, bool isRunningLate = false)
+	{
+		TermFactory terms = new(EngineLimits.Default);
+		Term self = terms.Argument(0, States);
+		Term address = terms.FieldAddress(self, State);
+		Term limit = terms.FieldAddress(self, Limit);
+		Term state = terms.Load(terms.Memory(0, 0), address, Game.Int32);
+		Term running = terms.Constant(uint.MaxValue, 32);
+		EffectRecorder body = new(terms, 2, [self], []);
+		Term next = terms.Add(body.Load(limit, Game.Int32), terms.Constant(1, 32));
+		body.Store(0, limit, Game.Int32, next);
+		if (isStateFirst)
+		{
+			body.Store(0, address, Game.Int32, terms.Constant(1, 32));
+			body.Store(0, terms.FieldAddress(self, Current), Game.Int32, next);
+		}
+		else
+		{
+			body.Store(0, terms.FieldAddress(self, Current), Game.Int32, next);
+			if (isRunningLate)
+			{
+				body.Store(0, address, Game.Int32, running);
+			}
+			body.Store(0, address, Game.Int32, terms.Constant(1, 32));
+		}
+		EffectRecorder start = new(terms, 1, [self], []);
+		if (!isRunningLate)
+		{
+			start.Store(0, address, Game.Int32, running);
+		}
+		BlockExit isDone = BlockExit.Branch(terms.Less(true, start.Load(limit, Game.Int32), terms.Constant(5, 32)), new BlockEdge(2, []), new BlockEdge(isRunningLate ? 4 : 3, []));
+		EffectRecorder end = new(terms, 4, [self], []);
+		end.Store(0, address, Game.Int32, running);
+		return new LiftedMethod(MoveNext, terms, [],
+		[
+			new LiftedBlock(0, 0, [], [self], [], [], BlockExit.Branch(terms.Less(false, state, terms.Constant(2, 32)), new BlockEdge(1, []), new BlockEdge(3, []))),
+			new LiftedBlock(1, 1, [], [self], [], [.. start.Effects], isDone),
+			new LiftedBlock(2, 2, [], [self], [], [.. body.Effects], BlockExit.Return(terms.Constant(1, 8))),
+			new LiftedBlock(3, 3, [], [self], [], [], BlockExit.Return(terms.Constant(0, 8))),
+			new LiftedBlock(4, 4, [], [self], [], [.. end.Effects], BlockExit.Return(terms.Constant(0, 8))),
+		]);
 	}
 
 	/// <summary>

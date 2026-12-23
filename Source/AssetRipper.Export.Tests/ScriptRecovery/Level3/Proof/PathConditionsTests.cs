@@ -121,6 +121,35 @@ internal class PathConditionsTests
 		}
 	}
 
+	/// <summary>
+	/// A switch asks for 0, 1 and 2 one by one, and machine code asks once whether a number is less than 3.
+	/// </summary>
+	[Test]
+	public async Task ANumberThatIsNoneOfTheSmallestOnesIsLarger()
+	{
+		Term x = terms.Unknown(32);
+		PathConditions conditions = new(terms);
+		conditions.Add(terms.IsZero(x), false);
+		conditions.Add(terms.Equal(x, terms.Int32(2)), false);
+		Term before = conditions.Apply(terms.Less(false, x, terms.Int32(2)));
+		PathConditions copy = conditions.Clone();
+		conditions.Add(terms.Equal(x, terms.Int32(1)), false);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(before.IsConstant).IsFalse().Because("it can still be 1");
+			await Assert.That(conditions.Apply(terms.Less(false, x, terms.Int32(1)))).IsSameReferenceAs(terms.False);
+			await Assert.That(conditions.Apply(terms.Less(false, x, terms.Int32(2)))).IsSameReferenceAs(terms.False);
+			await Assert.That(conditions.Apply(terms.Less(false, x, terms.Int32(3)))).IsSameReferenceAs(terms.False);
+			await Assert.That(conditions.Apply(terms.Less(false, terms.Int32(2), x))).IsSameReferenceAs(terms.True);
+			await Assert.That(conditions.Apply(terms.Less(false, x, terms.Int32(4))).IsConstant).IsFalse().Because("it can be 3");
+			await Assert.That(conditions.Apply(terms.Less(false, terms.Int32(3), x)).IsConstant).IsFalse().Because("it can be 3 or 4");
+			await Assert.That(conditions.Apply(terms.Less(true, x, terms.Int32(3))).IsConstant).IsFalse().Because("it can be negative");
+			await Assert.That(conditions.Apply(terms.Less(false, terms.Unknown(32, 1), terms.Int32(2))).IsConstant).IsFalse().Because("that is another number");
+			await Assert.That(copy.Apply(terms.Less(false, x, terms.Int32(2))).IsConstant).IsFalse().Because("the copy has not learned it");
+		}
+	}
+
 	[Test]
 	public async Task PartsOfAConjunctionAreKnownToo()
 	{
