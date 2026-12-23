@@ -111,10 +111,16 @@ internal sealed class AccessRules : IAccessRules
 
 	private static bool IsAccessorOf(MethodDefinition from, FieldDefinition field)
 	{
-		return from.DeclaringType == field.DeclaringType
-			&& from.Name?.Value is { } name
-			&& (name.StartsWith("get_", StringComparison.Ordinal) || name.StartsWith("set_", StringComparison.Ordinal))
-			&& field.Name == $"<{name[4..]}>k__BackingField";
+		if (from.DeclaringType != field.DeclaringType)
+		{
+			return false;
+		}
+		// The name says it if the property itself is gone, and the property if the accessor has another name.
+		return (from.Name?.Value is { } name
+				&& (name.StartsWith("get_", StringComparison.Ordinal) || name.StartsWith("set_", StringComparison.Ordinal))
+				&& field.Name == $"<{name[4..]}>k__BackingField")
+			|| AutoProperties.FindAccessor(field, false) == from
+			|| AutoProperties.FindAccessor(field, true) == from;
 	}
 
 	private bool CanAccess(TypeDefinition from, TypeDefinition type)

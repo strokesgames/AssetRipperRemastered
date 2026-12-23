@@ -19,6 +19,7 @@ internal sealed class GameEngine
 {
 	private readonly NativeBodyEngine bodies;
 	private readonly MethodLifter lifter;
+	private readonly CalleeSummaries summaries;
 	private readonly GeneratedBodyImporter importer = new();
 
 	/// <summary>
@@ -38,7 +39,7 @@ internal sealed class GameEngine
 		LifterServices services = new(runtime.Model, runtime.Image, runtime.Layout, runtime.Helpers, runtime.MetadataSlots, runtime.Methods, runtime.TypeLayout, runtime.CallingConvention, resolver, runtime.GenericContexts, runtime.EngineCalls, runtime.Defaults);
 		lifter = new MethodLifter(services, unwindTable, limits);
 		LiftedMethods lifted = new(runtime.Methods, codeReader, lifter, limits);
-		CalleeSummaries summaries = new(runtime.Methods, lifted);
+		summaries = new CalleeSummaries(runtime.Methods, lifted);
 		lifter.NeverThrows = summaries.NeverThrows;
 		BodyGenerator generator = new(new BodyPlanner(runtime.Model, access, summaries), new IlWriter(runtime.Model, access));
 		BodyChecker checker = new(runtime.Model, runtime.TypeLayout, access, summaries);
@@ -54,6 +55,18 @@ internal sealed class GameEngine
 	public static GameEngine? Create(ApplicationAnalysisContext context)
 	{
 		return GameRuntime.Create(context) is { } runtime ? new GameEngine(runtime) : null;
+	}
+
+	/// <summary>
+	/// Names the fields of auto-properties after their properties, where an obfuscator has lost that.
+	/// </summary>
+	/// <remarks>
+	/// This comes before any method is recovered, because the name decides whether source code can use the field.
+	/// </remarks>
+	/// <returns>The number of fields with a new name.</returns>
+	public int RestoreBackingFields()
+	{
+		return new BackingFieldNames(Runtime.Model, summaries).Restore(Runtime.Model.Context.GetLoadedAssemblies().SelectMany(a => a.Modules).SelectMany(m => m.GetAllTypes()));
 	}
 
 	/// <summary>

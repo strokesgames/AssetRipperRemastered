@@ -91,6 +91,11 @@ public sealed class Level3RecoveryReport
 	public int LibraryImports { get; set; }
 
 	/// <summary>
+	/// The number of fields of auto-properties that are named after their property again.
+	/// </summary>
+	public int BackingFields { get; set; }
+
+	/// <summary>
 	/// The offsets in the structures of the IL2CPP runtime, and whether the code of the game proves them.
 	/// </summary>
 	public List<(string Offset, string Status)> RuntimeOffsets { get; } = [];

@@ -337,6 +337,11 @@ public sealed class ScriptRecoveryReportPostExporter : IPostExporter
 			md.AppendLine($"{level3.LibraryImports} methods of native libraries have their `[DllImport]` back.");
 			md.AppendLine();
 		}
+		if (level3.BackingFields > 0)
+		{
+			md.AppendLine($"{level3.BackingFields} fields of auto-properties are named after their property again.");
+			md.AppendLine();
+		}
 		md.AppendLine("| Structure of the IL2CPP runtime | Offset |");
 		md.AppendLine("|---|---|");
 		foreach ((string offset, string status) in level3.RuntimeOffsets)
@@ -534,6 +539,7 @@ public sealed class ScriptRecoveryReportPostExporter : IPostExporter
 			json.WriteString("engineNote", level3.EngineNote);
 		}
 		json.WriteNumber("libraryImports", level3.LibraryImports);
+		json.WriteNumber("backingFields", level3.BackingFields);
 		json.WriteStartObject("runtimeOffsets");
 		foreach ((string offset, string status) in level3.RuntimeOffsets)
 		{
