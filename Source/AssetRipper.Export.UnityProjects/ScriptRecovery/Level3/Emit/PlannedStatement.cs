@@ -10,6 +10,13 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal abstract record PlannedStatement;
 
 /// <summary>
+/// Puts a value into a local.
+/// </summary>
+/// <param name="Local">The number of the IL local.</param>
+/// <param name="Value">The value.</param>
+internal abstract record LocalStatement(int Local, Term Value) : PlannedStatement;
+
+/// <summary>
 /// Computes a value and keeps it in a local, because it is used more than once or because a later effect would change it.
 /// </summary>
 /// <remarks>
@@ -17,14 +24,14 @@ internal abstract record PlannedStatement;
 /// </remarks>
 /// <param name="Local">The number of the IL local.</param>
 /// <param name="Value">The value.</param>
-internal sealed record EvaluateStatement(int Local, Term Value) : PlannedStatement;
+internal sealed record EvaluateStatement(int Local, Term Value) : LocalStatement(Local, Value);
 
 /// <summary>
 /// Puts a structure together in a local, field by field, because no expression gives the whole.
 /// </summary>
 /// <param name="Local">The number of the IL local.</param>
 /// <param name="Value">The structure.</param>
-internal sealed record FillStatement(int Local, Term Value) : PlannedStatement;
+internal sealed record FillStatement(int Local, Term Value) : LocalStatement(Local, Value);
 
 /// <summary>
 /// Causes some consecutive effects of the block with one IL instruction and its operands.

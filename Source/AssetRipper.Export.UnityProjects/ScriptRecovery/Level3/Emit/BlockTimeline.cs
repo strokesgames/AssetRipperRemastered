@@ -9,8 +9,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// read the value they stand for.
 /// </summary>
 /// <remarks>
-/// Position <c>n</c> is the moment before effect <c>n</c>, and the last position is the end of the block. Everything is worked out by
-/// repeating the effects on an <see cref="EffectRecorder"/>, because a load can only be written where the evaluator of the IL would
+/// Position <c>n</c> is the moment before effect <c>n</c>. The position behind the last effect is the end of the block, and one more
+/// stands for the ways out of it, where nothing has changed since. Everything is worked out by repeating the effects on an <see cref="EffectRecorder"/>, because a load can only be written where the evaluator of the IL would
 /// get the same term for it.
 /// </remarks>
 internal sealed class BlockTimeline
@@ -58,9 +58,9 @@ internal sealed class BlockTimeline
 			initialized.TryAdd(type, 0);
 		}
 		ILookup<Term, Term> loadsByEpoch = loads.ToLookup(l => GetEpoch(l.Arguments[0]));
-		EffectRecorder recorder = new(Terms, block.Index, block.KnownNonNull, block.InitializedClasses);
+		EffectRecorder recorder = new(Terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
 		Term? lastMemory = null;
-		for (int position = 0; position <= End; position++)
+		for (int position = 0; position <= End + 1; position++)
 		{
 			memories.Add(recorder.Memory);
 			bool isMemoryChanged = recorder.Memory != lastMemory;

@@ -27,68 +27,33 @@ internal sealed class IlWriter : IBodyWriter
 	/// <inheritdoc/>
 	public GeneratedBody Write(BodyPlan plan)
 	{
-		if (plan.Blocks is not [PlannedBlock block])
-		{
-			throw new StubException(StubReason.ControlFlow);
-		}
-		LiftedMethod method = plan.Method;
-		List<CilInstruction> instructions = [];
-		List<int> emptyCalls = [];
 		CilMethodBody body = new();
-		LocalAllocator locals = new();
-		ValueLocal[] variables = [.. plan.Locals.Select(locals.Add)];
-		foreach (ValueLocal variable in variables)
+		LocalAllocator allocator = new();
+		ImmutableArray<ValueLocal> locals = [.. plan.Locals.Select(allocator.Add)];
+		foreach (ValueLocal local in locals)
 		{
-			body.LocalVariables.Add(variable.Variable);
+			body.LocalVariables.Add(local.Variable);
 		}
-		body.InitializeLocals = variables.Length > 0;
-		SharedValues values = new(block.Block);
-		BlockTimeline timeline = new(method.Terms, block.Block, values.Leaves.Where(l => l.Kind is TermKind.Load));
-		ExpressionBuilder builder = new(model, method, new EmissionRules(model, access, method.Method), timeline, locals);
-		foreach (PlannedStatement statement in block.Statements)
+		body.InitializeLocals = locals.Length > 0;
+		IlAssembler assembler = new();
+		List<int> emptyCalls = [];
+		CutPoint[] cutPoints = new CutPoint[plan.Blocks.Length];
+		ImmutableArray<CilInstructionLabel> labels = [.. plan.Blocks.Select(_ => new CilInstructionLabel())];
+		EmissionRules rules = new(model, access, plan.Method.Method);
+		for (int i = 0; i < plan.Order.Length; i++)
 		{
-			switch (statement)
+			PlannedBlock block = plan.Blocks[plan.Order[i]];
+			int start = assembler.Count;
+			cutPoints[block.Block.Index] = new CutPoint(block.Block.Index, start, block.Locals);
+			assembler.Place(labels[block.Block.Index]);
+			new BlockWriter(model, plan.Method, rules, block, locals, labels, assembler, emptyCalls).Write(i + 1 < plan.Order.Length ? plan.Order[i + 1] : null);
+			if (assembler.Count == start)
 			{
-				case EvaluateStatement evaluation:
-					builder.BuildLocal(evaluation.Value, plan.Locals[evaluation.Local]).WriteTo(instructions);
-					instructions.Add(variables[evaluation.Local].Store());
-					builder.Keep(evaluation.Value, variables[evaluation.Local]);
-					break;
-				case FillStatement filling:
-					builder.Structures.Fill(filling.Value, variables[filling.Local]).WriteTo(instructions);
-					builder.Keep(filling.Value, variables[filling.Local]);
-					break;
-				case EffectStatement { Effects: { } effects } effect:
-					int last = timeline.Effects.IndexOf(effects[^1]);
-					// Only the stores to the parts of a structure follow each other in one statement.
-					StatementRoot root = new(last - int.Max(effects.Reverse().TakeWhile(e => e.Kind is EffectKind.Store).Count() - 1, 0), last);
-					builder.BuildEffect(root).WriteTo(instructions);
-					if (effect.ResultLocal is int local)
-					{
-						instructions.Add(variables[local].Store());
-						locals.Keep(builder.GetResult(last)!, variables[local]);
-					}
-					else if (builder.GetResult(last) is not null)
-					{
-						instructions.Add(new CilInstruction(CilOpCodes.Pop));
-					}
-					break;
-				case EmptyConstructorStatement constructor:
-					instructions.Add(new CilInstruction(CilOpCodes.Ldarg_0));
-					emptyCalls.Add(instructions.Count);
-					instructions.Add(new CilInstruction(CilOpCodes.Call, MemberReferences.GetOperand(constructor.Constructor)));
-					break;
+				// Every block needs a place of its own.
+				assembler.Add(CilOpCodes.Nop);
 			}
 		}
-		if (block.Block.Exit.Value is not null)
-		{
-			builder.BuildExit(block.Block.Exit, method.Method.ReturnType).WriteTo(instructions);
-		}
-		if (block.Block.Exit.Kind is BlockExitKind.Return)
-		{
-			instructions.Add(new CilInstruction(CilOpCodes.Ret));
-		}
-		body.Instructions.AddRange(instructions);
-		return new GeneratedBody(body, new Witness([new CutPoint(0, 0, [])], plan.Variables, [.. emptyCalls], [.. Enumerable.Range(0, instructions.Count).Where(i => instructions[i] is InlinedCall)]));
+		body.Instructions.AddRange(assembler.Instructions);
+		return new GeneratedBody(body, new Witness([.. cutPoints], plan.Variables, [.. emptyCalls], [.. Enumerable.Range(0, assembler.Count).Where(i => assembler.Instructions[i] is InlinedCall)]));
 	}
 }

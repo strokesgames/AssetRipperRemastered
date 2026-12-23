@@ -27,7 +27,7 @@ internal sealed class RandomMethod
 	private readonly List<(Term Term, ManagedType Type)> values = [];
 	private readonly List<(Term Term, ManagedType Type)> reads = [];
 	private readonly ManagedMethod method;
-	private readonly EffectRecorder recorder;
+	private EffectRecorder recorder;
 
 	private RandomMethod(SampleGame game, Random random, string name)
 	{
@@ -53,6 +53,142 @@ internal sealed class RandomMethod
 		return new RandomMethod(game, random, name).Create();
 	}
 
+	/// <summary>
+	/// Creates a method with several blocks, whose branches lead anywhere.
+	/// </summary>
+	/// <returns>The method, or null if its blocks do not fit together.</returns>
+	public static LiftedMethod? CreateWithBranches(SampleGame game, Random random, string name)
+	{
+		LiftedMethod method = new RandomMethod(game, random, name).CreateBlocks(random.Next(2, 9));
+		return LiftedMethodValidator.FindProblem(method) is null ? method : null;
+	}
+
+	private LiftedMethod CreateBlocks(int count)
+	{
+		ManagedType[] types = [game.Int32, game.Boolean, game.Byte, game.Int64, game.Single, game.Unit, game.Model.StringType, game.FindField("Unit", "level").Type];
+		(Term Term, ManagedType Type)[][] parameters = new (Term Term, ManagedType Type)[count][];
+		ImmutableArray<Term> facts = EntryFacts.GetNonNull(method, terms);
+		HashSet<Term>[] nonNull = [.. Enumerable.Range(0, count).Select(_ => facts.ToHashSet())];
+		for (int block = 0; block < count; block++)
+		{
+			parameters[block] = [.. Enumerable.Range(0, block == 0 ? 0 : random.Next(4)).Select(i => CreateParameter(block, i, Pick(types)))];
+			nonNull[block].UnionWith(parameters[block].Where(p => p.Type == game.Unit && random.Next(3) == 0).Select(p => p.Term));
+		}
+		ImmutableArray<LiftedBlock>.Builder blocks = ImmutableArray.CreateBuilder<LiftedBlock>();
+		HashSet<int> reached = [0];
+		for (int block = 0; block < count; block++)
+		{
+			recorder = new EffectRecorder(terms, block, nonNull[block], EntryFacts.GetInitializedClasses(method));
+			values.Clear();
+			reads.Clear();
+			for (int i = 0; i < method.ArgumentTypes.Length; i++)
+			{
+				values.Add((terms.Argument(i, method.ArgumentTypes[i]), method.ArgumentTypes[i]));
+			}
+			values.AddRange(parameters[block]);
+			for (int steps = random.Next(0, 5); steps > 0; steps--)
+			{
+				Step();
+			}
+			List<int> targets = CreateTargets(block, count, reached);
+			reached.UnionWith(targets);
+			ImmutableArray<BlockEdge> edges = [.. targets.Select(t => new BlockEdge(t, [.. parameters[t].Select(p => FindArgument(p, nonNull[t]))]))];
+			Term? result = null;
+			if (edges.IsEmpty)
+			{
+				result = method.ReturnType.Kind is ManagedTypeKind.Void ? null : Find(method.ReturnType);
+			}
+			else if (edges.Length == 2)
+			{
+				result = FindCondition();
+			}
+			else if (edges.Length > 2)
+			{
+				// A value that has only a few numbers would leave some cases without a way to them.
+				result = values.Where(v => v.Type == game.Int32 && v.Term.Type is not null).Select(v => v.Term).LastOrDefault() ?? recorder.Call(0, game.FindMethod("Unit", "GetCount"), []);
+			}
+			UseAllReads([result, .. edges.SelectMany(e => e.Arguments)]);
+			BlockExit exit = edges.Length switch
+			{
+				0 => BlockExit.Return(result),
+				1 => BlockExit.Jump(edges[0]),
+				2 => BlockExit.Branch(result!, edges[0], edges[1]),
+				_ => BlockExit.Switch(result!, edges[..^1], edges[^1]),
+			};
+			blocks.Add(new LiftedBlock(block, (ulong)random.Next(100), [.. parameters[block].Select(GetSymbol)], [.. nonNull[block].OrderBy(t => t.Id)], EntryFacts.GetInitializedClasses(method), [.. recorder.Effects], exit));
+		}
+		return new LiftedMethod(method, terms, [], blocks.ToImmutable());
+	}
+
+	/// <summary>
+	/// The blocks behind a block. The next one is among them if no other leads to it.
+	/// </summary>
+	private List<int> CreateTargets(int block, int count, HashSet<int> reached)
+	{
+		bool isLast = block == count - 1;
+		int size = random.Next(8) switch
+		{
+			0 => 0,
+			1 or 2 => 1,
+			7 => random.Next(3, 5),
+			_ => 2,
+		};
+		if (isLast && !reached.Contains(block + 1))
+		{
+			size = random.Next(3) == 0 ? size : 0;
+		}
+		List<int> targets = [.. Enumerable.Range(0, size).Select(_ => random.Next(1, count))];
+		if (!isLast && !reached.Contains(block + 1))
+		{
+			targets.Insert(random.Next(targets.Count + 1), block + 1);
+		}
+		return targets;
+	}
+
+	/// <summary>
+	/// A parameter the way the values of the block use it. Some numbers have no type, and a <see cref="bool"/> can be a bit or a byte.
+	/// </summary>
+	private (Term Term, ManagedType Type) CreateParameter(int block, int index, ManagedType type)
+	{
+		bool isUntyped = type.Kind is not ManagedTypeKind.Reference && random.Next(3) == 0;
+		int width = type.IsBoolean ? 1 : type.Width;
+		Term parameter = terms.Symbol(block, index, width, isUntyped ? null : type);
+		return (terms.ZeroExtend(parameter, type.Width), type);
+	}
+
+	private static Term GetSymbol((Term Term, ManagedType Type) parameter)
+	{
+		return parameter.Term.Kind is TermKind.ZeroExtend ? parameter.Term.Arguments[0] : parameter.Term;
+	}
+
+	private Term FindArgument((Term Term, ManagedType Type) parameter, HashSet<Term> nonNull)
+	{
+		if (nonNull.Contains(parameter.Term))
+		{
+			return PickObject();
+		}
+		return terms.Truncate(Find(parameter.Type), GetSymbol(parameter).Width);
+	}
+
+	private Term FindCondition()
+	{
+		for (int i = 0; i < 10; i++)
+		{
+			Term condition = random.Next(4) switch
+			{
+				0 => terms.IsZero(Find(game.Unit)),
+				1 => terms.Not(terms.IsZero(Find(game.Unit))),
+				2 => terms.Truncate(Find(game.Boolean), 1),
+				_ => Compare(Find(game.Int32), Find(game.Int32)),
+			};
+			if (!condition.IsConstant)
+			{
+				return condition;
+			}
+		}
+		return terms.Truncate(recorder.Call(0, game.FindMethod("Unit", "IsAlive"), [PickObject()])!, 1);
+	}
+
 	private LiftedMethod Create()
 	{
 		for (int i = 0; i < method.ArgumentTypes.Length; i++)
@@ -64,7 +200,7 @@ internal sealed class RandomMethod
 			Step();
 		}
 		Term? result = method.ReturnType.Kind is ManagedTypeKind.Void ? null : Find(method.ReturnType);
-		UseAllReads(result);
+		UseAllReads([result]);
 		LiftedBlock block = new(0, 0, [], EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method), [.. recorder.Effects], BlockExit.Return(result));
 		return new LiftedMethod(method, terms, [], [block]);
 	}
@@ -236,10 +372,10 @@ internal sealed class RandomMethod
 	/// <summary>
 	/// Stores everything that was read and not used, because nobody would write a read without a use.
 	/// </summary>
-	private void UseAllReads(Term? result)
+	private void UseAllReads(IEnumerable<Term?> results)
 	{
 		HashSet<Term> used = [];
-		foreach (Term term in recorder.Effects.Where(e => e.Kind is not EffectKind.NullCheck).SelectMany(e => e.Arguments).Append(result).OfType<Term>())
+		foreach (Term term in recorder.Effects.Where(e => e.Kind is not EffectKind.NullCheck).SelectMany(e => e.Arguments).Concat(results).OfType<Term>())
 		{
 			MarkUsed(term, used);
 		}

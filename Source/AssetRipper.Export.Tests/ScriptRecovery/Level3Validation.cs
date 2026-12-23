@@ -19,12 +19,23 @@ namespace AssetRipper.Export.Tests.ScriptRecovery;
 /// </remarks>
 internal class Level3Validation
 {
+	private const string DivisionByConstant = "the native compiler divides by a constant with a multiplication and a shift, and the numbers are the right ones for this constant";
+	private const string OverlappingFields = "it makes a Color of a Color32, whose fields overlap, so terms cannot hold it. The numbers are those of the source, divided by 255";
+
 	/// <summary>
-	/// The recovered methods that the comparison cannot decide, one per line, each after a comment with the reason why it is right.
+	/// The recovered methods that the comparison cannot decide.
 	/// </summary>
-	private const string ReviewedUndecidedMethods = """
-		# All bodies of the corpus are decided.
-		""";
+	private static readonly ReviewedBody[] ReviewedBodies =
+	[
+		new("System.Void TMPro.Examples.Benchmark02::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows"),
+		new("System.Void TMPro.Examples.TextMeshSpawner::Start()", OverlappingFields, "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1"),
+		new("System.Void TMPro.Examples.TextMeshProFloatingText::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3"),
+		new("System.Void TMPro.Examples.TMP_ExampleScript_01::Update()", DivisionByConstant, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1"),
+		new("System.String Corpus.Core.MathUtil::Classify(System.Int32)", DivisionByConstant, "2022.3.62f3 Windows"),
+		new("System.Int32 Corpus.Core.MathUtil::CollatzSteps(System.Int32)", "half of a number that is known to be even is a shift, and the number of rounds is tested before it is increased", "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1"),
+		new("System.Int32 Corpus.Core.MathUtil::Clamp(System.Int32, System.Int32, System.Int32)", "a number that is neither less nor greater than the limit is the limit", "6000.0.79f1", "6000.3.1f1"),
+		new("System.Void Corpus.Core.Inventory::OnValidate()", "a number that is less than 2 and not less than 1 is 1", "6000.0.79f1", "6000.3.1f1"),
+	];
 
 	/// <summary>
 	/// The methods of the corpus project with exception handlers. Nothing reachable from the entry of a method shows its handler, so a
@@ -40,11 +51,11 @@ internal class Level3Validation
 	/// </summary>
 	private static readonly Dictionary<(string Version, bool IsWindows), int> ExpectedCounts = new()
 	{
-		[("2021.3.58f1", false)] = 301,
-		[("2022.3.62f3", false)] = 303,
-		[("2022.3.62f3", true)] = 281,
-		[("6000.0.79f1", false)] = 302,
-		[("6000.3.1f1", false)] = 254,
+		[("2021.3.58f1", false)] = 371,
+		[("2022.3.62f3", false)] = 376,
+		[("2022.3.62f3", true)] = 351,
+		[("6000.0.79f1", false)] = 371,
+		[("6000.3.1f1", false)] = 320,
 	};
 
 	[Test]
@@ -111,14 +122,15 @@ internal class Level3Validation
 		using (Assert.Multiple())
 		{
 			await Assert.That(report.EngineAvailable).IsTrue().Because(report.EngineNote ?? "");
-			await Assert.That(gate.FindProblems(ReviewedUndecidedMethods.Split('\n'))).IsEmpty();
+			string name = ReviewedBody.GetBuildName(build.Version, build.IsWindows);
+			await Assert.That(gate.FindProblems(ReviewedBodies.Where(b => b.Builds.Contains(name)).Select(b => b.Method))).IsEmpty();
 			await Assert.That(report.RefusedBodies).IsEmpty().Because("a body of the pattern matcher that is refused is a body that was recovered before");
 			await Assert.That(report.MethodsByConfidence.Where(p => p.Key is not RecoveryConfidence.Stub).Sum(p => p.Value)).IsGreaterThanOrEqualTo(ExpectedCounts.GetValueOrDefault((build.Version, build.IsWindows)));
-			foreach (string name in MethodsWithHandlers)
+			foreach (string method in MethodsWithHandlers)
 			{
 				// Clang removes the handler of a division, because it assumes that divisions never fail. So the division itself stops that method.
-				StubReason expected = !build.IsWindows && name.EndsWith("::SafeDivide", StringComparison.Ordinal) ? StubReason.UnprovenDivision : StubReason.ExceptionHandler;
-				await Assert.That(report.RejectedMethods.Where(r => r.Method == name).Select(r => r.Reason).ToArray()).IsEquivalentTo([StubReasons.GetText(expected)]).Because(name);
+				StubReason expected = !build.IsWindows && method.EndsWith("::SafeDivide", StringComparison.Ordinal) ? StubReason.UnprovenDivision : StubReason.ExceptionHandler;
+				await Assert.That(report.RejectedMethods.Where(r => r.Method == method).Select(r => r.Reason).ToArray()).IsEquivalentTo([StubReasons.GetText(expected)]).Because(method);
 			}
 		}
 

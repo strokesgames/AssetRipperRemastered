@@ -1,6 +1,7 @@
 using AsmResolver.DotNet.Signatures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 
@@ -12,6 +13,8 @@ internal sealed class SharedValues
 	private readonly Dictionary<Term, int> uses = [];
 	private readonly Dictionary<Term, List<int>> roots = [];
 	private readonly List<Term> leaves = [];
+	private readonly LiftedBlock block;
+	private readonly ImmutableArray<Term> passed;
 
 	/// <summary>
 	/// All loads, results and array lengths that the block uses, each once and the inner ones first.
@@ -19,16 +22,30 @@ internal sealed class SharedValues
 	public IReadOnlyList<Term> Leaves => leaves;
 
 	/// <summary>
+	/// The number that stands for the end of the block, where the value of the exit is used.
+	/// </summary>
+	public int Exit => block.Effects.Length;
+
+	/// <summary>
+	/// The number that stands for the ways out of the block, where values for the next blocks are used.
+	/// </summary>
+	public int Edges => block.Effects.Length + 1;
+
+	/// <summary>
 	/// Looks through everything that a block computes.
 	/// </summary>
-	public SharedValues(LiftedBlock block)
+	/// <param name="block">The block.</param>
+	/// <param name="passed">The values that go into the locals of later blocks.</param>
+	public SharedValues(LiftedBlock block, ImmutableArray<Term> passed)
 	{
+		this.block = block;
+		this.passed = passed;
 		HashSet<Term> visited = [];
-		for (int root = 0; root <= block.Effects.Length; root++)
+		for (int root = 0; root <= Edges; root++)
 		{
 			HashSet<Term> visitedInRoot = [];
 			List<Term> found = [];
-			foreach (Term value in GetValues(block, root))
+			foreach (Term value in GetValues(root))
 			{
 				CountUses(value, visited);
 				TermLeaves.Collect(value, null, visitedInRoot, found);
@@ -47,14 +64,18 @@ internal sealed class SharedValues
 	}
 
 	/// <summary>
-	/// The values that the statement for an effect computes, or those of the exit behind the last effect.
+	/// The values that the statement for an effect computes, that of the exit behind the last effect, or those that are passed on.
 	/// </summary>
 	/// <remarks>
 	/// The object of a null check is not among them, because the check happens together with another use of the object.
 	/// </remarks>
-	public static IEnumerable<Term> GetValues(LiftedBlock block, int root)
+	public IReadOnlyList<Term> GetValues(int root)
 	{
-		if (root == block.Effects.Length)
+		if (root == Edges)
+		{
+			return passed;
+		}
+		if (root == Exit)
 		{
 			return block.Exit.Value is { } value ? [value] : [];
 		}
@@ -63,7 +84,7 @@ internal sealed class SharedValues
 	}
 
 	/// <summary>
-	/// The numbers of the effects that use a load or a result, in order. The end of the block counts as an effect.
+	/// The numbers of the effects that use a load or a result, in order. <see cref="Exit"/> and <see cref="Edges"/> count as effects.
 	/// </summary>
 	public IReadOnlyList<int> GetUsers(Term leaf)
 	{

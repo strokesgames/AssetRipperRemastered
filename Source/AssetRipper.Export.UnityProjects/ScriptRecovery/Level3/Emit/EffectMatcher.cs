@@ -58,7 +58,17 @@ internal sealed class EffectMatcher
 			&& expression.Guards.All(MatchGuard)
 			&& MatchInitialization(expression.Initialized)
 			&& expression.Loads.All(MatchLoad)
-			&& expression.Effects.All(MatchEffect);
+			&& expression.Effects.All(MatchEffect)
+			&& MatchChoices(expression);
+	}
+
+	/// <remarks>
+	/// Only one of the two values is computed, so neither may do anything.
+	/// </remarks>
+	private bool MatchChoices(IlExpression expression)
+	{
+		int position = Position;
+		return expression.Choices.All(c => Match(c) && Position == position);
 	}
 
 	private bool MatchCheck(Term? reference)

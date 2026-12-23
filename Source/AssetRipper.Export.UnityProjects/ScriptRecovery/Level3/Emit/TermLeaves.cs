@@ -31,7 +31,7 @@ internal static class TermLeaves
 	/// <param name="locals">The locals, whose values need nothing.</param>
 	/// <param name="visited">The terms that were already looked at.</param>
 	/// <param name="found">The list to add to.</param>
-	public static void Collect(Term term, LocalAllocator? locals, HashSet<Term> visited, List<Term> found)
+	public static void Collect(Term term, LocalValues? locals, HashSet<Term> visited, List<Term> found)
 	{
 		if (!visited.Add(term) || locals?.Holds(term) is true)
 		{

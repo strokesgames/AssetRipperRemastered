@@ -75,6 +75,18 @@ internal sealed class ConstructorRules
 	}
 
 	/// <summary>
+	/// Checks that a block behind a branch calls no constructor for the object that is being constructed.
+	/// </summary>
+	/// <exception cref="StubException">It does. C# has no such constructor.</exception>
+	public void CheckBehindBranch(ManagedMethod method, ImmutableArray<PlannedStatement> statements)
+	{
+		if (method.IsInstanceConstructor && statements.Any(s => IsChainCall(method, s)))
+		{
+			throw new StubException(StubReason.ConstructorChain, "another constructor is called behind a branch");
+		}
+	}
+
+	/// <summary>
 	/// Whether a statement is a call of another constructor for the same object. Whether it is one of the right type was already
 	/// decided when its instruction was chosen.
 	/// </summary>

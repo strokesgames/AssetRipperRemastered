@@ -14,4 +14,5 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// <param name="Locals">The types of the IL locals.</param>
 /// <param name="Variables">The IL locals that stand for frame variables.</param>
 /// <param name="Blocks">One plan for each block of the method, in the same order.</param>
-internal sealed record BodyPlan(LiftedMethod Method, ImmutableArray<ManagedType> Locals, ImmutableArray<VariableBinding> Variables, ImmutableArray<PlannedBlock> Blocks);
+/// <param name="Order">The numbers of all blocks in the order in which they are written. The entry comes first.</param>
+internal sealed record BodyPlan(LiftedMethod Method, ImmutableArray<ManagedType> Locals, ImmutableArray<VariableBinding> Variables, ImmutableArray<PlannedBlock> Blocks, ImmutableArray<int> Order);

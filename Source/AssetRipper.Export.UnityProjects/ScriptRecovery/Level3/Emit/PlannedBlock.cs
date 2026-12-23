@@ -13,4 +13,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// <param name="Block">The block, whose exit is written after the statements.</param>
 /// <param name="Locals">Which local holds each parameter of the block on arrival.</param>
 /// <param name="Statements">The statements, in order.</param>
-internal sealed record PlannedBlock(LiftedBlock Block, ImmutableArray<LocalBinding> Locals, ImmutableArray<PlannedStatement> Statements);
+/// <param name="Moves">
+/// For each edge of the exit, the statements that only run on that way. They give the locals of the next block their values, and the
+/// earlier ones do not change what the later ones read.
+/// </param>
+internal sealed record PlannedBlock(LiftedBlock Block, ImmutableArray<LocalBinding> Locals, ImmutableArray<PlannedStatement> Statements, ImmutableArray<ImmutableArray<LocalStatement>> Moves);

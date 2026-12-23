@@ -38,13 +38,9 @@ internal class StubReasonTests
 	public async Task BlocksThatAreNotEnabled()
 	{
 		TermFactory terms = new(EngineLimits.Default);
-		Term condition = terms.IsZero(terms.Argument(1, Game.Unit));
-		LiftedBlock end = CreateBlock(1, BlockExit.Return(null));
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(Find(terms, CreateBlock(0, BlockExit.Branch(condition, new BlockEdge(1, []), new BlockEdge(2, []))), end, CreateBlock(2, BlockExit.Return(null)))).IsEqualTo(StubReason.ControlFlow);
-			await Assert.That(Find(terms, CreateBlock(0, BlockExit.Jump(new BlockEdge(1, []))), CreateBlock(1, BlockExit.Branch(condition, new BlockEdge(1, []), new BlockEdge(2, []))), CreateBlock(2, BlockExit.Return(null)))).IsEqualTo(StubReason.Loop);
 			await Assert.That(Find(terms, CreateBlock(0, BlockExit.Throw(terms.Argument(1, Game.Unit))))).IsEqualTo(StubReason.NotExpressible).Because("throwing null throws something else");
 			await Assert.That(fixture.FindReason(new LiftedMethod(method, terms, [new FrameVariable(0, Game.Int32)], [CreateBlock(0, BlockExit.Return(null))]))).IsEqualTo(StubReason.ByReference);
 		}
@@ -62,7 +58,6 @@ internal class StubReasonTests
 		{
 			await Assert.That(Find(Game.Int32, [numbers], (t, r) => t.ArrayLength(t.Argument(1, numbers)))).IsEqualTo(StubReason.NotExpressible).Because("nothing checks the array for null");
 			await Assert.That(Find(Game.Int32, [numbers], (t, r) => r.Load(t.ElementAddress(t.Argument(1, numbers), t.Constant(0, 32), Game.Int32), Game.Int32))).IsEqualTo(StubReason.NotExpressible).Because("nothing checks the array and the index");
-			await Assert.That(Find(Game.Int32, [Game.Int32], (t, r) => t.IfThenElse(t.IsZero(t.Argument(1, Game.Int32)), t.Constant(5, 32), t.Argument(1, Game.Int32)))).IsEqualTo(StubReason.ControlFlow);
 			await Assert.That(Find(Game.Int32, [reference], (t, r) => r.Load(t.Argument(1, reference), Game.Int32))).IsEqualTo(StubReason.ByReference);
 			await Assert.That(Find((t, r) => r.Call(0, useReference, [Self(t), t.FieldAddress(Self(t), Game.FindField("Unit", "health"))]))).IsEqualTo(StubReason.ByReference);
 			await Assert.That(Find(Game.Int32, [Game.Point], (t, r) => t.Member(t.Argument(1, Game.Point), 0, Game.Int32))).IsEqualTo(StubReason.UnknownTypeLayout);

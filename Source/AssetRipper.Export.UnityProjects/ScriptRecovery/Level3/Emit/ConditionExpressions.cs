@@ -26,8 +26,13 @@ internal sealed class ConditionExpressions
 		{
 			return new IlExpression([], CilInstruction.CreateLdcI4((int)value.Value));
 		}
-		return value.Kind is TermKind.ZeroExtend && value.Arguments[0].Width == 1
-			? Build(value.Arguments[0])
+		if (value.Kind is TermKind.ZeroExtend && value.Arguments[0].Width == 1)
+		{
+			return Build(value.Arguments[0]);
+		}
+		// A parameter of a block keeps all its bits.
+		return builder.TryBuildLeaf(value, out IlExpression? leaf, out ManagedType? type) && type.IsBoolean
+			? leaf
 			: throw new StubException(StubReason.NotExpressible, $"{value.Kind} as a Boolean");
 	}
 
@@ -63,6 +68,8 @@ internal sealed class ConditionExpressions
 				return BuildBitTest(term.Arguments[0], (int)term.Value);
 			case TermKind.IsInstance:
 				return builder.Objects.BuildTypeTest(term.Arguments[0], (ManagedType)term.Tag!).Then(new CilInstruction(CilOpCodes.Ldnull), new CilInstruction(CilOpCodes.Cgt_Un));
+			case TermKind.IfThenElse:
+				return builder.BuildChoice(term, Build);
 			case >= TermKind.FloatEqual and <= TermKind.FloatUnordered:
 				return builder.Floats.BuildComparison(term);
 			default:
@@ -95,6 +102,10 @@ internal sealed class ConditionExpressions
 			return new IlExpression([builder.BuildReference(a, null), builder.BuildReference(b, null)], new CilInstruction(CilOpCodes.Ceq));
 		}
 		(a, b) = Sort(a, b);
+		if (b.IsZero && a.Width == 8 && builder.GetStaticType(a) is { IsBoolean: true })
+		{
+			return Negate(BuildBoolean(a));
+		}
 		return Compare(a, b, IsSigned(a) ?? IsSigned(b) ?? true, CilOpCodes.Ceq);
 	}
 
@@ -149,11 +160,15 @@ internal sealed class ConditionExpressions
 	}
 
 	/// <summary>
-	/// Two operands in the order in which they are computed: as the effects need it, and constants last.
+	/// Two operands in the order in which they are computed: as the effects need it, and constants last. Two arguments keep the order
+	/// of the parameters.
 	/// </summary>
 	private (Term, Term) Sort(Term a, Term b)
 	{
-		return builder.Timeline.GetDeadline(b) < builder.Timeline.GetDeadline(a) || (a.IsConstant && !b.IsConstant) ? (b, a) : (a, b);
+		bool isSwapped = builder.Timeline.GetDeadline(b) < builder.Timeline.GetDeadline(a)
+			|| (a.IsConstant && !b.IsConstant)
+			|| (a.Kind is TermKind.Argument && b.Kind is TermKind.Argument && a.Value > b.Value);
+		return isSwapped ? (b, a) : (a, b);
 	}
 
 	/// <summary>

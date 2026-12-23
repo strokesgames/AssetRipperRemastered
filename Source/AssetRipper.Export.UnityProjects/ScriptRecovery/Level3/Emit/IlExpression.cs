@@ -1,3 +1,4 @@
+using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
@@ -52,10 +53,15 @@ internal sealed class IlExpression
 	public ImmutableArray<Effect> Effects { get; }
 
 	/// <summary>
+	/// The two values between which the operand decides, or nothing. Only the chosen one is computed.
+	/// </summary>
+	public ImmutableArray<IlExpression> Choices { get; }
+
+	/// <summary>
 	/// An expression without observable steps of its own.
 	/// </summary>
 	public IlExpression(ImmutableArray<IlExpression> operands, params ImmutableArray<CilInstruction> instructions)
-		: this(operands, instructions, null, [], null, [], [])
+		: this(operands, instructions, null, [], null, [], [], [])
 	{
 	}
 
@@ -63,7 +69,7 @@ internal sealed class IlExpression
 	/// An expression with a single instruction that uses memory or has effects.
 	/// </summary>
 	public IlExpression(CilInstruction instruction, ImmutableArray<IlExpression> operands, Term? @checked, ManagedType? initialized, Term? loaded, params ImmutableArray<Effect> effects)
-		: this(operands, [instruction], @checked, [], initialized, loaded is null ? [] : [loaded], effects)
+		: this(operands, [instruction], @checked, [], initialized, loaded is null ? [] : [loaded], effects, [])
 	{
 	}
 
@@ -71,7 +77,7 @@ internal sealed class IlExpression
 	/// An expression with a single instruction that uses a location, which can be a structure.
 	/// </summary>
 	public IlExpression(CilInstruction instruction, ImmutableArray<IlExpression> operands, Term? @checked, ManagedType? initialized, ImmutableArray<Term> loads, params ImmutableArray<Effect> effects)
-		: this(operands, [instruction], @checked, [], initialized, loads, effects)
+		: this(operands, [instruction], @checked, [], initialized, loads, effects, [])
 	{
 	}
 
@@ -79,12 +85,13 @@ internal sealed class IlExpression
 	/// An expression with a single instruction that throws an exception under some conditions.
 	/// </summary>
 	public IlExpression(CilInstruction instruction, ImmutableArray<IlExpression> operands, Term? @checked, ImmutableArray<Guard> guards, ImmutableArray<Term> loads, params ImmutableArray<Effect> effects)
-		: this(operands, [instruction], @checked, guards, null, loads, effects)
+		: this(operands, [instruction], @checked, guards, null, loads, effects, [])
 	{
 	}
 
-	private IlExpression(ImmutableArray<IlExpression> operands, ImmutableArray<CilInstruction> instructions, Term? @checked, ImmutableArray<Guard> guards, ManagedType? initialized, ImmutableArray<Term> loads, ImmutableArray<Effect> effects)
+	private IlExpression(ImmutableArray<IlExpression> operands, ImmutableArray<CilInstruction> instructions, Term? @checked, ImmutableArray<Guard> guards, ManagedType? initialized, ImmutableArray<Term> loads, ImmutableArray<Effect> effects, ImmutableArray<IlExpression> choices)
 	{
+		Choices = choices;
 		Guards = guards;
 		Operands = operands;
 		Instructions = instructions;
@@ -111,17 +118,39 @@ internal sealed class IlExpression
 	}
 
 	/// <summary>
-	/// Adds all instructions to a list in the order in which they run.
+	/// Computes one of two values, which is what <c>?:</c> does.
 	/// </summary>
-	public void WriteTo(ICollection<CilInstruction> instructions)
+	/// <param name="condition">The condition, as 0 or 1.</param>
+	/// <param name="whenTrue">The value for 1. Neither of the two has an effect.</param>
+	/// <param name="whenFalse">The value for 0.</param>
+	public static IlExpression Choose(IlExpression condition, IlExpression whenTrue, IlExpression whenFalse)
+	{
+		return new IlExpression([condition], [], null, [], null, [], [], [whenTrue, whenFalse]);
+	}
+
+	/// <summary>
+	/// Adds all instructions to a body in the order in which they run.
+	/// </summary>
+	public void WriteTo(IlAssembler assembler)
 	{
 		foreach (IlExpression operand in Operands)
 		{
-			operand.WriteTo(instructions);
+			operand.WriteTo(assembler);
 		}
 		foreach (CilInstruction instruction in Instructions)
 		{
-			instructions.Add(instruction);
+			assembler.Add(instruction);
+		}
+		if (Choices is [IlExpression whenTrue, IlExpression whenFalse])
+		{
+			CilInstructionLabel otherwise = new();
+			CilInstructionLabel end = new();
+			assembler.Add(CilOpCodes.Brfalse, otherwise);
+			whenTrue.WriteTo(assembler);
+			assembler.Add(CilOpCodes.Br, end);
+			assembler.Place(otherwise);
+			whenFalse.WriteTo(assembler);
+			assembler.Place(end);
 		}
 	}
 }

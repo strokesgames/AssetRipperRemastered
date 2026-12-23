@@ -4,6 +4,7 @@ using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
@@ -138,6 +139,25 @@ internal sealed class EmissionFixture
 	public CheckResult Check(LiftedMethod method, GeneratedBody body)
 	{
 		return new BodyChecker(Game.Model, new SampleTypeLayout(Game.Model), new AccessRules(Game.Model), Summaries).Check(method, body);
+	}
+
+	/// <summary>
+	/// Generates a body for a method with any blocks, proves it, and returns the lines that the decompiler prints for it.
+	/// </summary>
+	public string Print(LiftedMethod lifted)
+	{
+		if (LiftedMethodValidator.FindProblem(lifted) is { } problem)
+		{
+			throw new InvalidOperationException(problem);
+		}
+		GeneratedBody body = Generate(lifted);
+		CheckResult result = Check(lifted, body);
+		if (!result.IsAccepted)
+		{
+			throw new InvalidOperationException($"{result.Obligation} {result.Detail}");
+		}
+		new GeneratedBodyImporter().Attach(lifted.Method.Definition, body);
+		return PrintType(lifted.Method.Owner, lifted.Method.Name);
 	}
 
 	/// <summary>

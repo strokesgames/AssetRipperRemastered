@@ -5,7 +5,7 @@ using System.Collections.Immutable;
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 
 /// <summary>
-/// Plans methods without branches.
+/// Plans every block of a method on its own, after it has given locals to the values that go from one to the next.
 /// </summary>
 /// <remarks>
 /// Effects and exits that are not enabled yet have a reason of their own, so that the report says how many methods wait for each.
@@ -48,23 +48,27 @@ internal sealed class BodyPlanner : IBodyPlanner
 
 	private BodyPlan PlanStatements(LiftedMethod method)
 	{
-		if (method.Blocks is not [LiftedBlock block])
-		{
-			bool isLoop = method.Blocks.Any(b => b.Exit.Edges.Any(e => e.Target <= b.Index));
-			throw new StubException(isLoop ? StubReason.Loop : StubReason.ControlFlow);
-		}
 		if (!method.Variables.IsEmpty)
 		{
 			throw new StubException(StubReason.ByReference, "address of a local variable");
 		}
-		foreach (Effect effect in block.Effects)
+		foreach (LiftedBlock block in method.Blocks)
 		{
-			CheckEffect(effect);
+			foreach (Effect effect in block.Effects)
+			{
+				CheckEffect(effect);
+			}
 		}
 		LocalAllocator locals = new();
-		StatementScheduler scheduler = new(model, method, block, new EmissionRules(model, access, method.Method), locals);
-		ImmutableArray<PlannedStatement> statements = constructors.Apply(method.Method, scheduler.Run());
-		return new BodyPlan(method, locals.Types, [], [new PlannedBlock(block, [], statements)]);
+		ParameterLocals parameters = new(model, method, locals);
+		EmissionRules rules = new(model, access, method.Method);
+		PlannedBlock[] blocks = [.. method.Blocks.Select(b => new StatementScheduler(model, method, b, rules, locals, parameters).Run())];
+		blocks[0] = blocks[0] with { Statements = constructors.Apply(method.Method, blocks[0].Statements) };
+		foreach (PlannedBlock block in blocks.Skip(1))
+		{
+			constructors.CheckBehindBranch(method.Method, block.Statements);
+		}
+		return new BodyPlan(method, locals.Types, [], [.. blocks], BlockOrder.Find(method));
 	}
 
 	private static void CheckEffect(Effect effect)

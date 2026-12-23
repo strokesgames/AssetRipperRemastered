@@ -22,7 +22,6 @@ internal sealed class ExpressionBuilder
 {
 	private readonly ManagedModel model;
 	private readonly ManagedMethod method;
-	private readonly LocalAllocator locals;
 	private readonly ITypeLayout? types;
 	private readonly EngineLimits limits;
 	private readonly MemoryExpressions memory;
@@ -65,19 +64,23 @@ internal sealed class ExpressionBuilder
 	/// </summary>
 	public BlockTimeline Timeline { get; }
 
-	public ExpressionBuilder(ManagedModel model, LiftedMethod lifted, EmissionRules rules, BlockTimeline timeline, LocalAllocator locals)
+	/// <summary>
+	/// The values that are in locals at the moment at which the next expression runs.
+	/// </summary>
+	public LocalValues Locals { get; set; } = new();
+
+	public ExpressionBuilder(ManagedModel model, LiftedMethod lifted, EmissionRules rules, BlockTimeline timeline)
 	{
 		TermFactory terms = lifted.Terms;
 		types = lifted.Types;
 		method = lifted.Method;
 		this.model = model;
-		this.locals = locals;
 		limits = terms.Limits;
 		Terms = terms;
 		Timeline = timeline;
 		elements = new ElementExpressions(model, this, rules);
 		memory = new MemoryExpressions(this, rules, elements);
-		Structures = new StructureExpressions(this, rules, memory, locals, types);
+		Structures = new StructureExpressions(this, rules, memory, types);
 		Objects = new ObjectExpressions(model, this, rules);
 		calls = new CallExpressions(this, rules, Objects);
 		Integers = new IntegerExpressions(this);
@@ -105,6 +108,28 @@ internal sealed class ExpressionBuilder
 	{
 		size = 0;
 		return exit.Kind is BlockExitKind.Throw ? Objects.BuildThrow(exit.Value!) : Build(exit.Value!, returnType);
+	}
+
+	/// Computes the condition of a branch as 0 or another number.
+	/// </summary>
+	/// <param name="condition">The condition.</param>
+	/// <param name="isNegated">Whether the number is 0 if the condition holds, because the opposite is easier to write.</param>
+	/// <exception cref="StubException">C# has no such expression.</exception>
+	public IlExpression BuildDecision(Term condition, out bool isNegated)
+	{
+		size = 0;
+		isNegated = condition.Kind is TermKind.Not;
+		return Conditions.Build(isNegated ? condition.Arguments[0] : condition);
+	}
+
+	/// <summary>
+	/// Computes the number that a switch looks at.
+	/// </summary>
+	/// <exception cref="StubException">C# has no such expression.</exception>
+	public IlExpression BuildSwitchValue(Term value)
+	{
+		size = 0;
+		return Integers.Build(value, 32, false, true);
 	}
 
 	/// <summary>
@@ -156,11 +181,11 @@ internal sealed class ExpressionBuilder
 	{
 		if (local.Type.Kind is ManagedTypeKind.Struct)
 		{
-			locals.Keep(value, local, Structures.GetLeaves(local.Type));
+			Locals.Keep(value, local, Structures.GetLeaves(local.Type));
 		}
 		else
 		{
-			locals.Keep(value, local);
+			Locals.Keep(value, local);
 		}
 	}
 
@@ -221,9 +246,13 @@ internal sealed class ExpressionBuilder
 		}
 		if (!TryBuildLeaf(value, out IlExpression? leaf, out ManagedType? actual))
 		{
-			if (value is not { Kind: TermKind.IfThenElse, Arguments: [{ Kind: TermKind.IsInstance, Tag: ManagedType { Kind: ManagedTypeKind.Reference } tested } test, _, { IsZero: true }] } || test.Arguments[0] != value.Arguments[1])
+			if (value.Kind is not TermKind.IfThenElse)
 			{
 				throw NotExpressible(value);
+			}
+			if (value is not { Kind: TermKind.IfThenElse, Arguments: [{ Kind: TermKind.IsInstance, Tag: ManagedType { Kind: ManagedTypeKind.Reference } tested } test, _, { IsZero: true }] } || test.Arguments[0] != value.Arguments[1])
+			{
+				return BuildReferenceChoice(value, type);
 			}
 			leaf = Objects.BuildTypeTest(test.Arguments[0], tested);
 			actual = tested;
@@ -238,6 +267,30 @@ internal sealed class ExpressionBuilder
 	}
 
 	/// <summary>
+	/// Chooses between two values.
+	/// </summary>
+	/// <param name="choice">The <see cref="TermKind.IfThenElse"/>.</param>
+	/// <param name="build">Computes one of the two.</param>
+	internal IlExpression BuildChoice(Term choice, Func<Term, IlExpression> build)
+	{
+		CountNode();
+		IlExpression condition = Conditions.Build(choice.Arguments[0]);
+		return IlExpression.Choose(condition, build(choice.Arguments[1]), build(choice.Arguments[2]));
+	}
+
+	/// <remarks>
+	/// IL has no type for the result if the two values have different ones, and C# would need a conversion.
+	/// </remarks>
+	private IlExpression BuildReferenceChoice(Term choice, ManagedType? type)
+	{
+		ManagedType? whenTrue = GetStaticType(choice.Arguments[1]);
+		ManagedType? whenFalse = GetStaticType(choice.Arguments[2]);
+		return whenTrue == whenFalse || choice.Arguments[1].IsZero || choice.Arguments[2].IsZero
+			? BuildChoice(choice, v => BuildReference(v, type))
+			: throw new StubException(StubReason.NotExpressible, $"{whenTrue} or {whenFalse}");
+	}
+
+	/// <summary>
 	/// Reads a value from a local, an argument, memory, a literal or an effect, if it comes from one of these.
 	/// </summary>
 	/// <param name="term">The value.</param>
@@ -246,14 +299,14 @@ internal sealed class ExpressionBuilder
 	internal bool TryBuildLeaf(Term term, [NotNullWhen(true)] out IlExpression? expression, [NotNullWhen(true)] out ManagedType? type)
 	{
 		CountNode();
-		if (locals.Find(term) is { } local)
+		if (Locals.Find(term) is { } local)
 		{
 			expression = new IlExpression([], local.Load());
 			type = local.Type;
 			return true;
 		}
 		type = term.Type;
-		if (locals.FindMember(term) is { } member)
+		if (Locals.FindMember(term) is { } member)
 		{
 			expression = Structures.BuildLocalMember(member.Local, member.Path);
 			return true;
@@ -303,7 +356,7 @@ internal sealed class ExpressionBuilder
 	/// </summary>
 	internal bool HasLocal(Term term)
 	{
-		return locals.Find(term) is not null;
+		return Locals.Find(term) is not null;
 	}
 
 	/// <summary>
@@ -313,7 +366,7 @@ internal sealed class ExpressionBuilder
 	/// <param name="needed">The type that the reference is cast to if its own type is not good enough, or null.</param>
 	internal ManagedType? GetStaticType(Term reference, ManagedType? needed = null)
 	{
-		ManagedType? type = locals.Find(reference)?.Type ?? StaticTypes.Find(model, reference);
+		ManagedType? type = Locals.Find(reference)?.Type ?? StaticTypes.Find(model, reference);
 		return type is null || needed is null || model.IsAssignable(type, needed) ? type : Objects.FindCast(reference, needed) ?? type;
 	}
 

@@ -18,6 +18,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// the reference or in the class that the next effect checks or initializes. If that is not possible either, nothing in C# does
 /// what the machine code does here.
 /// </para>
+/// <para>
+/// The values for later blocks come last. Those that need no effect are computed on the way out of the block, so nothing is computed
+/// for a way that is not taken. A value that has to be read earlier goes straight into the local of the later block, unless the old
+/// value of that local is still needed.
+/// </para>
 /// </remarks>
 internal sealed class StatementScheduler
 {
@@ -25,7 +30,10 @@ internal sealed class StatementScheduler
 	private readonly LiftedBlock block;
 	private readonly ManagedType returnType;
 	private readonly EmissionRules rules;
-	private readonly LocalAllocator locals;
+	private readonly LocalAllocator allocator;
+	private readonly ImmutableArray<ImmutableArray<(ValueLocal Local, Term Value)>> moves;
+	private readonly ImmutableArray<LocalBinding> parameters;
+	private readonly Dictionary<Term, ValueLocal> preferred = [];
 	private readonly SharedValues values;
 	private readonly BlockTimeline timeline;
 	private readonly ExpressionBuilder builder;
@@ -40,24 +48,38 @@ internal sealed class StatementScheduler
 	/// <param name="method">The method.</param>
 	/// <param name="block">One of its blocks.</param>
 	/// <param name="rules">The rules for the method.</param>
-	/// <param name="locals">The locals of the method, to which new ones are added.</param>
-	public StatementScheduler(ManagedModel model, LiftedMethod method, LiftedBlock block, EmissionRules rules, LocalAllocator locals)
+	/// <param name="allocator">The locals of the method, to which new ones are added.</param>
+	/// <param name="variables">The locals of the parameters of all blocks.</param>
+	public StatementScheduler(ManagedModel model, LiftedMethod method, LiftedBlock block, EmissionRules rules, LocalAllocator allocator, ParameterLocals variables)
 	{
 		this.model = model;
 		this.block = block;
 		this.rules = rules;
-		this.locals = locals;
+		this.allocator = allocator;
 		returnType = method.Method.ReturnType;
-		values = new SharedValues(block);
+		moves = [.. block.Exit.Edges.Select(variables.GetMoves)];
+		values = new SharedValues(block, [.. moves.SelectMany(m => m).Select(m => m.Value)]);
 		timeline = new BlockTimeline(method.Terms, block, values.Leaves.Where(l => l.Kind is TermKind.Load));
-		builder = new ExpressionBuilder(model, method, rules, timeline, locals);
+		builder = new ExpressionBuilder(model, method, rules, timeline);
+		ImmutableArray<LocalBinding>.Builder bindings = ImmutableArray.CreateBuilder<LocalBinding>();
+		foreach ((Term parameter, ValueLocal local) in variables.GetParameters(block))
+		{
+			rules.CheckVariable(local.Type);
+			builder.Keep(parameter, local);
+			bindings.Add(new LocalBinding(local.Index, parameter.Width == 1 ? method.Terms.ZeroExtend(parameter, local.Type.Width) : parameter));
+		}
+		parameters = bindings.ToImmutable();
+		foreach ((ValueLocal local, Term value) in moves.SelectMany(m => m))
+		{
+			preferred.TryAdd(TermLeaves.Unwrap(value), local);
+		}
 	}
 
 	/// <summary>
-	/// Plans the statements of the block. The effects that no statement causes are caused by the value of the exit.
+	/// Plans the block. The effects that no statement causes are caused by the value of the exit.
 	/// </summary>
 	/// <exception cref="StubException">An effect has no counterpart in C#.</exception>
-	public ImmutableArray<PlannedStatement> Run()
+	public PlannedBlock Run()
 	{
 		while (position <= timeline.End)
 		{
@@ -67,12 +89,110 @@ internal sealed class StatementScheduler
 				throw CreateException(roots[0]);
 			}
 		}
-		return statements.ToImmutable();
+		return new PlannedBlock(block, parameters, statements.ToImmutable(), [.. moves.Select(PlanMoves)]);
+	}
+
+	/// <summary>
+	/// Plans what happens on one way out of the block: every local gets its new value, as if all did at the same moment.
+	/// </summary>
+	private ImmutableArray<LocalStatement> PlanMoves(ImmutableArray<(ValueLocal Local, Term Value)> targets)
+	{
+		LocalValues before = builder.Locals;
+		builder.Locals = new LocalValues(before);
+		ImmutableArray<LocalStatement>.Builder result = ImmutableArray.CreateBuilder<LocalStatement>();
+		List<(ValueLocal Local, Term Value)> pending = [.. targets.Where(m => !builder.Locals.IsIn(m.Value, m.Local))];
+		while (pending.Count > 0)
+		{
+			int next = pending.FindIndex(m => !pending.Exists(o => o != m && IsNeeded(builder.Locals.GetOnlyValues(m.Local), [o.Value], null)));
+			if (next < 0)
+			{
+				// Each of them needs the old value of another one.
+				ValueLocal target = pending[0].Local;
+				foreach (Term old in builder.Locals.GetOnlyValues(target))
+				{
+					Evaluate(allocator.Add(target.Type), old);
+				}
+				continue;
+			}
+			Evaluate(pending[next].Local, pending[next].Value);
+			pending.RemoveAt(next);
+		}
+		builder.Locals = before;
+		return result.ToImmutable();
+
+		void Evaluate(ValueLocal local, Term value)
+		{
+			bool isFilled = IsToFill(value, local.Type);
+			EffectMatcher matcher = new(timeline, timeline.End);
+			if (!matcher.Match(isFilled ? builder.Structures.Fill(value, local) : builder.BuildLocal(value, local.Type)))
+			{
+				throw CreateException(matcher);
+			}
+			if (isFilled && IsNeeded(builder.Locals.GetOnlyValues(local), [value], null))
+			{
+				// The local is cleared before the values are read.
+				Evaluate(allocator.Add(local.Type), value);
+				Evaluate(local, value);
+				return;
+			}
+			result.Add(isFilled ? new FillStatement(local.Index, value) : new EvaluateStatement(local.Index, value));
+			builder.Keep(value, local);
+		}
+	}
+
+	/// <summary>
+	/// Whether something has to be computed for some values, given what is in locals.
+	/// </summary>
+	/// <param name="wanted">What is looked for. It counts as needed even if a local holds it.</param>
+	/// <param name="users">The values that are still to be computed.</param>
+	/// <param name="saved">A value that is in another local then, or null.</param>
+	private bool IsNeeded(ReadOnlySpan<Term> wanted, IEnumerable<Term> users, Term? saved)
+	{
+		if (wanted.IsEmpty)
+		{
+			return false;
+		}
+		HashSet<Term> targets = [.. wanted];
+		HashSet<Term> visited = [];
+		return users.Any(Visit);
+
+		bool Visit(Term term)
+		{
+			Term key = TermLeaves.Unwrap(term);
+			if (key == saved || !visited.Add(key))
+			{
+				return false;
+			}
+			if (targets.Contains(key))
+			{
+				return true;
+			}
+			if (builder.Locals.Holds(key))
+			{
+				return false;
+			}
+			foreach (Term operand in TermLeaves.GetOperands(key))
+			{
+				if (Visit(operand))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+	}
+
+	/// <summary>
+	/// All values that are computed from a certain effect on.
+	/// </summary>
+	private IEnumerable<Term> GetValuesFrom(int root)
+	{
+		return Enumerable.Range(root, int.Max(values.Edges + 1 - root, 0)).SelectMany(values.GetValues);
 	}
 
 	/// <summary>
 	/// The effects whose statements could come next, or the end of the block for its exit. Each one uses the result of the one before
-	/// it, which nothing else does.
+	/// it, which nothing else does. The last one can be a value for the next block, whose number comes after all others.
 	/// </summary>
 	private List<StatementRoot> FindRoots()
 	{
@@ -95,6 +215,16 @@ internal sealed class StatementScheduler
 			if (builder.GetResult(root) is not { } result || values.GetUsers(result).Where(u => u > root).ToArray() is not [int user, ..] users
 				|| (users.Length > 1 && !AreTogether(users)))
 			{
+				return roots;
+			}
+			if (user == values.Edges)
+			{
+				// It can only be computed inside such a value if there is a single way to go.
+				int[] targets = moves is [var only] ? [.. Enumerable.Range(0, only.Length).Where(i => IsNeeded([result], [only[i].Value], null))] : [];
+				if (targets is [int target])
+				{
+					roots.Add(new StatementRoot(values.Edges + 1 + target, values.Edges + 1 + target));
+				}
 				return roots;
 			}
 			effect = user;
@@ -124,6 +254,15 @@ internal sealed class StatementScheduler
 		{
 			StatementRoot root = roots[i];
 			endangered = [];
+			if (root.Last > values.Edges)
+			{
+				(ValueLocal local, Term value) = moves[0][root.Last - values.Edges - 1];
+				if (TryRead(value, local.Type, out _, local))
+				{
+					return true;
+				}
+				continue;
+			}
 			if (FindStructureToFill(root) is not null)
 			{
 				continue;
@@ -155,7 +294,14 @@ internal sealed class StatementScheduler
 	{
 		if (root.Last == timeline.End)
 		{
-			return (block.Exit.Value is null || matcher.Match(builder.BuildExit(block.Exit, returnType))) && matcher.Position == timeline.End;
+			IlExpression? value = block.Exit switch
+			{
+				{ Value: null } => null,
+				{ Kind: BlockExitKind.Branch } => builder.BuildDecision(block.Exit.Value, out _),
+				{ Kind: BlockExitKind.Switch } => builder.BuildSwitchValue(block.Exit.Value),
+				_ => builder.BuildExit(block.Exit, returnType),
+			};
+			return (value is null || matcher.Match(value)) && matcher.Position == timeline.End;
 		}
 		return matcher.Match(builder.BuildEffect(root)) && matcher.Position == root.Last + 1;
 	}
@@ -189,12 +335,9 @@ internal sealed class StatementScheduler
 		{
 			HashSet<Term> visited = saved is null ? [] : [saved];
 			List<Term> needed = [];
-			for (int root = firstUser; root <= timeline.End; root++)
+			foreach (Term value in GetValuesFrom(firstUser))
 			{
-				foreach (Term value in SharedValues.GetValues(block, root))
-				{
-					TermLeaves.Collect(value, locals, visited, needed);
-				}
+				TermLeaves.Collect(value, builder.Locals, visited, needed);
 			}
 			endangered.RemoveAll(l => !needed.Contains(l));
 			endangered.Reverse();
@@ -204,7 +347,7 @@ internal sealed class StatementScheduler
 		bool IsEndangered(Term leaf)
 		{
 			return leaf.Kind is TermKind.Load
-				&& !locals.Holds(leaf)
+				&& !builder.Locals.Holds(leaf)
 				&& values.GetUsers(leaf).Any(u => u >= firstUser)
 				&& !timeline.IsAliveBetween(leaf, end, values.GetUsers(leaf).First(u => u >= firstUser));
 		}
@@ -217,19 +360,36 @@ internal sealed class StatementScheduler
 			int? local = null;
 			if (builder.GetResult(root) is { } result && values.GetUsers(result).Any(u => u > root))
 			{
-				local = AddLocal(result, result.Type!);
+				local = AddLocal(result, result.Type!, root + 1).Index;
 			}
 			statements.Add(new EffectStatement(timeline.Effects[position..(root + 1)], local));
 		}
 		position = root + 1;
 	}
 
-	private int AddLocal(Term value, ManagedType type)
+	/// <summary>
+	/// Decides which local gets a value: that of a later block if possible, or a new one.
+	/// </summary>
+	/// <param name="value">The value.</param>
+	/// <param name="type">Its type.</param>
+	/// <param name="next">The number of the first effect behind the statement that computes it.</param>
+	private ValueLocal AddLocal(Term value, ManagedType type, int next)
 	{
-		rules.CheckVariable(type);
-		ValueLocal local = locals.Add(type);
+		if (!preferred.TryGetValue(TermLeaves.Unwrap(value), out ValueLocal? local) || local.Type != type || !IsFree(local, value, next))
+		{
+			rules.CheckVariable(type);
+			local = allocator.Add(type);
+		}
 		builder.Keep(value, local);
-		return local.Index;
+		return local;
+	}
+
+	/// <summary>
+	/// Whether a local can get a value because nothing needs the old one any more.
+	/// </summary>
+	private bool IsFree(ValueLocal local, Term value, int next)
+	{
+		return !IsNeeded(builder.Locals.GetOnlyValues(local), GetValuesFrom(next), TermLeaves.Unwrap(value));
 	}
 
 	/// <summary>
@@ -255,7 +415,7 @@ internal sealed class StatementScheduler
 		{
 			return TryReadAny(endangered, []);
 		}
-		statements.Add(new FillStatement(AddLocal(value, type), value));
+		statements.Add(new FillStatement(AddLocal(value, type, position).Index, value));
 		position = matcher.Position;
 		return true;
 	}
@@ -265,6 +425,11 @@ internal sealed class StatementScheduler
 	/// </summary>
 	private Term? FindStructureToFill(StatementRoot root)
 	{
+		if (root.Last > values.Edges)
+		{
+			(ValueLocal local, Term passed) = moves[0][root.Last - values.Edges - 1];
+			return IsToFill(passed, local.Type) ? passed : null;
+		}
 		if (root.Last < timeline.End && builder.FindStore(root) is { } store)
 		{
 			return IsToFill(store.Value, store.Type) ? store.Value : null;
@@ -304,8 +469,8 @@ internal sealed class StatementScheduler
 	/// </summary>
 	private bool TryReadAround(Term load)
 	{
-		return builder.Structures.FindStructureAround(load, position, l => values.GetUsers(l).Any(u => u >= position) && !locals.Holds(l)) is { } structure
-			&& !locals.Holds(structure)
+		return builder.Structures.FindStructureAround(load, position, l => values.GetUsers(l).Any(u => u >= position) && !builder.Locals.Holds(l)) is { } structure
+			&& !builder.Locals.Holds(structure)
 			&& TryRead(structure, structure.Type!, out _);
 	}
 
@@ -315,11 +480,17 @@ internal sealed class StatementScheduler
 	/// <param name="value">The value.</param>
 	/// <param name="type">The type of the local.</param>
 	/// <param name="endangered">The values that this would make unreadable, if nothing else is wrong with it.</param>
-	private bool TryRead(Term value, ManagedType type, out List<Term> endangered)
+	/// <param name="target">The local, or null if any will do.</param>
+	private bool TryRead(Term value, ManagedType type, out List<Term> endangered, ValueLocal? target = null)
 	{
 		endangered = [];
 		EffectMatcher matcher = new(timeline, position);
 		if (!matcher.Match(builder.BuildLocal(value, type)))
+		{
+			return false;
+		}
+		Term[] results = [.. timeline.Effects[position..matcher.Position].Select(e => e.Result).OfType<Term>().Select(TermLeaves.Unwrap)];
+		if (IsNeeded(results, GetValuesFrom(matcher.Position), TermLeaves.Unwrap(value)) || (target is not null && !IsFree(target, value, matcher.Position)))
 		{
 			return false;
 		}
@@ -328,7 +499,7 @@ internal sealed class StatementScheduler
 		{
 			return false;
 		}
-		statements.Add(new EvaluateStatement(AddLocal(value, type), value));
+		statements.Add(new EvaluateStatement(AddLocal(value, type, matcher.Position).Index, value));
 		position = matcher.Position;
 		return true;
 	}
@@ -341,14 +512,14 @@ internal sealed class StatementScheduler
 		if (position == timeline.End || timeline.Effects[position] is not { Kind: EffectKind.ThrowIf, Exception: RuntimeException.InvalidCast } check
 			|| ConditionFacts.FindCastReference(check.Arguments[0]) is not { } reference
 			|| ConditionFacts.FindCast(check.Arguments[0], reference) is not { Kind: ManagedTypeKind.Reference } type
-			|| locals.Find(reference) is not null
+			|| builder.Locals.Find(reference) is not null
 			|| (StaticTypes.Find(model, reference) is { } current && !model.IsAssignable(type, current)))
 		{
 			return false;
 		}
-		int uses = Enumerable.Range(position, timeline.End - position + 1)
-			.Where(root => root == timeline.End || timeline.Effects[root].Kind is not EffectKind.ThrowIf)
-			.Count(root => SharedValues.GetValues(block, root).Any(v => Mentions(v, reference)));
+		int uses = Enumerable.Range(position, values.Edges - position + 1)
+			.Where(root => root >= timeline.End || timeline.Effects[root].Kind is not EffectKind.ThrowIf)
+			.Count(root => values.GetValues(root).Any(v => Mentions(v, reference)));
 		return uses > 1 && TryRead(reference, type, out _);
 	}
 
@@ -374,12 +545,12 @@ internal sealed class StatementScheduler
 	private bool TryShareValue(int root)
 	{
 		HashSet<Term> visited = [];
-		return SharedValues.GetValues(block, root).Any(v => TryShareValue(v, visited));
+		return values.GetValues(root).Any(v => TryShareValue(v, visited)) || (root == timeline.End && TryShareValue(values.Edges));
 	}
 
 	private bool TryShareValue(Term term, HashSet<Term> visited)
 	{
-		if (!visited.Add(term) || locals.Holds(term))
+		if (!visited.Add(term) || builder.Locals.Holds(term))
 		{
 			return false;
 		}
@@ -393,6 +564,11 @@ internal sealed class StatementScheduler
 		if (values.GetSharedType(model, term) is not { } type || inlined.Contains(term))
 		{
 			return false;
+		}
+		if (preferred.TryGetValue(term, out ValueLocal? local) && local.Type.Kind == type.Kind && local.Type.Width == type.Width)
+		{
+			// An unsigned number has the same bits.
+			type = local.Type;
 		}
 		if (TryRead(term, type, out _))
 		{
@@ -410,7 +586,7 @@ internal sealed class StatementScheduler
 	private IEnumerable<Term> FindLoadsBehindCheck()
 	{
 		return values.Leaves
-			.Where(l => l.Kind is TermKind.Load or TermKind.ArrayLength && !locals.Holds(l) && IsBehindCheck(l) && values.GetUsers(l)[^1] > position)
+			.Where(l => l.Kind is TermKind.Load or TermKind.ArrayLength && !builder.Locals.Holds(l) && IsBehindCheck(l) && values.GetUsers(l)[^1] > position)
 			.Reverse();
 	}
 
@@ -435,7 +611,15 @@ internal sealed class StatementScheduler
 	private StubException CreateException(StatementRoot root)
 	{
 		EffectMatcher mismatch = new(timeline, position);
-		Matches(root, mismatch);
+		if (root.Last <= timeline.End)
+		{
+			Matches(root, mismatch);
+		}
+		return CreateException(mismatch);
+	}
+
+	private StubException CreateException(EffectMatcher mismatch)
+	{
 		EffectKind? next = mismatch.Position < timeline.End ? timeline.Effects[mismatch.Position].Kind : null;
 		return next switch
 		{

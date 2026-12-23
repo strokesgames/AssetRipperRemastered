@@ -98,6 +98,8 @@ internal sealed class IntegerExpressions
 				return Widen(BuildDivision(term, slot, true, CilOpCodes.Rem), term.Width, slot, true, isSigned, isExact);
 			case TermKind.RemainderUnsigned:
 				return Widen(BuildDivision(term, slot, false, CilOpCodes.Rem_Un), term.Width, slot, false, isSigned, isExact);
+			case TermKind.IfThenElse:
+				return builder.BuildChoice(term, v => Build(v, slot, isSigned, isExact));
 			case TermKind.ConvertFloatToSigned when term.Width == slot:
 				return builder.Floats.Build(term.Arguments[0]).Then(slot == 64 ? CilOpCodes.Conv_I8 : CilOpCodes.Conv_I4);
 			default:

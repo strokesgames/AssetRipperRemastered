@@ -20,20 +20,17 @@ internal sealed class StructureExpressions
 	private readonly ExpressionBuilder builder;
 	private readonly EmissionRules rules;
 	private readonly MemoryExpressions memory;
-	private readonly LocalAllocator locals;
 	private readonly ITypeLayout? types;
 
 	/// <param name="builder">Computes everything else.</param>
 	/// <param name="rules">What the source can name.</param>
 	/// <param name="memory">Reads fields.</param>
-	/// <param name="locals">The locals so far.</param>
 	/// <param name="types">The leaves of structures, or null if the method has none.</param>
-	public StructureExpressions(ExpressionBuilder builder, EmissionRules rules, MemoryExpressions memory, LocalAllocator locals, ITypeLayout? types)
+	public StructureExpressions(ExpressionBuilder builder, EmissionRules rules, MemoryExpressions memory, ITypeLayout? types)
 	{
 		this.builder = builder;
 		this.rules = rules;
 		this.memory = memory;
-		this.locals = locals;
 		this.types = types;
 	}
 
@@ -62,7 +59,7 @@ internal sealed class StructureExpressions
 	/// </summary>
 	public bool HasExpression(Term value, ManagedType type)
 	{
-		return value.Kind is not TermKind.Aggregate || locals.Find(value) is not null || FindPart(value, type) is not null || FindLocation(value, type) is not null;
+		return value.Kind is not TermKind.Aggregate || builder.HasLocal(value) || FindPart(value, type) is not null || FindLocation(value, type) is not null;
 	}
 
 	/// <summary>

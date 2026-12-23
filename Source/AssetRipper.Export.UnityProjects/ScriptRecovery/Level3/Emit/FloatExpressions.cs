@@ -67,6 +67,8 @@ internal sealed class FloatExpressions
 				});
 			case TermKind.FloatFunction:
 				return BuildCall(term.Arguments, (NumberFunction)(int)term.Value);
+			case TermKind.IfThenElse:
+				return builder.BuildChoice(term, Build);
 			case TermKind.ConvertFloat:
 				return Build(term.Arguments[0]).Then(term.Width == 32 ? CilOpCodes.Conv_R4 : CilOpCodes.Conv_R8);
 			case TermKind.ConvertSignedToFloat:
