@@ -48,4 +48,21 @@ internal class TermSearchTests
 		await Assert.That(TermSearch.Mentions(value, first)).IsTrue();
 		await Assert.That(TermSearch.Mentions(value, unused)).IsFalse();
 	}
+
+	[Test]
+	public async Task ParametersOfBlocksAreFoundInAllTerms()
+	{
+		Term first = terms.Symbol(1, 0, 32, null);
+		Term second = terms.Symbol(1, 1, 32, null);
+		Term third = terms.Symbol(2, 0, 32, null);
+		Term sum = terms.Add(terms.Multiply(first, terms.Argument(0, game.Int32)), first);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(TermSearch.FindSymbols([sum, terms.ZeroExtend(second, 64), terms.Int32(3)]).SetEquals([first, second])).IsTrue();
+			await Assert.That(TermSearch.FindSymbols([terms.Argument(0, game.Int32)])).IsEmpty();
+			await Assert.That(TermSearch.Mentions(sum, first)).IsTrue();
+			await Assert.That(TermSearch.Mentions(sum, third)).IsFalse();
+		}
+	}
 }

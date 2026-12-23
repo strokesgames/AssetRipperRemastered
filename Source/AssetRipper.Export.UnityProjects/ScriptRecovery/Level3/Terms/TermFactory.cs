@@ -29,10 +29,9 @@ internal sealed class TermFactory
 	/// </summary>
 	public const int MaximumWidth = 128;
 
-	private readonly TermTable terms;
-	private readonly Dictionary<(Term, int, int), Term> slices;
+	private TermTable? terms;
+	private Dictionary<(Term, int, int), Term>? slices;
 	private int undefinedCount;
-	private int lastId;
 
 	/// <summary>
 	/// The limits of the method.
@@ -42,7 +41,7 @@ internal sealed class TermFactory
 	/// <summary>
 	/// The number of different terms so far.
 	/// </summary>
-	public int Count => terms.Count;
+	public int Count => terms?.Count ?? 0;
 
 	/// <summary>
 	/// The number of term constructions and of their operands so far, counting those that returned an existing term.
@@ -69,10 +68,9 @@ internal sealed class TermFactory
 	private TermFactory(TermFactory other)
 	{
 		Limits = other.Limits;
-		terms = other.terms.Clone();
-		slices = new Dictionary<(Term, int, int), Term>(other.slices);
+		terms = (other.terms ?? throw CreateClosedException()).Clone();
+		slices = [];
 		undefinedCount = other.undefinedCount;
-		lastId = other.lastId;
 		Work = other.Work;
 	}
 
@@ -117,12 +115,16 @@ internal sealed class TermFactory
 		{
 			throw new StubException(StubReason.WorkLimit);
 		}
+		if (terms is null)
+		{
+			throw CreateClosedException();
+		}
 		uint hash = TermTable.GetHashCode(kind, width, value, tag, arguments, factors);
 		if (terms.Find(hash, kind, width, value, tag, arguments, factors) is { } existing)
 		{
 			return existing;
 		}
-		Term candidate = new(kind, width, value, tag, [.. arguments], [.. factors], lastId + 1);
+		Term candidate = new(kind, width, value, tag, [.. arguments], [.. factors], terms.Count + 1);
 		if (candidate.Depth > Limits.TermDepth)
 		{
 			throw new StubException(StubReason.TermDepthLimit);
@@ -132,41 +134,30 @@ internal sealed class TermFactory
 			throw new StubException(StubReason.TermLimit);
 		}
 		terms.Add(hash, candidate);
-		lastId++;
 		return candidate;
 	}
 
 	/// <summary>
 	/// Makes a factory that goes on from here on its own, for example for another thread. Both have the terms of now, which never change.
 	/// </summary>
+	/// <remarks>
+	/// The copy does not remember which parts were already taken from a term. Asking for one gives the same term as before.
+	/// </remarks>
 	public TermFactory Clone()
 	{
 		return new TermFactory(this);
 	}
 
 	/// <summary>
-	/// Forgets all terms but some and what they consist of. Most terms are only needed while a method is lifted.
+	/// Forgets which terms there are. What a method means is kept until the end, and nobody creates terms for it any more.
 	/// </summary>
 	/// <remarks>
-	/// Nothing may use one of the others any more, because the same operation then gives another object. No number is used twice.
+	/// The terms themselves stay as they are. Whoever asks for another one made a mistake.
 	/// </remarks>
-	/// <param name="roots">The terms to keep.</param>
-	public void KeepOnly(IEnumerable<Term> roots)
+	public void Close()
 	{
-		HashSet<Term> kept = [];
-		Stack<Term> pending = new(roots);
-		while (pending.TryPop(out Term? term))
-		{
-			if (kept.Add(term))
-			{
-				foreach (Term argument in term.Arguments)
-				{
-					pending.Push(argument);
-				}
-			}
-		}
-		terms.KeepOnly(kept);
-		slices.Clear();
+		terms = null;
+		slices = null;
 	}
 
 	/// <inheritdoc cref="Intern(TermKind, int, UInt128, object?, ReadOnlySpan{Term}, ReadOnlySpan{UInt128})"/>
@@ -431,6 +422,10 @@ internal sealed class TermFactory
 	public Term Add(Term a, Term b)
 	{
 		CheckSameWidth(a, b);
+		if ((b.IsConstant ? AddNumber(a, b.Value) : a.IsConstant ? AddNumber(b, a.Value) : null) is { } simple)
+		{
+			return simple;
+		}
 		LinearSum sum = new(this, a.Width);
 		sum.Add(a, UInt128.One);
 		sum.Add(b, UInt128.One);
@@ -443,6 +438,10 @@ internal sealed class TermFactory
 	public Term Subtract(Term a, Term b)
 	{
 		CheckSameWidth(a, b);
+		if (b.IsConstant && AddNumber(a, unchecked(UInt128.Zero - b.Value)) is { } simple)
+		{
+			return simple;
+		}
 		LinearSum sum = new(this, a.Width);
 		sum.Add(a, UInt128.One);
 		sum.Add(b, UInt128.MaxValue);
@@ -603,6 +602,10 @@ internal sealed class TermFactory
 		{
 			return a;
 		}
+		if (slices is null)
+		{
+			throw CreateClosedException();
+		}
 		if (!slices.TryGetValue((a, low, width), out Term? result))
 		{
 			result = SliceRules.Extract(this, a, low, width);
@@ -623,11 +626,13 @@ internal sealed class TermFactory
 	/// <param name="parts">The parts, the most significant first.</param>
 	public Term Concat(params ImmutableArray<Term> parts)
 	{
+		int width = 0;
 		foreach (Term part in parts)
 		{
 			CheckWidth(part.Width);
+			width += part.Width;
 		}
-		CheckWidth(parts.Sum(p => p.Width));
+		CheckWidth(width);
 		return SliceRules.Concat(this, parts);
 	}
 
@@ -830,6 +835,28 @@ internal sealed class TermFactory
 				Term leaf = Intern(kind, type.IsBoolean ? 1 : type.Width, value, type, arguments, []);
 				return ZeroExtend(leaf, type.Width);
 		}
+	}
+
+	/// <summary>
+	/// Adds a number to a value without a <see cref="LinearSum"/>, which gives the same. Nearly every address is computed like this.
+	/// </summary>
+	/// <returns>Null if the value consists of parts that a sum treats in a special way.</returns>
+	private Term? AddNumber(Term a, UInt128 number)
+	{
+		switch (a.Kind)
+		{
+			case TermKind.Constant:
+				return Constant(unchecked(a.Value + number), a.Width);
+			case TermKind.Linear:
+				return LinearSum.Create(this, a.Width, a.Arguments.AsSpan(), a.Factors.AsSpan(), unchecked(a.Value + number) & Mask(a.Width));
+			default:
+				return LinearSum.IsPart(a) ? LinearSum.Create(this, a.Width, [a], [UInt128.One], number & Mask(a.Width)) : null;
+		}
+	}
+
+	private static InvalidOperationException CreateClosedException()
+	{
+		return new InvalidOperationException("The method is finished, so it gets no new terms.");
 	}
 
 	private static UInt128 Pair(int high, int low)

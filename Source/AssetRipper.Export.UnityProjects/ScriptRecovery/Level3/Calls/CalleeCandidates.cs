@@ -17,8 +17,8 @@ internal sealed class CalleeCandidates
 	private readonly IAccessRules access;
 	private readonly ICalleeSummaries summaries;
 	private readonly InliningOrder order;
-	private readonly ConcurrentDictionary<ManagedType, ImmutableArray<CalleeMeaning>> meanings = new();
-	private readonly ConcurrentDictionary<ManagedType, ImmutableArray<CalleeMeaning>> iterators = new();
+	private readonly ConcurrentDictionary<ManagedType, ImmutableArray<ManagedMethod>> methods = new();
+	private readonly ConcurrentDictionary<ManagedType, ImmutableArray<ManagedMethod>> iterators = new();
 
 	public CalleeCandidates(ManagedModel model, IAccessRules access, ICalleeSummaries summaries)
 	{
@@ -37,10 +37,7 @@ internal sealed class CalleeCandidates
 	/// <param name="isConstructor">Whether to look for constructors and not for other methods.</param>
 	public IEnumerable<CalleeMeaning> Find(ManagedMethod caller, ManagedType type, object? member, bool isConstructor)
 	{
-		return meanings.GetOrAdd(type, FindMeanings).Where(m => m.Method.Method.IsInstanceConstructor == isConstructor
-			&& (member is null || m.Members.Contains(member))
-			&& CanCall(caller, m.Method.Method)
-			&& order.IsAllowed(caller, m));
+		return Find(caller, methods.GetOrAdd(type, FindMethods).Where(m => m.IsInstanceConstructor == isConstructor), member);
 	}
 
 	/// <summary>
@@ -50,7 +47,39 @@ internal sealed class CalleeCandidates
 	/// <param name="states">The class.</param>
 	public IEnumerable<CalleeMeaning> FindIterators(ManagedMethod caller, ManagedType states)
 	{
-		return iterators.GetOrAdd(states, FindIteratorMeanings).Where(m => CanCall(caller, m.Method.Method) && order.IsAllowed(caller, m));
+		return Find(caller, iterators.GetOrAdd(states, FindIteratorMethods), null);
+	}
+
+	private IEnumerable<CalleeMeaning> Find(ManagedMethod caller, IEnumerable<ManagedMethod> callees, object? member)
+	{
+		foreach (ManagedMethod callee in callees)
+		{
+			// Nobody has to know what a method does that the caller cannot name. Many methods of the class library and the engine are like that.
+			if (TryCanCall(caller, callee) is not false and var canCall
+				&& summaries.FindMeaning(callee) is { } meaning
+				&& (member is null || meaning.Members.Contains(member))
+				&& (canCall is true || CanCall(caller, callee))
+				&& order.IsAllowed(caller, meaning))
+			{
+				yield return meaning;
+			}
+		}
+	}
+
+	/// <summary>
+	/// The answer of <see cref="CanCall"/>, or null if something about the types is not known. That only matters if the method uses the
+	/// member.
+	/// </summary>
+	private bool? TryCanCall(ManagedMethod caller, ManagedMethod callee)
+	{
+		try
+		{
+			return CanCall(caller, callee);
+		}
+		catch (StubException)
+		{
+			return null;
+		}
 	}
 
 	/// <summary>
@@ -65,16 +94,19 @@ internal sealed class CalleeCandidates
 			&& !access.IsCompilerGenerated(caller, callee);
 	}
 
-	private ImmutableArray<CalleeMeaning> FindMeanings(ManagedType type)
+	/// <summary>
+	/// The methods of a type that the source of another method can call.
+	/// </summary>
+	private ImmutableArray<ManagedMethod> FindMethods(ManagedType type)
 	{
-		return type.Definition is { } definition ? FindMeanings(type, definition.Methods.Where(IsCandidate)) : [];
+		return type.Definition is { } definition ? FindMethods(type, definition.Methods.Where(IsCandidate)) : [];
 	}
 
-	private ImmutableArray<CalleeMeaning> FindIteratorMeanings(ManagedType states)
+	private ImmutableArray<ManagedMethod> FindIteratorMethods(ManagedType states)
 	{
 		// The class has the generic parameters of the type around it, too. Those of a generic method are not known here.
 		return states.Definition is { DeclaringType: { } home } definition && home.GenericParameters.Count == states.GenericArguments.Length
-			? FindMeanings(model.GetInstance(home, states.GenericArguments), SourceNames.FindIterators(definition).Where(IsCandidate))
+			? FindMethods(model.GetInstance(home, states.GenericArguments), SourceNames.FindIterators(definition).Where(IsCandidate))
 			: [];
 	}
 
@@ -83,17 +115,14 @@ internal sealed class CalleeCandidates
 		return !method.IsAbstract && method.GenericParameters.Count == 0 && (method.IsConstructor ? !method.IsStatic : SourceNames.CanName(method));
 	}
 
-	private ImmutableArray<CalleeMeaning> FindMeanings(ManagedType type, IEnumerable<MethodDefinition> methods)
+	private ImmutableArray<ManagedMethod> FindMethods(ManagedType type, IEnumerable<MethodDefinition> definitions)
 	{
-		ImmutableArray<CalleeMeaning>.Builder result = ImmutableArray.CreateBuilder<CalleeMeaning>();
-		foreach (MethodDefinition method in methods)
+		ImmutableArray<ManagedMethod>.Builder result = ImmutableArray.CreateBuilder<ManagedMethod>();
+		foreach (MethodDefinition method in definitions)
 		{
 			try
 			{
-				if (summaries.FindMeaning(model.GetManagedMethod(type, method, [])) is { } meaning)
-				{
-					result.Add(meaning);
-				}
+				result.Add(model.GetManagedMethod(type, method, []));
 			}
 			catch (StubException)
 			{

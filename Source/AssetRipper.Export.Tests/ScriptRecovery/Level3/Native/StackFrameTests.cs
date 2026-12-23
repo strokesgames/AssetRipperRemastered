@@ -110,4 +110,71 @@ internal class StackFrameTests
 			await Assert.That(frame.Load(terms, -8, 8)).IsSameReferenceAs(value).Because("a clone is independent");
 		}
 	}
+
+	/// <summary>
+	/// A store can begin and end in the middle of others, and it can leave both ends of a value that was there.
+	/// </summary>
+	[Test]
+	public async Task AStoreCutsWhatWasThere()
+	{
+		Term wide = terms.Unknown(128);
+		Term next = terms.Unknown(64, 1);
+		Term narrow = terms.Unknown(16, 2);
+		Term over = terms.Unknown(64, 3);
+		frame.Store(-0x20, wide);
+		frame.Store(-0x10, next);
+		frame.Store(-0x1C, narrow);
+		frame.Store(-0x14, over);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(frame.Load(terms, -0x20, 4)).IsSameReferenceAs(terms.Truncate(wide, 32));
+			await Assert.That(frame.Load(terms, -0x1C, 2)).IsSameReferenceAs(narrow);
+			await Assert.That(frame.Load(terms, -0x1A, 6)).IsSameReferenceAs(terms.Extract(wide, 48, 48));
+			await Assert.That(frame.Load(terms, -0x14, 8)).IsSameReferenceAs(over);
+			await Assert.That(frame.Load(terms, -0x0C, 4)).IsSameReferenceAs(terms.Extract(next, 32, 32));
+			await Assert.That(frame.GetRuns().SequenceEqual([(-0x20, -0x1C), (-0x1C, -0x1A), (-0x1A, -0x14), (-0x14, -0x0C), (-0x0C, -8)])).IsTrue();
+			await Assert.That(frame.GetValues().SequenceEqual([wide, narrow, over, next])).IsTrue().Because("each value counts once");
+		}
+	}
+
+	/// <summary>
+	/// Copies share what they know until one of them changes.
+	/// </summary>
+	[Test]
+	public async Task CopiesOfACopyAreIndependent()
+	{
+		Term value = terms.Unknown(64);
+		frame.Store(-8, value);
+		StackFrame second = frame.Clone();
+		StackFrame third = second.Clone();
+		frame.Forget(-8, 8);
+		second.Store(-8, terms.Int32(1));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(frame.Load(terms, -8, 8).Kind).IsEqualTo(TermKind.Undefined);
+			await Assert.That(second.Load(terms, -8, 4)).IsSameReferenceAs(terms.Int32(1));
+			await Assert.That(second.Load(terms, -4, 4)).IsSameReferenceAs(terms.Extract(value, 32, 32));
+			await Assert.That(third.Load(terms, -8, 8)).IsSameReferenceAs(value);
+		}
+	}
+
+	[Test]
+	public async Task ASimplerValueTakesThePlaceOfAChoice()
+	{
+		Term value = terms.Unknown(64);
+		Term choice = terms.IfThenElse(terms.Equal(terms.Unknown(8, 1), terms.Constant(3, 8)), value, terms.Unknown(64, 2));
+		frame.Store(-0x10, choice);
+		frame.Store(-8, terms.Unknown(64, 3));
+		StackFrame copy = frame.Clone();
+		frame.Simplify(t => t == choice ? value : t);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(frame.Load(terms, -0x10, 8)).IsSameReferenceAs(value);
+			await Assert.That(frame.Load(terms, -8, 8)).IsSameReferenceAs(terms.Unknown(64, 3));
+			await Assert.That(copy.Load(terms, -0x10, 8)).IsSameReferenceAs(choice);
+		}
+	}
 }

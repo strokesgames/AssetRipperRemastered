@@ -27,31 +27,21 @@ internal class TermFactoryTests
 	}
 
 	/// <summary>
-	/// What a finished method still needs stays the same object, and a term that comes later is no other one.
+	/// A finished method can be used by many threads, so nothing may change it.
 	/// </summary>
 	[Test]
-	public async Task ForgottenTermsLeaveTheOthersAsTheyAre()
+	public async Task AFinishedMethodGetsNoTerms()
 	{
 		Term argument = factory.Argument(0, game.Int32);
 		Term sum = factory.Add(argument, factory.Constant(5, 32));
-		Term other = factory.Argument(1, game.Int32);
-		for (int i = 0; i < 1000; i++)
-		{
-			factory.Add(factory.Multiply(other, factory.Constant((UInt128)i + 3, 32)), sum);
-		}
-		int before = factory.Count;
-		factory.KeepOnly([sum]);
-		int after = factory.Count;
-		Term again = factory.Argument(1, game.Int32);
+		factory.Close();
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(before).IsGreaterThan(1000);
-			await Assert.That(after).IsLessThan(5);
-			await Assert.That(factory.Add(argument, factory.Constant(5, 32))).IsSameReferenceAs(sum);
-			await Assert.That(factory.Argument(0, game.Int32)).IsSameReferenceAs(argument).Because("the sum consists of it");
-			await Assert.That(again).IsNotSameReferenceAs(other).Because("nobody needed the first one any more");
-			await Assert.That(again.Id).IsGreaterThan(before).Because("a number says which term it is");
+			await Assert.That(sum.Arguments[0]).IsSameReferenceAs(argument);
+			await Assert.That(() => factory.Constant(5, 32)).Throws<InvalidOperationException>();
+			await Assert.That(() => factory.Truncate(sum, 8)).Throws<InvalidOperationException>();
+			await Assert.That(() => factory.Clone()).Throws<InvalidOperationException>();
 		}
 	}
 

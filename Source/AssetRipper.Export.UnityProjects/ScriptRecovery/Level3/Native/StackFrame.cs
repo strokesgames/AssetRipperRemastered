@@ -25,16 +25,25 @@ internal sealed class StackFrame
 {
 	private const int LentMemoryStart = 0x10000000;
 	private const int LentMemorySize = 0x100000;
-	private readonly Dictionary<int, (Term Value, int Index)> bytes;
+
+	/// <summary>
+	/// What is in the frame, from its lower end. No two pieces overlap, and neighbors that belong together are one piece.
+	/// </summary>
+	private List<Piece> pieces;
 	private readonly Dictionary<int, int> lentSizes;
-	private readonly SortedDictionary<int, StackVariable> variables;
 	private readonly int argumentEnd;
 	private readonly int returnAddressSize;
 
 	/// <summary>
+	/// Whether another frame uses the same list of pieces, so that it needs a copy before something changes. Most copies of a frame never
+	/// change.
+	/// </summary>
+	private bool isShared;
+
+	/// <summary>
 	/// The variables that have a place now, from the lower end of the frame.
 	/// </summary>
-	public ImmutableArray<StackVariable> Variables => [.. variables.Values];
+	public ImmutableArray<StackVariable> Variables { get; private set; }
 
 	/// <summary>
 	/// Whether something that a method returned or stored may lead to a variable. Then no place of a variable can be used for anything
@@ -52,13 +61,13 @@ internal sealed class StackFrame
 	{
 	}
 
-	private StackFrame(int argumentEnd, int returnAddressSize, Dictionary<int, (Term, int)> bytes, Dictionary<int, int> lentSizes, SortedDictionary<int, StackVariable> variables, bool areVariablesExposed)
+	private StackFrame(int argumentEnd, int returnAddressSize, List<Piece> pieces, Dictionary<int, int> lentSizes, ImmutableArray<StackVariable> variables, bool areVariablesExposed)
 	{
 		this.argumentEnd = argumentEnd;
 		this.returnAddressSize = returnAddressSize;
-		this.bytes = bytes;
+		this.pieces = pieces;
 		this.lentSizes = lentSizes;
-		this.variables = variables;
+		Variables = variables;
 		AreVariablesExposed = areVariablesExposed;
 	}
 
@@ -86,7 +95,7 @@ internal sealed class StackFrame
 	/// <param name="size">The number of bytes of the range.</param>
 	public StackVariable? FindVariable(int offset, int size)
 	{
-		foreach (StackVariable variable in variables.Values)
+		foreach (StackVariable variable in Variables)
 		{
 			if (variable.Offset < offset + size && offset < variable.Offset + variable.Size)
 			{
@@ -105,7 +114,12 @@ internal sealed class StackFrame
 		CheckOwnMemory(variable.Offset, variable.Size);
 		CheckNoVariable(variable.Offset, variable.Size);
 		Forget(variable.Offset, variable.Size);
-		variables.Add(variable.Offset, variable);
+		int position = 0;
+		while (position < Variables.Length && Variables[position].Offset < variable.Offset)
+		{
+			position++;
+		}
+		Variables = Variables.Insert(position, variable);
 	}
 
 	/// <summary>
@@ -118,7 +132,7 @@ internal sealed class StackFrame
 		{
 			throw new StubException(StubReason.StackAddressEscapes, "the address of a variable is still in use");
 		}
-		variables.Remove(variable.Offset);
+		Variables = Variables.RemoveAll(v => v.Offset == variable.Offset);
 	}
 
 	/// <summary>
@@ -136,27 +150,34 @@ internal sealed class StackFrame
 	public Term Load(TermFactory terms, int offset, int size)
 	{
 		CheckNoVariable(offset, size);
-		List<Term> parts = [];
-		int end = size;
-		while (end > 0)
+		List<Term>? parts = null;
+		int end = offset + size;
+		while (end > offset)
 		{
 			// Neighboring bytes of the same value are read at once.
-			bool isDefined = bytes.TryGetValue(offset + end - 1, out (Term Value, int Index) last);
-			int start = end - 1;
-			while (start > 0 && IsContinued(offset + start - 1, isDefined, last.Value, last.Index - (end - start)))
+			int next = Find(end - 1);
+			int start;
+			Term part;
+			if (next < pieces.Count && pieces[next].Start < end)
 			{
-				start--;
+				Piece piece = pieces[next];
+				start = int.Max(piece.Start, offset);
+				part = terms.Extract(piece.Value, (piece.Index + start - piece.Start) * 8, (end - start) * 8);
 			}
-			int width = (end - start) * 8;
-			Term part = isDefined ? terms.Extract(last.Value, (last.Index - (end - start) + 1) * 8, width) : terms.Undefined(width);
-			if (end == size && start == 0)
+			else
+			{
+				start = next == 0 ? offset : int.Max(pieces[next - 1].End, offset);
+				part = terms.Undefined((end - start) * 8);
+			}
+			if (parts is null && start == offset)
 			{
 				return part;
 			}
+			parts ??= [];
 			parts.Add(part);
 			end = start;
 		}
-		return terms.Concat([.. parts]);
+		return terms.Concat([.. parts!]);
 	}
 
 	/// <summary>
@@ -175,10 +196,7 @@ internal sealed class StackFrame
 	/// </summary>
 	public void Initialize(int offset, Term value)
 	{
-		for (int i = 0; i < value.Width / 8; i++)
-		{
-			bytes[offset + i] = (value, i);
-		}
+		Replace(offset, offset + value.Width / 8, value);
 	}
 
 	/// <summary>
@@ -186,10 +204,7 @@ internal sealed class StackFrame
 	/// </summary>
 	public void Forget(int offset, int size)
 	{
-		for (int i = 0; i < size; i++)
-		{
-			bytes.Remove(offset + i);
-		}
+		Replace(offset, offset + size, null);
 	}
 
 	/// <summary>
@@ -197,9 +212,19 @@ internal sealed class StackFrame
 	/// </summary>
 	public void Simplify(Func<Term, Term> simplify)
 	{
-		foreach ((int offset, (Term Value, int Index) entry) in bytes.Where(p => p.Value.Value.Kind is TermKind.IfThenElse).ToArray())
+		for (int i = pieces.Count - 1; i >= 0; i--)
 		{
-			bytes[offset] = (simplify(entry.Value), entry.Index);
+			Piece piece = pieces[i];
+			if (piece.Value.Kind is TermKind.IfThenElse && simplify(piece.Value) is { } simple && simple != piece.Value)
+			{
+				Own();
+				pieces[i] = piece with { Value = simple };
+				if (i + 1 < pieces.Count && pieces[i].IsContinuedBy(pieces[i + 1]))
+				{
+					pieces[i] = pieces[i] with { End = pieces[i + 1].End };
+					pieces.RemoveAt(i + 1);
+				}
+			}
 		}
 	}
 
@@ -211,18 +236,15 @@ internal sealed class StackFrame
 	/// <param name="argumentSize">The number of bytes above it that belong to the callee.</param>
 	public void Clobber(int stackPointer, int argumentSize)
 	{
-		foreach (int offset in bytes.Keys)
+		int end = stackPointer + argumentSize;
+		if (pieces.Count > 0 && pieces[0].Start < end)
 		{
-			if (offset < stackPointer + argumentSize)
-			{
-				// Removing entries does not disturb the enumeration.
-				bytes.Remove(offset);
-			}
+			Replace(pieces[0].Start, end, null);
 		}
-		foreach (StackVariable variable in variables.Values.Where(v => v.Offset < stackPointer + argumentSize).ToArray())
+		if (!Variables.IsEmpty)
 		{
 			// Nothing leads to a place that does not exist any more.
-			variables.Remove(variable.Offset);
+			Variables = Variables.RemoveAll(v => v.Offset < end);
 		}
 	}
 
@@ -231,14 +253,8 @@ internal sealed class StackFrame
 	/// </summary>
 	public void KeepCommon(StackFrame other)
 	{
-		foreach ((int offset, (Term Value, int Index) entry) in bytes)
-		{
-			if (!other.bytes.TryGetValue(offset, out (Term Value, int Index) known) || known != entry)
-			{
-				// Removing entries does not disturb the enumeration.
-				bytes.Remove(offset);
-			}
-		}
+		pieces = FindCommon(null, this, other);
+		isShared = false;
 	}
 
 	/// <summary>
@@ -246,7 +262,7 @@ internal sealed class StackFrame
 	/// </summary>
 	public IEnumerable<Term> GetValues()
 	{
-		return bytes.OrderBy(b => b.Key).Select(b => b.Value.Value).Distinct();
+		return pieces.Select(p => p.Value).Distinct();
 	}
 
 	/// <summary>
@@ -255,19 +271,26 @@ internal sealed class StackFrame
 	/// </summary>
 	public List<(int Start, int End)> GetRuns()
 	{
-		List<(int Start, int End)> runs = [];
-		(Term? Value, int Index) last = (null, 0);
-		foreach ((int offset, (Term Value, int Index) entry) in bytes.OrderBy(b => b.Key))
+		List<(int Start, int End)> runs = new(pieces.Count);
+		foreach (Piece piece in pieces)
 		{
-			if (runs.Count > 0 && runs[^1].End == offset && entry.Value == last.Value && entry.Index == last.Index + 1 && !IsPartStart(entry.Value, entry.Index))
+			int start = piece.Start;
+			if (piece.Value.Kind is TermKind.Concat)
 			{
-				runs[^1] = (runs[^1].Start, offset + 1);
+				// The most significant part comes first.
+				int bit = 0;
+				for (int i = piece.Value.Arguments.Length - 1; i > 0; i--)
+				{
+					bit += piece.Value.Arguments[i].Width;
+					int next = piece.Start + (bit / 8) - piece.Index;
+					if (bit % 8 == 0 && next > start && next < piece.End)
+					{
+						runs.Add((start, next));
+						start = next;
+					}
+				}
 			}
-			else
-			{
-				runs.Add((offset, offset + 1));
-			}
-			last = entry;
+			runs.Add((start, piece.End));
 		}
 		return runs;
 	}
@@ -282,7 +305,10 @@ internal sealed class StackFrame
 
 	public StackFrame Clone()
 	{
-		return new StackFrame(argumentEnd, returnAddressSize, new Dictionary<int, (Term, int)>(bytes), lentSizes, new SortedDictionary<int, StackVariable>(variables), AreVariablesExposed);
+		isShared = true;
+		StackFrame clone = new(argumentEnd, returnAddressSize, pieces, lentSizes, Variables, AreVariablesExposed);
+		clone.isShared = true;
+		return clone;
 	}
 
 	/// <summary>
@@ -292,46 +318,153 @@ internal sealed class StackFrame
 	public static StackFrame Merge(TermFactory terms, StackFrame a, StackFrame b)
 	{
 		bool areExposed = a.AreVariablesExposed || b.AreVariablesExposed;
-		SortedDictionary<int, StackVariable> variables = [];
-		foreach (StackVariable variable in a.variables.Values.Concat(b.variables.Values))
+		ImmutableArray<StackVariable> variables = a.Variables.IsEmpty ? [] : a.Variables.RemoveAll(v => !b.Variables.Contains(v));
+		if (areExposed && (variables.Length < a.Variables.Length || variables.Length < b.Variables.Length))
 		{
-			if (a.variables.GetValueOrDefault(variable.Offset) == b.variables.GetValueOrDefault(variable.Offset))
-			{
-				variables.TryAdd(variable.Offset, variable);
-			}
-			else if (areExposed)
-			{
-				throw new StubException(StubReason.StackAddressEscapes, "the address of a variable is still in use");
-			}
+			throw new StubException(StubReason.StackAddressEscapes, "the address of a variable is still in use");
 		}
-		Dictionary<int, (Term, int)> result = [];
-		foreach ((int offset, (Term Value, int Index) entry) in a.bytes.OrderBy(p => p.Key))
-		{
-			if (b.bytes.TryGetValue(offset, out (Term Value, int Index) other)
-				&& (entry == other || GetByte(terms, entry) == GetByte(terms, other)))
-			{
-				result.Add(offset, entry);
-			}
-		}
-		return new StackFrame(a.argumentEnd, a.returnAddressSize, result, a.lentSizes, variables, areExposed);
+		return new StackFrame(a.argumentEnd, a.returnAddressSize, FindCommon(terms, a, b), a.lentSizes, variables, areExposed);
 	}
 
 	/// <summary>
-	/// Whether another part of a value that is put together starts with a byte.
+	/// The bytes that are the same in two frames.
 	/// </summary>
-	private static bool IsPartStart(Term value, int index)
+	/// <param name="terms">The factory to compare bytes of different values, or null if those never count as the same.</param>
+	/// <param name="a">The frame whose values are used.</param>
+	/// <param name="b">The other one.</param>
+	private static List<Piece> FindCommon(TermFactory? terms, StackFrame a, StackFrame b)
 	{
-		if (value.Kind is not TermKind.Concat)
+		List<Piece> result = [];
+		int next = 0;
+		foreach (Piece piece in a.pieces)
 		{
-			return false;
+			while (next < b.pieces.Count && b.pieces[next].End <= piece.Start)
+			{
+				next++;
+			}
+			for (int i = next; i < b.pieces.Count && b.pieces[i].Start < piece.End; i++)
+			{
+				AddCommon(terms, result, piece, b.pieces[i]);
+			}
 		}
-		// The most significant part comes first.
-		int bit = 0;
-		for (int i = value.Arguments.Length - 1; i >= 0 && bit < index * 8; i--)
+		return result;
+	}
+
+	/// <summary>
+	/// Adds the bytes of a piece that are the same in another one.
+	/// </summary>
+	private static void AddCommon(TermFactory? terms, List<Piece> result, Piece piece, Piece other)
+	{
+		Piece common = piece.Cut(int.Max(piece.Start, other.Start), int.Min(piece.End, other.End));
+		int index = other.Index + common.Start - other.Start;
+		if (common.Value == other.Value && common.Index == index)
 		{
-			bit += value.Arguments[i].Width;
+			Add(result, common);
+			return;
 		}
-		return bit == index * 8;
+		if (terms is null)
+		{
+			return;
+		}
+		bool canBeSame = !(common.Value.Kind is TermKind.Undefined && !other.Value.Contains(TermContents.Undefined))
+			&& !(other.Value.Kind is TermKind.Undefined && !common.Value.Contains(TermContents.Undefined));
+		for (int i = 0; canBeSame && i < common.End - common.Start; i++)
+		{
+			if (terms.Extract(common.Value, (common.Index + i) * 8, 8) == terms.Extract(other.Value, (index + i) * 8, 8))
+			{
+				Add(result, common.Cut(common.Start + i, common.Start + i + 1));
+			}
+		}
+	}
+
+	private static void Add(List<Piece> result, Piece piece)
+	{
+		if (result.Count > 0 && result[^1].IsContinuedBy(piece))
+		{
+			result[^1] = result[^1] with { End = piece.End };
+		}
+		else
+		{
+			result.Add(piece);
+		}
+	}
+
+	/// <summary>
+	/// The position of the first piece that ends behind an offset.
+	/// </summary>
+	private int Find(int offset)
+	{
+		int low = 0;
+		int high = pieces.Count;
+		while (low < high)
+		{
+			int middle = (low + high) / 2;
+			if (pieces[middle].End > offset)
+			{
+				high = middle;
+			}
+			else
+			{
+				low = middle + 1;
+			}
+		}
+		return low;
+	}
+
+	/// <summary>
+	/// Puts a value in the place of whatever is in a range, or nothing.
+	/// </summary>
+	private void Replace(int start, int end, Term? value)
+	{
+		if (start >= end)
+		{
+			return;
+		}
+		int first = Find(start);
+		int last = first;
+		Piece? before = null;
+		Piece? after = null;
+		while (last < pieces.Count && pieces[last].Start < end)
+		{
+			Piece piece = pieces[last++];
+			before = piece.Start < start ? piece.Cut(piece.Start, start) : before;
+			after = piece.End > end ? piece.Cut(end, piece.End) : after;
+		}
+		if (first == last && value is null)
+		{
+			return;
+		}
+		Own();
+		if (before is null && after is null && value is not null && last == first + 1)
+		{
+			pieces[first] = new Piece(start, end, value, 0);
+			return;
+		}
+		pieces.RemoveRange(first, last - first);
+		if (after is { } rest)
+		{
+			pieces.Insert(first, rest);
+		}
+		if (value is not null)
+		{
+			pieces.Insert(first, new Piece(start, end, value, 0));
+		}
+		if (before is { } beginning)
+		{
+			pieces.Insert(first, beginning);
+		}
+	}
+
+	/// <summary>
+	/// Makes sure that no other frame uses the pieces of this one.
+	/// </summary>
+	private void Own()
+	{
+		if (isShared)
+		{
+			pieces = [.. pieces];
+			isShared = false;
+		}
 	}
 
 	private void CheckOwnMemory(int offset, int size)
@@ -345,7 +478,7 @@ internal sealed class StackFrame
 
 	private void CheckNoVariable(int offset, int size)
 	{
-		if (variables.Count > 0 && FindVariable(offset, size) is not null)
+		if (FindVariable(offset, size) is not null)
 		{
 			throw new StubException(StubReason.StackAddressEscapes, "variable in use");
 		}
@@ -357,15 +490,23 @@ internal sealed class StackFrame
 		return position >= 0 && lentSizes.TryGetValue(position / LentMemorySize, out int available) && position % LentMemorySize + size <= available;
 	}
 
-	private bool IsContinued(int offset, bool isDefined, Term? value, int index)
+	/// <summary>
+	/// Neighboring bytes that belong to the same value.
+	/// </summary>
+	/// <param name="Start">The offset of the first byte.</param>
+	/// <param name="End">The offset behind the last byte.</param>
+	/// <param name="Value">The value.</param>
+	/// <param name="Index">Which byte of the value the first one is.</param>
+	private readonly record struct Piece(int Start, int End, Term Value, int Index)
 	{
-		return bytes.TryGetValue(offset, out (Term Value, int Index) entry)
-			? isDefined && entry.Value == value && entry.Index == index
-			: !isDefined;
-	}
+		public Piece Cut(int start, int end)
+		{
+			return new Piece(start, end, Value, Index + start - Start);
+		}
 
-	private static Term GetByte(TermFactory terms, (Term Value, int Index) entry)
-	{
-		return terms.Extract(entry.Value, entry.Index * 8, 8);
+		public bool IsContinuedBy(Piece next)
+		{
+			return next.Start == End && next.Value == Value && next.Index == Index + End - Start;
+		}
 	}
 }

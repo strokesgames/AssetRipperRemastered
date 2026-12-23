@@ -78,14 +78,7 @@ internal static class TypeAssignability
 		{
 			return IsElementAssignable(model, element, argument);
 		}
-		foreach (TypeDefinition type in model.ObjectType.Definition!.DeclaringModule!.TopLevelTypes)
-		{
-			if (type.Name?.Value == "Array" && type.Namespace?.Value == "System")
-			{
-				return IsAssignable(model, model.GetManagedType(type), to);
-			}
-		}
-		return false;
+		return model.ArrayType is { } array && IsAssignable(model, array, to);
 	}
 
 	private static bool IsElementAssignable(ManagedModel model, ManagedType from, ManagedType to)

@@ -21,6 +21,7 @@ internal sealed class TermTransfer
 {
 	private readonly TermFactory target;
 	private readonly Dictionary<Term, Term> values = [];
+	private readonly Func<Term, Term?>? find;
 
 	/// <summary>
 	/// The last leaf that had no value.
@@ -28,9 +29,13 @@ internal sealed class TermTransfer
 	private Term? missing;
 
 	/// <param name="target">The factory of the other place.</param>
-	public TermTransfer(TermFactory target)
+	/// <param name="find">
+	/// Gives a leaf its value when somebody needs it, or returns null. Most leaves of a method are in none of the terms that are asked for.
+	/// </param>
+	public TermTransfer(TermFactory target, Func<Term, Term?>? find = null)
 	{
 		this.target = target;
+		this.find = find;
 	}
 
 	/// <summary>
@@ -73,12 +78,12 @@ internal sealed class TermTransfer
 		{
 			bool isLocal = original.Kind is TermKind.Argument or TermKind.Symbol or TermKind.Result or TermKind.Memory or TermKind.VariableAddress
 				|| original.Contains(TermContents.Inexpressible);
-			if (isLocal)
+			value = !isLocal ? target.Intern(original.Kind, original.Width, original.Value, original.Tag, [], []) : find?.Invoke(original);
+			if (value is null)
 			{
 				missing = original;
 				return null;
 			}
-			value = target.Intern(original.Kind, original.Width, original.Value, original.Tag, [], []);
 		}
 		else
 		{

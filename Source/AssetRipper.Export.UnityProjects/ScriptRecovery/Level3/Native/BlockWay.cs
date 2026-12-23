@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
@@ -116,10 +117,20 @@ internal sealed class BlockWay
 		{
 			return FindPart(location);
 		}
+		if (location.Kind is StateLocationKind.General && state.IsUnread(NativeRegister.General(location.Position))
+			|| location.Kind is StateLocationKind.Vector && state.IsUnread(NativeRegister.Vector(location.Position)))
+		{
+			return null;
+		}
 		Term value = location.Read(context.Terms, state);
 		if (context.IsPortable(value))
 		{
 			return value;
+		}
+		if (value.Kind is TermKind.Undefined)
+		{
+			// All parts of it are undefined, too.
+			return null;
 		}
 		for (int width = location.Width; width >= 8; width /= 2)
 		{

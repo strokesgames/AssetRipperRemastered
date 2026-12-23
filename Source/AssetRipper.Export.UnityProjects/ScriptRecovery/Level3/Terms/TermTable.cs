@@ -1,4 +1,3 @@
-using System.Numerics;
 using System.Runtime.CompilerServices;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
@@ -101,24 +100,9 @@ internal sealed class TermTable
 		bucket = ++Count;
 	}
 
-	/// <summary>
-	/// Removes all terms but some.
-	/// </summary>
-	public void KeepOnly(IReadOnlySet<Term> kept)
-	{
-		Entry[] rest = [.. entries.Take(Count).Where(e => kept.Contains(e.Term))];
-		Count = rest.Length;
-		entries = rest;
-		Resize(int.Max(InitialSize, (int)BitOperations.RoundUpToPowerOf2((uint)Count)));
-	}
-
 	private void Grow()
 	{
-		Resize(entries.Length * 2);
-	}
-
-	private void Resize(int size)
-	{
+		int size = entries.Length * 2;
 		Array.Resize(ref entries, size);
 		buckets = new int[size];
 		for (int i = 0; i < Count; i++)

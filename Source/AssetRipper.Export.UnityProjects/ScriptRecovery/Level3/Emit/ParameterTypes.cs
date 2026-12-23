@@ -79,11 +79,14 @@ internal sealed class ParameterTypes
 	private ManagedType? FindIncomingType(Term parameter)
 	{
 		(int index, int position) = GetPosition(parameter);
-		foreach (BlockEdge edge in method.Blocks.SelectMany(b => b.Exit.Edges).Where(e => e.Target == index))
+		foreach (LiftedBlock block in method.Blocks)
 		{
-			if (FindType(edge.Arguments[position]) is { } type && type.Width == int.Max(parameter.Width, 8))
+			foreach (BlockEdge edge in block.Exit.Edges)
 			{
-				return type;
+				if (edge.Target == index && FindType(edge.Arguments[position]) is { } type && type.Width == int.Max(parameter.Width, 8))
+				{
+					return type;
+				}
 			}
 		}
 		return null;

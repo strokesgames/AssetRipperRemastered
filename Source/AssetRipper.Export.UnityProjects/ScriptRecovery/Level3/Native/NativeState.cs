@@ -17,8 +17,15 @@ internal sealed class NativeState
 	private const int GeneralWidth = 64;
 	private const int VectorWidth = 128;
 	private readonly TermFactory terms;
-	private readonly RegisterValue[] generalRegisters;
-	private readonly RegisterValue[] vectorRegisters;
+	private RegisterValue[] generalRegisters;
+	private RegisterValue[] vectorRegisters;
+
+	/// <summary>
+	/// Whether other states use the same tables, so that they need a copy before something is written. Most copies of a state never change,
+	/// or only a few of their registers do.
+	/// </summary>
+	private bool areGeneralShared;
+	private bool areVectorsShared;
 
 	/// <summary>
 	/// The registers that the processor has.
@@ -62,6 +69,14 @@ internal sealed class NativeState
 	}
 
 	/// <summary>
+	/// Whether nothing is known about a register, not even that another one has the same value.
+	/// </summary>
+	public bool IsUnread(NativeRegister register)
+	{
+		return (register.IsVector ? vectorRegisters : generalRegisters)[register.Index].IsUnread;
+	}
+
+	/// <summary>
 	/// The value of a whole register.
 	/// </summary>
 	public Term Read(NativeRegister register)
@@ -75,7 +90,7 @@ internal sealed class NativeState
 	public void Write(NativeRegister register, Term value)
 	{
 		CheckWidth(value, register.IsVector ? VectorWidth : GeneralWidth);
-		(register.IsVector ? vectorRegisters : generalRegisters)[register.Index] = new RegisterValue(value);
+		GetOwnRegisters(register.IsVector)[register.Index] = new RegisterValue(value);
 	}
 
 	/// <summary>
@@ -99,7 +114,7 @@ internal sealed class NativeState
 		if (IsVector(register))
 		{
 			CheckWidth(value, VectorWidth);
-			vectorRegisters[register - Register.XMM0] = new RegisterValue(value);
+			GetOwnRegisters(true)[register - Register.XMM0] = new RegisterValue(value);
 			return;
 		}
 		int index = GetIndex(register);
@@ -112,7 +127,7 @@ internal sealed class NativeState
 				? terms.Concat(terms.Extract(old, 16, 48), value, terms.Truncate(old, 8))
 				: terms.Concat(terms.Extract(old, width, GeneralWidth - width), value);
 		}
-		generalRegisters[index] = new RegisterValue(terms.ZeroExtend(value, GeneralWidth));
+		GetOwnRegisters(false)[index] = new RegisterValue(terms.ZeroExtend(value, GeneralWidth));
 	}
 
 	/// <summary>
@@ -120,7 +135,7 @@ internal sealed class NativeState
 	/// </summary>
 	public void Forget(NativeRegister register)
 	{
-		(register.IsVector ? vectorRegisters : generalRegisters)[register.Index] = new RegisterValue(terms);
+		GetOwnRegisters(register.IsVector)[register.Index] = new RegisterValue(terms);
 	}
 
 	/// <summary>
@@ -195,7 +210,34 @@ internal sealed class NativeState
 
 	public NativeState Clone()
 	{
-		return new NativeState(terms, Registers, Frame.Clone(), [.. generalRegisters], [.. vectorRegisters], Flags);
+		areGeneralShared = true;
+		areVectorsShared = true;
+		NativeState clone = new(terms, Registers, Frame.Clone(), generalRegisters, vectorRegisters, Flags);
+		clone.areGeneralShared = true;
+		clone.areVectorsShared = true;
+		return clone;
+	}
+
+	/// <summary>
+	/// The registers of one kind in a table that no other state uses.
+	/// </summary>
+	private RegisterValue[] GetOwnRegisters(bool areVectors)
+	{
+		if (areVectors)
+		{
+			if (areVectorsShared)
+			{
+				vectorRegisters = [.. vectorRegisters];
+				areVectorsShared = false;
+			}
+			return vectorRegisters;
+		}
+		if (areGeneralShared)
+		{
+			generalRegisters = [.. generalRegisters];
+			areGeneralShared = false;
+		}
+		return generalRegisters;
 	}
 
 	/// <summary>
@@ -216,9 +258,10 @@ internal sealed class NativeState
 	/// <param name="simplify">Gives the simpler value, or the same one.</param>
 	public void Simplify(Func<Term, Term> simplify)
 	{
-		for (int i = 0; i < generalRegisters.Length; i++)
+		RegisterValue[] registers = GetOwnRegisters(false);
+		for (int i = 0; i < registers.Length; i++)
 		{
-			generalRegisters[i] = generalRegisters[i].Simplify(simplify);
+			registers[i] = registers[i].Simplify(simplify);
 		}
 		Frame.Simplify(simplify);
 	}
@@ -269,7 +312,10 @@ internal sealed class NativeState
 		RegisterValue[] result = new RegisterValue[a.Length];
 		for (int i = 0; i < result.Length; i++)
 		{
-			result[i] = a[i].IsSameUnread(b[i]) ? a[i] : Merge(terms, a[i].Get(terms, width), b[i].Get(terms, width));
+			// Something undefined has nothing in common with a value that is known.
+			result[i] = a[i].IsSameUnread(b[i]) ? a[i]
+				: (a[i].IsUndefined && b[i].IsDefined) || (b[i].IsUndefined && a[i].IsDefined) ? new RegisterValue(terms)
+				: Merge(terms, a[i].Get(terms, width), b[i].Get(terms, width));
 		}
 		return result;
 	}

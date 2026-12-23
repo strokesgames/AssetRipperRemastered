@@ -93,30 +93,34 @@ internal sealed class ArgumentFinder
 		int count = found.Count(f => f is { IsConstant: true });
 		if (simplifier is null || count != simplifiedConstants)
 		{
-			simplifier = CreateSimplifier();
+			simplifier = new TermTransfer(terms, FindPlace);
 			simplifiedConstants = count;
 		}
 		// Without a value for it, there is the result of a call in it.
 		return simplifier.TryGet(original) ?? original;
 	}
 
-	private TermTransfer CreateSimplifier()
+	/// <summary>
+	/// A leaf of the callee in a simplified value.
+	/// </summary>
+	private Term? FindPlace(Term leaf)
 	{
-		TermTransfer transfer = new(terms);
-		for (int i = 0; i < found.Length; i++)
+		switch (leaf.Kind)
 		{
-			transfer.Set(callee.Arguments[i], found[i] is { IsConstant: true } constant ? constant : terms.Argument(i, callee.Method.Method.ArgumentTypes[i]));
+			case TermKind.Argument:
+				int index = (int)leaf.Value;
+				Term argument = found[index] is { IsConstant: true } constant ? constant : terms.Argument(index, callee.Method.Method.ArgumentTypes[index]);
+				// A bool is a bit here and has more of them as an argument.
+				return argument.Width == leaf.Width ? argument : terms.Truncate(argument, leaf.Width);
+			case TermKind.VariableAddress:
+				return terms.VariableAddress((int)leaf.Value, (ManagedType)leaf.Tag!);
+			case TermKind.Memory:
+				// Which memory it is makes no difference for the arguments.
+				return terms.Memory(0, 0);
+			default:
+				// It is the result of a call or a parameter of a block.
+				return null;
 		}
-		for (int i = 0; i < variables.Length; i++)
-		{
-			transfer.Set(callee.Variables[i], terms.VariableAddress(i, callee.Method.Variables[i].Type));
-		}
-		foreach (Term memory in callee.Memories.SelectMany(m => m).OfType<Term>())
-		{
-			// Which memory it is makes no difference for the arguments.
-			transfer.Set(memory, terms.Memory(0, 0));
-		}
-		return transfer;
 	}
 
 	/// <summary>
@@ -391,6 +395,11 @@ internal sealed class ArgumentFinder
 		{
 			return null;
 		}
+		return FindReceiver(original, value, types);
+	}
+
+	private (int Index, Term Structure)? FindReceiver(Term original, Term value, ITypeLayout types)
+	{
 		Term root = original.Arguments[1];
 		while (root is { Kind: TermKind.FieldAddress, Arguments: [Term container] })
 		{

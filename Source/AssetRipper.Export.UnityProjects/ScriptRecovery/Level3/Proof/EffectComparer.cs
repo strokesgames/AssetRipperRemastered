@@ -1,6 +1,7 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 
@@ -96,7 +97,7 @@ internal static class EffectComparer
 			{
 				break;
 			}
-			ImmutableArray<Term> arguments = [.. effect.Arguments.Select(conditions.Apply)];
+			ImmutableArray<Term> arguments = Apply(conditions, effect.Arguments);
 			bool isNothing = effect.Kind switch
 			{
 				EffectKind.NullCheck => conditions.IsNotNull(effect.Arguments[0]) || !@checked.Add(arguments[0]),
@@ -117,6 +118,24 @@ internal static class EffectComparer
 			conditions = Learn(original, conditions, effect);
 		}
 		return result;
+	}
+
+	/// <summary>
+	/// Applies conditions to the operands of an effect, most of which stay as they are.
+	/// </summary>
+	private static ImmutableArray<Term> Apply(PathConditions conditions, ImmutableArray<Term> operands)
+	{
+		Term[]? changed = null;
+		for (int i = 0; i < operands.Length; i++)
+		{
+			Term operand = conditions.Apply(operands[i]);
+			if (operand != operands[i])
+			{
+				changed ??= [.. operands];
+				changed[i] = operand;
+			}
+		}
+		return changed is null ? operands : ImmutableCollectionsMarshal.AsImmutableArray(changed);
 	}
 
 	/// <summary>

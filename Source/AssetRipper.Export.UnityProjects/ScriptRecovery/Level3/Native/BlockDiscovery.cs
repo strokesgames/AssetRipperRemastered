@@ -33,6 +33,7 @@ internal sealed class BlockDiscovery
 	private readonly HashSet<ulong> starts = [];
 	private readonly HashSet<ulong> joined = [];
 	private readonly Dictionary<ulong, FlowBlock> blocks = [];
+	private readonly List<FlowBlock> blocksByNumber = [];
 	private readonly Dictionary<ulong, FlowBlock> passedBy = [];
 	private readonly SortedSet<(int Position, ulong Address)> pending = [];
 
@@ -64,12 +65,14 @@ internal sealed class BlockDiscovery
 	private ImmutableArray<FlowBlock>? TryRun()
 	{
 		blocks.Clear();
+		blocksByNumber.Clear();
 		passedBy.Clear();
 		pending.Clear();
 		context.Variables.Restart();
 		ulong first = context.Graph.Address;
 		FlowBlock start = new(0, IsLoopHead(first) ? SeparateStart : first, new NativeEvaluator(context, 0, null));
 		blocks.Add(start.Address, start);
+		blocksByNumber.Add(start);
 		SetFlow(start, start.Address == SeparateStart ? start.Evaluator.Jump(first) : start.Evaluator.Run(first, IsBoundary));
 		while (pending.Count > 0)
 		{
@@ -104,7 +107,17 @@ internal sealed class BlockDiscovery
 	/// <returns>False if a block has already been followed through this place although others lead here too.</returns>
 	private bool TryArrive(ulong address)
 	{
-		List<(FlowBlock Block, FlowEdge Edge)> ways = [.. blocks.Values.OrderBy(b => b.Number).SelectMany(b => b.Flow.AllEdges.Where(e => e.Target == address).Select(e => (b, e)))];
+		List<(FlowBlock Block, FlowEdge Edge)> ways = [];
+		foreach (FlowBlock source in blocksByNumber)
+		{
+			foreach (FlowEdge edge in source.Flow.AllEdges)
+			{
+				if (edge.Target == address)
+				{
+					ways.Add((source, edge));
+				}
+			}
+		}
 		if (ways.Count == 0)
 		{
 			return true;
@@ -138,6 +151,7 @@ internal sealed class BlockDiscovery
 		{
 			block = new FlowBlock(number, address, evaluator);
 			blocks.Add(address, block);
+			blocksByNumber.Add(block);
 		}
 		if (++block.Passes > context.Terms.Limits.Passes)
 		{

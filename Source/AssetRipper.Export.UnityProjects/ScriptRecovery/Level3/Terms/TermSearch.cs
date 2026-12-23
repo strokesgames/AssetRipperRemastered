@@ -20,6 +20,10 @@ internal static class TermSearch
 		{
 			return true;
 		}
+		if (!CanContain(whole, part))
+		{
+			return false;
+		}
 		HashSet<Term> seen = [whole];
 		Stack<Term> open = new([whole]);
 		while (open.TryPop(out Term? current))
@@ -30,13 +34,54 @@ internal static class TermSearch
 				{
 					return true;
 				}
-				// A term is created after its parts, so an older one cannot contain what is looked for.
-				if (argument.Id > part.Id && seen.Add(argument))
+				if (CanContain(argument, part) && seen.Add(argument))
 				{
 					open.Push(argument);
 				}
 			}
 		}
 		return false;
+	}
+
+	/// <summary>
+	/// All parameters of blocks inside of some terms.
+	/// </summary>
+	public static HashSet<Term> FindSymbols(IEnumerable<Term> terms)
+	{
+		HashSet<Term> symbols = [];
+		HashSet<Term> seen = [];
+		Stack<Term> open = [];
+		foreach (Term term in terms)
+		{
+			Visit(term);
+			while (open.TryPop(out Term? current))
+			{
+				foreach (Term argument in current.Arguments)
+				{
+					Visit(argument);
+				}
+			}
+		}
+		return symbols;
+
+		void Visit(Term term)
+		{
+			if (term.Kind is TermKind.Symbol)
+			{
+				symbols.Add(term);
+			}
+			else if (term.Contains(TermContents.Symbol) && seen.Add(term))
+			{
+				open.Push(term);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Whether it is worth looking for a part: a term is created after its parts, and it says what kinds of terms are in it.
+	/// </summary>
+	private static bool CanContain(Term whole, Term part)
+	{
+		return whole.Id > part.Id && (whole.Contents & part.Contents) == part.Contents;
 	}
 }

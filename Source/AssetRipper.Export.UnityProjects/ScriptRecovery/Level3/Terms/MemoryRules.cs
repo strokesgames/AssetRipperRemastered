@@ -23,14 +23,14 @@ internal static class MemoryRules
 
 	public static Term Load(TermFactory factory, Term memory, Term address, ManagedType type)
 	{
-		Stack<Term> visible = [];
+		Stack<Term>? visible = null;
 		bool isKnown = false;
 		while (memory.Kind is TermKind.MemoryUpdate)
 		{
 			Term target = memory.Arguments[1];
 			if (!isKnown && target == address && memory.Tag == type)
 			{
-				if (visible.Count == 0)
+				if (visible is null)
 				{
 					return memory.Arguments[2];
 				}
@@ -39,11 +39,12 @@ internal static class MemoryRules
 			}
 			else if (!isKnown && MayAlias(factory, target, address))
 			{
+				visible ??= [];
 				visible.Push(memory);
 			}
 			memory = memory.Arguments[0];
 		}
-		foreach (Term update in visible)
+		foreach (Term update in visible ?? [])
 		{
 			memory = factory.MemoryUpdate(memory, update.Arguments[1], (ManagedType)update.Tag!, update.Arguments[2]);
 		}
@@ -59,15 +60,15 @@ internal static class MemoryRules
 		{
 			return true;
 		}
-		(Term rootA, List<ManagedField> pathA) = Split(a);
-		(Term rootB, List<ManagedField> pathB) = Split(b);
+		Term rootA = GetRoot(a);
+		Term rootB = GetRoot(b);
 		bool isIndirectA = IsIndirect(rootA);
 		bool isIndirectB = IsIndirect(rootB);
 		if (isIndirectA || isIndirectB)
 		{
 			if (rootA == rootB)
 			{
-				return MayOverlap(pathA, pathB);
+				return MayOverlap(a, b);
 			}
 			// An argument was made before the frame, so it cannot point into it.
 			bool isOutside = (rootA.Kind is TermKind.Argument && rootB.Kind is TermKind.VariableAddress)
@@ -85,18 +86,18 @@ internal static class MemoryRules
 				ManagedField fieldB = (ManagedField)rootB.Tag!;
 				if (fieldA == fieldB)
 				{
-					return MayOverlap(pathA, pathB);
+					return MayOverlap(a, b);
 				}
 				// Instances of a generic class share code, so the same field can appear with different generic arguments.
 				return fieldA.Definition == fieldB.Definition || fieldA.Owner.HasExplicitLayout || fieldB.Owner.HasExplicitLayout;
 			case TermKind.ElementAddress:
 				// With different indices it does not matter whether the arrays are the same.
-				return !factory.Equal(rootA.Arguments[1], rootB.Arguments[1]).IsZero && MayOverlap(pathA, pathB);
+				return !factory.Equal(rootA.Arguments[1], rootB.Arguments[1]).IsZero && MayOverlap(a, b);
 			case TermKind.BoxedValueAddress:
 				// Two references can be the same box.
 				return true;
 			default:
-				return rootA.Value == rootB.Value && MayOverlap(pathA, pathB);
+				return rootA.Value == rootB.Value && MayOverlap(a, b);
 		}
 	}
 
@@ -118,6 +119,18 @@ internal static class MemoryRules
 	}
 
 	/// <summary>
+	/// The address of the outermost structure that contains a place, or of the place itself.
+	/// </summary>
+	private static Term GetRoot(Term address)
+	{
+		while (address.Kind is TermKind.FieldAddress && address.Tag is ManagedField { IsStatic: false } field && field.Owner.Kind is not ManagedTypeKind.Reference)
+		{
+			address = address.Arguments[0];
+		}
+		return address;
+	}
+
+	/// <summary>
 	/// Whether an address is a value whose origin is not known, such as a <c>ref</c> parameter.
 	/// </summary>
 	private static bool IsIndirect(Term root)
@@ -126,10 +139,12 @@ internal static class MemoryRules
 	}
 
 	/// <summary>
-	/// Whether two paths from the same address, or from addresses that may be the same, may lead to overlapping memory.
+	/// Whether the paths of two addresses, from the same root or from roots that may be the same, may lead to overlapping memory.
 	/// </summary>
-	private static bool MayOverlap(List<ManagedField> a, List<ManagedField> b)
+	private static bool MayOverlap(Term first, Term second)
 	{
+		List<ManagedField> a = Split(first).Path;
+		List<ManagedField> b = Split(second).Path;
 		for (int i = 0; i < a.Count && i < b.Count; i++)
 		{
 			if (a[i] != b[i])

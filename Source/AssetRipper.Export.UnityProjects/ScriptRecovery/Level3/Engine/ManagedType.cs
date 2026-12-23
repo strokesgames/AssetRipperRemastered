@@ -15,6 +15,12 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 internal sealed class ManagedType
 {
 	/// <summary>
+	/// Whether there is a static constructor, once somebody has asked: a search through all methods is too slow to repeat. Several
+	/// threads can only find the same answer.
+	/// </summary>
+	private StaticConstructor staticConstructor;
+
+	/// <summary>
 	/// The signature, made of definitions only, for example for an instruction operand. It must be imported before it is written.
 	/// </summary>
 	public TypeSignature Signature { get; }
@@ -80,12 +86,22 @@ internal sealed class ManagedType
 	/// <summary>
 	/// Whether the type is an enum. Its <see cref="Width"/> and <see cref="IsSigned"/> are those of the underlying type.
 	/// </summary>
-	public bool IsEnum => Definition is { IsEnum: true };
+	public bool IsEnum { get; }
 
 	/// <summary>
 	/// Whether the type has a static constructor, so that using its static members can run code.
 	/// </summary>
-	public bool HasStaticConstructor => Definition?.GetStaticConstructor() is not null;
+	public bool HasStaticConstructor
+	{
+		get
+		{
+			if (staticConstructor is StaticConstructor.Unknown)
+			{
+				staticConstructor = Definition?.GetStaticConstructor() is null ? StaticConstructor.Missing : StaticConstructor.Present;
+			}
+			return staticConstructor is StaticConstructor.Present;
+		}
+	}
 
 	/// <summary>
 	/// Whether there is exactly one instance constructor.
@@ -125,6 +141,7 @@ internal sealed class ManagedType
 	{
 		Signature = signature;
 		Definition = definition;
+		IsEnum = definition is { IsEnum: true };
 		Kind = kind;
 		Width = width;
 		IsSigned = isSigned;
@@ -140,5 +157,12 @@ internal sealed class ManagedType
 	public override string ToString()
 	{
 		return Signature.FullName;
+	}
+
+	private enum StaticConstructor : byte
+	{
+		Unknown,
+		Missing,
+		Present,
 	}
 }

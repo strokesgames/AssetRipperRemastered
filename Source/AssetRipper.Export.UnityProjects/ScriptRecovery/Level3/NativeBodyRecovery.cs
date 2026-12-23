@@ -113,7 +113,10 @@ internal sealed class NativeBodyRecovery
 		RecoveryOutcome? outcome = recover?.Invoke(method);
 		if (outcome is { IsRecovered: true })
 		{
-			report.CalleesFound(outcome.Callees.Where(e => e is not CalleeEvidence.None).Select(e => e.ToString()));
+			if (!outcome.Callees.IsEmpty)
+			{
+				report.CalleesFound([.. outcome.Callees.Where(e => e is not CalleeEvidence.None).Select(e => e.ToString())]);
+			}
 			return EnginePattern;
 		}
 		if (outcome is { Lifted: null })

@@ -82,11 +82,7 @@ internal sealed class GameEngine
 		CilMethodBody? stub = method.CilMethodBody;
 		try
 		{
-			// Importing adds references to the module, which other threads may do at the same time.
-			lock (method.DeclaringModule!)
-			{
-				importer.Attach(method, outcome.Body);
-			}
+			importer.Attach(method, outcome.Body);
 			return outcome;
 		}
 		catch (Exception exception) when (exception is not OutOfMemoryException)

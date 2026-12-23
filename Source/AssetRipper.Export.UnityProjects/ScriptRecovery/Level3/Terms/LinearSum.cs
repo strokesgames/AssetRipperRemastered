@@ -33,6 +33,20 @@ internal sealed class LinearSum
 	}
 
 	/// <summary>
+	/// Whether a term is a part of a sum as it is, and not a number or something that <see cref="Add"/> takes apart.
+	/// </summary>
+	public static bool IsPart(Term term)
+	{
+		return term.Kind switch
+		{
+			TermKind.Constant or TermKind.Linear => false,
+			TermKind.Xor => (term.Value & TermFactory.SignBit(term.Width)) == UInt128.Zero,
+			TermKind.ZeroExtend => term.Arguments[0].Kind is not TermKind.Not,
+			_ => true,
+		};
+	}
+
+	/// <summary>
 	/// Adds <paramref name="term"/> times <paramref name="factor"/>.
 	/// </summary>
 	public void Add(Term term, UInt128 factor)

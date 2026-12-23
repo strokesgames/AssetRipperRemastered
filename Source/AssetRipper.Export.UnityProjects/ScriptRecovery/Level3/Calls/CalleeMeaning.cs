@@ -14,7 +14,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 internal sealed class CalleeMeaning
 {
 	private readonly HashSet<object> members = [];
-	private readonly ILookup<Term, Term> loads;
+	private ILookup<Term, Term>? loads;
 
 	/// <summary>
 	/// The method and its blocks. The terms belong to a factory of their own.
@@ -48,34 +48,28 @@ internal sealed class CalleeMeaning
 		Arguments = [.. method.Method.ArgumentTypes.Select((t, i) => method.Terms.Argument(i, t))];
 		Variables = [.. method.Variables.Select(v => method.Terms.VariableAddress(v.Index, v.Type))];
 		Memories = [.. method.Blocks.Select(FindMemories)];
-		HashSet<Term> visited = [];
-		foreach (LiftedBlock block in method.Blocks)
+		foreach (Effect effect in method.Blocks.SelectMany(b => b.Effects))
 		{
-			foreach (Effect effect in block.Effects)
+			if (effect.Method is not null)
 			{
-				if (effect.Method is not null)
-				{
-					members.Add(effect.Method);
-				}
-				else if (effect.Kind is EffectKind.ClassInitialization)
-				{
-					members.Add(effect.Type!);
-				}
-				foreach (Term argument in effect.Arguments)
-				{
-					FindMembers(argument, visited);
-				}
+				members.Add(effect.Method);
 			}
-			foreach (Term value in block.Exit.Edges.SelectMany(e => e.Arguments))
+			else if (effect.Kind is EffectKind.ClassInitialization)
 			{
-				FindMembers(value, visited);
-			}
-			if (block.Exit.Value is not null)
-			{
-				FindMembers(block.Exit.Value, visited);
+				members.Add(effect.Type!);
 			}
 		}
-		loads = visited.Where(t => t.Kind is TermKind.Load).ToLookup(t => t.Arguments[0]);
+		foreach (Term term in FindTerms())
+		{
+			if (term is { Kind: TermKind.FieldAddress, Tag: { } field })
+			{
+				members.Add(field);
+			}
+			if (term.Kind is TermKind.Member && method.Types?.GetLeaves(term.Arguments[0].Type!) is { } leaves)
+			{
+				members.UnionWith(leaves[(int)term.Value].Path);
+			}
+		}
 	}
 
 	/// <summary>
@@ -83,20 +77,8 @@ internal sealed class CalleeMeaning
 	/// </summary>
 	public void Trim()
 	{
-		Method.Terms.KeepOnly(
-		[
-			.. Arguments,
-			.. Memories.SelectMany(m => m).OfType<Term>(),
-			.. Method.Blocks.SelectMany(b => (IEnumerable<Term>)
-			[
-				.. b.Parameters,
-				.. b.KnownNonNull,
-				.. b.KnownConditions,
-				.. b.Effects.SelectMany(e => e.Arguments),
-				.. b.Exit.Edges.SelectMany(e => e.Arguments),
-				.. b.Exit.Value is { } value ? [value] : Array.Empty<Term>(),
-			]),
-		]);
+		Method.Terms.Close();
+		members.TrimExcess();
 	}
 
 	/// <summary>
@@ -104,7 +86,8 @@ internal sealed class CalleeMeaning
 	/// </summary>
 	public IEnumerable<Term> GetLoads(Term memory)
 	{
-		return loads[memory];
+		// Hardly any method is asked. Several threads can only find the same.
+		return (loads ??= FindTerms().Where(t => t.Kind is TermKind.Load).ToLookup(t => t.Arguments[0]))[memory];
 	}
 
 	private ImmutableArray<Term?> FindMemories(LiftedBlock block)
@@ -123,23 +106,34 @@ internal sealed class CalleeMeaning
 		return memories.MoveToImmutable();
 	}
 
-	private void FindMembers(Term term, HashSet<Term> visited)
+	/// <summary>
+	/// Everything that the values of the method consist of.
+	/// </summary>
+	private HashSet<Term> FindTerms()
 	{
-		if (!visited.Add(term))
+		HashSet<Term> visited = [];
+		foreach (LiftedBlock block in Method.Blocks)
 		{
-			return;
+			foreach (Term argument in block.Effects.SelectMany(e => e.Arguments).Concat(block.Exit.Edges.SelectMany(e => e.Arguments)))
+			{
+				Visit(argument);
+			}
+			if (block.Exit.Value is not null)
+			{
+				Visit(block.Exit.Value);
+			}
 		}
-		if (term is { Kind: TermKind.FieldAddress, Tag: { } field })
+		return visited;
+
+		void Visit(Term term)
 		{
-			members.Add(field);
-		}
-		if (term.Kind is TermKind.Member && Method.Types?.GetLeaves(term.Arguments[0].Type!) is { } leaves)
-		{
-			members.UnionWith(leaves[(int)term.Value].Path);
-		}
-		foreach (Term argument in term.Arguments)
-		{
-			FindMembers(argument, visited);
+			if (visited.Add(term))
+			{
+				foreach (Term argument in term.Arguments)
+				{
+					Visit(argument);
+				}
+			}
 		}
 	}
 }

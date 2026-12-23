@@ -133,4 +133,42 @@ internal class LinearSumTests
 			await Assert.That(result.Factors.SequenceEqual(new UInt128[] { 1, 2, 3, 4, 6, 7, 8, 9 })).IsTrue();
 		}
 	}
+
+	/// <summary>
+	/// Nearly every address is a value and a number, so there is a short way for that. It must give the same as the long one.
+	/// </summary>
+	[Test]
+	[Arguments(8)]
+	[Arguments(32)]
+	[Arguments(64)]
+	public async Task AddingANumberIsAnOrdinarySum(int width)
+	{
+		Term x = factory.Unknown(width);
+		Term condition = factory.Equal(factory.Unknown(8, 7), factory.Constant(3, 8));
+		Term highest = factory.Constant(TermFactory.SignBit(width), width);
+		Term[] values =
+		[
+			x, factory.Constant(77, width), highest, factory.Add(factory.Scale(x, 3), factory.Unknown(width, 1)), factory.Scale(x, 5), factory.Xor(x, highest),
+			factory.Xor(x, factory.Unknown(width, 2)), factory.ZeroExtend(condition, width), factory.ZeroExtend(factory.Not(condition), width),
+			factory.Negate(factory.ZeroExtend(condition, width)), factory.Complement(x), factory.Multiply(x, factory.Unknown(width, 1)),
+		];
+
+		using (Assert.Multiple())
+		{
+			foreach (Term value in values)
+			{
+				foreach (Term number in values.Where(v => v.IsConstant).Concat([factory.Constant(0, width), factory.Constant(1, width), factory.Constant(TermFactory.Mask(width), width)]))
+				{
+					LinearSum sum = new(factory, width);
+					sum.Add(value, UInt128.One);
+					sum.Add(number, UInt128.One);
+					Term expected = sum.ToTerm();
+
+					await Assert.That(factory.Add(value, number)).IsSameReferenceAs(expected).Because($"{value} + {number}");
+					await Assert.That(factory.Add(number, value)).IsSameReferenceAs(expected).Because($"{number} + {value}");
+					await Assert.That(factory.Subtract(value, factory.Negate(number))).IsSameReferenceAs(expected).Because($"{value} - -{number}");
+				}
+			}
+		}
+	}
 }

@@ -139,7 +139,7 @@ internal sealed class RegionMatcher
 			}
 			ArgumentFinder finder = CreateFinder(isNull ? missing : null);
 			finder.IsCautious = true;
-			Compare(finder, callee.Method.Blocks[0], block, start, [], []);
+			Compare(finder, callee.Method.Blocks[0], block, start, new TermSubstitution(terms), []);
 			finder.IsCautious = false;
 			if (Try(finder) is { } found)
 			{
@@ -178,7 +178,7 @@ internal sealed class RegionMatcher
 
 		InlinedRegion? Try(ArgumentFinder finder)
 		{
-			Compare(finder, callee.Method.Blocks[0], block, start, [], []);
+			Compare(finder, callee.Method.Blocks[0], block, start, new TermSubstitution(terms), []);
 			return finder.IsComplete ? Replace(finder.Arguments, finder.Variables, start, hidden) : null;
 		}
 	}
@@ -186,7 +186,7 @@ internal sealed class RegionMatcher
 	/// <summary>
 	/// Learns the arguments from a block of the callee and the place in the caller where its code should be, and from everything behind.
 	/// </summary>
-	private void Compare(ArgumentFinder finder, LiftedBlock original, LiftedBlock place, int position, Dictionary<Term, Term> values, HashSet<(int, int, int)> visited)
+	private void Compare(ArgumentFinder finder, LiftedBlock original, LiftedBlock place, int position, TermSubstitution values, HashSet<(int, int, int)> visited)
 	{
 		if (!visited.Add((original.Index, place.Index, position)))
 		{
@@ -242,16 +242,16 @@ internal sealed class RegionMatcher
 
 		Term Resolve(Term term)
 		{
-			return terms.Substitute(term, values);
+			return values.Apply(term);
 		}
 
 		void CompareNext(int index, BlockEdge edge, bool isRepeated)
 		{
 			LiftedBlock next = method.Blocks[edge.Target];
-			Dictionary<Term, Term> parameters = [];
+			TermSubstitution parameters = new(terms);
 			for (int i = 0; i < next.Parameters.Length; i++)
 			{
-				parameters.Add(next.Parameters[i], Resolve(edge.Arguments[i]));
+				parameters.Set(next.Parameters[i], Resolve(edge.Arguments[i]));
 			}
 			LiftedBlock current = callee.Method.Blocks[index];
 			// The effects of a block whose branch comes later in the caller were already compared.
@@ -278,7 +278,7 @@ internal sealed class RegionMatcher
 		IlPaths paths = new(terms, PathConditions.CreateInitial(terms, block.KnownConditions, before.KnownNonNull), MaximumPathCount);
 		while (paths.MoveNext())
 		{
-			EffectRecorder recorder = Repeat(start);
+			EffectRecorder recorder = before.Clone();
 			CalleeReplay replay = new(summaries, calls, method.Types, terms, recorder, paths.Conditions, paths.Decide, new KnownFrames(frames, method.Variables));
 			Dictionary<int, StructurePlace> places = InlinedCodeMatcher.CreatePlaces(method, Target, arguments);
 			BlockExitKind? ending = replay.Run(callee, arguments, places, t => InitializationRules.GetInitializedClass(method.Method, Target) != t, out Term? value);
@@ -331,7 +331,7 @@ internal sealed class RegionMatcher
 	/// </summary>
 	private InlinedRegion? PutCall(ImmutableArray<Term> arguments, ImmutableArray<CalleeFrame> frames, int start, EffectRecorder before, CalleeEvidence evidence, bool isQuiet, List<(RegionWalk Walk, Term? Value)> ends, int blockCount)
 	{
-		EffectRecorder changed = Repeat(start);
+		EffectRecorder changed = before.Clone();
 		long origin = start < block.Effects.Length ? block.Effects[start].Origin : (long)block.Address;
 		Term? result = changed.Call(origin, Target, arguments, evidence, frames, isQuiet);
 		RegionEnd region = new(method, block, before, changed, result);

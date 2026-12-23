@@ -50,12 +50,16 @@ internal sealed class EffectRecorder
 	private readonly HashSet<Term> nonNull;
 	private readonly HashSet<ManagedType> initialized;
 	private readonly HashSet<Term> refuted = [];
-	private readonly Dictionary<Term, List<Term>> typeTests = [];
+	private Dictionary<Term, List<Term>>? typeTests;
 	private Term memory;
 	private Term memoryBeforeStores;
 	private int firstStore;
 	private readonly List<(Term End, VariableUse Use)> epochs = [];
-	private int resultCount;
+
+	/// <summary>
+	/// The results so far. That of a <see cref="bool"/> is the single bit without its extension.
+	/// </summary>
+	private readonly List<Term> results = [];
 
 	/// <summary>
 	/// The effects so far, in order.
@@ -109,6 +113,41 @@ internal sealed class EffectRecorder
 		}
 		memory = terms.Memory(block, 0);
 		memoryBeforeStores = memory;
+	}
+
+	private EffectRecorder(EffectRecorder other)
+	{
+		terms = other.terms;
+		block = other.block;
+		effects = [.. other.effects];
+		nonNull = [.. other.nonNull];
+		initialized = [.. other.initialized];
+		refuted = [.. other.refuted];
+		typeTests = other.typeTests?.ToDictionary(p => p.Key, p => new List<Term>(p.Value));
+		memory = other.memory;
+		memoryBeforeStores = other.memoryBeforeStores;
+		firstStore = other.firstStore;
+		epochs = [.. other.epochs];
+		results = [.. other.results];
+		Way = other.Way;
+	}
+
+	/// <summary>
+	/// Makes a recorder that goes on from this point by itself.
+	/// </summary>
+	public EffectRecorder Clone()
+	{
+		return new EffectRecorder(this);
+	}
+
+	/// <summary>
+	/// Whether an effect so far has yielded a result.
+	/// </summary>
+	/// <param name="result">The result, without the extension of a <see cref="bool"/>.</param>
+	public bool HasResult(Term result)
+	{
+		int ordinal = (int)(result.Value & uint.MaxValue);
+		return ordinal < results.Count && results[ordinal] == result;
 	}
 
 	/// <summary>
@@ -288,7 +327,7 @@ internal sealed class EffectRecorder
 	/// <returns>The delegate.</returns>
 	public Term CacheLambda(long origin, ManagedType type, Term cache, Term instance, Term lambda)
 	{
-		Term result = terms.Result(block, resultCount++, type);
+		Term result = CreateResult(type);
 		effects.Add(new Effect(EffectKind.LambdaCache, origin, [cache, instance, lambda], type, null, RuntimeException.None, result, way: Way));
 		nonNull.Add(result);
 		StartEpoch(VariableUse.None);
@@ -464,13 +503,14 @@ internal sealed class EffectRecorder
 	/// </summary>
 	public IReadOnlyList<Term> GetTypeTests(Term reference)
 	{
-		return typeTests.TryGetValue(reference, out List<Term>? conditions) ? conditions : [];
+		return typeTests is not null && typeTests.TryGetValue(reference, out List<Term>? conditions) ? conditions : [];
 	}
 
 	private void Refute(Term condition)
 	{
 		if (refuted.Add(condition) && ConditionFacts.FindSubject(condition) is { } reference)
 		{
+			typeTests ??= [];
 			if (!typeTests.TryGetValue(reference, out List<Term>? conditions))
 			{
 				conditions = [];
@@ -512,7 +552,7 @@ internal sealed class EffectRecorder
 				throw new ArgumentException($"Argument {i} of {method} has {arguments[i].Width} bits.", nameof(arguments));
 			}
 		}
-		Term? result = method.ReturnType.Kind is ManagedTypeKind.Void ? null : terms.Result(block, resultCount++, method.ReturnType);
+		Term? result = method.ReturnType.Kind is ManagedTypeKind.Void ? null : CreateResult(method.ReturnType);
 		effects.Add(new Effect(kind, origin, arguments, null, method, RuntimeException.None, result, evidence, Way, frames));
 		if (evidence is not CalleeEvidence.InlinedValue)
 		{
@@ -521,9 +561,16 @@ internal sealed class EffectRecorder
 		return result;
 	}
 
+	private Term CreateResult(ManagedType type)
+	{
+		Term result = terms.Result(block, results.Count, type);
+		results.Add(result.Kind is TermKind.ZeroExtend ? result.Arguments[0] : result);
+		return result;
+	}
+
 	private Term Create(EffectKind kind, long origin, ImmutableArray<Term> arguments, ManagedType type, ManagedType resultType)
 	{
-		Term result = terms.Result(block, resultCount++, resultType);
+		Term result = CreateResult(resultType);
 		effects.Add(new Effect(kind, origin, arguments, type, null, RuntimeException.None, result, way: Way));
 		if (kind is not EffectKind.Box || !type.IsNullable)
 		{

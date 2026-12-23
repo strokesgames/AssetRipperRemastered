@@ -39,55 +39,55 @@ internal sealed class BodyPlanner : IBodyPlanner
 	/// <inheritdoc/>
 	public BodyPlan Plan(LiftedMethod method, bool isPlain = false)
 	{
-		IReadOnlySet<ManagedMethod> calls = CalleeReplay.FindCalls(method);
+		InlinedCallSearch search = new(CalleeReplay.FindCalls(method));
 		method = CachedLambdas.Apply(access, method);
 		for (int i = 0; i < MaximumInitializations; i++)
 		{
 			try
 			{
-				return Plan(method, calls, isPlain, false);
+				return Plan(method, search, isPlain, false);
 			}
 			catch (StubException exception) when (exception.Reason is StubReason.ClassInitializationWithoutSource)
 			{
 				// A call that explains only a part of the code can be in the way of one that explains all of it, so this looks at the code
 				// without the other calls first.
-				if (inlinedCalls.RestoreInitialization(method, calls, exception.Detail) is not { } restored)
+				if (inlinedCalls.RestoreInitialization(method, search, exception.Detail) is not { } restored)
 				{
 					break;
 				}
 				method = restored;
 			}
 		}
-		return Plan(method, calls, isPlain, true);
+		return Plan(method, search, isPlain, true);
 	}
 
-	private BodyPlan Plan(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, bool isPlain, bool restoresLate)
+	private BodyPlan Plan(LiftedMethod method, InlinedCallSearch search, bool isPlain, bool restoresLate)
 	{
-		method = EdgeConditions.Apply(InitializerCopies.Apply(inlinedCalls.Restore(method, calls)));
+		method = EdgeConditions.Apply(InitializerCopies.Apply(inlinedCalls.Restore(method, search)));
 		if (HandlerBuilder.TryCreate(model, method) is { } divided)
 		{
-			return Plan(divided.Method, calls, method.Blocks.Length, restoresLate, divided.Plan);
+			return Plan(divided.Method, search, method.Blocks.Length, restoresLate, divided.Plan);
 		}
 		if (!isPlain && IteratorDispatch.Apply(LoopConditions.Apply(SharedTails.Apply(method))) is { } changed && changed != method)
 		{
 			try
 			{
-				return Plan(changed, calls, method.Blocks.Length, restoresLate) with { HasChangedLoops = true };
+				return Plan(changed, search, method.Blocks.Length, restoresLate) with { HasChangedLoops = true };
 			}
 			catch (StubException)
 			{
 				// The blocks can stay as they are.
 			}
 		}
-		return Plan(method, calls, method.Blocks.Length, restoresLate);
+		return Plan(method, search, method.Blocks.Length, restoresLate);
 	}
 
 	/// <param name="method">The method.</param>
-	/// <param name="calls">The methods that the machine code calls.</param>
+	/// <param name="search">What was found about inlined calls.</param>
 	/// <param name="count">The number of blocks of the machine code. Those behind them have no counterpart there.</param>
 	/// <param name="restoresLate">Whether a class initialization without a source gets a call here.</param>
 	/// <param name="handlers">The <c>try</c> blocks, or null if there are none.</param>
-	private BodyPlan Plan(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, int count, bool restoresLate, HandlerPlan? handlers = null)
+	private BodyPlan Plan(LiftedMethod method, InlinedCallSearch search, int count, bool restoresLate, HandlerPlan? handlers = null)
 	{
 		LateChecks? checks = null;
 		int moves = 0;
@@ -111,7 +111,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 			}
 			catch (StubException exception) when (restoresLate && exception.Reason is StubReason.ClassInitializationWithoutSource && initializations++ < MaximumInitializations)
 			{
-				if (inlinedCalls.RestoreInitialization(method, calls, exception.Detail) is not { } restored)
+				if (inlinedCalls.RestoreInitialization(method, search, exception.Detail) is not { } restored)
 				{
 					throw;
 				}

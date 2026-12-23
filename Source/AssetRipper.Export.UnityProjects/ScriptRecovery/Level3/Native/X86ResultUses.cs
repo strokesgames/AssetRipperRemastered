@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using Iced.Intel;
+using System.Collections.Concurrent;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
@@ -8,6 +9,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// </summary>
 internal static class X86ResultUses
 {
+	/// <summary>
+	/// The widths that were found from the names of instructions, because making a name takes longer than everything else.
+	/// </summary>
+	private static readonly ConcurrentDictionary<Mnemonic, int> FloatWidths = new();
+
 	/// <summary>
 	/// How an instruction uses the result of a call, or null if it does not read it or only copies it.
 	/// </summary>
@@ -45,7 +51,11 @@ internal static class X86ResultUses
 	/// </summary>
 	private static int GetFloatWidth(Mnemonic mnemonic)
 	{
-		string name = mnemonic.ToString();
+		return FloatWidths.TryGetValue(mnemonic, out int width) ? width : FloatWidths.GetOrAdd(mnemonic, FindFloatWidth(mnemonic.ToString()));
+	}
+
+	private static int FindFloatWidth(string name)
+	{
 		if (name.StartsWith("Cvt", StringComparison.Ordinal))
 		{
 			// The type that a conversion reads comes first.

@@ -137,7 +137,8 @@ internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IR
 	public Term? ReadConstant(TermFactory terms, ulong address, int width)
 	{
 		int size = width / 8;
-		byte[] bytes = new byte[size];
+		Span<byte> bytes = stackalloc byte[TermFactory.MaximumWidth / 8];
+		bytes = bytes[..size];
 		if (!Image.IsReadOnly(address, size) || !Image.TryRead(address, bytes))
 		{
 			return null;

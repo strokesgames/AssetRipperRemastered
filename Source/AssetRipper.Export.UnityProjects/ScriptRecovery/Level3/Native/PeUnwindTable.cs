@@ -129,9 +129,13 @@ internal sealed class PeUnwindTable : IUnwindTable
 		UnwindEntry?[] result = new UnwindEntry?[raw.Count];
 		for (int i = 0; i < raw.Count; i++)
 		{
-			if (roots[i] == i)
+			if (roots[i] == i && !parts.ContainsKey(i))
 			{
-				List<int> members = [i, .. parts.GetValueOrDefault(i, [])];
+				result[i] = new UnwindEntry([ranges[i]], hasHandler[i], image.BaseAddress + raw[i].Information);
+			}
+			else if (roots[i] == i)
+			{
+				List<int> members = [i, .. parts[i]];
 				UnwindEntry entry = new([.. members.Select(m => ranges[m])], members.Any(m => hasHandler[m]), image.BaseAddress + raw[i].Information);
 				foreach (int member in members)
 				{

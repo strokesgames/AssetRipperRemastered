@@ -46,9 +46,11 @@ internal class EntryFactsTests
 	[Test]
 	public async Task TheClassOfAConstructorIsAlwaysInitialized()
 	{
+		SampleGame other = new();
+		other.Unit.Definition!.IsBeforeFieldInit = true;
+		bool before = EntryFacts.GetInitializedClasses(other.FindMethod("Unit", ".ctor")).IsEmpty;
 		TypeDefinition unit = game.Unit.Definition!;
 		unit.IsBeforeFieldInit = true;
-		bool before = EntryFacts.GetInitializedClasses(game.FindMethod("Unit", ".ctor")).IsEmpty;
 		unit.GetOrCreateStaticConstructor();
 
 		using (Assert.Multiple())

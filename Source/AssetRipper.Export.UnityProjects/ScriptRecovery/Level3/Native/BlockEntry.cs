@@ -58,10 +58,17 @@ internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, Imm
 		TermFactory terms = context.Terms;
 		NativeState state = context.CreateEmptyState();
 		Term?[] compared = new Term?[2];
-		foreach (IGrouping<StateLocation, KnownPart> group in Parts.GroupBy(p => p.Location))
+		for (int i = 0; i < Parts.Length;)
 		{
-			StateLocation location = group.Key;
-			Term value = GetValue(context, location, group, location.Width);
+			// The parts of a place follow each other.
+			StateLocation location = Parts[i].Location;
+			int end = i + 1;
+			while (end < Parts.Length && Parts[end].Location == location)
+			{
+				end++;
+			}
+			Term value = GetValue(context, location, Parts.AsSpan(i, end - i), location.Width);
+			i = end;
 			switch (location.Kind)
 			{
 				case StateLocationKind.General:
@@ -112,8 +119,12 @@ internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, Imm
 	/// <param name="location">The place.</param>
 	/// <param name="parts">What is known, from the lowest to the highest bits.</param>
 	/// <param name="width">The number of bits from the lower end that matter.</param>
-	public static Term GetValue(LiftingContext context, StateLocation location, IEnumerable<KnownPart> parts, int width)
+	public static Term GetValue(LiftingContext context, StateLocation location, ReadOnlySpan<KnownPart> parts, int width)
 	{
+		if (parts is [{ Low: 0 } whole] && whole.Value.Width == width)
+		{
+			return whole.Value;
+		}
 		List<Term> pieces = [];
 		int end = 0;
 		foreach (KnownPart part in parts)

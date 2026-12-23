@@ -274,10 +274,20 @@ internal sealed class InlinedCodeMatcher
 	private InlinedCode? FindPlace(ImmutableArray<Term> arguments, ImmutableArray<int> variables, Term used)
 	{
 		Dictionary<int, InlinedCode> places = [];
-		for (int position = IsHere ? hidden.Effect : 0; position <= hidden.Effect; position++)
+		int first = IsHere ? hidden.Effect : 0;
+		EffectRecorder before = Repeat(first);
+		for (int position = first; position <= hidden.Effect; position++)
 		{
-			EffectRecorder recorder = Repeat(position);
-			if (!CanCall(recorder, arguments) || Run(recorder, arguments, variables, out Term? value) is null || recorder.Effects.Count != position || value is null || !IsForm(used, value))
+			if (position > first)
+			{
+				EffectRepetition.Repeat(before, block.Effects[position - 1], block.Effects[position - 1].Arguments);
+			}
+			if (!CanCall(before, arguments))
+			{
+				continue;
+			}
+			EffectRecorder recorder = before.Clone();
+			if (Run(recorder, arguments, variables, out Term? value) is null || recorder.Effects.Count != position || value is null || !IsForm(used, value))
 			{
 				continue;
 			}
@@ -415,7 +425,6 @@ internal sealed class InlinedCodeMatcher
 	/// </summary>
 	public static bool Exist(ImmutableArray<Term> values, EffectRecorder recorder)
 	{
-		HashSet<Term> results = [.. recorder.Effects.Select(e => e.Result).OfType<Term>().Select(TermLeaves.Unwrap)];
 		HashSet<Term> visited = [];
 		UInt128 epoch = BlockTimeline.GetEpoch(recorder.Memory).Value;
 		return values.All(Exists);
@@ -424,7 +433,7 @@ internal sealed class InlinedCodeMatcher
 		{
 			return !visited.Add(term) || term.Kind switch
 			{
-				TermKind.Result => results.Contains(term),
+				TermKind.Result => recorder.HasResult(term),
 				TermKind.Memory => term.Value <= epoch,
 				_ => term.Arguments.All(Exists),
 			};

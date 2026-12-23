@@ -77,8 +77,15 @@ internal sealed class ControlFlowGraph
 		ImmutableArray<HandlerPart> parts = code.Handlers?.Parts ?? [];
 		readers = [.. code.Bytes.Select((b, i) => InstructionReader.Create(code.Processor, b, code.Ranges[i].Start)), .. parts.Select(p => new MovedInstructionReader(code.Processor, p))];
 		ranges = [.. code.Ranges, .. parts.Select(p => new CodeRange(p.Range.Start + p.Distance, p.Range.Length))];
-		List<NativeInstruction> instructions = [];
-		HashSet<ulong> decoded = [];
+		int size = 0;
+		foreach (ImmutableArray<byte> bytes in code.Bytes)
+		{
+			size += bytes.Length;
+		}
+		// An instruction has four bytes on average.
+		int capacity = int.Min(size, limits.Instructions * 4) / 4;
+		List<NativeInstruction> instructions = new(capacity);
+		HashSet<ulong> decoded = new(capacity);
 		HashSet<ulong> leaders = [code.Address];
 		Stack<ulong> pending = new([code.Address]);
 		foreach (NativeHandler handler in code.Handlers?.GetUsed() ?? [])

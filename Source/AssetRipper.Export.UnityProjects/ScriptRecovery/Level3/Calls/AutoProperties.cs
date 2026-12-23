@@ -44,7 +44,27 @@ internal static class AutoProperties
 	/// </summary>
 	public static bool IsAccessor(MethodDefinition method)
 	{
-		return method.DeclaringType is { } type && type.Fields.Any(f => FindAccessor(f, false) == method || FindAccessor(f, true) == method);
+		if (method.DeclaringType is not { } type)
+		{
+			return false;
+		}
+		foreach (PropertyDefinition property in type.Properties)
+		{
+			if (property.GetMethod != method && property.SetMethod != method)
+			{
+				continue;
+			}
+			// There is a field for a property with this name, and the first one is meant.
+			string name = $"<{property.Name}{Suffix}";
+			foreach (FieldDefinition field in type.Fields)
+			{
+				if (field.Name == name && field.IsStatic == method.IsStatic && Find(field) == property)
+				{
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/// <summary>

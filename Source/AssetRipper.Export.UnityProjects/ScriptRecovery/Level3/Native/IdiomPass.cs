@@ -65,7 +65,7 @@ internal sealed class IdiomPass
 		this.graph = graph;
 		this.memory = memory;
 		this.recorder = recorder;
-		throwBlocks = new ThrowBlocks(services, graph);
+		throwBlocks = graph == context.Graph ? context.ThrowBlocks : new ThrowBlocks(services, graph);
 	}
 
 	/// <summary>

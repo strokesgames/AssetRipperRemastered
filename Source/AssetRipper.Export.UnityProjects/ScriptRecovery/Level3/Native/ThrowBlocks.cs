@@ -22,6 +22,11 @@ internal sealed class ThrowBlocks
 	private readonly LifterServices services;
 	private readonly ControlFlowGraph graph;
 
+	/// <summary>
+	/// The answers so far. Every pass over the method asks for the same blocks.
+	/// </summary>
+	private readonly Dictionary<ulong, (RuntimeHelper? Helper, NativeInstruction? Call)> known = [];
+
 	public ThrowBlocks(LifterServices services, ControlFlowGraph graph)
 	{
 		this.services = services;
@@ -75,6 +80,19 @@ internal sealed class ThrowBlocks
 	/// <param name="address">The address.</param>
 	/// <param name="call">The call or jump that throws, if there is one.</param>
 	private RuntimeHelper? Find(ulong address, out NativeInstruction? call)
+	{
+		if (!known.TryGetValue(address, out (RuntimeHelper? Helper, NativeInstruction? Call) answer))
+		{
+			answer.Helper = Follow(address, out answer.Call);
+			known.Add(address, answer);
+		}
+		call = answer.Call;
+		return answer.Helper;
+	}
+
+	/// <param name="address">The address.</param>
+	/// <param name="call">The call or jump that throws, if there is one.</param>
+	private RuntimeHelper? Follow(ulong address, out NativeInstruction? call)
 	{
 		call = null;
 		HashSet<ulong> visited = [];

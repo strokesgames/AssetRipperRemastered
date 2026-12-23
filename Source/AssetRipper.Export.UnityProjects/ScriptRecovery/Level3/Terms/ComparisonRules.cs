@@ -108,6 +108,11 @@ internal static class ComparisonRules
 	/// </summary>
 	private static (Term, Term) Balance(TermFactory factory, Term a, Term b)
 	{
+		if (LinearSum.IsPart(a) ? b.IsConstant || LinearSum.IsPart(b) : a.IsConstant && LinearSum.IsPart(b))
+		{
+			// There is nothing to balance, only the order counts.
+			return b.IsConstant || (!a.IsConstant && a.Id < b.Id) ? (a, b) : (b, a);
+		}
 		int width = a.Width;
 		UInt128 minusOne = TermFactory.Mask(width);
 		LinearSum sum = new(factory, width);

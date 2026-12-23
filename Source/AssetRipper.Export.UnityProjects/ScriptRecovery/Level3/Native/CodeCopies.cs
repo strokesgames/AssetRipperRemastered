@@ -57,7 +57,18 @@ internal sealed class CodeCopies
 	/// <param name="address">The address of a function that is no managed method and has no role.</param>
 	public ImmutableArray<ulong> Find(ulong address)
 	{
-		return originals.GetOrAdd(address, a => GetKey(a) is { } key ? [.. methodsByKey.Value[key].Where(m => AreSame(a, m))] : []);
+		return originals.GetOrAdd(address, FindOriginals);
+	}
+
+	private ImmutableArray<ulong> FindOriginals(ulong address)
+	{
+		if (GetKey(address) is not { } key)
+		{
+			return [];
+		}
+		// The function is compared with many others, but it is read only once.
+		Dictionary<ulong, ControlFlowGraph?> graphs = [];
+		return [.. methodsByKey.Value[key].Where(m => new Comparison(this, graphs).AreSame(address, m, 0))];
 	}
 
 	/// <summary>
@@ -65,7 +76,7 @@ internal sealed class CodeCopies
 	/// </summary>
 	public bool AreSame(ulong first, ulong second)
 	{
-		return new Comparison(this).AreSame(first, second, 0);
+		return new Comparison(this, []).AreSame(first, second, 0);
 	}
 
 	/// <summary>
@@ -132,7 +143,7 @@ internal sealed class CodeCopies
 	/// <summary>
 	/// The comparison of two functions and of what they call.
 	/// </summary>
-	private sealed class Comparison(CodeCopies owner)
+	private sealed class Comparison(CodeCopies owner, Dictionary<ulong, ControlFlowGraph?> graphs)
 	{
 		private readonly HashSet<(ulong, ulong)> assumed = [];
 		private readonly Dictionary<ulong, ulong> flags = [];
@@ -145,7 +156,7 @@ internal sealed class CodeCopies
 			{
 				return true;
 			}
-			if (depth > MaximumDepth || owner.Read(first) is not { } a || owner.Read(second) is not { } b || a.Blocks.Count != b.Blocks.Count)
+			if (depth > MaximumDepth || Read(first) is not { } a || Read(second) is not { } b || a.Blocks.Count != b.Blocks.Count)
 			{
 				return false;
 			}
@@ -158,6 +169,16 @@ internal sealed class CodeCopies
 				return new Arm64CodeComparison(a, b, (x, y) => AreSame(x, y, depth + 1), IsSameFlag).AreSame();
 			}
 			return a.Blocks.Zip(b.Blocks).All(p => p.First.Instructions.Zip(p.Second.Instructions).All(i => i is (X86Instruction x, X86Instruction y) && AreSame(a, x, b, y, depth)));
+		}
+
+		private ControlFlowGraph? Read(ulong address)
+		{
+			if (!graphs.TryGetValue(address, out ControlFlowGraph? graph))
+			{
+				graph = owner.Read(address);
+				graphs.Add(address, graph);
+			}
+			return graph;
 		}
 
 		private bool AreSame(ControlFlowGraph a, X86Instruction firstInstruction, ControlFlowGraph b, X86Instruction secondInstruction, int depth)

@@ -38,7 +38,7 @@ internal sealed class FinalParameters
 		BlockEntry entry = blocks[index].Entry!;
 		List<BlockParameter> parameters = [];
 		Dictionary<Term, Term> whole = [];
-		Dictionary<Term, List<KnownPart>> divided = [];
+		Dictionary<Term, KnownPart[]> divided = [];
 		foreach (BlockParameter parameter in entry.Parameters)
 		{
 			List<KnownPart> pieces = [];
@@ -59,7 +59,7 @@ internal sealed class FinalParameters
 					pieces.Add(new KnownPart(parameter.Source, low, value));
 				}
 			}
-			divided.Add(parameter.Symbol, pieces);
+			divided.Add(parameter.Symbol, [.. pieces]);
 		}
 		List<BlockParameter> tested = [];
 		foreach (BlockParameter parameter in entry.Parameters.Where(demand.IsOnlyTested))
@@ -76,7 +76,7 @@ internal sealed class FinalParameters
 		Dictionary<Term, Term> incomplete = new(replacements);
 		foreach (BlockParameter parameter in entry.Parameters)
 		{
-			if (divided[parameter.Symbol] is { Count: > 0 } pieces)
+			if (divided[parameter.Symbol] is { Length: > 0 } pieces)
 			{
 				incomplete.Add(parameter.Symbol, BlockEntry.GetValue(context, parameter.Source, pieces, parameter.Symbol.Width));
 			}
@@ -122,7 +122,15 @@ internal sealed class FinalParameters
 		{
 			if (!results.TryGetValue(term, out bool result))
 			{
-				result = context.IsPortable(term) || known.ContainsKey(term) || (term.Kind is not TermKind.Symbol && !term.Arguments.IsEmpty && term.Arguments.All(a => CanKeep(a, known, results)));
+				result = context.IsPortable(term) || known.ContainsKey(term);
+				if (!result && term.Kind is not TermKind.Symbol && !term.Arguments.IsEmpty)
+				{
+					result = true;
+					for (int i = 0; result && i < term.Arguments.Length; i++)
+					{
+						result = CanKeep(term.Arguments[i], known, results);
+					}
+				}
 				results.Add(term, result);
 			}
 			return result;

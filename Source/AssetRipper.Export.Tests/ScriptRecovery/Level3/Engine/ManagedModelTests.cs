@@ -240,6 +240,30 @@ internal class ManagedModelTests
 		await Assert.That(exception!.Reason).IsEqualTo(StubReason.UnresolvedMetadata);
 	}
 
+	/// <summary>
+	/// Whoever looks for an interface and finds it before the missing one gets an answer, no matter how often it was asked.
+	/// </summary>
+	[Test]
+	public async Task AMissingInterfaceDoesNotHideTheOnesBeforeIt()
+	{
+		TypeDefinition known = new(null, "IKnown", TypeAttributes.Interface | TypeAttributes.Abstract | TypeAttributes.Public);
+		game.Scripts.TopLevelTypes.Add(known);
+		ManagedType knownType = game.Model.GetManagedType(known);
+		TypeDefinition unit = game.Unit.Definition!;
+		unit.Interfaces.Add(new InterfaceImplementation(known));
+		unit.Interfaces.Add(new InterfaceImplementation(new TypeReference(game.Scripts, new AssemblyReference(game.Scripts.Assembly!), "Missing", "IType")));
+
+		using (Assert.Multiple())
+		{
+			for (int i = 0; i < 2; i++)
+			{
+				await Assert.That(game.Model.GetInterfaces(game.Unit).First()).IsSameReferenceAs(knownType);
+				await Assert.That(() => game.Model.GetInterfaces(game.Unit).Count()).Throws<StubException>();
+				await Assert.That(game.Model.IsAssignable(game.Unit, knownType)).IsTrue();
+			}
+		}
+	}
+
 	[Test]
 	public async Task ThreadsGetTheSameObjects()
 	{

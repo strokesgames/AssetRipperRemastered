@@ -26,7 +26,14 @@ internal static class TermRules
 	/// </summary>
 	public static Term Substitute(TermFactory factory, Term term, IReadOnlyDictionary<Term, Term> replacements)
 	{
-		return Substitute(factory, term, replacements, []);
+		// A term is created after its parts, so one that is older than everything that is replaced stays as it is.
+		int oldest = int.MaxValue;
+		foreach (Term original in replacements.Keys)
+		{
+			oldest = int.Min(oldest, original.Id);
+		}
+		Dictionary<Term, Term>? results = null;
+		return Substitute(factory, term, replacements, oldest, ref results);
 	}
 
 	/// <summary>
@@ -124,8 +131,12 @@ internal static class TermRules
 		}
 	}
 
-	private static Term Substitute(TermFactory factory, Term term, IReadOnlyDictionary<Term, Term> replacements, Dictionary<Term, Term> results)
+	private static Term Substitute(TermFactory factory, Term term, IReadOnlyDictionary<Term, Term> replacements, int oldest, ref Dictionary<Term, Term>? results)
 	{
+		if (term.Id < oldest)
+		{
+			return term;
+		}
 		if (replacements.TryGetValue(term, out Term? replacement))
 		{
 			return replacement.Width == term.Width
@@ -136,6 +147,7 @@ internal static class TermRules
 		{
 			return term;
 		}
+		results ??= [];
 		if (!results.TryGetValue(term, out Term? result))
 		{
 			// Most terms stay as they are, and then nothing is allocated.
@@ -143,7 +155,7 @@ internal static class TermRules
 			Term[]? changed = null;
 			for (int i = 0; i < arguments.Length; i++)
 			{
-				Term argument = Substitute(factory, arguments[i], replacements, results);
+				Term argument = Substitute(factory, arguments[i], replacements, oldest, ref results);
 				if (changed is null && argument != arguments[i])
 				{
 					changed = [.. arguments];

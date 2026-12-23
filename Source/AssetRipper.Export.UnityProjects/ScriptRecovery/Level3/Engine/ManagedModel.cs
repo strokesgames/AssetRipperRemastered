@@ -24,6 +24,11 @@ internal sealed class ManagedModel
 	private readonly ConcurrentDictionary<GenericParameter, ManagedType> unknownParameters = new();
 	private readonly Lazy<ManagedMethod?> getTypeFromHandle;
 	private readonly Lazy<MethodDefinition?> compareExchange;
+	private readonly ConcurrentDictionary<ManagedType, ManagedType?> baseTypes = new();
+	private readonly ConcurrentDictionary<ManagedType, ManagedType[]> interfaces = new();
+	private ManagedType? objectType;
+	private ManagedType? stringType;
+	private ManagedType? arrayType;
 	private ManagedType? exceptionType;
 
 	/// <summary>
@@ -34,7 +39,7 @@ internal sealed class ManagedModel
 	/// <summary>
 	/// The type <see cref="object"/>.
 	/// </summary>
-	public ManagedType ObjectType => GetManagedType(Context.CorLibTypeFactory.Object);
+	public ManagedType ObjectType => objectType ??= GetManagedType(Context.CorLibTypeFactory.Object);
 
 	/// <summary>
 	/// The type <see cref="int"/>.
@@ -44,7 +49,12 @@ internal sealed class ManagedModel
 	/// <summary>
 	/// The type <see cref="string"/>.
 	/// </summary>
-	public ManagedType StringType => GetManagedType(Context.CorLibTypeFactory.String);
+	public ManagedType StringType => stringType ??= GetManagedType(Context.CorLibTypeFactory.String);
+
+	/// <summary>
+	/// The type <see cref="Array"/>, or null if the game does not have it.
+	/// </summary>
+	public ManagedType? ArrayType => arrayType ??= FindArrayType();
 
 	/// <summary>
 	/// The method <see cref="Type.GetTypeFromHandle"/>, or null if the core library has none.
@@ -186,6 +196,16 @@ internal sealed class ManagedModel
 	/// </remarks>
 	public ManagedType? GetBaseType(ManagedType type)
 	{
+		if (!baseTypes.TryGetValue(type, out ManagedType? result))
+		{
+			result = FindBaseType(type);
+			baseTypes.TryAdd(type, result);
+		}
+		return result;
+	}
+
+	private ManagedType? FindBaseType(ManagedType type)
+	{
 		if (type.Parameter is not null)
 		{
 			return GetConstraints(type).FirstOrDefault(c => c.Definition is not { IsInterface: true }) ?? ObjectType;
@@ -196,7 +216,27 @@ internal sealed class ManagedModel
 	/// <summary>
 	/// The interfaces that a type names itself, with its generic arguments applied. Those of its base types are not among them.
 	/// </summary>
+	/// <remarks>
+	/// If one of them does not resolve, those before it are still returned.
+	/// </remarks>
 	public IEnumerable<ManagedType> GetInterfaces(ManagedType type)
+	{
+		if (!interfaces.TryGetValue(type, out ManagedType[]? result))
+		{
+			try
+			{
+				result = [.. FindInterfaces(type)];
+			}
+			catch (StubException)
+			{
+				return FindInterfaces(type);
+			}
+			interfaces.TryAdd(type, result);
+		}
+		return result;
+	}
+
+	private IEnumerable<ManagedType> FindInterfaces(ManagedType type)
 	{
 		foreach (ManagedType constraint in GetConstraints(type).Where(c => c.Definition is { IsInterface: true }))
 		{
@@ -323,6 +363,12 @@ internal sealed class ManagedModel
 		ManagedType instance = GetDefinedType(owner, [.. owner.GenericParameters.Select(GetSharedReference)]);
 		ImmutableArray<ManagedType> methodArguments = method is null ? [] : [.. method.GenericParameters.Select(GetSharedReference)];
 		return parameter.Constraints.Select(c => c.Constraint).OfType<ITypeDefOrRef>().Select(c => Convert(c, instance, methodArguments));
+	}
+
+	private ManagedType? FindArrayType()
+	{
+		TypeDefinition? definition = ObjectType.Definition!.DeclaringModule!.TopLevelTypes.FirstOrDefault(t => t.Name?.Value == "Array" && t.Namespace?.Value == "System");
+		return definition is null ? null : GetManagedType(definition);
 	}
 
 	private ManagedType Convert(ITypeDefOrRef type, ManagedType? owner, ImmutableArray<ManagedType> methodArguments)

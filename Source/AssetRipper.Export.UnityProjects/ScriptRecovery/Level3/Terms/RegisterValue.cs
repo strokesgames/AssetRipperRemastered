@@ -17,6 +17,16 @@ internal struct RegisterValue
 	/// </summary>
 	public readonly bool IsUnread => value is null;
 
+	/// <summary>
+	/// Whether the value certainly has no undefined part.
+	/// </summary>
+	public readonly bool IsDefined => value is not null && !value.Contains(TermContents.Undefined);
+
+	/// <summary>
+	/// Whether the value has no defined part.
+	/// </summary>
+	public readonly bool IsUndefined => value is null or { Kind: TermKind.Undefined };
+
 	public RegisterValue(Term value)
 	{
 		this.value = value;

@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
@@ -92,7 +93,7 @@ internal static class SliceRules
 				return BitwiseRules.Xor(factory, width, ExtractAll(factory, a, low, width).AsSpan(), (a.Value >> low) & TermFactory.Mask(width));
 			case TermKind.IfThenElse:
 				return factory.IfThenElse(a.Arguments[0], factory.Extract(a.Arguments[1], low, width), factory.Extract(a.Arguments[2], low, width));
-			case TermKind.Linear when a.Factors.All(f => (f & TermFactory.Mask(low)) == UInt128.Zero):
+			case TermKind.Linear when HasNoLowBits(a.Factors, low):
 				return ExtractLinear(factory, a, low, width);
 			case TermKind.Multiply when low == 0:
 				return ArithmeticRules.Multiply(factory, width, ExtractAll(factory, a, low, width));
@@ -112,10 +113,11 @@ internal static class SliceRules
 		{
 			return parts[0];
 		}
-		int width = parts.Sum(p => p.Width);
+		int width = 0;
 		List<Term> merged = [];
 		foreach (Term part in parts)
 		{
+			width += part.Width;
 			Append(factory, merged, part);
 		}
 		if (merged.Count == 1)
@@ -141,7 +143,24 @@ internal static class SliceRules
 
 	private static ImmutableArray<Term> ExtractAll(TermFactory factory, Term a, int low, int width)
 	{
-		return [.. a.Arguments.Select(argument => factory.Extract(argument, low, width))];
+		Term[] parts = new Term[a.Arguments.Length];
+		for (int i = 0; i < parts.Length; i++)
+		{
+			parts[i] = factory.Extract(a.Arguments[i], low, width);
+		}
+		return ImmutableCollectionsMarshal.AsImmutableArray(parts);
+	}
+
+	private static bool HasNoLowBits(ImmutableArray<UInt128> factors, int count)
+	{
+		foreach (UInt128 factor in factors)
+		{
+			if ((factor & TermFactory.Mask(count)) != UInt128.Zero)
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static Term ExtractExtended(TermFactory factory, Term inner, int low, int width, bool isSigned)

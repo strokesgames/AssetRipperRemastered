@@ -45,14 +45,19 @@ internal sealed class InlinedCallFinder
 	/// Replaces all code that uses members that the source cannot name, as far as there are calls for it.
 	/// </summary>
 	/// <param name="method">The method.</param>
-	/// <param name="calls">The methods that its machine code calls.</param>
+	/// <param name="search">What was already found in the method.</param>
 	/// <returns>The method itself if nothing was found.</returns>
-	public LiftedMethod Restore(LiftedMethod method, IReadOnlySet<ManagedMethod> calls)
+	public LiftedMethod Restore(LiftedMethod method, InlinedCallSearch search)
+	{
+		return search.GetRestored(method, () => RestoreAll(method, search));
+	}
+
+	private LiftedMethod RestoreAll(LiftedMethod method, InlinedCallSearch search)
 	{
 		EmissionRules rules = new(model, access, method.Method);
 		for (int i = 0; i < MaximumCalls; i++)
 		{
-			if (ReplaceNext(method, calls, rules) is not { } changed)
+			if (ReplaceNext(method, search, rules) is not { } changed)
 			{
 				break;
 			}
@@ -65,10 +70,10 @@ internal sealed class InlinedCallFinder
 	/// Replaces the code behind the initialization of a class by the call that has caused it.
 	/// </summary>
 	/// <param name="method">The method.</param>
-	/// <param name="calls">The methods that its machine code calls.</param>
+	/// <param name="search">What was already found in the method.</param>
 	/// <param name="type">The name of the class that is initialized for no visible reason.</param>
 	/// <returns>The new method, or null if there is no such call.</returns>
-	public LiftedMethod? RestoreInitialization(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, string? type)
+	public LiftedMethod? RestoreInitialization(LiftedMethod method, InlinedCallSearch search, string? type)
 	{
 		if (method.Method is { IsStatic: true, Definition.IsConstructor: true } && method.Method.Owner.ToString() == type)
 		{
@@ -85,7 +90,7 @@ internal sealed class InlinedCallFinder
 				if (!isExplained && block.Effects[i] is { Kind: EffectKind.ClassInitialization, Type: { } initialized } && initialized.ToString() == type)
 				{
 					HiddenMember hidden = new(block.Index, i + 1, initialized, initialized);
-					return Replace(method, calls, rules, hidden);
+					return Replace(method, search, rules, hidden);
 				}
 			}
 		}
@@ -102,16 +107,16 @@ internal sealed class InlinedCallFinder
 	/// The members that a method uses are often used by smaller methods, too. If those came first, they would be in the way of the larger
 	/// one, and nothing would explain the rest of its code.
 	/// </remarks>
-	private LiftedMethod? ReplaceNext(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, EmissionRules rules)
+	private LiftedMethod? ReplaceNext(LiftedMethod method, InlinedCallSearch search, EmissionRules rules)
 	{
 		using IEnumerator<HiddenMember> places = HiddenMember.FindAll(model, rules, method).GetEnumerator();
 		Queue<HiddenMember> open = [];
 		while (open.Count > 0 || places.MoveNext())
 		{
 			HiddenMember place = open.Count > 0 ? open.Dequeue() : places.Current;
-			InlinedCode? code = FindBest(method, calls, rules, place);
+			InlinedCode? code = FindBest(method, search, rules, place);
 			// A getter only explains the value, but a method that leaves everything else as it is does not say more than that.
-			if ((code is null || code.Start == code.End) && FindBestRegion(method, calls, rules, place) is { } region
+			if ((code is null || code.Start == code.End) && FindBestRegion(method, search, rules, place) is { } region
 				&& (code is null || region.BlockCount > 1 || HiddenMember.FindAll(model, rules, region.Method).Count() + 1 < HiddenMember.FindAll(model, rules, method).Count()))
 			{
 				return region.Method;
@@ -126,7 +131,7 @@ internal sealed class InlinedCallFinder
 			}
 			foreach (HiddenMember next in open.TakeWhile(h => h.Block == code.Block))
 			{
-				if (FindBest(method, calls, rules, next) is { } larger && larger.IsAround(code))
+				if (FindBest(method, search, rules, next) is { } larger && larger.IsAround(code))
 				{
 					code = larger;
 				}
@@ -139,21 +144,21 @@ internal sealed class InlinedCallFinder
 		return null;
 	}
 
-	private LiftedMethod? Replace(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, EmissionRules rules, HiddenMember hidden)
+	private LiftedMethod? Replace(LiftedMethod method, InlinedCallSearch search, EmissionRules rules, HiddenMember hidden)
 	{
-		return FindBest(method, calls, rules, hidden) is { } code ? CallInsertion.Insert(method, code) : FindBestRegion(method, calls, rules, hidden)?.Method;
+		return FindBest(method, search, rules, hidden) is { } code ? CallInsertion.Insert(method, code) : FindBestRegion(method, search, rules, hidden)?.Method;
 	}
 
 	/// <summary>
 	/// The call of a method with branches that explains the most.
 	/// </summary>
-	private InlinedRegion? FindBestRegion(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, EmissionRules rules, HiddenMember hidden)
+	private InlinedRegion? FindBestRegion(LiftedMethod method, InlinedCallSearch search, EmissionRules rules, HiddenMember hidden)
 	{
 		InlinedRegion? best = null;
 		bool isAmbiguous = false;
 		foreach (CalleeMeaning callee in FindCandidates(method, hidden))
 		{
-			if (RegionMatcher.Find(method, rules, summaries, calls, hidden, callee) is not { } found)
+			if (RegionMatcher.Find(method, rules, summaries, search.Calls, hidden, callee) is not { } found)
 			{
 				continue;
 			}
@@ -179,13 +184,18 @@ internal sealed class InlinedCallFinder
 	/// then. The names of the class library and the engine are known, for example <c>Rect.x</c> and <c>Rect.xMin</c>, and there the one
 	/// that the type declares first is taken.
 	/// </remarks>
-	private InlinedCode? FindBest(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, EmissionRules rules, HiddenMember hidden)
+	private InlinedCode? FindBest(LiftedMethod method, InlinedCallSearch search, EmissionRules rules, HiddenMember hidden)
+	{
+		return search.GetCode(method.Blocks[hidden.Block], hidden, () => FindBestAnew(method, search, rules, hidden));
+	}
+
+	private InlinedCode? FindBestAnew(LiftedMethod method, InlinedCallSearch search, EmissionRules rules, HiddenMember hidden)
 	{
 		InlinedCode? best = null;
 		bool isAmbiguous = false;
 		foreach (CalleeMeaning callee in FindCandidates(method, hidden))
 		{
-			if (InlinedCodeMatcher.Find(method, rules, summaries, calls, hidden, callee) is not { } found)
+			if (InlinedCodeMatcher.Find(method, rules, summaries, search.Calls, hidden, callee) is not { } found)
 			{
 				continue;
 			}

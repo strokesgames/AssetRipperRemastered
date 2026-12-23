@@ -21,7 +21,7 @@ internal sealed class RegionWalk
 	private EffectRecorder original;
 	private readonly HashSet<int> passed;
 	private readonly List<RegionWalk> stops = [];
-	private Dictionary<Term, Term> values;
+	private TermSubstitution values;
 
 	/// <summary>
 	/// The block in which the walk is.
@@ -50,11 +50,11 @@ internal sealed class RegionWalk
 	public RegionWalk(LiftedMethod method, int start, PathConditions conditions)
 	{
 		passed = [];
-		values = [];
 		this.method = method;
 		this.start = start;
 		this.conditions = conditions;
 		terms = method.Terms;
+		values = new TermSubstitution(terms);
 		Block = method.Blocks[start];
 		recorder = CreateRecorder(Block);
 		original = CreateRecorder(Block);
@@ -71,7 +71,7 @@ internal sealed class RegionWalk
 		recorder = other.recorder;
 		original = other.original;
 		passed = [.. other.passed];
-		values = new Dictionary<Term, Term>(other.values);
+		values = other.values.Clone();
 		Block = other.Block;
 		Effect = other.Effect;
 		BlockCount = other.BlockCount;
@@ -137,7 +137,7 @@ internal sealed class RegionWalk
 	/// </summary>
 	public Term Substitute(Term term)
 	{
-		return terms.Substitute(term, values);
+		return values.Apply(term);
 	}
 
 	/// <summary>
@@ -179,7 +179,7 @@ internal sealed class RegionWalk
 	{
 		return effect.Kind switch
 		{
-			EffectKind.NullCheck => recorder.KnownNonNull.Contains(terms.Substitute(effect.Arguments[0], values)) || conditions.IsNotNull(terms.Substitute(effect.Arguments[0], values)),
+			EffectKind.NullCheck => recorder.KnownNonNull.Contains(values.Apply(effect.Arguments[0])) || conditions.IsNotNull(values.Apply(effect.Arguments[0])),
 			EffectKind.ClassInitialization => recorder.InitializedClasses.Contains(effect.Type!),
 			_ => false,
 		};
@@ -198,16 +198,16 @@ internal sealed class RegionWalk
 
 	private void Repeat(Effect effect)
 	{
-		ImmutableArray<Term> arguments = [.. effect.Arguments.Select(a => terms.Substitute(a, values))];
+		ImmutableArray<Term> arguments = [.. effect.Arguments.Select(values.Apply)];
 		Term? result = EffectRepetition.Repeat(original, effect, effect.Arguments);
 		Term? here = EffectRepetition.Repeat(recorder, effect, arguments);
 		if (result is not null && here is not null)
 		{
-			values[TermLeaves.Unwrap(result)] = TermLeaves.Unwrap(here);
+			values.Set(TermLeaves.Unwrap(result), TermLeaves.Unwrap(here));
 		}
 		if (original.Memory.Kind is TermKind.Memory)
 		{
-			values[original.Memory] = recorder.Memory;
+			values.Set(original.Memory, recorder.Memory);
 		}
 		Effect++;
 	}
@@ -237,14 +237,14 @@ internal sealed class RegionWalk
 	{
 		passed.Add(Block.Index);
 		LiftedBlock next = method.Blocks[edge.Target];
-		Dictionary<Term, Term> parameters = [];
+		TermSubstitution parameters = new(terms);
 		for (int i = 0; i < next.Parameters.Length; i++)
 		{
-			parameters.Add(next.Parameters[i], terms.Substitute(edge.Arguments[i], values));
+			parameters.Set(next.Parameters[i], values.Apply(edge.Arguments[i]));
 		}
 		Block = next;
 		original = CreateRecorder(next);
-		parameters[original.Memory] = recorder.Memory;
+		parameters.Set(original.Memory, recorder.Memory);
 		values = parameters;
 		Effect = 0;
 		BlockCount++;

@@ -27,6 +27,11 @@ internal sealed class TermSubstitution
 	private readonly HashSet<Term> leaves = [];
 
 	/// <summary>
+	/// The lowest number of a term that is replaced. A term is created after its parts, so an older one stays as it is.
+	/// </summary>
+	private int oldest = int.MaxValue;
+
+	/// <summary>
 	/// Whether nothing is replaced yet.
 	/// </summary>
 	public bool IsEmpty => replacements.Count == 0;
@@ -48,7 +53,9 @@ internal sealed class TermSubstitution
 	/// </summary>
 	public TermSubstitution Clone()
 	{
-		return new TermSubstitution(factory, new Dictionary<Term, Term>(replacements));
+		TermSubstitution clone = new(factory, new Dictionary<Term, Term>(replacements));
+		clone.oldest = oldest;
+		return clone;
 	}
 
 	/// <summary>
@@ -68,11 +75,12 @@ internal sealed class TermSubstitution
 	{
 		bool isNew = !replacements.TryGetValue(term, out Term? previous);
 		previous ??= results.GetValueOrDefault(term) ?? (leaves.Contains(term) ? term : null);
-		// The result of a term that was looked at is a part of other results.
-		if (previous is not null && previous != replacement)
+		// The result of a term that was looked at is a part of other results. Nobody has noted whether an older one was.
+		if (previous is not null ? previous != replacement : term.Id < oldest)
 		{
 			results.Clear();
 			leaves.Clear();
+			oldest = int.Min(oldest, term.Id);
 		}
 		if (isNew || previous != replacement)
 		{
@@ -87,7 +95,7 @@ internal sealed class TermSubstitution
 	/// <exception cref="StubException">The method exceeds a limit.</exception>
 	public Term Apply(Term term)
 	{
-		if (replacements.Count == 0)
+		if (term.Id < oldest)
 		{
 			return term;
 		}

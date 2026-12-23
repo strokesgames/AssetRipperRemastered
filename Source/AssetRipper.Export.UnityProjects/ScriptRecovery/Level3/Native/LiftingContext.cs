@@ -18,6 +18,7 @@ internal sealed class LiftingContext
 	private readonly Dictionary<StateLocation, Term> undefined = [];
 	private readonly Dictionary<Term, bool> portable = [];
 	private readonly HashSet<Term> undefinedOnEntry;
+	private NativeState? emptyState;
 
 	/// <summary>
 	/// What is known about the game.
@@ -80,6 +81,11 @@ internal sealed class LiftingContext
 	public FlowOrder Order { get; }
 
 	/// <summary>
+	/// The blocks of the method that only throw an exception.
+	/// </summary>
+	public ThrowBlocks ThrowBlocks { get; }
+
+	/// <summary>
 	/// The registers and the stack when the method starts.
 	/// </summary>
 	public MethodEntry Entry { get; }
@@ -140,6 +146,7 @@ internal sealed class LiftingContext
 		Method = method;
 		Graph = graph;
 		Order = order;
+		ThrowBlocks = new ThrowBlocks(services, graph);
 		Decisions = decisions;
 		Variables = new FrameVariables(terms);
 		Separations = separations ?? new HashSet<ulong>();
@@ -159,7 +166,11 @@ internal sealed class LiftingContext
 	/// </summary>
 	public NativeState CreateEmptyState()
 	{
-		return Entry.CreateEmptyState(GetUndefined);
+		emptyState ??= Entry.CreateEmptyState(GetUndefined);
+		NativeState result = emptyState.Clone();
+		// Nobody knows whether two blocks begin with the same flags.
+		result.Flags = NativeFlags.CreateUndefined(Terms);
+		return result;
 	}
 
 	/// <summary>
@@ -197,10 +208,22 @@ internal sealed class LiftingContext
 			TermKind.Symbol or TermKind.Result or TermKind.Memory => false,
 			TermKind.Undefined => undefinedOnEntry.Contains(term),
 			TermKind.Runtime => term.Tag is RuntimeValue value && IsPortable(value),
-			_ => term.Arguments.All(IsPortable),
+			_ => AreAllPortable(term.Arguments),
 		};
 		portable.Add(term, result);
 		return result;
+	}
+
+	private bool AreAllPortable(ImmutableArray<Term> values)
+	{
+		foreach (Term value in values)
+		{
+			if (!IsPortable(value))
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private bool IsPortable(RuntimeValue value)

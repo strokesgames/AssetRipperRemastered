@@ -30,6 +30,13 @@ internal sealed class BlockJoin
 	private readonly List<KnownPart> parts = [];
 	private readonly List<(BlockParameter Parameter, Term[] Values)> parameters = [];
 
+	// What is replaced to look at facts, once the parameters are known.
+	private TermSubstitution? withoutLoads;
+	private TermSubstitution? withLoads;
+	private TermSubstitution[]? valuesOnWays;
+	private readonly HashSet<Term> memoriesFound = [];
+	private readonly Dictionary<Term, bool> own = [];
+
 	private BlockJoin(LiftingContext context, int block, ImmutableArray<BlockWay> ways, BlockEntry? previous, bool canReadAgain)
 	{
 		this.canReadAgain = canReadAgain;
@@ -101,8 +108,8 @@ internal sealed class BlockJoin
 		}
 		for (; width >= 8; width /= 2)
 		{
-			Term[] low = [.. values.Select(v => terms.Truncate(v, width))];
-			Term? value = Array.TrueForAll(low, v => v == low[0]) && context.IsPortable(low[0]) ? low[0]
+			Term[] low = Truncate(values, width);
+			Term? value = AreEqual(low) && context.IsPortable(low[0]) ? low[0]
 				: canReadAgain && FindInMemory(low) is { } current ? current
 				: Array.Exists(low, v => v.Contains(TermContents.Inexpressible)) ? null
 				: AddParameter(location, low, width);
@@ -113,6 +120,35 @@ internal sealed class BlockJoin
 			}
 		}
 		return false;
+	}
+
+	/// <summary>
+	/// The lower bits of some values, which can be the values themselves. Nobody may change the result.
+	/// </summary>
+	private Term[] Truncate(Term[] values, int width)
+	{
+		Term[] result = values;
+		for (int i = 0; i < values.Length; i++)
+		{
+			if (values[i].Width != width)
+			{
+				result = result == values ? [.. values] : result;
+				result[i] = terms.Truncate(values[i], width);
+			}
+		}
+		return result;
+	}
+
+	private static bool AreEqual(Term[] values)
+	{
+		foreach (Term value in values)
+		{
+			if (value != values[0])
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/// <summary>
@@ -163,7 +199,7 @@ internal sealed class BlockJoin
 	private Term? AddParameter(StateLocation location, Term[] values, int width)
 	{
 		(int narrow, bool isSigned) = FindExtension(values, width);
-		Term[] arguments = [.. values.Select(v => terms.Truncate(v, narrow))];
+		Term[] arguments = Truncate(values, narrow);
 		foreach ((BlockParameter known, Term[] others) in parameters)
 		{
 			if (others.AsSpan().SequenceEqual(arguments))
@@ -230,6 +266,7 @@ internal sealed class BlockJoin
 	/// </remarks>
 	private void RelatePlaces()
 	{
+		Term?[]?[] expandedNumbers = new Term?[parameters.Count][];
 		for (int i = 0; i < parts.Count; i++)
 		{
 			KnownPart part = parts[i];
@@ -237,10 +274,13 @@ internal sealed class BlockJoin
 			{
 				continue;
 			}
-			Term[] values = [.. own.Values.Select(v => Extend(part.Value, own.Parameter.Symbol, v))];
-			foreach ((BlockParameter number, Term[] counts) in parameters)
+			Term[] values = Extend(part.Value, own.Parameter.Symbol, own.Values);
+			Term?[] expandedValues = new Term?[ways.Length];
+			for (int j = 0; j < parameters.Count; j++)
 			{
-				if (number != own.Parameter && number.Symbol.Width == 32 && !IsMadeFrom(counts, own.Values) && FindRelation(values, counts) is { } relation)
+				(BlockParameter number, Term[] counts) = parameters[j];
+				if (number != own.Parameter && number.Symbol.Width == 32 && !IsMadeFrom(counts, own.Values)
+					&& FindRelation(values, counts, expandedValues, expandedNumbers[j] ??= new Term?[ways.Length]) is { } relation)
 				{
 					parts[i] = part with { Value = relation.Apply(terms, number.Symbol) };
 					break;
@@ -248,7 +288,8 @@ internal sealed class BlockJoin
 			}
 		}
 		RelateLengths();
-		parameters.RemoveAll(p => !parts.Any(k => TermSearch.Mentions(k.Value, p.Parameter.Symbol)));
+		HashSet<Term> used = TermSearch.FindSymbols(parts.Select(p => p.Value));
+		parameters.RemoveAll(p => !used.Contains(p.Parameter.Symbol));
 	}
 
 	/// <summary>
@@ -275,14 +316,28 @@ internal sealed class BlockJoin
 			}
 			foreach ((BlockParameter array, Term[] arrays) in parameters)
 			{
-				if (array.Symbol.IsReference && arrays[0] == measured
-					&& Enumerable.Range(0, ways.Length).All(w => own.Values[w] == Replace(own.Values[0], arrays[0], arrays[w])))
+				if (array.Symbol.IsReference && arrays[0] == measured && AreLengths(own.Values, arrays))
 				{
 					parts[i] = part with { Value = Extend(part.Value, own.Parameter.Symbol, Replace(own.Values[0], arrays[0], array.Symbol)) };
 					break;
 				}
 			}
 		}
+	}
+
+	/// <summary>
+	/// Whether values follow from arrays in the same way as the first one follows from the first array.
+	/// </summary>
+	private bool AreLengths(Term[] values, Term[] arrays)
+	{
+		for (int i = 0; i < values.Length; i++)
+		{
+			if (values[i] != Replace(values[0], arrays[0], arrays[i]))
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/// <summary>
@@ -314,8 +369,24 @@ internal sealed class BlockJoin
 		{
 			return null;
 		}
-		int index = parameters.FindIndex(p => p.Parameter.Symbol == symbol);
-		return index < 0 ? null : parameters[index];
+		foreach ((BlockParameter Parameter, Term[]) parameter in parameters)
+		{
+			if (parameter.Parameter.Symbol == symbol)
+			{
+				return parameter;
+			}
+		}
+		return null;
+	}
+
+	private Term[] Extend(Term place, Term symbol, Term[] values)
+	{
+		Term[] result = new Term[values.Length];
+		for (int i = 0; i < result.Length; i++)
+		{
+			result[i] = Extend(place, symbol, values[i]);
+		}
+		return result;
 	}
 
 	/// <summary>
@@ -329,12 +400,16 @@ internal sealed class BlockJoin
 	/// <summary>
 	/// Finds how a value follows from a number on every way.
 	/// </summary>
-	private LinearRelation? FindRelation(Term[] values, Term[] counts)
+	/// <param name="values">The value on each way.</param>
+	/// <param name="counts">The number on each way.</param>
+	/// <param name="expandedValues">The values as sums of numbers with 64 bits, as far as somebody needed them.</param>
+	/// <param name="expandedCounts">The same for the numbers.</param>
+	private LinearRelation? FindRelation(Term[] values, Term[] counts, Term?[] expandedValues, Term?[] expandedCounts)
 	{
 		LinearRelation? relation = null;
 		for (int i = 0; i < ways.Length && relation is null; i++)
 		{
-			relation = LinearRelation.Find(terms, ways[i].Expand(values[i]), ways[i].Expand(terms.SignExtend(counts[i], 64)));
+			relation = LinearRelation.Find(terms, expandedValues[i] ??= ways[i].Expand(values[i]), expandedCounts[i] ??= ways[i].Expand(terms.SignExtend(counts[i], 64)));
 			for (int j = 0; j < i && relation is null; j++)
 			{
 				relation = LinearRelation.Find((counts[j], values[j]), (counts[i], values[i]));
@@ -417,12 +492,30 @@ internal sealed class BlockJoin
 	/// </summary>
 	private List<(int Offset, int Size)> GetStackPieces()
 	{
-		SortedSet<int> bounds = [.. ways.SelectMany(w => w.StackRuns).Concat(variables.Select(v => (v.Offset, v.Offset + v.Size))).SelectMany(r => new int[] { r.Item1, r.Item2 })];
+		List<int> bounds = [];
+		foreach (BlockWay way in ways)
+		{
+			foreach ((int start, int end) in way.StackRuns)
+			{
+				bounds.Add(start);
+				bounds.Add(end);
+			}
+		}
+		foreach (StackVariable variable in variables)
+		{
+			bounds.Add(variable.Offset);
+			bounds.Add(variable.Offset + variable.Size);
+		}
+		bounds.Sort();
 		List<(int, int)> pieces = [];
 		int? last = null;
 		foreach (int bound in bounds)
 		{
-			if (last is { } start && ways.All(w => w.StackRuns.Any(r => r.Start <= start && bound <= r.End)) && !variables.Any(v => v.Offset <= start && bound <= v.Offset + v.Size))
+			if (last == bound)
+			{
+				continue;
+			}
+			if (last is { } start && AreKnown(start, bound))
 			{
 				while (start < bound)
 				{
@@ -438,6 +531,33 @@ internal sealed class BlockJoin
 			last = bound;
 		}
 		return pieces;
+	}
+
+	/// <summary>
+	/// Whether a part of the stack belongs to a single value on every way, and not to a variable.
+	/// </summary>
+	private bool AreKnown(int start, int end)
+	{
+		foreach (StackVariable variable in variables)
+		{
+			if (variable.Offset <= start && end <= variable.Offset + variable.Size)
+			{
+				return false;
+			}
+		}
+		foreach (BlockWay way in ways)
+		{
+			bool isKnown = false;
+			for (int i = 0; !isKnown && i < way.StackRuns.Count; i++)
+			{
+				isKnown = way.StackRuns[i].Start <= start && end <= way.StackRuns[i].End;
+			}
+			if (!isKnown)
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private ImmutableArray<Term> GetNonNull()
@@ -502,52 +622,42 @@ internal sealed class BlockJoin
 			return ways.All(w => holds(w, fact)) ? [fact] : [];
 		}
 		Term memory = terms.Memory(block, 0);
-		Dictionary<Term, Term> replacements = [];
+		withoutLoads ??= CreateGeneral(false);
+		withLoads ??= CreateGeneral(true);
 		AddMemories(fact);
-		AddParameters(false);
-		Term? inMemory = Check(terms.Substitute(fact, replacements));
-		AddParameters(true);
-		Term? inParameters = Check(terms.Substitute(fact, replacements));
-		return new Term?[] { inMemory, inParameters }.OfType<Term>().Distinct();
+		Term? inMemory = Check(withoutLoads.Apply(fact));
+		Term? inParameters = Check(withLoads.Apply(fact));
+		return inMemory is null ? inParameters is null ? [] : [inParameters]
+			: inParameters is null || inParameters == inMemory ? [inMemory] : [inMemory, inParameters];
 
 		Term? Check(Term general)
 		{
-			return !general.IsConstant && IsOwn(general) && Enumerable.Range(0, ways.Length).All(i => holds(ways[i], terms.Substitute(general, GetValues(i)))) ? general : null;
-		}
-
-		bool IsOwn(Term term)
-		{
-			return term == memory || context.IsPortable(term) || (term.Kind is TermKind.Symbol
-				? parameters.Exists(p => p.Parameter.Symbol == term)
-				: term.Kind is not (TermKind.Result or TermKind.Memory or TermKind.Undefined or TermKind.Runtime) && term.Arguments.All(IsOwn));
-		}
-
-		Dictionary<Term, Term> GetValues(int way)
-		{
-			Dictionary<Term, Term> result = parameters.ToDictionary(p => p.Parameter.Symbol, p => p.Values[way]);
-			if (ways[way].Memory is { } end)
+			if (general.IsConstant || !IsOwn(general, memory))
 			{
-				result.Add(memory, end);
+				return null;
 			}
-			return result;
-		}
-
-		void AddParameters(bool withLoads)
-		{
-			foreach ((BlockParameter parameter, Term[] values) in parameters)
+			valuesOnWays ??= [.. Enumerable.Range(0, ways.Length).Select(GetValues)];
+			for (int i = 0; i < ways.Length; i++)
 			{
-				if (!values[0].IsConstant && values[0].Contains(TermContents.Load) == withLoads)
+				if (!holds(ways[i], valuesOnWays[i].Apply(general)))
 				{
-					replacements.TryAdd(values[0], parameter.Symbol);
+					return null;
 				}
 			}
+			return general;
 		}
 
+		// The conditions of a hash function consist of values that share most of their parts, so each of them is looked at only once.
 		void AddMemories(Term term)
 		{
+			if (!memoriesFound.Add(term))
+			{
+				return;
+			}
 			if (term.Kind is TermKind.Memory or TermKind.MemoryUpdate)
 			{
-				replacements.TryAdd(term, memory);
+				withoutLoads!.Set(term, memory);
+				withLoads!.Set(term, memory);
 				return;
 			}
 			foreach (Term argument in term.Arguments)
@@ -555,5 +665,69 @@ internal sealed class BlockJoin
 				AddMemories(argument);
 			}
 		}
+	}
+
+	/// <summary>
+	/// Whether a term consists of nothing but what the block starts with.
+	/// </summary>
+	private bool IsOwn(Term term, Term memory)
+	{
+		if (own.TryGetValue(term, out bool result))
+		{
+			return result;
+		}
+		if (term.Kind is TermKind.Symbol)
+		{
+			result = parameters.Exists(p => p.Parameter.Symbol == term);
+		}
+		else if (term == memory || context.IsPortable(term))
+		{
+			result = true;
+		}
+		else if (term.Kind is not (TermKind.Result or TermKind.Memory or TermKind.Undefined or TermKind.Runtime))
+		{
+			result = true;
+			for (int i = 0; result && i < term.Arguments.Length; i++)
+			{
+				result = IsOwn(term.Arguments[i], memory);
+			}
+		}
+		own.Add(term, result);
+		return result;
+	}
+
+	/// <summary>
+	/// What replaces the values of the first way in a fact, so that it can hold on the others, too.
+	/// </summary>
+	/// <param name="withLoads">Whether a value that was read from memory becomes the parameter that has it, or is read again.</param>
+	private TermSubstitution CreateGeneral(bool withLoads)
+	{
+		TermSubstitution result = new(terms);
+		// If two parameters have the same value, the first one counts.
+		foreach ((BlockParameter parameter, Term[] values) in Enumerable.Reverse(parameters))
+		{
+			if (!values[0].IsConstant && (withLoads || !values[0].Contains(TermContents.Load)))
+			{
+				result.Set(values[0], parameter.Symbol);
+			}
+		}
+		return result;
+	}
+
+	/// <summary>
+	/// The values of the parameters and the memory on a way.
+	/// </summary>
+	private TermSubstitution GetValues(int way)
+	{
+		TermSubstitution result = new(terms);
+		foreach ((BlockParameter parameter, Term[] values) in parameters)
+		{
+			result.Set(parameter.Symbol, values[way]);
+		}
+		if (ways[way].Memory is { } end)
+		{
+			result.Set(terms.Memory(block, 0), end);
+		}
+		return result;
 	}
 }
