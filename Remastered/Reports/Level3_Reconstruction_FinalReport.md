@@ -17,7 +17,7 @@ Level 3 does not change Mono games, because they already contain the original IL
 
 1. **Compiler patterns (Exact).** `CompilerGeneratedBodies` and `Level3OutputFormat` rebuild what the C# compiler generates from metadata alone. An auto-property accessor counts as Exact only if the native body really accesses the backing field.
 2. **Proven translation (High), x86-64 and ARM64.** The engine in `ScriptRecovery/Level3` translates the machine code of a method to IL, evaluates the IL again and accepts it only if both sides have the same results and the same effects in the same order, on every path. Small methods that the native compiler has copied into their callers become calls again. The architecture document describes the steps.
-3. **Native shapes (High), x86-64 only.** `NativeMethodRecovery`, the pattern matcher that was here first, gets the methods that the engine gives up. The engine reviews every body it finds, and one that it cannot prove becomes a stub again.
+3. **Native shapes (High), x86-64 only.** `NativeMethodRecovery`, the pattern matcher that was here first, gets the methods that the engine gives up. The engine reviews every body it finds, and one that it cannot prove becomes a stub again. Only for macOS on Intel, whose files the engine does not read, do the checks of the matcher itself have to be enough.
 4. **Everything else is a stub** with the reason recorded. Medium and Low confidence are never emitted: methods that could only be guessed stay stubs.
 
 By design, recovered bodies are replaced with stubs again when Just Make It Compile is on. Compiler-generated accessors are kept exactly.
@@ -56,7 +56,7 @@ Real games have no original IL to compare with. Their bodies rest on the proof, 
 
 ## Comparison with the original code
 
-Two projects are built with Mono and with IL2CPP from the same scripts, so every recovered body can be compared with the original IL. The explicit test `Level3Validation` does that. "Identical" means the same instructions. "Equivalent" means that both bodies are proven to do the same, for example because the native compiler put a small method into its caller. "On all paths tried" means that both sides did the same on up to 16 rounds of each loop and for 60 sets of values. The gate is: no different body that is not on a reviewed list with its reason, every body that cannot be decided is on such a list or runs next to the original in the test below, and a body whose original has an exception handler has one too.
+Two projects are built with Mono and with IL2CPP from the same scripts, so every recovered body can be compared with the original IL. The explicit test `Level3Validation` does that. "Identical" means the same instructions. "Equivalent" means that both bodies are proven to do the same, for example because the native compiler put a small method into its caller. "On all paths tried" means that both sides did the same on up to 16 rounds of each loop and for 60 sets of values. The gate is: no different body that is not on a reviewed list with its reason, every body that cannot be decided is on such a list or runs next to the original in the test below, and a body whose original has an exception handler has one too, unless the comparison proves both the same or the method is on a list with its reason.
 
 **The corpus project**, a small game with packages:
 
@@ -84,7 +84,7 @@ The 6000.3 build was made before the `Level3Torture` script was added; the other
 | 2022.3.62f3 | Android ARM64 | 3,154 | 2,759 (87.5 %) | 257 | 2,502 | 1,579 | 879 | 98 | 195 | 8 |
 | 6000.0.79f1 | Android ARM64 | 3,154 | 2,674 (84.8 %) | 257 | 2,417 | 1,544 | 831 | 84 | 207 | 8 |
 
-In the corpus, 3,991 bodies in nine builds were recovered and none is different. In the sample scripts, 13,671 bodies in five builds were recovered, and 50 are called different. They belong to 25 methods on the reviewed list, and each has its reason there:
+In the corpus, 3,991 bodies in nine builds were recovered and none is different. In the sample scripts, 13,671 bodies in five builds were recovered, and 50 are called different. They belong to 18 methods on the reviewed list, and each has its reason there:
 - The game itself does something else than the source, and the body does what the game does. The native compiler removes a division whose result nobody uses, and its exception with it. IL2CPP checks the type of a cast only where the result is used.
 - The body does the same in another way: `Enum.HasFlag` is a comparison of bits, a method that shares its code with another one has the other name, and Clang puts the code of `Dispose` into the handler that calls it.
 
@@ -94,7 +94,7 @@ In the corpus, 3,991 bodies in nine builds were recovered and none is different.
 
 A comparison of code uses rules, and a wrong rule could be wrong on both sides. So the explicit test `ExecutionValidation` puts each recovered body into the original assembly, runs both versions with the same random values and compares results, exceptions, objects, static fields and every call that leaves the scripts. Every call can also throw, so that handlers run.
 
-All 17,662 recovered bodies of the 14 builds ran 100 times each. 16,351 did the same and every part of them was reached, 447 did the same with parts that no run reached, and 815 always end with an exception with these values, the same one on both sides. 40 results are different. They come from ten methods, all of them reviewed:
+All 17,662 recovered bodies of the 14 builds were run, up to 100 times each. 16,351 did the same and every part of them was reached, 447 did the same with parts that no run reached, and 815 always end with an exception with these values, the same one on both sides. 40 results are different. They come from ten methods, all of them reviewed:
 - numbers outside of the range of the target type in conversions from `float` and in `checked` conversions, for which IL2CPP gives other results than .NET;
 - the removed division and the late cast from above, and a `catch ... when` around a `finally` block, which IL2CPP runs in another order;
 - `Mathf.Max(0, x)` on ARM64, which gives 0 where .NET gives -0;
@@ -110,9 +110,9 @@ In four builds, 272,406 mistakes were made. The checker refused 259,712 of them.
 
 For iterators, the mistakes are made in the class of the compiler, and what is accepted is printed as C#, compiled and run: 272 of 3,920 accepted changes, without a difference.
 
-Attacks by hand found five wrong bodies that the checker accepted while this was developed. Three needed a handler that reads a variable after the call before it had failed halfway. None of them had come up in a real body. All five are refused now, and each has a test.
+Such runs and attacks by hand found ten gaps in the checker while this was developed. Eight are closed, and each has a test: three needed a handler that reads a variable after the call before it had failed halfway, and one was a call on the copy of a structure in a generic class. Two are open, because no compiler and no part of the engine writes such code: values that are left on the stack behind a branch that is never taken, and an iterator whose code reads the field with the number of its thread. No wrong recovered method is known from any of the ten.
 
-The Windows build was also damaged on purpose. With an exception directory that is blank, has a blank entry, is cut short, is missing or has lost a tenth of its entries, the engine recovers fewer methods, but none that it does not recover from the undamaged file, and no other body. If the file cannot be read at all, no method gets a body from native code.
+The first version of the engine was also tested with a Windows build that was damaged on purpose. With an exception directory that is blank, has a blank entry, is cut short, is missing or has lost a tenth of its entries, it recovered fewer methods, but none that it did not recover from the undamaged file, and no other body. If the file cannot be read at all, no method gets a body from native code. This was not repeated for the engine as it is now, which reads more of these tables.
 
 ### Libraries
 
@@ -152,16 +152,16 @@ A body can be right and its source still wrong, because C# cannot say everything
 
 Methods of iterators, closures and anonymous types are compiled but not compared here, because the newer compiler names them in another way. The one body per build that is called different is `FastWorker.get_Label`, where the compiler joins two constant strings, or `Effects.DescribeAll`, whose end Clang has copied, so that a lambda expression is there twice.
 
-The scripts of four games were compiled as well, against the engine and class library of a Unity 2022.3 editor and the stripped assemblies of the game for everything else. "Before" is the public version without this engine's later parts:
+The scripts of four games were compiled as well, against the engine and class library of a Unity 2022.3 editor and the stripped assemblies of the game for everything else. "Before" is the first version of the engine, which only knew methods without branches. "New" are the errors that this version did not have in the same file with the same message:
 
-| Game | Assemblies | Errors before | Errors now |
-|---|---|---|---|
-| Among Us | 10 | 349 | 355 |
-| Among Us 3D | 47 | 328 | 365 |
-| Fall Guys | 78 | 1,618 | 1,427 |
-| Rec Room | 68 | 2,052 | 2,342 |
+| Game | Assemblies | Errors before | Errors now | New | No longer there |
+|---|---|---|---|---|---|
+| Among Us | 10 | 349 | 355 | 219 | 213 |
+| Among Us 3D | 47 | 328 | 365 | 40 | 3 |
+| Fall Guys | 78 | 1,441 | 1,427 | 218 | 232 |
+| Rec Room | 68 | 2,052 | 2,342 | 477 | 187 |
 
-Most of the errors were there before and have nothing to do with recovered bodies: obfuscated names, attributes whose setters IL2CPP has removed, and types that two of the references have. In Rec Room, about 145 of them do come from recovered bodies, 121 of these from two conversion operators to which the obfuscator gave the same name. C# has no way to call either.
+Three quarters of the errors were there before: obfuscated names, attributes whose setters IL2CPP has removed, and types that two of the references have. Most of the new ones are in code that is recovered now. In Among Us, 210 of them are in the obfuscated plugin Rewired, where names such as `Controller` and `GUIText` mean another type of this check's references; whether they also fail in a real project was not tried. In Rec Room, 121 come from two conversion operators to which the obfuscator gave the same name. C# has no way to call either.
 
 This check found mistakes that the proof cannot see, and they are fixed: setters whose parameter had lost its name, two conversion operators in a row of which the decompiler wrote only one, `out` parameters without a value, constructors with statements in front of the base call, indexers written as calls in games made before Unity 2021.2, and iterators of obfuscated games that the decompiler converted although nobody had checked them.
 
@@ -201,7 +201,7 @@ The imports of the first version, with every combination of the other settings, 
 
 ## Time and memory
 
-Building the assemblies at Level 3 in the published program (Native AOT), without loading assets, on a machine with 16 threads that did other work at the same time. Processor time and memory are those of the whole process:
+Building the assemblies at Level 3, without loading assets, with a small program that is compiled like the published one (Native AOT), on a machine with 16 threads that did other work at the same time. Processor time and memory are those of the whole process:
 
 | Game | Time before | Time now | Processor time before | Processor time now | Memory before | Memory now |
 |---|---|---|---|---|---|---|
@@ -217,7 +217,7 @@ So Level 3 needs 2.8 to 8.1 times the processor time of 2.0.0-remastered.3 and u
 ## Determinism and thread safety
 
 - Two exports of the same build produce identical `.cs` files, and recovery reports that only differ in the time they took.
-- 11,709 methods of a test build gave the same bodies, stub reasons and lists with 1 and with 16 threads.
+- 11,709 methods of a test build gave the same bodies, stub reasons and lists with 1 and with 16 threads. This was measured shortly before the last changes.
 - The accessor and compiler-pattern rebuilds, and the native shape matching, mutate shared AsmResolver modules. They run under a lock on the module.
 
 ## Not covered

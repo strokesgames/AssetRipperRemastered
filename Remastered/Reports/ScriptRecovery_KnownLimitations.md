@@ -27,7 +27,7 @@ This covers the limitations of the three script recovery features as delivered: 
 | Structures with an explicit layout have no known layout | Nothing in the binary says how a union is laid out | Methods that use `Color32`, `decimal` and similar types can be stubs |
 | No compiler-based compile validation inside AssetRipper | No C# compiler is part of AssetRipper; adding one was out of scope | Decompiler errors are reported, and compile validation is done by importing the export in Unity (validation matrix) |
 | No name recovery beyond metadata | IL2CPP metadata keeps the original names unless the game is obfuscated, and inferring names would be a guess | Obfuscated names stay obfuscated |
-| Validation against original IL uses builds of test projects | Real games have no original IL | All recovered corpus methods do what the original does, and they were also run next to the original. In real games, every body from native code is proven against the machine code, and the recovered scripts of four games were compiled. |
+| Validation against original IL uses builds of test projects | Real games have no original IL | All recovered corpus methods do what the original does, and they were also run next to the original. In real games, every body from native code is proven against the machine code, except on macOS (Intel), and the recovered scripts of four games were compiled. |
 | With Just Make It Compile, recovered bodies are shelled too | By design, recovered method implementations are not exported while this option is enabled | Level 3 then contributes types, signatures and the report |
 | Level 3 does not change Mono games | Mono builds contain the original IL | Same output as Level 2, plus the report and serialization check |
 
