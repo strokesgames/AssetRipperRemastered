@@ -319,6 +319,13 @@ internal sealed class TermFactory
 		return Intern(TermKind.StackPointer, 64, []);
 	}
 
+	/// <inheritdoc cref="TermKind.NeverReturned"/>
+	/// <param name="method">The method that was called.</param>
+	public Term NeverReturned(ManagedMethod method)
+	{
+		return Intern(TermKind.NeverReturned, 64, UInt128.Zero, method, [], []);
+	}
+
 	/// <inheritdoc cref="TermKind.Runtime"/>
 	/// <param name="value">What the value is. Two values are the same if these objects are equal, so the type must compare by content.</param>
 	/// <param name="width">The number of bits.</param>

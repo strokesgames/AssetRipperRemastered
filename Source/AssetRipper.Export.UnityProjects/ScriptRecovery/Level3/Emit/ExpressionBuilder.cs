@@ -484,7 +484,7 @@ internal sealed class ExpressionBuilder
 		{
 			TermKind.Undefined => StubReason.UndefinedValue,
 			TermKind.StackPointer => StubReason.StackAddressEscapes,
-			TermKind.IfThenElse or TermKind.Symbol => StubReason.ControlFlow,
+			TermKind.IfThenElse or TermKind.Symbol or TermKind.NeverReturned => StubReason.ControlFlow,
 			TermKind.ArrayLength or TermKind.ElementAddress or TermKind.FitsArray => StubReason.ArrayAccess,
 			TermKind.IsInstance => StubReason.TypeTest,
 			TermKind.Aggregate or TermKind.Member => StubReason.StructValue,

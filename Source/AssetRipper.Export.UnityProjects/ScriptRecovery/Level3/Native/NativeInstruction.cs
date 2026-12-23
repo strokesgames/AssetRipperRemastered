@@ -51,6 +51,11 @@ internal abstract class NativeInstruction
 	public abstract bool IsPlainReturn { get; }
 
 	/// <summary>
+	/// Whether it stops the program. Compilers write it where control never comes.
+	/// </summary>
+	public virtual bool IsTrap => false;
+
+	/// <summary>
 	/// Whether it divides integers, which only <see cref="Divide"/> can do.
 	/// </summary>
 	public abstract bool IsDivision { get; }

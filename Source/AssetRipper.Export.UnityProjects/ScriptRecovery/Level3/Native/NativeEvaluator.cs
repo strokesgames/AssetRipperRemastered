@@ -275,6 +275,9 @@ internal sealed class NativeEvaluator
 				break;
 			case FlowControl.Call or FlowControl.IndirectCall:
 				throw RefuseIndirect(instruction, StubReason.VirtualCall);
+			case FlowControl.Interrupt or FlowControl.Exception when instruction.IsTrap:
+				// This ends the block.
+				break;
 			case FlowControl.Interrupt or FlowControl.Exception or FlowControl.XbeginXabortXend:
 				throw new StubException(StubReason.ControlFlow, instruction.Name);
 		}
@@ -319,6 +322,13 @@ internal sealed class NativeEvaluator
 				return 0;
 			case FlowControl.Call when last.HasTarget && IsThrow(last.NearBranchTarget):
 				flow = Throw(last.NearBranchTarget, (long)last.IP);
+				return 0;
+			case FlowControl.Interrupt or FlowControl.Exception when last.IsTrap:
+				// Only a call directly in front of the trap explains why control never comes here.
+				flow = block.Instructions is [.., { FlowControl: FlowControl.Call } call, _] && call.NextIP == last.IP
+					&& recorder.Effects is [.., { Kind: EffectKind.Call, Method: { } callee } effect] && effect.Origin == (long)call.IP
+						? new BlockFlow(BlockExitKind.Throw, terms.NeverReturned(callee), [])
+						: throw new StubException(StubReason.ControlFlow, last.Name);
 				return 0;
 			case FlowControl.Next or FlowControl.Call or FlowControl.IndirectCall:
 				return block.End;
@@ -380,7 +390,7 @@ internal sealed class NativeEvaluator
 		if (changed.Registers.IsResultAnArgument)
 		{
 			Term value = changed.Read(changed.Registers.Result);
-			if (!value.IsConstant && KnownZeros.Contains(known, value))
+			if (!value.IsConstant && KnownZeros.Contains(terms, known, value))
 			{
 				changed.Write(changed.Registers.Result, terms.Constant(UInt128.Zero, value.Width));
 			}

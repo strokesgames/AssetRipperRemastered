@@ -71,6 +71,7 @@ internal class TermRulesTests
 			factory.TypeHandle(game.Unit),
 			factory.TypeToken(game.Unit),
 			factory.MethodHandle(game.FindMethod("Unit", "Tick")),
+			factory.NeverReturned(game.FindMethod("Unit", "Tick")),
 			factory.FieldHandle(game.FindField("Unit", "health")),
 			factory.Undefined(32),
 			factory.StackPointer(),

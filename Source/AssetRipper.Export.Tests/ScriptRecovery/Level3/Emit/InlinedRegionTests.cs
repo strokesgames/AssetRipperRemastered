@@ -401,6 +401,68 @@ internal class InlinedRegionTests
 		return fixture.AddMethod(handle.Definition!, name, PublicStatic | special, Game.Boolean, parameters);
 	}
 
+	/// <summary>
+	/// <c>if (index &lt; count) { return first; } Fail();</c>, where the compiler knew that <c>Fail</c> only throws. The code of
+	/// <c>List&lt;T&gt;.get_Item</c> looks like this.
+	/// </summary>
+	/// <param name="isOther">Whether the caller calls another method there.</param>
+	/// <param name="isTrap">Whether nothing comes behind the call in the caller, or it returns.</param>
+	/// <param name="expected">The source, or null if there is none.</param>
+	[Test]
+	[Arguments(false, true, "return Handle.Get(P_0) + 1;")]
+	[Arguments(true, true, null)]
+	[Arguments(false, false, null)]
+	public async Task ACalleeCanCallAMethodThatNeverReturns(bool isOther, bool isTrap, string? expected)
+	{
+		ManagedField count = fixture.AddField(handle.Definition!, "count", Game.Int32, FieldAttributes.Private | FieldAttributes.Static);
+		ManagedMethod fail = fixture.AddMethod(handle.Definition!, "Fail", MethodAttributes.Private | MethodAttributes.Static, null);
+		ManagedMethod other = fixture.AddMethod(handle.Definition!, "FailAgain", MethodAttributes.Private | MethodAttributes.Static, null);
+		ManagedMethod get = fixture.AddMethod(handle.Definition!, "Get", PublicStatic, Game.Int32, Game.Int32);
+		fixture.Meanings[get] = new CalleeMeaning(CreateChecked(get, 0, fail, true, 0));
+		LiftedMethod caller = CreateChecked(fixture.AddMethod("Run", Game.Int32, Game.Int32), 1, isOther ? other : fail, isTrap, 1);
+
+		if (expected is null)
+		{
+			await Assert.That(fixture.FindReason(caller)).IsNotNull();
+		}
+		else
+		{
+			await Assert.That(fixture.Print(caller)).IsEqualTo(expected);
+		}
+
+		LiftedMethod CreateChecked(ManagedMethod method, int argument, ManagedMethod called, bool isEnd, int added)
+		{
+			TermFactory terms = new(EngineLimits.Default);
+			Term address = terms.FieldAddress(null, count);
+			return Create(method, terms,
+				Block(method, terms, 0, [], r => BlockExit.Branch(terms.Less(true, terms.Argument(argument, Game.Int32), r.Load(address, Game.Int32)), new BlockEdge(1, []), new BlockEdge(2, []))),
+				Block(method, terms, 1, [], r => BlockExit.Return(terms.Add(r.Load(address, Game.Int32), terms.Constant((UInt128)added, 32)))),
+				Block(method, terms, 2, [], r =>
+				{
+					r.Call(0, called, [], CalleeEvidence.SoleOwner);
+					return isEnd ? BlockExit.Throw(terms.NeverReturned(called)) : BlockExit.Return(terms.Constant(0, 32));
+				}));
+		}
+	}
+
+	/// <summary>
+	/// No source code says that a call never returns, so nothing is written for a trap that belongs to no known method.
+	/// </summary>
+	[Test]
+	public async Task ATrapHasNoSource()
+	{
+		ManagedMethod fail = fixture.AddMethod(handle.Definition!, "Fail", PublicStatic, null);
+		ManagedMethod method = fixture.AddMethod("Run", null);
+		TermFactory terms = new(EngineLimits.Default);
+		LiftedMethod lifted = Create(method, terms, Block(method, terms, 0, [], r =>
+		{
+			r.Call(0, fail, [], CalleeEvidence.SoleOwner);
+			return BlockExit.Throw(terms.NeverReturned(fail));
+		}));
+
+		await Assert.That(fixture.FindReason(lifted)).IsEqualTo(StubReason.ControlFlow);
+	}
+
 	private LiftedMethod CreateTick(ManagedMethod method)
 	{
 		TermFactory terms = new(EngineLimits.Default);

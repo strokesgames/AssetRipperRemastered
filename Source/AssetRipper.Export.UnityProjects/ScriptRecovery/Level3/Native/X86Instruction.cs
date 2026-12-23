@@ -41,6 +41,9 @@ internal sealed class X86Instruction : NativeInstruction
 	/// <inheritdoc/>
 	public override string Name => instruction.Mnemonic.ToString();
 
+	/// <inheritdoc/>
+	public override bool IsTrap => instruction.Code is Code.Int3 or Code.Ud2;
+
 	/// <summary>
 	/// Whether it returns without removing arguments, which none of the calling conventions asks for. Some returns say so with a zero.
 	/// </summary>

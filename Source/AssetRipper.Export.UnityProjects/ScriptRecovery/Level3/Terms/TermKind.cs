@@ -48,6 +48,12 @@ internal enum TermKind
 	StackPointer,
 	/// <summary>A value inside the IL2CPP runtime, described by the tag. Only the machine code evaluator makes it.</summary>
 	Runtime,
+	/// <summary>
+	/// What a method throws behind a call of the <see cref="ManagedMethod"/> in the tag that never comes back. The native compiler knew
+	/// that and left a trap there. Only the machine code evaluator makes it, and no expression can compute it, so that place is the same
+	/// in two pieces of code only if both have the trap behind the same call.
+	/// </summary>
+	NeverReturned,
 
 	// Memory
 
