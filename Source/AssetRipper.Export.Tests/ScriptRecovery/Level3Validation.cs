@@ -108,16 +108,18 @@ internal class Level3Validation
 				details.AppendLine($"NOT IN THE ORIGINAL BUILD {method.FullName}");
 				continue;
 			}
+			BodyComparison result = build.Compare(method, original, out string? detail);
 			if (original.ExceptionHandlers.Count > 0)
 			{
 				withHandler++;
-				if (method.CilMethodBody!.ExceptionHandlers.Count == 0)
+				if (method.CilMethodBody!.ExceptionHandlers.Count == 0 && result is not (BodyComparison.Identical or BodyComparison.Equivalent))
 				{
-					// Nothing that the code can reach shows a handler, so a body without it would look right and be wrong.
+					// Nothing that the code can reach shows a handler, so a body without it would look right and be wrong. The comparison lets
+					// everything throw that can, so it is only right without another reason if the two are the same then.
 					withoutHandler.Add(Level3OutputFormat.Describe(method));
+					details.AppendLine($"WITHOUT ITS HANDLER {method.FullName}");
 				}
 			}
-			BodyComparison result = build.Compare(method, original, out string? detail);
 			Count(body.Pattern, result.ToString().ToLowerInvariant());
 			gate.Add(method.FullName, result, detail);
 			if (result is BodyComparison.Different or BodyComparison.Undecided)

@@ -76,6 +76,7 @@ internal static class ConcreteTrace
 			return result;
 		}
 		string ending = exit.Kind is IlExitKind.Throw ? $"throws {values.Evaluate(exit.Value!):x}"
+			: exit.Kind is IlExitKind.Rethrow ? $"passes on {values.Evaluate(exit.Value!):x}"
 			: exit.Value is null ? "returns"
 			: $"returns {values.Describe(exit.Value, method.ReturnType)}";
 		result.Add(ending + Describe(changes));

@@ -26,11 +26,11 @@ internal static class SampleScripts
 	/// </summary>
 	public static Dictionary<string, int> ExpectedCounts { get; } = new(StringComparer.Ordinal)
 	{
-		["2022.3.62f3 Windows"] = 1990,
-		["2022.3.62f3"] = 1970,
-		["2022.3.62f3 ARM64"] = 1896,
-		["6000.0.79f1"] = 1909,
-		["6000.0.79f1 ARM64"] = 1834,
+		["2022.3.62f3 Windows"] = 2798,
+		["2022.3.62f3"] = 2738,
+		["2022.3.62f3 ARM64"] = 2725,
+		["6000.0.79f1"] = 2682,
+		["6000.0.79f1 ARM64"] = 2659,
 	};
 
 	/// <summary>
@@ -74,13 +74,16 @@ internal static class SampleScripts
 	/// </summary>
 	/// <remarks>
 	/// Clang assumes that divisions never fail and removes the handler, and on Windows a division that fails ends the program without asking
-	/// the handler. So the division itself stops the method. Nothing can fail
-	/// in an empty block either. That method has no reason, because its body is recovered.
+	/// the handler. So the division itself stops the method. Nothing can fail in an empty block either. Those methods have no reason, because
+	/// their bodies are recovered.
 	/// </remarks>
 	public static Dictionary<string, StubReason?> MethodsWithRemovedHandlers { get; } = new(StringComparer.Ordinal)
 	{
 		["Corpus.Core.MathUtil::SafeDivide"] = StubReason.UnprovenDivision,
 		["Truth.Handlers::DivideSafely"] = StubReason.UnprovenDivision,
 		["Truth.Handlers+<IteratorWithFinally>d__29::System.IDisposable.Dispose"] = null,
+		["Truth.Yields+<WithUsing>d__13::System.IDisposable.Dispose"] = null,
+		["Truth.Yields+<WithFinally>d__14::System.IDisposable.Dispose"] = null,
+		["Truth.Yields+<FinallyAndBreak>d__15::System.IDisposable.Dispose"] = null,
 	};
 }

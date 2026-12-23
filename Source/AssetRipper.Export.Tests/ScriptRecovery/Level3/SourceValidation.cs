@@ -48,7 +48,7 @@ internal class SourceValidation
 		try
 		{
 			AssemblyDefinition[] game = [.. build.Assemblies.Where(a => Level3OutputFormat.IsGameAssembly(a.Name))];
-			await Compile(build, game, folder, compiled, errors);
+			await Compile(build.Version, build.OriginalFolder, build.Assemblies, game, folder, compiled, errors);
 			if (errors.Count == 0)
 			{
 				BuildComparison comparison = new(build.Model, new ManagedFolder(compiled));
@@ -119,15 +119,22 @@ internal class SourceValidation
 	/// <summary>
 	/// Prints and compiles the scripts of a game.
 	/// </summary>
-	private static async Task Compile(GameBuild build, IReadOnlyList<AssemblyDefinition> game, string folder, string compiled, List<string> errors)
+	/// <param name="version">The version of Unity.</param>
+	/// <param name="original">The folder with the assemblies that the source needs.</param>
+	/// <param name="assemblies">All assemblies of the game.</param>
+	/// <param name="game">The assemblies to print.</param>
+	/// <param name="folder">Where to put the source.</param>
+	/// <param name="compiled">Where to put the new assemblies next to all others.</param>
+	/// <param name="errors">Gets what goes wrong.</param>
+	internal static async Task Compile(string version, string original, IEnumerable<AssemblyDefinition> assemblies, IReadOnlyList<AssemblyDefinition> game, string folder, string compiled, List<string> errors)
 	{
 		BaseManager manager = new(_ => { });
-		foreach (AssemblyDefinition assembly in build.Assemblies)
+		foreach (AssemblyDefinition assembly in assemblies)
 		{
 			manager.Add(assembly);
 		}
-		new ObfuscationRepairProcessor().Process(new GameData(new GameBundle(), UnityVersion.Parse(build.Version), manager, null));
-		foreach (string file in Directory.EnumerateFiles(build.OriginalFolder, "*.dll"))
+		new ObfuscationRepairProcessor().Process(new GameData(new GameBundle(), UnityVersion.Parse(version), manager, null));
+		foreach (string file in Directory.EnumerateFiles(original, "*.dll"))
 		{
 			File.Copy(file, Path.Combine(compiled, Path.GetFileName(file)));
 		}
@@ -143,7 +150,7 @@ internal class SourceValidation
 			string sources = Path.Combine(folder, "source", name);
 			Directory.CreateDirectory(sources);
 			decompiler.DecompileWholeProject(game.Single(a => a.Name == name), sources, LocalFileSystem.Instance);
-			string[] references = [.. Directory.EnumerateFiles(build.OriginalFolder, "*.dll").Where(f => Path.GetFileNameWithoutExtension(f) != name)];
+			string[] references = [.. Directory.EnumerateFiles(original, "*.dll").Where(f => Path.GetFileNameWithoutExtension(f) != name)];
 			errors.AddRange(decompiler.Errors);
 			errors.AddRange((await SourceCompiler.CompileFiles(Directory.EnumerateFiles(sources, "*.cs", SearchOption.AllDirectories), references, compiled, name)).Select(e => $"{name}: {e}"));
 		}

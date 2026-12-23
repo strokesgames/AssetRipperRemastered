@@ -37,6 +37,7 @@ internal class ExecutionComparisonTests
 	private const string Source = """
 		using System;
 		using System.Collections.Generic;
+		using System.Threading.Tasks;
 		using Machine;
 		namespace Sample
 		{
@@ -65,6 +66,7 @@ internal class ExecutionComparisonTests
 				public T Generic<T>(T x, bool y) { return y ? x : default; }
 				public int Constrained<T>(T x) where T : Unit { return x.count; }
 				public IEnumerator<int> Iterate(int x) { ITERATE }
+				public async Task<int> Wait(int x) { WAIT }
 				public IEnumerable<object> IterateObjects(int x) { yield return Iterate(x); yield return this; }
 				public U Table<T, U>(Dictionary<T, U> x, T y) where T : class, IComparable where U : struct, IFormattable { CONSTRAINED }
 			}
@@ -129,6 +131,26 @@ internal class ExecutionComparisonTests
 			await Assert.That(same.Finished).IsGreaterThan(0);
 			await Assert.That(different.Difference).IsNotNull();
 			await Assert.That(inside.Difference).IsNotNull().Because("the iterator is a value of another one");
+		}
+	}
+
+	/// <summary>
+	/// What comes behind an <c>await</c> runs when the method has returned, and always at the same time.
+	/// </summary>
+	[Test]
+	[Arguments("await Task.Yield(); count = x; return x;", "await Task.Yield(); count = x + 1; return x;")]
+	[Arguments("await Task.Yield(); return x;", "await Task.Yield(); return x + 1;")]
+	[Arguments("count = 1; await Task.Yield(); next.count = 2; await Task.Yield(); return count;", "await Task.Yield(); next.count = 2; count = 1; await Task.Yield(); return count;")]
+	public async Task WhatAMethodDoesLaterRunsToo(string before, string after)
+	{
+		ExecutionResult same = await Compare("WAIT", before, before, "Wait");
+		ExecutionResult different = await Compare("WAIT", before, after, "Wait");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(same.Difference).IsNull();
+			await Assert.That(same.Finished).IsEqualTo(Runs);
+			await Assert.That(different.Difference).IsNotNull();
 		}
 	}
 
@@ -294,7 +316,7 @@ internal class ExecutionComparisonTests
 
 	private static string GetSource(string part, string code)
 	{
-		(string Name, string Code)[] parts = [("RUN", "return 0;"), ("REFERENCE", ""), ("ADD", ""), ("PLACE", "return ref count;"), ("CONSTRAINED", "return default;"), ("ITERATE", "yield break;")];
+		(string Name, string Code)[] parts = [("RUN", "return 0;"), ("REFERENCE", ""), ("ADD", ""), ("PLACE", "return ref count;"), ("CONSTRAINED", "return default;"), ("ITERATE", "yield break;"), ("WAIT", "await Task.Yield(); return 0;")];
 		return parts.Aggregate(Source, (s, p) => s.Replace(p.Name, p.Name == part ? code : p.Code, StringComparison.Ordinal));
 	}
 

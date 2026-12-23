@@ -211,7 +211,7 @@ internal sealed class ExecutionComparison
 		module.Engine.Listen(world.AnswerEngine);
 		try
 		{
-			return IteratorRun.Follow(caller.Invoke(method, target, arguments, replacement), seed);
+			return LaterWork.Run(() => IteratorRun.Follow(caller.Invoke(method, target, arguments, replacement), seed));
 		}
 		catch (Exception exception)
 		{

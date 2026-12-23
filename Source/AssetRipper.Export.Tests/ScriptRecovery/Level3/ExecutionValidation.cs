@@ -29,7 +29,11 @@ internal class ExecutionValidation
 		["System.Int32 Truth.Calls::CallHash()"] = "the number of an object is another one each time",
 		["System.UInt32 Truth.Conversions::FloatToUnsigned(System.Single)"] = "no rule says what a negative number becomes. The recovered body has what the processor of the build does",
 		["System.UInt64 Truth.Conversions::FloatToUnsignedLong(System.Single)"] = "no rule says what a negative number becomes. The recovered body has what the processor of the build does",
+		["System.Int32 Truth.Filters::BehindFinally(System.Int32)"] = "IL2CPP runs the finally block inside first and asks the condition of the catch then. The runtime of the test does it the other way round",
 	};
+
+	private const string NoException = "the part that never runs is the answer of a filter for a thrown object that is no exception";
+	private const string QuietHandler = "nothing in the block ever throws, and the handler does what the original does on the way out";
 
 	/// <summary>
 	/// The same for builds for ARM64 only.
@@ -58,6 +62,16 @@ internal class ExecutionValidation
 		["System.Int32 Truth.HardSwitches::TableLong(System.Int64)"] = "it first tests whether the number is less than 5 without a sign, and then the cases one by one. The compiler of the original never uses its first case for them",
 		["System.Void Corpus.GameController::FixedUpdate()"] = "a position becomes a Vector2 with a constructor and not with the conversion of Vector3, and the rays of random values hit nothing",
 		["System.Void Truth.HardLoops::LoopUntilDone()"] = "it stores a flag that it has read once before the loop and that is always false behind it",
+		["System.Int32 Truth.Filters::OfLocal(System.Int32, System.Int32)"] = NoException,
+		["System.Int32 Truth.Filters::WithEffect(System.Int32)"] = NoException,
+		["System.Int32 Truth.Filters::NullOrText(System.Int32)"] = NoException,
+		["System.Int32 Truth.Filters::InLoop(System.Int32)"] = NoException,
+		["System.String Truth.Walks::FindKey(System.Int32)"] = QuietHandler,
+		["System.Void Truth.Yields+<OverBoth>d__11::System.IDisposable.Dispose()"] = QuietHandler,
+		["System.Void Truth.Yields+<TwoFinallys>d__16::System.IDisposable.Dispose()"] = QuietHandler,
+		["System.Boolean Truth.Yields+<Tree>d__20::MoveNext()"] = "the handler cleans up in the states 2 and -3 and does nothing in any other one, as Dispose of the original does. The runs have no exception in another state",
+		["System.Int32 Truth.Borders::BreakAndContinue(System.Int32)"] = "the second round always throws, so the ones after it never come. Every way out of a round adds the counter to the mark, and only a number above 20 ends the loop",
+		["System.Int32 Truth.Borders::CastEach(System.Collections.IEnumerable)"] = "the sum is never above 50, because hardly any random object is a Borders. It ends the loop for 51 and more, after it has cleaned up",
 	};
 
 	/// <summary>

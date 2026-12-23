@@ -415,6 +415,38 @@ internal class BodyComparerTests
 		}
 	}
 
+	/// <summary>
+	/// <c>static void Close(Unit unit) { try { unit.health = 1; } finally { } }</c>, whose code is in the caller. Nobody can compare that, because
+	/// only code without handlers can take the place of a call. It is a difference if the call is something else.
+	/// </summary>
+	[Test]
+	public async Task ACallOfCodeWithAHandlerIsNoDifferenceByItself()
+	{
+		ManagedMethod close = samples.AddMethod("Close", GetVoid(), game.Unit);
+		CilMethodBody body = ProofSample.CreateBody(
+			[
+				new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Stfld, Health), new(CilOpCodes.Leave_S, 5), new(CilOpCodes.Endfinally), new(CilOpCodes.Ret),
+			], []);
+		body.Instructions.CalculateOffsets();
+		CilExceptionHandler handler = new();
+		handler.HandlerType = CilExceptionHandlerType.Finally;
+		handler.TryStart = body.Instructions[0].CreateLabel();
+		handler.TryEnd = body.Instructions[4].CreateLabel();
+		handler.HandlerStart = body.Instructions[4].CreateLabel();
+		handler.HandlerEnd = body.Instructions[5].CreateLabel();
+		body.ExceptionHandlers.Add(handler);
+		close.Definition.CilMethodBody = body;
+		ManagedMethod method = samples.AddMethod("Finish", GetVoid(), game.Unit);
+		CilInstruction[] store = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Stfld, Health), new(CilOpCodes.Ret)];
+
+		using (Assert.Multiple())
+		{
+			await Expect(BodyComparison.Undecided, method, [], store, [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Call, close.Definition), new(CilOpCodes.Ret)]);
+			await Expect(BodyComparison.Different, method, [], store, [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, GetHealth), new(CilOpCodes.Pop), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Call, close.Definition), new(CilOpCodes.Ret)]);
+			await Expect(BodyComparison.Different, method, [], [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Call, close.Definition), new(CilOpCodes.Ret)], store);
+		}
+	}
+
 	[Test]
 	public async Task AnotherOverloadIsADifference()
 	{

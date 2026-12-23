@@ -115,7 +115,7 @@ internal sealed class BodyComparer : IBodyComparer
 		if (!verdict.IsProof && FindContradiction(method, recovered, original, _ => true, _ => true) is { } remaining)
 		{
 			detail = remaining;
-			return BodyComparison.Different;
+			return FindClosedCall(method, original, remaining) is null ? BodyComparison.Different : BodyComparison.Undecided;
 		}
 		HashSet<ManagedMethod> known = FindCallees(method, original.Body, MaximumDepth);
 		if (callees.FirstOrDefault(c => !known.Contains(c)) is { } unknown)
@@ -125,6 +125,17 @@ internal sealed class BodyComparer : IBodyComparer
 		}
 		detail = verdict.Difference ?? verdict.Describe();
 		return verdict.Result;
+	}
+
+	/// <summary>
+	/// The method behind a difference if the original only calls something whose code cannot take the place of the call, because it has an
+	/// exception handler. The native compiler can have done that. For example, the original <c>MoveNext</c> of an iterator with a
+	/// <c>finally</c> calls <c>Dispose</c>, which looks at the state first and then often does nothing.
+	/// </summary>
+	private ManagedMethod? FindClosedCall(ManagedMethod method, Side original, string difference)
+	{
+		return FindCallees(method, original.Body, 0).FirstOrDefault(c => c.Definition.CilMethodBody is { ExceptionHandlers.Count: > 0 }
+			&& difference.Contains($"instead of \"Call {c}: ", StringComparison.Ordinal));
 	}
 
 	/// <summary>
