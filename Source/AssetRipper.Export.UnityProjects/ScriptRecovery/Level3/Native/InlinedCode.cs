@@ -1,3 +1,5 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native.Arm64;
 using Iced.Intel;
 using System.Collections.Immutable;
 
@@ -9,7 +11,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// <remarks>
 /// <para>
 /// Every call gets a copy of its own, with addresses that nothing else has, because the same instruction does something else at each
-/// call. The call becomes a jump to the copy, and a return in it a jump behind the call. What a call and a return do to the stack stays,
+/// call. The call becomes a jump to the copy, and a return in it a jump behind the call. What a call and a return do with the return address stays,
 /// so the function finds its arguments where it expects them.
 /// </para>
 /// <para>
@@ -36,17 +38,13 @@ internal static class InlinedCode
 		ImmutableArray<NativeInstruction> code = GetInstructions(function);
 		for (int i = 0; i < code.Length; i++)
 		{
-			if (code[i] is not X86Instruction { Value: Instruction x86 } instruction)
-			{
-				return false;
-			}
+			NativeInstruction instruction = code[i];
 			bool isPossible = instruction.FlowControl switch
 			{
 				FlowControl.Return => instruction.IsPlainReturn,
 				FlowControl.ConditionalBranch => function.TryGetInnerTarget(instruction, out _),
 				FlowControl.UnconditionalBranch => instruction.HasTarget,
-				// The return address is gone when the other function is called.
-				FlowControl.IndirectBranch => x86.Op0Kind is OpKind.Register or OpKind.Memory && x86.Code is Code.Jmp_rm64 && x86.MemoryBase is not Register.RSP && x86.MemoryIndex is not Register.RSP,
+				FlowControl.IndirectBranch => CanBeCall(instruction),
 				FlowControl.Next or FlowControl.Call or FlowControl.IndirectCall or FlowControl.Interrupt => true,
 				_ => false,
 			};
@@ -57,6 +55,19 @@ internal static class InlinedCode
 			}
 		}
 		return true;
+	}
+
+	/// <summary>
+	/// Whether a jump to a computed address can become a call. The return address is gone then, so it may not be about that.
+	/// </summary>
+	private static bool CanBeCall(NativeInstruction jump)
+	{
+		return jump switch
+		{
+			X86Instruction { Value: Instruction x86 } => x86.Op0Kind is OpKind.Register or OpKind.Memory && x86.Code is Code.Jmp_rm64 && x86.MemoryBase is not Register.RSP && x86.MemoryIndex is not Register.RSP,
+			Arm64Instruction arm => NativeRegister.General(arm.Value.Rn) != RegisterFile.Arm64.ReturnAddress,
+			_ => false,
+		};
 	}
 
 	/// <summary>
@@ -98,12 +109,7 @@ internal static class InlinedCode
 		foreach (NativeInstruction instruction in code)
 		{
 			ulong address = addresses[instruction.IP];
-			Instruction moved = ((X86Instruction)instruction).Value;
 			bool isInner = function.TryGetInnerTarget(instruction, out ulong target);
-			if (isInner)
-			{
-				moved.NearBranch64 = addresses[target];
-			}
 			switch (instruction.FlowControl)
 			{
 				case FlowControl.Return:
@@ -113,8 +119,7 @@ internal static class InlinedCode
 				case FlowControl.UnconditionalBranch when !isInner:
 				case FlowControl.IndirectBranch:
 					yield return FrameInstruction.Leave(address, returnAddress);
-					moved.Code = instruction.HasTarget ? Code.Call_rel32_64 : Code.Call_rm64;
-					X86Instruction call = Move(moved, address + 1, PartLength);
+					NativeInstruction call = Call(instruction, address + 1);
 					yield return call;
 					if (!function.IsEnd(call))
 					{
@@ -122,7 +127,7 @@ internal static class InlinedCode
 					}
 					break;
 				default:
-					yield return Move(moved, address, Step);
+					yield return Move(instruction, address, isInner ? addresses[target] : instruction.NearBranchTarget);
 					break;
 			}
 		}
@@ -138,6 +143,38 @@ internal static class InlinedCode
 		return [.. function.Blocks.SelectMany(b => b.Instructions)];
 	}
 
+	/// <summary>
+	/// The instruction at another address, where a jump inside the function has another target, too.
+	/// </summary>
+	private static NativeInstruction Move(NativeInstruction instruction, ulong address, ulong target)
+	{
+		if (instruction is not X86Instruction { Value: Instruction moved })
+		{
+			return new MovedInstruction(instruction, address, address + Step, target, instruction.FlowControl);
+		}
+		if (instruction.HasTarget)
+		{
+			moved.NearBranch64 = target;
+		}
+		return Move(moved, address, Step);
+	}
+
+	/// <summary>
+	/// The call that takes the place of a jump to another function.
+	/// </summary>
+	private static NativeInstruction Call(NativeInstruction jump, ulong address)
+	{
+		if (jump is not X86Instruction { Value: Instruction moved })
+		{
+			return new MovedInstruction(jump, address, address + PartLength, jump.NearBranchTarget, jump.HasTarget ? FlowControl.Call : FlowControl.IndirectCall);
+		}
+		moved.Code = jump.HasTarget ? Code.Call_rel32_64 : Code.Call_rm64;
+		return Move(moved, address, PartLength);
+	}
+
+	/// <summary>
+	/// A jump, which does nothing that depends on the processor.
+	/// </summary>
 	private static X86Instruction Jump(ulong address, ulong target)
 	{
 		return Move(Instruction.CreateBranch(Code.Jmp_rel32_64, target), address, 1);

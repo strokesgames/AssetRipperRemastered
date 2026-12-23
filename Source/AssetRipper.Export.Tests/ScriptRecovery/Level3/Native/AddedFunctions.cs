@@ -1,3 +1,4 @@
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Native.Arm64;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using Iced.Intel;
@@ -10,7 +11,7 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Native;
 internal sealed class AddedFunctions : IUnwindTable
 {
 	private const int FunctionSize = 0x100;
-	private readonly SyntheticImage image = new(NativePlatform.Windows, 0x180000000);
+	private readonly SyntheticImage image;
 	private readonly Dictionary<ulong, UnwindEntry> entries = [];
 
 	/// <summary>
@@ -18,6 +19,7 @@ internal sealed class AddedFunctions : IUnwindTable
 	/// </summary>
 	public AddedFunctions(LifterHarness harness)
 	{
+		image = new SyntheticImage(harness.Binary.Platform, 0x180000000);
 		harness.Services = harness.Services with { Image = image };
 		harness.UnwindTable = this;
 	}
@@ -31,9 +33,24 @@ internal sealed class AddedFunctions : IUnwindTable
 		assemble(assembler);
 		using MemoryStream stream = new();
 		assembler.Assemble(new StreamCodeWriter(stream), address);
+		Add(address, stream.ToArray(), hasHandler);
+	}
+
+	/// <summary>
+	/// Adds a function in ARM64 code or replaces it.
+	/// </summary>
+	public void AddArm64(ulong address, Action<Arm64Assembler> assemble)
+	{
+		Arm64Assembler assembler = new(address);
+		assemble(assembler);
+		Add(address, assembler.ToArray(), false);
+	}
+
+	private void Add(ulong address, byte[] code, bool hasHandler)
+	{
 		byte[] bytes = new byte[FunctionSize];
 		bytes.AsSpan().Fill(0xCC);
-		stream.ToArray().CopyTo(bytes, 0);
+		code.CopyTo(bytes, 0);
 		image.Replace(address, bytes);
 		entries[address] = new UnwindEntry([new CodeRange(address, FunctionSize)], hasHandler);
 	}

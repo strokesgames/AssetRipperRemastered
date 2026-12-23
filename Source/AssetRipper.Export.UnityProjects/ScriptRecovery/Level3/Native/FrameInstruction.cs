@@ -7,7 +7,7 @@ using Iced.Intel;
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
 /// <summary>
-/// What a call does to the stack before the called function starts, or what a return does to it. The jump comes behind it.
+/// What a call does with the address to return to before the called function starts, or what a return does with it. The jump comes behind it.
 /// </summary>
 /// <remarks>
 /// It takes the place of a call or a return if the code of the called function is a part of the method, see
@@ -73,7 +73,7 @@ internal sealed class FrameInstruction : NativeInstruction
 	}
 
 	/// <summary>
-	/// Puts a return address on the stack.
+	/// Puts a return address on the stack, or into the register for it.
 	/// </summary>
 	/// <param name="address">The address of the instruction.</param>
 	/// <param name="returnAddress">The address to which the called function returns.</param>
@@ -83,7 +83,7 @@ internal sealed class FrameInstruction : NativeInstruction
 	}
 
 	/// <summary>
-	/// Removes the same return address from the stack.
+	/// Takes the same return address from there.
 	/// </summary>
 	public static FrameInstruction Leave(ulong address, ulong returnAddress)
 	{
@@ -91,13 +91,22 @@ internal sealed class FrameInstruction : NativeInstruction
 	}
 
 	/// <inheritdoc/>
-	/// <exception cref="StubException">The function does not return to its caller with the stack that it got.</exception>
+	/// <exception cref="StubException">The function does not return to its caller, or not with the stack that it got.</exception>
 	public override void Execute(TermFactory terms, NativeState state, INativeMemory memory)
 	{
 		NativeRegister register = state.Registers.StackPointer;
 		int size = state.Registers.ReturnAddressSize;
 		Term step = terms.Constant((UInt128)size, 64);
 		Term expected = terms.Runtime(new RuntimeValue(RuntimeValueKind.ReturnAddress, null, returnAddress), 64);
+		if (state.Registers.ReturnAddress is { } link)
+		{
+			if (!isCall && state.Read(link) != expected)
+			{
+				throw new StubException(StubReason.UnknownNativeFunction, "function that does not return to its caller");
+			}
+			state.Write(link, isCall ? expected : terms.Undefined(64));
+			return;
+		}
 		if (isCall)
 		{
 			state.Write(register, terms.Subtract(state.Read(register), step));
@@ -145,7 +154,7 @@ internal sealed class FrameInstruction : NativeInstruction
 	/// <inheritdoc/>
 	public override bool Writes(NativeRegister register)
 	{
-		return register == (NativeRegister)Register.RSP;
+		return register == RegisterFile.X64.StackPointer || register == RegisterFile.Arm64.ReturnAddress;
 	}
 
 	/// <inheritdoc/>

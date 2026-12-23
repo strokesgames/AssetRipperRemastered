@@ -46,10 +46,15 @@ internal sealed class OutlinedCode
 	{
 		int returnAddressSize = state.Registers.ReturnAddressSize;
 		int stackPointer = state.GetStackPointer();
-		if (!isTailCall)
+		Term? returnAddress = isTailCall ? null : terms.Undefined(64);
+		if (returnAddress is not null && state.Registers.ReturnAddress is { } link)
+		{
+			state.Write(link, returnAddress);
+		}
+		else if (returnAddress is not null)
 		{
 			state.Write(state.Registers.StackPointer, terms.Subtract(state.Read(state.Registers.StackPointer), terms.Constant((UInt128)returnAddressSize, 64)));
-			state.Frame.Store(stackPointer - returnAddressSize, terms.Undefined(64));
+			state.Frame.Store(stackPointer - returnAddressSize, returnAddress);
 		}
 		int expected = state.GetStackPointer();
 		HashSet<ulong> visited = [];
@@ -77,7 +82,7 @@ internal sealed class OutlinedCode
 					(address, state) = resolution.First;
 					break;
 				case FlowControl.Return when last.IsPlainReturn && state.GetStackPointer() == expected && ReturnsToCaller():
-					if (!isTailCall)
+					if (!isTailCall && returnAddressSize > 0)
 					{
 						state.Write(state.Registers.StackPointer, terms.Add(state.Read(state.Registers.StackPointer), terms.Constant((UInt128)returnAddressSize, 64)));
 					}
@@ -91,7 +96,7 @@ internal sealed class OutlinedCode
 		bool ReturnsToCaller()
 		{
 			// Not all processors put the return address on the stack. The one that a jump leaves there is checked at the end of the method.
-			return isTailCall || returnAddressSize == 0 || state.Frame.Load(terms, expected, returnAddressSize).Contains(TermContents.Undefined);
+			return isTailCall || (state.Registers.ReturnAddress is { } link ? state.Read(link) == returnAddress : state.Frame.Load(terms, expected, returnAddressSize).Contains(TermContents.Undefined));
 		}
 	}
 
