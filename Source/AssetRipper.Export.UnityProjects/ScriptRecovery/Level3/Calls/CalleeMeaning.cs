@@ -15,6 +15,7 @@ internal sealed class CalleeMeaning
 {
 	private readonly HashSet<object> members = [];
 	private ILookup<Term, Term>? loads;
+	private ulong[]? exitArguments;
 
 	/// <summary>
 	/// The method and its blocks. The terms belong to a factory of their own.
@@ -70,6 +71,40 @@ internal sealed class CalleeMeaning
 				members.UnionWith(leaves[(int)term.Value].Path);
 			}
 		}
+	}
+
+	/// <summary>
+	/// The arguments on which the way out of a block depends, one bit for each. The last bit stands for all from there on.
+	/// </summary>
+	/// <param name="index">The number of the block.</param>
+	public ulong GetExitArguments(int index)
+	{
+		// Several threads can only find the same.
+		if (Volatile.Read(ref exitArguments) is not { } found)
+		{
+			found = [.. Method.Blocks.Select(b => b.Exit.Value is { } value ? FindArguments(value) : 0)];
+			Volatile.Write(ref exitArguments, found);
+		}
+		return found[index];
+	}
+
+	/// <summary>
+	/// The bit of <see cref="GetExitArguments"/> for an argument.
+	/// </summary>
+	public static ulong GetArgumentBit(int index)
+	{
+		return 1UL << int.Min(index, 63);
+	}
+
+	private static ulong FindArguments(Term value)
+	{
+		ulong found = 0;
+		TermSearch.Exists(value, t =>
+		{
+			found |= t.Kind is TermKind.Argument ? GetArgumentBit((int)t.Value) : 0;
+			return false;
+		});
+		return found;
 	}
 
 	/// <summary>

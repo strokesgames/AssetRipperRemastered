@@ -163,10 +163,14 @@ internal sealed class InterfaceLookup : INativeMemory
 
 	private bool Join(ulong address, NativeState known, NativeState state, NativeRegister register)
 	{
+		if (known.HasSameValue(state, register))
+		{
+			return false;
+		}
 		Term value = known.Read(register);
 		Term other = state.Read(register);
 		Term unknown = terms.Runtime(new RuntimeValue(RuntimeValueKind.LoopValue, register, address), value.Width);
-		if (value == unknown || value == other)
+		if (value == unknown)
 		{
 			return false;
 		}

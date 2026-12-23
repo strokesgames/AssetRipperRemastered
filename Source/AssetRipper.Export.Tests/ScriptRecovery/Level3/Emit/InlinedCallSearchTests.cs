@@ -1,3 +1,4 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
@@ -93,6 +94,43 @@ internal class InlinedCallSearchTests
 		LiftedMethod Create(params LiftedBlock[] blocks)
 		{
 			return new LiftedMethod(target, terms, [], [.. blocks]);
+		}
+	}
+
+	/// <summary>
+	/// The code of a callee and the values of a block are the same for every place, so they are only looked up once.
+	/// </summary>
+	[Test]
+	public async Task WhatIsTheSameForAllPlacesIsFoundOnce()
+	{
+		LiftedMethod method = EmissionFixture.Lift(fixture.Game.FindMethod("Unit", "GetHealth"), (t, r) => t.Constant(1, 32));
+		CalleeMeaning callee = new(method);
+		LiftedBlock block = method.Blocks[0];
+		int count = 0;
+		for (int i = 0; i < 3; i++)
+		{
+			search.GetExpanded(callee, () =>
+			{
+				count++;
+				return null;
+			});
+			search.GetValues(block, 0, () =>
+			{
+				count++;
+				return [block.Exit.Value!];
+			});
+		}
+		int before = count;
+		search.GetValues(block, 1, () =>
+		{
+			count++;
+			return [];
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(before).IsEqualTo(2);
+			await Assert.That(count).IsEqualTo(3).Because("another part of the block has other values");
 		}
 	}
 

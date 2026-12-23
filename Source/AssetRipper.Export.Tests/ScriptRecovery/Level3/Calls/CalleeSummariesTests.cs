@@ -38,6 +38,27 @@ internal class CalleeSummariesTests
 	}
 
 	/// <summary>
+	/// A condition can only be decided if one of the arguments in it is known.
+	/// </summary>
+	[Test]
+	public async Task AMeaningKnowsTheArgumentsOfItsConditions()
+	{
+		ManagedMethod method = Game.FindMethod("Unit", "GetHealth");
+		TermFactory terms = new(EngineLimits.Default);
+		Term condition = terms.Equal(terms.Load(terms.Memory(0, 0), terms.FieldAddress(terms.Argument(0, Game.Unit), Game.FindField("Unit", "target")), Game.Unit), terms.Argument(2, Game.Unit));
+		LiftedBlock first = new(0, 0, [], [], [], [], BlockExit.Branch(condition, new BlockEdge(1, []), new BlockEdge(2, [])));
+		CalleeMeaning meaning = new(new LiftedMethod(method, terms, [], [first, new LiftedBlock(1, 0, [], [], [], [], BlockExit.Return(null)), new LiftedBlock(2, 0, [], [], [], [], BlockExit.Return(terms.Argument(1, Game.Unit)))]));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(meaning.GetExitArguments(0)).IsEqualTo(0b101UL);
+			await Assert.That(meaning.GetExitArguments(1)).IsEqualTo(0UL);
+			await Assert.That(meaning.GetExitArguments(2)).IsEqualTo(0b10UL);
+			await Assert.That(CalleeMeaning.GetArgumentBit(200)).IsEqualTo(CalleeMeaning.GetArgumentBit(63));
+		}
+	}
+
+	/// <summary>
 	/// Another version of the engine or another platform can have a function that does something.
 	/// </summary>
 	[Test]

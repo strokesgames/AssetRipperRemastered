@@ -1,4 +1,7 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 
@@ -13,6 +16,8 @@ internal sealed class InlinedCallSearch
 {
 	private readonly Dictionary<(LiftedBlock Block, HiddenMember Place), InlinedCode?> codes = [];
 	private readonly Dictionary<HiddenMember, BlockReads> withoutRegions = [];
+	private readonly Dictionary<(LiftedBlock Block, int Effect), ImmutableArray<Term>> values = [];
+	private readonly Dictionary<CalleeMeaning, (CalleeMeaning Callee, ImmutableArray<CalleeFrame> Frames)?> expanded = [];
 	private readonly Dictionary<LiftedMethod, LiftedMethod> restored = [];
 
 	/// <summary>
@@ -39,6 +44,37 @@ internal sealed class InlinedCallSearch
 			codes.Add((block, place), code);
 		}
 		return code;
+	}
+
+	/// <summary>
+	/// Everything that a block computes from an effect on. Each method that could be the right one is compared with it.
+	/// </summary>
+	/// <param name="block">The block.</param>
+	/// <param name="effect">The number of the effect.</param>
+	/// <param name="find">Finds the values.</param>
+	public ImmutableArray<Term> GetValues(LiftedBlock block, int effect, Func<IEnumerable<Term>> find)
+	{
+		if (!values.TryGetValue((block, effect), out ImmutableArray<Term> result))
+		{
+			result = [.. find()];
+			values.Add((block, effect), result);
+		}
+		return result;
+	}
+
+	/// <summary>
+	/// The meaning of a method with the code of all calls that the caller has nowhere. It is the same for every place in the caller.
+	/// </summary>
+	/// <param name="callee">The method.</param>
+	/// <param name="expand">Puts the code of the calls into it.</param>
+	public (CalleeMeaning Callee, ImmutableArray<CalleeFrame> Frames)? GetExpanded(CalleeMeaning callee, Func<(CalleeMeaning Callee, ImmutableArray<CalleeFrame> Frames)?> expand)
+	{
+		if (!expanded.TryGetValue(callee, out (CalleeMeaning, ImmutableArray<CalleeFrame>)? result))
+		{
+			result = expand();
+			expanded.Add(callee, result);
+		}
+		return result;
 	}
 
 	/// <summary>

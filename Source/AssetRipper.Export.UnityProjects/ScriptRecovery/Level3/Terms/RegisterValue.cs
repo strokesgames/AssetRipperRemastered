@@ -72,6 +72,14 @@ internal struct RegisterValue
 	}
 
 	/// <summary>
+	/// Whether both have the same term, or would get it.
+	/// </summary>
+	public readonly bool IsSameAs(RegisterValue other)
+	{
+		return (value is not null && value == other.value) || IsSameUndefined(other);
+	}
+
+	/// <summary>
 	/// Whether both values are the same undefined one, no matter who has read it.
 	/// </summary>
 	public readonly bool IsSameUndefined(RegisterValue other)

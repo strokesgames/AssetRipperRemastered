@@ -85,9 +85,20 @@ internal sealed class ArgumentFinder
 	}
 
 	/// <summary>
-	/// Whether an argument is known to be a constant, so that a condition of the callee can be one.
+	/// Whether one of some arguments is known to be a constant, so that a condition of the callee that depends on them can be one.
 	/// </summary>
-	public bool HasConstants => CountConstants() > 0;
+	/// <param name="arguments">The arguments, from <see cref="CalleeMeaning.GetExitArguments"/>.</param>
+	public bool HasConstant(ulong arguments)
+	{
+		for (int i = 0; i < found.Length; i++)
+		{
+			if (found[i] is { IsConstant: true } && (arguments & CalleeMeaning.GetArgumentBit(i)) != 0)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 
 	/// <summary>
 	/// A value of the callee, simplified with the arguments that are known to be constants. The others keep their place.

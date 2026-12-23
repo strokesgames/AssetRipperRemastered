@@ -216,13 +216,14 @@ internal sealed class RegionMatcher
 		{
 			return;
 		}
-		// As long as no argument is a constant, no condition can be decided.
+		// As long as no argument in it is a constant, a condition cannot be decided, and it looks the same without that.
 		bool isOver = position < place.Effects.Length || place.Exit.Kind is not (BlockExitKind.Jump or BlockExitKind.Branch);
-		if (isOver && !finder.HasConstants)
+		bool isOpen = !finder.HasConstant(callee.GetExitArguments(original.Index));
+		if (isOver && isOpen)
 		{
 			return;
 		}
-		Term expected = finder.Simplify(original.Exit.Value!);
+		Term expected = isOpen ? original.Exit.Value! : finder.Simplify(original.Exit.Value!);
 		if (expected.IsConstant)
 		{
 			Compare(finder, callee.Method.Blocks[original.Exit.Edges[expected.IsZero ? 1 : 0].Target], place, position, values, visited);
@@ -246,7 +247,7 @@ internal sealed class RegionMatcher
 			Compare(finder, callee.Method.Blocks[original.Exit.Edges[1].Target], place, position, values, visited);
 			return;
 		}
-		finder.Compare(expected, isSame ? condition : terms.Not(condition));
+		finder.Compare(isOpen ? finder.Simplify(expected) : expected, isSame ? condition : terms.Not(condition));
 		CompareNext(original.Exit.Edges[0].Target, place.Exit.Edges[isSame ? 0 : 1], false);
 		CompareNext(original.Exit.Edges[1].Target, place.Exit.Edges[isSame ? 1 : 0], false);
 

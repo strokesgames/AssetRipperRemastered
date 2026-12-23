@@ -237,7 +237,7 @@ internal sealed class InlinedCallFinder
 		bool isAmbiguous = false;
 		foreach (CalleeMeaning callee in FindCandidates(method, hidden))
 		{
-			if (InlinedCodeMatcher.Find(method, rules, summaries, search.Calls, hidden, callee) is not { } found || (hidden.Receiver is not null && found.Arguments[0] != hidden.Receiver))
+			if (InlinedCodeMatcher.Find(method, search, rules, summaries, hidden, callee) is not { } found || (hidden.Receiver is not null && found.Arguments[0] != hidden.Receiver))
 			{
 				continue;
 			}

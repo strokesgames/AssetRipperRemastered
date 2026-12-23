@@ -367,6 +367,9 @@ internal class TermFactoryTests
 			await Assert.That(copy.IsSameUndefined(first)).IsTrue();
 			await Assert.That(known.IsSameUndefined(known)).IsFalse();
 			await Assert.That(known.IsSameUndefined(first)).IsFalse();
+			await Assert.That(known.IsSameAs(known)).IsTrue();
+			await Assert.That(known.IsSameAs(first)).IsFalse();
+			await Assert.That(first.IsSameAs(copy)).IsTrue();
 		}
 	}
 }

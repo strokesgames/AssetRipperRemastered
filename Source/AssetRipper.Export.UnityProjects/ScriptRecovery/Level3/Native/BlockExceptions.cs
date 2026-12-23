@@ -293,12 +293,12 @@ internal sealed class BlockExceptions
 		NativeState result = after.Clone();
 		foreach (NativeRegister register in result.Registers.All)
 		{
-			Term left = result.Read(register);
-			Term old = before.Read(register);
-			if (left == old)
+			if (result.HasSameValue(before, register))
 			{
 				continue;
 			}
+			Term left = result.Read(register);
+			Term old = before.Read(register);
 			if (context.Services.Convention.IsLowerHalfPreserved(register) && terms.Truncate(left, left.Width / 2) == terms.Truncate(old, old.Width / 2))
 			{
 				result.ForgetUpperHalf(register);

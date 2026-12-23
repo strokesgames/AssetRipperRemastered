@@ -67,8 +67,8 @@ internal sealed class CodeCopies
 			return [];
 		}
 		// The function is compared with many others, but it is read only once.
-		Dictionary<ulong, ControlFlowGraph?> graphs = [];
-		return [.. methodsByKey.Value[key].Where(m => new Comparison(this, graphs).AreSame(address, m, 0))];
+		Dictionary<ulong, FunctionCode> read = [];
+		return [.. methodsByKey.Value[key].Where(m => new Comparison(this, read).AreSame(address, m, 0))];
 	}
 
 	/// <summary>
@@ -123,15 +123,16 @@ internal sealed class CodeCopies
 		return key.ToHashCode();
 	}
 
-	private ControlFlowGraph? Read(ulong address)
+	private MethodCode? ReadCode(ulong address)
 	{
-		if (functions.Read(address, out MethodCode? code, out bool hasHandler) is not null || hasHandler)
-		{
-			return null;
-		}
+		return functions.Read(address, out MethodCode? code, out bool hasHandler) is null && !hasHandler ? code : null;
+	}
+
+	private ControlFlowGraph? CreateGraph(MethodCode code)
+	{
 		try
 		{
-			return new ControlFlowGraph(code!, limits, services.IsFunction, services.NeverReturns);
+			return new ControlFlowGraph(code, limits, services.IsFunction, services.NeverReturns);
 		}
 		catch (StubException)
 		{
@@ -143,7 +144,7 @@ internal sealed class CodeCopies
 	/// <summary>
 	/// The comparison of two functions and of what they call.
 	/// </summary>
-	private sealed class Comparison(CodeCopies owner, Dictionary<ulong, ControlFlowGraph?> graphs)
+	private sealed class Comparison(CodeCopies owner, Dictionary<ulong, FunctionCode> read)
 	{
 		private readonly HashSet<(ulong, ulong)> assumed = [];
 		private readonly Dictionary<ulong, ulong> flags = [];
@@ -156,7 +157,9 @@ internal sealed class CodeCopies
 			{
 				return true;
 			}
-			if (depth > MaximumDepth || Read(first) is not { } a || Read(second) is not { } b || a.Blocks.Count != b.Blocks.Count)
+			// Dividing a function into blocks takes much longer than reading it, and most functions with the same start have another length.
+			if (depth > MaximumDepth || !HaveSameLength(Read(first).Code, Read(second).Code)
+				|| Read(first).Graph is not { } a || Read(second).Graph is not { } b || a.Blocks.Count != b.Blocks.Count)
 			{
 				return false;
 			}
@@ -171,14 +174,19 @@ internal sealed class CodeCopies
 			return a.Blocks.Zip(b.Blocks).All(p => p.First.Instructions.Zip(p.Second.Instructions).All(i => i is (X86Instruction x, X86Instruction y) && AreSame(a, x, b, y, depth)));
 		}
 
-		private ControlFlowGraph? Read(ulong address)
+		private static bool HaveSameLength(MethodCode? a, MethodCode? b)
 		{
-			if (!graphs.TryGetValue(address, out ControlFlowGraph? graph))
+			return a is not null && b is not null && (!a.IsExact || !b.IsExact || a.Ranges[0].Length == b.Ranges[0].Length);
+		}
+
+		private FunctionCode Read(ulong address)
+		{
+			if (!read.TryGetValue(address, out FunctionCode? code))
 			{
-				graph = owner.Read(address);
-				graphs.Add(address, graph);
+				code = new FunctionCode(owner, address);
+				read.Add(address, code);
 			}
-			return graph;
+			return code;
 		}
 
 		private bool AreSame(ControlFlowGraph a, X86Instruction firstInstruction, ControlFlowGraph b, X86Instruction secondInstruction, int depth)
@@ -239,6 +247,30 @@ internal sealed class CodeCopies
 			flags.TryAdd(a, b);
 			otherFlags.TryAdd(b, a);
 			return flags[a] == b && otherFlags[b] == a;
+		}
+	}
+
+	/// <summary>
+	/// The code of a function, and its blocks if somebody needs them.
+	/// </summary>
+	private sealed class FunctionCode
+	{
+		private readonly Lazy<ControlFlowGraph?> graph;
+
+		/// <summary>
+		/// The code, or null if it cannot be compared.
+		/// </summary>
+		public MethodCode? Code { get; }
+
+		/// <summary>
+		/// The blocks, or null if the code is not understood.
+		/// </summary>
+		public ControlFlowGraph? Graph => graph.Value;
+
+		public FunctionCode(CodeCopies owner, ulong address)
+		{
+			Code = owner.ReadCode(address);
+			graph = new Lazy<ControlFlowGraph?>(() => Code is null ? null : owner.CreateGraph(Code), LazyThreadSafetyMode.None);
 		}
 	}
 }

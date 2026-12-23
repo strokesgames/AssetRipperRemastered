@@ -69,6 +69,16 @@ internal sealed class NativeState
 	}
 
 	/// <summary>
+	/// Whether a register has the same value in another state of the method. An undefined one that nobody has read does not get a term for
+	/// that.
+	/// </summary>
+	public bool HasSameValue(NativeState other, NativeRegister register)
+	{
+		RegisterValue own = (register.IsVector ? vectorRegisters : generalRegisters)[register.Index];
+		return own.IsSameAs((register.IsVector ? other.vectorRegisters : other.generalRegisters)[register.Index]);
+	}
+
+	/// <summary>
 	/// Whether nothing is known about a register, not even that another one has the same value.
 	/// </summary>
 	public bool IsUnread(NativeRegister register)

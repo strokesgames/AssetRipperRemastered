@@ -18,7 +18,14 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal sealed class InlinedCodeMatcher
 {
 	private readonly LiftedMethod method;
+	private readonly InlinedCallSearch search;
 	private readonly TermFactory terms;
+
+	/// <summary>
+	/// A finder that never learns anything, to see whether two values look alike.
+	/// </summary>
+	private readonly ArgumentFinder blank;
+
 	private readonly LiftedBlock block;
 	private readonly EmissionRules rules;
 	private readonly ICalleeSummaries summaries;
@@ -28,16 +35,18 @@ internal sealed class InlinedCodeMatcher
 	private readonly LiftedBlock calleeBlock;
 	private readonly ImmutableArray<CalleeFrame> frames;
 
-	private InlinedCodeMatcher(LiftedMethod method, EmissionRules rules, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, HiddenMember hidden, CalleeMeaning callee, ImmutableArray<CalleeFrame> frames)
+	private InlinedCodeMatcher(LiftedMethod method, InlinedCallSearch search, EmissionRules rules, ICalleeSummaries summaries, HiddenMember hidden, CalleeMeaning callee, ImmutableArray<CalleeFrame> frames)
 	{
 		this.method = method;
 		this.frames = frames;
 		this.rules = rules;
 		this.summaries = summaries;
-		this.calls = calls;
+		this.search = search;
+		calls = search.Calls;
 		this.hidden = hidden;
 		this.callee = callee;
 		terms = method.Terms;
+		blank = new ArgumentFinder(terms, callee);
 		block = method.Blocks[hidden.Block];
 		calleeBlock = callee.Method.Blocks[0];
 	}
@@ -46,13 +55,13 @@ internal sealed class InlinedCodeMatcher
 	/// Finds the code around the use of a hidden member.
 	/// </summary>
 	/// <param name="method">The method to look in.</param>
+	/// <param name="search">What was already found in it.</param>
 	/// <param name="rules">What its source can name.</param>
 	/// <param name="summaries">What methods do.</param>
-	/// <param name="calls">The methods that the machine code calls.</param>
 	/// <param name="hidden">The use, which has to be a part of the code.</param>
 	/// <param name="callee">The method to look for.</param>
 	/// <returns>The code, or null.</returns>
-	public static InlinedCode? Find(LiftedMethod method, EmissionRules rules, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, HiddenMember hidden, CalleeMeaning callee)
+	public static InlinedCode? Find(LiftedMethod method, InlinedCallSearch search, EmissionRules rules, ICalleeSummaries summaries, HiddenMember hidden, CalleeMeaning callee)
 	{
 		if (callee.Method.Blocks.Length != 1 || callee.Method.Blocks[0].Exit.Kind is not BlockExitKind.Return)
 		{
@@ -60,14 +69,26 @@ internal sealed class InlinedCodeMatcher
 		}
 		try
 		{
-			if (ExpandCalls(callee, summaries, calls) is not var (expanded, frames))
+			if (search.GetExpanded(callee, () => TryExpandCalls(callee, summaries, search.Calls)) is not var (expanded, frames))
 			{
 				return null;
 			}
-			InlinedCodeMatcher matcher = new(method, rules, summaries, calls, hidden, expanded, frames);
+			InlinedCodeMatcher matcher = new(method, search, rules, summaries, hidden, expanded, frames);
 			return matcher.calleeBlock.Effects.IsEmpty && hidden.Constructed is null ? matcher.FindValue()
 				: matcher.calleeBlock.Effects.IsEmpty && !matcher.IsHere ? null
 				: matcher.FindEffects();
+		}
+		catch (StubException exception) when (!StubReasons.IsLimit(exception.Reason))
+		{
+			return null;
+		}
+	}
+
+	private static (CalleeMeaning Callee, ImmutableArray<CalleeFrame> Frames)? TryExpandCalls(CalleeMeaning callee, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls)
+	{
+		try
+		{
+			return ExpandCalls(callee, summaries, calls);
 		}
 		catch (StubException exception) when (!StubReasons.IsLimit(exception.Reason))
 		{
@@ -195,7 +216,7 @@ internal sealed class InlinedCodeMatcher
 		{
 			foreach (Term used in GetValues(end))
 			{
-				foreach (ValueForm form in ValueForm.GetAll(value).Where(f => new ArgumentFinder(terms, callee).LooksLike(f.Form, used)))
+				foreach (ValueForm form in ValueForm.GetAll(value).Where(f => blank.LooksLike(f.Form, used)))
 				{
 					ArgumentFinder more = finder.Clone();
 					more.Compare(form.Form, used);
@@ -266,7 +287,7 @@ internal sealed class InlinedCodeMatcher
 		// Any method could give a value that is only an argument, or that consists of constants.
 		foreach (Term used in GetValues(hidden.Effect).Where(t => hidden.Load is null ? !IsConstant(t) : Contains(t, hidden.Load)))
 		{
-			foreach (ValueForm form in ValueForm.GetAll(original).Where(f => !f.Form.Arguments.IsEmpty && new ArgumentFinder(terms, callee).LooksLike(f.Form, used)))
+			foreach (ValueForm form in ValueForm.GetAll(original).Where(f => !f.Form.Arguments.IsEmpty && blank.LooksLike(f.Form, used)))
 			{
 				ArgumentFinder finder = new(terms, callee);
 				finder.Compare(form.Form, used);
@@ -469,7 +490,12 @@ internal sealed class InlinedCodeMatcher
 	/// <summary>
 	/// Everything that the block computes from an effect on, the largest values first.
 	/// </summary>
-	private IEnumerable<Term> GetValues(int start)
+	private ImmutableArray<Term> GetValues(int start)
+	{
+		return search.GetValues(block, start, () => FindValues(start));
+	}
+
+	private IEnumerable<Term> FindValues(int start)
 	{
 		Queue<Term> open = new(block.Effects.Skip(start).SelectMany(e => e.Arguments).Concat(block.Exit.Value is null ? [] : [block.Exit.Value]).Concat(block.Exit.Edges.SelectMany(e => e.Arguments)));
 		HashSet<Term> visited = [];
