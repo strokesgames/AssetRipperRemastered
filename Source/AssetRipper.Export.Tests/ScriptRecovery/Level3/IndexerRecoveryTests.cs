@@ -78,6 +78,25 @@ internal class IndexerRecoveryTests
 	}
 
 	/// <summary>
+	/// <c>public string this[int index] { set { } }</c>. Cpp2IL gives the property the type of the index.
+	/// </summary>
+	[Test]
+	public async Task AnIndexerWithoutAGetterHasTheTypeOfItsValue()
+	{
+		MethodSignature signature = MethodSignature.CreateInstance(Types.Void, [Types.Int32, Types.String]);
+		MethodDefinition setter = new("set_Item", MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.HideBySig, signature);
+		setter.CilMethodBody = CreateBody();
+		bag.Methods.Add(setter);
+		PropertyDefinition property = new("Item", PropertyAttributes.None, PropertySignature.CreateInstance(Types.Int32, [Types.Int32]));
+		property.SetSemanticMethods(null, setter);
+		bag.Properties.Add(property);
+
+		Recover(ScriptingBackend.IL2Cpp);
+
+		await Assert.That(Print(bag)).Contains("public string this[int ");
+	}
+
+	/// <summary>
 	/// An attribute without its argument is replaced, and one that names a member stays.
 	/// </summary>
 	[Test]
