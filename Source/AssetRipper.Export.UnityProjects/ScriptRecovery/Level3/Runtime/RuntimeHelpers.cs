@@ -221,7 +221,7 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 			: FindClassPreparation(address) is { } preparation ? preparation
 			: IsMethodPreparation(address) ? HelperRole.PrepareMethod
 			: StackProbe.IsMatch(code, address) ? HelperRole.ProbeStack
-			: AtomicExchange.IsMatch(code, address, tracer.ArgumentRegisters) ? HelperRole.CompareExchange
+			: AtomicExchange.IsMatch(code, address, tracer.ArgumentRegisters) || Arm64AtomicExchange.IsMatch(code, address, a => forwarded.Find(a) is HelperRole.WriteBarrier) ? HelperRole.CompareExchange
 			: MetadataInitialization.IsMatch(tracer, address) ? HelperRole.InitializeMetadata
 			: listPosition is { } position && MethodMetadataInitialization.IsMatch(tracer, address, position) ? HelperRole.InitializeMethodMetadata
 			: typeTests.Find(address, isManaged, exceptions.FindThrown);

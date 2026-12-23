@@ -70,6 +70,8 @@ internal class ExecutionValidation
 		["System.Void Truth.Yields+<OverBoth>d__11::System.IDisposable.Dispose()"] = QuietHandler,
 		["System.Void Truth.Yields+<TwoFinallys>d__16::System.IDisposable.Dispose()"] = QuietHandler,
 		["System.Boolean Truth.Yields+<Tree>d__20::MoveNext()"] = "the handler cleans up in the states 2 and -3 and does nothing in any other one, as Dispose of the original does. The runs have no exception in another state",
+		["System.Boolean Truth.Yields+<FinallyAndBreak>d__15::MoveNext()"] = "the handler cleans up in the states -3, 1 and 2, as Dispose of the original does. On ARM64 that is one test of a bit. The runs have no exception",
+		["System.Void Truth.Asyncs+<InLoop>d__6::MoveNext()"] = "on ARM64 it reads the counter and the old sum at once, from a copy of the state machine. Nothing changes them in between",
 		["System.Int32 Truth.Borders::BreakAndContinue(System.Int32)"] = "the second round always throws, so the ones after it never come. Every way out of a round adds the counter to the mark, and only a number above 20 ends the loop",
 		["System.Int32 Truth.Borders::CastEach(System.Collections.IEnumerable)"] = "the sum is never above 50, because hardly any random object is a Borders. It ends the loop for 51 and more, after it has cleaned up",
 	};
