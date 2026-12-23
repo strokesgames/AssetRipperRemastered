@@ -132,25 +132,25 @@ internal sealed class BlockAssembly
 		BlockEntry entry = entries[target]!;
 		BlockWay way = new(context, edge);
 		ImmutableArray<Term> arguments = [.. entry.Parameters.Select(p => p.GetArgument(terms, edge.State))];
-		Dictionary<Term, Term> values = [];
-		values.Add(terms.Memory(target, 0), edge.Memory);
+		TermSubstitution values = new(terms);
+		values.Set(terms.Memory(target, 0), edge.Memory);
 		for (int i = 0; i < arguments.Length; i++)
 		{
 			ValueRules.CheckExpressible(arguments[i]);
-			values.Add(entry.Parameters[i].Symbol, arguments[i]);
+			values.Set(entry.Parameters[i].Symbol, arguments[i]);
 		}
 		foreach (BlockParameter tested in entry.Tested)
 		{
 			Term value = tested.GetArgument(terms, edge.State);
 			ValueRules.CheckExpressible(value);
-			values.Add(tested.Symbol, value);
+			values.Set(tested.Symbol, value);
 		}
 		bool holds = entry.Flags is ComparisonFlags.None || entry.Flags == way.Flags || (entry.Flags is ComparisonFlags.IntegersWithoutCarry && way.Flags is ComparisonFlags.Integers);
 		holds = holds
-			&& entry.Parts.All(p => way.AreSame(terms.Substitute(p.Value, values), terms.Extract(p.Location.Read(terms, edge.State), p.Low, p.Value.Width)))
-			&& entry.NonNull.All(t => way.IsNonNull(terms.Substitute(t, values)))
-			&& entry.Conditions.All(c => way.Holds(terms.Substitute(c, values)))
-			&& entry.Zeros.Select(z => terms.Substitute(z, values)).All(z => z.IsZero || way.Zeros.Contains(z))
+			&& entry.Parts.All(p => way.AreSame(values.Apply(p.Value), terms.Extract(p.Location.Read(terms, edge.State), p.Low, p.Value.Width)))
+			&& entry.NonNull.All(t => way.IsNonNull(values.Apply(t)))
+			&& entry.Conditions.All(c => way.Holds(values.Apply(c)))
+			&& entry.Zeros.Select(values.Apply).All(z => z.IsZero || way.Zeros.Contains(z))
 			&& entry.InitializedClasses.All(edge.InitializedClasses.Contains)
 			&& entry.LoadedSlots.All(edge.LoadedSlots.Contains)
 			&& entry.Variables.All(edge.Variables.Contains)

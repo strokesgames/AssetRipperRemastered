@@ -15,21 +15,22 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 /// </remarks>
 internal sealed class CalleeSummaries : ICalleeSummaries
 {
-	private const int MaximumCodeBytes = 1024;
-	private const int MaximumBlocks = 16;
 	private readonly IGameMethods methods;
-	private readonly IMethodCodeReader codeReader;
-	private readonly IMethodLifter lifter;
-	private readonly EngineLimits limits;
+	private readonly LiftedMethods lifted;
 	private readonly ConcurrentDictionary<ManagedMethod, bool> empty = new();
-	private readonly ConcurrentDictionary<ManagedMethod, CalleeMeaning?> meanings = new();
 
-	public CalleeSummaries(IGameMethods methods, IMethodCodeReader codeReader, IMethodLifter lifter, EngineLimits limits)
+	public CalleeSummaries(IGameMethods methods, LiftedMethods lifted)
 	{
 		this.methods = methods;
-		this.codeReader = codeReader;
-		this.lifter = lifter;
-		this.limits = limits;
+		this.lifted = lifted;
+	}
+
+	/// <summary>
+	/// Creates summaries without an engine that recovers the methods, too.
+	/// </summary>
+	public CalleeSummaries(IGameMethods methods, IMethodCodeReader codeReader, IMethodLifter lifter, EngineLimits limits)
+		: this(methods, new LiftedMethods(methods, codeReader, lifter, limits))
+	{
 	}
 
 	/// <inheritdoc/>
@@ -70,36 +71,7 @@ internal sealed class CalleeSummaries : ICalleeSummaries
 	/// <inheritdoc/>
 	public CalleeMeaning? FindMeaning(ManagedMethod method)
 	{
-		return meanings.GetOrAdd(method, LiftMeaning);
-	}
-
-	private CalleeMeaning? LiftMeaning(ManagedMethod method)
-	{
-		if (!methods.HasManagedCode(method) || method.Owner.HasGenericParameters || method.Definition.GenericParameters.Count > 0 || methods.GetAddress(method) is not { } address)
-		{
-			return null;
-		}
-		try
-		{
-			MethodCode code = codeReader.Read(address);
-			// Without unwind information, the size is only a limit.
-			if (code.IsExact && code.Ranges.Sum(r => (long)r.Length) > MaximumCodeBytes)
-			{
-				return null;
-			}
-			LiftedMethod lifted = lifter.Lift(method, code, new TermFactory(limits));
-			if (lifted.Blocks.Length > MaximumBlocks || LiftedMethodValidator.FindProblem(lifted) is not null)
-			{
-				return null;
-			}
-			CalleeMeaning meaning = new(lifted);
-			meaning.Trim();
-			return meaning;
-		}
-		catch (StubException)
-		{
-			return null;
-		}
+		return lifted.FindMeaning(method);
 	}
 
 	private bool RejectAll(Stack<Search> path)
@@ -117,21 +89,23 @@ internal sealed class CalleeSummaries : ICalleeSummaries
 	private List<ManagedMethod>? FindOnlyCalls(ManagedMethod method)
 	{
 		// Calling such a method runs a static constructor, although the lifted method takes that for granted.
-		if (!methods.HasManagedCode(method) || method.IsGeneric || !EntryFacts.GetInitializedClasses(method).IsEmpty || methods.GetAddress(method) is not { } address)
+		if (!methods.HasManagedCode(method) || method.IsGeneric || !EntryFacts.GetInitializedClasses(method).IsEmpty || methods.GetAddress(method) is null)
 		{
 			return null;
 		}
-		LiftedMethod lifted;
-		try
+		LiftedMethod? own = lifted.FindMeaning(method)?.Method;
+		if (own is null)
 		{
-			lifted = lifter.Lift(method, codeReader.Read(address), new TermFactory(limits));
+			try
+			{
+				own = lifted.Lift(method);
+			}
+			catch (StubException)
+			{
+				return null;
+			}
 		}
-		catch (StubException)
-		{
-			return null;
-		}
-		return LiftedMethodValidator.FindProblem(lifted) is null
-			&& lifted.Blocks is [{ Exit.Kind: BlockExitKind.Return, Effects: { } effects }]
+		return own.Blocks is [{ Exit.Kind: BlockExitKind.Return, Effects: { } effects }]
 			&& effects.All(e => e.Kind is EffectKind.Call)
 			? [.. effects.Select(e => e.Method!)]
 			: null;

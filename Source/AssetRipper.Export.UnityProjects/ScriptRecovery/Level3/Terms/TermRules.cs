@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
@@ -137,8 +138,22 @@ internal static class TermRules
 		}
 		if (!results.TryGetValue(term, out Term? result))
 		{
-			ImmutableArray<Term> arguments = [.. term.Arguments.Select(a => Substitute(factory, a, replacements, results))];
-			result = arguments.SequenceEqual(term.Arguments) ? term : Rebuild(factory, term, arguments);
+			// Most terms stay as they are, and then nothing is allocated.
+			ImmutableArray<Term> arguments = term.Arguments;
+			Term[]? changed = null;
+			for (int i = 0; i < arguments.Length; i++)
+			{
+				Term argument = Substitute(factory, arguments[i], replacements, results);
+				if (changed is null && argument != arguments[i])
+				{
+					changed = [.. arguments];
+				}
+				if (changed is not null)
+				{
+					changed[i] = argument;
+				}
+			}
+			result = changed is null ? term : Rebuild(factory, term, ImmutableCollectionsMarshal.AsImmutableArray(changed));
 			results.Add(term, result);
 		}
 		return result;

@@ -33,7 +33,7 @@ internal sealed class MachineWalk
 	private readonly EffectRecorder recorder;
 	private readonly ImmutableArray<Term> nonNull;
 	private LiftedBlock block;
-	private Dictionary<Term, Term> values = [];
+	private TermSubstitution values;
 
 	/// <summary>
 	/// The place where both sides have arrived, or null if the machine code leaves the method.
@@ -65,6 +65,7 @@ internal sealed class MachineWalk
 		this.cutPoints = cutPoints;
 		this.paths = paths;
 		terms = method.Terms;
+		values = new TermSubstitution(terms);
 		block = method.Blocks[start];
 		nonNull = block.KnownNonNull;
 		recorder = new EffectRecorder(terms, start, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
@@ -126,7 +127,7 @@ internal sealed class MachineWalk
 	/// </summary>
 	public Term Resolve(Term term)
 	{
-		return terms.Substitute(term, values);
+		return values.Apply(term);
 	}
 
 	/// <summary>
@@ -137,7 +138,7 @@ internal sealed class MachineWalk
 	{
 		// This one gives the block the numbers that the lifter gave it.
 		EffectRecorder original = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
-		values[original.Memory] = recorder.Memory;
+		values.Set(original.Memory, recorder.Memory);
 		foreach (Effect effect in block.Effects)
 		{
 			ImmutableArray<Term> arguments = [.. effect.Arguments.Select(Resolve)];
@@ -153,7 +154,7 @@ internal sealed class MachineWalk
 			}
 			if (original.Memory.Kind is TermKind.Memory)
 			{
-				values[original.Memory] = recorder.Memory;
+				values.Set(original.Memory, recorder.Memory);
 			}
 		}
 		return null;
@@ -165,13 +166,13 @@ internal sealed class MachineWalk
 	private void Enter(BlockEdge edge)
 	{
 		block = method.Blocks[edge.Target];
-		Dictionary<Term, Term> next = [];
+		TermSubstitution next = new(terms);
 		for (int i = 0; i < block.Parameters.Length; i++)
 		{
-			next.Add(block.Parameters[i], Resolve(edge.Arguments[i]));
+			next.Set(block.Parameters[i], Resolve(edge.Arguments[i]));
 		}
 		// The caller asks for values of the block before anything else happens there.
-		next[terms.Memory(block.Index, 0)] = recorder.Memory;
+		next.Set(terms.Memory(block.Index, 0), recorder.Memory);
 		values = next;
 	}
 
@@ -237,6 +238,6 @@ internal sealed class MachineWalk
 			original = original.Arguments[0];
 			value = terms.Truncate(value, original.Width);
 		}
-		values[original] = value;
+		values.Set(original, value);
 	}
 }

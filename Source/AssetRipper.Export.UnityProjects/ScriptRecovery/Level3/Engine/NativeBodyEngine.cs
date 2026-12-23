@@ -23,16 +23,14 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 internal sealed class NativeBodyEngine
 {
 	private readonly IGameMethods methods;
-	private readonly IMethodCodeReader codeReader;
-	private readonly IMethodLifter lifter;
+	private readonly LiftedMethods lifter;
 	private readonly IBodyGenerator generator;
 	private readonly IBodyChecker checker;
 	private readonly EngineLimits limits;
 
-	public NativeBodyEngine(IGameMethods methods, IMethodCodeReader codeReader, IMethodLifter lifter, IBodyGenerator generator, IBodyChecker checker, EngineLimits limits)
+	public NativeBodyEngine(IGameMethods methods, LiftedMethods lifter, IBodyGenerator generator, IBodyChecker checker, EngineLimits limits)
 	{
 		this.methods = methods;
-		this.codeReader = codeReader;
 		this.lifter = lifter;
 		this.generator = generator;
 		this.checker = checker;
@@ -85,7 +83,7 @@ internal sealed class NativeBodyEngine
 		LiftedMethod? lifted = null;
 		try
 		{
-			lifted = Lift(method);
+			lifted = lifter.Lift(method);
 			GeneratedBody body = generator.Generate(lifted);
 			CheckResult result = CheckAll(lifted, body, instances);
 			if (!result.IsAccepted && body.HasChangedLoops)
@@ -197,24 +195,7 @@ internal sealed class NativeBodyEngine
 
 		CheckResult Check(ManagedMethod instance)
 		{
-			return checker.CheckInstance(Lift(instance), first, body);
+			return checker.CheckInstance(lifter.Lift(instance), first, body);
 		}
-	}
-
-	/// <summary>
-	/// Reads the machine code of a method and finds out what it means.
-	/// </summary>
-	private LiftedMethod Lift(ManagedMethod method)
-	{
-		if (!methods.HasManagedCode(method))
-		{
-			throw new StubException(StubReason.NoManagedCode);
-		}
-		ulong address = methods.GetAddress(method) ?? throw new StubException(StubReason.NoNativeCode);
-		MethodCode code = codeReader.Read(address);
-		LiftedMethod lifted = lifter.Lift(method, code, new TermFactory(limits));
-		return LiftedMethodValidator.FindProblem(lifted) is { } problem
-			? throw new StubException(StubReason.InternalError, problem)
-			: lifted;
 	}
 }

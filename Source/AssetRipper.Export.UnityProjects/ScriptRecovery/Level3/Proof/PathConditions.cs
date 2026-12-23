@@ -13,17 +13,18 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 internal sealed class PathConditions
 {
 	private readonly TermFactory terms;
-	private readonly Dictionary<Term, Term> replacements = [];
+	private readonly TermSubstitution replacements;
 
 	public PathConditions(TermFactory terms)
 	{
 		this.terms = terms;
+		replacements = new TermSubstitution(terms);
 	}
 
 	private PathConditions(PathConditions other)
 	{
 		terms = other.terms;
-		replacements = new Dictionary<Term, Term>(other.replacements);
+		replacements = other.replacements.Clone();
 	}
 
 	/// <summary>
@@ -49,9 +50,9 @@ internal sealed class PathConditions
 	{
 		// Replacing a part can bring a term into a form that is itself known, so it goes on until nothing changes. Everything is
 		// replaced by constants, which keeps that short.
-		while (replacements.Count > 0 && !term.IsConstant)
+		while (!replacements.IsEmpty && !term.IsConstant)
 		{
-			Term result = terms.Substitute(term, replacements);
+			Term result = replacements.Apply(term);
 			if (result == term)
 			{
 				break;
@@ -85,21 +86,21 @@ internal sealed class PathConditions
 				}
 				break;
 			case TermKind.Equal when value && condition.Arguments[1].IsConstant:
-				replacements[condition.Arguments[0]] = condition.Arguments[1];
+				replacements.Set(condition.Arguments[0], condition.Arguments[1]);
 				break;
 			case TermKind.IsInstance when value:
 				if (terms.IsZero(condition.Arguments[0]) is { IsConstant: false } isNull)
 				{
-					replacements[isNull] = terms.False;
+					replacements.Set(isNull, terms.False);
 				}
 				if (condition.Tag is ManagedType { IsValueType: true, IsNullable: false } type)
 				{
 					// Such an object can be unboxed. It is not the other way round, because an enum can be unboxed to its underlying type.
-					replacements[terms.IsBoxed(condition.Arguments[0], type)] = terms.True;
+					replacements.Set(terms.IsBoxed(condition.Arguments[0], type), terms.True);
 				}
 				break;
 		}
-		replacements[condition] = value ? terms.True : terms.False;
+		replacements.Set(condition, value ? terms.True : terms.False);
 	}
 
 	/// <summary>

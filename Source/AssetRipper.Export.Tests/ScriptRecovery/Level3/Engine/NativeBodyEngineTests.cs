@@ -20,7 +20,7 @@ internal class NativeBodyEngineTests
 	{
 		SampleBinary binary = new(game, platform);
 		SampleParts parts = new(game);
-		NativeBodyEngine engine = new(binary, binary, parts, parts, parts, EngineLimits.Default);
+		NativeBodyEngine engine = new(binary, new LiftedMethods(binary, binary, parts, EngineLimits.Default), parts, parts, EngineLimits.Default);
 
 		using (Assert.Multiple())
 		{
@@ -44,7 +44,7 @@ internal class NativeBodyEngineTests
 		ManagedMethod method = SampleMethods.GetAll(game)[0].Method;
 		binary.EngineMethods.Add(method);
 
-		RecoveryOutcome outcome = new NativeBodyEngine(binary, binary, parts, parts, parts, EngineLimits.Default).Recover(method);
+		RecoveryOutcome outcome = new NativeBodyEngine(binary, new LiftedMethods(binary, binary, parts, EngineLimits.Default), parts, parts, EngineLimits.Default).Recover(method);
 
 		using (Assert.Multiple())
 		{
@@ -144,7 +144,7 @@ internal class NativeBodyEngineTests
 	{
 		SampleBinary binary = new(game, NativePlatform.Windows);
 		SampleParts parts = new(game);
-		NativeBodyEngine engine = new(binary, binary, parts, parts, parts, EngineLimits.Default);
+		NativeBodyEngine engine = new(binary, new LiftedMethods(binary, binary, parts, EngineLimits.Default), parts, parts, EngineLimits.Default);
 
 		using (Assert.Multiple())
 		{
@@ -214,7 +214,7 @@ internal class NativeBodyEngineTests
 	{
 		SampleParts parts = new(game);
 		SampleBinary binary = new(game, NativePlatform.Windows);
-		NativeBodyEngine engine = new(binary, binary, parts, parts, parts, EngineLimits.Default);
+		NativeBodyEngine engine = new(binary, new LiftedMethods(binary, binary, parts, EngineLimits.Default), parts, parts, EngineLimits.Default);
 		SampleMethod caller = SampleMethods.GetAll(game).First(s => s.Lift(new TermFactory(EngineLimits.Default)).Blocks[0].Effects.Any(e => e.Kind is EffectKind.Call));
 
 		using (Assert.Multiple())
@@ -227,7 +227,7 @@ internal class NativeBodyEngineTests
 	private BodyReview Review(SampleParts parts)
 	{
 		SampleBinary binary = new(game, NativePlatform.Windows);
-		NativeBodyEngine engine = new(binary, binary, parts, parts, parts, EngineLimits.Default);
+		NativeBodyEngine engine = new(binary, new LiftedMethods(binary, binary, parts, EngineLimits.Default), parts, parts, EngineLimits.Default);
 		LiftedMethod lifted = parts.Lift(game.FindMethod("Unit", "SetHealth"), new MethodCode(0, [], [], true), new TermFactory(EngineLimits.Default));
 		return engine.Review(lifted, new CilMethodBody());
 	}
@@ -235,7 +235,7 @@ internal class NativeBodyEngineTests
 	private RecoveryOutcome Recover(SampleParts parts)
 	{
 		SampleBinary binary = new(game, NativePlatform.Windows);
-		NativeBodyEngine engine = new(binary, binary, parts, parts, parts, EngineLimits.Default);
+		NativeBodyEngine engine = new(binary, new LiftedMethods(binary, binary, parts, EngineLimits.Default), parts, parts, EngineLimits.Default);
 		return engine.Recover(game.FindMethod("Unit", "SetHealth"));
 	}
 

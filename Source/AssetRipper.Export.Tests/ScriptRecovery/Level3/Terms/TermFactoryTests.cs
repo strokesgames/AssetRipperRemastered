@@ -55,6 +55,30 @@ internal class TermFactoryTests
 		}
 	}
 
+	/// <summary>
+	/// A method that was lifted once is used twice, and both go on as if they were alone.
+	/// </summary>
+	[Test]
+	public async Task ACopyGoesOnLikeTheOriginal()
+	{
+		Term argument = factory.Argument(0, game.Int32);
+		Term sum = factory.Add(argument, factory.Constant(5, 32));
+		factory.Undefined(8);
+		TermFactory copy = factory.Clone();
+		int work = factory.Work;
+		Term own = factory.Multiply(sum, factory.Argument(1, game.Int32));
+		Term others = copy.Multiply(sum, copy.Argument(1, game.Int32));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(copy.Add(argument, copy.Constant(5, 32))).IsSameReferenceAs(sum);
+			await Assert.That(others).IsNotSameReferenceAs(own);
+			await Assert.That(others.Id).IsEqualTo(own.Id).Because("the order of operands follows the numbers");
+			await Assert.That(copy.ReserveUndefined()).IsEqualTo(factory.ReserveUndefined());
+			await Assert.That(copy.Work).IsGreaterThan(work).Because("the work so far counts for both");
+		}
+	}
+
 	[Test]
 	public async Task BooleansAreASingleBit()
 	{

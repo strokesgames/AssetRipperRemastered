@@ -18,13 +18,34 @@ internal sealed class TermTable
 	/// <summary>
 	/// For each value of the lower bits of a hash code, one more than the position of the last entry with it, or 0.
 	/// </summary>
-	private int[] buckets = new int[InitialSize];
-	private Entry[] entries = new Entry[InitialSize];
+	private int[] buckets;
+	private Entry[] entries;
 
 	/// <summary>
 	/// The number of terms.
 	/// </summary>
 	public int Count { get; private set; }
+
+	public TermTable()
+	{
+		buckets = new int[InitialSize];
+		entries = new Entry[InitialSize];
+	}
+
+	private TermTable(TermTable other)
+	{
+		buckets = [.. other.buckets];
+		entries = [.. other.entries];
+		Count = other.Count;
+	}
+
+	/// <summary>
+	/// Makes a table that has the terms of now and then goes on by itself.
+	/// </summary>
+	public TermTable Clone()
+	{
+		return new TermTable(this);
+	}
 
 	/// <summary>
 	/// The hash code of a term with the given parts.

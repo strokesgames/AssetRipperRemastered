@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
@@ -20,6 +21,11 @@ internal sealed class TermTransfer
 {
 	private readonly TermFactory target;
 	private readonly Dictionary<Term, Term> values = [];
+
+	/// <summary>
+	/// The last leaf that had no value.
+	/// </summary>
+	private Term? missing;
 
 	/// <param name="target">The factory of the other place.</param>
 	public TermTransfer(TermFactory target)
@@ -51,6 +57,14 @@ internal sealed class TermTransfer
 	/// <exception cref="StubException">A leaf has no value there.</exception>
 	public Term Get(Term original)
 	{
+		return TryGet(original) ?? throw new StubException(StubReason.UndefinedValue, missing!.Kind.ToString());
+	}
+
+	/// <summary>
+	/// The value of a term in the other place, or null if a leaf has no value there.
+	/// </summary>
+	public Term? TryGet(Term original)
+	{
 		if (values.TryGetValue(original, out Term? value))
 		{
 			return value;
@@ -61,13 +75,23 @@ internal sealed class TermTransfer
 				|| original.Contains(TermContents.Inexpressible);
 			if (isLocal)
 			{
-				throw new StubException(StubReason.UndefinedValue, original.Kind.ToString());
+				missing = original;
+				return null;
 			}
 			value = target.Intern(original.Kind, original.Width, original.Value, original.Tag, [], []);
 		}
 		else
 		{
-			ImmutableArray<Term> arguments = [.. original.Arguments.Select(Get)];
+			Term[] others = new Term[original.Arguments.Length];
+			for (int i = 0; i < others.Length; i++)
+			{
+				if (TryGet(original.Arguments[i]) is not { } argument)
+				{
+					return null;
+				}
+				others[i] = argument;
+			}
+			ImmutableArray<Term> arguments = ImmutableCollectionsMarshal.AsImmutableArray(others);
 			// What a value becomes can be a constant, and a compiler computes with constants.
 			value = arguments is [Term first, Term second] && FloatFacts.TryCompute(original.Kind, first, second, out UInt128 result)
 				? target.Constant(result, original.Width)

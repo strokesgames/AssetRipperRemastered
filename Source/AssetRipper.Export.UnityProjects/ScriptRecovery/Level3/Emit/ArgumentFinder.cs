@@ -21,6 +21,8 @@ internal sealed class ArgumentFinder
 	private readonly Term?[] found;
 	private readonly Dictionary<(int Argument, int Leaf), Term> leaves = [];
 	private readonly int?[] variables;
+	private TermTransfer? simplifier;
+	private int simplifiedConstants;
 
 	/// <summary>
 	/// Whether to learn nothing from a comparison like <c>a == b</c> as long as both arguments are open, because it looks the same with
@@ -82,6 +84,19 @@ internal sealed class ArgumentFinder
 	/// </summary>
 	public Term Simplify(Term original)
 	{
+		// An argument is never forgotten, so the number of constants says whether there are new ones.
+		int count = found.Count(f => f is { IsConstant: true });
+		if (simplifier is null || count != simplifiedConstants)
+		{
+			simplifier = CreateSimplifier();
+			simplifiedConstants = count;
+		}
+		// Without a value for it, there is the result of a call in it.
+		return simplifier.TryGet(original) ?? original;
+	}
+
+	private TermTransfer CreateSimplifier()
+	{
 		TermTransfer transfer = new(terms);
 		for (int i = 0; i < found.Length; i++)
 		{
@@ -96,15 +111,7 @@ internal sealed class ArgumentFinder
 			// Which memory it is makes no difference for the arguments.
 			transfer.Set(memory, terms.Memory(0, 0));
 		}
-		try
-		{
-			return transfer.Get(original);
-		}
-		catch (StubException exception) when (exception.Reason is StubReason.UndefinedValue)
-		{
-			// It has the result of a call.
-			return original;
-		}
+		return transfer;
 	}
 
 	/// <summary>

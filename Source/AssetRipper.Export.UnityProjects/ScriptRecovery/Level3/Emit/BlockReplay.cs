@@ -15,7 +15,7 @@ internal sealed class BlockReplay
 {
 	private readonly TermFactory terms;
 	private readonly EffectRecorder recorder;
-	private Dictionary<Term, Term> values = [];
+	private TermSubstitution values;
 
 	/// <summary>
 	/// The effects so far.
@@ -36,6 +36,7 @@ internal sealed class BlockReplay
 	public BlockReplay(TermFactory terms, int index, (ImmutableArray<Term> NonNull, ImmutableArray<ManagedType> Classes, ImmutableArray<Term> Conditions) start)
 	{
 		this.terms = terms;
+		values = new TermSubstitution(terms);
 		recorder = new EffectRecorder(terms, index, start.NonNull, start.Classes, start.Conditions);
 	}
 
@@ -44,7 +45,7 @@ internal sealed class BlockReplay
 	/// </summary>
 	public Term Resolve(Term term)
 	{
-		return terms.Substitute(term, values);
+		return values.Apply(term);
 	}
 
 	/// <summary>
@@ -59,13 +60,13 @@ internal sealed class BlockReplay
 	/// <returns>Whether that is possible.</returns>
 	public bool TryAppend(LiftedBlock block, ImmutableArray<Term> arguments, Term? tested)
 	{
-		values = [];
+		values = new TermSubstitution(terms);
 		for (int i = 0; i < arguments.Length; i++)
 		{
-			values.Add(block.Parameters[i], arguments[i]);
+			values.Set(block.Parameters[i], arguments[i]);
 		}
 		EffectRecorder original = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
-		values[original.Memory] = recorder.Memory;
+		values.Set(original.Memory, recorder.Memory);
 		foreach (Effect effect in block.Effects)
 		{
 			ImmutableArray<Term> resolved = [.. effect.Arguments.Select(Resolve)];
@@ -85,7 +86,7 @@ internal sealed class BlockReplay
 			}
 			if (original.Memory.Kind is TermKind.Memory)
 			{
-				values[original.Memory] = recorder.Memory;
+				values.Set(original.Memory, recorder.Memory);
 			}
 		}
 		return true;
@@ -123,7 +124,7 @@ internal sealed class BlockReplay
 			original = original.Arguments[0];
 			value = terms.Truncate(value, original.Width);
 		}
-		values[original] = value;
+		values.Set(original, value);
 	}
 
 }

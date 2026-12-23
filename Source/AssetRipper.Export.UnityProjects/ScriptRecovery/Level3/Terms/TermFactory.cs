@@ -29,8 +29,8 @@ internal sealed class TermFactory
 	/// </summary>
 	public const int MaximumWidth = 128;
 
-	private readonly TermTable terms = new();
-	private readonly Dictionary<(Term, int, int), Term> slices = [];
+	private readonly TermTable terms;
+	private readonly Dictionary<(Term, int, int), Term> slices;
 	private int undefinedCount;
 	private int lastId;
 
@@ -62,6 +62,18 @@ internal sealed class TermFactory
 	public TermFactory(EngineLimits limits)
 	{
 		Limits = limits;
+		terms = new TermTable();
+		slices = [];
+	}
+
+	private TermFactory(TermFactory other)
+	{
+		Limits = other.Limits;
+		terms = other.terms.Clone();
+		slices = new Dictionary<(Term, int, int), Term>(other.slices);
+		undefinedCount = other.undefinedCount;
+		lastId = other.lastId;
+		Work = other.Work;
 	}
 
 	/// <summary>
@@ -122,6 +134,14 @@ internal sealed class TermFactory
 		terms.Add(hash, candidate);
 		lastId++;
 		return candidate;
+	}
+
+	/// <summary>
+	/// Makes a factory that goes on from here on its own, for example for another thread. Both have the terms of now, which never change.
+	/// </summary>
+	public TermFactory Clone()
+	{
+		return new TermFactory(this);
 	}
 
 	/// <summary>

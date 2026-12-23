@@ -204,7 +204,7 @@ internal class GenericInstanceTests
 
 	private RecoveryOutcome Recover(Parts parts)
 	{
-		return new NativeBodyEngine(parts, parts, parts, parts, parts, EngineLimits.Default).Recover(get);
+		return new NativeBodyEngine(parts, new LiftedMethods(parts, parts, parts, EngineLimits.Default), parts, parts, EngineLimits.Default).Recover(get);
 	}
 
 	/// <summary>
