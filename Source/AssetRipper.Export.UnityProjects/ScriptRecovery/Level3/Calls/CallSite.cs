@@ -33,4 +33,9 @@ internal sealed record CallSite(ManagedMethod Caller, long Origin, ulong Target,
 	/// What the caller does with the result, as far as that is certain, or null if nothing is known.
 	/// </summary>
 	public ResultUse? Use { get; init; }
+
+	/// <summary>
+	/// The type of the value in the object on which the method is called, or null if the object is something else.
+	/// </summary>
+	public ManagedType? Boxed { get; init; }
 }

@@ -82,13 +82,11 @@ internal sealed class JoinedBranches
 		{
 			return false;
 		}
-		if (IsOnlyWay(whenNull.Target))
+		// Without the first block, there can be a single way to a block that is still needed.
+		int[] finished = [.. block.Exit.Edges.Select(e => e.Target).Where(IsOnlyWay)];
+		foreach (int target in finished)
 		{
-			blocks[whenNull.Target] = null;
-		}
-		if (IsOnlyWay(whenSet.Target))
-		{
-			blocks[whenSet.Target] = null;
+			blocks[target] = null;
 		}
 		blocks[block.Index] = Replace(block, b.Effects, b.Exit);
 		Extend(block.Index);

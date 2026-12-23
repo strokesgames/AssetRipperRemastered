@@ -134,6 +134,49 @@ internal class TypeTestLiftingTests
 	}
 
 	/// <summary>
+	/// <c>return mode.ToString();</c>: the object is on the stack. It has the class, a lock that is no address, and the value.
+	/// </summary>
+	[Test]
+	[Arguments(-1)]
+	[Arguments(0)]
+	public async Task AnObjectOnTheStackIsABox(int monitor)
+	{
+		ManagedType mode = Game.FindType("Mode");
+		ManagedMethod toString = Game.AddTextMethods().OfEnum;
+		harness.Binary.AddMethod(toString);
+		void Assemble(Assembler c)
+		{
+			c.push(rbx);
+			c.sub(rsp, 0x40);
+			c.mov(ebx, ecx);
+			harness.LoadMetadata(c, [mode]);
+			LifterHarness.LoadGlobal(c, rax, harness.Binary.GetSlot(mode));
+			c.lea(rcx, __[rsp + 0x20]);
+			c.mov(__qword_ptr[rsp + 0x20], rax);
+			c.mov(__qword_ptr[rsp + 0x28], monitor);
+			c.mov(__byte_ptr[rsp + 0x30], bl);
+			c.xor(edx, edx);
+			c.call(harness.Binary.GetAddress(toString)!.Value);
+			c.add(rsp, 0x40);
+			c.pop(rbx);
+			c.ret();
+		}
+
+		ManagedMethod method = harness.AddStaticMethod("Run", Game.Model.StringType, mode);
+		if (monitor == 0)
+		{
+			await Assert.That(harness.FindReason(method, Assemble)).IsNotNull().Because("that could be any structure");
+			return;
+		}
+		LiftedMethod lifted = harness.Lift(method, Assemble);
+		EffectRecorder expected = new(Terms, 0, [], []);
+		Term box = expected.Box(0, mode, Terms.Argument(0, mode), ObjectType);
+		expected.Call(0, toString, [box]);
+		await Assert.That(lifted.Blocks[0].Effects.Length).IsEqualTo(2);
+		await Assert.That(lifted.Blocks[0].Effects.Zip(expected.Effects, (a, b) => a.IsSameAs(b)).All(s => s)).IsTrue();
+	}
+
+	/// <summary>
 	/// <c>return (x as Unit).health;</c>, where a helper makes the test and the result is compared with null.
 	/// </summary>
 	[Test]

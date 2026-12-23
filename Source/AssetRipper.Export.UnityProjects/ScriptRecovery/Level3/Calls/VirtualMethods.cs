@@ -55,6 +55,44 @@ internal static class VirtualMethods
 	}
 
 	/// <summary>
+	/// The method that a virtual call reaches if the type of the object is known exactly.
+	/// </summary>
+	/// <param name="model">The model of the game.</param>
+	/// <param name="method">The method that is named.</param>
+	/// <param name="exact">The type of the object.</param>
+	/// <returns>The method, or null if the type does not inherit it.</returns>
+	public static ManagedMethod? FindImplementation(ManagedModel model, ManagedMethod method, ManagedType exact)
+	{
+		for (ManagedType? type = exact; type is not null; type = model.GetBaseType(type))
+		{
+			if (type == method.Owner)
+			{
+				return method;
+			}
+			foreach (MethodDefinition definition in type.Definition?.Methods.Where(m => m is { IsVirtual: true, IsNewSlot: false } && m.Name == method.Definition.Name) ?? [])
+			{
+				ManagedMethod candidate = model.GetManagedMethod(type, definition, []);
+				if (candidate.ReturnType == method.ReturnType && candidate.ArgumentTypes.AsSpan()[1..].SequenceEqual(method.ArgumentTypes.AsSpan()[1..]))
+				{
+					return candidate;
+				}
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// The method of <see cref="object"/> that another one overrides, or null.
+	/// </summary>
+	public static ManagedMethod? FindObjectMethod(ManagedModel model, ManagedMethod method)
+	{
+		return model.ObjectType.Definition!.Methods
+			.Where(m => m.IsVirtual && m.Name == method.Definition.Name)
+			.Select(m => model.GetManagedMethod(model.ObjectType, m, []))
+			.FirstOrDefault(m => m.ReturnType == method.ReturnType && m.ArgumentTypes.AsSpan()[1..].SequenceEqual(method.ArgumentTypes.AsSpan()[1..]));
+	}
+
+	/// <summary>
 	/// Whether the name of an inherited method can mean something else in a type and in the types derived from it.
 	/// </summary>
 	/// <remarks>

@@ -65,7 +65,7 @@ internal sealed class SampleGame
 	public ManagedType Unit => FindType("Unit");
 	public ManagedType Registry => FindType("Registry");
 	public ManagedType Point => FindType("Point");
-	public ManagedMethod ObjectConstructor => Model.GetManagedMethod(Model.ObjectType.Definition!.Methods.Single());
+	public ManagedMethod ObjectConstructor => Model.GetManagedMethod(Model.ObjectType.Definition!.Methods.Single(m => m.IsConstructor));
 
 	public SampleGame()
 	{
@@ -252,6 +252,22 @@ internal sealed class SampleGame
 	{
 		FieldAttributes attributes = isStatic ? FieldAttributes.Public | FieldAttributes.Static : FieldAttributes.Public;
 		type.Fields.Add(new FieldDefinition(name, attributes, new FieldSignature(fieldType)));
+	}
+
+	/// <summary>
+	/// Adds <c>ToString</c> to <see cref="object"/> and <see cref="Enum"/>, unless it is there.
+	/// </summary>
+	/// <returns>The methods.</returns>
+	public (ManagedMethod OfObject, ManagedMethod OfEnum) AddTextMethods()
+	{
+		TypeDefinition systemObject = Model.ObjectType.Definition!;
+		TypeDefinition systemEnum = Model.GetBaseType(FindType("Mode"))!.Definition!;
+		if (systemEnum.Methods.Count == 0)
+		{
+			AddMethod(systemObject, "ToString", true, Model.StringType.Signature).Attributes |= MethodAttributes.Virtual | MethodAttributes.NewSlot;
+			AddMethod(systemEnum, "ToString", true, Model.StringType.Signature).Attributes |= MethodAttributes.Virtual;
+		}
+		return (Model.GetManagedMethod(systemObject.Methods.Single(m => m.Name == "ToString")), Model.GetManagedMethod(systemEnum.Methods.Single()));
 	}
 
 	private static MethodDefinition AddMethod(TypeDefinition type, string name, bool isInstance, TypeSignature returnType, params TypeSignature[] parameters)

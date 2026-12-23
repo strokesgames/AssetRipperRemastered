@@ -477,8 +477,10 @@ internal sealed class NativeEvaluator
 			// The same holds for a call that can only fail with a division.
 			AddUnprovenDivision("in a called method");
 		}
+		FindBoxOnStack(origin);
 		CalleeResolution callee = services.Resolver.Resolve(new CallSite(method, origin, target, GetArguments(isTailCall))
 		{
+			Boxed = recorder.FindBoxed(services.GetHelperArgument(state, 0)),
 			Unconstructed = GetUnconstructed(),
 			Initialized = recorder.InitializedClasses,
 			LastInitialized = recorder.Effects is [.., { Kind: EffectKind.ClassInitialization } last] ? last.Type : null,
@@ -554,6 +556,34 @@ internal sealed class NativeEvaluator
 	}
 
 	/// <summary>
+	/// Replaces an object on the stack by one that was created from the same value.
+	/// </summary>
+	/// <remarks>
+	/// For a call like <c>state.ToString()</c> on an enum, IL creates an object. IL2CPP writes its class, a lock that is no address and the
+	/// value to the stack instead and passes that, because the method only reads the object while it runs.
+	/// </remarks>
+	private void FindBoxOnStack(long origin)
+	{
+		NativeRegister register = services.GetHelperRegister(0);
+		if (NativeState.GetStackOffset(state.Read(register)) is not { } offset || state.Frame.FindVariable(offset, 1) is not null)
+		{
+			return;
+		}
+		if (state.Frame.Load(terms, offset, 8) is not { Kind: TermKind.TypeHandle, Tag: ManagedType { IsValueType: true, IsNullable: false } type }
+			|| state.Frame.Load(terms, offset + 8, 8) is not { IsConstant: true } monitor || monitor.Value != ulong.MaxValue
+			|| services.Types.GetLeaves(type) is not { } leaves)
+		{
+			return;
+		}
+		ImmutableArray<Term> values = memory.ReadLeaves(state, offset + ManagedMemory.BoxHeaderSize, leaves);
+		foreach ((Term value, LayoutLeaf leaf) in values.Zip(leaves))
+		{
+			ValueRules.Check(value, leaf.Type);
+		}
+		state.Write(register, recorder.Box(origin, type, type.Kind is ManagedTypeKind.Struct ? terms.Aggregate(type, values) : values[0], services.Model.ObjectType));
+	}
+
+	/// <summary>
 	/// The objects on which the method has certainly called no constructor so far, in the order in which it got them.
 	/// </summary>
 	/// <remarks>
@@ -589,6 +619,10 @@ internal sealed class NativeEvaluator
 	/// </summary>
 	private void Call(long origin, ManagedMethod callee, ImmutableArray<Term> values, CalleeEvidence evidence, bool isVirtual, bool isTailCall)
 	{
+		if (isVirtual && recorder.FindBoxed(values[0]) is { } boxed && VirtualMethods.FindImplementation(services.Model, callee, boxed) is { Owner.Kind: ManagedTypeKind.Reference } inherited)
+		{
+			(callee, isVirtual) = (inherited, false);
+		}
 		values = FindVariables(origin, callee, values);
 		for (int i = 0; i < values.Length; i++)
 		{

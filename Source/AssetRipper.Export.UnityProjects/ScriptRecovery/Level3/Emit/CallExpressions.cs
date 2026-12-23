@@ -12,12 +12,14 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// </summary>
 internal sealed class CallExpressions
 {
+	private readonly ManagedModel model;
 	private readonly ExpressionBuilder builder;
 	private readonly EmissionRules rules;
 	private readonly ObjectExpressions objects;
 
-	public CallExpressions(ExpressionBuilder builder, EmissionRules rules, ObjectExpressions objects)
+	public CallExpressions(ManagedModel model, ExpressionBuilder builder, EmissionRules rules, ObjectExpressions objects)
 	{
+		this.model = model;
 		this.objects = objects;
 		this.builder = builder;
 		this.rules = rules;
@@ -48,6 +50,12 @@ internal sealed class CallExpressions
 			IlExpression created = new(new CilInstruction(CilOpCodes.Newobj, MemberReferences.GetOperand(callee)), BuildArguments(call, 1), null, (ManagedType?)null, null, call);
 			return created.Then(builder.GetVariable(call.Arguments[0]).Store());
 		}
+		if (call.Kind is EffectKind.Call && FindNamed(call) is { } named)
+		{
+			// The source calls the method on the value, and the instruction finds the one that its type inherits.
+			ImmutableArray<IlExpression> operands = BuildArguments(call, 1).Insert(0, builder.BuildReference(call.Arguments[0], model.ObjectType));
+			return new IlExpression(new CilInstruction(CilOpCodes.Callvirt, MemberReferences.GetOperand(named)), operands, call.Arguments[0], (ManagedType?)null, null, call);
+		}
 		Term? receiver = callee.IsStatic ? null : call.Arguments[0];
 		bool isOnObject = receiver is not null && callee.Owner.Kind is ManagedTypeKind.Reference;
 		rules.CheckCall(callee, receiver is null ? null : isOnObject ? builder.GetStaticType(receiver, callee.ArgumentTypes[0]) ?? callee.Owner : callee.Owner);
@@ -55,6 +63,19 @@ internal sealed class CallExpressions
 		CilInstruction instruction = CreateInstruction(opCode, call);
 		Term? @checked = opCode == CilOpCodes.Callvirt ? receiver : null;
 		return new IlExpression(instruction, objects.TryBuildInitialization(effect) ?? BuildArguments(call, 0), @checked, rules.GetInitializedClass(callee), null, call);
+	}
+
+	/// <summary>
+	/// The method of <see cref="object"/> that the source names if a call is on a value in a box and reaches a method that the type of the
+	/// value inherits, such as <c>ToString</c> of an enum. Null for every other call.
+	/// </summary>
+	private ManagedMethod? FindNamed(Effect call)
+	{
+		return call.Method is { IsStatic: false, Owner.Kind: ManagedTypeKind.Reference, Definition.IsVirtual: true } callee
+			&& call.Arguments[0].Kind is TermKind.Result
+			&& builder.Timeline.Effects[builder.Timeline.GetEffect(call.Arguments[0])] is { Kind: EffectKind.Box }
+				? VirtualMethods.FindObjectMethod(model, callee)
+				: null;
 	}
 
 	private static CilInstruction CreateInstruction(CilOpCode opCode, Effect call)

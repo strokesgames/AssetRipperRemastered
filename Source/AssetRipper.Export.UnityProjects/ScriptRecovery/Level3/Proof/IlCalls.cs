@@ -1,6 +1,7 @@
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
@@ -205,17 +206,50 @@ internal sealed class IlCalls
 		ImmutableArray<Term> arguments = Convert(values, types);
 		if (constraint.Kind is ManagedTypeKind.Reference)
 		{
-			IlValue receiver = context.FromLocation(context.Memory.Load(arguments[0], constraint), constraint);
+			IlValue receiver = context.FromLocation(LoadBehind(values[0], arguments[0], constraint), constraint);
 			Use(state, index, method, receiver);
 			return CallOnObject(state, index, method, arguments.SetItem(0, context.ToLocation(receiver, method.ArgumentTypes[0])));
 		}
-		ManagedMethod implementation = FindImplementation(method, constraint) ?? throw IlEvaluationException.Unknown($"{constraint} does not implement {method}");
+		if (FindImplementation(method, constraint) is not { } implementation)
+		{
+			if (!Inherits(method, constraint))
+			{
+				throw IlEvaluationException.Unknown($"{constraint} does not implement {method}");
+			}
+			Term box = context.Recorder.Box(index, constraint, LoadBehind(values[0], arguments[0], constraint), context.Model.ObjectType);
+			Use(state, index, method, new IlValue(box, IlStackKind.Reference, constraint));
+			return CallOnObject(state, index, method, arguments.SetItem(0, box));
+		}
 		Use(state, index, implementation, values[0]);
 		if (EmissionRules.GetInitializedClass(state.Method, implementation) is { } type)
 		{
 			context.Recorder.InitializeClass(index, type);
 		}
 		return CallDirectly(state, index, implementation, arguments);
+	}
+
+	/// <summary>
+	/// The value to which a pointer leads. A local or argument that nobody else sees has it at hand.
+	/// </summary>
+	private Term LoadBehind(IlValue pointer, Term address, ManagedType type)
+	{
+		return pointer.Target is { } part && part.Type == type ? part.Load(context) : context.Memory.Load(address, type);
+	}
+
+	/// <summary>
+	/// Whether a structure certainly has only the inherited version of a method, so that the call is made on a box with the structure.
+	/// </summary>
+	/// <remarks>
+	/// The box of a nullable value is another type or null, and an interface can be implemented under another name. Both stay unknown.
+	/// </remarks>
+	private static bool Inherits(ManagedMethod method, ManagedType structure)
+	{
+		return method.Owner.Kind is ManagedTypeKind.Reference
+			&& method.Definition.DeclaringType is { IsInterface: false }
+			&& method.GenericArguments.IsEmpty
+			&& structure is { IsNullable: false, Definition: { } definition }
+			&& definition.MethodImplementations.Count == 0
+			&& !definition.Methods.Any(m => m.IsVirtual && m.Name == method.Definition.Name);
 	}
 
 	/// <summary>
@@ -250,6 +284,10 @@ internal sealed class IlCalls
 	private IlExit? CallOnObject(IlState state, int index, ManagedMethod method, ImmutableArray<Term> arguments)
 	{
 		context.Recorder.CheckNotNull(index, arguments[0]);
+		if (context.Recorder.FindBoxed(arguments[0]) is { } boxed && VirtualMethods.FindImplementation(context.Model, method, boxed) is { Owner.Kind: ManagedTypeKind.Reference } inherited)
+		{
+			return CallDirectly(state, index, inherited, arguments);
+		}
 		if (!EmissionRules.IsOverridable(method))
 		{
 			return CallDirectly(state, index, method, arguments);

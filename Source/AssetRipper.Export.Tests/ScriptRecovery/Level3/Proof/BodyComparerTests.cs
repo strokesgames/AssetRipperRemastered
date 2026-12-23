@@ -298,6 +298,34 @@ internal class BodyComparerTests
 		}
 	}
 
+	/// <summary>
+	/// C# compilers call a method that an enum inherits on the location of the value, and the recovered body puts the value in a box.
+	/// </summary>
+	[Test]
+	public async Task AnInheritedMethodIsTheSameOnABox()
+	{
+		ManagedType mode = game.FindType("Mode");
+		(ManagedMethod ofObject, ManagedMethod ofEnum) = game.AddTextMethods();
+		SetBody(ofEnum.Definition, new(CilOpCodes.Ldnull), new(CilOpCodes.Ret));
+		FieldDefinition first = new("first", FieldAttributes.Public, new FieldSignature(mode.Signature));
+		FieldDefinition second = new("second", FieldAttributes.Public, new FieldSignature(mode.Signature));
+		game.Unit.Definition!.Fields.Add(first);
+		game.Unit.Definition.Fields.Add(second);
+		ManagedMethod method = samples.AddMethod("Name", game.Model.StringType, game.Unit);
+		CilInstruction[] original = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldflda, first), new(CilOpCodes.Constrained, mode.Definition), new(CilOpCodes.Callvirt, ofObject.Definition), new(CilOpCodes.Ret)];
+
+		using (Assert.Multiple())
+		{
+			await Expect(BodyComparison.Equivalent, method, [], Box(first), original);
+			await Expect(BodyComparison.Different, method, [], Box(second), original);
+		}
+
+		CilInstruction[] Box(FieldDefinition field)
+		{
+			return [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, field), new(CilOpCodes.Box, mode.Definition), new(CilOpCodes.Callvirt, ofObject.Definition), new(CilOpCodes.Ret)];
+		}
+	}
+
 	[Test]
 	public async Task TheOldValueOfAnOutArgumentDoesNotCount()
 	{

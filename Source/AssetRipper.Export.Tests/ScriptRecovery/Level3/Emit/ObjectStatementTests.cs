@@ -201,6 +201,20 @@ internal class ObjectStatementTests
 	/// Nothing in C# checks an index without using the element.
 	/// </summary>
 	[Test]
+	public async Task AMethodOfAnEnumIsCalledOnTheValue()
+	{
+		ManagedType mode = Game.FindType("Mode");
+		ManagedMethod toString = Game.AddTextMethods().OfEnum;
+		string source = Print(Game.Model.StringType, [mode], (t, r) =>
+		{
+			Term box = r.Box(0, mode, t.Argument(1, mode), ObjectType);
+			return r.Call(0, toString, [box]);
+		});
+
+		await Assert.That(source).IsEqualTo("return P_0.ToString();");
+	}
+
+	[Test]
 	public async Task ACastWhoseResultNobodyUsesIsAStatement()
 	{
 		ManagedMethod find = fixture.AddMethod("Find", ObjectType);
@@ -261,6 +275,29 @@ internal class ObjectStatementTests
 		await Assert.That(source).IsEqualTo(isSame
 			? "target = (Unit)P_0;\nEnlist();"
 			: "if (P_0 == null)\n{\ntarget = this;\n}\nelse\n{\ntarget = (Unit)P_0;\n}\nEnlist();");
+	}
+
+	/// <summary>
+	/// <c>return x;</c>, where null goes through a block of its own to the same place.
+	/// </summary>
+	[Test]
+	public async Task AWayForNullCanMeetTheOtherOneAtItsTarget()
+	{
+		ManagedMethod method = fixture.AddMethod("Run", ObjectType, ObjectType);
+		TermFactory t = new(EngineLimits.Default);
+		Term self = t.Argument(0, Game.Unit);
+		Term value = t.Argument(1, ObjectType);
+		Term result = t.Symbol(2, 0, 64, ObjectType);
+		EffectRecorder last = new(t, 2, [self], []);
+		last.Call(0, Game.FindMethod("Unit", "Enlist"), [self]);
+		string source = Print(new LiftedMethod(method, t, [],
+		[
+			new LiftedBlock(0, 0, [], [self], [], [], BlockExit.Branch(t.IsZero(value), new BlockEdge(1, []), new BlockEdge(2, [value]))),
+			new LiftedBlock(1, 1, [], [self], [], [], BlockExit.Jump(new BlockEdge(2, [t.Null()]))),
+			new LiftedBlock(2, 2, [result], [self], [], [.. last.Effects], BlockExit.Return(result)),
+		]));
+
+		await Assert.That(source).IsEqualTo("Enlist();\nreturn P_0;");
 	}
 
 	/// <summary>

@@ -30,7 +30,7 @@ internal sealed class ProofSamplesWithObjects
 	/// </summary>
 	public ImmutableArray<ProofSample> GetAll()
 	{
-		return [Pick(), Place(), Assign(), Count(), Create(), Convert(), Test(), Promote(), Wrap(), Unwrap(), Fail(), Inspect(), Look(), Reload()];
+		return [Pick(), Place(), Assign(), Count(), Create(), Convert(), Test(), Promote(), Wrap(), Unwrap(), Fail(), Inspect(), Look(), Reload(), Name()];
 	}
 
 	/// <summary><c>static int Pick(int[] numbers, int index) { return numbers[index]; }</c></summary>
@@ -217,6 +217,19 @@ internal sealed class ProofSamplesWithObjects
 			[],
 			_ => [new CutPoint(0, 0, []), new CutPoint(1, 3, []), new CutPoint(2, 7, [])],
 			[]);
+	}
+
+	/// <summary><c>static string Name(Mode mode) { return mode.ToString(); }</c>, whose machine code calls the method of <see cref="Enum"/>.</summary>
+	public ProofSample Name()
+	{
+		ManagedType mode = game.FindType("Mode");
+		(ManagedMethod ofObject, ManagedMethod ofEnum) = game.AddTextMethods();
+		return ProofSamples.OneBlock(samples.AddMethod("Name", game.Model.StringType, mode), (t, r) =>
+			{
+				Term box = r.Box(0, mode, t.Argument(0, mode), game.Model.ObjectType);
+				return r.Call(0, ofEnum, [box]);
+			},
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Box, mode.Definition), new(CilOpCodes.Callvirt, ofObject.Definition), new(CilOpCodes.Ret));
 	}
 
 	/// <summary><c>static void Fail(object value, object other) { throw value; }</c>, as if every object were an exception.</summary>

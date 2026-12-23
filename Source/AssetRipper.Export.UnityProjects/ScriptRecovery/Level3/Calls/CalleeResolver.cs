@@ -50,7 +50,8 @@ internal sealed class CalleeResolver : ICalleeResolver
 		};
 		ManagedMethod method = resolution.Method;
 		if (VirtualMethods.IsOverridable(method)
-			&& !(VirtualMethods.IsThis(site.Caller, resolution.Arguments[0]) && VirtualMethods.IsBaseCall(model, site.Caller, method)))
+			&& !(VirtualMethods.IsThis(site.Caller, resolution.Arguments[0]) && VirtualMethods.IsBaseCall(model, site.Caller, method))
+			&& !(site.Boxed is { } boxed && VirtualMethods.FindImplementation(model, method, boxed) == method))
 		{
 			throw new StubException(StubReason.DirectCallToOverridableMethod, method.ToString());
 		}

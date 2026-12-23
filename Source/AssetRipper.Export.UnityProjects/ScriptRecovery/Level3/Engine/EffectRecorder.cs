@@ -219,6 +219,15 @@ internal sealed class EffectRecorder
 	}
 
 	/// <summary>
+	/// The type of the value in an object that the block has created from it, or null. No other type can be derived from it, so the methods
+	/// that virtual calls on the object reach are known.
+	/// </summary>
+	public ManagedType? FindBoxed(Term reference)
+	{
+		return reference.Kind is TermKind.Result ? effects.Find(e => e.Kind is EffectKind.Box && e.Result == reference)?.Type : null;
+	}
+
+	/// <summary>
 	/// Runs the static constructor of a class, unless it has certainly run already.
 	/// </summary>
 	public void InitializeClass(long origin, ManagedType type)

@@ -77,6 +77,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 		AddSlot(game.Int32, MetadataSlot.ForClass(game.Int32));
 		AddSlot(game.Model.GetArrayType(game.Int32), MetadataSlot.ForClass(game.Model.GetArrayType(game.Int32)));
 		AddSlot(game.Model.GetArrayType(game.Unit), MetadataSlot.ForClass(game.Model.GetArrayType(game.Unit)));
+		AddSlot(game.FindType("Mode"), MetadataSlot.ForClass(game.FindType("Mode")));
 		// Every method gets its address first, because methods call each other.
 		foreach (SampleMethod sample in SampleMethods.GetAll(game))
 		{

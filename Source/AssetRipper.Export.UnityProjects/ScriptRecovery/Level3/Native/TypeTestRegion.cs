@@ -470,8 +470,18 @@ internal sealed class TypeTestRegion : INativeMemory
 		{
 			return a;
 		}
-		if (a.Contains(TermContents.Inexpressible) || b.Contains(TermContents.Inexpressible) || IsHandle(a) || IsHandle(b))
+		if (!IsValue(a) || !IsValue(b))
 		{
+			// A narrow number has nothing defined above it.
+			for (int width = a.Width / 2; width >= 8; width /= 2)
+			{
+				Term low = terms.Truncate(a, width);
+				Term otherLow = terms.Truncate(b, width);
+				if (IsValue(low) && IsValue(otherLow))
+				{
+					return Choose(low, otherLow, condition) is { } value ? terms.Concat(terms.Undefined(a.Width - width), value) : null;
+				}
+			}
 			// Only the comparison itself needed it.
 			return terms.Undefined(a.Width);
 		}
@@ -498,6 +508,11 @@ internal sealed class TypeTestRegion : INativeMemory
 		return condition.Kind is TermKind.Not
 			? IsAboutType(condition.Arguments[0])
 			: condition.Kind is TermKind.IsInstance or TermKind.FitsArray && condition.Arguments[0] == reference;
+	}
+
+	private static bool IsValue(Term term)
+	{
+		return !term.Contains(TermContents.Inexpressible) && !IsHandle(term);
 	}
 
 	private static bool IsHandle(Term term)

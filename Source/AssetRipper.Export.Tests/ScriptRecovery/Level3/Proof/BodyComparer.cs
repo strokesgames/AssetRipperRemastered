@@ -1,6 +1,7 @@
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.PE.DotNet.Cil;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
@@ -291,18 +292,51 @@ internal sealed class BodyComparer : IBodyComparer
 			List<(ManagedMethod, CilMethodBody)> next = [];
 			foreach ((ManagedMethod caller, CilMethodBody callerBody) in current)
 			{
+				CilInstruction? previous = null;
 				foreach (CilInstruction instruction in callerBody.Instructions)
 				{
-					if (instruction.OpCode.Code is CilCode.Call or CilCode.Callvirt or CilCode.Newobj
-						&& FindMethod(instruction, caller) is { } callee && result.Add(callee) && callee.Definition.CilMethodBody is { } calleeBody)
+					if (instruction.OpCode.Code is CilCode.Call or CilCode.Callvirt or CilCode.Newobj && FindMethod(instruction, caller) is { } callee)
 					{
-						next.Add((callee, calleeBody));
+						Add(callee);
+						if (instruction.OpCode.Code is CilCode.Callvirt && FindReached(callee, previous, caller) is { } reached)
+						{
+							Add(reached);
+						}
+					}
+					previous = instruction;
+				}
+
+				void Add(ManagedMethod found)
+				{
+					if (result.Add(found) && found.Definition.CilMethodBody is { } body)
+					{
+						next.Add((found, body));
 					}
 				}
 			}
 			current = next;
 		}
 		return result;
+	}
+
+	/// <summary>
+	/// The method that a virtual call reaches if the instruction before it says which value the object is made from, or null.
+	/// </summary>
+	private ManagedMethod? FindReached(ManagedMethod named, CilInstruction? previous, ManagedMethod caller)
+	{
+		if (previous is not { OpCode.Code: CilCode.Box or CilCode.Constrained, Operand: ITypeDefOrRef type })
+		{
+			return null;
+		}
+		try
+		{
+			return VirtualMethods.FindImplementation(original, named, members.GetType(type, caller));
+		}
+		catch (StubException)
+		{
+			// The type is from an assembly that is missing.
+			return null;
+		}
 	}
 
 	private ManagedMethod? FindMethod(CilInstruction instruction, ManagedMethod caller)

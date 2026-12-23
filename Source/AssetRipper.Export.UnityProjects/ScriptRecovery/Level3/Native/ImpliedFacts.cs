@@ -59,8 +59,13 @@ internal static class ImpliedFacts
 				conditions.Add(isTrue ? condition : terms.Not(condition));
 				if (isTrue && condition is { Kind: TermKind.LessSigned or TermKind.LessUnsigned, Arguments: [{ Width: NumberWidth, IsConstant: false } number, _] })
 				{
-					// This says less, but it can be true for longer: the array or the limit can be forgotten.
-					conditions.Add(terms.Not(terms.Equal(number, terms.Constant(int.MaxValue, NumberWidth))));
+					Term isLargest = terms.Equal(number, terms.Constant(int.MaxValue, NumberWidth));
+					if (isLargest.Kind is TermKind.Equal && isLargest.Arguments[0] == number)
+					{
+						// This says less, but it can be true for longer: the array or the limit can be forgotten. Only a counter needs it. A number
+						// that is made from a narrower one, such as the length of an array, does not count.
+						conditions.Add(terms.Not(isLargest));
+					}
 				}
 				break;
 		}

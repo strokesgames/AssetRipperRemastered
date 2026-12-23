@@ -106,7 +106,7 @@ internal sealed class ExpressionBuilder
 		memory = new MemoryExpressions(this, rules, elements);
 		Structures = new StructureExpressions(this, rules, memory, types);
 		Objects = new ObjectExpressions(model, this, rules);
-		calls = new CallExpressions(this, rules, Objects);
+		calls = new CallExpressions(model, this, rules, Objects);
 		Integers = new IntegerExpressions(this);
 		Conditions = new ConditionExpressions(this);
 		Floats = new FloatExpressions(this, model.NumberMethods, rules);
