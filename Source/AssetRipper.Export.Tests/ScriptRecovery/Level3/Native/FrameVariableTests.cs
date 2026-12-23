@@ -507,4 +507,30 @@ internal class FrameVariableTests
 			return new CalleeResolution(method, site.Arguments.Read(convention.GetPlacement(method))!.Value, CalleeEvidence.SoleOwner);
 		}
 	}
+
+	/// <summary>
+	/// If the end of a block is followed again, the variables that only the first attempt has found do not keep their numbers.
+	/// </summary>
+	[Test]
+	public async Task VariablesOfAPartThatIsFollowedAgainAreForgotten()
+	{
+		FrameVariables variables = new(Terms);
+		StackVariable first = new(-8, 4, Game.Int32);
+		StackVariable second = new(-16, 4, Game.Int32);
+		StackVariable third = new(-24, 4, Game.Single);
+		Term address = variables.GetAddress(first);
+		int count = variables.Count;
+		variables.GetAddress(second);
+		variables.GetAddress(third);
+		variables.RestartAt(count);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(variables.Count).IsEqualTo(1);
+			await Assert.That(variables.GetAddress(first)).IsSameReferenceAs(address);
+			await Assert.That(variables.GetAddress(third)).IsSameReferenceAs(Terms.VariableAddress(1, Game.Single));
+			await Assert.That(variables.GetAddress(second)).IsSameReferenceAs(Terms.VariableAddress(2, Game.Int32));
+			await Assert.That(variables.All.Length).IsEqualTo(3);
+		}
+	}
 }

@@ -2,6 +2,7 @@ using AsmResolver.DotNet;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using AssemblyNameInfo = System.Reflection.Metadata.AssemblyNameInfo;
 using AssemblyNameFlags = System.Reflection.AssemblyNameFlags;
 
@@ -36,7 +37,7 @@ internal sealed class AccessRules : IAccessRules
 	public bool CanAccess(ManagedMethod from, ManagedType type)
 	{
 		return (type.ElementType is null || CanAccess(from, type.ElementType))
-			&& type.GenericArguments.All(argument => CanAccess(from, argument))
+			&& CanAccessAll(from, type.GenericArguments)
 			&& (type.Definition is null || CanAccess(from.Definition.DeclaringType!, type.Definition));
 	}
 
@@ -53,7 +54,7 @@ internal sealed class AccessRules : IAccessRules
 	{
 		Visibility visibility = (Visibility)(method.Definition.Attributes & MethodAttributes.MemberAccessMask);
 		return CanAccess(from, method.Owner)
-			&& method.GenericArguments.All(argument => CanAccess(from, argument))
+			&& CanAccessAll(from, method.GenericArguments)
 			&& IsVisible(from.Definition.DeclaringType!, method.Definition.DeclaringType!, visibility, receiver);
 	}
 
@@ -102,6 +103,18 @@ internal sealed class AccessRules : IAccessRules
 		return field.IsStatic
 			&& field.Definition.Name?.Value.StartsWith(SourceNames.LambdaObject, StringComparison.Ordinal) is true
 			&& SourceNames.IsLambdaHolderOf(from.Definition, field.Definition.DeclaringType);
+	}
+
+	private bool CanAccessAll(ManagedMethod from, ImmutableArray<ManagedType> types)
+	{
+		foreach (ManagedType type in types)
+		{
+			if (!CanAccess(from, type))
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static bool AreInOneGeneratedType(MethodDefinition from, TypeDefinition? type)

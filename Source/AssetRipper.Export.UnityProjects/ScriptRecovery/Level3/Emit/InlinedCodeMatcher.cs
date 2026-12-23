@@ -515,7 +515,7 @@ internal sealed class InlinedCodeMatcher
 
 	private static bool Contains(Term term, Term part)
 	{
-		return term == part || (term.Depth > part.Depth && TermLeaves.GetOperands(term).ToArray().Any(o => Contains(o, part)));
+		return TermLeaves.Needs(term, part);
 	}
 
 	private static bool AreAlike(Effect a, Effect b)

@@ -171,7 +171,7 @@ internal sealed class CallInsertion
 			{
 				Term address = StructureExpressions.GetAddress(terms, root, leaf.Path);
 				Term value = original.Load(address, leaf.Type);
-				if (!CanTranslate(value))
+				if (!CanTranslate(value, []))
 				{
 					break;
 				}
@@ -221,7 +221,7 @@ internal sealed class CallInsertion
 		foreach (Term load in loads)
 		{
 			ManagedType type = (ManagedType)load.Tag!;
-			if (TermLeaves.Unwrap(original.Load(load.Arguments[1], type)) == load && CanTranslate(load.Arguments[1]))
+			if (TermLeaves.Unwrap(original.Load(load.Arguments[1], type)) == load && CanTranslate(load.Arguments[1], []))
 			{
 				values[load] = TermLeaves.Unwrap(changed.Load(Translate(load.Arguments[1]), type));
 			}
@@ -231,9 +231,26 @@ internal sealed class CallInsertion
 	/// <summary>
 	/// Whether the results that a value depends on exist already.
 	/// </summary>
-	private bool CanTranslate(Term term)
+	/// <param name="term">The value.</param>
+	/// <param name="visited">What was already looked at.</param>
+	private bool CanTranslate(Term term, HashSet<Term> visited)
 	{
-		return values.ContainsKey(term) || (term.Kind is not (TermKind.Result or TermKind.Load) && TermLeaves.GetOperands(term).ToArray().All(CanTranslate));
+		if (!visited.Add(term) || values.ContainsKey(term))
+		{
+			return true;
+		}
+		if (term.Kind is TermKind.Result or TermKind.Load)
+		{
+			return false;
+		}
+		foreach (Term operand in TermLeaves.GetOperands(term))
+		{
+			if (!CanTranslate(operand, visited))
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private BlockExit TranslateExit()

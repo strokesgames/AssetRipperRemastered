@@ -73,7 +73,7 @@ internal sealed class BlockDiscovery
 		FlowBlock start = new(0, IsLoopHead(first) ? SeparateStart : first, new NativeEvaluator(context, 0, null));
 		blocks.Add(start.Address, start);
 		blocksByNumber.Add(start);
-		SetFlow(start, start.Address == SeparateStart ? start.Evaluator.Jump(first) : start.Evaluator.Run(first, IsBoundary));
+		SetFlow(start, start.Address == SeparateStart ? start.Evaluator.Jump(first) : FollowNew(start));
 		while (pending.Count > 0)
 		{
 			(int Position, ulong Address) next = pending.Min;
@@ -163,8 +163,32 @@ internal sealed class BlockDiscovery
 		{
 			passedBy.Remove(passed);
 		}
-		SetFlow(block, evaluator.Run(address, IsBoundary));
+		SetFlow(block, block.Passes == 1 ? FollowNew(block) : evaluator.Run(address, IsBoundary));
 		return true;
+	}
+
+	/// <summary>
+	/// Follows a block for the first time. If that shows that another one has to start in the middle of it, it is followed again up to
+	/// there.
+	/// </summary>
+	/// <remarks>
+	/// Nothing before the block would be different with the other one, so the method does not have to be followed from its beginning.
+	/// </remarks>
+	private BlockFlow FollowNew(FlowBlock block)
+	{
+		int variables = context.Variables.Count;
+		while (true)
+		{
+			try
+			{
+				return block.Evaluator.Run(block.Address, IsBoundary);
+			}
+			catch (SeparationException exception) when (exception.Address != block.Address && context.TrySeparate?.Invoke(exception) is true)
+			{
+				context.Variables.RestartAt(variables);
+				block.Evaluator = new NativeEvaluator(context, block.Number, block.Entry);
+			}
+		}
 	}
 
 	/// <summary>

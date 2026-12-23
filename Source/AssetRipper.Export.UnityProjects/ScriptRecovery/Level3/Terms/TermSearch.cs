@@ -44,6 +44,38 @@ internal static class TermSearch
 	}
 
 	/// <summary>
+	/// Whether a term or a part of it has a property.
+	/// </summary>
+	public static bool Exists(Term whole, Predicate<Term> isWanted)
+	{
+		if (isWanted(whole))
+		{
+			return true;
+		}
+		if (whole.Arguments.IsEmpty)
+		{
+			return false;
+		}
+		HashSet<Term> seen = [whole];
+		Stack<Term> open = new([whole]);
+		while (open.TryPop(out Term? current))
+		{
+			foreach (Term argument in current.Arguments)
+			{
+				if (seen.Add(argument))
+				{
+					if (isWanted(argument))
+					{
+						return true;
+					}
+					open.Push(argument);
+				}
+			}
+		}
+		return false;
+	}
+
+	/// <summary>
 	/// All parameters of blocks inside of some terms.
 	/// </summary>
 	public static HashSet<Term> FindSymbols(IEnumerable<Term> terms)

@@ -25,6 +25,46 @@ internal static class TermLeaves
 	}
 
 	/// <summary>
+	/// Whether a value, or one that has to be computed to get it, has a property. Each of them is looked at once.
+	/// </summary>
+	public static bool Exists(Term term, Predicate<Term> isWanted)
+	{
+		if (isWanted(term))
+		{
+			return true;
+		}
+		if (term.Arguments.IsEmpty)
+		{
+			return false;
+		}
+		HashSet<Term> visited = [term];
+		Stack<Term> open = new([term]);
+		while (open.TryPop(out Term? current))
+		{
+			foreach (Term operand in GetOperands(current))
+			{
+				if (visited.Add(operand))
+				{
+					if (isWanted(operand))
+					{
+						return true;
+					}
+					open.Push(operand);
+				}
+			}
+		}
+		return false;
+	}
+
+	/// <summary>
+	/// Whether another value has to be computed to get a value, or is the value itself.
+	/// </summary>
+	public static bool Needs(Term term, Term wanted)
+	{
+		return TermSearch.Mentions(term, wanted) && Exists(term, t => t == wanted);
+	}
+
+	/// <summary>
 	/// Adds the loads, results and array lengths that are needed to compute a value, each once and the inner ones first.
 	/// </summary>
 	/// <param name="term">The value.</param>

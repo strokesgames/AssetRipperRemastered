@@ -1,3 +1,4 @@
+using AsmResolver.DotNet;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Concurrent;
@@ -23,6 +24,7 @@ internal sealed class InliningOrder
 	private readonly IAccessRules access;
 	private readonly ICalleeSummaries summaries;
 	private readonly ConcurrentDictionary<ManagedMethod, (bool IsDirect, int Size)> ranks = new();
+	private readonly ConcurrentDictionary<MethodDefinition, bool> accessors = new();
 
 	public InliningOrder(IAccessRules access, ICalleeSummaries summaries)
 	{
@@ -47,7 +49,7 @@ internal sealed class InliningOrder
 			// The class library and the engine are never written again, so nothing in them becomes a call of a script.
 			return true;
 		}
-		if (AutoProperties.IsAccessor(target.Definition))
+		if (accessors.GetOrAdd(target.Definition, AutoProperties.IsAccessor))
 		{
 			// It only uses its own field, whatever else has the same code.
 			return true;
@@ -149,7 +151,6 @@ internal sealed class InliningOrder
 
 	private static bool UsesStaticField(Term value, ManagedType type)
 	{
-		return (value is { Kind: TermKind.FieldAddress, Tag: ManagedField { IsStatic: true } field } && field.Owner == type)
-			|| value.Arguments.Any(a => UsesStaticField(a, type));
+		return TermSearch.Exists(value, t => t is { Kind: TermKind.FieldAddress, Tag: ManagedField { IsStatic: true } field } && field.Owner == type);
 	}
 }

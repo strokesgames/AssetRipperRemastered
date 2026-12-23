@@ -85,12 +85,17 @@ internal sealed class ArgumentFinder
 	}
 
 	/// <summary>
+	/// Whether an argument is known to be a constant, so that a condition of the callee can be one.
+	/// </summary>
+	public bool HasConstants => CountConstants() > 0;
+
+	/// <summary>
 	/// A value of the callee, simplified with the arguments that are known to be constants. The others keep their place.
 	/// </summary>
 	public Term Simplify(Term original)
 	{
 		// An argument is never forgotten, so the number of constants says whether there are new ones.
-		int count = found.Count(f => f is { IsConstant: true });
+		int count = CountConstants();
 		if (simplifier is null || count != simplifiedConstants)
 		{
 			simplifier = new TermTransfer(terms, FindPlace);
@@ -98,6 +103,19 @@ internal sealed class ArgumentFinder
 		}
 		// Without a value for it, there is the result of a call in it.
 		return simplifier.TryGet(original) ?? original;
+	}
+
+	private int CountConstants()
+	{
+		int count = 0;
+		foreach (Term? argument in found)
+		{
+			if (argument is { IsConstant: true })
+			{
+				count++;
+			}
+		}
+		return count;
 	}
 
 	/// <summary>
@@ -363,11 +381,7 @@ internal sealed class ArgumentFinder
 		}
 		if (original.Kind is TermKind.Linear)
 		{
-			// A constant argument is a part of the constant of the sum.
-			List<(Term Part, UInt128 Factor)> parts = GetParts(value);
-			return original.Width == value.Width
-				&& (original.Value == GetConstant(value) || original.Arguments.Any(IsParameter))
-				&& GetParts(original).All(o => IsParameter(o.Part) || parts.Any(p => p.Factor == o.Factor && LooksLike(o.Part, p.Part)));
+			return LooksLikeSum(original, value);
 		}
 		if (original.Kind is TermKind.Multiply && value is { Kind: TermKind.Linear, Arguments: [Term factor] })
 		{
@@ -382,6 +396,17 @@ internal sealed class ArgumentFinder
 			&& Equals(original.Tag, value.Tag)
 			&& original.Arguments.Length == value.Arguments.Length
 			&& (original.Value == value.Value || original.Kind is TermKind.Result or TermKind.Memory or TermKind.Symbol or TermKind.VariableAddress);
+	}
+
+	private bool LooksLikeSum(Term original, Term value)
+	{
+		// A constant argument is a part of the constant of the sum.
+		if (original.Width != value.Width || (original.Value != GetConstant(value) && !original.Arguments.Any(IsParameter)))
+		{
+			return false;
+		}
+		List<(Term Part, UInt128 Factor)> parts = GetParts(value);
+		return GetParts(original).All(o => IsParameter(o.Part) || parts.Any(p => p.Factor == o.Factor && LooksLike(o.Part, p.Part)));
 	}
 
 	/// <summary>

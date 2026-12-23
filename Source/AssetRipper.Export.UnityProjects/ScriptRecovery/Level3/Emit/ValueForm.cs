@@ -32,7 +32,7 @@ internal readonly record struct ValueForm(Term Form, int Leaf, bool IsOpposite)
 	/// </summary>
 	public static bool IsComputed(Term value)
 	{
-		return value.Kind is TermKind.Load or TermKind.Result or TermKind.ArrayLength || TermLeaves.GetOperands(value).ToArray().Any(IsComputed);
+		return TermLeaves.Exists(value, t => t.Kind is TermKind.Load or TermKind.Result or TermKind.ArrayLength);
 	}
 
 	/// <summary>

@@ -64,8 +64,16 @@ internal sealed class BlockAssembly
 			indices.Add(blocks[i].Address, i);
 		}
 		FinalParameters parameters = new(context, blocks);
+		int first = 0;
+		if (context.Variables.Count == 0 && blocks[0].Address == context.Graph.Address)
+		{
+			// Nothing is claimed about the start of the method. Only variables could get other numbers when all of it is known.
+			evaluators[0] = blocks[0].Evaluator;
+			flows[0] = blocks[0].Flow;
+			first = 1;
+		}
 		context.Variables.Restart();
-		for (int i = 0; i < blocks.Length; i++)
+		for (int i = first; i < blocks.Length; i++)
 		{
 			entries[i] = i == 0 ? null : parameters.Create(i);
 			evaluators[i] = new NativeEvaluator(context, i, entries[i]);

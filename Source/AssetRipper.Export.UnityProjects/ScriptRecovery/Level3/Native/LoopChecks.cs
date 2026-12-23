@@ -45,6 +45,6 @@ internal static class LoopChecks
 	/// </summary>
 	private static bool IsReadThrough(Term value, Term reference)
 	{
-		return value != reference && value.Arguments.Any(a => a == reference || IsReadThrough(a, reference));
+		return value != reference && TermSearch.Mentions(value, reference);
 	}
 }

@@ -190,22 +190,17 @@ internal sealed class BodyProof
 	/// </summary>
 	private IlState CreateState(CutPoint cutPoint, IlContext context)
 	{
-		Dictionary<int, Term> claims = cutPoint.Locals.ToDictionary(b => b.Local, b => b.Value);
-		Dictionary<int, int> variables = witness.Variables.ToDictionary(b => b.Local, b => b.Variable);
 		bool isZero = cutPoint.Block == 0 && code.Body.InitializeLocals;
 		ImmutableArray<IlSlot>.Builder slots = ImmutableArray.CreateBuilder<IlSlot>(locals.Length);
 		for (int i = 0; i < locals.Length; i++)
 		{
 			ManagedType type = locals[i];
-			if (variables.TryGetValue(i, out int variable))
+			if (FindVariable(i) is { } variable)
 			{
 				slots.Add(new IlSlot(type, terms.VariableAddress(variable, type)));
 				continue;
 			}
-			if (!claims.TryGetValue(i, out Term? value))
-			{
-				value = isZero ? context.Memory.GetZero(type) : context.Memory.GetUndefined(type);
-			}
+			Term value = FindClaim(cutPoint, i) ?? (isZero ? context.Memory.GetZero(type) : context.Memory.GetUndefined(type));
 			slots.Add(new IlSlot(type, context.FromLocation(value, type)));
 		}
 		ImmutableArray<ManagedType> types = method.Method.ArgumentTypes;
@@ -213,6 +208,33 @@ internal sealed class BodyProof
 		IlState state = new(method.Method, code, cutPoint.Instruction, arguments, slots.MoveToImmutable()) { Incoming = method.Blocks[cutPoint.Block].Exception };
 		state.Handlers.AddRange(cutPoint.Handlers);
 		return state;
+	}
+
+	/// <summary>
+	/// The variable of the frame that a local stands for, or null. There are only a few, and every path asks for all of them.
+	/// </summary>
+	private int? FindVariable(int local)
+	{
+		foreach (VariableBinding binding in witness.Variables)
+		{
+			if (binding.Local == local)
+			{
+				return binding.Variable;
+			}
+		}
+		return null;
+	}
+
+	private static Term? FindClaim(CutPoint cutPoint, int local)
+	{
+		foreach (LocalBinding binding in cutPoint.Locals)
+		{
+			if (binding.Local == local)
+			{
+				return binding.Value;
+			}
+		}
+		return null;
 	}
 
 	private IlValue GetArgument(int index)

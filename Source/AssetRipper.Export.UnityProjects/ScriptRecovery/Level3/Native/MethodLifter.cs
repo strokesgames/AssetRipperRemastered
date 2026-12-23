@@ -138,8 +138,12 @@ internal sealed class MethodLifter : IMethodLifter
 	/// <summary>
 	/// Adds what an attempt has found out, or returns false if it was known before.
 	/// </summary>
-	private static bool AddSeparation(SeparationException exception, HashSet<ulong> separations, HashSet<WantedVariable> variables)
+	private static bool CanSeparate(SeparationException exception, HashSet<ulong> separations, HashSet<WantedVariable> variables)
 	{
+		if (separations.Count >= MaximumSeparations)
+		{
+			return false;
+		}
 		bool isNew = separations.Add(exception.Address);
 		foreach (StackVariable variable in exception.Variables)
 		{
@@ -192,7 +196,7 @@ internal sealed class MethodLifter : IMethodLifter
 			{
 				return Lift(request, separations, cuts, variables);
 			}
-			catch (SeparationException exception) when (separations.Count < MaximumSeparations && AddSeparation(exception, separations, variables))
+			catch (SeparationException exception) when (CanSeparate(exception, separations, variables))
 			{
 				// The next attempt starts another block there.
 			}
@@ -210,7 +214,7 @@ internal sealed class MethodLifter : IMethodLifter
 			{
 				throw new StubException(StubReason.PassLimit);
 			}
-			LiftingContext context = new(services, writeBarriers, silentDivisions, invokers, outlines, copies, request.Libraries, request.Terms, request.Method, request.Graph, request.Order, decisions, separations, request.NewTables) { StackFunctions = stackFunctions, NeverThrows = NeverThrows, Cuts = cuts, WantedVariables = variables };
+			LiftingContext context = new(services, writeBarriers, silentDivisions, invokers, outlines, copies, request.Libraries, request.Terms, request.Method, request.Graph, request.Order, decisions, separations, request.NewTables) { StackFunctions = stackFunctions, NeverThrows = NeverThrows, Cuts = cuts, WantedVariables = variables, TrySeparate = passes == 1 ? e => CanSeparate(e, separations, variables) : null };
 			ImmutableArray<LiftedBlock> blocks = new BlockAssembly(context, new BlockDiscovery(context).Run()).Run();
 			result ??= new LiftedMethod(request.Method, request.Terms, context.Variables.All, blocks, services.Types);
 			if (!result.Variables.SequenceEqual(context.Variables.All) || !AreSame(result.Blocks, blocks))

@@ -23,6 +23,11 @@ internal struct RegisterValue
 	public readonly bool IsDefined => value is not null && !value.Contains(TermContents.Undefined);
 
 	/// <summary>
+	/// The number of a value without a defined part.
+	/// </summary>
+	private readonly int Number => value is null ? number : (int)value.Value;
+
+	/// <summary>
 	/// Whether the value has no defined part.
 	/// </summary>
 	public readonly bool IsUndefined => value is null or { Kind: TermKind.Undefined };
@@ -64,5 +69,13 @@ internal struct RegisterValue
 	public readonly bool IsSameUnread(RegisterValue other)
 	{
 		return value is null && other.value is null && number == other.number;
+	}
+
+	/// <summary>
+	/// Whether both values are the same undefined one, no matter who has read it.
+	/// </summary>
+	public readonly bool IsSameUndefined(RegisterValue other)
+	{
+		return IsUndefined && other.IsUndefined && Number == other.Number;
 	}
 }

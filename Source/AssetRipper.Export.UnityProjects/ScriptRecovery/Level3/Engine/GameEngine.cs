@@ -21,6 +21,7 @@ internal sealed class GameEngine
 	private readonly MethodLifter lifter;
 	private readonly CalleeSummaries summaries;
 	private readonly GeneratedBodyImporter importer = new();
+	private readonly GarbageWatch garbage = new();
 
 	/// <summary>
 	/// What is known about the binary.
@@ -82,6 +83,13 @@ internal sealed class GameEngine
 	/// Recovers a method and gives it the body, or leaves it alone and says why.
 	/// </summary>
 	public RecoveryOutcome Recover(MethodDefinition method)
+	{
+		RecoveryOutcome outcome = RecoverBody(method);
+		garbage.MethodFinished();
+		return outcome;
+	}
+
+	private RecoveryOutcome RecoverBody(MethodDefinition method)
 	{
 		if (Find(method, out StubException? problem) is not { } managed)
 		{

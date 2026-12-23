@@ -125,7 +125,8 @@ internal sealed class SilentDivisions
 			if (instruction.HasTarget)
 			{
 				ulong target = instruction.NearBranchTarget;
-				canUnwind |= helpers.Find(target) is { } helper && CanThrow(helper.Role);
+				// A jump inside of the function leads to no helper, and finding that out for each of them takes long.
+				canUnwind |= (target == address || !IsInside(code, target)) && helpers.Find(target) is { } helper && CanThrow(helper.Role);
 				if (methods.HasOwner(target))
 				{
 					callees.Add(target);
@@ -175,6 +176,18 @@ internal sealed class SilentDivisions
 	/// <summary>
 	/// Whether a helper really throws exceptions, so that no compiler can believe otherwise.
 	/// </summary>
+	private static bool IsInside(MethodCode code, ulong address)
+	{
+		foreach (CodeRange range in code.Ranges)
+		{
+			if (range.Contains(address))
+			{
+				return code.IsExact;
+			}
+		}
+		return false;
+	}
+
 	private static bool CanThrow(HelperRole role)
 	{
 		return ThrowBlocks.IsThrow(role) || role is HelperRole.InitializeClass or HelperRole.AllocateObject or HelperRole.AllocateArray

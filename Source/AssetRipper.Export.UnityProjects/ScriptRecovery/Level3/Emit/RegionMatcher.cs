@@ -141,7 +141,8 @@ internal sealed class RegionMatcher
 			finder.IsCautious = true;
 			Compare(finder, callee.Method.Blocks[0], block, start, new TermSubstitution(terms), []);
 			finder.IsCautious = false;
-			if (Try(finder) is { } found)
+			// What is known is never replaced, so there is nothing more to learn if that is everything.
+			if ((finder.IsComplete ? Replace(finder.Arguments, finder.Variables, start, hidden) : Try(finder)) is { } found)
 			{
 				return found;
 			}
@@ -208,23 +209,29 @@ internal sealed class RegionMatcher
 			Compare(finder, callee.Method.Blocks[original.Exit.Edges[0].Target], place, position, values, visited);
 			return;
 		}
-		Term? expected = original.Exit.Kind is BlockExitKind.Branch ? finder.Simplify(original.Exit.Value!) : null;
-		if (expected is { IsConstant: true })
+		if (original.Exit.Kind is not BlockExitKind.Branch)
+		{
+			return;
+		}
+		// As long as no argument is a constant, no condition can be decided.
+		bool isOver = position < place.Effects.Length || place.Exit.Kind is not (BlockExitKind.Jump or BlockExitKind.Branch);
+		if (isOver && !finder.HasConstants)
+		{
+			return;
+		}
+		Term expected = finder.Simplify(original.Exit.Value!);
+		if (expected.IsConstant)
 		{
 			Compare(finder, callee.Method.Blocks[original.Exit.Edges[expected.IsZero ? 1 : 0].Target], place, position, values, visited);
 			return;
 		}
-		if (expected is null || position < place.Effects.Length)
+		if (isOver)
 		{
 			return;
 		}
 		if (place.Exit.Kind is BlockExitKind.Jump)
 		{
 			CompareNext(original.Index, place.Exit.Edges[0], true);
-			return;
-		}
-		if (place.Exit.Kind is not BlockExitKind.Branch)
-		{
 			return;
 		}
 		Term condition = Resolve(place.Exit.Value!);

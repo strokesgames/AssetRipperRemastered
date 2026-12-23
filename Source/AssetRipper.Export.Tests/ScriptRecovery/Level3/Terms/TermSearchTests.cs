@@ -65,4 +65,31 @@ internal class TermSearchTests
 			await Assert.That(TermSearch.Mentions(sum, third)).IsFalse();
 		}
 	}
+
+	/// <summary>
+	/// A property is looked for in every part once, no matter how often the part occurs.
+	/// </summary>
+	[Test]
+	public async Task APropertyIsAskedOnceForEachPart()
+	{
+		Term first = terms.Argument(0, game.Single);
+		Term value = first;
+		for (int i = 0; i < 60; i++)
+		{
+			value = terms.FloatOperation(TermKind.FloatAdd, value, terms.FloatOperation(TermKind.FloatMultiply, value, value));
+		}
+		int count = 0;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(TermSearch.Exists(value, t => t == value)).IsTrue();
+			await Assert.That(TermSearch.Exists(value, t => t.Kind is TermKind.Argument)).IsTrue();
+			await Assert.That(TermSearch.Exists(value, t =>
+			{
+				count++;
+				return t.Kind is TermKind.Load;
+			})).IsFalse();
+			await Assert.That(count).IsEqualTo(121);
+		}
+	}
 }

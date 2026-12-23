@@ -17,6 +17,7 @@ internal sealed class FrameVariables
 	private readonly TermFactory terms;
 	private readonly Dictionary<StackVariable, FrameVariable> places = [];
 	private readonly List<FrameVariable> all = [];
+	private readonly List<StackVariable> order = [];
 
 	/// <summary>
 	/// All variables in the order of their numbers.
@@ -30,6 +31,11 @@ internal sealed class FrameVariables
 	}
 
 	/// <summary>
+	/// The number of variables so far.
+	/// </summary>
+	public int Count => all.Count;
+
+	/// <summary>
 	/// The address of the variable at a place.
 	/// </summary>
 	public Term GetAddress(StackVariable place)
@@ -39,6 +45,7 @@ internal sealed class FrameVariables
 			variable = new FrameVariable(all.Count, place.Type);
 			places.Add(place, variable);
 			all.Add(variable);
+			order.Add(place);
 		}
 		return terms.VariableAddress(variable.Index, variable.Type);
 	}
@@ -48,7 +55,20 @@ internal sealed class FrameVariables
 	/// </summary>
 	public void Restart()
 	{
-		places.Clear();
-		all.Clear();
+		RestartAt(0);
+	}
+
+	/// <summary>
+	/// Forgets the newest variables, because the last part of the code is followed once more.
+	/// </summary>
+	/// <param name="count">The value of <see cref="Count"/> before that part.</param>
+	public void RestartAt(int count)
+	{
+		for (int i = all.Count - 1; i >= count; i--)
+		{
+			places.Remove(order[i]);
+		}
+		all.RemoveRange(count, all.Count - count);
+		order.RemoveRange(count, order.Count - count);
 	}
 }

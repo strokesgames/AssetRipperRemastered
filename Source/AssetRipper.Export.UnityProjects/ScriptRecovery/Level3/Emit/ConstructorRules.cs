@@ -204,6 +204,6 @@ internal sealed class ConstructorRules
 
 	private static bool Uses(Term term, Predicate<Term> isWanted)
 	{
-		return term.Kind is TermKind.Argument ? isWanted(term) : TermLeaves.GetOperands(term).ToArray().Any(a => Uses(a, isWanted));
+		return TermLeaves.Exists(term, t => t.Kind is TermKind.Argument && isWanted(t));
 	}
 }

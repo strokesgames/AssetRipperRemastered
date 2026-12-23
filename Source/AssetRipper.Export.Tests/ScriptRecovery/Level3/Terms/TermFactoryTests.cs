@@ -343,6 +343,30 @@ internal class TermFactoryTests
 			await Assert.That(copy.Get(factory, 64).Kind).IsEqualTo(TermKind.Undefined);
 			await Assert.That(second.Get(factory, 64)).IsNotSameReferenceAs(first.Get(factory, 64));
 			await Assert.That(first.IsSameUnread(copy)).IsFalse().Because("both have a term now, which is what to compare");
+			await Assert.That(first.IsSameUndefined(copy)).IsTrue();
+			await Assert.That(first.IsSameUndefined(second)).IsFalse();
+		}
+	}
+
+	/// <summary>
+	/// On one way somebody has read the register and on the other one nobody has. It is still the same value.
+	/// </summary>
+	[Test]
+	public async Task ReadingAnUndefinedRegisterDoesNotChangeIt()
+	{
+		RegisterValue first = new(factory);
+		RegisterValue copy = first;
+		RegisterValue known = new(factory.Constant(5, 64));
+		copy.Get(factory, 64);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(first.IsUnread).IsTrue();
+			await Assert.That(copy.IsUnread).IsFalse();
+			await Assert.That(first.IsSameUndefined(copy)).IsTrue();
+			await Assert.That(copy.IsSameUndefined(first)).IsTrue();
+			await Assert.That(known.IsSameUndefined(known)).IsFalse();
+			await Assert.That(known.IsSameUndefined(first)).IsFalse();
 		}
 	}
 }

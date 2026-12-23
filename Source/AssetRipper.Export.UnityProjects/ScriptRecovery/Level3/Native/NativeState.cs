@@ -312,9 +312,9 @@ internal sealed class NativeState
 		RegisterValue[] result = new RegisterValue[a.Length];
 		for (int i = 0; i < result.Length; i++)
 		{
-			// Something undefined has nothing in common with a value that is known.
-			result[i] = a[i].IsSameUnread(b[i]) ? a[i]
-				: (a[i].IsUndefined && b[i].IsDefined) || (b[i].IsUndefined && a[i].IsDefined) ? new RegisterValue(terms)
+			// Something undefined has nothing in common with a value that is known, and what nobody has read is a part of no other value.
+			result[i] = a[i].IsSameUndefined(b[i]) ? a[i]
+				: a[i].IsUnread || b[i].IsUnread || (a[i].IsUndefined && b[i].IsDefined) || (b[i].IsUndefined && a[i].IsDefined) ? new RegisterValue(terms)
 				: Merge(terms, a[i].Get(terms, width), b[i].Get(terms, width));
 		}
 		return result;

@@ -659,18 +659,7 @@ internal sealed class StatementScheduler
 
 	private static bool Mentions(Term term, Term wanted)
 	{
-		if (term == wanted)
-		{
-			return true;
-		}
-		foreach (Term operand in TermLeaves.GetOperands(term))
-		{
-			if (Mentions(operand, wanted))
-			{
-				return true;
-			}
-		}
-		return false;
+		return TermLeaves.Needs(term, wanted);
 	}
 
 	/// <summary>

@@ -129,6 +129,12 @@ internal sealed class LiftingContext
 	public HashSet<WantedVariable> WantedVariables { get; init; } = [];
 
 	/// <summary>
+	/// Adds the start of another block to <see cref="Separations"/>, or returns false if the method has to be followed again for that, or
+	/// not at all. Null if nobody can do it.
+	/// </summary>
+	public Predicate<SeparationException>? TrySeparate { get; init; }
+
+	/// <summary>
 	/// What the handlers of the method get.
 	/// </summary>
 	public HandlerFrames HandlerFrames { get; }
