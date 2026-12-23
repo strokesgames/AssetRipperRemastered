@@ -246,6 +246,10 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 	/// <summary>
 	/// The outermost field on the way to a location that the source cannot name, or null. Whatever is inside of it needs its value first.
 	/// </summary>
+	/// <remarks>
+	/// A property returns a copy of a structure. If something inside of it has no name, a method has to read it from that copy, so the
+	/// property comes first: <c>Target.HasValue</c>.
+	/// </remarks>
 	private static ManagedField? FindField(ManagedModel model, EmissionRules rules, Term address, bool isWritten)
 	{
 		ManagedField? hidden = null;
@@ -253,7 +257,8 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 		{
 			bool isInObject = field.Owner.Kind is ManagedTypeKind.Reference;
 			ManagedType? receiver = field.IsStatic ? null : isInObject ? StaticTypes.Find(model, current.Arguments[0]) ?? field.Owner : field.Owner;
-			if (!rules.CanUse(field, receiver, isWritten, current.Arguments.IsEmpty ? null : current.Arguments[0]))
+			if (!rules.CanUse(field, receiver, isWritten, current.Arguments.IsEmpty ? null : current.Arguments[0])
+				|| (hidden is not null && !isWritten && rules.FindAccessor(field, false) is not null))
 			{
 				hidden = field;
 			}

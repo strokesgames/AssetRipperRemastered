@@ -3,6 +3,7 @@ using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
@@ -187,6 +188,32 @@ internal class AutoPropertyTests
 		});
 
 		await Assert.That(source).IsEqualTo("Rank = 7;\nTier = 9;\nCount = P_0;");
+	}
+
+	/// <summary>
+	/// <c>public Slot Place { get; set; } int Run() { return Place.GetNumber() + 1; }</c>, where <c>GetNumber</c> returns a private field of the
+	/// structure. <c>int? Place</c> and <c>Place.HasValue</c> are the same.
+	/// </summary>
+	[Test]
+	public async Task AMethodOfAStructureInAPropertyReadsACopy()
+	{
+		SampleTypeLayout layout = new(Game.Model);
+		TypeDefinition definition = fixture.AddType("Slot", Game.Point.Definition!.BaseType!, TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed);
+		ManagedType slot = Game.Model.GetManagedType(definition);
+		ManagedField number = fixture.AddField(definition, "number", Game.Int32, FieldAttributes.Private);
+		ManagedMethod getNumber = fixture.AddMethod(definition, "GetNumber", MethodAttributes.Public, Game.Int32);
+		fixture.Meanings[getNumber] = new CalleeMeaning(EmissionFixture.Lift(getNumber, (t, r) => r.Load(t.FieldAddress(t.Argument(0, getNumber.ArgumentTypes[0]), number), Game.Int32), null, layout));
+		ManagedField place = fixture.AddProperty(Unit, "Place", slot);
+		ManagedMethod getter = Game.FindMethod("Unit", "get_Place");
+		fixture.Meanings[getter] = new CalleeMeaning(EmissionFixture.Lift(getter, (t, r) => t.Aggregate(slot, [Read(t, r)]), null, layout));
+		LiftedMethod method = EmissionFixture.Lift(fixture.AddMethod("Run", Game.Int32), (t, r) => t.Add(Read(t, r), t.Constant(1, 32)), null, layout);
+
+		await Assert.That(fixture.Print(method)).IsEqualTo("return Place.GetNumber() + 1;");
+
+		Term Read(TermFactory terms, EffectRecorder recorder)
+		{
+			return recorder.Load(terms.FieldAddress(terms.FieldAddress(Self(terms), place), number), Game.Int32);
+		}
 	}
 
 	/// <summary>
