@@ -130,6 +130,8 @@ internal class ScriptDecompiler
 			{
 				decompiler.AstTransforms.Add(new StrippedNameTransform());
 				decompiler.AstTransforms.Add(new NegatedNumberTransform());
+				decompiler.AstTransforms.Add(new OperatorArgumentTransform());
+				decompiler.AstTransforms.Add(new CreateInstanceTransform());
 			}
 			if (shelled)
 			{

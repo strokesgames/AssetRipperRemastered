@@ -59,6 +59,10 @@ public sealed class Level3OutputFormat : AsmResolverDllOutputFormatDefault
 		NativeBodyRecovery? native = NativeBodyRecovery.Create(context, report);
 		Parallel.ForEach(pending, method => RecoverNativeBody(native, method.Method, method.Context));
 		FinishIterators();
+		foreach (AssemblyDefinition assembly in assemblies.Where(a => IsGameAssembly(a.Name)))
+		{
+			AccessorParameterNames.Restore(assembly);
+		}
 
 		report.AnalysisTime = stopwatch.Elapsed;
 		report.Types = assemblies.Where(a => IsGameAssembly(a.Name)).Sum(a => a.Modules.Sum(m => m.GetAllTypes().Count()));
