@@ -185,7 +185,10 @@ internal sealed class BlockDiscovery
 				continue;
 			}
 			path.Push((current.Block, current.Next + 1));
-			FlowBlock next = blocks[current.Block.Flow.Edges[current.Next].Target];
+			BlockFlow flow = current.Block.Flow;
+			// What is visited first comes last, and the cases of a switch should come in their order.
+			int edge = flow.Kind is BlockExitKind.Switch ? flow.Edges.Length - 1 - current.Next : current.Next;
+			FlowBlock next = blocks[flow.Edges[edge].Target];
 			if (visited.Add(next))
 			{
 				path.Push((next, 0));

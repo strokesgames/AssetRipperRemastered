@@ -38,6 +38,7 @@ internal sealed class ExpressionBuilder
 	private readonly CallExpressions calls;
 	private readonly Func<ManagedType, ValueLocal>? getDefault;
 	private int size;
+	private ValueLocal? target;
 	private int work;
 	private int depth;
 
@@ -201,10 +202,23 @@ internal sealed class ExpressionBuilder
 	/// </summary>
 	/// <param name="value">The value. For a <see cref="bool"/> it is the single bit, and for the length of an array the lower 31 bits.</param>
 	/// <param name="type">The type of the local.</param>
+	/// <param name="target">The local, or null if it is not known yet.</param>
 	/// <exception cref="StubException">C# has no such expression.</exception>
-	public IlExpression BuildLocal(Term value, ManagedType type)
+	public IlExpression BuildLocal(Term value, ManagedType type, ValueLocal? target = null)
 	{
-		return BuildValue(value.Width < type.Width ? Terms.ZeroExtend(value, type.Width) : value, type);
+		this.target = target;
+		IlExpression result = BuildValue(value.Width < type.Width ? Terms.ZeroExtend(value, type.Width) : value, type);
+		this.target = null;
+		return result;
+	}
+
+	/// <summary>
+	/// The place of an operand whose order does not matter: see <see cref="BlockTimeline.GetDeadline"/>. The old value of the local that
+	/// gets the result comes before all others, as in <c>sum += i</c>.
+	/// </summary>
+	internal int GetOrder(Term operand)
+	{
+		return target is not null && Locals.IsIn(operand, target) ? -2 : Timeline.GetDeadline(operand);
 	}
 
 	/// <summary>

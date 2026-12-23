@@ -47,11 +47,11 @@ internal class Level3Validation
 	/// </summary>
 	private static readonly Dictionary<(string Version, bool IsWindows), int> ExpectedCounts = new()
 	{
-		[("2021.3.58f1", false)] = 414,
-		[("2022.3.62f3", false)] = 418,
-		[("2022.3.62f3", true)] = 410,
-		[("6000.0.79f1", false)] = 406,
-		[("6000.3.1f1", false)] = 354,
+		[("2021.3.58f1", false)] = 417,
+		[("2022.3.62f3", false)] = 426,
+		[("2022.3.62f3", true)] = 420,
+		[("6000.0.79f1", false)] = 414,
+		[("6000.3.1f1", false)] = 362,
 	};
 
 	[Test]

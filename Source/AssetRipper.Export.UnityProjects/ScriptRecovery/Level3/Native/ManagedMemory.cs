@@ -139,6 +139,11 @@ internal sealed class ManagedMemory : INativeMemory
 		{
 			return LoadFromArray(array, terms.Subtract(address, array), width);
 		}
+		if (WriteBarrierMarks.IsInTable(address) && services.Image.IsReadOnly((ulong)address.Value, 1))
+		{
+			// Whether the entry itself is there and never changes is checked by whoever knows the number.
+			return terms.Runtime(new RuntimeValue(RuntimeValueKind.TableEntry, address), width);
+		}
 		if (ClassStructures.TryLoadAncestor(terms, address, width) is { } ancestor)
 		{
 			return ancestor;
@@ -546,16 +551,9 @@ internal sealed class ManagedMemory : INativeMemory
 				? slot.ToTerm(terms)
 				: terms.Runtime(new RuntimeValue(RuntimeValueKind.UnloadedSlot, null, origin), width);
 		}
-		int size = width / 8;
-		byte[] bytes = new byte[size];
-		if (services.Image.IsReadOnly(address, size) && services.Image.TryRead(address, bytes))
+		if (services.ReadConstant(terms, address, width) is { } constant)
 		{
-			UInt128 value = UInt128.Zero;
-			for (int i = size - 1; i >= 0; i--)
-			{
-				value = (value << 8) | bytes[i];
-			}
-			return terms.Constant(value, width);
+			return constant;
 		}
 		return terms.Runtime(writeBarriers.Any(b => b.Flag == address && width == WriteBarrierCode.FlagWidth)
 			? new RuntimeValue(RuntimeValueKind.BarrierNeeded, address)

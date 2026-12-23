@@ -38,16 +38,37 @@ internal sealed class MethodLifter : IMethodLifter
 	public LiftedMethod Lift(ManagedMethod method, MethodCode code, TermFactory terms)
 	{
 		ValueRules.CheckSupported(method.ReturnType);
-		ControlFlowGraph graph = new(code, terms.Limits, services.IsFunction, services.NeverReturns);
+		Dictionary<ulong, ImmutableArray<ulong>> jumpTables = [];
+		while (true)
+		{
+			Dictionary<ulong, ImmutableArray<ulong>> newTables = [];
+			ControlFlowGraph graph = new(code, terms.Limits, services.IsFunction, services.NeverReturns, jumpTables);
+			try
+			{
+				return Lift(method, graph, terms, newTables);
+			}
+			catch (StubException) when (newTables.Count > 0 && jumpTables.Count < terms.Limits.Passes)
+			{
+				// The method has more code than it seemed to have.
+				foreach ((ulong jump, ImmutableArray<ulong> targets) in newTables)
+				{
+					jumpTables.Add(jump, targets);
+				}
+			}
+		}
+	}
+
+	private LiftedMethod Lift(ManagedMethod method, ControlFlowGraph graph, TermFactory terms, Dictionary<ulong, ImmutableArray<ulong>> newTables)
+	{
 		FlowOrder order = new(graph);
-		LiftedMethod result = Lift(method, graph, order, terms, null);
+		LiftedMethod result = Lift(method, graph, order, terms, null, newTables);
 		if (LoopChecks.Find(result.Blocks) is not { Count: > 0 } checks)
 		{
 			return result;
 		}
 		try
 		{
-			return Lift(method, graph, order, terms, checks);
+			return Lift(method, graph, order, terms, checks, newTables);
 		}
 		catch (StubException)
 		{
@@ -56,7 +77,7 @@ internal sealed class MethodLifter : IMethodLifter
 		}
 	}
 
-	private LiftedMethod Lift(ManagedMethod method, ControlFlowGraph graph, FlowOrder order, TermFactory terms, IReadOnlySet<ulong>? separations)
+	private LiftedMethod Lift(ManagedMethod method, ControlFlowGraph graph, FlowOrder order, TermFactory terms, IReadOnlySet<ulong>? separations, Dictionary<ulong, ImmutableArray<ulong>> newTables)
 	{
 		LiftedMethod? result = null;
 		int passes = 0;
@@ -67,7 +88,7 @@ internal sealed class MethodLifter : IMethodLifter
 			{
 				throw new StubException(StubReason.PassLimit);
 			}
-			LiftingContext context = new(services, writeBarriers, silentDivisions, invokers, copies, terms, method, graph, order, decisions, separations);
+			LiftingContext context = new(services, writeBarriers, silentDivisions, invokers, copies, terms, method, graph, order, decisions, separations, newTables);
 			ImmutableArray<LiftedBlock> blocks = new BlockAssembly(context, new BlockDiscovery(context).Run()).Run();
 			result ??= new LiftedMethod(method, terms, context.Variables.All, blocks, services.Types);
 			if (!result.Variables.SequenceEqual(context.Variables.All) || !AreSame(result.Blocks, blocks))

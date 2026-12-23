@@ -118,6 +118,26 @@ internal class BranchTests
 	}
 
 	/// <summary>
+	/// The numbers of a jump table start with zero, so the machine code adds something to the number first.
+	/// </summary>
+	[Test]
+	public async Task SwitchHasTheNumbersOfItsSource()
+	{
+		ManagedMethod method = fixture.AddMethod("Run", Game.Int32, Game.Int32);
+		TermFactory terms = new(EngineLimits.Default);
+		Term index = terms.Add(terms.Argument(1, Game.Int32), terms.Constant(2, 32));
+		LiftedMethod lifted = new(method, terms, [],
+		[
+			CreateBlock(0, BlockExit.Switch(index, [new BlockEdge(1, []), new BlockEdge(2, []), new BlockEdge(1, []), new BlockEdge(3, [])], new BlockEdge(4, []))),
+			.. Enumerable.Range(1, 4).Select(i => CreateBlock(i, BlockExit.Return(terms.Constant((uint)i * 11, 32)))),
+		]);
+
+		string source = fixture.Print(lifted);
+
+		await Assert.That(source).IsEqualTo("switch (P_0)\n{\ncase -2:\ncase 0:\nreturn 11;\ncase -1:\nreturn 22;\ncase 1:\nreturn 33;\ndefault:\nreturn 44;\n}");
+	}
+
+	/// <summary>
 	/// A compiler can choose between two values without a branch. The source has a variable if the choice is used twice.
 	/// </summary>
 	[Test]

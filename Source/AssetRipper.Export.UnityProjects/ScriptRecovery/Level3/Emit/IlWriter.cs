@@ -41,14 +41,27 @@ internal sealed class IlWriter : IBodyWriter
 		ImmutableArray<CilInstructionLabel> labels = [.. plan.Blocks.Select(_ => new CilInstructionLabel())];
 		EmissionRules rules = plan.Rules ?? new(model, access, plan.Method.Method);
 		ImmutableArray<ValueLocal> variables = [.. plan.Variables.OrderBy(b => b.Variable).Select(b => locals[b.Local])];
+		HashSet<int> empty = [];
 		for (int i = 0; i < plan.Order.Length; i++)
 		{
 			PlannedBlock block = plan.Blocks[plan.Order[i]];
 			starts[block.Block.Index] = assembler.Count;
 			assembler.Place(labels[block.Block.Index]);
 			new BlockWriter(model, plan.Method, rules, block, locals, variables, labels, assembler, emptyCalls, t => locals[plan.Defaults![t]]).Write(i + 1 < plan.Order.Length ? plan.Order[i + 1] : null);
+			if (assembler.Count == starts[block.Block.Index])
+			{
+				// A place can only stand for two blocks if the IL does not come back to it while the machine code is in the other one.
+				if (block.Block.Index > 0 && block.Block.Effects.IsEmpty)
+				{
+					empty.Add(block.Block.Index);
+				}
+				else if (!block.Block.Effects.IsEmpty || plan.Blocks.Any(b => b != block && b.Block.Exit.Edges.Any(e => e.Target == plan.Order[i + 1])))
+				{
+					assembler.Add(CilOpCodes.Nop);
+				}
+			}
 		}
 		body.Instructions.AddRange(assembler.Instructions);
-		return new GeneratedBody(body, new Witness([.. plan.Claims.Select(c => new CutPoint(c.Block, starts[c.Place], c.Locals))], plan.Variables, [.. emptyCalls], [.. Enumerable.Range(0, assembler.Count).Where(i => assembler.Instructions[i] is InlinedCall)]), plan.HasChangedLoops);
+		return new GeneratedBody(body, new Witness([.. plan.Claims.Where(c => !empty.Contains(c.Block)).Select(c => new CutPoint(c.Block, starts[c.Place], c.Locals))], plan.Variables, [.. emptyCalls], [.. Enumerable.Range(0, assembler.Count).Where(i => assembler.Instructions[i] is InlinedCall)]), plan.HasChangedLoops);
 	}
 }

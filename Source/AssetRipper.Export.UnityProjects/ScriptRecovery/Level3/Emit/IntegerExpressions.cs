@@ -212,7 +212,7 @@ internal sealed class IntegerExpressions
 			return Build(term.Arguments[0], slot, true, false).Then(CilOpCodes.Not);
 		}
 		List<(Term Term, Int128 Factor)> parts = [];
-		foreach (int i in Enumerable.Range(0, term.Arguments.Length).OrderBy(i => builder.Timeline.GetDeadline(term.Arguments[i])))
+		foreach (int i in Enumerable.Range(0, term.Arguments.Length).OrderBy(i => builder.GetOrder(term.Arguments[i])))
 		{
 			parts.Add((term.Arguments[i], TermFactory.ToSigned(term.Factors[i], term.Width)));
 		}
@@ -260,7 +260,7 @@ internal sealed class IntegerExpressions
 	private IlExpression BuildChain(Term term, int slot, CilOpCode opCode)
 	{
 		IlExpression? result = null;
-		foreach (Term argument in term.Arguments.OrderBy(builder.Timeline.GetDeadline))
+		foreach (Term argument in term.Arguments.OrderBy(builder.GetOrder))
 		{
 			IlExpression operand = Build(argument, slot, false, false);
 			result = result is null ? operand : new IlExpression([result, operand], new CilInstruction(opCode));

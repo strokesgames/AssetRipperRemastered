@@ -94,7 +94,7 @@ internal sealed class BlockWriter
 		{
 			case EvaluateStatement evaluation:
 				ValueLocal target = locals[evaluation.Local];
-				builder.BuildLocal(evaluation.Value, target.Type).WriteTo(assembler);
+				builder.BuildLocal(evaluation.Value, target.Type, target).WriteTo(assembler);
 				assembler.Add(target.Store());
 				builder.Keep(evaluation.Value, target);
 				break;

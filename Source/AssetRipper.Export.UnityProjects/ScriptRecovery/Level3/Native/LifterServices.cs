@@ -108,4 +108,23 @@ internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IR
 			_ => throw new ArgumentOutOfRangeException(nameof(index), index, null),
 		};
 	}
+
+	/// <summary>
+	/// A number in the binary that never changes, or null if there is none at an address.
+	/// </summary>
+	public Term? ReadConstant(TermFactory terms, ulong address, int width)
+	{
+		int size = width / 8;
+		byte[] bytes = new byte[size];
+		if (!Image.IsReadOnly(address, size) || !Image.TryRead(address, bytes))
+		{
+			return null;
+		}
+		UInt128 value = UInt128.Zero;
+		for (int i = size - 1; i >= 0; i--)
+		{
+			value = (value << 8) | bytes[i];
+		}
+		return terms.Constant(value, width);
+	}
 }

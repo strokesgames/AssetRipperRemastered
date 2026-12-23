@@ -16,6 +16,7 @@ internal sealed class ControlFlowGraph
 	private readonly SortedDictionary<ulong, NativeBlock> blocks = [];
 	private readonly Dictionary<ulong, StubReason> problems = [];
 	private readonly MethodCode code;
+	private readonly IReadOnlyDictionary<ulong, ImmutableArray<ulong>> jumpTables;
 	private readonly InstructionReader[] readers;
 	private readonly Func<ulong, bool> isFunction;
 	private readonly Func<ulong, bool> neverReturns;
@@ -39,11 +40,13 @@ internal sealed class ControlFlowGraph
 	/// Whether another function is known to start at an address. It decides about jumps in code whose end is not known.
 	/// </param>
 	/// <param name="neverReturns">Whether a called function certainly does not return, so that nothing after the call is reached.</param>
+	/// <param name="jumpTables">The targets of computed jumps, by the address of the jump.</param>
 	/// <exception cref="StubException">
 	/// The method has too many instructions, or some of them overlap, or it has no unwind information although it needs some.
 	/// </exception>
-	public ControlFlowGraph(MethodCode code, EngineLimits limits, Func<ulong, bool> isFunction, Func<ulong, bool> neverReturns)
+	public ControlFlowGraph(MethodCode code, EngineLimits limits, Func<ulong, bool> isFunction, Func<ulong, bool> neverReturns, IReadOnlyDictionary<ulong, ImmutableArray<ulong>>? jumpTables = null)
 	{
+		this.jumpTables = jumpTables ?? ImmutableDictionary<ulong, ImmutableArray<ulong>>.Empty;
 		this.code = code;
 		this.isFunction = isFunction;
 		this.neverReturns = neverReturns;
@@ -72,6 +75,11 @@ internal sealed class ControlFlowGraph
 				{
 					leaders.Add(target);
 					pending.Push(target);
+				}
+				foreach (ulong tableTarget in GetTableTargets(instruction))
+				{
+					leaders.Add(tableTarget);
+					pending.Push(tableTarget);
 				}
 				if (instruction.FlowControl is FlowControl.ConditionalBranch)
 				{
@@ -165,6 +173,14 @@ internal sealed class ControlFlowGraph
 			}
 		}
 		return -1;
+	}
+
+	/// <summary>
+	/// The targets of a computed jump, or an empty array if they are not known or if the instruction is something else.
+	/// </summary>
+	public ImmutableArray<ulong> GetTableTargets(NativeInstruction jump)
+	{
+		return jump.FlowControl is FlowControl.IndirectBranch && jumpTables.TryGetValue(jump.IP, out ImmutableArray<ulong> targets) ? targets : [];
 	}
 
 	/// <summary>

@@ -143,7 +143,7 @@ internal sealed class FloatExpressions
 	{
 		Term a = term.Arguments[0];
 		Term b = term.Arguments[1];
-		if (isCommutative && (builder.Timeline.GetDeadline(b) < builder.Timeline.GetDeadline(a) || (a.IsConstant && !b.IsConstant)))
+		if (isCommutative && (builder.GetOrder(b) < builder.GetOrder(a) || (a.IsConstant && !b.IsConstant)))
 		{
 			(a, b) = (b, a);
 		}

@@ -92,4 +92,10 @@ internal enum RuntimeValueKind
 	EngineFunction,
 	/// <summary>The address behind a call, where a function that the lifter enters returns to.</summary>
 	ReturnAddress,
+
+	/// <summary>
+	/// An entry of a table in the read-only part of the binary, which is read with a number that is not constant.
+	/// <see cref="RuntimeValue.Subject"/> is the term of its address.
+	/// </summary>
+	TableEntry,
 }

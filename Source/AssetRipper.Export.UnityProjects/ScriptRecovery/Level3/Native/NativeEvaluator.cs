@@ -205,7 +205,8 @@ internal sealed class NativeEvaluator
 				flow = Return();
 				return 0;
 			case FlowControl.IndirectBranch:
-				throw RefuseIndirect(last, StubReason.JumpTable);
+				flow = JumpThroughTable(last) ?? throw RefuseIndirect(last, StubReason.JumpTable);
+				return 0;
 			case FlowControl.Call when last.HasTarget && IsThrow(last.NearBranchTarget):
 				flow = Throw((long)last.IP);
 				return 0;
@@ -218,6 +219,10 @@ internal sealed class NativeEvaluator
 
 	private BlockFlow Branch(Term condition, BranchResolution resolution)
 	{
+		if ((FindSwitch(condition, resolution.First, resolution.Second) ?? FindSwitch(terms.Not(condition), resolution.Second, resolution.First)) is { } flow)
+		{
+			return flow;
+		}
 		HashSet<Term> whenTrue = [.. recorder.KnownNonNull];
 		HashSet<Term> whenFalse = [.. recorder.KnownNonNull];
 		ImpliedFacts.AddNonNull(whenTrue, condition, true);
@@ -230,11 +235,87 @@ internal sealed class NativeEvaluator
 		HashSet<Term> zerosWhenFalse = [.. zeros];
 		KnownZeros.Add(zerosWhenTrue, condition, true);
 		KnownZeros.Add(zerosWhenFalse, condition, false);
+		AddRange(conditionsWhenTrue, condition, resolution.First.Address);
+		AddRange(conditionsWhenFalse, terms.Not(condition), resolution.Second.Address);
 		return new BlockFlow(BlockExitKind.Branch, condition,
 		[
 			CreateEdge(resolution.First.Address, resolution.First.State, whenTrue, conditionsWhenTrue, zerosWhenTrue),
 			CreateEdge(resolution.Second.Address, resolution.Second.State, whenFalse, conditionsWhenFalse, zerosWhenFalse),
 		]);
+	}
+
+	/// <summary>
+	/// Finds out whether a branch is the first half of a <c>switch</c>, which leaves out the numbers that are not in the table.
+	/// </summary>
+	/// <param name="condition">Holds for the numbers in the table.</param>
+	/// <param name="inside">Where the jump through the table is.</param>
+	/// <param name="outside">Where the method goes on for all other numbers.</param>
+	private BlockFlow? FindSwitch(Term condition, (ulong Address, NativeState State) inside, (ulong Address, NativeState State) outside)
+	{
+		if (graph.FindBlock(inside.Address) is not { } block || graph.GetTableTargets(block.Last).IsEmpty)
+		{
+			return null;
+		}
+		(ulong end, NativeState inner) = new JumpTableCode(context, memory).Run(inside.State, inside.Address, 0);
+		if (end != block.Last.IP)
+		{
+			return null;
+		}
+		HashSet<Term> conditions = GetConditions();
+		conditions.Add(condition);
+		Term target = block.Last.ReadTarget(terms, inner, memory);
+		return JumpTable.Find(context, target, conditions) is { } table && terms.Less(false, table.Index, terms.Constant((UInt128)table.Targets.Length, table.Index.Width)) == condition
+			? Switch(table.Index, [.. table.Targets.Select(t => (t, inner)), outside])
+			: null;
+	}
+
+	/// <summary>
+	/// Keeps the size of a table for the block that jumps through it.
+	/// </summary>
+	private void AddRange(HashSet<Term> conditions, Term condition, ulong target)
+	{
+		if (condition is { Kind: TermKind.LessUnsigned, Arguments: [{ IsConstant: false }, { IsConstant: true }] } && !condition.Contains(TermContents.Inexpressible)
+			&& graph.FindBlock(target) is { Last.FlowControl: FlowControl.IndirectBranch })
+		{
+			conditions.Add(condition);
+		}
+	}
+
+	/// <summary>
+	/// Jumps through a table that has an entry for every number that can arrive, or returns null if it is no such jump.
+	/// </summary>
+	private BlockFlow? JumpThroughTable(NativeInstruction jump)
+	{
+		HashSet<Term> conditions = GetConditions();
+		if (JumpTable.Find(context, jump.ReadTarget(terms, state, memory), conditions) is not { } table)
+		{
+			return null;
+		}
+		ImmutableArray<ulong> known = graph.GetTableTargets(jump);
+		if (known.IsEmpty)
+		{
+			// The blocks of the method are others now.
+			context.NewJumpTables.TryAdd(jump.IP, table.Targets);
+			return null;
+		}
+		return known.SequenceEqual(table.Targets) ? Switch(table.Index, [.. table.Targets.Select(t => (t, state))]) : null;
+	}
+
+	/// <summary>
+	/// Goes to the way with the position that a number says, or to the last one.
+	/// </summary>
+	private BlockFlow Switch(Term index, ImmutableArray<(ulong Address, NativeState State)> ways)
+	{
+		ValueRules.CheckExpressible(index);
+		return new BlockFlow(BlockExitKind.Switch, index, [.. ways.Select(w => CreateEdge(w.Address, w.State, [.. recorder.KnownNonNull], [], zeros))]);
+	}
+
+	/// <summary>
+	/// Everything that holds at the end of the block.
+	/// </summary>
+	private HashSet<Term> GetConditions()
+	{
+		return [.. recorder.RefutedConditions.Select(terms.Not)];
 	}
 
 	private FlowEdge CreateEdge(ulong target, NativeState end, HashSet<Term> nonNull, HashSet<Term> conditions, IReadOnlySet<Term> zeros)

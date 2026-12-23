@@ -129,8 +129,8 @@ internal sealed class FlowOrder
 		{
 			return [];
 		}
-		List<ulong> successors = [];
 		NativeInstruction last = block.Last;
+		List<ulong> successors = [.. graph.GetTableTargets(last).Reverse().Distinct()];
 		if (last.FlowControl is FlowControl.ConditionalBranch || graph.TryGetInnerTarget(last, out _))
 		{
 			successors.Add(last.NearBranchTarget);

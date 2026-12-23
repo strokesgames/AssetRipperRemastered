@@ -63,6 +63,37 @@ internal class LoopConditionsTests
 	}
 
 	/// <summary>
+	/// The first test is alone in its block, so the IL of that block starts where every round starts, too.
+	/// </summary>
+	[Test]
+	public async Task FirstTestCanBeAloneInItsBlock()
+	{
+		ManagedMethod method = fixture.AddMethod("Run", Game.Int32, Game.Unit, Game.Int32);
+		Term start = terms.Symbol(2, 0, 32, Game.Int32);
+		Term counter = terms.Symbol(3, 0, 32, Game.Int32);
+		Term total = terms.Symbol(3, 1, 32, Game.Int32);
+		Term sum = terms.Symbol(4, 0, 32, Game.Int32);
+		Term zero = terms.Constant(0, 32);
+		Term newTotal = terms.Add(total, counter);
+		Term newCounter = terms.Add(counter, terms.Constant(1, 32));
+		EffectRecorder tick = new(terms, 1, [], []);
+		tick.CheckNotNull(0, Unit);
+		tick.VirtualCall(0, Game.FindMethod("Unit", "Tick"), [Unit]);
+		LiftedMethod lifted = new(method, terms, [],
+		[
+			CreateBlock(0, [], [], [], BlockExit.Branch(terms.IsZero(Unit), new BlockEdge(2, [zero]), new BlockEdge(1, []))),
+			CreateBlock(1, [], [], tick.Effects, BlockExit.Jump(new BlockEdge(2, [terms.Constant(3, 32)]))),
+			CreateBlock(2, [start], [], [], BlockExit.Branch(terms.Less(true, start, Count), new BlockEdge(3, [start, zero]), new BlockEdge(4, [zero]))),
+			CreateBlock(3, [counter, total], [], [], BlockExit.Branch(terms.Less(true, newCounter, Count), new BlockEdge(3, [newCounter, newTotal]), new BlockEdge(4, [newTotal]))),
+			CreateBlock(4, [sum], [], [], BlockExit.Return(sum)),
+		]);
+
+		string source = fixture.Print(lifted);
+
+		await Assert.That(source).Contains("i < P_1; i++)\n{\nnum += i;\n}\nreturn num;");
+	}
+
+	/// <summary>
 	/// A loop of machine code: a test, a null check that is the same in every round, and the rounds with the test at the end.
 	/// </summary>
 	/// <param name="condition">The test before the loop, or null if there is none.</param>

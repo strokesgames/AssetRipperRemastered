@@ -80,11 +80,17 @@ internal sealed class LiftingContext
 	public GuardDecisions Decisions { get; }
 
 	/// <summary>
+	/// The jumps through tables that were found although <see cref="Graph"/> does not know them, with their targets. The method has to
+	/// be lifted again with a graph that does.
+	/// </summary>
+	public Dictionary<ulong, ImmutableArray<ulong>> NewJumpTables { get; }
+
+	/// <summary>
 	/// Places inside a block where another one starts although only one way leads there, see <see cref="LoopChecks"/>.
 	/// </summary>
 	public IReadOnlySet<ulong> Separations { get; }
 
-	public LiftingContext(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, SilentDivisions silentDivisions, Invokers invokers, CodeCopies copies, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, FlowOrder order, GuardDecisions decisions, IReadOnlySet<ulong>? separations = null)
+	public LiftingContext(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, SilentDivisions silentDivisions, Invokers invokers, CodeCopies copies, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, FlowOrder order, GuardDecisions decisions, IReadOnlySet<ulong>? separations = null, Dictionary<ulong, ImmutableArray<ulong>>? newJumpTables = null)
 	{
 		Services = services;
 		WriteBarriers = writeBarriers;
@@ -98,6 +104,7 @@ internal sealed class LiftingContext
 		Decisions = decisions;
 		Variables = new FrameVariables(terms);
 		Separations = separations ?? new HashSet<ulong>();
+		NewJumpTables = newJumpTables ?? [];
 		Entry = new MethodEntry(method, services.Convention, services.Types, terms);
 		undefinedOnEntry = Entry.GetUndefinedValues();
 	}
