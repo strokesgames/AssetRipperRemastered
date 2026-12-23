@@ -94,6 +94,19 @@ internal class MathLibraryTests
 	}
 
 	[Test]
+	public async Task NoCodeBelongsToTwoFunctions()
+	{
+		MathFingerprint[] all = [.. Enumerable.Range(0, ushort.MaxValue + 1).SelectMany(s => MathFingerprints.Find((ushort)s))];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(all).IsNotEmpty();
+			await Assert.That(all.Select(f => (f.Length, f.Hash)).Distinct().Count()).IsEqualTo(all.Length);
+			await Assert.That(all.All(f => f.Hash.Length == 2 * MathFingerprint.HashSize)).IsTrue();
+		}
+	}
+
+	[Test]
 	public async Task CodeThatEndsInAnInstructionHasNoHash()
 	{
 		byte[] code = [0x66, 0x0F, 0x3A, 0x0B, 0xC0, 0x0A, 0xC3];
