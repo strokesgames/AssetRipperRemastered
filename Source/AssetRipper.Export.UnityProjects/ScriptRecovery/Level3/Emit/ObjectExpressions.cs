@@ -78,6 +78,11 @@ internal sealed class ObjectExpressions
 			return null;
 		}
 		rules.CheckVariable(target);
+		if (builder.Timeline.IsTested(reference, target))
+		{
+			// The source has `(x as T).M()`, which throws another exception than a cast.
+			return new IlExpression([expression], new CilInstruction(CilOpCodes.Isinst, target.Signature.ToTypeDefOrRef()));
+		}
 		return new IlExpression(new CilInstruction(CilOpCodes.Castclass, target.Signature.ToTypeDefOrRef()), [expression], null, [Guard.ForCast(builder.Terms, reference, target)], []);
 	}
 

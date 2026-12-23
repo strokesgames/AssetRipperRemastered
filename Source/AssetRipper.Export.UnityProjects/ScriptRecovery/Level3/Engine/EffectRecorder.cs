@@ -202,10 +202,28 @@ internal sealed class EffectRecorder
 	/// <summary>
 	/// Throws if a reference is null, unless it certainly is not.
 	/// </summary>
+	/// <remarks>
+	/// If the reference is the result of a type test, the object behind it is not null either and has the type. When the object itself was
+	/// checked right before, one check of the result says it all: both throw the same exception.
+	/// </remarks>
 	public void CheckNotNull(long origin, Term reference)
 	{
+		Term? tested = ConditionFacts.FindTested(reference);
+		if (tested is not null && nonNull.Contains(tested) && IsRefuted(terms.Not(reference.Arguments[0])))
+		{
+			return;
+		}
 		if (nonNull.Add(reference))
 		{
+			if (tested is not null)
+			{
+				if (effects is [.., { Kind: EffectKind.NullCheck } last] && last.Arguments[0] == tested)
+				{
+					effects.RemoveAt(effects.Count - 1);
+				}
+				nonNull.Add(tested);
+				refuted.Add(terms.Not(reference.Arguments[0]));
+			}
 			effects.Add(new Effect(EffectKind.NullCheck, origin, [reference]));
 		}
 	}

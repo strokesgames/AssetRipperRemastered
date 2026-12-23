@@ -12,11 +12,12 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// <param name="Parts">What is in the registers and on the stack, in the order of the places. Everything else is undefined.</param>
 /// <param name="Flags">What the status flags say about the two numbers in <see cref="StateLocationKind.Flag"/>.</param>
 /// <param name="NonNull">The references that are not null, in the order of their <see cref="Term.Id"/>.</param>
+/// <param name="Conditions">The conditions that hold, in the order of their <see cref="Term.Id"/>.</param>
 /// <param name="InitializedClasses">The classes whose static constructor has run, by name.</param>
 /// <param name="LoadedSlots">The metadata slots that hold their handles, by address.</param>
 /// <param name="IsEverythingLoaded">Whether all slots of the method do.</param>
 internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, ImmutableArray<KnownPart> Parts, ComparisonFlags Flags, ImmutableArray<Term> NonNull,
-	ImmutableArray<ManagedType> InitializedClasses, ImmutableArray<ulong> LoadedSlots, bool IsEverythingLoaded)
+	ImmutableArray<Term> Conditions, ImmutableArray<ManagedType> InitializedClasses, ImmutableArray<ulong> LoadedSlots, bool IsEverythingLoaded)
 {
 	/// <summary>
 	/// Whether the same is known.
@@ -27,6 +28,7 @@ internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, Imm
 			&& Parameters.SequenceEqual(other.Parameters)
 			&& Flags == other.Flags
 			&& NonNull.SequenceEqual(other.NonNull)
+			&& Conditions.SequenceEqual(other.Conditions)
 			&& InitializedClasses.SequenceEqual(other.InitializedClasses)
 			&& LoadedSlots.SequenceEqual(other.LoadedSlots)
 			&& IsEverythingLoaded == other.IsEverythingLoaded;

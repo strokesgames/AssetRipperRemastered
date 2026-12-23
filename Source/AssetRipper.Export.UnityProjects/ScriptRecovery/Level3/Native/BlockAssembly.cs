@@ -93,7 +93,7 @@ internal sealed class BlockAssembly
 		};
 		ulong address = index == 0 ? context.Graph.Address : blocks[index].Address;
 		return entries[index] is { } entry
-			? new LiftedBlock(index, address, [.. entry.Parameters.Select(p => p.Symbol)], entry.NonNull, entry.InitializedClasses, [.. evaluators[index].Effects], exit)
+			? new LiftedBlock(index, address, [.. entry.Parameters.Select(p => p.Symbol)], entry.NonNull, entry.InitializedClasses, [.. evaluators[index].Effects], exit, entry.Conditions)
 			: new LiftedBlock(index, address, [], EntryFacts.GetNonNull(context.Method, terms), EntryFacts.GetInitializedClasses(context.Method), [.. evaluators[index].Effects], exit);
 	}
 
@@ -116,6 +116,7 @@ internal sealed class BlockAssembly
 		holds = holds
 			&& entry.Parts.All(p => terms.Substitute(p.Value, values) == terms.Extract(p.Location.Read(terms, edge.State), p.Low, p.Value.Width))
 			&& entry.NonNull.All(t => way.IsNonNull(terms.Substitute(t, values)))
+			&& entry.Conditions.All(c => way.Holds(terms.Substitute(c, values)))
 			&& entry.InitializedClasses.All(edge.InitializedClasses.Contains)
 			&& entry.LoadedSlots.All(edge.LoadedSlots.Contains)
 			&& (edge.IsEverythingLoaded || !entry.IsEverythingLoaded);

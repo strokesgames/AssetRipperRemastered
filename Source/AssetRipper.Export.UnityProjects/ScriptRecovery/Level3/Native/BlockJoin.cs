@@ -64,7 +64,7 @@ internal sealed class BlockJoin
 		{
 			AddPlace(new StateLocation(StateLocationKind.Stack, offset, size * 8));
 		}
-		return new BlockEntry([.. parameters.Select(p => p.Parameter)], [.. parts], flags, GetNonNull(),
+		return new BlockEntry([.. parameters.Select(p => p.Parameter)], [.. parts], flags, GetNonNull(), GetConditions(),
 			[.. ways[0].InitializedClasses.Where(t => ways.All(w => w.InitializedClasses.Contains(t))).OrderBy(t => t.ToString(), StringComparer.Ordinal)],
 			[.. ways[0].LoadedSlots.Where(s => ways.All(w => w.LoadedSlots.Contains(s))).Order()],
 			ways.All(w => w.IsEverythingLoaded));
@@ -264,5 +264,46 @@ internal sealed class BlockJoin
 			}
 		}
 		return [.. result.OrderBy(t => t.Id)];
+	}
+
+	/// <summary>
+	/// The conditions that hold on every way, in terms of the parameters.
+	/// </summary>
+	private ImmutableArray<Term> GetConditions()
+	{
+		if (ways.Any(w => w.Conditions.Count == 0))
+		{
+			return [];
+		}
+		Dictionary<Term, Term> symbols = [];
+		foreach ((BlockParameter parameter, Term[] values) in parameters)
+		{
+			if (!values[0].IsConstant)
+			{
+				symbols.TryAdd(values[0], parameter.Symbol);
+			}
+		}
+		HashSet<Term> found = [];
+		foreach (Term condition in ways[0].Conditions)
+		{
+			// A condition can be about a value that has the same term everywhere, or about one that is a parameter.
+			Term general = context.IsPortable(condition) ? condition : terms.Substitute(condition, symbols);
+			if (!general.IsConstant && IsOwn(general) && ways.All(w => w.Holds(terms.Substitute(general, GetValues(w)))))
+			{
+				found.Add(general);
+			}
+		}
+		return [.. found.OrderBy(t => t.Id)];
+
+		bool IsOwn(Term term)
+		{
+			return context.IsPortable(term) || symbols.ContainsValue(term) || (term.Kind is not (TermKind.Symbol or TermKind.Result or TermKind.Memory or TermKind.Undefined or TermKind.Runtime) && term.Arguments.All(IsOwn));
+		}
+
+		Dictionary<Term, Term> GetValues(BlockWay way)
+		{
+			int index = ways.IndexOf(way);
+			return parameters.ToDictionary(p => p.Parameter.Symbol, p => p.Values[index]);
+		}
 	}
 }

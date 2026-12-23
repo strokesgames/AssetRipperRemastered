@@ -186,7 +186,7 @@ internal sealed class MachineWalk
 		foreach (Term fact in block.KnownConditions)
 		{
 			Term condition = Resolve(fact);
-			if (!recorder.RefutedConditions.Contains(terms.Not(condition)) && paths.Conditions.Apply(condition) != terms.True)
+			if (!recorder.IsRefuted(terms.Not(condition)) && paths.Conditions.Apply(condition) != terms.True)
 			{
 				return $"{condition} may not hold";
 			}

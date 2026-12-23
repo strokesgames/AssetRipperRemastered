@@ -38,9 +38,8 @@ internal static class ValueRules
 	/// </remarks>
 	public static void Check(Term value, ManagedType type)
 	{
-		if (value is { Kind: TermKind.Aggregate, Arguments: [{ Kind: TermKind.TypeToken or TermKind.FieldHandle }] } && value.Type == type)
+		if (IsMetadataHandle(value, type))
 		{
-			// The handle of a type or field is a structure, but IL puts it on the stack with a single instruction.
 			return;
 		}
 		CheckSupported(type);
@@ -61,6 +60,14 @@ internal static class ValueRules
 			// The address of a method is the only handle that IL itself puts into a native integer.
 			throw new StubException(StubReason.ReferenceUsedAsInteger);
 		}
+	}
+
+	/// <summary>
+	/// Whether a value is the handle of a type or field. It is a structure, but IL puts it on the stack with a single instruction.
+	/// </summary>
+	public static bool IsMetadataHandle(Term value, ManagedType type)
+	{
+		return value is { Kind: TermKind.Aggregate, Arguments: [{ Kind: TermKind.TypeToken or TermKind.FieldHandle }] } && value.Type == type;
 	}
 
 	/// <summary>

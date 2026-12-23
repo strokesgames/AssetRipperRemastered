@@ -19,6 +19,28 @@ internal sealed class PathConditions
 		this.terms = terms;
 	}
 
+	private PathConditions(PathConditions other)
+	{
+		terms = other.terms;
+		replacements = new Dictionary<Term, Term>(other.replacements);
+	}
+
+	/// <summary>
+	/// A copy that can learn more without a change of this one.
+	/// </summary>
+	public PathConditions Clone()
+	{
+		return new PathConditions(this);
+	}
+
+	/// <summary>
+	/// The condition that a reference is null.
+	/// </summary>
+	public Term IsNull(Term reference)
+	{
+		return terms.IsZero(reference);
+	}
+
 	/// <summary>
 	/// A term simplified with everything that is known.
 	/// </summary>
@@ -63,6 +85,9 @@ internal sealed class PathConditions
 				break;
 			case TermKind.Equal when value && condition.Arguments[1].IsConstant:
 				replacements[condition.Arguments[0]] = condition.Arguments[1];
+				break;
+			case TermKind.IsInstance when value && terms.IsZero(condition.Arguments[0]) is { IsConstant: false } isNull:
+				replacements[isNull] = terms.False;
 				break;
 		}
 		replacements[condition] = value ? terms.True : terms.False;

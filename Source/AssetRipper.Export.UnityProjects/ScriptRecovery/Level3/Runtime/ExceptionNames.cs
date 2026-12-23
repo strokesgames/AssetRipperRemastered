@@ -54,6 +54,34 @@ internal sealed class ExceptionNames
 		return returns.NeverReturns(address) ? FindThrown(address, MaximumDepth) : null;
 	}
 
+	/// <summary>
+	/// The name without namespace of the exception that a function creates and returns whenever it is called, or null.
+	/// </summary>
+	/// <remarks>
+	/// Nothing but the creation may happen. A function with other effects would lose them if a call of it were taken for a part of a
+	/// <c>throw</c>.
+	/// </remarks>
+	public string? FindCreated(ulong address)
+	{
+		NativeFunctionTrace trace = tracer.Trace(address, IsOtherFunction, CanCreate, 2);
+		return trace.Paths is [{ End: NativePathEnd.Returns } path] && path.Value is { } value ? FindName(path, value, MaximumDepth) : null;
+	}
+
+	/// <summary>
+	/// Whether a path does nothing but call native functions.
+	/// </summary>
+	private bool CanCreate(ReadOnlySpan<NativeEvent> events, NativePathEnd? end)
+	{
+		foreach (NativeEvent action in events)
+		{
+			if (action is not NativeCall { Target: not 0 } call || isManaged(call.Target))
+			{
+				return false;
+			}
+		}
+		return end is null or NativePathEnd.Returns;
+	}
+
 	private string? FindThrown(ulong address, int depth)
 	{
 		if (depth == 0)

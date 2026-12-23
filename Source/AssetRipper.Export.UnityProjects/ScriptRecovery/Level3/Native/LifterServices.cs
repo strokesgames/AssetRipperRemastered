@@ -94,7 +94,7 @@ internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IR
 		state.Frame.Clobber(state.GetStackPointer(), int.Max(Convention.ShadowSpace, argumentSize));
 	}
 
-	private Register GetHelperRegister(int index)
+	public Register GetHelperRegister(int index)
 	{
 		return (Image.Platform, index) switch
 		{

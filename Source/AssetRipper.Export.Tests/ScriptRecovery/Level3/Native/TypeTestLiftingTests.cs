@@ -46,6 +46,49 @@ internal class TypeTestLiftingTests
 	}
 
 	/// <summary>
+	/// <c>return (x as Unit).health;</c> throws the same exception for null and for an object of another type.
+	/// </summary>
+	[Test]
+	public async Task ATestWhoseResultIsUsedIsACheckOfTheResult()
+	{
+		LiftedMethod lifted = Lift(Game.Int32, c => Test(c, HelperRole.ThrowNullReference));
+		Term tested = Terms.IfThenElse(Terms.IsInstance(Self, Game.Unit), Self, Terms.Null());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks.Length).IsEqualTo(1);
+			await Assert.That(lifted.Blocks[0].Effects.Select(e => e.Kind).SequenceEqual([EffectKind.NullCheck])).IsTrue();
+			await Assert.That(lifted.Blocks[0].Effects[0].Arguments[0]).IsSameReferenceAs(tested);
+			await Assert.That(lifted.Blocks[0].Exit.Value).IsSameReferenceAs(new EffectRecorder(Terms, 0, [], []).Load(Terms.FieldAddress(Self, Game.FindField("Unit", "health")), Game.Int32));
+		}
+	}
+
+	/// <summary>
+	/// <c>if (x is Unit) { return ((Unit)x).health; } return 7;</c>
+	/// </summary>
+	[Test]
+	public async Task ATestWithTwoWaysIsABranch()
+	{
+		LiftedMethod lifted = Lift(Game.Int32, c => Test(c, null));
+		Term isUnit = Terms.IsInstance(Self, Game.Unit);
+		LiftedBlock whenRight = lifted.Blocks[lifted.Blocks[0].Exit.Edges[0].Target];
+		LiftedBlock whenWrong = lifted.Blocks[lifted.Blocks[0].Exit.Edges[1].Target];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks.Length).IsEqualTo(3);
+			await Assert.That(lifted.Blocks[0].Exit.Kind).IsEqualTo(BlockExitKind.Branch);
+			await Assert.That(lifted.Blocks[0].Exit.Value).IsSameReferenceAs(isUnit);
+			await Assert.That(whenRight.KnownConditions.SequenceEqual([isUnit])).IsTrue();
+			await Assert.That(whenRight.KnownNonNull.Contains(Self)).IsTrue();
+			await Assert.That(whenRight.Exit.Value).IsSameReferenceAs(new EffectRecorder(Terms, whenRight.Index, [], []).Load(Terms.FieldAddress(Self, Game.FindField("Unit", "health")), Game.Int32));
+			await Assert.That(whenWrong.KnownConditions).IsEmpty();
+			await Assert.That(whenWrong.KnownNonNull.Contains(Self)).IsFalse();
+			await Assert.That(lifted.Blocks.SelectMany(b => b.Effects)).IsEmpty();
+		}
+	}
+
+	/// <summary>
 	/// <c>return x as Unit;</c>
 	/// </summary>
 	[Test]
@@ -215,6 +258,35 @@ internal class TypeTestLiftingTests
 		c.mov(rax, __qword_ptr[r9 + table]);
 		c.cmp(__qword_ptr[rax + r8 * 8 - 8], rdx);
 		c.jne(isOther);
+	}
+
+	/// <summary>
+	/// Reads a field of the object if it has the right type. Otherwise a helper throws, or the method returns 7.
+	/// </summary>
+	private void Test(Assembler c, HelperRole? exception)
+	{
+		Label isOther = c.CreateLabel();
+		c.sub(rsp, 0x28);
+		c.mov(__qword_ptr[rsp + 0x30], rcx);
+		harness.LoadMetadata(c, [Game.Unit]);
+		c.mov(rcx, __qword_ptr[rsp + 0x30]);
+		c.test(rcx, rcx);
+		c.je(isOther);
+		LifterHarness.LoadGlobal(c, rdx, harness.Binary.GetSlot(Game.Unit));
+		CompareAncestors(c, isOther);
+		c.mov(eax, __dword_ptr[rcx + 0x10]);
+		c.add(rsp, 0x28);
+		c.ret();
+		c.Label(ref isOther);
+		if (exception is { } role)
+		{
+			c.call(harness.Binary.GetHelper(role));
+			c.int3();
+			return;
+		}
+		c.mov(eax, 7);
+		c.add(rsp, 0x28);
+		c.ret();
 	}
 
 	private void CompareDirectly(Assembler c)

@@ -2,6 +2,7 @@ using AsmResolver.DotNet;
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
@@ -59,7 +60,7 @@ internal sealed class StructureExpressions
 	/// </summary>
 	public bool HasExpression(Term value, ManagedType type)
 	{
-		return value.Kind is not TermKind.Aggregate || builder.HasLocal(value) || FindPart(value, type) is not null || FindLocation(value, type) is not null;
+		return value.Kind is not TermKind.Aggregate || ValueRules.IsMetadataHandle(value, type) || builder.HasLocal(value) || FindPart(value, type) is not null || FindLocation(value, type) is not null;
 	}
 
 	/// <summary>

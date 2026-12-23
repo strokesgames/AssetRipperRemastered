@@ -35,6 +35,9 @@ internal class ObjectMutationTests
 		["Count: 2 conv.i4 -> conv.u4"] = "a length is never negative",
 		["Count: repeat 2"] = "the second conversion changes nothing",
 		["Pick: 2 ldelem.i4 -> ldelem.u4"] = "the sign of a number with 32 bits is not in the instruction",
+		["Look: repeat 4"] = "the second cast does nothing",
+		["Look: 4 castclass Unit -> isinst Unit"] = "the object is known to be a unit there",
+		["Look: 4 castclass Unit -> unbox.any Unit"] = "for a class it is the same instruction",
 		["Fail: repeat 0"] = "an exception clears the stack",
 	};
 

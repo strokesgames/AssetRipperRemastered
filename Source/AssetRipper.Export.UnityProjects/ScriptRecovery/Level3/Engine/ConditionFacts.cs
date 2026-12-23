@@ -27,7 +27,7 @@ internal static class ConditionFacts
 		bool isAboutLength = TryGetMissingLength(condition, out Term? array, out UInt128 length);
 		foreach (Term known in refuted)
 		{
-			if (known == condition || IsMismatchOf(condition, known) || (IsMismatchOf(known, condition) && isNonNull(condition.Arguments[0].Arguments[0])) || (isAboutLength && TryGetMissingLength(known, out Term? other, out UInt128 otherLength) && other == array && otherLength >= length))
+			if (known == condition || IsMismatchOf(condition, known) || IsWrongBox(condition, known) || (IsMismatchOf(known, condition) && isNonNull(condition.Arguments[0].Arguments[0])) || (isAboutLength && TryGetMissingLength(known, out Term? other, out UInt128 otherLength) && other == array && otherLength >= length))
 			{
 				return true;
 			}
@@ -85,7 +85,19 @@ internal static class ConditionFacts
 	/// </summary>
 	public static ManagedType? FindUnboxing(Term refuted, Term reference)
 	{
-		return refuted is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsBoxed, Tag: ManagedType type } isBoxed] } && isBoxed.Arguments[0] == reference ? type : null;
+		return refuted is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsBoxed or TermKind.IsInstance, Tag: ManagedType { IsValueType: true, IsNullable: false } type } isRight] }
+			&& isRight.Arguments[0] == reference ? type : null;
+	}
+
+	/// <summary>
+	/// The object that a value is unless it has the wrong type, in which case the value is null, as <c>isinst</c> gives it. Null if the
+	/// value is something else.
+	/// </summary>
+	public static Term? FindTested(Term value)
+	{
+		return value is { Kind: TermKind.IfThenElse, Arguments: [{ Kind: TermKind.IsInstance } isInstance, Term reference, { IsZero: true }] } && isInstance.Arguments[0] == reference
+			? reference
+			: null;
 	}
 
 	/// <summary>
@@ -99,6 +111,17 @@ internal static class ConditionFacts
 			&& (a == condition || b == condition)
 			&& (a == condition ? b : a) is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.Equal, Arguments: [Term reference, { IsZero: true }] }] }
 			&& reference == isRight.Arguments[0];
+	}
+
+	/// <summary>
+	/// Whether one condition is that an object cannot be unboxed to a type, and another one that it is no instance of it. An object
+	/// that is one can be unboxed. It is not the other way round, because an enum can be unboxed to its underlying type.
+	/// </summary>
+	private static bool IsWrongBox(Term condition, Term known)
+	{
+		return condition is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsBoxed } isBoxed] }
+			&& known is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsInstance } isInstance] }
+			&& isBoxed.Tag == isInstance.Tag && isBoxed.Arguments[0] == isInstance.Arguments[0];
 	}
 
 	/// <summary>

@@ -27,6 +27,7 @@ internal class RuntimeHelpersTests
 		(Functions.IsInstance, HelperRole.IsInstance, false),
 		(Functions.CastClass, HelperRole.CastClass, false),
 		(Functions.UnboxHelper, HelperRole.Unbox, false),
+		(Functions.GetArrayTypeMismatch, HelperRole.CreateArrayTypeMismatch, false),
 	];
 
 	[Test]
@@ -282,6 +283,12 @@ internal class RuntimeHelpersTests
 		yield return ("type test that asks the other way round", Functions.IsInstance, c => WriteTypeTest(c, true, false, false));
 		yield return ("type test with the opposite answer", Functions.IsInstance, c => WriteTypeTest(c, false, true, false));
 		yield return ("type test with a store", Functions.IsInstance, c => WriteTypeTest(c, false, false, true));
+		yield return ("creation of an exception after a store", Functions.GetArrayTypeMismatch, c =>
+		{
+			c.mov(__qword_ptr[rcx + 16], rdx);
+			c.jmp(AddressOf(Functions.GetInvalidCast));
+		});
+		yield return ("creation of another exception", Functions.GetArrayTypeMismatch, c => c.jmp(AddressOf(Functions.GetInvalidCast)));
 		yield return ("cast that throws something else", Functions.CastClass, c => WriteCast(c, Functions.IsInstance, Functions.ThrowIndexOutOfRange));
 		yield return ("cast that asks another function", Functions.CastClass, c => WriteCast(c, Functions.NewObject, Functions.ThrowInvalidCast));
 		yield return ("lookup that returns nothing", Functions.ResolveInternalCallHelper, c =>

@@ -77,7 +77,7 @@ internal sealed class EffectMatcher
 		{
 			return true;
 		}
-		if (Next is { Kind: EffectKind.NullCheck } effect && effect.Arguments[0] == reference)
+		if (Next is { Kind: EffectKind.NullCheck } effect && (effect.Arguments[0] == reference || ConditionFacts.FindTested(effect.Arguments[0]) == reference))
 		{
 			Position++;
 			return true;

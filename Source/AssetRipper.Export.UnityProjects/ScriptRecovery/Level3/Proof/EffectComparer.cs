@@ -9,7 +9,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 /// </summary>
 /// <remarks>
 /// The order counts, with one exception: null checks that directly follow each other throw the same exception from the same state,
-/// so it does not matter which one comes first. A check that cannot fail on the path does not count at all.
+/// so it does not matter which one comes first. A check that cannot fail on the path does not count at all. Once an object has passed a
+/// type test, whatever comes later knows its type.
 /// </remarks>
 internal static class EffectComparer
 {
@@ -68,6 +69,7 @@ internal static class EffectComparer
 	private static List<KnownEffect> Simplify(PathConditions conditions, IReadOnlyList<Effect> effects)
 	{
 		List<KnownEffect> result = [];
+		PathConditions original = conditions;
 		foreach (Effect effect in effects)
 		{
 			ImmutableArray<Term> arguments = [.. effect.Arguments.Select(conditions.Apply)];
@@ -81,7 +83,36 @@ internal static class EffectComparer
 			{
 				result.Add(new KnownEffect(effect, arguments));
 			}
+			conditions = Learn(original, conditions, effect);
 		}
+		return result;
+	}
+
+	/// <summary>
+	/// What is known on a path behind some effects.
+	/// </summary>
+	public static PathConditions Learn(PathConditions conditions, IEnumerable<Effect> effects)
+	{
+		return effects.Aggregate(conditions, (known, effect) => Learn(conditions, known, effect));
+	}
+
+	/// <summary>
+	/// Adds what an effect says about the type of an object, because the method would have ended there otherwise.
+	/// </summary>
+	private static PathConditions Learn(PathConditions original, PathConditions known, Effect effect)
+	{
+		Term? impossible = effect switch
+		{
+			{ Kind: EffectKind.ThrowIf, Exception: RuntimeException.InvalidCast or RuntimeException.ArrayTypeMismatch } => effect.Arguments[0],
+			{ Kind: EffectKind.NullCheck } when ConditionFacts.FindTested(effect.Arguments[0]) is not null => known.IsNull(effect.Arguments[0]),
+			_ => null,
+		};
+		if (impossible is null)
+		{
+			return known;
+		}
+		PathConditions result = known == original ? known.Clone() : known;
+		result.Add(impossible, false);
 		return result;
 	}
 

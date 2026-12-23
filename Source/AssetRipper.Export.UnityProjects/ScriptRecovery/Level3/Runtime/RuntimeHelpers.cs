@@ -144,6 +144,10 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 		{
 			return ExceptionRoles.TryGetValue(exception, out HelperRole thrown) ? thrown : null;
 		}
+		if (exceptions.FindCreated(address) == nameof(ArrayTypeMismatchException))
+		{
+			return HelperRole.CreateArrayTypeMismatch;
+		}
 		NativeFunctionTrace trace = tracer.Trace(address, a => functions.Contains(a) || exceptions.FindThrown(a) is not null, IsPossibleCheck, 2);
 		return IsConditionalClassInitialization(trace) ? HelperRole.InitializeClass
 			: IsNullCheck(trace) ? HelperRole.CheckNull

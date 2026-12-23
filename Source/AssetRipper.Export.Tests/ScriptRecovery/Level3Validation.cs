@@ -34,6 +34,9 @@ internal class Level3Validation
 		new("System.String Corpus.Core.MathUtil::Classify(System.Int32)", DivisionByConstant, "2022.3.62f3 Windows"),
 		new("System.Int32 Corpus.Core.MathUtil::CollatzSteps(System.Int32)", "half of a number that is known to be even is a shift, and the number of rounds is tested before it is increased", "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1"),
 		new("System.Int32 Corpus.Core.MathUtil::Clamp(System.Int32, System.Int32, System.Int32)", "a number that is neither less nor greater than the limit is the limit", "6000.0.79f1", "6000.3.1f1"),
+		new("UnitySourceGeneratedAssemblyMonoScriptTypes_v1+MonoScriptData UnitySourceGeneratedAssemblyMonoScriptTypes_v1::Get()",
+			"the original fills the structure in a variable between the calls that fill the arrays. The arrays, their lengths and all other fields are the same",
+			"2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1"),
 		new("System.Void Corpus.Core.Inventory::OnValidate()", "a number that is less than 2 and not less than 1 is 1", "6000.0.79f1", "6000.3.1f1"),
 	];
 

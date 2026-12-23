@@ -56,6 +56,7 @@ internal sealed class HandmadeLibrary
 		public const int SetupClass = 14;
 		public const int IsAssignableFrom = 15;
 		public const int UnboxObject = 16;
+		public const int GetArrayTypeMismatch = 17;
 		public const int FirstExport = 20;
 
 		public const int InitializeMetadataAndWait = 60;
@@ -170,6 +171,7 @@ internal sealed class HandmadeLibrary
 		AddException(Functions.GetNullReference, "NullReferenceException");
 		AddException(Functions.GetIndexOutOfRange, "IndexOutOfRangeException");
 		AddException(Functions.GetInvalidCast, "InvalidCastException");
+		AddException(Functions.GetArrayTypeMismatch, "ArrayTypeMismatchException");
 		Add(Functions.RaiseNullReference, c => WriteThrow(c, Functions.GetNullReference, Functions.Raise));
 
 		void AddException(int number, string name)
@@ -522,7 +524,7 @@ internal sealed class HandmadeLibrary
 			c.jmp(AddressOf(Functions.WriteBarrierHelper));
 		});
 		foreach (int helper in (int[])[Functions.ThrowNullReference, Functions.CheckNull, Functions.MemoryBarrier, Functions.ResolveInternalCallHelper, Functions.Throw,
-			Functions.ThrowIndexOutOfRange, Functions.ThrowInvalidCast, Functions.Unknown])
+			Functions.ThrowIndexOutOfRange, Functions.ThrowInvalidCast, Functions.GetArrayTypeMismatch, Functions.Unknown])
 		{
 			AddMethod(c =>
 			{

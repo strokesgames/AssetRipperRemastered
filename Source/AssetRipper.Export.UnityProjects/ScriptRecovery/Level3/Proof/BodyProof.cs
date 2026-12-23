@@ -139,9 +139,13 @@ internal sealed class BodyProof
 		{
 			return CheckResult.Rejected(ProofObligation.DefinedValues, undefined);
 		}
-		return walkProblem ?? (walk.Arrival is null
-			? CheckEnd(paths.Conditions, walk, exit)
-			: CheckArrival(paths.Conditions, walk, state, exit));
+		if (walkProblem is not null)
+		{
+			return walkProblem;
+		}
+		// Both sides have done the same, so what one of them has learned holds for the other one, too.
+		PathConditions conditions = EffectComparer.Learn(paths.Conditions, recorder.Effects);
+		return walk.Arrival is null ? CheckEnd(conditions, walk, exit) : CheckArrival(conditions, walk, state, exit);
 	}
 
 	/// <summary>

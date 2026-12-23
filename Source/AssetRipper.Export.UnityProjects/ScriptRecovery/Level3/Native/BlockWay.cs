@@ -38,6 +38,9 @@ internal sealed class BlockWay
 	/// </summary>
 	public IEnumerable<Term> NonNull => nonNull;
 
+	/// <inheritdoc cref="FlowEdge.Conditions"/>
+	public IReadOnlySet<Term> Conditions { get; }
+
 	/// <inheritdoc cref="FlowEdge.InitializedClasses"/>
 	public IReadOnlySet<ManagedType> InitializedClasses { get; }
 
@@ -55,6 +58,7 @@ internal sealed class BlockWay
 		this.context = context;
 		state = edge.State;
 		nonNull = edge.NonNull;
+		Conditions = edge.Conditions;
 		InitializedClasses = edge.InitializedClasses;
 		LoadedSlots = edge.LoadedSlots;
 		IsEverythingLoaded = edge.IsEverythingLoaded;
@@ -78,6 +82,7 @@ internal sealed class BlockWay
 		this.context = context;
 		parts = previous.Parts.ToDictionary(p => p.Location);
 		nonNull = previous.NonNull.ToHashSet();
+		Conditions = previous.Conditions.ToHashSet();
 		InitializedClasses = previous.InitializedClasses.ToHashSet();
 		LoadedSlots = previous.LoadedSlots.ToHashSet();
 		IsEverythingLoaded = previous.IsEverythingLoaded;
@@ -117,6 +122,17 @@ internal sealed class BlockWay
 	public bool IsNonNull(Term reference)
 	{
 		return nonNull.Contains(reference) || context.Terms.IsZero(reference).IsZero;
+	}
+
+	/// <summary>
+	/// Whether a condition certainly holds.
+	/// </summary>
+	/// <remarks>
+	/// What was known before has to contain the condition itself, so that the knowledge cannot change without getting less.
+	/// </remarks>
+	public bool Holds(Term condition)
+	{
+		return Conditions.Contains(condition) || state is not null && ConditionFacts.IsRefuted(Conditions.Select(context.Terms.Not), IsNonNull, context.Terms.Not(condition));
 	}
 
 	private Term? FindPart(StateLocation location)

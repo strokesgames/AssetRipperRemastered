@@ -52,6 +52,8 @@ internal enum HelperRole
 	ThrowInvalidCast,
 	/// <summary>Throws an <see cref="ArrayTypeMismatchException"/>.</summary>
 	ThrowArrayTypeMismatch,
+	/// <summary>Creates an <see cref="ArrayTypeMismatchException"/> and returns it. Takes nothing.</summary>
+	CreateArrayTypeMismatch,
 	/// <summary>Reports a damaged stack. The generated code does not show it.</summary>
 	StackCheckFailed,
 	/// <summary>Allocates stack pages. Takes the size in <c>rax</c> and changes no other register. The generated code does not show it.</summary>

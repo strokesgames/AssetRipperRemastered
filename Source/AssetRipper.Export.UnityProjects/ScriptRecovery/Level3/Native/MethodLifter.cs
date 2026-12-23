@@ -71,6 +71,7 @@ internal sealed class MethodLifter : IMethodLifter
 	{
 		return a.Parameters.SequenceEqual(b.Parameters)
 			&& a.KnownNonNull.SequenceEqual(b.KnownNonNull)
+			&& a.KnownConditions.SequenceEqual(b.KnownConditions)
 			&& a.InitializedClasses.SequenceEqual(b.InitializedClasses)
 			&& a.Effects.Length == b.Effects.Length && a.Effects.Zip(b.Effects, (x, y) => x.IsSameAs(y)).All(s => s)
 			&& a.Exit.Kind == b.Exit.Kind && a.Exit.Value == b.Exit.Value

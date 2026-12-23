@@ -70,7 +70,7 @@ internal sealed class NativeEvaluator
 		structures = new StructureValues(terms, services.Types);
 		recorder = start is null
 			? new EffectRecorder(terms, block, EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method))
-			: new EffectRecorder(terms, block, start.NonNull, start.InitializedClasses);
+			: new EffectRecorder(terms, block, start.NonNull, start.InitializedClasses, start.Conditions);
 		memory = new ManagedMemory(services, terms, recorder);
 		idioms = new IdiomPass(context, memory, recorder);
 		indirectCalls = new IndirectCalls(services, terms, recorder);
@@ -123,7 +123,7 @@ internal sealed class NativeEvaluator
 	/// </summary>
 	public BlockFlow Jump(ulong target)
 	{
-		return new BlockFlow(BlockExitKind.Jump, null, [CreateEdge(target, state, [.. recorder.KnownNonNull])]);
+		return new BlockFlow(BlockExitKind.Jump, null, [CreateEdge(target, state, [.. recorder.KnownNonNull], [])]);
 	}
 
 	/// <summary>
@@ -142,6 +142,11 @@ internal sealed class NativeEvaluator
 				break;
 			case FlowControl.Next:
 				X86Semantics.Execute(terms, state, memory, instruction);
+				if (instruction.Mnemonic is >= Mnemonic.Cmova and <= Mnemonic.Cmovs && instruction.Op0Register.IsGPR64())
+				{
+					// What the method has checked can decide it.
+					state.Write(instruction.Op0Register, idioms.Simplify(state.Read(instruction.Op0Register)));
+				}
 				break;
 			case FlowControl.Call when instruction.Op0Kind is OpKind.NearBranch64 && IsThrow(instruction.NearBranchTarget):
 				// This ends the block.
@@ -207,16 +212,24 @@ internal sealed class NativeEvaluator
 		HashSet<Term> whenFalse = [.. recorder.KnownNonNull];
 		ImpliedFacts.AddNonNull(whenTrue, condition, true);
 		ImpliedFacts.AddNonNull(whenFalse, condition, false);
+		HashSet<Term> conditionsWhenTrue = [];
+		HashSet<Term> conditionsWhenFalse = [];
+		ImpliedFacts.AddConditions(terms, conditionsWhenTrue, condition, true);
+		ImpliedFacts.AddConditions(terms, conditionsWhenFalse, condition, false);
 		return new BlockFlow(BlockExitKind.Branch, condition,
 		[
-			CreateEdge(resolution.First.Address, resolution.First.State, whenTrue),
-			CreateEdge(resolution.Second.Address, resolution.Second.State, whenFalse),
+			CreateEdge(resolution.First.Address, resolution.First.State, whenTrue, conditionsWhenTrue),
+			CreateEdge(resolution.Second.Address, resolution.Second.State, whenFalse, conditionsWhenFalse),
 		]);
 	}
 
-	private FlowEdge CreateEdge(ulong target, NativeState end, HashSet<Term> nonNull)
+	private FlowEdge CreateEdge(ulong target, NativeState end, HashSet<Term> nonNull, HashSet<Term> conditions)
 	{
-		return new FlowEdge(target, end, nonNull, recorder.InitializedClasses, memory.LoadedSlots, memory.IsEverythingLoaded);
+		foreach (Term condition in recorder.RefutedConditions)
+		{
+			ImpliedFacts.AddConditions(terms, conditions, condition, false);
+		}
+		return new FlowEdge(target, end, nonNull, conditions, recorder.InitializedClasses, memory.LoadedSlots, memory.IsEverythingLoaded);
 	}
 
 	/// <summary>
@@ -505,7 +518,7 @@ internal sealed class NativeEvaluator
 	/// </summary>
 	private void CheckValue(Term value, ManagedType type)
 	{
-		if (type.Kind is not ManagedTypeKind.Struct)
+		if (type.Kind is not ManagedTypeKind.Struct || ValueRules.IsMetadataHandle(value, type))
 		{
 			ValueRules.Check(value, type);
 			return;
@@ -609,7 +622,8 @@ internal sealed class NativeEvaluator
 				break;
 			case HelperRole.WriteBarrier:
 				// Some variants take the address first, others the object that contains it.
-				if (!memory.CanHaveBarrier(argument) && !memory.CanHaveBarrier(services.GetHelperArgument(state, 1)))
+				// A later block does not know what the ways to it have stored.
+				if (isStart && !memory.CanHaveBarrier(argument) && !memory.CanHaveBarrier(services.GetHelperArgument(state, 1)))
 				{
 					throw new StubException(StubReason.UnknownNativeFunction, "write barrier without a store");
 				}

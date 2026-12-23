@@ -20,6 +20,7 @@ internal sealed class BlockTimeline
 	private readonly Dictionary<Term, int> nonNull = [];
 	private readonly Dictionary<ManagedType, int> initialized = [];
 	private readonly Dictionary<Term, int> refuted = [];
+	private readonly HashSet<(Term, ManagedType)> tests = [];
 	private readonly Dictionary<Term, int> results = [];
 	private readonly Dictionary<Term, List<(int Start, int End)>> lifetimes = [];
 	private readonly Dictionary<Term, int> deadlines = [];
@@ -52,6 +53,10 @@ internal sealed class BlockTimeline
 		foreach (Term reference in block.KnownNonNull)
 		{
 			nonNull.TryAdd(reference, 0);
+		}
+		foreach (Term condition in block.KnownConditions)
+		{
+			refuted.TryAdd(Terms.Not(condition), 0);
 		}
 		foreach (ManagedType type in block.InitializedClasses)
 		{
@@ -97,6 +102,12 @@ internal sealed class BlockTimeline
 				if (effect.Kind is EffectKind.ThrowIf)
 				{
 					refuted.TryAdd(effect.Arguments[0], position + 1);
+				}
+				if (effect.Kind is EffectKind.NullCheck && ConditionFacts.FindTested(effect.Arguments[0]) is { } tested)
+				{
+					nonNull.TryAdd(tested, position + 1);
+					refuted.TryAdd(Terms.Not(effect.Arguments[0].Arguments[0]), position + 1);
+					tests.Add((tested, (ManagedType)effect.Arguments[0].Arguments[0].Tag!));
 				}
 				if (effect.Type is not null && recorder.InitializedClasses.Contains(effect.Type))
 				{
@@ -224,6 +235,14 @@ internal sealed class BlockTimeline
 	public IEnumerable<ManagedType> GetCasts(Term reference)
 	{
 		return refuted.OrderBy(p => p.Value).ThenBy(p => p.Key.Id).Select(p => ConditionFacts.FindCast(p.Key, reference)).OfType<ManagedType>();
+	}
+
+	/// <summary>
+	/// Whether the block does not cast an object to a type but tests it, and throws a <see cref="NullReferenceException"/> if that fails.
+	/// </summary>
+	public bool IsTested(Term reference, ManagedType type)
+	{
+		return tests.Contains((reference, type));
 	}
 
 	/// <summary>

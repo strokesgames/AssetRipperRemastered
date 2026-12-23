@@ -77,11 +77,13 @@ internal sealed class IdiomPass
 		{
 			return Choose(branch.IP, new InterfaceLookup(services, terms, graph, memory).Run(state, branch));
 		}
-		Term positive = condition.Kind is TermKind.Not ? condition.Arguments[0] : condition;
-		if (ClassStructures.IsTooShallow(positive, out _, out _))
+		if (ClassStructures.IsTooShallow(condition.Kind is TermKind.Not ? condition.Arguments[0] : condition, out _, out _))
 		{
 			// This is only the first half of a type test.
-			return TypeTestRegion.TryRun(services, terms, graph, memory, recorder, throwBlocks, state, condition, whenTrue, whenFalse, (long)branch.IP) ?? throw new StubException(StubReason.TypeTest, "comparison of the depths");
+			BranchResolution whole = TypeTestRegion.TryRun(services, terms, graph, memory, recorder, throwBlocks, state, condition, whenTrue, whenFalse, (long)branch.IP)
+				?? throw new StubException(StubReason.TypeTest, "comparison of the depths");
+			whole.First.State.Simplify(SimplifyCast);
+			return whole;
 		}
 		if (throwBlocks.Find(whenTrue) is { Role: not HelperRole.Throw } helper)
 		{
@@ -110,6 +112,7 @@ internal sealed class IdiomPass
 		}
 		if (TypeTestRegion.TryRun(services, terms, graph, memory, recorder, throwBlocks, state, condition, whenTrue, whenFalse, (long)branch.IP) is { } test)
 		{
+			test.First.State.Simplify(SimplifyCast);
 			return test;
 		}
 		CheckExpressible(condition);
@@ -162,15 +165,21 @@ internal sealed class IdiomPass
 	}
 
 	/// <summary>
+	/// The value that a conditional move certainly leaves, or the same value if nothing decides it.
+	/// </summary>
+	public Term Simplify(Term value)
+	{
+		return value.Kind is TermKind.IfThenElse && TryDecide(value.Arguments[0], out bool isTrue)
+			? value.Arguments[isTrue ? 1 : 2]
+			: SimplifyCast(value);
+	}
+
+	/// <summary>
 	/// The object itself for "the object if it is an instance of the type, otherwise null", if the method has already cast it.
 	/// </summary>
 	private Term SimplifyCast(Term value)
 	{
-		return value is { Kind: TermKind.IfThenElse, Arguments: [{ Kind: TermKind.IsInstance } isInstance, Term reference, { IsZero: true }] }
-			&& isInstance.Arguments[0] == reference
-			&& recorder.IsRefuted(ConditionFacts.GetMismatch(terms, reference, isInstance, false))
-			? reference
-			: value;
+		return ConditionFacts.FindTested(value) is { } reference && recorder.IsRefuted(ConditionFacts.GetMismatch(terms, reference, value.Arguments[0], false)) ? reference : value;
 	}
 
 	/// <summary>

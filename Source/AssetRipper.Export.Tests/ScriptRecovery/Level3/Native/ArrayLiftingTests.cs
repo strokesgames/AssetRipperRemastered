@@ -194,12 +194,98 @@ internal class ArrayLiftingTests
 		}
 	}
 
+	/// <summary>
+	/// The generated code has no helper that throws this exception. It creates the object and throws that.
+	/// </summary>
+	[Test]
+	[Arguments(true, false)]
+	[Arguments(true, true)]
+	[Arguments(false, false)]
+	public async Task TheExceptionOfAStoreCanBeCreatedFirst(bool isPassedOn, bool isMovedTwice)
+	{
+		void Assemble(Assembler c)
+		{
+			StoreReference(c, () =>
+			{
+				c.call(harness.Binary.GetHelper(HelperRole.CreateArrayTypeMismatch));
+				if (isMovedTwice)
+				{
+					c.mov(rbx, rax);
+					c.xor(eax, eax);
+					c.mov(rcx, rbx);
+				}
+				else if (isPassedOn)
+				{
+					c.mov(rcx, rax);
+				}
+				c.xor(edx, edx);
+				c.call(harness.Binary.GetHelper(HelperRole.Throw));
+			}, false);
+		}
+
+		if (isPassedOn)
+		{
+			LiftedMethod lifted = Lift(AddStore(), Assemble);
+			await Assert.That(lifted.Blocks.Length).IsEqualTo(1);
+			await Assert.That(lifted.Blocks[0].Effects[1].Exception).IsEqualTo(RuntimeException.ArrayTypeMismatch);
+		}
+		else
+		{
+			await Assert.That(FindReason(AddStore(), Assemble)).IsNotNull().Because("something else is thrown");
+		}
+	}
+
+	/// <summary>
+	/// <c>int x = numbers[index]; if (flag) { numbers[index] = 1; } return numbers[index];</c>
+	/// </summary>
+	[Test]
+	public async Task AnIndexIsCheckedOnceForAllBlocks()
+	{
+		ManagedType numbers = Game.Model.GetArrayType(Game.Int32);
+		LiftedMethod lifted = Lift(AddMethod("Run", Game.Int32, numbers, Game.Int32, Game.Boolean), c =>
+		{
+			Label isNull = c.CreateLabel();
+			Label isOutside = c.CreateLabel();
+			Label isDone = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.test(rcx, rcx);
+			c.je(isNull);
+			c.cmp(edx, __dword_ptr[rcx + 0x18]);
+			c.jae(isOutside);
+			c.movsxd(rax, edx);
+			c.test(r8b, r8b);
+			c.je(isDone);
+			c.mov(__dword_ptr[rcx + rax * 4 + 0x20], 1);
+			c.Label(ref isDone);
+			c.mov(eax, __dword_ptr[rcx + rax * 4 + 0x20]);
+			c.add(rsp, 0x28);
+			c.ret();
+			Throw(c, isNull, isOutside);
+		});
+		Term isInside = Terms.Not(Terms.IsOutOfRange(Terms.Argument(0, numbers), Terms.Argument(1, Game.Int32)));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks.Length).IsEqualTo(3);
+			await Assert.That(lifted.Blocks[0].Effects.Select(e => e.Kind).SequenceEqual([EffectKind.NullCheck, EffectKind.ThrowIf])).IsTrue();
+			await Assert.That(lifted.Blocks[1].Effects.Select(e => e.Kind).SequenceEqual([EffectKind.Store])).IsTrue();
+			await Assert.That(lifted.Blocks[2].Effects).IsEmpty();
+			await Assert.That(string.Join("; ", lifted.Blocks[1].KnownConditions)).IsEqualTo(isInside.ToString());
+			await Assert.That(lifted.Blocks[2].KnownConditions.SequenceEqual([isInside])).IsTrue();
+		}
+	}
+
 	private ManagedMethod AddStore()
 	{
 		return AddMethod("Store", null, Game.Model.GetArrayType(Game.Unit), Game.Int32, Game.Unit);
 	}
 
 	private void StoreReference(Assembler c, HelperRole exception, bool isStoredFirst)
+	{
+		StoreReference(c, () => c.call(harness.Binary.GetHelper(exception)), isStoredFirst);
+	}
+
+	private void StoreReference(Assembler c, Action fail, bool isStoredFirst)
 	{
 		Label isNull = c.CreateLabel();
 		Label isOutside = c.CreateLabel();
@@ -237,7 +323,7 @@ internal class ArrayLiftingTests
 		c.pop(rbx);
 		c.ret();
 		c.Label(ref isWrong);
-		c.call(harness.Binary.GetHelper(exception));
+		fail();
 		c.int3();
 		Throw(c, isNull, isOutside);
 	}

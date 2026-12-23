@@ -30,7 +30,7 @@ internal sealed class ProofSamplesWithObjects
 	/// </summary>
 	public ImmutableArray<ProofSample> GetAll()
 	{
-		return [Pick(), Place(), Assign(), Count(), Create(), Convert(), Test(), Promote(), Wrap(), Unwrap(), Fail()];
+		return [Pick(), Place(), Assign(), Count(), Create(), Convert(), Test(), Promote(), Wrap(), Unwrap(), Fail(), Inspect(), Look()];
 	}
 
 	/// <summary><c>static int Pick(int[] numbers, int index) { return numbers[index]; }</c></summary>
@@ -145,6 +145,46 @@ internal sealed class ProofSamplesWithObjects
 				return r.Load(t.BoxedValueAddress(value, game.Int32), game.Int32);
 			},
 			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Unbox_Any, game.Int32.Definition), new(CilOpCodes.Ret));
+	}
+
+	/// <summary><c>static int Inspect(object value) { return (value as Unit).health; }</c></summary>
+	public ProofSample Inspect()
+	{
+		return ProofSamples.OneBlock(samples.AddMethod("Inspect", game.Int32, game.Model.ObjectType), (t, r) =>
+			{
+				Term value = t.Argument(0, game.Model.ObjectType);
+				r.CheckNotNull(0, t.IfThenElse(t.IsInstance(value, game.Unit), value, t.Null()));
+				return r.Load(t.FieldAddress(value, game.FindField("Unit", "health")), game.Int32);
+			},
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Isinst, game.Unit.Definition), new(CilOpCodes.Ldfld, game.FindField("Unit", "health").Definition), new(CilOpCodes.Ret));
+	}
+
+	/// <summary><c>static int Look(object value) { if (value is Unit) { return ((Unit)value).health; } return 7; }</c></summary>
+	public ProofSample Look()
+	{
+		ManagedMethod method = samples.AddMethod("Look", game.Int32, game.Model.ObjectType);
+		return new ProofSample(method,
+			t =>
+			{
+				Term value = t.Argument(0, game.Model.ObjectType);
+				Term isUnit = t.IsInstance(value, game.Unit);
+				EffectRecorder recorder = new(t, 1, [value], [], [isUnit]);
+				Term health = recorder.Load(t.FieldAddress(value, game.FindField("Unit", "health")), game.Int32);
+				return new LiftedMethod(method, t, [],
+				[
+					new LiftedBlock(0, 0, [], [], [], [], BlockExit.Branch(isUnit, new BlockEdge(1, []), new BlockEdge(2, []))),
+					new LiftedBlock(1, 0, [], [value], [], [], BlockExit.Return(health), [isUnit]),
+					new LiftedBlock(2, 0, [], [], [], [], BlockExit.Return(t.Constant(7, 32))),
+				]);
+			},
+			[
+				new(CilOpCodes.Ldarg_0), new(CilOpCodes.Isinst, game.Unit.Definition), new(CilOpCodes.Brfalse_S, 7),
+				new(CilOpCodes.Ldarg_0), new(CilOpCodes.Castclass, game.Unit.Definition), new(CilOpCodes.Ldfld, game.FindField("Unit", "health").Definition), new(CilOpCodes.Ret),
+				new(CilOpCodes.Ldc_I4_7), new(CilOpCodes.Ret),
+			],
+			[],
+			_ => [new CutPoint(0, 0, []), new CutPoint(1, 3, []), new CutPoint(2, 7, [])],
+			[]);
 	}
 
 	/// <summary><c>static void Fail(object value, object other) { throw value; }</c>, as if every object were an exception.</summary>

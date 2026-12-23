@@ -200,6 +200,22 @@ internal class ObjectStatementTests
 	/// <summary>
 	/// Nothing in C# checks an index without using the element.
 	/// </summary>
+	/// <summary>
+	/// The machine code goes on with the object itself, because it knows the type.
+	/// </summary>
+	[Test]
+	public async Task AFailedTestCanBeTheNullReference()
+	{
+		string source = Print(Game.Int32, [ObjectType], (t, r) =>
+		{
+			Term value = t.Argument(1, ObjectType);
+			r.CheckNotNull(0, t.IfThenElse(t.IsInstance(value, Game.Unit), value, t.Null()));
+			return r.Load(t.FieldAddress(value, Game.FindField("Unit", "health")), Game.Int32);
+		});
+
+		await Assert.That(source).IsEqualTo("return (P_0 as Unit).health;");
+	}
+
 	[Test]
 	public async Task ChecksNeedAnAccess()
 	{

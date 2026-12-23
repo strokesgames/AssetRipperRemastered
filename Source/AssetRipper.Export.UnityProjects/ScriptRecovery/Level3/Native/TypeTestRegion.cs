@@ -187,6 +187,17 @@ internal sealed class TypeTestRegion : INativeMemory
 			Check(origin, isRight);
 			return BranchResolution.Continue(found.Address, found.State);
 		}
+		if (recorder.IsRefuted(terms.Not(isRight)))
+		{
+			// The method has asked the same before.
+			return BranchResolution.Continue(whenRight.Entries[0].Address, whenRight.Entries[0].State);
+		}
+		if (whenNull is null && isRight.Kind is TermKind.IsInstance && whenWrong.All(w => w.Thrown is HelperRole.ThrowNullReference))
+		{
+			// Somebody uses the result of the test without asking whether it is null.
+			recorder.CheckNotNull(origin, terms.IfThenElse(isRight, reference, terms.Null()));
+			return BranchResolution.Continue(whenRight.Entries[0].Address, whenRight.Entries[0].State);
+		}
 		if (whenWrong.Any(w => w.Thrown is not null))
 		{
 			return null;
