@@ -25,9 +25,18 @@ internal static class ConditionFacts
 			return true;
 		}
 		bool isAboutLength = TryGetMissingLength(condition, out Term? array, out UInt128 length);
+		bool isAboutType = condition.Kind is TermKind.And || condition is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsInstance or TermKind.IsBoxed or TermKind.FitsArray }] };
 		foreach (Term known in refuted)
 		{
-			if (known == condition || IsMismatchOf(condition, known) || IsWrongBox(condition, known) || (IsMismatchOf(known, condition) && isNonNull(condition.Arguments[0].Arguments[0])) || (isAboutLength && TryGetMissingLength(known, out Term? other, out UInt128 otherLength) && other == array && otherLength >= length))
+			if (known == condition)
+			{
+				return true;
+			}
+			if (!isAboutLength && !isAboutType)
+			{
+				continue;
+			}
+			if (IsMismatchOf(condition, known) || IsWrongBox(condition, known) || (IsMismatchOf(known, condition) && isNonNull(condition.Arguments[0].Arguments[0])) || (isAboutLength && TryGetMissingLength(known, out Term? other, out UInt128 otherLength) && other == array && otherLength >= length))
 			{
 				return true;
 			}
@@ -78,6 +87,18 @@ internal static class ConditionFacts
 			return refuted.Arguments.Where(a => IsMismatchOf(refuted, a)).Select(FindCastReference).FirstOrDefault();
 		}
 		return refuted is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsInstance } isInstance] } ? isInstance.Arguments[0] : null;
+	}
+
+	/// <summary>
+	/// The object whose type a condition is about, or null if it is about something else.
+	/// </summary>
+	public static Term? FindSubject(Term refuted)
+	{
+		if (refuted.Kind is TermKind.And)
+		{
+			return refuted.Arguments.Where(a => IsMismatchOf(refuted, a)).Select(FindSubject).FirstOrDefault();
+		}
+		return refuted is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsInstance or TermKind.IsBoxed } test] } ? test.Arguments[0] : null;
 	}
 
 	/// <summary>

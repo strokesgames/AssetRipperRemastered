@@ -134,12 +134,20 @@ internal static class IlNumbers
 				? CompareFloats(terms, comparison, isUnsigned, a.Term, b.Term)
 				: throw IlEvaluationException.Unknown($"{code} of {a.Kind} and {b.Kind}");
 		}
-		if (a.Kind != b.Kind)
+		Term x = a.Term;
+		Term y = b.Term;
+		if (a.Kind is IlStackKind.NativeInt && CanWiden(b, isUnsigned))
+		{
+			y = terms.SignExtend(y, x.Width);
+		}
+		else if (b.Kind is IlStackKind.NativeInt && CanWiden(a, isUnsigned))
+		{
+			x = terms.SignExtend(x, y.Width);
+		}
+		else if (a.Kind != b.Kind)
 		{
 			throw IlEvaluationException.Unknown($"{code} of {a.Kind} and {b.Kind}");
 		}
-		Term x = a.Term;
-		Term y = b.Term;
 		if (!a.IsInteger)
 		{
 			return CompareReferences(terms, code, comparison, isUnsigned, a, b);
@@ -153,6 +161,15 @@ internal static class IlNumbers
 			IlComparison.Greater => terms.Less(!isUnsigned, y, x),
 			_ => terms.Not(terms.Less(!isUnsigned, x, y)),
 		};
+	}
+
+	/// <summary>
+	/// Whether it is clear how a number with 32 bits becomes a native one, as in <c>array.Length == 0</c>. An unsigned comparison of a
+	/// negative number is not.
+	/// </summary>
+	private static bool CanWiden(IlValue value, bool isUnsigned)
+	{
+		return value.Kind is IlStackKind.Int32 && (!isUnsigned || (value.Term.IsConstant && value.Term.Value >> 31 == UInt128.Zero));
 	}
 
 	/// <summary>

@@ -108,6 +108,7 @@ internal sealed class BlockAssembly
 		BlockWay way = new(context, edge);
 		ImmutableArray<Term> arguments = [.. entry.Parameters.Select(p => p.GetArgument(terms, edge.State))];
 		Dictionary<Term, Term> values = [];
+		values.Add(terms.Memory(target, 0), edge.Memory);
 		for (int i = 0; i < arguments.Length; i++)
 		{
 			ValueRules.CheckExpressible(arguments[i]);

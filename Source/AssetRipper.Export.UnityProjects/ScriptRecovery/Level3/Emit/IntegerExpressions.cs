@@ -50,7 +50,7 @@ internal sealed class IntegerExpressions
 		if (builder.TryBuildLeaf(term, out IlExpression? leaf, out ManagedType? type))
 		{
 			return type.Kind is ManagedTypeKind.Integer && !ExpressionBuilder.IsNativeInteger(type)
-				? Widen(leaf, term.Width, slot, term.Kind is not TermKind.ArrayLength && !type.IsBoolean && type.IsSigned, isSigned, isExact)
+				? term.Kind is TermKind.ArrayLength ? leaf : Widen(leaf, term.Width, slot, !type.IsBoolean && type.IsSigned, isSigned, isExact)
 				: throw new StubException(type.IsReference ? StubReason.ReferenceUsedAsInteger : StubReason.NotExpressible, $"{type} as an integer");
 		}
 		return term.Width == 1

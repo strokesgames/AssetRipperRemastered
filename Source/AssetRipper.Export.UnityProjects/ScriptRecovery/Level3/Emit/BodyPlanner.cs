@@ -15,6 +15,12 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal sealed class BodyPlanner : IBodyPlanner
 {
 	private const int MaximumInitializations = 16;
+
+	/// <summary>
+	/// The number of checks that a method may have in other places than the machine code.
+	/// </summary>
+	private const int MaximumMoves = 32;
+
 	private readonly ManagedModel model;
 	private readonly IAccessRules access;
 	private readonly ConstructorRules constructors;
@@ -35,19 +41,34 @@ internal sealed class BodyPlanner : IBodyPlanner
 	{
 		IReadOnlySet<ManagedMethod> calls = CalleeReplay.FindCalls(method);
 		method = EdgeConditions.Apply(inlinedCalls.Restore(method, calls));
-		for (int i = 0; ; i++)
+		LateChecks? checks = null;
+		int moves = 0;
+		int initializations = 0;
+		while (true)
 		{
 			try
 			{
-				return PlanStatements(method);
+				BodyPlan plan = PlanStatements(method);
+				// The machine code is ahead of the IL at the start of a block that got a check from the one before.
+				return checks is null ? plan : plan with { Claims = plan.Claims.RemoveAll(c => checks.Blocks.Contains(c.Block)) };
 			}
-			catch (StubException exception) when (exception.Reason is StubReason.ClassInitializationWithoutSource && i < MaximumInitializations)
+			catch (UnusedCheckException exception)
+			{
+				checks ??= new LateChecks(method);
+				if (++moves > MaximumMoves || !checks.TryMove(exception.Block, exception.Effect))
+				{
+					throw;
+				}
+				method = checks.Method;
+			}
+			catch (StubException exception) when (exception.Reason is StubReason.ClassInitializationWithoutSource && initializations++ < MaximumInitializations)
 			{
 				if (inlinedCalls.RestoreInitialization(method, calls, exception.Detail) is not { } restored)
 				{
 					throw;
 				}
 				method = restored;
+				checks?.Continue(method);
 			}
 		}
 	}

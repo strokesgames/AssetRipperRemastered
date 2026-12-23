@@ -705,11 +705,11 @@ internal sealed class StatementScheduler
 		EffectKind? next = mismatch.Position < timeline.End ? timeline.Effects[mismatch.Position].Kind : null;
 		return next switch
 		{
-			EffectKind.NullCheck => new StubException(StubReason.NullCheckWithoutSource),
+			EffectKind.NullCheck => new UnusedCheckException(block.Index, mismatch.Position, StubReason.NullCheckWithoutSource, null),
 			EffectKind.ClassInitialization => new StubException(StubReason.ClassInitializationWithoutSource, timeline.Effects[mismatch.Position].Type!.ToString()),
 			_ when mismatch.ExtraCheck is not null => new StubException(StubReason.NotExpressible, "access without a null check"),
 			_ when mismatch.ExtraGuard is { } guard => new StubException(StubReason.NotExpressible, $"no check for {guard.Exception}"),
-			EffectKind.ThrowIf => new StubException(StubReason.NotExpressible, $"{timeline.Effects[mismatch.Position].Exception} without a source"),
+			EffectKind.ThrowIf => new UnusedCheckException(block.Index, mismatch.Position, StubReason.NotExpressible, $"{timeline.Effects[mismatch.Position].Exception} without a source"),
 			_ => new StubException(StubReason.NotExpressible, "order of evaluation"),
 		};
 	}

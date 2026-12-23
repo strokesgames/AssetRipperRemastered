@@ -216,6 +216,77 @@ internal class ObjectStatementTests
 		await Assert.That(source).IsEqualTo("return (P_0 as Unit).health;");
 	}
 
+	/// <summary>
+	/// <c>target = (Unit)x;</c>: the machine code has the code behind the cast twice, once for null.
+	/// </summary>
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public async Task ACastWithAWayOfItsOwnForNullIsOneStatement(bool isSame)
+	{
+		ManagedMethod method = fixture.AddMethod("Run", null, ObjectType);
+		TermFactory t = new(EngineLimits.Default);
+		Term self = t.Argument(0, Game.Unit);
+		Term value = t.Argument(1, ObjectType);
+		Term target = t.FieldAddress(self, Game.FindField("Unit", "target"));
+		EffectRecorder whenNull = new(t, 1, [self], []);
+		whenNull.Store(0, target, Game.Unit, isSame ? t.Null() : self);
+		EffectRecorder whenSet = new(t, 2, [self, value], []);
+		whenSet.CheckCast(0, value, Game.Unit);
+		whenSet.Store(0, target, Game.Unit, value);
+		EffectRecorder last = new(t, 3, [self], []);
+		last.Call(0, Game.FindMethod("Unit", "Enlist"), [self]);
+		string source = Print(new LiftedMethod(method, t, [],
+		[
+			new LiftedBlock(0, 0, [], [self], [], [], BlockExit.Branch(t.IsZero(value), new BlockEdge(1, []), new BlockEdge(2, []))),
+			new LiftedBlock(1, 1, [], [self], [], [.. whenNull.Effects], BlockExit.Jump(new BlockEdge(3, []))),
+			new LiftedBlock(2, 2, [], [self, value], [], [.. whenSet.Effects], BlockExit.Jump(new BlockEdge(3, []))),
+			new LiftedBlock(3, 3, [], [self], [], [.. last.Effects], BlockExit.Return(null)),
+		]));
+
+		await Assert.That(source).IsEqualTo(isSame
+			? "target = (Unit)P_0;\nEnlist();"
+			: "if (P_0 == null)\n{\ntarget = this;\n}\nelse\n{\ntarget = (Unit)P_0;\n}\nEnlist();");
+	}
+
+	/// <summary>
+	/// <c>for (int i = 0; i &lt; numbers.Length; i++) { Enlist(); }</c>: the machine code checks the array once, before the loop.
+	/// </summary>
+	[Test]
+	public async Task ACheckBeforeALoopIsDoneWhereTheObjectIsUsed()
+	{
+		LiftedMethod lifted = CountRounds(true);
+		string source = Print(lifted);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(source).Contains("P_0.Length").And.Contains("Enlist();");
+			await Assert.That(fixture.FindReason(CountRounds(false))).IsEqualTo(StubReason.NullCheckWithoutSource).Because("nothing uses the array");
+		}
+	}
+
+	private LiftedMethod CountRounds(bool usesArray)
+	{
+		ManagedMethod method = fixture.AddMethod("Run", null, Numbers, Game.Int32);
+		TermFactory t = new(EngineLimits.Default);
+		Term self = t.Argument(0, Game.Unit);
+		Term array = t.Argument(1, Numbers);
+		Term limit = usesArray ? t.ZeroExtend(t.ArrayLength(array), 32) : t.Argument(2, Game.Int32);
+		EffectRecorder first = new(t, 0, [self], []);
+		first.CheckNotNull(0, array);
+		EffectRecorder body = new(t, 2, [self, array], []);
+		body.Call(0, Game.FindMethod("Unit", "Enlist"), [self]);
+		Term counter = t.Symbol(1, 0, 32, Game.Int32);
+		Term inside = t.Symbol(2, 0, 32, Game.Int32);
+		return new LiftedMethod(method, t, [],
+		[
+			new LiftedBlock(0, 0, [], [self], [], [.. first.Effects], BlockExit.Jump(new BlockEdge(1, [t.Constant(0, 32)]))),
+			new LiftedBlock(1, 1, [counter], [self, array], [], [], BlockExit.Branch(t.Less(true, counter, limit), new BlockEdge(2, [counter]), new BlockEdge(3, []))),
+			new LiftedBlock(2, 2, [inside], [self, array], [], [.. body.Effects], BlockExit.Jump(new BlockEdge(1, [t.Add(inside, t.Constant(1, 32))]))),
+			new LiftedBlock(3, 3, [], [self, array], [], [], BlockExit.Return(null)),
+		]);
+	}
+
 	[Test]
 	public async Task ChecksNeedAnAccess()
 	{

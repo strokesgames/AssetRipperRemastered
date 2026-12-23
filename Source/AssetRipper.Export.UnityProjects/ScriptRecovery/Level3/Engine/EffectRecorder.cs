@@ -43,7 +43,8 @@ internal sealed class EffectRecorder
 	private readonly List<Effect> effects = [];
 	private readonly HashSet<Term> nonNull;
 	private readonly HashSet<ManagedType> initialized;
-	private readonly HashSet<Term> refuted;
+	private readonly HashSet<Term> refuted = [];
+	private readonly Dictionary<Term, List<Term>> typeTests = [];
 	private Term memory;
 	private Term memoryBeforeStores;
 	private int firstStore;
@@ -91,7 +92,10 @@ internal sealed class EffectRecorder
 		this.block = block;
 		nonNull = [.. knownNonNull];
 		initialized = [.. initializedClasses];
-		refuted = knownConditions is null ? [] : [.. knownConditions.Select(terms.Not)];
+		foreach (Term condition in knownConditions ?? [])
+		{
+			Refute(terms.Not(condition));
+		}
 		memory = terms.Memory(block, 0);
 		memoryBeforeStores = memory;
 	}
@@ -249,7 +253,7 @@ internal sealed class EffectRecorder
 					effects.RemoveAt(effects.Count - 1);
 				}
 				nonNull.Add(tested);
-				refuted.Add(terms.Not(reference.Arguments[0]));
+				Refute(terms.Not(reference.Arguments[0]));
 			}
 			effects.Add(new Effect(EffectKind.NullCheck, origin, [reference]));
 		}
@@ -262,7 +266,7 @@ internal sealed class EffectRecorder
 	{
 		if (!IsRefuted(condition))
 		{
-			refuted.Add(condition);
+			Refute(condition);
 			effects.Add(new Effect(EffectKind.ThrowIf, origin, [condition], exception: exception));
 		}
 	}
@@ -326,6 +330,27 @@ internal sealed class EffectRecorder
 		else
 		{
 			ThrowIf(origin, ConditionFacts.GetMismatch(terms, reference, isRight, nonNull.Contains(reference)), exception);
+		}
+	}
+
+	/// <summary>
+	/// The conditions about the type of an object that certainly do not hold, in the order in which the block found out.
+	/// </summary>
+	public IReadOnlyList<Term> GetTypeTests(Term reference)
+	{
+		return typeTests.TryGetValue(reference, out List<Term>? conditions) ? conditions : [];
+	}
+
+	private void Refute(Term condition)
+	{
+		if (refuted.Add(condition) && ConditionFacts.FindSubject(condition) is { } reference)
+		{
+			if (!typeTests.TryGetValue(reference, out List<Term>? conditions))
+			{
+				conditions = [];
+				typeTests.Add(reference, conditions);
+			}
+			conditions.Add(condition);
 		}
 	}
 

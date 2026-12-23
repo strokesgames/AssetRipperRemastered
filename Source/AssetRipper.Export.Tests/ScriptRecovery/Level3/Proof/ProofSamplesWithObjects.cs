@@ -30,7 +30,7 @@ internal sealed class ProofSamplesWithObjects
 	/// </summary>
 	public ImmutableArray<ProofSample> GetAll()
 	{
-		return [Pick(), Place(), Assign(), Count(), Create(), Convert(), Test(), Promote(), Wrap(), Unwrap(), Fail(), Inspect(), Look()];
+		return [Pick(), Place(), Assign(), Count(), Create(), Convert(), Test(), Promote(), Wrap(), Unwrap(), Fail(), Inspect(), Look(), Reload()];
 	}
 
 	/// <summary><c>static int Pick(int[] numbers, int index) { return numbers[index]; }</c></summary>
@@ -180,6 +180,38 @@ internal sealed class ProofSamplesWithObjects
 			[
 				new(CilOpCodes.Ldarg_0), new(CilOpCodes.Isinst, game.Unit.Definition), new(CilOpCodes.Brfalse_S, 7),
 				new(CilOpCodes.Ldarg_0), new(CilOpCodes.Castclass, game.Unit.Definition), new(CilOpCodes.Ldfld, game.FindField("Unit", "health").Definition), new(CilOpCodes.Ret),
+				new(CilOpCodes.Ldc_I4_7), new(CilOpCodes.Ret),
+			],
+			[],
+			_ => [new CutPoint(0, 0, []), new CutPoint(1, 3, []), new CutPoint(2, 7, [])],
+			[]);
+	}
+
+	/// <summary><c>static int Reload(Unit unit) { if (unit.target != null) { return unit.target.health; } return 7; }</c>, which reads the field twice.</summary>
+	public ProofSample Reload()
+	{
+		ManagedMethod method = samples.AddMethod("Reload", game.Int32, game.Unit);
+		return new ProofSample(method,
+			t =>
+			{
+				Term unit = t.Argument(0, game.Unit);
+				Term address = t.FieldAddress(unit, game.FindField("Unit", "target"));
+				EffectRecorder first = new(t, 0, [], []);
+				first.CheckNotNull(0, unit);
+				Term isNull = t.IsZero(first.Load(address, game.Unit));
+				EffectRecorder second = new(t, 1, [unit], []);
+				Term target = second.Load(address, game.Unit);
+				Term health = second.Load(t.FieldAddress(target, game.FindField("Unit", "health")), game.Int32);
+				return new LiftedMethod(method, t, [],
+				[
+					new LiftedBlock(0, 0, [], [], [], [.. first.Effects], BlockExit.Branch(isNull, new BlockEdge(2, []), new BlockEdge(1, []))),
+					new LiftedBlock(1, 0, [], [unit, target], [], [], BlockExit.Return(health)),
+					new LiftedBlock(2, 0, [], [unit], [], [], BlockExit.Return(t.Constant(7, 32))),
+				]);
+			},
+			[
+				new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, game.FindField("Unit", "target").Definition), new(CilOpCodes.Brfalse_S, 7),
+				new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, game.FindField("Unit", "target").Definition), new(CilOpCodes.Ldfld, game.FindField("Unit", "health").Definition), new(CilOpCodes.Ret),
 				new(CilOpCodes.Ldc_I4_7), new(CilOpCodes.Ret),
 			],
 			[],

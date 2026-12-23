@@ -7,7 +7,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 /// Only <see cref="NativeBodyEngine"/> catches it. A part that swallows it and carries on would turn "not proven" into "assumed",
 /// so a lookup that can legitimately fail returns null instead, and its caller decides which reason that is.
 /// </remarks>
-internal sealed class StubException : Exception
+internal class StubException : Exception
 {
 	/// <summary>
 	/// The reason for the report.

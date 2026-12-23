@@ -30,7 +30,7 @@ internal sealed class KnownTypes
 		ManagedType? type = StaticTypes.Find(model, term);
 		if (term.IsReference && type is null or { Kind: ManagedTypeKind.Reference })
 		{
-			foreach (Term refuted in recorder.RefutedConditions.OrderBy(t => t.Id))
+			foreach (Term refuted in recorder.GetTypeTests(term))
 			{
 				if (ConditionFacts.FindCast(refuted, term) is { Kind: ManagedTypeKind.Reference } cast && (type is null || !model.IsAssignable(type, cast)))
 				{
@@ -46,6 +46,6 @@ internal sealed class KnownTypes
 	/// </summary>
 	public ManagedType? FindBoxed(Term reference)
 	{
-		return recorder.RefutedConditions.OrderBy(t => t.Id).Select(t => ConditionFacts.FindUnboxing(t, reference)).FirstOrDefault(t => t is not null);
+		return recorder.GetTypeTests(reference).Select(t => ConditionFacts.FindUnboxing(t, reference)).FirstOrDefault(t => t is not null);
 	}
 }

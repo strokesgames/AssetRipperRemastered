@@ -82,13 +82,15 @@ internal sealed class FinalParameters
 		{
 			parts.RemoveAll(p => p.Location.Kind is StateLocationKind.Flag);
 		}
-		ImmutableArray<Term> nonNull = [.. entry.NonNull.Where(t => context.IsPortable(t) || whole.ContainsKey(t)).Select(t => terms.Substitute(t, whole)).OrderBy(t => t.Id)];
-		ImmutableArray<Term> conditions = [.. entry.Conditions.Where(CanKeep).Select(t => terms.Substitute(t, whole)).Where(t => !t.IsConstant).Distinct().OrderBy(t => t.Id)];
+		Dictionary<Term, Term> replacements = new(whole);
+		replacements.Add(terms.Memory(blocks[index].Number, 0), terms.Memory(index, 0));
+		ImmutableArray<Term> nonNull = [.. entry.NonNull.Where(CanKeep).Select(t => terms.Substitute(t, replacements)).Distinct().OrderBy(t => t.Id)];
+		ImmutableArray<Term> conditions = [.. entry.Conditions.Where(CanKeep).Select(t => terms.Substitute(t, replacements)).Where(t => !t.IsConstant).Distinct().OrderBy(t => t.Id)];
 		return entry with { Parameters = [.. parameters], Parts = [.. parts], Flags = hasFlags ? entry.Flags : ComparisonFlags.None, NonNull = nonNull, Conditions = conditions };
 
 		bool CanKeep(Term term)
 		{
-			return context.IsPortable(term) || whole.ContainsKey(term) || (term.Kind is not TermKind.Symbol && !term.Arguments.IsEmpty && term.Arguments.All(CanKeep));
+			return context.IsPortable(term) || replacements.ContainsKey(term) || (term.Kind is not TermKind.Symbol && !term.Arguments.IsEmpty && term.Arguments.All(CanKeep));
 		}
 	}
 

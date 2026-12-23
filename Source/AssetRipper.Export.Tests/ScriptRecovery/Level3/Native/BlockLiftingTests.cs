@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
 using static Iced.Intel.AssemblerRegisters;
 
@@ -59,6 +60,67 @@ internal class BlockLiftingTests
 			3() [arg0]
 			  Return 
 			""");
+	}
+
+	/// <summary>
+	/// <c>if (target != null) { return target.health; } return 0;</c>, which reads the field twice.
+	/// </summary>
+	[Test]
+	public async Task AFieldThatIsReadAgainIsStillNotNull()
+	{
+		await Expect("Unit", "GetHealth", c =>
+		{
+			Label isNull = c.CreateLabel();
+			c.cmp(__qword_ptr[rcx + 0x28], 0);
+			c.je(isNull);
+			c.mov(rax, __qword_ptr[rcx + 0x28]);
+			c.mov(eax, __dword_ptr[rax + 0x10]);
+			c.ret();
+			c.Label(ref isNull);
+			c.xor(eax, eax);
+			c.ret();
+		},
+			"""
+			0() [arg0]
+			  Branch Equal(Load:64<Unit>(memory0.0, FieldAddress:64<Unit::target>(arg0)), 0:64) -> 2() -> 1()
+			1() [Load:64<Unit>(memory1.0, FieldAddress:64<Unit::target>(arg0)), arg0]
+			  Return Load:32<System.Int32>(memory1.0, FieldAddress:64<Unit::health>(Load:64<Unit>(memory1.0, FieldAddress:64<Unit::target>(arg0))))
+			2() [arg0]
+			  Return 0:32
+			""");
+	}
+
+	/// <summary>
+	/// The same field holds something else after a call, so what is known about it does not go on.
+	/// </summary>
+	[Test]
+	public async Task ACallEndsWhatIsKnownAboutAField()
+	{
+		ulong enlist = harness.Binary.GetAddress(harness.Game.FindMethod("Unit", "Enlist"))!.Value;
+		LiftedMethod lifted = harness.Lift("Unit", "GetHealth", c =>
+		{
+			Label isNull = c.CreateLabel();
+			Label isDone = c.CreateLabel();
+			c.push(rbx);
+			c.sub(rsp, 0x20);
+			c.mov(rbx, rcx);
+			c.cmp(__qword_ptr[rcx + 0x28], 0);
+			c.je(isNull);
+			c.call(enlist);
+			c.cmp(__dword_ptr[rbx + 0x10], 0);
+			c.je(isNull);
+			c.mov(rax, __qword_ptr[rbx + 0x28]);
+			c.mov(eax, __dword_ptr[rax + 0x10]);
+			c.jmp(isDone);
+			c.Label(ref isNull);
+			c.xor(eax, eax);
+			c.Label(ref isDone);
+			c.add(rsp, 0x20);
+			c.pop(rbx);
+			c.ret();
+		});
+
+		await Assert.That(lifted.Blocks.Count(b => b.KnownNonNull.Any(t => t.Kind is TermKind.Load))).IsEqualTo(1).Because("only the block before the call knows it");
 	}
 
 	[Test]

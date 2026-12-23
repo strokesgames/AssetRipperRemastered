@@ -266,12 +266,20 @@ internal sealed class BlockJoin
 
 	private ImmutableArray<Term> GetNonNull()
 	{
-		List<Term> result = [.. ways[0].NonNull.Where(t => context.IsPortable(t) && ways.All(w => w.IsNonNull(t)))];
+		HashSet<Term> result = [.. ways[0].NonNull.Where(t => context.IsPortable(t) && ways.All(w => w.IsNonNull(t)))];
 		foreach ((BlockParameter parameter, Term[] values) in parameters)
 		{
 			if (parameter.Symbol.IsReference && values.Zip(ways, (v, w) => w.IsNonNull(v)).All(n => n))
 			{
 				result.Add(parameter.Symbol);
+			}
+		}
+		foreach (Term reference in ways[0].NonNull)
+		{
+			// Whoever reads the same field again gets the same object, as long as nothing has changed the memory.
+			if (reference.Kind is TermKind.Load && FindGeneral(reference, (w, t) => w.IsNonNull(t)) is { } general)
+			{
+				result.Add(general);
 			}
 		}
 		return [.. result.OrderBy(t => t.Id)];
@@ -286,35 +294,73 @@ internal sealed class BlockJoin
 		{
 			return [];
 		}
-		Dictionary<Term, Term> symbols = [];
+		return [.. ways[0].Conditions.Select(c => FindGeneral(c, (w, t) => w.Holds(t))).OfType<Term>().Distinct().OrderBy(t => t.Id)];
+	}
+
+	/// <summary>
+	/// Says something about the first way in terms of the block, if it is true for every way then.
+	/// </summary>
+	/// <remarks>
+	/// It can be about a value that has the same term everywhere, about one that is a parameter, or about one in memory.
+	/// </remarks>
+	/// <param name="fact">What holds on the first way.</param>
+	/// <param name="holds">Whether it holds on a way.</param>
+	/// <returns>The term, or null if there is none.</returns>
+	private Term? FindGeneral(Term fact, Func<BlockWay, Term, bool> holds)
+	{
+		if (context.IsPortable(fact))
+		{
+			return ways.All(w => holds(w, fact)) ? fact : null;
+		}
+		Term memory = terms.Memory(block, 0);
+		Dictionary<Term, Term> replacements = [];
+		AddMemories(fact);
+		if (Check(terms.Substitute(fact, replacements)) is { } inMemory)
+		{
+			return inMemory;
+		}
 		foreach ((BlockParameter parameter, Term[] values) in parameters)
 		{
 			if (!values[0].IsConstant)
 			{
-				symbols.TryAdd(values[0], parameter.Symbol);
+				replacements.TryAdd(values[0], parameter.Symbol);
 			}
 		}
-		HashSet<Term> found = [];
-		foreach (Term condition in ways[0].Conditions)
+		return Check(terms.Substitute(fact, replacements));
+
+		Term? Check(Term general)
 		{
-			// A condition can be about a value that has the same term everywhere, or about one that is a parameter.
-			Term general = context.IsPortable(condition) ? condition : terms.Substitute(condition, symbols);
-			if (!general.IsConstant && IsOwn(general) && ways.All(w => w.Holds(terms.Substitute(general, GetValues(w)))))
-			{
-				found.Add(general);
-			}
+			return !general.IsConstant && IsOwn(general) && Enumerable.Range(0, ways.Length).All(i => holds(ways[i], terms.Substitute(general, GetValues(i)))) ? general : null;
 		}
-		return [.. found.OrderBy(t => t.Id)];
 
 		bool IsOwn(Term term)
 		{
-			return context.IsPortable(term) || symbols.ContainsValue(term) || (term.Kind is not (TermKind.Symbol or TermKind.Result or TermKind.Memory or TermKind.Undefined or TermKind.Runtime) && term.Arguments.All(IsOwn));
+			return term == memory || context.IsPortable(term) || (term.Kind is TermKind.Symbol
+				? parameters.Exists(p => p.Parameter.Symbol == term)
+				: term.Kind is not (TermKind.Result or TermKind.Memory or TermKind.Undefined or TermKind.Runtime) && term.Arguments.All(IsOwn));
 		}
 
-		Dictionary<Term, Term> GetValues(BlockWay way)
+		Dictionary<Term, Term> GetValues(int way)
 		{
-			int index = ways.IndexOf(way);
-			return parameters.ToDictionary(p => p.Parameter.Symbol, p => p.Values[index]);
+			Dictionary<Term, Term> result = parameters.ToDictionary(p => p.Parameter.Symbol, p => p.Values[way]);
+			if (ways[way].Memory is { } end)
+			{
+				result.Add(memory, end);
+			}
+			return result;
+		}
+
+		void AddMemories(Term term)
+		{
+			if (term.Kind is TermKind.Memory or TermKind.MemoryUpdate)
+			{
+				replacements.TryAdd(term, memory);
+				return;
+			}
+			foreach (Term argument in term.Arguments)
+			{
+				AddMemories(argument);
+			}
 		}
 	}
 }

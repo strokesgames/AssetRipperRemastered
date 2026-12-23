@@ -35,6 +35,11 @@ internal sealed class BlockWay
 	public int FlagWidth { get; }
 
 	/// <summary>
+	/// The memory at the end of the way, or null for what was known before, which already is about the memory of the block.
+	/// </summary>
+	public Term? Memory { get; }
+
+	/// <summary>
 	/// The references that are not null.
 	/// </summary>
 	public IEnumerable<Term> NonNull => nonNull;
@@ -64,6 +69,7 @@ internal sealed class BlockWay
 	{
 		this.context = context;
 		state = edge.State;
+		Memory = edge.Memory;
 		nonNull = edge.NonNull;
 		Conditions = edge.Conditions;
 		InitializedClasses = edge.InitializedClasses;

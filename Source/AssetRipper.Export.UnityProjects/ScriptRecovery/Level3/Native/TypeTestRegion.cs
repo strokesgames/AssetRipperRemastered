@@ -474,7 +474,7 @@ internal sealed class TypeTestRegion : INativeMemory
 		{
 			Dictionary<Term, Term> nothing = [];
 			nothing.Add(reference, terms.Null());
-			return terms.Substitute(a, nothing) == b ? a : null;
+			return terms.Substitute(a, nothing) == terms.Substitute(b, nothing) ? a : null;
 		}
 		return condition.IsConstant ? null : terms.IfThenElse(condition, a, b);
 	}

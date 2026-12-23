@@ -19,6 +19,8 @@ internal sealed class BodyGenerator : IBodyGenerator
 	/// <inheritdoc/>
 	public GeneratedBody Generate(LiftedMethod method)
 	{
-		return writer.Write(planner.Plan(method));
+		return JoinedBranches.TryRun(method) is { } joined
+			? joined.Origin.Restore(writer.Write(planner.Plan(joined.Method)))
+			: writer.Write(planner.Plan(method));
 	}
 }

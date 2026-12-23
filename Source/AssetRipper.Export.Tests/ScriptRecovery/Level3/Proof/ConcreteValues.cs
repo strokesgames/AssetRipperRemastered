@@ -4,6 +4,7 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
 
@@ -98,8 +99,14 @@ internal sealed class ConcreteValues : IIlDecisions
 	/// <summary>
 	/// The place that an address names.
 	/// </summary>
+	/// <exception cref="StubException">The address is behind more references than the stack has room for.</exception>
 	public string Locate(Term address)
 	{
+		if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+		{
+			// A loop that goes from object to object ends here if the objects never end.
+			throw new StubException(StubReason.WorkLimit);
+		}
 		switch (address.Kind)
 		{
 			case TermKind.FieldAddress:
