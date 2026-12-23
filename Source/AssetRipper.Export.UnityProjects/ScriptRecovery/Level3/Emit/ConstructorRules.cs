@@ -137,7 +137,8 @@ internal sealed class ConstructorRules
 		{
 			if (statements[i] is FillStatement structure)
 			{
-				if (UsesArguments(structure.Value) || i + 1 == statements.Length || !IsStoreOf(structure.Value, statements[i + 1]) || !arrays.AreUsed || !objects.AreUsed)
+				// Each field has a value of its own there, so two of them cannot share a local.
+				if (UsesArguments(structure.Value) || i + 1 == statements.Length || !IsStoreOf(structure.Value, statements[i + 1]) || Enumerable.Range(i + 2, int.Max(statements.Length - i - 2, 0)).Any(n => IsStoreOf(structure.Value, statements[n]) && statements[n - 1] is not FillStatement) || !arrays.AreUsed || !objects.AreUsed)
 				{
 					return false;
 				}
@@ -170,7 +171,9 @@ internal sealed class ConstructorRules
 
 	private static bool IsInitializer(ManagedMethod method, PlannedStatement statement)
 	{
-		return statement is EffectStatement { Effects: [.., { Kind: EffectKind.Store }] effects }
+		// Where a field is declared, it gets its value as a whole: private Options options = new Options { size = 5 };
+		return statement is EffectStatement { Effects: [.., { Kind: EffectKind.Store }] effects, Location: { Kind: TermKind.FieldAddress, Arguments: [Term container] } }
+			&& VirtualMethods.IsThis(method, container)
 			&& effects.All(e => IsStoreToField(method, e) ? !UsesArguments(e.Arguments[1]) : !e.Arguments.Any(UsesArguments));
 	}
 

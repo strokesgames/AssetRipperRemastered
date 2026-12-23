@@ -296,6 +296,40 @@ internal class StatementTests
 	[Test]
 	public async Task ADelegateNamesItsMethod()
 	{
+		ManagedMethod constructor = AddHandler();
+		string source = fixture.Print(fixture.AddMethod("Run", constructor.Owner), (terms, recorder) => Create(terms, recorder, constructor));
+
+		await Assert.That(source).IsEqualTo("return Enlist;");
+	}
+
+	/// <summary>
+	/// <c>new Handler(Enlist);</c> is no statement in C#. Somebody wanted the delegate, and nobody knows who.
+	/// </summary>
+	[Test]
+	public async Task ADelegateThatNobodyUsesIsNoStatement()
+	{
+		ManagedMethod constructor = AddHandler();
+
+		await Assert.That(fixture.FindReason(fixture.AddMethod("Run", null), (terms, recorder) =>
+		{
+			Create(terms, recorder, constructor);
+			return null;
+		})).IsEqualTo(StubReason.NotExpressible);
+	}
+
+	private Term Create(TermFactory terms, EffectRecorder recorder, ManagedMethod constructor)
+	{
+		Term result = recorder.Allocate(0, constructor.Owner);
+		recorder.Call(0, constructor, [result, terms.Argument(0, Game.Unit), terms.MethodHandle(Game.FindMethod("Unit", "Enlist"))]);
+		return result;
+	}
+
+	/// <summary>
+	/// <c>public delegate void Handler();</c>
+	/// </summary>
+	/// <returns>The constructor.</returns>
+	private ManagedMethod AddHandler()
+	{
 		TypeDefinition multicast = new("System", "MulticastDelegate", TypeAttributes.Public, Game.Model.ObjectType.Definition);
 		Game.Model.ObjectType.Definition!.DeclaringModule!.TopLevelTypes.Add(multicast);
 		TypeDefinition handler = fixture.AddType("Handler", multicast, TypeAttributes.Public | TypeAttributes.Sealed);
@@ -304,13 +338,6 @@ internal class StatementTests
 		constructor.Definition.ImplAttributes = MethodImplAttributes.Runtime;
 		ManagedMethod invoke = fixture.AddMethod(handler, "Invoke", MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot, null);
 		invoke.Definition.ImplAttributes = MethodImplAttributes.Runtime;
-		string source = fixture.Print(fixture.AddMethod("Run", constructor.Owner), (terms, recorder) =>
-		{
-			Term result = recorder.Allocate(0, constructor.Owner);
-			recorder.Call(0, constructor, [result, terms.Argument(0, Game.Unit), terms.MethodHandle(Game.FindMethod("Unit", "Enlist"))]);
-			return result;
-		});
-
-		await Assert.That(source).IsEqualTo("return Enlist;");
+		return constructor;
 	}
 }

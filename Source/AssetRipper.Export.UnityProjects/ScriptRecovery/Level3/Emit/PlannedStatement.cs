@@ -42,7 +42,11 @@ internal sealed record FillStatement(int Local, Term Value) : LocalStatement(Loc
 /// </remarks>
 /// <param name="Effects">The effects, in the order in which the instruction causes them.</param>
 /// <param name="ResultLocal">The local that keeps the value of the last effect that yields one, or null if nothing uses it.</param>
-internal sealed record EffectStatement(ImmutableArray<Effect> Effects, int? ResultLocal) : PlannedStatement;
+/// <param name="Location">
+/// What an assignment has on its left side, or null if the statement is none. It can be a field with a structure, or only one of the fields
+/// in there.
+/// </param>
+internal sealed record EffectStatement(ImmutableArray<Effect> Effects, int? ResultLocal, Term? Location = null) : PlannedStatement;
 
 /// <summary>
 /// Calls a constructor that does nothing and that the machine code therefore does not contain.

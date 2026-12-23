@@ -40,10 +40,14 @@ internal sealed class BodyGenerator : IBodyGenerator
 			? joined.Origin.Restore(writer.Write(planner.Plan(joined.Method, isPlain)))
 			: writer.Write(planner.Plan(method, isPlain));
 		body = HoistedClosures.Apply(body);
-		if ((ClosureRules.FindProblem(body.Body) ?? IteratorStartRules.FindProblem(method.Method.Definition, body.Body) ?? FinalizerRules.FindProblem(method.Method.Definition, body.Body)) is not { } problem)
+		if ((ClosureRules.FindProblem(body.Body) ?? IteratorStartRules.FindProblem(method.Method.Definition, body.Body) ?? FinalizerRules.FindProblem(method.Method.Definition, body.Body)) is { } problem)
 		{
-			return body;
+			return body.HasChangedLoops ? Generate(method, true) : throw new StubException(StubReason.CompilerGeneratedMember, problem);
 		}
-		return body.HasChangedLoops ? Generate(method, true) : throw new StubException(StubReason.CompilerGeneratedMember, problem);
+		if (OutParameterRules.FindProblem(method.Method, method.Types, body.Body) is { } unassigned)
+		{
+			return body.HasChangedLoops ? Generate(method, true) : throw new StubException(StubReason.NotExpressible, unassigned);
+		}
+		return body;
 	}
 }

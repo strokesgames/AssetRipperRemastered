@@ -62,8 +62,7 @@ internal static class CalleeHabits
 	/// </summary>
 	public static bool IsObsolete(ManagedMethod method)
 	{
-		return HasObsoleteAttribute(method.Definition)
-			|| method.Definition.DeclaringType!.Properties.Any(p => (p.GetMethod == method.Definition || p.SetMethod == method.Definition) && HasObsoleteAttribute(p));
+		return IsMarked(method, a => true);
 	}
 
 	/// <summary>
@@ -123,11 +122,48 @@ internal static class CalleeHabits
 			&& method.ArgumentTypes.SequenceEqual(named.ArgumentTypes);
 	}
 
-	private static bool HasObsoleteAttribute(IHasCustomAttribute member)
+	/// <summary>
+	/// Whether compilers refuse the use of a method: <c>[Obsolete("...", true)]</c>. Only code that is obsolete itself may use it, see
+	/// <see cref="IsInObsoleteCode"/>.
+	/// </summary>
+	public static bool IsForbidden(ManagedMethod method)
+	{
+		return IsMarked(method, a => a.Signature is { FixedArguments: [_, { Element: true }] });
+	}
+
+	/// <summary>
+	/// Whether a method or a type around it is obsolete. Compilers say nothing about what it uses then.
+	/// </summary>
+	public static bool IsInObsoleteCode(ManagedMethod method)
+	{
+		if (IsObsolete(method))
+		{
+			return true;
+		}
+		for (TypeDefinition? type = method.Definition.DeclaringType; type is not null; type = type.DeclaringType)
+		{
+			if (HasObsoleteAttribute(type, a => true))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/// <summary>
+	/// Whether a method or the property that it belongs to has a certain attribute.
+	/// </summary>
+	private static bool IsMarked(ManagedMethod method, Predicate<CustomAttribute> isWanted)
+	{
+		return HasObsoleteAttribute(method.Definition, isWanted)
+			|| method.Definition.DeclaringType!.Properties.Any(p => (p.GetMethod == method.Definition || p.SetMethod == method.Definition) && HasObsoleteAttribute(p, isWanted));
+	}
+
+	private static bool HasObsoleteAttribute(IHasCustomAttribute member, Predicate<CustomAttribute> isWanted)
 	{
 		foreach (CustomAttribute attribute in member.CustomAttributes)
 		{
-			if (attribute.Constructor?.DeclaringType is { Namespace.Value: "System", Name.Value: ObsoleteAttribute })
+			if (attribute.Constructor?.DeclaringType is { Namespace.Value: "System", Name.Value: ObsoleteAttribute } && isWanted(attribute))
 			{
 				return true;
 			}

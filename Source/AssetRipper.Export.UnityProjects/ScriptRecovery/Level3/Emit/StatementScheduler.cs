@@ -323,11 +323,13 @@ internal sealed class StatementScheduler
 			{
 				continue;
 			}
-			endangered = FindEndangered(root.Last + 1, root.Last + 1, null);
+			// The decompiler only finds the values of a new array if they come right behind it, so nothing can be read in between.
+			int next = root.Last + (IsArrayWithValues(root.Last) ? 2 : 1);
+			endangered = FindEndangered(next, next, null);
 			if (endangered.Count == 0)
 			{
 				firstChecks.AddRange(matcher.FirstChecks);
-				AddStatement(root.Last);
+				AddStatement(root);
 				return true;
 			}
 		}
@@ -397,18 +399,45 @@ internal sealed class StatementScheduler
 		}
 	}
 
-	private void AddStatement(int root)
+	/// <exception cref="StubException">C# has no such statement.</exception>
+	private void AddStatement(StatementRoot statement)
 	{
+		int root = statement.Last;
 		if (root < timeline.End)
 		{
-			int? local = null;
-			if (builder.GetResult(root) is { } result && values.GetUsers(result).Any(u => u > root))
+			if (root > 0 && IsArrayWithValues(root - 1) && !(statements.Count > 0 && statements[^1] is EffectStatement { Effects: [.., { } last] } && last == timeline.Effects[root - 1]))
 			{
-				local = AddLocal(result, result.Type!, root + 1).Index;
+				throw new StubException(StubReason.CompilerGeneratedMember, "the values of an array are not right behind it");
 			}
-			statements.Add(new EffectStatement(timeline.Effects[position..(root + 1)], local));
+			int? local = null;
+			if (builder.GetResult(root) is { } result)
+			{
+				if (values.GetUsers(result).Any(u => u > root))
+				{
+					local = AddLocal(result, result.Type!, root + 1).Index;
+				}
+				else if (timeline.Effects[root].Method is { IsInstanceConstructor: true, Owner.Definition.IsDelegate: true })
+				{
+					// C# does not allow it, so something else was misunderstood: the call that gets the delegate has another name.
+					throw new StubException(StubReason.NotExpressible, "delegate that nobody uses");
+				}
+			}
+			StoreGroup? store = builder.FindStore(statement);
+			statements.Add(new EffectStatement(timeline.Effects[position..(root + 1)], local, store?.Address));
+			builder.Finish(store);
 		}
 		position = root + 1;
+	}
+
+	/// <summary>
+	/// Whether an effect creates an array and the next one fills it with values that the assembly contains.
+	/// </summary>
+	private bool IsArrayWithValues(int effect)
+	{
+		return effect + 1 < timeline.End
+			&& timeline.Effects[effect] is { Kind: EffectKind.AllocateArray, Result: { } array }
+			&& timeline.Effects[effect + 1] is { Kind: EffectKind.Call, Method.Definition: { Name.Value: ObjectExpressions.ArrayInitializer, DeclaringType.Name.Value: "RuntimeHelpers" } } call
+			&& call.Arguments[0] == array;
 	}
 
 	/// <summary>

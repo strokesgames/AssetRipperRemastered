@@ -131,7 +131,7 @@ internal sealed class MemoryExpressions
 	/// Whether a store happens before a constructor calls the one of its base type. Then it comes from the place where the field or the
 	/// property is declared, and the C# compiler stores to the field itself.
 	/// </summary>
-	private bool IsBeforeConstructorCall(Effect store)
+	public bool IsBeforeConstructorCall(Effect store)
 	{
 		if (!rules.IsInConstructor)
 		{

@@ -25,6 +25,7 @@ internal sealed class InliningOrder
 	private readonly ICalleeSummaries summaries;
 	private readonly ConcurrentDictionary<ManagedMethod, (bool IsDirect, int Size)> ranks = new();
 	private readonly ConcurrentDictionary<MethodDefinition, bool> accessors = new();
+	private readonly ConcurrentDictionary<MethodDefinition, bool> forbidden = new();
 
 	public InliningOrder(IAccessRules access, ICalleeSummaries summaries)
 	{
@@ -40,7 +41,7 @@ internal sealed class InliningOrder
 	public bool IsAllowed(ManagedMethod caller, CalleeMeaning callee)
 	{
 		ManagedMethod target = callee.Method.Method;
-		if (target == caller)
+		if (target == caller || (forbidden.GetOrAdd(target.Definition, _ => CalleeHabits.IsForbidden(target)) && !CalleeHabits.IsInObsoleteCode(caller)))
 		{
 			return false;
 		}

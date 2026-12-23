@@ -141,6 +141,58 @@ internal class FieldInitializerTests
 		}
 	}
 
+	/// <summary>
+	/// The machine code clears both fields in the same way, but each of them needs its own value. A structure with a single field is the same as
+	/// that field to the machine.
+	/// </summary>
+	[Test]
+	public async Task EachFieldHasItsOwnStructure()
+	{
+		TypeDefinition options = fixture.AddType("Options", Game.Point.Definition!.BaseType!, TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout);
+		ManagedField size = fixture.AddField(options, "size", Game.Int32);
+		ManagedField small = fixture.AddField(tower.Definition!, "small", size.Owner);
+		ManagedField large = fixture.AddField(tower.Definition!, "large", size.Owner);
+		string source = Print((t, r) =>
+		{
+			SetPoint(t, r, position, t.Constant(0, 32), t.Constant(0, 32));
+			SetPoint(t, r, end, t.Constant(0, 32), t.Constant(0, 32));
+			r.Store(0, t.FieldAddress(t.FieldAddress(Self(t), small), size), Game.Int32, t.Constant(0, 32));
+			r.Store(0, t.FieldAddress(t.FieldAddress(Self(t), large), size), Game.Int32, t.Constant(5, 32));
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(source).Contains("public Point position = default;");
+			await Assert.That(source).Contains("public Point end = default;");
+			await Assert.That(source).Contains("public Options small = default;");
+			await Assert.That(source).Contains("public Options large = new Options { size = 5 };");
+			await Assert.That(source).DoesNotContain("_002Ector");
+		}
+	}
+
+	/// <summary>
+	/// <c>position.X = 5;</c> is a statement. It can only be in the constructor, behind the call of the one of the base type. If nobody knows
+	/// that this one does nothing, the call cannot move.
+	/// </summary>
+	[Test]
+	public async Task APartOfAFieldIsAStatement()
+	{
+		StubReason? part = FindReason(SetPart);
+		fixture.EmptyMethods.Add(Game.FindMethod("Entity", ".ctor"));
+		string withPart = Print(SetPart);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(part).IsEqualTo(StubReason.ConstructorChain);
+			await Assert.That(withPart).Contains("public Tower(int P_0) { position.X = 5; }");
+		}
+
+		void SetPart(TermFactory t, EffectRecorder r)
+		{
+			r.Store(0, t.FieldAddress(t.FieldAddress(Self(t), position), Game.FindField("Point", "X")), Game.Int32, t.Constant(5, 32));
+		}
+	}
+
 	[Test]
 	public async Task OtherUsesOfAnObjectAreNoInitializer()
 	{

@@ -1,4 +1,6 @@
+using AsmResolver;
 using AsmResolver.DotNet;
+using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
@@ -90,6 +92,40 @@ internal class ObjectStatementTests
 		});
 
 		await Assert.That(source).IsEqualTo("return new int[3] { 5, 15, 25 };");
+	}
+
+	/// <summary>
+	/// <c>Use(health, new int[] { 1, 2, 3 });</c>, where the compiler reads the field after it has created the array. The decompiler only finds
+	/// the values between the braces if nothing is between the array and the call that fills it.
+	/// </summary>
+	[Test]
+	public async Task AnArrayAndItsValuesStayTogether()
+	{
+		ModuleDefinition core = ObjectType.Definition!.DeclaringModule!;
+		TypeDefinition helpers = new("System.Runtime.CompilerServices", "RuntimeHelpers", TypeAttributes.Public, ObjectType.Definition);
+		TypeDefinition handle = new("System", "RuntimeFieldHandle", TypeAttributes.Public | TypeAttributes.Sealed, Game.Point.Definition!.BaseType);
+		core.TopLevelTypes.Add(helpers);
+		core.TopLevelTypes.Add(handle);
+		ManagedType handleType = Game.Model.GetManagedType(handle);
+		fixture.AddField(handle, "value", Game.Model.GetManagedType(core.CorLibTypeFactory.IntPtr), FieldAttributes.Private);
+		ManagedMethod initialize = fixture.AddMethod(helpers, "InitializeArray", MethodAttributes.Public | MethodAttributes.Static, null, ObjectType, handleType);
+		ManagedField data = fixture.AddField(fixture.AddType("Data", ObjectType.Definition!), "values", Game.Int64, FieldAttributes.Assembly | FieldAttributes.Static | FieldAttributes.HasFieldRva);
+		data.Definition.FieldRva = new DataSegment([1, 0, 0, 0, 2, 0, 0, 0]);
+		ManagedMethod use = fixture.AddMethod("Use", null, Game.Int32, Numbers);
+		ManagedMethod run = fixture.AddMethod("Run", null);
+		GeneratedBody body = fixture.Generate(EmissionFixture.Lift(run, (t, r) =>
+		{
+			Term self = t.Argument(0, Game.Unit);
+			Term array = r.AllocateArray(0, Numbers, t.Constant(2, 32));
+			Term health = r.Load(t.FieldAddress(self, Game.FindField("Unit", "health")), Game.Int32);
+			r.Call(0, initialize, [array, t.Aggregate(handleType, [t.FieldHandle(data)])]);
+			r.Call(0, use, [self, health, array]);
+			return null;
+		}, null, new SampleTypeLayout(Game.Model)));
+		CilOpCode[] code = [.. body.Body.Instructions.Select(i => i.OpCode)];
+		int start = code.IndexOf(CilOpCodes.Newarr);
+
+		await Assert.That(code[(start + 1)..(start + 5)]).IsEquivalentTo([CilOpCodes.Stloc_1, CilOpCodes.Ldloc_1, CilOpCodes.Ldtoken, CilOpCodes.Call]);
 	}
 
 	[Test]

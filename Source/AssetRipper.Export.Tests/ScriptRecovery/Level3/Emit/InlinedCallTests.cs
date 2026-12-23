@@ -444,6 +444,65 @@ internal class InlinedCallTests
 		}
 	}
 
+	/// <summary>
+	/// <c>[Obsolete("Use Gold.", true)] public int Money { set; }</c> is declared first and does the same as <c>Gold</c>. Compilers warn about an
+	/// obsolete property, or they refuse it.
+	/// </summary>
+	[Test]
+	public async Task AnObsoletePropertyIsTheLastChoice()
+	{
+		ManagedMethod money = AddSetter("Money");
+		MarkAsObsolete(money, false);
+		string alone = PrintStore("RunAlone");
+		ManagedMethod gold = AddSetter("Gold");
+		string withWarning = PrintStore("RunWithWarning");
+		fixture.Meanings.Remove(gold);
+		money.Definition.DeclaringType!.Properties[0].CustomAttributes.Clear();
+		MarkAsObsolete(money, true);
+		StubReason? refused = fixture.FindReason(fixture.AddMethod("Run", null, bank), Store);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(alone).IsEqualTo("P_0.Money = 5;");
+			await Assert.That(withWarning).IsEqualTo("P_0.Gold = 5;");
+			await Assert.That(refused).IsEqualTo(StubReason.InaccessibleMember).Because("the source would not compile");
+		}
+
+		string PrintStore(string name)
+		{
+			return fixture.Print(fixture.AddMethod(name, null, bank), Store);
+		}
+
+		Term? Store(TermFactory t, EffectRecorder r)
+		{
+			r.CheckNotNull(0, Bank(t));
+			r.Store(0, t.FieldAddress(Bank(t), this.gold), Game.Int32, t.Constant(5, 32));
+			return null;
+		}
+
+		ManagedMethod AddSetter(string name)
+		{
+			ManagedMethod setter = fixture.Define(bank, $"set_{name}", Public | MethodAttributes.SpecialName, null, [Game.Int32], (t, r) =>
+			{
+				r.Store(0, t.FieldAddress(t.Argument(0, bank), this.gold), Game.Int32, t.Argument(1, Game.Int32));
+				return null;
+			});
+			PropertyDefinition property = new(name, PropertyAttributes.None, PropertySignature.CreateInstance(Game.Int32.Signature));
+			property.Semantics.Add(new MethodSemantics(setter.Definition, MethodSemanticsAttributes.Setter));
+			bank.Definition!.Properties.Add(property);
+			return setter;
+		}
+	}
+
+	private void MarkAsObsolete(ManagedMethod accessor, bool isError)
+	{
+		CorLibTypeFactory types = Game.Scripts.CorLibTypeFactory;
+		TypeReference attribute = new(Game.Scripts, types.CorLibScope, "System", "ObsoleteAttribute");
+		MemberReference constructor = new(attribute, ".ctor", MethodSignature.CreateInstance(types.Void, [types.String, types.Boolean]));
+		CustomAttributeSignature arguments = new([new CustomAttributeArgument(types.String, "Use Gold."), new CustomAttributeArgument(types.Boolean, isError)]);
+		accessor.Definition.DeclaringType!.Properties.First(p => p.SetMethod == accessor.Definition).CustomAttributes.Add(new CustomAttribute(constructor, arguments));
+	}
+
 	[Test]
 	public async Task AMethodThatTheSourceCannotNameIsNoSolution()
 	{

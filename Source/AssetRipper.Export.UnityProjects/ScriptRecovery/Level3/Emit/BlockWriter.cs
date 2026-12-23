@@ -117,7 +117,9 @@ internal sealed class BlockWriter
 				int last = timeline.Effects.IndexOf(effects[^1]);
 				// Only the stores to the parts of a structure follow each other in one statement.
 				StatementRoot root = new(last - int.Max(effects.Reverse().TakeWhile(e => e.Kind is EffectKind.Store).Count() - 1, 0), last);
+				StoreGroup? store = builder.FindStore(root);
 				builder.BuildEffect(root).WriteTo(assembler);
+				builder.Finish(store);
 				if (effect.ResultLocal is int local)
 				{
 					assembler.Add(locals[local].Store());

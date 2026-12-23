@@ -265,11 +265,19 @@ internal sealed class InlinedCallFinder
 			{
 				continue;
 			}
-			int order = found.CompareTo(best);
+			int order = Compare(found.CompareTo(best), found.Callee, best?.Callee);
 			best = order > 0 ? found : best;
 			isAmbiguous = order == 0 ? isAmbiguous || !AreSameProperty(best!.Callee, found.Callee) : order < 0 && isAmbiguous;
 		}
 		return isAmbiguous && !InliningOrder.IsInLibrary(hidden.Owner) ? null : best;
+	}
+
+	/// <summary>
+	/// If two methods are equally good, one that compilers warn about is less likely.
+	/// </summary>
+	private static int Compare(int order, CalleeMeaning found, CalleeMeaning? best)
+	{
+		return order != 0 || best is null ? order : CalleeHabits.IsObsolete(best.Method.Method).CompareTo(CalleeHabits.IsObsolete(found.Method.Method));
 	}
 
 	/// <summary>
@@ -311,11 +319,12 @@ internal sealed class InlinedCallFinder
 		bool isAmbiguous = false;
 		foreach (CalleeMeaning callee in FindCandidates(method, hidden))
 		{
-			if (InlinedCodeMatcher.Find(method, search, rules, summaries, hidden, callee) is not { } found || (hidden.Receiver is not null && found.Arguments[0] != hidden.Receiver))
+			if (InlinedCodeMatcher.Find(method, search, rules, summaries, hidden, callee) is not { } found || (hidden.Receiver is not null && found.Arguments[0] != hidden.Receiver)
+				|| !OutParameterStores.CanPass(method, found.Callee.Method.Method, found.Arguments, found.Block, found.Start))
 			{
 				continue;
 			}
-			int order = found.CompareTo(best);
+			int order = Compare(found.CompareTo(best), found.Callee, best?.Callee);
 			best = order > 0 ? found : best;
 			isAmbiguous = order == 0 ? isAmbiguous || !AreSameProperty(best!.Callee, found.Callee) : order < 0 && isAmbiguous;
 		}

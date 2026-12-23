@@ -1,4 +1,5 @@
 using AsmResolver.PE.DotNet.Cil;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
@@ -191,7 +192,9 @@ internal sealed class ExpressionBuilder
 	/// largest one whose value has an expression.
 	/// </summary>
 	/// <remarks>
-	/// A structure with a single field is as large as the field. If the source cannot name the field, it writes the structure.
+	/// A structure with a single field is as large as the field. If the source cannot name the field, it writes the structure. The same goes
+	/// for an <c>out</c> parameter whose field belongs to a property, because the setter is a method of the structure: C# calls none before
+	/// the parameter has a value. Where a field is declared, it can only get its value as a whole.
 	/// </remarks>
 	public StoreGroup? FindStore(StatementRoot root)
 	{
@@ -200,9 +203,29 @@ internal sealed class ExpressionBuilder
 			return null;
 		}
 		StoreGroup[] groups = [.. FindStores(root.First).Where(g => g.Last == root.Last)];
+		if (groups.Length > 1 && OutParameterStores.IsOutParameter(method, groups[^1].Address)
+			&& groups.Any(g => g.Address is { Kind: TermKind.FieldAddress, Tag: ManagedField written } && rules.FindAccessor(written, true) is not null)
+			&& !Timeline.Effects.Take(root.First).Any(e => e.Kind is EffectKind.Store && e.Arguments[0] == Timeline.Effects[root.First].Arguments[0]))
+		{
+			return groups[^1];
+		}
 		return groups.LastOrDefault(g => g.Type.Kind is ManagedTypeKind.Struct && Structures.HasExpression(g.Value, g.Type))
+			?? (groups.Length > 1 && memory.IsBeforeConstructorCall(Timeline.Effects[root.Last]) ? groups.FirstOrDefault(g => g.Address is { Kind: TermKind.FieldAddress, Arguments: [Term container] } && VirtualMethods.IsThis(method, container)) : null)
 			?? groups.FirstOrDefault(g => g.Address is not { Kind: TermKind.FieldAddress, Tag: ManagedField { IsStatic: false, Owner.Kind: ManagedTypeKind.Struct } field } || rules.CanUse(field, field.Owner, true, g.Address.Arguments[0]))
 			?? groups[0];
+	}
+
+	/// <summary>
+	/// Forgets the local with a structure after a field has got it where it is declared. C# has no variables there, so the next field with the
+	/// same value needs a new one between braces of its own.
+	/// </summary>
+	/// <param name="store">What the last statement has written, or null if it was no assignment.</param>
+	public void Finish(StoreGroup? store)
+	{
+		if (store is { Value.Kind: TermKind.Aggregate } && Locals.Find(store.Value) is { } local && memory.IsBeforeConstructorCall(Timeline.Effects[store.Last]))
+		{
+			Locals.Forget(local);
+		}
 	}
 
 	/// <summary>

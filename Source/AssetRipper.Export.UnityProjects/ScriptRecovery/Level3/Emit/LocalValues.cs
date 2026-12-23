@@ -57,6 +57,22 @@ internal sealed class LocalValues
 	}
 
 	/// <summary>
+	/// Treats a local as if it had no value any more.
+	/// </summary>
+	public void Forget(ValueLocal local)
+	{
+		foreach (List<(ValueLocal Local, ImmutableArray<ManagedField>)> holders in locals.Values)
+		{
+			holders.RemoveAll(h => h.Local == local);
+		}
+		foreach (Term value in locals.Where(p => p.Value.Count == 0).Select(p => p.Key).ToArray())
+		{
+			locals.Remove(value);
+		}
+		Version++;
+	}
+
+	/// <summary>
 	/// Remembers that a local holds a structure from now on, and with it the values that were read or returned to fill it.
 	/// </summary>
 	/// <param name="value">The structure.</param>

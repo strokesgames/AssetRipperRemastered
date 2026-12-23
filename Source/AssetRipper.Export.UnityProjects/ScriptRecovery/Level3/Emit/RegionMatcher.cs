@@ -425,6 +425,10 @@ internal sealed class RegionMatcher
 	/// </summary>
 	private InlinedRegion? PutCall(ImmutableArray<Term> arguments, ImmutableArray<CalleeFrame> frames, int start, EffectRecorder before, CalleeEvidence evidence, bool isQuiet, List<(RegionWalk Walk, Term? Value)> ends, int blockCount)
 	{
+		if (!OutParameterStores.CanPass(method, Target, arguments, block.Index, start))
+		{
+			return null;
+		}
 		EffectRecorder changed = before.Clone();
 		long origin = start < block.Effects.Length ? block.Effects[start].Origin : (long)block.Address;
 		Term? result = changed.Call(origin, Target, arguments, evidence, frames, isQuiet);
