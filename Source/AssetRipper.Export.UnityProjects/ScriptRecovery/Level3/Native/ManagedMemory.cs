@@ -26,6 +26,11 @@ internal sealed class ManagedMemory : INativeMemory
 	private const int MaximumLeafSize = 8;
 
 	/// <summary>
+	/// How many of the last stored fields are remembered for the next block.
+	/// </summary>
+	private const int MaximumStoredFields = 16;
+
+	/// <summary>
 	/// The size of the header of every object, behind which the value in a box starts.
 	/// </summary>
 	public const int BoxHeaderSize = 16;
@@ -115,6 +120,24 @@ internal sealed class ManagedMemory : INativeMemory
 	public void RestoreLoaded(IEnumerable<ulong> slots)
 	{
 		loadedSlots.UnionWith(slots);
+	}
+
+	/// <summary>
+	/// The last fields of arguments among the <see cref="StoredReferences"/>. They mean the same in every block.
+	/// </summary>
+	public ImmutableArray<Term> StoredFields => [.. storedReferences.Where(IsFieldOfArgument).Distinct().TakeLast(MaximumStoredFields)];
+
+	/// <summary>
+	/// Starts with the references that an earlier block has stored.
+	/// </summary>
+	public void RestoreStored(IEnumerable<Term> references)
+	{
+		storedReferences.AddRange(references);
+	}
+
+	private static bool IsFieldOfArgument(Term address)
+	{
+		return address.Kind is TermKind.Linear && address.Arguments.All(a => a.Kind is TermKind.Argument);
 	}
 
 	/// <summary>

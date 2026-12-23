@@ -21,6 +21,21 @@ internal sealed class BodyGenerator : IBodyGenerator
 	/// <inheritdoc/>
 	public GeneratedBody Generate(LiftedMethod method, bool isPlain = false)
 	{
+		if (planner.RestoreDispose(method) is { } called && called != method && IteratorFrame.TryOpen(called) is { } copied)
+		{
+			try
+			{
+				return copied.Close(Generate(copied.Method, isPlain));
+			}
+			catch (StubException)
+			{
+				// The code can stay in the handler.
+			}
+		}
+		if (IteratorFrame.TryOpen(method) is { } frame)
+		{
+			return frame.Close(Generate(frame.Method, isPlain));
+		}
 		GeneratedBody body = JoinedBranches.TryRun(method) is { } joined
 			? joined.Origin.Restore(writer.Write(planner.Plan(joined.Method, isPlain)))
 			: writer.Write(planner.Plan(method, isPlain));

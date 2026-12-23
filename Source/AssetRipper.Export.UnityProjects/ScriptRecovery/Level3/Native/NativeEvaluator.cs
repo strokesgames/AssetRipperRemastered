@@ -102,6 +102,7 @@ internal sealed class NativeEvaluator
 		if (start is not null)
 		{
 			memory.RestoreLoaded(start.LoadedSlots);
+			memory.RestoreStored(start.StoredFields);
 			if (!start.Conditions.IsEmpty)
 			{
 				// An earlier block has computed a value for both answers to a question that is answered now.
@@ -493,7 +494,10 @@ internal sealed class NativeEvaluator
 				memory.Release(end, variable);
 			}
 		}
-		return new FlowEdge(target, end, recorder.Memory, nonNull, conditions, zeros, recorder.InitializedClasses, memory.LoadedSlots, variables);
+		return new FlowEdge(target, end, recorder.Memory, nonNull, conditions, zeros, recorder.InitializedClasses, memory.LoadedSlots, variables)
+		{
+			StoredFields = graph.Handlers is null ? [] : memory.StoredFields,
+		};
 	}
 
 	/// <summary>

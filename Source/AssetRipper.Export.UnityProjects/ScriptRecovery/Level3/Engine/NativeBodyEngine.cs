@@ -83,7 +83,7 @@ internal sealed class NativeBodyEngine
 		LiftedMethod? lifted = null;
 		try
 		{
-			lifted = lifter.Lift(method);
+			lifted = NeededFacts.AddHoistedObjects(lifter.Lift(method));
 			LiftedMethod plan = lifted;
 			GeneratedBody body = Generate(ref lifted, ref plan);
 			CheckResult result = CheckAll(lifted, body, instances, out bool isForKnownInstances);

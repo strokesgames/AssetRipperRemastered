@@ -141,8 +141,12 @@ public sealed class Level3OutputFormat : AsmResolverDllOutputFormatDefault
 	/// </summary>
 	private void FinishIterators()
 	{
-		foreach ((MethodDefinition method, _) in pending)
+		foreach ((MethodDefinition method, MethodAnalysisContext context) in pending)
 		{
+			if (!AsyncClasses.TryKeep(method, m => TryGetRecoveredBody(m, out _)))
+			{
+				RestoreStub(method, context, Describe(method), "an async lambda expression");
+			}
 			if (IteratorFinisher.Finish(method, m => TryGetRecoveredBody(m, out _), out string? problem) is { } outcome)
 			{
 				report.IteratorFinished(Describe(method), outcome, problem);
@@ -155,9 +159,14 @@ public sealed class Level3OutputFormat : AsmResolverDllOutputFormatDefault
 	/// </summary>
 	private void RestoreStub(MethodDefinition methodDefinition, MethodAnalysisContext methodContext, string name, Exception exception)
 	{
+		RestoreStub(methodDefinition, methodContext, name, $"recovery failed: {exception.GetType().Name}");
+	}
+
+	private void RestoreStub(MethodDefinition methodDefinition, MethodAnalysisContext methodContext, string name, string reason)
+	{
 		RecoveredBodies.Remove(methodDefinition);
 		FillWithStub(methodDefinition, methodContext);
-		report.Stubbed(name, $"recovery failed: {exception.GetType().Name}", true);
+		report.Stubbed(name, reason, true);
 	}
 
 	/// <summary>

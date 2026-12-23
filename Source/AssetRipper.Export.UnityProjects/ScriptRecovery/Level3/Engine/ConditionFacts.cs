@@ -140,6 +140,24 @@ internal static class ConditionFacts
 	}
 
 	/// <summary>
+	/// The variable that has the same object as a field of an argument, and the load of the field, if that is what a condition says. Machine
+	/// code reads the field once and keeps the object in a register.
+	/// </summary>
+	public static (Term Variable, Term Load)? FindKnownObject(Term condition)
+	{
+		if (condition is not { Kind: TermKind.Equal, Arguments: [{ IsReference: true } a, { IsReference: true } b] })
+		{
+			return null;
+		}
+		return IsField(b) && a.Kind is TermKind.Symbol ? (a, b) : IsField(a) && b.Kind is TermKind.Symbol ? (b, a) : null;
+
+		static bool IsField(Term term)
+		{
+			return term is { Kind: TermKind.Load, Arguments: [{ Kind: TermKind.Memory }, { Kind: TermKind.FieldAddress, Arguments: [{ Kind: TermKind.Argument }] }] };
+		}
+	}
+
+	/// <summary>
 	/// Whether one condition is that an object is neither null nor of the right type, and another one that it is not of the right type.
 	/// If the second one does not hold, neither does the first. It is the other way round only for an object that is not null.
 	/// </summary>

@@ -29,6 +29,12 @@ internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, Imm
 	public ImmutableArray<BlockParameter> Tested { get; init; } = [];
 
 	/// <summary>
+	/// The fields of the arguments that have got a reference on every way. A <c>try</c> block can start between such a store and its write
+	/// barrier.
+	/// </summary>
+	public ImmutableArray<Term> StoredFields { get; init; } = [];
+
+	/// <summary>
 	/// The handler that starts here, or null.
 	/// </summary>
 	public NativeHandler? Handler { get; init; }
@@ -46,6 +52,7 @@ internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, Imm
 			&& Zeros.SequenceEqual(other.Zeros)
 			&& InitializedClasses.SequenceEqual(other.InitializedClasses)
 			&& LoadedSlots.SequenceEqual(other.LoadedSlots)
+			&& StoredFields.SequenceEqual(other.StoredFields)
 			&& Variables.SequenceEqual(other.Variables)
 			&& AreVariablesExposed == other.AreVariablesExposed;
 	}

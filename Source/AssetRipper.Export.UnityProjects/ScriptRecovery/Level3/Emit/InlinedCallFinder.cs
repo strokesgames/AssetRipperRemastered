@@ -67,6 +67,24 @@ internal sealed class InlinedCallFinder
 	}
 
 	/// <summary>
+	/// Replaces the code of the <c>finally</c> blocks of an iterator.
+	/// </summary>
+	/// <inheritdoc cref="FinallyCalls.Restore"/>
+	public LiftedMethod RestoreFinally(LiftedMethod method, InlinedCallSearch search)
+	{
+		return FinallyCalls.Restore(model, summaries, new EmissionRules(model, access, method.Method), search, method);
+	}
+
+	/// <summary>
+	/// Replaces the code of <c>Dispose</c> in the handler around an iterator.
+	/// </summary>
+	/// <inheritdoc cref="FinallyCalls.RestoreDispose"/>
+	public LiftedMethod RestoreDispose(LiftedMethod method, InlinedCallSearch search)
+	{
+		return FinallyCalls.RestoreDispose(model, summaries, new EmissionRules(model, access, method.Method), search, method);
+	}
+
+	/// <summary>
 	/// Replaces the code behind the initialization of a class by the call that has caused it.
 	/// </summary>
 	/// <param name="method">The method.</param>

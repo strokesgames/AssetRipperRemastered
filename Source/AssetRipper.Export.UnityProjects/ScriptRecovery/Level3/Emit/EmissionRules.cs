@@ -161,9 +161,13 @@ internal sealed class EmissionRules
 	/// <summary>
 	/// Whether the source has the code that creates an object for the states of an iterator, which is the iterator itself or the class.
 	/// </summary>
+	/// <remarks>
+	/// The code of the iterator is in the class as well, but where it starts itself again, it has called the method like everybody else.
+	/// </remarks>
 	public bool CanCreate(ManagedType states)
 	{
-		return states.Definition!.Methods.Any(m => m.IsConstructor && !m.IsStatic && !access.IsCompilerGenerated(method, model.GetManagedMethod(states, m, [])));
+		return !(method.Definition is { Name.Value: "MoveNext", DeclaringType: { } own } && SourceNames.IsStateMachine(own))
+			&& states.Definition!.Methods.Any(m => m.IsConstructor && !m.IsStatic && !access.IsCompilerGenerated(method, model.GetManagedMethod(states, m, [])));
 	}
 
 	/// <summary>

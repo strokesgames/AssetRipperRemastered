@@ -5,6 +5,7 @@ using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.StateMachines;
 
@@ -63,6 +64,32 @@ internal class HoistedClosureTests
 	}
 
 	/// <summary>
+	/// The number of an instruction also says where control goes after a <c>finally</c> block, and the numbers behind the last one stand for the
+	/// <c>try</c> blocks.
+	/// </summary>
+	[Test]
+	public async Task HandlersKeepTheirPlaces()
+	{
+		CilInstruction[] code =
+		[
+			new(CilOpCodes.Newobj, constructor.Definition), new(CilOpCodes.Stloc, local), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldloc, local), new(CilOpCodes.Stfld, hoisted.Definition),
+			new(CilOpCodes.Ldloc, local), new(CilOpCodes.Ldc_I4_3), new(CilOpCodes.Stfld, amount.Definition), new(CilOpCodes.Ret),
+		];
+		OpenHandler open = new(1, 0, null, 8);
+		GeneratedBody body = Create(code, [new CutPoint(1, 9, []), new CutPoint(2, 10, []), new CutPoint(3, 5, []) { Handlers = [open, open with { Target = -1 }] }], []);
+
+		GeneratedBody result = HoistedClosures.Apply(body);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Body.Instructions.Count).IsEqualTo(8);
+			await Assert.That(result.Witness.CutPoints.Select(c => c.Instruction)).IsEquivalentTo([8, 9, 3], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+			await Assert.That(result.Witness.CutPoints[2].Handlers.Select(h => h.Target)).IsEquivalentTo([7, -1], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+			await Assert.That(result.Witness.CutPoints[2].Handlers.All(h => h.Region == 1)).IsTrue();
+		}
+	}
+
+	/// <summary>
 	/// A local that can have another object stays, and the rules for closures refuse it.
 	/// </summary>
 	[Test]
@@ -105,6 +132,54 @@ internal class HoistedClosureTests
 		string? FindProblem(CilInstruction[] code)
 		{
 			return ClosureRules.FindProblem(Create([.. code.Select(i => new CilInstruction(i.OpCode, i.Operand))], [], []).Body);
+		}
+	}
+
+	/// <summary>
+	/// The object is in a register across several blocks. It is only the one of the field if every way brings it from there and nothing has
+	/// stored to the field since.
+	/// </summary>
+	[Test]
+	[Arguments(false, false, true)]
+	[Arguments(true, false, false)]
+	[Arguments(false, true, false)]
+	public async Task ARegisterHasTheObjectOfTheField(bool isStoredBetween, bool comesFromElsewhere, bool isKnown)
+	{
+		TermFactory terms = new(EngineLimits.Default);
+		Term self = terms.Argument(0, iterator.States);
+		Term field = terms.FieldAddress(self, hoisted);
+		ManagedType type = hoisted.Type;
+		Term passed = terms.Symbol(3, 0, 64, type);
+		LiftedMethod method = new(iterator.MoveNext, terms, [],
+		[
+			Block(0, [], r => BlockExit.Branch(terms.IsZero(r.Load(terms.FieldAddress(self, iterator.Limit), iterator.Game.Int32)), new BlockEdge(1, []), new BlockEdge(2, []))),
+			Block(1, [], r => BlockExit.Jump(new BlockEdge(3, [r.Load(field, type)]))),
+			Block(2, [], r =>
+			{
+				Term value = comesFromElsewhere ? terms.Null() : r.Load(field, type);
+				if (isStoredBetween)
+				{
+					r.Store(0, field, type, terms.Null());
+				}
+				return BlockExit.Jump(new BlockEdge(3, [value]));
+			}),
+			Block(3, [passed], r => BlockExit.Return(terms.Constant(0, 8))),
+		]);
+
+		LiftedMethod result = NeededFacts.AddHoistedObjects(method);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result == method).IsEqualTo(!isKnown);
+			await Assert.That(result.Blocks[3].KnownConditions.Any(c => ConditionFacts.FindKnownObject(c) is { } known && known.Variable == passed)).IsEqualTo(isKnown);
+			await Assert.That(LiftedMethodValidator.FindProblem(result)).IsNull();
+		}
+
+		LiftedBlock Block(int index, System.Collections.Immutable.ImmutableArray<Term> parameters, Func<EffectRecorder, BlockExit> run)
+		{
+			EffectRecorder recorder = new(terms, index, [self], []);
+			BlockExit exit = run(recorder);
+			return new LiftedBlock(index, (ulong)index, parameters, [self], [], [.. recorder.Effects], exit);
 		}
 	}
 

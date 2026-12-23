@@ -19,6 +19,7 @@ internal static class SampleScripts
 	private const string CallThatReturnsItsObject = "it reads a structure through a method that returns the structure as it is";
 	private const string MissingValueIsNull = "a Nullable equals null exactly if it has no value";
 	private const string FieldThroughProperty = "the code of a getter is in the caller, and the private field in it has a property of its own";
+	private const string DisposeInHandler = "Clang has put the code of Dispose into the handler that calls it";
 	private const string SharedCode = "the binary has one copy of two methods with the same code, and only the other one can be named here";
 
 	/// <summary>
@@ -59,6 +60,11 @@ internal static class SampleScripts
 		["System.Int32 Truth.FoldedCalls::PeekInLoop(System.Int32)"] = SharedCode,
 		["System.Int32 Truth.FoldedCalls::NewAndUse(System.Int32)"] = SharedCode,
 		["System.Int32 Truth.Vault::CallsOpen(System.Int32)"] = SharedCode,
+		["System.Boolean Truth.TruthCoroutines+<LambdaInLoop>d__29::MoveNext()"] = "the source has no statement that forgets the object with the variables, so the finished body has none either",
+		["System.Boolean Truth.Yields+<WithFinally>d__14::MoveNext()"] = DisposeInHandler,
+		["System.Boolean Truth.Yields+<OfType>d__29`1::MoveNext()"] = DisposeInHandler,
+		["System.Boolean Truth.Yields+<OverAny>d__9::MoveNext()"] = DisposeInHandler,
+		["System.Boolean Truth.Yields+<Tree>d__20::MoveNext()"] = DisposeInHandler,
 	};
 
 	/// <summary>

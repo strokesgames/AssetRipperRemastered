@@ -61,14 +61,31 @@ internal sealed class BodyPlanner : IBodyPlanner
 		return Plan(method, search, isPlain, true);
 	}
 
+	/// <inheritdoc/>
+	public LiftedMethod RestoreDispose(LiftedMethod method)
+	{
+		return method.Blocks.Any(b => b.Exception is not null) ? inlinedCalls.RestoreDispose(method, new InlinedCallSearch(CalleeReplay.FindCalls(method))) : method;
+	}
+
 	private BodyPlan Plan(LiftedMethod method, InlinedCallSearch search, bool isPlain, bool restoresLate)
 	{
 		method = EdgeConditions.Apply(InitializerCopies.Apply(inlinedCalls.Restore(method, search)));
+		if (!isPlain && method.Blocks.Any(b => b.Handler is not null) && inlinedCalls.RestoreFinally(IteratorDispatch.Apply(method), search) is { } called && called != method && HandlerBuilder.TryCreate(model, called) is { } whole)
+		{
+			try
+			{
+				return Plan(whole.Method, search, method.Blocks.Length, restoresLate, whole.Plan) with { HasChangedLoops = true };
+			}
+			catch (StubException)
+			{
+				// The code of the finally blocks can stay where it is.
+			}
+		}
 		if (HandlerBuilder.TryCreate(model, method) is { } divided)
 		{
 			return Plan(divided.Method, search, method.Blocks.Length, restoresLate, divided.Plan);
 		}
-		if (!isPlain && IteratorDispatch.Apply(LoopConditions.Apply(SharedTails.Apply(EqualBranches.Apply(method)))) is { } changed && changed != method)
+		if (!isPlain && inlinedCalls.RestoreFinally(IteratorDispatch.Apply(LoopConditions.Apply(SharedTails.Apply(EqualBranches.Apply(method)))), search) is { } changed && changed != method)
 		{
 			try
 			{

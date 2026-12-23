@@ -19,4 +19,10 @@ internal interface IBodyPlanner
 	/// <param name="isPlain">Whether loops stay as they are in the machine code, which is easier to prove.</param>
 	/// <exception cref="StubException">The method has no counterpart in C#. The reason names what is missing.</exception>
 	BodyPlan Plan(LiftedMethod method, bool isPlain = false);
+
+	/// <summary>
+	/// Puts the call of <c>Dispose</c> back into the handler around an iterator, if the native compiler has used the code there.
+	/// </summary>
+	/// <returns>The method itself if there is nothing to change.</returns>
+	LiftedMethod RestoreDispose(LiftedMethod method);
 }

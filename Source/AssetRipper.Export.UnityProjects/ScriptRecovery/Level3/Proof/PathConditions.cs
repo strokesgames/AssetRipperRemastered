@@ -121,6 +121,10 @@ internal sealed class PathConditions
 					replacements.Set(known.Number, length);
 				}
 				break;
+			case TermKind.Equal when value && ConditionFacts.FindKnownObject(condition) is { } held && Apply(held.Load) is { Kind: TermKind.Load } load:
+				// The load has no variable in it, so replacing ends here.
+				replacements.Set(held.Variable, load);
+				break;
 			case TermKind.Equal when !value && condition.Arguments[1].IsConstant && !condition.Arguments[0].IsReference:
 				Exclude(condition.Arguments[0], condition.Arguments[1].Value);
 				break;

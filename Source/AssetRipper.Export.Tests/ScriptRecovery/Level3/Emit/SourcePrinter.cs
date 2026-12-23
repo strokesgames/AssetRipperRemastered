@@ -2,6 +2,7 @@ using AsmResolver.DotNet;
 using AssetRipper.Export.UnityProjects.Scripts;
 using ICSharpCode.Decompiler;
 using ICSharpCode.Decompiler.CSharp;
+using ICSharpCode.Decompiler.CSharp.Transforms;
 using ICSharpCode.Decompiler.Metadata;
 using ICSharpCode.Decompiler.TypeSystem;
 
@@ -18,6 +19,11 @@ internal sealed class SourcePrinter : ICSharpCode.Decompiler.Metadata.IAssemblyR
 	/// The errors that the decompiler found.
 	/// </summary>
 	public List<string> Errors { get; } = [];
+
+	/// <summary>
+	/// Whether names that C# does not allow are changed, as in the export.
+	/// </summary>
+	public bool ReplacesNames { get; init; }
 
 	/// <param name="modules">Modules to write, whose bodies must be complete.</param>
 	public SourcePrinter(params IEnumerable<ModuleDefinition> modules)
@@ -70,6 +76,10 @@ internal sealed class SourcePrinter : ICSharpCode.Decompiler.Metadata.IAssemblyR
 		settings.ThrowOnAssemblyResolveErrors = false;
 		CSharpDecompiler decompiler = new(files[assembly], this, settings);
 		decompiler.AstTransforms.Add(new NegatedNumberTransform());
+		if (ReplacesNames)
+		{
+			decompiler.AstTransforms.Add(new EscapeInvalidIdentifiers());
+		}
 		string text = print(decompiler);
 		Errors.AddRange(decompiler.Errors.Select(e => e.ToString()!));
 		return text.ReplaceLineEndings("\n");

@@ -41,7 +41,8 @@ internal static class IteratorStartRules
 	}
 
 	/// <summary>
-	/// Whether a method belongs to a type. <c>GetEnumerator</c> of the class creates objects of the class, too.
+	/// Whether a method belongs to a type. <c>GetEnumerator</c> of the class creates objects of the class, too. The code of the iterator in
+	/// <c>MoveNext</c> only does that through the method.
 	/// </summary>
 	private static bool IsInside(MethodDefinition method, ITypeDescriptor type)
 	{
@@ -50,7 +51,7 @@ internal static class IteratorStartRules
 		{
 			if (current.FullName == name)
 			{
-				return true;
+				return method.Name != "MoveNext";
 			}
 		}
 		return false;

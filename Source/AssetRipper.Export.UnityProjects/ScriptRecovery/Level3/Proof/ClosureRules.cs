@@ -106,7 +106,7 @@ internal static class ClosureRules
 	/// <summary>
 	/// Whether an instruction uses the field of an iterator for such an object.
 	/// </summary>
-	private static bool IsHoisted(CilInstruction instruction, CilCode opCode)
+	public static bool IsHoisted(CilInstruction instruction, CilCode opCode)
 	{
 		return instruction.OpCode.Code == opCode
 			&& instruction.Operand is IFieldDescriptor { DeclaringType: { } owner, Name.Value: { } name }

@@ -19,4 +19,10 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// The places of variables. In the state they are ordinary places with the values of the variables, for a block that does not know the variables.
 /// </param>
 internal sealed record FlowEdge(ulong Target, NativeState State, Term Memory, IReadOnlySet<Term> NonNull, IReadOnlySet<Term> Conditions, IReadOnlySet<Term> Zeros, IReadOnlySet<ManagedType> InitializedClasses, IReadOnlySet<ulong> LoadedSlots,
-	ImmutableArray<StackVariable> Variables);
+	ImmutableArray<StackVariable> Variables)
+{
+	/// <summary>
+	/// The fields of the arguments that have got a reference, from the first one on, see <see cref="ManagedMemory.StoredFields"/>.
+	/// </summary>
+	public ImmutableArray<Term> StoredFields { get; init; } = [];
+}

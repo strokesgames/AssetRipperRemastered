@@ -30,6 +30,7 @@ internal class ExecutionValidation
 		["System.UInt32 Truth.Conversions::FloatToUnsigned(System.Single)"] = "no rule says what a negative number becomes. The recovered body has what the processor of the build does",
 		["System.UInt64 Truth.Conversions::FloatToUnsignedLong(System.Single)"] = "no rule says what a negative number becomes. The recovered body has what the processor of the build does",
 		["System.Int32 Truth.Filters::BehindFinally(System.Int32)"] = "IL2CPP runs the finally block inside first and asks the condition of the catch then. The runtime of the test does it the other way round",
+		["System.Boolean Truth.TruthCoroutines+<LambdaInLoop>d__29::MoveNext()"] = "the finished body does not forget the object with the variables, because the source has no statement for that. Nothing uses it any more then",
 	};
 
 	private const string NoException = "the part that never runs is the answer of a filter for a thrown object that is no exception";

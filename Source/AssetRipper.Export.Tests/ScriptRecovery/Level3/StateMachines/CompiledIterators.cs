@@ -14,9 +14,9 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.StateMachines;
 internal sealed class CompiledIterators
 {
 	/// <summary>
-	/// The names of the iterators in <see cref="Source"/> that have no <c>finally</c>.
+	/// The names of the iterators in <see cref="Source"/> that can have <c>yield return</c>.
 	/// </summary>
-	public static readonly string[] Names = ["Three", "Never", "One", "CountTo", "Evens", "Steps", "Break", "Chain", "Search", "Find", "Repeat", "Mixed", "Parts", "Lambda", "Lambdas", "Wait", "Generic"];
+	public static readonly string[] Names = ["Three", "Never", "One", "CountTo", "Evens", "Steps", "Break", "Chain", "Search", "Find", "Repeat", "Mixed", "Parts", "Lambda", "Lambdas", "Wait", "Generic", "Guarded", "Using", "Twice", "InLoop", "Early", "Nested", "OverBoth", "OnlyArgument", "Scoped", "Own", "Caught", "CaughtLambda", "Locked", "Stops", "CaughtInFinally", "InnerFinally"];
 
 	private const string Source = """
 		using System.Collections;
@@ -52,6 +52,21 @@ internal sealed class CompiledIterators
 			public IEnumerator Lambdas(int[] all) { for (int i = 0; i < all.Length; i++) { int n = all[i]; yield return new System.Func<int>(() => n); } }
 			public IEnumerator Wait() { while (count < 5) { yield return null; } }
 			public IEnumerator Guarded(IEnumerable<int> all) { foreach (int x in all) { yield return x; } }
+			public IEnumerator Using(System.Func<System.IDisposable> open) { using (System.IDisposable x = open()) { Take(1); yield return x; Take(2); } }
+			public IEnumerator Twice() { try { yield return 1; } finally { Take(1); } yield return 2; try { yield return 3; } finally { Take(count); } }
+			public IEnumerator InLoop(int n) { for (int i = 0; i < n; i++) { try { Take(i); yield return i; } finally { count++; } } }
+			public IEnumerator Early(int x) { try { if (x > 3) { yield break; } yield return x; } finally { Take(x); } }
+			public IEnumerator Nested() { try { yield return 1; try { yield return 2; } finally { Take(1); } } finally { Take(2); } }
+			public IEnumerable<int> OverBoth(IEnumerable<int> x, IEnumerable<int> y) { foreach (int a in x) { foreach (int b in y) { yield return a * b; } } }
+			public IEnumerator OnlyArgument(int x) { yield return new System.Func<bool>(() => x > count); x++; yield return x; }
+			public IEnumerator Scoped(int x) { if (x > 1) { int n = x; yield return new System.Func<int>(() => n); n++; yield return n; } Take(x); yield return x; }
+			public IEnumerable<int> Own() { try { Take(count); yield return count; Take(count); yield return 2; } finally { count++; } count = 5; }
+			public IEnumerator CaughtLambda(int x) { int n = x; try { Take(n); } catch (System.Exception) { count = 1; } yield return new System.Func<int>(() => n + count); }
+			public IEnumerator Locked(int x) { yield return 1; lock (this) { Take(x); } yield return 2; }
+			public IEnumerator Stops(int x) { yield return x; try { if (x > 2) { yield break; } Take(x); } catch (System.ArgumentException e) { count = e.Message.Length; yield break; } yield return x; }
+			public IEnumerator CaughtInFinally(int x) { try { yield return x; try { Take(x); } catch (System.Exception) { count++; } yield return count; } finally { Take(1); } }
+			public IEnumerator InnerFinally(int x) { for (int i = 0; i < x; i++) { try { if (i == 3) { continue; } Take(i); } finally { count++; } yield return i; } }
+			public IEnumerator Caught(int x) { try { Take(x); } catch (System.Exception) { count = 1; } yield return x; }
 			public IEnumerable<T> Generic<T>(T x, int n) { for (int i = 0; i < n; i++) { yield return x; } }
 			public int Local() { IEnumerator<int> Next(int x) { yield return x; } return Next(count).MoveNext() ? 1 : 0; }
 			public int NoIterator() { return 1; }
@@ -121,13 +136,39 @@ internal sealed class CompiledIterators
 	public IEnumerable<TypeDefinition> Classes => type.NestedTypes.Where(t => SourceNames.IsStateMachine(t));
 
 	/// <summary>
-	/// The code of the <c>MoveNext</c> of an iterator.
+	/// The code of a method in the class of an iterator.
 	/// </summary>
-	public CilInstructionCollection GetCode(string name)
+	public CilInstructionCollection GetCode(string name, string method = "MoveNext")
 	{
-		CilMethodBody body = GetClass(name).Methods.Single(m => m.Name == "MoveNext").CilMethodBody!;
+		CilMethodBody body = GetClass(name).Methods.Single(m => m.Name == method).CilMethodBody!;
 		body.Instructions.ExpandMacros();
 		return body.Instructions;
+	}
+
+	/// <summary>
+	/// Compiles the source that the export would have, with whatever was changed.
+	/// </summary>
+	/// <returns>The source and the errors.</returns>
+	public async Task<(string Source, List<string> Errors)> Recompile()
+	{
+		string folder = Path.Combine(Path.GetTempPath(), "AssetRipperTests", $"{nameof(CompiledIterators)}_{Guid.NewGuid():N}");
+		try
+		{
+			string runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+			string[] references = [Path.Combine(runtime, "System.Runtime.dll"), Path.Combine(runtime, "System.Private.CoreLib.dll")];
+			SourcePrinter printer = new([type.DeclaringModule!]) { ReplacesNames = true };
+			foreach (string reference in references)
+			{
+				printer.Add(reference);
+			}
+			string source = printer.Print("Sample");
+			source = source[source.IndexOf("public ", StringComparison.Ordinal)..];
+			return (source, await SourceCompiler.Compile($"using System;\nusing System.Collections;\nusing System.Collections.Generic;\nusing System.Diagnostics;\nusing System.Runtime.CompilerServices;\n{source}", references, folder, "Printed"));
+		}
+		finally
+		{
+			Directory.Delete(folder, true);
+		}
 	}
 
 	/// <summary>

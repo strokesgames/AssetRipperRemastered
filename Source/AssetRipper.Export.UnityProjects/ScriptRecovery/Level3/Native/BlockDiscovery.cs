@@ -141,7 +141,11 @@ internal sealed class BlockDiscovery
 			return false;
 		}
 		int number = block?.Number ?? blocks.Count;
-		BlockEntry entry = BlockJoin.Run(context, number, ways.Select(w => w.Edge), block?.Entry, IsLoopHead(address) || context.Separations.Contains(address)) with { Handler = context.Graph.Handlers?.FindStart(address) };
+		BlockEntry entry = BlockJoin.Run(context, number, ways.Select(w => w.Edge), block?.Entry, IsLoopHead(address) || context.Separations.Contains(address)) with
+		{
+			Handler = context.Graph.Handlers?.FindStart(address),
+			StoredFields = [.. ways[0].Edge.StoredFields.Where(f => ways.All(w => w.Edge.StoredFields.Contains(f)))],
+		};
 		if (block?.Entry is { } previous && previous.IsSameAs(entry))
 		{
 			return true;

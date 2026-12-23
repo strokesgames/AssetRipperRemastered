@@ -20,25 +20,52 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.StateMachines;
 /// <para>
 /// The method starts by going to the case of its state. There, nothing that can throw or that others can see comes before the state is
 /// set to -1. A value is directly followed by the number of its state and <c>return true</c>, and <c>return false</c> only comes while the
-/// state is -1. No local has a value from before, because the locals of an iterator live on where those of <c>MoveNext</c> start again.
+/// state is -1. In a <c>try</c> block with a <c>finally</c> block, the state has the number of that block instead, see
+/// <see cref="IteratorBlocks"/>. No local has a value from before, because the locals of an iterator live on where those of <c>MoveNext</c> start again.
 /// </para>
 /// </remarks>
 internal sealed class IteratorFlow
 {
+	/// <summary>
+	/// The first instruction of the method of a <c>finally</c> block behind the store of the state.
+	/// </summary>
+	private const int FinallyStart = 3;
+
 	private readonly IteratorClass iterator;
 	private readonly CilMethodBody body;
 	private readonly IlCode code;
-	private readonly Dictionary<(int Instruction, IteratorMode Mode), IteratorFacts> known = [];
-	private readonly Queue<(int Instruction, IteratorMode Mode)> open = [];
-	private readonly HashSet<string> fields = [];
+	private readonly Dictionary<(int Instruction, IteratorMode Mode, int State), IteratorFacts> known = [];
+	private readonly Queue<(int Instruction, IteratorMode Mode, int State)> open = [];
+	private readonly HashSet<string> fields;
+	private readonly IteratorBlocks blocks = new();
+
+	/// <summary>
+	/// Whether the code is a <c>finally</c> block and not <c>MoveNext</c>.
+	/// </summary>
+	private readonly bool isFinally;
+
+	/// <summary>
+	/// The number of <c>try</c> blocks that are around the whole iterator.
+	/// </summary>
+	private readonly int outerRegions;
+
+	/// <summary>
+	/// The state that the iterator has at the current instruction: the number of its block while it runs or has a value, or the one that
+	/// it was called in.
+	/// </summary>
+	private int current;
+	private readonly Dictionary<int, int> resumed = [];
 	private readonly HashSet<int> states = [];
 	private readonly HashSet<int> nextStates = [];
 	private readonly HashSet<int> stateLocals = [];
 	private readonly HashSet<int> objectLocals = [];
 	private string? problem;
 
-	private IteratorFlow(IteratorClass iterator, IlCode code)
+	private IteratorFlow(IteratorClass iterator, IlCode code, HashSet<string> fields, bool isFinally, int outerRegions)
 	{
+		this.outerRegions = outerRegions;
+		this.fields = fields;
+		this.isFinally = isFinally;
 		this.iterator = iterator;
 		this.code = code;
 		body = code.Body;
@@ -48,27 +75,113 @@ internal sealed class IteratorFlow
 	/// Describes the first thing that would be different in an iterator, or returns null.
 	/// </summary>
 	/// <param name="iterator">The class of the iterator.</param>
-	public static string? FindProblem(IteratorClass iterator)
+	/// <param name="tryBlocks">The <c>try</c> blocks with a <c>finally</c> block, or null if there is a problem.</param>
+	public static string? FindProblem(IteratorClass iterator, out IteratorBlocks? tryBlocks)
 	{
+		tryBlocks = null;
+		if (iterator.Dispose?.CilMethodBody is not { } disposeBody)
+		{
+			return "it cannot be disposed";
+		}
 		CilMethodBody body = iterator.MoveNext.CilMethodBody!;
-		if (body.ExceptionHandlers.Count > 0)
+		IlCode code = new(body, true);
+		bool isFramed = IteratorFrameRules.IsFramed(iterator, code);
+		if (body.ExceptionHandlers.Any(h => h.HandlerType is CilExceptionHandlerType.Fault or CilExceptionHandlerType.Filter) && !isFramed)
 		{
-			return "it has exception handlers";
+			return "it has a handler that C# does not have";
 		}
-		if (body.LocalVariables.FirstOrDefault(l => l.VariableType is ByReferenceTypeSignature or PointerTypeSignature) is { } reference)
+		if (body.ExceptionHandlers.Count > 0 && !IteratorFrameRules.HasPlainReturns(code))
 		{
-			// An iterator cannot have such a variable.
-			return $"local {reference.Index} is a reference to a place";
+			return "it returns out of a try block in another way";
 		}
-		IteratorFlow flow = new(iterator, new IlCode(body));
-		return flow.Run() ?? flow.FindUnknown();
+		if (FindReference(body) is { } reference)
+		{
+			return reference;
+		}
+		HashSet<string> fields = [];
+		IteratorFlow flow = new(iterator, code, fields, false, isFramed ? 1 : 0);
+		foreach (int block in iterator.InnerStates)
+		{
+			if (GetOuter(iterator, block) is { } outer)
+			{
+				flow.blocks.SetOuter(block, outer);
+			}
+		}
+		if ((flow.Run(0, IteratorMode.Entry, 0) ?? flow.FindUnknown() ?? flow.blocks.FindProblem() ?? HoistedObjects.FindProblem(iterator, code, flow.resumed)) is { } problem)
+		{
+			return problem;
+		}
+		foreach (int block in flow.blocks.Used)
+		{
+			if (!isFramed)
+			{
+				return "nothing disposes it after an exception";
+			}
+			CilMethodBody last = iterator.FindFinally(block)!.CilMethodBody!;
+			if ((FindReference(last) ?? (last.ExceptionHandlers.Count > 0 ? "a finally block has exception handlers" : null) ?? new IteratorFlow(iterator, new IlCode(last), fields, true, 0).Run(FinallyStart, IteratorMode.Running, IteratorBlocks.Outside)) is { } inner)
+			{
+				return inner;
+			}
+		}
+		if (FindWrongDisposal(iterator, new IlCode(disposeBody, true), flow.blocks) is { } wrong)
+		{
+			return wrong;
+		}
+		if (iterator.FindUnknownField(fields) is { } field)
+		{
+			return $"nobody knows where {field} gets its value";
+		}
+		tryBlocks = flow.blocks;
+		return null;
 	}
 
-	private string? Run()
+	/// <summary>
+	/// Describes a local that an iterator cannot have, or returns null.
+	/// </summary>
+	private static string? FindReference(CilMethodBody body)
 	{
-		Reach(0, IteratorMode.Entry, IteratorFacts.Empty);
-		while (problem is null && open.TryDequeue(out (int Instruction, IteratorMode Mode) next))
+		return body.LocalVariables.FirstOrDefault(l => l.VariableType is ByReferenceTypeSignature or PointerTypeSignature) is { } reference ? $"local {reference.Index} is a reference to a place" : null;
+	}
+
+	/// <summary>
+	/// The state that the method of a <c>finally</c> block stores before it does anything else, or null.
+	/// </summary>
+	private static int? GetOuter(IteratorClass iterator, int block)
+	{
+		return iterator.FindFinally(block)?.CilMethodBody?.Instructions is [CilInstruction self, CilInstruction number, CilInstruction store, ..]
+			&& self.IsLdarg() && number.IsLdcI4() && store.OpCode.Code is CilCode.Stfld && IteratorClass.IsState(iterator.GetField(store))
+				? number.GetLdcI4Constant()
+				: null;
+	}
+
+	/// <summary>
+	/// Describes a state in which <c>Dispose</c> does not run the block that the iterator is in, or returns null.
+	/// </summary>
+	private static string? FindWrongDisposal(IteratorClass iterator, IlCode code, IteratorBlocks blocks)
+	{
+		if (!blocks.Used.Any())
 		{
+			return null;
+		}
+		int last = blocks.Places.Keys.Max() + 1;
+		IEnumerable<(int State, int Block)> states = blocks.Places.Select(p => (p.Key, p.Value)).Concat(blocks.Used.Select(b => (b, b))).Concat([(IteratorBlocks.Outside, IteratorBlocks.Outside), (-2, IteratorBlocks.Outside), (last, IteratorBlocks.Outside)]);
+		foreach ((int state, int block) in states)
+		{
+			if (IteratorDisposal.Run(iterator, code, state) is not { } called || !called.SequenceEqual(blocks.GetAround(block)))
+			{
+				return $"Dispose does something else in state {state}";
+			}
+		}
+		return null;
+	}
+
+	private string? Run(int start, IteratorMode mode, int state)
+	{
+		current = state;
+		Reach(start, mode, IteratorFacts.Empty);
+		while (problem is null && open.TryDequeue(out (int Instruction, IteratorMode Mode, int State) next))
+		{
+			current = next.State;
 			Follow(next.Instruction, next.Mode, known[next]);
 		}
 		return problem;
@@ -90,7 +203,7 @@ internal sealed class IteratorFlow
 				return $"local {local} gets another value";
 			}
 		}
-		return iterator.FindUnknownField(fields) is { } field ? $"nobody knows where {field} gets its value" : null;
+		return null;
 	}
 
 	/// <summary>
@@ -98,7 +211,7 @@ internal sealed class IteratorFlow
 	/// </summary>
 	private void Reach(int instruction, IteratorMode mode, IteratorFacts facts)
 	{
-		(int, IteratorMode) place = (instruction, mode);
+		(int, IteratorMode, int) place = (instruction, mode, current);
 		if (!known.TryGetValue(place, out IteratorFacts? before))
 		{
 			known.Add(place, facts);
@@ -133,10 +246,30 @@ internal sealed class IteratorFlow
 				Fail(i - 1, "is the last one and goes on");
 				return;
 			}
+			if (mode is IteratorMode.Running or IteratorMode.Yielding && current < 0)
+			{
+				blocks.Visit(i, current);
+			}
 			CilInstruction instruction = code.Instructions[i];
 			ImmutableArray<int> targets = code.GetTargets(i);
+			if (code.Regions.GetPlace(i).Length > outerRegions)
+			{
+				if (mode is not IteratorMode.Running)
+				{
+					// C# allows no yield return there, and the decompiler looks for the states outside.
+					Fail(i, $"is in a try block while the iterator is {mode}");
+					return;
+				}
+				ReachHandlers(i, facts);
+			}
 			switch (instruction.OpCode.FlowControl)
 			{
+				case CilFlowControl.Return when instruction.OpCode.Code is CilCode.Endfinally:
+					foreach (int next in code.GetSuccessors(i))
+					{
+						Reach(next, mode, facts with { Stack = [] });
+					}
+					return;
 				case CilFlowControl.Return:
 					Return(i, mode, stack);
 					return;
@@ -144,7 +277,9 @@ internal sealed class IteratorFlow
 					CheckEffect(i, mode, stack.TryPop(out IteratorValue exception) ? [exception] : []);
 					return;
 				case CilFlowControl.Branch when instruction.IsBranch() && mode is not IteratorMode.Yielding:
-					Reach(targets[0], mode, facts with { Stack = [.. stack.Reverse()] });
+					bool isLeave = instruction.OpCode.Code is CilCode.Leave or CilCode.Leave_S;
+					// A finally block of the source can come first.
+					Reach(isLeave ? code.GetSuccessors(i)[0] : targets[0], mode, facts with { Stack = isLeave ? [] : [.. stack.Reverse()] });
 					return;
 				case CilFlowControl.ConditionalBranch when mode is IteratorMode.Entry:
 					Choose(i, targets, facts, stack);
@@ -164,6 +299,20 @@ internal sealed class IteratorFlow
 					continue;
 			}
 			Fail(i, $"branches while the iterator is {mode}");
+		}
+	}
+
+	/// <summary>
+	/// Notes that an exception can lead from an instruction to the handlers of the blocks that it is in.
+	/// </summary>
+	private void ReachHandlers(int instruction, IteratorFacts facts)
+	{
+		foreach (IlPart part in code.Regions.GetPlace(instruction).Where(p => p.IsBlock).Skip(outerRegions))
+		{
+			foreach (IlClause clause in code.Regions.All[part.Region].Clauses)
+			{
+				Reach(clause.Start, IteratorMode.Running, facts with { Stack = clause.Kind is IlClauseKind.Catch ? [default] : [] });
+			}
 		}
 	}
 
@@ -208,25 +357,70 @@ internal sealed class IteratorFlow
 	private void Resume(int instruction, int state, IteratorFacts facts)
 	{
 		states.Add(state);
-		// If there is nothing left to do, it does not matter that the state stays as it is.
-		Reach(instruction, ReturnsFalse(instruction) ? IteratorMode.Entry : IteratorMode.Resumed, facts);
+		resumed.TryAdd(state, instruction);
+		int before = current;
+		if (ReturnsFalse(instruction))
+		{
+			// If there is nothing left to do, it does not matter that the state stays as it is.
+			blocks.Resume(instruction, state, IteratorBlocks.Outside, false);
+			Reach(instruction, IteratorMode.Entry, facts);
+		}
+		else
+		{
+			current = state;
+			Reach(instruction, IteratorMode.Resumed, facts);
+		}
+		current = before;
 	}
 
+	/// <summary>
+	/// Whether the method returns false from an instruction on without doing anything else.
+	/// </summary>
 	private bool ReturnsFalse(int instruction)
 	{
-		for (int i = 0; i < code.Instructions.Length && code.Instructions[instruction].OpCode.Code is CilCode.Br or CilCode.Br_S; i++)
+		int? value = null;
+		Dictionary<int, int?> numbers = [];
+		for (int i = 0; i < code.Instructions.Length && instruction < code.Instructions.Length; i++)
 		{
-			instruction = code.GetTargets(instruction)[0];
+			CilInstruction next = code.Instructions[instruction++];
+			if (next.IsLdcI4())
+			{
+				value = next.GetLdcI4Constant();
+			}
+			else if (next.IsStloc())
+			{
+				numbers[next.GetLocalVariable(body.LocalVariables).Index] = value;
+			}
+			else if (next.IsLdloc())
+			{
+				value = numbers.GetValueOrDefault(next.GetLocalVariable(body.LocalVariables).Index);
+			}
+			else if (next.OpCode.Code is CilCode.Br or CilCode.Br_S or CilCode.Leave or CilCode.Leave_S)
+			{
+				instruction = code.GetTargets(instruction - 1)[0];
+			}
+			else if (next.OpCode.Code is not CilCode.Nop)
+			{
+				return next.OpCode.Code is CilCode.Ret && value == 0;
+			}
 		}
-		return instruction + 1 < code.Instructions.Length && code.Instructions[instruction].OpCode.Code is CilCode.Ldc_I4_0 && code.Instructions[instruction + 1].OpCode.Code is CilCode.Ret;
+		return false;
 	}
 
 	private void Return(int index, IteratorMode mode, Stack<IteratorValue> stack)
 	{
+		if (isFinally)
+		{
+			if (mode is not IteratorMode.Running || stack.Count > 0)
+			{
+				Fail(index, $"ends a finally block while the iterator is {mode}");
+			}
+			return;
+		}
 		bool isRight = stack.TryPop(out IteratorValue value) && stack.Count == 0 && mode switch
 		{
 			IteratorMode.Yielded => value.KnownNumber == 1,
-			IteratorMode.Running => value.KnownNumber == 0,
+			IteratorMode.Running => value.KnownNumber == 0 && current == IteratorBlocks.Outside,
 			IteratorMode.Entry => value.KnownNumber == 0 && states.Count > 0,
 			_ => false,
 		};
@@ -301,6 +495,10 @@ internal sealed class IteratorFlow
 				return (mode, facts);
 			case CilCode.Stfld when stack.Count >= 2 && stack.ElementAt(1).Kind is IteratorValueKind.States:
 				return (Store(index, mode, instruction, Pop(instruction, stack)[0], stack), facts);
+			// The decompiler does not know the other instruction for a call here, and no compiler uses it for a private method.
+			case CilCode.Call when !isFinally && stack.Count == 1 && stack.Peek().Kind is IteratorValueKind.States && instruction.Operand is IMethodDescriptor callee && iterator.GetFinallyState(callee) is { } block:
+				stack.Pop();
+				return (Leave(index, mode, block), facts);
 			case CilCode.Initobj when stack.TryPeek(out IteratorValue variable) && variable.Kind is IteratorValueKind.Local:
 				stack.Pop();
 				return (mode, facts.Assign(variable.Number, null));
@@ -374,15 +572,33 @@ internal sealed class IteratorFlow
 	{
 		string? field = iterator.GetField(instruction);
 		bool isAlone = stack.Count == 0 && field is not null && value.Kind is IteratorValueKind.Other or IteratorValueKind.Number;
-		if (isAlone && IteratorClass.IsState(field) && value.KnownNumber is { } number)
+		if (isAlone && !isFinally && IteratorClass.IsState(field) && value.KnownNumber is { } number)
 		{
-			if (number == -1 && mode is IteratorMode.Resumed or IteratorMode.Running)
+			bool isInner = number <= IteratorClass.FirstInnerState;
+			if (mode is IteratorMode.Resumed && (number == IteratorBlocks.Outside || isInner))
 			{
+				blocks.Resume(index, current, number, isInner);
+				current = number;
 				return IteratorMode.Running;
+			}
+			if (mode is IteratorMode.Running && (number == current || isInner))
+			{
+				blocks.Enter(index, current, number);
+				current = number;
+				return mode;
 			}
 			if (mode is IteratorMode.Yielding && number > 0)
 			{
+				if (current < 0)
+				{
+					blocks.Yield(index, number, current);
+				}
+				else
+				{
+					blocks.YieldAgain(index, number, current);
+				}
 				nextStates.Add(number);
+				current = 0;
 				return IteratorMode.Yielded;
 			}
 		}
@@ -397,6 +613,23 @@ internal sealed class IteratorFlow
 		}
 		Fail(index, $"stores to {field ?? "another field"} while the iterator is {mode}");
 		return mode;
+	}
+
+	/// <summary>
+	/// Follows a call of the method with the <c>finally</c> block of a <c>try</c> block.
+	/// </summary>
+	private IteratorMode Leave(int index, IteratorMode mode, int block)
+	{
+		if (mode is IteratorMode.Resumed)
+		{
+			blocks.Resume(index, current, block, false);
+		}
+		else if (mode is not IteratorMode.Running || current != block)
+		{
+			Fail(index, $"runs a finally block in state {current} while the iterator is {mode}");
+		}
+		current = blocks.GetOuter(block);
+		return IteratorMode.Running;
 	}
 
 	/// <summary>

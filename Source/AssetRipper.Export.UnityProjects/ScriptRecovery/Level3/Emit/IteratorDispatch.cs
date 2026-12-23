@@ -26,6 +26,11 @@ internal sealed class IteratorDispatch
 	private const int MaximumState = 500;
 
 	/// <summary>
+	/// The state of an iterator that waits for its enumerator. Those of its <c>try</c> blocks are smaller.
+	/// </summary>
+	private const int WaitingState = -2;
+
+	/// <summary>
 	/// States in which an iterator does nothing: it runs or is finished, it waits for its enumerator, and it is inside of one or two blocks
 	/// with a <c>finally</c>.
 	/// </summary>
@@ -58,6 +63,16 @@ internal sealed class IteratorDispatch
 	}
 
 	/// <summary>
+	/// The number of the first block that does something in a state, or 0 if the method does not start by looking at the state.
+	/// </summary>
+	/// <param name="method">A method of an iterator.</param>
+	/// <param name="number">The state.</param>
+	public static int FindBlock(LiftedMethod method, int number)
+	{
+		return method.Blocks.Length > 1 && FindState(method.Blocks[0].Exit) is { } state ? new IteratorDispatch(method, state).Follow(number).Target : 0;
+	}
+
+	/// <summary>
 	/// The value of the state at the start of the method, or null if the first block does not use it.
 	/// </summary>
 	private static Term? FindState(BlockExit exit)
@@ -73,6 +88,20 @@ internal sealed class IteratorDispatch
 			}
 			return term.Kind is TermKind.Load && IsState(term.Arguments[1]) ? term : term.Arguments.Select(Find).FirstOrDefault(t => t is not null);
 		}
+	}
+
+	/// <summary>
+	/// Whether a block only says that the iterator is in a <c>try</c> block now.
+	/// </summary>
+	/// <remarks>
+	/// The way into the block and the ways that go on in it after a value both do that. Native compilers use one instruction for all of
+	/// them, and C# compilers never do, so each of them needs its own.
+	/// </remarks>
+	public static bool IsBlockState(LiftedBlock block)
+	{
+		return block is { Handler: null, Exception: null, Exit.Kind: BlockExitKind.Jump, Effects: [{ Kind: EffectKind.Store, Arguments: [Term address, { IsConstant: true } value] }] }
+			&& IsState(address)
+			&& unchecked((int)(uint)value.Value) < WaitingState;
 	}
 
 	private static bool IsState(Term address)
@@ -212,7 +241,7 @@ internal sealed class IteratorDispatch
 		LiftedBlock target = blocks[way.Target];
 		Dictionary<Term, Term> start = new() { [terms.Memory(0, 0)] = terms.Memory(number, 0) };
 		ImmutableArray<Term> arguments = [.. way.Arguments.Select(a => terms.Substitute(a, start))];
-		if (shared.Contains(target.Index) && !(target.Effects.IsEmpty && target.Exit.Edges.IsEmpty))
+		if (shared.Contains(target.Index) && !(target.Effects.IsEmpty && target.Exit.Edges.IsEmpty) && !IsBlockState(target) || target.Handler is not null)
 		{
 			LiftedBlock entry = blocks[0];
 			blocks.Add(new LiftedBlock(number, target.Address, [], entry.KnownNonNull, entry.InitializedClasses, [], BlockExit.Jump(new BlockEdge(target.Index, arguments))));

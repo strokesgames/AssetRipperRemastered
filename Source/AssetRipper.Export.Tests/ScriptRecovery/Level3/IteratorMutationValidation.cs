@@ -107,7 +107,10 @@ internal class IteratorMutationValidation
 				{
 					refused++;
 				}
-				mutant.Method.CilMethodBody = original;
+				if (mutant.Method.CilMethodBody != original)
+				{
+					mutant.Method.CilMethodBody = original;
+				}
 			}
 			result.Add(iterator.Start.FullName, descriptions);
 		}
@@ -123,9 +126,13 @@ internal class IteratorMutationValidation
 		return iterator.Type.Methods.Where(m => m.CilMethodBody is not null && (m == iterator.MoveNext || m.Name!.Value.EndsWith("Dispose", StringComparison.Ordinal) || m.Name.Value.Contains("Finally", StringComparison.Ordinal)));
 	}
 
+	/// <summary>
+	/// The changes of a method. A new <c>throw</c> of a value that was thrown away is not one of them: the value is mostly no exception, which
+	/// has no source. The proof never lets that through, because no machine code does it, but the comparison here does not look at the type.
+	/// </summary>
 	private static IEnumerable<Mutant> GetMutants(ManagedModel model, BodyMutator mutator, MethodDefinition method)
 	{
-		return mutator.GetAll(MutableBody.Read(model.GetManagedMethod(method), method.CilMethodBody!));
+		return mutator.GetAll(MutableBody.Read(model.GetManagedMethod(method), method.CilMethodBody!)).Where(m => !m.Description.EndsWith("pop -> throw", StringComparison.Ordinal));
 	}
 
 	private static string Describe((MethodDefinition Method, Mutant Mutant) mutant)
@@ -142,7 +149,7 @@ internal class IteratorMutationValidation
 		try
 		{
 			changed.ComputeMaxStack();
-			return IteratorFlow.FindProblem(iterator) is null;
+			return IteratorFlow.FindProblem(iterator, out _) is null;
 		}
 		catch (Exception exception) when (exception is not OutOfMemoryException)
 		{

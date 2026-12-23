@@ -33,31 +33,35 @@ internal static class IteratorFinisher
 		{
 			return IteratorOutcome.Stub;
 		}
-		problem = FindProblem(iterator, isRecovered);
+		problem = FindProblem(iterator, isRecovered, out IteratorBlocks? blocks);
 		if (problem is null)
 		{
+			// The body gets longer, and a short jump could not reach its target any more.
+			iterator.MoveNext.CilMethodBody!.Instructions.ExpandMacros();
+			if (blocks?.Used.Any() is true)
+			{
+				IteratorDisposal.Rebuild(iterator, blocks);
+			}
+			IteratorFrameRules.UseFault(iterator);
+			HoistedObjects.RemoveClears(iterator.MoveNext.CilMethodBody!);
 			ReadObjectOnce(iterator);
 			return IteratorOutcome.Source;
 		}
-		for (int i = iterator.Type.CustomAttributes.Count - 1; i >= 0; i--)
-		{
-			if (iterator.Type.CustomAttributes[i].Constructor?.DeclaringType?.Name == "CompilerGeneratedAttribute")
-			{
-				iterator.Type.CustomAttributes.RemoveAt(i);
-			}
-		}
+		HoistedObjects.RemoveMark(iterator.Type);
+		HoistedObjects.ShowClasses(iterator.MoveNext.CilMethodBody!);
 		return IteratorOutcome.Class;
 	}
 
-	private static string? FindProblem(IteratorClass iterator, Func<MethodDefinition, bool> isRecovered)
+	private static string? FindProblem(IteratorClass iterator, Func<MethodDefinition, bool> isRecovered, out IteratorBlocks? blocks)
 	{
+		blocks = null;
 		if (iterator.Type.Methods.FirstOrDefault(m => m.CilMethodBody is not null && !isRecovered(m)) is { } stub)
 		{
 			return $"{stub.Name} is a stub";
 		}
 		try
 		{
-			return IteratorFlow.FindProblem(iterator);
+			return IteratorFlow.FindProblem(iterator, out blocks);
 		}
 		catch (IlEvaluationException exception)
 		{
@@ -94,6 +98,16 @@ internal static class IteratorFinisher
 				code[store].ReplaceWithNop();
 			}
 		}
+		if (start.Count == 0)
+		{
+			return;
+		}
+		CilInstruction first = code[0];
 		code.InsertRange(0, start);
+		foreach (CilExceptionHandler handler in body.ExceptionHandlers.Where(h => h.TryStart is CilInstructionLabel label && label.Instruction == first))
+		{
+			// The decompiler wants nothing outside of the block that is around everything.
+			handler.TryStart = new CilInstructionLabel(start[0]);
+		}
 	}
 }

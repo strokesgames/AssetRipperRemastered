@@ -1,3 +1,4 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
@@ -72,6 +73,40 @@ internal sealed class NeededFacts
 			needed.AddTypes(block);
 		}
 		return needed.facts.Count == 0 ? null : needed.CreateMethod();
+	}
+
+	/// <summary>
+	/// Adds the facts that a block has the object for the variables of a lambda expression in a register and that it is the one in the field
+	/// of the iterator.
+	/// </summary>
+	/// <remarks>
+	/// The source has the variables, and they are only found if every use goes through the field.
+	/// </remarks>
+	/// <param name="method">The method, which need not belong to an iterator.</param>
+	/// <returns>The method itself if there are none.</returns>
+	public static LiftedMethod AddHoistedObjects(LiftedMethod method)
+	{
+		if (method.Method.Definition is not { Name.Value: "MoveNext", DeclaringType: { } type } || !SourceNames.IsStateMachine(type))
+		{
+			return method;
+		}
+		NeededFacts needed = new(method);
+		foreach (LiftedBlock block in method.Blocks.Skip(1).Where(b => b.Exception is null))
+		{
+			for (int i = 0; i < block.Parameters.Length; i++)
+			{
+				if (block.Parameters[i].Type is not { Definition: { } own } || !SourceNames.IsClosure(own))
+				{
+					continue;
+				}
+				Term? known = method.Blocks.SelectMany(b => b.Exit.Edges).Where(e => e.Target == block.Index).Select(e => e.Arguments[i]).FirstOrDefault(a => a.Kind is TermKind.Load);
+				if (known is { Arguments: [_, { Kind: TermKind.FieldAddress, Arguments: [{ Kind: TermKind.Argument }] } address] })
+				{
+					needed.TryProve(block.Index, needed.terms.Equal(block.Parameters[i], needed.terms.Load(needed.terms.Memory(block.Index, 0), address, known.Type!)));
+				}
+			}
+		}
+		return needed.facts.Count == 0 ? method : needed.CreateMethod();
 	}
 
 	/// <summary>

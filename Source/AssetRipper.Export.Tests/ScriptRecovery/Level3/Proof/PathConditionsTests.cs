@@ -66,6 +66,43 @@ internal class PathConditionsTests
 	}
 
 	/// <summary>
+	/// Machine code reads a field once and keeps the object in a register. That says nothing about the field later on.
+	/// </summary>
+	[Test]
+	public async Task AVariableWithTheObjectOfAFieldIsThatObject()
+	{
+		ManagedField target = game.FindField("Unit", "target");
+		ManagedField health = game.FindField("Unit", "health");
+		Term self = terms.Argument(0, game.Unit);
+		Term memory = terms.Memory(1, 0);
+		Term variable = terms.Symbol(1, 0, 64, game.Unit);
+		Term load = terms.Load(memory, terms.FieldAddress(self, target), game.Unit);
+		Term later = terms.Load(terms.Memory(1, 1), terms.FieldAddress(self, target), game.Unit);
+		Term ofVariable = terms.Load(memory, terms.FieldAddress(terms.Symbol(1, 1, 64, game.Unit), target), game.Unit);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Learn(load, true).Apply(GetHealth(variable))).IsSameReferenceAs(GetHealth(load));
+			await Assert.That(Learn(load, true).Apply(variable)).IsNotSameReferenceAs(later).Because("something can have stored to the field in between");
+			await Assert.That(Learn(load, true).Apply(later)).IsSameReferenceAs(later);
+			await Assert.That(Learn(load, false).Apply(variable)).IsSameReferenceAs(variable).Because("it is another object");
+			await Assert.That(Learn(ofVariable, true).Apply(variable)).IsSameReferenceAs(variable).Because("replacing could go in circles");
+		}
+
+		PathConditions Learn(Term value, bool areEqual)
+		{
+			PathConditions conditions = new(terms);
+			conditions.Add(terms.Equal(variable, value), areEqual);
+			return conditions;
+		}
+
+		Term GetHealth(Term unit)
+		{
+			return terms.Load(memory, terms.FieldAddress(unit, health), game.Int32);
+		}
+	}
+
+	/// <summary>
 	/// Two variables that are the lengths of arrays which are found with the other variable. Replacing one by the other would never end.
 	/// </summary>
 	[Test]

@@ -75,7 +75,14 @@ internal sealed class SampleIterator
 		MoveNext = Fixture.AddMethod(states, "MoveNext", MethodAttributes.Private, Game.Boolean);
 		SetBody(MoveNext, new(CilOpCodes.Ldc_I4_0), new(CilOpCodes.Ret));
 		SetBody(Fixture.AddMethod(states, "get_Current", MethodAttributes.Private, Game.Int32), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, Current.Definition), new(CilOpCodes.Ret));
-		SetBody(Fixture.AddMethod(states, "Dispose", MethodAttributes.Private, null), new CilInstruction(CilOpCodes.Ret));
+		TypeDefinition disposable = new("System", "IDisposable", TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract, null);
+		core.TopLevelTypes.Add(disposable);
+		MethodDefinition declared = new("Dispose", MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual, MethodSignature.CreateInstance(core.CorLibTypeFactory.Void));
+		disposable.Methods.Add(declared);
+		states.Interfaces.Add(new InterfaceImplementation(disposable));
+		ManagedMethod dispose = Fixture.AddMethod(states, "System.IDisposable.Dispose", MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final, null);
+		SetBody(dispose, new CilInstruction(CilOpCodes.Ret));
+		states.MethodImplementations.Add(new MethodImplementation(declared, dispose.Definition));
 		Start = Fixture.Define(Game.Unit, "Count", MethodAttributes.Public, Enumerator, [Game.Int32], (t, r) => Create(t, r, t.Argument(0, Game.Unit), t.Argument(1, Game.Int32)));
 	}
 
