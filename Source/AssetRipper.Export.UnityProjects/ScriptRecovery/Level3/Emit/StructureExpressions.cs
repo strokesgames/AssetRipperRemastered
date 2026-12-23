@@ -23,6 +23,8 @@ internal sealed class StructureExpressions
 	private readonly MemoryExpressions memory;
 	private readonly ITypeLayout? types;
 	private readonly Dictionary<Term, ImmutableArray<(ManagedMethod Constructor, ImmutableArray<Term> Arguments)>> constructions = [];
+	private readonly Dictionary<Term, (LocalValues Locals, int Version, (ManagedMethod, ImmutableArray<Term>)? Choice)> choices = [];
+	private bool isInterrupted;
 	private readonly HashSet<Term> constructing = [];
 
 	/// <param name="builder">Computes everything else.</param>
@@ -109,17 +111,31 @@ internal sealed class StructureExpressions
 			// The default value needs no constructor.
 			return null;
 		}
+		if (choices.TryGetValue(value, out (LocalValues Locals, int Version, (ManagedMethod, ImmutableArray<Term>)? Choice) known) && known.Locals == builder.Locals && known.Version == builder.Locals.Version)
+		{
+			return known.Choice;
+		}
 		if (!constructing.Add(value))
 		{
 			// The structure would be an argument of its own constructor, for example of one that copies a structure.
+			isInterrupted = true;
 			return null;
 		}
+		bool wasInterrupted = isInterrupted;
+		isInterrupted = false;
 		try
 		{
-			return ChooseConstructor(value, type, types);
+			(ManagedMethod, ImmutableArray<Term>)? choice = ChooseConstructor(value, type, types);
+			if (!isInterrupted)
+			{
+				// Every try writes the operands once, and those try their own operands. Without this, each level would double the work.
+				choices[value] = (builder.Locals, builder.Locals.Version, choice);
+			}
+			return choice;
 		}
 		finally
 		{
+			isInterrupted |= wasInterrupted;
 			constructing.Remove(value);
 		}
 	}

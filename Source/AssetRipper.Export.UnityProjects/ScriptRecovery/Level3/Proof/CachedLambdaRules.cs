@@ -22,10 +22,12 @@ internal static class CachedLambdaRules
 	/// <summary>
 	/// Describes the first use that a compiler would not write, or returns null.
 	/// </summary>
-	public static string? FindProblem(CilMethodBody body)
+	/// <param name="method">The method. The class of the fields itself may use them, because nobody sees its source.</param>
+	/// <param name="body">Its IL.</param>
+	public static string? FindProblem(MethodDefinition method, CilMethodBody body)
 	{
 		CilInstructionCollection code = body.Instructions;
-		if (!code.Any(IsMember))
+		if ((method is { IsStatic: true, IsConstructor: true, DeclaringType: { } type } && SourceNames.IsLambdaHolder(type)) || !code.Any(IsMember))
 		{
 			return null;
 		}

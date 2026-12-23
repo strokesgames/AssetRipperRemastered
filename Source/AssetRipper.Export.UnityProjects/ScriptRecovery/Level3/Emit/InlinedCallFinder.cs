@@ -110,8 +110,9 @@ internal sealed class InlinedCallFinder
 		{
 			HiddenMember place = open.Count > 0 ? open.Dequeue() : places.Current;
 			InlinedCode? code = FindBest(method, calls, rules, place);
-			// A getter only explains the value, but a method with a single test does not say more than that.
-			if ((code is null || code.Start == code.End) && FindBestRegion(method, calls, rules, place) is { } region && (code is null || region.BlockCount > 1))
+			// A getter only explains the value, but a method that leaves everything else as it is does not say more than that.
+			if ((code is null || code.Start == code.End) && FindBestRegion(method, calls, rules, place) is { } region
+				&& (code is null || region.BlockCount > 1 || HiddenMember.FindAll(model, rules, region.Method).Count() + 1 < HiddenMember.FindAll(model, rules, method).Count()))
 			{
 				return region.Method;
 			}

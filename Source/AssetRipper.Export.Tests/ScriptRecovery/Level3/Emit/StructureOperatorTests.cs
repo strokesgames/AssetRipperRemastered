@@ -78,6 +78,26 @@ internal class StructureOperatorTests
 		await Assert.That(source).IsEqualTo("return P_0 + P_1 * P_2;");
 	}
 
+	/// <summary>
+	/// <c>a - b * 3 - b * 4 - ..</c>: every level tries its operands, but only once.
+	/// </summary>
+	[Test]
+	public async Task ALongSumIsNotTooMuchWork()
+	{
+		const int Count = 24;
+		string source = Print((t, i) =>
+		{
+			Term sum = Part(t, 1, i);
+			for (int n = 0; n < Count; n++)
+			{
+				sum = Compute(t, TermKind.FloatSubtract, sum, Compute(t, TermKind.FloatMultiply, Part(t, 2, i), Float(t, n + 3)));
+			}
+			return sum;
+		});
+
+		await Assert.That(source).IsEqualTo($"return P_0{string.Concat(Enumerable.Range(3, Count).Select(n => $" - P_1 * {n}f"))};");
+	}
+
 	[Test]
 	public async Task AConstantCanBeOneOperand()
 	{

@@ -19,6 +19,11 @@ internal sealed class LocalValues
 	/// <summary>
 	/// Starts without any value.
 	/// </summary>
+	/// <summary>
+	/// Changes whenever another value is in a local.
+	/// </summary>
+	public int Version { get; private set; }
+
 	public LocalValues()
 	{
 	}
@@ -47,6 +52,7 @@ internal sealed class LocalValues
 		{
 			holders.RemoveAll(h => h.Local == local);
 		}
+		Version++;
 		Add(value, local, []);
 	}
 
@@ -126,5 +132,6 @@ internal sealed class LocalValues
 			locals.Add(key, holders);
 		}
 		holders.Add((local, path));
+		Version++;
 	}
 }

@@ -168,8 +168,27 @@ internal class CachedLambdaTests
 			change(code);
 			CilMethodBody body = new();
 			body.Instructions.AddRange(code);
-			return CachedLambdaRules.FindProblem(body);
+			return CachedLambdaRules.FindProblem(run.Definition, body);
 		}
+	}
+
+	/// <summary>
+	/// <c>static &lt;&gt;c() { &lt;&gt;9 = new &lt;&gt;c(); }</c>
+	/// </summary>
+	[Test]
+	public async Task TheClassItselfFillsItsField()
+	{
+		ManagedMethod create = fixture.AddMethod(holder.Definition!, ".ctor", MethodAttributes.Public, null);
+		ManagedMethod initialize = fixture.AddMethod(holder.Definition!, ".cctor", MethodAttributes.Private | MethodAttributes.Static, null);
+		LiftedMethod method = EmissionFixture.Lift(initialize, (t, r) =>
+		{
+			Term created = r.Allocate(0, holder);
+			r.Call(0, create, [created]);
+			r.Store(0, t.FieldAddress(null, instance), holder, created);
+			return null;
+		});
+
+		await Assert.That(Check(method)).IsEqualTo("None");
 	}
 
 	private string Check(LiftedMethod method)

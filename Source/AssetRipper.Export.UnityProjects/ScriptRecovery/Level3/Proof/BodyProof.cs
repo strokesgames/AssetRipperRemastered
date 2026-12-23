@@ -116,7 +116,7 @@ internal sealed class BodyProof
 				return CheckResult.Rejected(ProofObligation.ValidBody, $"instruction {i} is never reached");
 			}
 		}
-		if ((ClosureRules.FindProblem(code.Body) ?? CachedLambdaRules.FindProblem(code.Body) ?? IteratorStartRules.FindProblem(method.Method.Definition, code.Body)) is { } closure)
+		if ((ClosureRules.FindProblem(code.Body) ?? CachedLambdaRules.FindProblem(method.Method.Definition, code.Body) ?? IteratorStartRules.FindProblem(method.Method.Definition, code.Body)) is { } closure)
 		{
 			nameProblem ??= CheckResult.Rejected(ProofObligation.AccessibleMembers, closure);
 		}

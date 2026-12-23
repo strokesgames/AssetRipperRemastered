@@ -210,6 +210,39 @@ internal class InlinedRegionTests
 	}
 
 	/// <summary>
+	/// <c>int Read() { if (pointer == 0) { return 0; } return amount; }</c> has only one test, but it explains the second field, too.
+	/// </summary>
+	[Test]
+	public async Task AMethodThatExplainsMoreMembersIsPreferredToAGetter()
+	{
+		ManagedField amount = fixture.AddField(handle.Definition!, "amount", Game.Int32, FieldAttributes.Private);
+		fixture.Define(handle, "GetPointer", MethodAttributes.Public, Game.Int64, [], (t, r) => r.Load(t.FieldAddress(t.Argument(0, handle), pointer), Game.Int64));
+		ManagedMethod read = fixture.AddMethod(handle.Definition!, "Read", MethodAttributes.Public, Game.Int32);
+		fixture.Meanings[read] = new CalleeMeaning(CreateRead(read, 0));
+		string source = fixture.Print(CreateRead(fixture.AddMethod("Run", Game.Int32, handle), 1));
+
+		await Assert.That(source).IsEqualTo("return P_0.Read();");
+
+		LiftedMethod CreateRead(ManagedMethod method, int argument)
+		{
+			TermFactory terms = new(EngineLimits.Default);
+			Term self = terms.Argument(argument, handle);
+			return Create(method, terms,
+				Block(method, terms, 0, [], r =>
+				{
+					r.CheckNotNull(0, self);
+					return BlockExit.Branch(terms.Truncate(IsPointerSet(terms, r, self), 1), new BlockEdge(2, []), new BlockEdge(1, []));
+				}),
+				Block(method, terms, 1, [], r => BlockExit.Return(terms.Constant(0, 32))),
+				Block(method, terms, 2, [], r =>
+				{
+					r.CheckNotNull(0, self);
+					return BlockExit.Return(r.Load(terms.FieldAddress(self, amount), Game.Int32));
+				}));
+		}
+	}
+
+	/// <summary>
 	/// <c>bool Equals(object other) { if (pointer == 0) { return other == null; } return other != null; }</c> is the same as <c>GetPointer() == 0</c> if
 	/// the other object is null, but nobody would write that.
 	/// </summary>
