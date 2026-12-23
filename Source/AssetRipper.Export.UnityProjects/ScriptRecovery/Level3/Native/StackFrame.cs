@@ -269,14 +269,14 @@ internal sealed class StackFrame
 	/// The offsets of neighboring bytes that belong to the same value, from the lower end of the frame. A value that is put together from
 	/// others counts as those, because a compiler copies several fields of a structure at once.
 	/// </summary>
-	/// <param name="dividesValues">Whether a value that is put together from others counts as those.</param>
-	public List<(int Start, int End)> GetRuns(bool dividesValues = true)
+	/// <param name="dividesVectors">Whether a vector counts as its numbers, too.</param>
+	public List<(int Start, int End)> GetRuns(bool dividesVectors = true)
 	{
 		List<(int Start, int End)> runs = new(pieces.Count);
 		foreach (Piece piece in pieces)
 		{
 			int start = piece.Start;
-			if (dividesValues && piece.Value.Kind is TermKind.Concat)
+			if (piece.Value.Kind is TermKind.Concat && (dividesVectors || !IsVector(piece.Value)))
 			{
 				// The most significant part comes first.
 				int bit = 0;
@@ -294,6 +294,15 @@ internal sealed class StackFrame
 			runs.Add((start, piece.End));
 		}
 		return runs;
+	}
+
+	/// <summary>
+	/// Whether a value that is put together from others can be one value behind a branch. A structure cannot if it has a reference or bytes
+	/// between its fields that nobody defines, and its integers are read one by one.
+	/// </summary>
+	private static bool IsVector(Term value)
+	{
+		return !value.Contains(TermContents.Inexpressible) && value.Arguments.All(a => a.Type is null or { Kind: ManagedTypeKind.Float });
 	}
 
 	/// <summary>

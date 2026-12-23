@@ -1,3 +1,4 @@
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Terms;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
@@ -136,6 +137,22 @@ internal class StackFrameTests
 			await Assert.That(frame.GetRuns().SequenceEqual([(-0x20, -0x1C), (-0x1C, -0x1A), (-0x1A, -0x14), (-0x14, -0x0C), (-0x0C, -8)])).IsTrue();
 			await Assert.That(frame.GetValues().SequenceEqual([wide, narrow, over, next])).IsTrue().Because("each value counts once");
 		}
+	}
+
+	/// <summary>
+	/// A structure that is copied with one instruction is read field by field behind a branch: one with a reference, one with undefined
+	/// bytes between a <see cref="bool"/> and a number as in <c>float?</c>, and one with two integers.
+	/// </summary>
+	[Test]
+	public async Task AStructureIsAlwaysDivided()
+	{
+		SampleGame game = new();
+		StackFrame frame = new(0, 8);
+		frame.Store(-0x30, terms.Concat(terms.Unknown(64), terms.StringLiteral("name")));
+		frame.Store(-0x20, terms.Concat(terms.Unknown(32), terms.Undefined(24), terms.Unknown(8)));
+		frame.Store(-0x18, terms.Concat(terms.Argument(1, game.Int32), terms.Argument(0, game.Int32)));
+
+		await Assert.That(frame.GetRuns(false).SequenceEqual([(-0x30, -0x28), (-0x28, -0x20), (-0x20, -0x1F), (-0x1F, -0x1C), (-0x1C, -0x18), (-0x18, -0x14), (-0x14, -0x10)])).IsTrue();
 	}
 
 	/// <summary>
