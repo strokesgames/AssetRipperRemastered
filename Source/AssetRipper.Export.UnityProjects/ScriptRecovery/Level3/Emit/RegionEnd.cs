@@ -205,7 +205,7 @@ internal sealed class RegionEnd
 	{
 		LiftedBlock rest = ends[0].Walk.Block;
 		int start = ends[0].Walk.Effect;
-		EffectRecorder original = new(terms, rest.Index, rest.KnownNonNull, rest.InitializedClasses, rest.KnownConditions);
+		EffectRecorder original = EffectRecorder.Start(terms, rest);
 		foreach (Effect effect in rest.Effects.Take(start))
 		{
 			EffectRepetition.Repeat(original, effect, effect.Arguments);

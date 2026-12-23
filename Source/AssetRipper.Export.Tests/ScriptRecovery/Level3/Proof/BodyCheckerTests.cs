@@ -90,6 +90,26 @@ internal class BodyCheckerTests
 		}
 	}
 
+	/// <summary>
+	/// <c>return x ? (double)y : z;</c>. Each way alone is right if they meet before the conversion, but the runtime would then take the bits of
+	/// one number for another kind of number.
+	/// </summary>
+	[Test]
+	public async Task WaysOnlyMeetWithTheSameKindsOfValues()
+	{
+		ManagedType real = game.FindSystemType("Double");
+		ManagedMethod method = Samples.AddMethod("Mix", real, game.Boolean, game.Int64, real);
+		ProofSample sample = ProofSamples.OneBlock(method, (t, r) => t.IfThenElse(t.IsZero(t.Argument(0, game.Boolean)), t.Argument(2, real), t.ConvertIntegerToFloat(true, t.Argument(1, game.Int64), 64)),
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Brfalse_S, 5), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Conv_R8), new(CilOpCodes.Br_S, 6), new(CilOpCodes.Ldarg_2), new(CilOpCodes.Ret));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Check(sample).Detail).IsNull();
+			await Reject(ProofObligation.ValidBody, "different values are on the stack at instruction 5", sample,
+				[new(CilOpCodes.Ldarg_0), new(CilOpCodes.Brfalse_S, 4), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Br_S, 5), new(CilOpCodes.Ldarg_2), new(CilOpCodes.Conv_R8), new(CilOpCodes.Ret)]);
+		}
+	}
+
 	[Test]
 	public async Task ANumberIsNoBool()
 	{

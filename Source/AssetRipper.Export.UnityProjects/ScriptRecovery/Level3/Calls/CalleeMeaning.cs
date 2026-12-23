@@ -92,7 +92,7 @@ internal sealed class CalleeMeaning
 
 	private ImmutableArray<Term?> FindMemories(LiftedBlock block)
 	{
-		EffectRecorder recorder = new(Method.Terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		EffectRecorder recorder = EffectRecorder.Start(Method.Terms, block);
 		ImmutableArray<Term?>.Builder memories = ImmutableArray.CreateBuilder<Term?>(block.Effects.Length + 1);
 		memories.Add(recorder.Memory);
 		Term last = recorder.Memory;

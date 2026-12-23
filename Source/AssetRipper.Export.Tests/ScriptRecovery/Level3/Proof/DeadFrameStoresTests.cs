@@ -107,6 +107,39 @@ internal class DeadFrameStoresTests
 	}
 
 	/// <summary>
+	/// <c>ref int place = ref Find(ref x); x = 5; Read(ref place);</c>, where nobody knows whether the place is <c>x</c>.
+	/// </summary>
+	[Test]
+	public async Task AnAddressThatAMethodReturnsCanLeadToTheVariable()
+	{
+		ManagedType reference = Game.Model.GetByReferenceType(Game.Int32);
+		ManagedMethod find = fixture.AddMethod(Game.Unit.Definition!, "Find", MethodAttributes.Public | MethodAttributes.Static, reference, reference);
+		EffectRecorder recorder = new(terms, 1, [], []);
+		Term place = terms.Symbol(1, 0, 64, reference);
+		LiftedBlock reader = new(1, 0, [place], [], [], [], BlockExit.Return(recorder.Load(place, Game.Int32)));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Count(Block(0, BlockExit.Return(null), r =>
+			{
+				Term found = r.Call(0, find, [First])!;
+				Store(r, First, 5);
+				r.Call(0, read, [found]);
+			}))).IsEqualTo(1);
+			await Assert.That(Count(Block(0, BlockExit.Return(null), r =>
+			{
+				r.Call(0, find, [First]);
+				Store(r, First, 5);
+			}))).IsEqualTo(0);
+			await Assert.That(Count(Block(0, BlockExit.Jump(new BlockEdge(1, [terms.Result(0, 0, reference)])), r =>
+			{
+				r.Call(0, find, [First]);
+				Store(r, First, 5);
+			}), reader)).IsEqualTo(1);
+		}
+	}
+
+	/// <summary>
 	/// In a loop, the start of the block comes after its end.
 	/// </summary>
 	[Test]

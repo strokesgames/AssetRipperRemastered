@@ -125,7 +125,7 @@ internal static class SharedTails
 	private static bool TryAppend(TermFactory terms, LiftedBlock[] blocks, int source, int index)
 	{
 		LiftedBlock block = blocks[source];
-		BlockReplay replay = new(terms, source, (block.KnownNonNull, block.InitializedClasses, block.KnownConditions));
+		BlockReplay replay = new(terms, source, (block.KnownNonNull, block.InitializedClasses, block.KnownConditions), block.Handler is not null);
 		if (!replay.TryAppend(block, [.. block.Parameters], null) || !replay.TryAppend(blocks[index], [.. block.Exit.Edges[0].Arguments.Select(replay.Resolve)], null))
 		{
 			return false;

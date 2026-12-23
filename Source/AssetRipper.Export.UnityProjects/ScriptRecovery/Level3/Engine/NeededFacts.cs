@@ -434,7 +434,7 @@ internal sealed class NeededFacts
 
 	private EffectRecorder Start(LiftedBlock block)
 	{
-		return new EffectRecorder(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		return EffectRecorder.Start(terms, block);
 	}
 
 	private LiftedMethod CreateMethod()

@@ -252,7 +252,7 @@ internal sealed class FinallyCopies
 	/// </summary>
 	private Term GetLastMemory(LiftedBlock block)
 	{
-		EffectRecorder recorder = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		EffectRecorder recorder = EffectRecorder.Start(terms, block);
 		foreach (Effect effect in block.Effects)
 		{
 			EffectRepetition.Repeat(recorder, effect, effect.Arguments);

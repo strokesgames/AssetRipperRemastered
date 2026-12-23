@@ -35,8 +35,8 @@ internal sealed class CallInsertion
 		variables = method.Variables;
 		block = method.Blocks[code.Block];
 		this.code = code;
-		original = new EffectRecorder(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
-		changed = new EffectRecorder(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		original = EffectRecorder.Start(terms, block);
+		changed = EffectRecorder.Start(terms, block);
 		HashSet<Term> visited = [];
 		foreach (Term value in block.Effects.SelectMany(e => e.Arguments).Concat(GetExitValues(block.Exit)).Concat(code.Arguments))
 		{

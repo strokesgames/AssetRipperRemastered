@@ -16,6 +16,12 @@ internal sealed class IlCode
 	private readonly ImmutableArray<ImmutableArray<int>> targets;
 
 	/// <summary>
+	/// What is on the evaluation stack at the targets of branches, as far as a way has come there.
+	/// </summary>
+	private readonly Dictionary<int, ImmutableArray<IlStackEntry>> shapes = [];
+	private readonly HashSet<int> joins;
+
+	/// <summary>
 	/// The body.
 	/// </summary>
 	public CilMethodBody Body { get; }
@@ -62,9 +68,31 @@ internal sealed class IlCode
 		{
 			throw IlEvaluationException.Invalid("a branch into an instruction with a prefix");
 		}
+		joins = [.. targets.SelectMany(t => t)];
 		offsets.Add(offset, Instructions.Length);
 		Regions = new IlRegions(body, l => FindIndex(l, indices, offsets) ?? throw IlEvaluationException.Invalid("a block without an end"));
 		CheckControl();
+	}
+
+	/// <summary>
+	/// Notes that a way has come to an instruction. All ways that meet there must have the same kinds of values on the stack.
+	/// </summary>
+	/// <remarks>
+	/// Each way is evaluated on its own and can be right on its own. But the runtime translates the instructions behind the meeting point only
+	/// once, so a number of one way would be read as the bits of another kind of number there.
+	/// </remarks>
+	/// <exception cref="IlEvaluationException">An earlier way had something else on the stack.</exception>
+	public void Arrive(int index, IlState state)
+	{
+		if (!joins.Contains(index))
+		{
+			return;
+		}
+		ImmutableArray<IlStackEntry> shape = state.GetShape();
+		if (!shapes.TryAdd(index, shape) && !shape.SequenceEqual(shapes[index]))
+		{
+			throw IlEvaluationException.Invalid($"different values are on the stack at instruction {index}");
+		}
 	}
 
 	/// <summary>

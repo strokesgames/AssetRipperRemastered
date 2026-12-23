@@ -195,7 +195,7 @@ internal sealed class MachineWalk
 	private string? RepeatEffects()
 	{
 		// This one gives the block the numbers that the lifter gave it.
-		EffectRecorder original = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		EffectRecorder original = EffectRecorder.Start(terms, block);
 		values.Set(original.Memory, recorder.Memory);
 		foreach (Effect effect in block.Effects)
 		{

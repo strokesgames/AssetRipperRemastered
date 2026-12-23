@@ -57,6 +57,10 @@ internal sealed class IlCalls
 		{
 			context.Trace.ConstructorCalls.Add(new IlConstructorCall(method, arguments, context.Recorder.Effects.Count, hasBranchBefore));
 		}
+		if (method.IsInstanceConstructor && method.Owner.Kind is ManagedTypeKind.Struct)
+		{
+			NoteFilledVariable(arguments[0]);
+		}
 		if (EmissionRules.GetInitializedClass(state.Method, method) is { } type)
 		{
 			context.Recorder.InitializeClass(index, type);
@@ -171,6 +175,7 @@ internal sealed class IlCalls
 		else
 		{
 			address = FindTarget(state, index, constructor, arguments);
+			NoteFilledVariable(address);
 		}
 		IlExit? exit = CallDirectly(state, index, constructor, [address, .. arguments]);
 		if (exit is null)
@@ -178,6 +183,18 @@ internal sealed class IlCalls
 			state.Push(context.FromLocation(context.Memory.Load(address, type), type));
 		}
 		return exit;
+	}
+
+	/// <summary>
+	/// Notes that a constructor works on a variable of the frame. In the source, the variable only gets the new structure when the constructor
+	/// is done, however the IL says it. So if the constructor throws, a handler must not look at the variable.
+	/// </summary>
+	private void NoteFilledVariable(Term address)
+	{
+		if (context.Recorder.Way is { } way && VariableUse.FindVariable(address) is { } variable && variable < IlEvaluator.PrivateVariableStart)
+		{
+			context.Trace.FilledVariables.Add((variable, way));
+		}
 	}
 
 	/// <summary>

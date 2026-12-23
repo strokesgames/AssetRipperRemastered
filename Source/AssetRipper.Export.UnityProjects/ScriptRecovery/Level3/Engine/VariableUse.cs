@@ -13,7 +13,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 internal sealed class VariableUse
 {
 	private readonly ImmutableArray<int> variables;
-	private readonly bool isUnknown;
+
+	/// <summary>
+	/// Whether the step gets an address of which nobody knows where it leads, or something that can contain one.
+	/// </summary>
+	public bool IsUnknown { get; }
 
 	/// <summary>
 	/// The use of a step that gets no address.
@@ -23,7 +27,7 @@ internal sealed class VariableUse
 	private VariableUse(ImmutableArray<int> variables, bool isUnknown)
 	{
 		this.variables = variables;
-		this.isUnknown = isUnknown;
+		IsUnknown = isUnknown;
 	}
 
 	/// <summary>
@@ -31,7 +35,7 @@ internal sealed class VariableUse
 	/// </summary>
 	public bool CanChange(int variable)
 	{
-		return isUnknown || variables.Contains(variable);
+		return IsUnknown || variables.Contains(variable);
 	}
 
 	/// <summary>

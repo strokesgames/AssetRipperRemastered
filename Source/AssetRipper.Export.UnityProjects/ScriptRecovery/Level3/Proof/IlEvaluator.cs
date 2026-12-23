@@ -95,6 +95,7 @@ internal sealed class IlEvaluator
 				throw new StubException(StubReason.WorkLimit);
 			}
 			visited?.Add(index);
+			state.Code.Arrive(index, state);
 			if (!state.Code.Regions.All.IsEmpty)
 			{
 				if (state.StackDepth > 0 && state.Code.Regions.All.Any(r => r.Start == index))

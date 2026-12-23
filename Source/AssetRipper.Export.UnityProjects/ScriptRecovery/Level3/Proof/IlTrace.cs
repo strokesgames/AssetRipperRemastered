@@ -21,4 +21,9 @@ internal sealed class IlTrace
 	/// The methods whose calls were skipped because the witness says that they do nothing.
 	/// </summary>
 	public List<ManagedMethod> SkippedCalls { get; } = [];
+
+	/// <summary>
+	/// The variables of the frame that a constructor fills in a <c>try</c> block, and where its exception would go.
+	/// </summary>
+	public List<(int Variable, ExceptionWay Way)> FilledVariables { get; } = [];
 }

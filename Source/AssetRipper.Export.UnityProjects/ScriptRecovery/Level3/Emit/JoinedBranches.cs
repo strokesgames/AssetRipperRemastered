@@ -121,7 +121,7 @@ internal sealed class JoinedBranches
 
 	private BlockReplay Start(LiftedBlock block)
 	{
-		BlockReplay replay = new(terms, block.Index, (block.KnownNonNull, block.InitializedClasses, block.KnownConditions));
+		BlockReplay replay = new(terms, block.Index, (block.KnownNonNull, block.InitializedClasses, block.KnownConditions), block.Handler is not null);
 		replay.TryAppend(block, [.. block.Parameters], null);
 		return replay;
 	}
@@ -200,7 +200,7 @@ internal sealed class JoinedBranches
 		}
 		ImmutableArray<Term> nonNull = [.. block.KnownNonNull.Select(t => terms.Substitute(t, start))];
 		ImmutableArray<Term> conditions = [.. block.KnownConditions.Select(t => terms.Substitute(t, start))];
-		BlockReplay replay = new(terms, index, (nonNull, block.InitializedClasses, conditions));
+		BlockReplay replay = new(terms, index, (nonNull, block.InitializedClasses, conditions), block.Handler is not null);
 		replay.TryAppend(block, parameters, null);
 		BlockExit exit = replay.Resolve(block.Exit);
 		exit = BlockReplay.Create(exit.Kind, exit.Value, [.. exit.Edges.Select(e => e with { Target = numbers.IndexOf(e.Target) })]);

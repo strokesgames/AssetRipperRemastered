@@ -158,6 +158,10 @@ internal sealed class BodyProof
 		{
 			return handlerProblem;
 		}
+		if (FindHalfWrittenVariable(context.Trace, walk) is { } variable)
+		{
+			return CheckResult.Rejected(ProofObligation.SameHandlers, $"a constructor that throws has already changed variable {variable}");
+		}
 		if (walk.HasThrown)
 		{
 			// There is no exception handler, so this is how the method ends on both sides.
@@ -319,6 +323,21 @@ internal sealed class BodyProof
 			&& FindWrongHandler(conditions, (MachineExceptionWay?)walk.EndWay, (IlExceptionWay?)exit.Way) is { } endProblem
 				? CheckResult.Rejected(ProofObligation.SameHandlers, endProblem)
 				: null;
+	}
+
+	/// <summary>
+	/// A variable that a handler reads although the constructor that throws has worked on it, or null. The source still has the old value there.
+	/// </summary>
+	private int? FindHalfWrittenVariable(IlTrace trace, MachineWalk walk)
+	{
+		foreach ((int variable, ExceptionWay way) in trace.FilledVariables.Where(f => walk.Ways.Any(w => ExceptionWay.AreSame(w.Actual, f.Way))))
+		{
+			if (witness.CutPoints.Any(c => c.Instruction == ((IlExceptionWay)way).Dispatch && DeadFrameStores.IsUsedFrom(method, c.Block, variable)))
+			{
+				return variable;
+			}
+		}
+		return null;
 	}
 
 	private string? FindWrongHandler(PathConditions conditions, MachineExceptionWay? expected, IlExceptionWay? actual)

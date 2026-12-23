@@ -63,8 +63,8 @@ internal static class InitializerCopies
 	/// </summary>
 	private static LiftedBlock Copy(TermFactory terms, LiftedBlock block, HashSet<Term> shared)
 	{
-		EffectRecorder original = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
-		EffectRecorder changed = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		EffectRecorder original = EffectRecorder.Start(terms, block);
+		EffectRecorder changed = EffectRecorder.Start(terms, block);
 		Dictionary<Term, Term> values = [];
 		Dictionary<Term, (Effect Call, object? User)> calls = [];
 		foreach (Effect effect in block.Effects)

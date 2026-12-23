@@ -80,6 +80,14 @@ internal sealed class IlState
 	}
 
 	/// <summary>
+	/// What kind of values are on the evaluation stack.
+	/// </summary>
+	public ImmutableArray<IlStackEntry> GetShape()
+	{
+		return [.. stack.Select(v => new IlStackEntry(v.Kind, v.Kind is IlStackKind.Struct or IlStackKind.ByReference ? v.Type : null))];
+	}
+
+	/// <summary>
 	/// Removes everything from the evaluation stack.
 	/// </summary>
 	public void ClearStack()

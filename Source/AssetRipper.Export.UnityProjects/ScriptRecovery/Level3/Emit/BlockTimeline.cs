@@ -65,7 +65,7 @@ internal sealed class BlockTimeline
 		}
 		Term[] variables = [.. loads.Where(l => VariableUse.FindVariable(l.Arguments[1]) is not null)];
 		ILookup<Term, Term> loadsByEpoch = loads.Except(variables).ToLookup(l => GetEpoch(l.Arguments[0]));
-		recorder = new EffectRecorder(Terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		recorder = EffectRecorder.Start(Terms, block);
 		Term? lastMemory = null;
 		for (int position = 0; position <= End + 1; position++)
 		{

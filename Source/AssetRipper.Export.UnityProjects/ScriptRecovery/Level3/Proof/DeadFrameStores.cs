@@ -21,6 +21,9 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 /// Nobody can see such a store, so leaving it out changes nothing. It is only done for variables that no local stands for. In the source,
 /// a store to a local of its own can be there although nothing needs it.
 /// </para>
+/// <para>
+/// A method can return the address that it got. Whoever uses an address of unknown origin could read any variable.
+/// </para>
 /// </remarks>
 internal static class DeadFrameStores
 {
@@ -36,7 +39,7 @@ internal static class DeadFrameStores
 		{
 			return method;
 		}
-		HashSet<int>[] read = [.. method.Blocks.Select(FindUses)];
+		HashSet<int>[] read = [.. method.Blocks.Select(b => FindUses(b, variables))];
 		LiftedBlock[] blocks = [.. method.Blocks];
 		bool isChanged = false;
 		for (int i = 0; i < blocks.Length; i++)
@@ -54,6 +57,14 @@ internal static class DeadFrameStores
 			}
 		}
 		return isChanged ? new LiftedMethod(method.Method, method.Terms, method.Variables, [.. blocks], method.Types) : method;
+	}
+
+	/// <summary>
+	/// Whether a method needs what is in a variable when a block starts, or hands out its address from there on.
+	/// </summary>
+	public static bool IsUsedFrom(LiftedMethod method, int block, int variable)
+	{
+		return GetReachable(method, block).Append(block).Any(b => FindUses(method.Blocks[b], new HashSet<int> { variable }).Contains(variable));
 	}
 
 	/// <summary>
@@ -78,7 +89,7 @@ internal static class DeadFrameStores
 				// Otherwise the method could throw before it does that, and the handler finds the old value.
 				used.ExceptWith(GetAssigned(effect));
 			}
-			Add(effect, used, visited);
+			Add(effect, variables, used, visited);
 			kept.Push(effect);
 		}
 		return [.. kept];
@@ -87,19 +98,19 @@ internal static class DeadFrameStores
 	/// <summary>
 	/// The variables whose content a block needs from outside, or whose address it uses.
 	/// </summary>
-	private static HashSet<int> FindUses(LiftedBlock block)
+	private static HashSet<int> FindUses(LiftedBlock block, IReadOnlySet<int> variables)
 	{
 		HashSet<int> used = [];
 		HashSet<Term> visited = [];
 		foreach (Effect effect in block.Effects)
 		{
-			Add(effect, used, visited);
+			Add(effect, variables, used, visited);
 		}
 		AddExit(block, used, visited);
 		HashSet<Term> loads = [];
 		foreach (Term value in block.Effects.SelectMany(e => e.Arguments).Concat(GetValues(block)))
 		{
-			AddLoads(value, used, loads);
+			AddLoads(value, variables, used, loads);
 		}
 		return used;
 	}
@@ -126,8 +137,12 @@ internal static class DeadFrameStores
 		}
 	}
 
-	private static void Add(Effect effect, HashSet<int> used, HashSet<Term> visited)
+	private static void Add(Effect effect, IReadOnlySet<int> variables, HashSet<int> used, HashSet<Term> visited)
 	{
+		if (effect is { Kind: EffectKind.Call or EffectKind.VirtualCall, Method: { } method } && VariableUse.Find(method, effect.Arguments).IsUnknown)
+		{
+			used.UnionWith(variables);
+		}
 		bool isStore = effect.Kind is EffectKind.Store && FindVariable(effect.Arguments[0]) is not null;
 		HashSet<int> assigned = GetAssigned(effect);
 		foreach (Term argument in isStore ? effect.Arguments.RemoveAt(0) : effect.Arguments)
@@ -196,19 +211,26 @@ internal static class DeadFrameStores
 	/// <summary>
 	/// Adds the variables from which a value is loaded.
 	/// </summary>
-	private static void AddLoads(Term value, HashSet<int> used, HashSet<Term> visited)
+	private static void AddLoads(Term value, IReadOnlySet<int> variables, HashSet<int> used, HashSet<Term> visited)
 	{
 		if (!visited.Add(value))
 		{
 			return;
 		}
-		if (value.Kind is TermKind.Load && FindVariable(value.Arguments[1]) is { } variable)
+		if (value.Kind is TermKind.Load)
 		{
-			used.Add(variable);
+			if (FindVariable(value.Arguments[1]) is { } variable)
+			{
+				used.Add(variable);
+			}
+			else if (MemoryRules.Split(value.Arguments[1]).Root.Kind is not (TermKind.Argument or TermKind.FieldAddress or TermKind.ElementAddress or TermKind.BoxedValueAddress))
+			{
+				used.UnionWith(variables);
+			}
 		}
 		foreach (Term argument in value.Arguments)
 		{
-			AddLoads(argument, used, visited);
+			AddLoads(argument, variables, used, visited);
 		}
 	}
 

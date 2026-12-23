@@ -148,7 +148,7 @@ internal sealed class CalleeReplay
 			if (ChooseEdge(exit, transfer) is not { } edge)
 			{
 				value = exit.Value is null ? null : transfer.Get(exit.Value);
-				return exit.Kind;
+				return exit.Kind is not BlockExitKind.Return && IsVisiblyChanged(places) ? null : exit.Kind;
 			}
 			parameters = [.. edge.Arguments.Select(transfer.Get)];
 			block = method.Blocks[edge.Target];
@@ -177,6 +177,7 @@ internal sealed class CalleeReplay
 				continue;
 			}
 			Term? result;
+			int count = recorder.Effects.Count;
 			if (depth < MaximumDepth && IsReplaced(calls, effect) && summaries.FindMeaning(effect.Method!) is { } inner)
 			{
 				if (FindInnerPlaces(callee, places, effect) is not { } innerPlaces)
@@ -189,12 +190,16 @@ internal sealed class CalleeReplay
 				if (ending is not BlockExitKind.Return)
 				{
 					exception = result;
-					return ending;
+					return IsVisiblyChanged(places) ? null : ending;
 				}
 			}
 			else
 			{
 				result = EffectRepetition.Repeat(recorder, effect, [.. effect.Arguments.Select(transfer.Get)]);
+			}
+			if (IsVisiblyChanged(places) && recorder.Effects.Skip(count).Any(e => e.CanThrow))
+			{
+				return null;
 			}
 			if (effect.Result is not null)
 			{
@@ -203,6 +208,15 @@ internal sealed class CalleeReplay
 			SetMemory(transfer, callee, places, block, i + 1);
 		}
 		return BlockExitKind.Return;
+	}
+
+	/// <summary>
+	/// Whether a handler of the caller would find something in a local that the callee has changed. The evaluation only knows what was there
+	/// before the call.
+	/// </summary>
+	private bool IsVisiblyChanged(IReadOnlyDictionary<int, StructurePlace> places)
+	{
+		return recorder.Way is not null && places.Values.Any(p => p.IsVisiblyChanged);
 	}
 
 	private void SetMemory(TermTransfer transfer, CalleeMeaning callee, IReadOnlyDictionary<int, StructurePlace> places, LiftedBlock block, int position)

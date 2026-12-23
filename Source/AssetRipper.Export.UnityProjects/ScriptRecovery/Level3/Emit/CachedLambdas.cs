@@ -63,7 +63,7 @@ internal static class CachedLambdas
 		{
 			return null;
 		}
-		EffectRecorder recorder = new(method.Terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		EffectRecorder recorder = EffectRecorder.Start(method.Terms, block);
 		foreach (Effect effect in block.Effects)
 		{
 			EffectRepetition.Repeat(recorder, effect, effect.Arguments);

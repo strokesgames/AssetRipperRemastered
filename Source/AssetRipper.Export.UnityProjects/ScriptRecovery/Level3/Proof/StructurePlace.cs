@@ -19,6 +19,7 @@ internal sealed class StructurePlace
 	private readonly ManagedType type;
 	private readonly ImmutableArray<LayoutLeaf> leaves;
 	private readonly Term[] values;
+	private readonly Term[]? visible;
 	private readonly int start;
 
 	/// <summary>
@@ -26,12 +27,19 @@ internal sealed class StructurePlace
 	/// </summary>
 	public Term Value => terms.Aggregate(type, [.. values.AsSpan(start, leaves.Length)]);
 
-	private StructurePlace(TermFactory terms, ManagedType type, ImmutableArray<LayoutLeaf> leaves, Term[] values, int start)
+	/// <summary>
+	/// Whether an exception would show that the local has other values now, wherever this structure is in it. Nobody ever sees a structure whose
+	/// constructor throws.
+	/// </summary>
+	public bool IsVisiblyChanged => visible is not null && !values.SequenceEqual(visible);
+
+	private StructurePlace(TermFactory terms, ManagedType type, ImmutableArray<LayoutLeaf> leaves, Term[] values, Term[]? visible, int start)
 	{
 		this.terms = terms;
 		this.type = type;
 		this.leaves = leaves;
 		this.values = values;
+		this.visible = visible;
 		this.start = start;
 	}
 
@@ -41,13 +49,13 @@ internal sealed class StructurePlace
 	/// <param name="terms">The factory of the method.</param>
 	/// <param name="layout">The parts of structures.</param>
 	/// <param name="type">The type of the structure.</param>
-	/// <param name="value">The structure, or null if all of its parts are zero.</param>
+	/// <param name="value">The structure in a local, or null for a new one, whose parts are all zero.</param>
 	/// <exception cref="StubException">The parts of the type are not known.</exception>
 	public static StructurePlace Create(TermFactory terms, ITypeLayout layout, ManagedType type, Term? value)
 	{
 		ImmutableArray<LayoutLeaf> leaves = layout.GetLeaves(type) ?? throw new StubException(StubReason.UnknownTypeLayout, type.ToString());
 		Term[] values = [.. leaves.Select((l, i) => value is null ? terms.Constant(UInt128.Zero, l.Type.Width) : terms.Member(value, i, l.Type))];
-		return new StructurePlace(terms, type, leaves, values, 0);
+		return new StructurePlace(terms, type, leaves, values, value is null ? null : [.. values], 0);
 	}
 
 	/// <summary>
@@ -100,7 +108,7 @@ internal sealed class StructurePlace
 				return false;
 			}
 		}
-		part = new StructurePlace(terms, path[^1].Type, inner, values, start + first);
+		part = new StructurePlace(terms, path[^1].Type, inner, values, visible, start + first);
 		return true;
 	}
 

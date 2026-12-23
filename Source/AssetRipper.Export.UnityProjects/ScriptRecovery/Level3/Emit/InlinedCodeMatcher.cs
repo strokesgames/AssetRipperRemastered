@@ -445,7 +445,7 @@ internal sealed class InlinedCodeMatcher
 	/// </summary>
 	private EffectRecorder Repeat(int end)
 	{
-		EffectRecorder recorder = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		EffectRecorder recorder = EffectRecorder.Start(terms, block);
 		foreach (Effect effect in block.Effects.Take(end))
 		{
 			EffectRepetition.Repeat(recorder, effect, effect.Arguments);

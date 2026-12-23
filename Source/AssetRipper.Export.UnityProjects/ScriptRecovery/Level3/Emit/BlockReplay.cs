@@ -33,11 +33,13 @@ internal sealed class BlockReplay
 	/// <param name="terms">The factory of the method.</param>
 	/// <param name="index">The number of the new block.</param>
 	/// <param name="start">What is known at its start, in terms of the new block.</param>
-	public BlockReplay(TermFactory terms, int index, (ImmutableArray<Term> NonNull, ImmutableArray<ManagedType> Classes, ImmutableArray<Term> Conditions) start)
+	/// <param name="hasHandler">Whether its exceptions go to a handler.</param>
+	public BlockReplay(TermFactory terms, int index, (ImmutableArray<Term> NonNull, ImmutableArray<ManagedType> Classes, ImmutableArray<Term> Conditions) start, bool hasHandler)
 	{
 		this.terms = terms;
 		values = new TermSubstitution(terms);
 		recorder = new EffectRecorder(terms, index, start.NonNull, start.Classes, start.Conditions);
+		recorder.HasHandler = hasHandler;
 	}
 
 	/// <summary>
@@ -70,7 +72,7 @@ internal sealed class BlockReplay
 		{
 			values.Set(block.Parameters[i], arguments[i]);
 		}
-		EffectRecorder original = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		EffectRecorder original = EffectRecorder.Start(terms, block);
 		values.Set(original.Memory, recorder.Memory);
 		foreach (Effect effect in block.Effects)
 		{

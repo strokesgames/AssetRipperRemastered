@@ -209,7 +209,7 @@ internal sealed class IteratorDispatch
 		Dictionary<Term, Term> values = Bind(target, arguments, terms.Memory(number, 0));
 		ImmutableArray<Term> nonNull = [.. target.KnownNonNull.Select(t => terms.Substitute(t, values))];
 		ImmutableArray<Term> conditions = [.. target.KnownConditions.Select(t => terms.Substitute(t, values)).Where(t => !t.IsConstant)];
-		BlockReplay replay = new(terms, number, (nonNull, target.InitializedClasses, conditions));
+		BlockReplay replay = new(terms, number, (nonNull, target.InitializedClasses, conditions), target.Handler is not null);
 		replay.TryAppend(target, arguments, null);
 		BlockExit exit = replay.Resolve(target.Exit);
 		if (exit.Kind is not BlockExitKind.Jump && Choose(exit, t => t) is { } only)

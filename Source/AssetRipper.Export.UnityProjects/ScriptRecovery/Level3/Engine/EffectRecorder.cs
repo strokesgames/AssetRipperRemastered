@@ -30,7 +30,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 /// For the same reason, no static constructor can tell whether a variable gets its value before or after it. Machine code often
 /// initializes the class of a method first and then fills the variables whose addresses the method gets, while the call itself
 /// initializes the class in IL. So such a store always comes before the class initializations that it directly follows, unless its value
-/// was read after them. A handler could tell the difference if the static constructor throws, but no method with one gets here.
+/// was read after them. Only a handler can tell the difference if the static constructor throws, so the order stays as it is if one of
+/// them leads to a handler.
 /// </para>
 /// <para>
 /// A null check, class initialization or conditional throw that the block already made, or that a fact on entry makes unnecessary, is
@@ -94,6 +95,12 @@ internal sealed class EffectRecorder
 	public ExceptionWay? Way { get; set; }
 
 	/// <summary>
+	/// Whether the exceptions of the whole block go to a handler. Whoever knows the way of each single effect says it with <see cref="Way"/>
+	/// instead.
+	/// </summary>
+	public bool HasHandler { get; set; }
+
+	/// <summary>
 	/// Starts a block.
 	/// </summary>
 	/// <param name="terms">The factory of the method.</param>
@@ -130,6 +137,7 @@ internal sealed class EffectRecorder
 		epochs = [.. other.epochs];
 		results = [.. other.results];
 		Way = other.Way;
+		HasHandler = other.HasHandler;
 	}
 
 	/// <summary>
@@ -148,6 +156,16 @@ internal sealed class EffectRecorder
 	{
 		int ordinal = (int)(result.Value & uint.MaxValue);
 		return ordinal < results.Count && results[ordinal] == result;
+	}
+
+	/// <summary>
+	/// Starts a block that is there already, for example to repeat what it does.
+	/// </summary>
+	public static EffectRecorder Start(TermFactory terms, LiftedBlock block)
+	{
+		EffectRecorder recorder = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		recorder.HasHandler = block.Handler is not null;
+		return recorder;
 	}
 
 	/// <summary>
@@ -239,7 +257,7 @@ internal sealed class EffectRecorder
 				return;
 			}
 			int first = effects.Count;
-			while (first > 0 && effects[first - 1].Kind is EffectKind.ClassInitialization)
+			while (!HasHandler && first > 0 && effects[first - 1] is { Kind: EffectKind.ClassInitialization, Way: null })
 			{
 				first--;
 			}

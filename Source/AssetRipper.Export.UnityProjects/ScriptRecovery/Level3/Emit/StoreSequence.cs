@@ -78,7 +78,7 @@ internal static class StoreSequence
 	private static LiftedBlock SortStores(TermFactory terms, LiftedBlock block)
 	{
 		List<Effect> effects = [];
-		EffectRecorder recorder = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		EffectRecorder recorder = EffectRecorder.Start(terms, block);
 		bool isChanged = false;
 		int position = 0;
 		while (position < block.Effects.Length)

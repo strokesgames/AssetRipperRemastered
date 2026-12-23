@@ -144,6 +144,6 @@ internal sealed class CodeWalk
 
 	private EffectRecorder CreateOriginal()
 	{
-		return new EffectRecorder(terms, Block.Index, Block.KnownNonNull, Block.InitializedClasses, Block.KnownConditions);
+		return EffectRecorder.Start(terms, Block);
 	}
 }

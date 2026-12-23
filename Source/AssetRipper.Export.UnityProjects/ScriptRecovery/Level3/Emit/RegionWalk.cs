@@ -252,6 +252,6 @@ internal sealed class RegionWalk
 
 	private EffectRecorder CreateRecorder(LiftedBlock block)
 	{
-		return new EffectRecorder(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		return EffectRecorder.Start(terms, block);
 	}
 }

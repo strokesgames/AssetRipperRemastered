@@ -199,7 +199,7 @@ internal sealed class HandlerBuilder
 		}
 		ImmutableArray<Term> nonNull = [.. block.KnownNonNull.Select(Translate)];
 		ImmutableArray<Term> conditions = [.. block.KnownConditions.Select(Translate)];
-		BlockReplay replay = new(terms, number, (nonNull, block.InitializedClasses, conditions));
+		BlockReplay replay = new(terms, number, (nonNull, block.InitializedClasses, conditions), block.Handler is not null);
 		replay.TryAppend(block, parameters, null, exception);
 		blocks.Add(new LiftedBlock(number, block.Address, parameters, nonNull, block.InitializedClasses, replay.Effects, replay.Resolve(block.Exit), conditions)
 		{
@@ -652,7 +652,7 @@ internal sealed class HandlerBuilder
 
 		Term Pass(LiftedBlock source, BlockEdge edge)
 		{
-			EffectRecorder recorder = new(terms, source.Index, source.KnownNonNull, source.InitializedClasses, source.KnownConditions);
+			EffectRecorder recorder = EffectRecorder.Start(terms, source);
 			foreach (Effect effect in source.Effects)
 			{
 				EffectRepetition.Repeat(recorder, effect, effect.Arguments);

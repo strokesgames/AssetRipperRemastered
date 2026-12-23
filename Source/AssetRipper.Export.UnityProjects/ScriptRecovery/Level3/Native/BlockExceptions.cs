@@ -233,6 +233,7 @@ internal sealed class BlockExceptions
 		}
 		isFixed = true;
 		handler = found;
+		recorder.HasHandler = found is not null;
 	}
 
 	/// <summary>

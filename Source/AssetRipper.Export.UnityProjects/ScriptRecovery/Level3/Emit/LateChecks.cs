@@ -74,7 +74,7 @@ internal sealed class LateChecks
 		{
 			return false;
 		}
-		BlockReplay replay = new(terms, index, (block.KnownNonNull, block.InitializedClasses, block.KnownConditions));
+		BlockReplay replay = new(terms, index, (block.KnownNonNull, block.InitializedClasses, block.KnownConditions), block.Handler is not null);
 		replay.TryAppend(block, [.. block.Parameters], null);
 		LiftedBlock[] changed = [.. blocks];
 		changed[index] = Replace(block, block.KnownNonNull, block.KnownConditions, block.Effects.RemoveAt(position));
