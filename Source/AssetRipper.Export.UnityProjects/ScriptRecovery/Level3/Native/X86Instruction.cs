@@ -42,6 +42,12 @@ internal sealed class X86Instruction : NativeInstruction
 	public override string Name => instruction.Mnemonic.ToString();
 
 	/// <inheritdoc/>
+	public override bool ReadsZeroFlag => (instruction.RflagsRead & RflagsBits.ZF) != 0;
+
+	/// <inheritdoc/>
+	public override bool ChangesZeroFlag => (instruction.RflagsModified & RflagsBits.ZF) != 0 || instruction.FlowControl is FlowControl.Call or FlowControl.IndirectCall;
+
+	/// <inheritdoc/>
 	public override bool IsTrap => instruction.Code is Code.Int3 or Code.Ud2;
 
 	/// <summary>

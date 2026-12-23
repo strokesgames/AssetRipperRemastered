@@ -17,7 +17,12 @@ internal readonly record struct StateLocation(StateLocationKind Kind, int Positi
 	private const int MaximumRegisterCount = 32;
 	private const int FirstVector = MaximumRegisterCount;
 	private const int FirstFlag = FirstVector + MaximumRegisterCount;
-	private const int FirstStack = FirstFlag + 2;
+	private const int FirstStack = FirstFlag + 3;
+
+	/// <summary>
+	/// The zero flag, as a number that is one or zero. The two operands of a comparison come before it.
+	/// </summary>
+	public static StateLocation ZeroFlag => new(StateLocationKind.Flag, 2, 8);
 
 	/// <summary>
 	/// A number that no other place has at the same point of the method.
@@ -49,6 +54,8 @@ internal readonly record struct StateLocation(StateLocationKind Kind, int Positi
 				return state.Read(NativeRegister.General(Position));
 			case StateLocationKind.Vector:
 				return state.Read(NativeRegister.Vector(Position));
+			case StateLocationKind.Flag when this == ZeroFlag:
+				return terms.ZeroExtend(state.Flags.Zero, Width);
 			case StateLocationKind.Flag:
 				(Term left, Term right) = state.Flags.Comparison ?? state.Flags.FloatComparison ?? throw new InvalidOperationException("The flags are no comparison.");
 				return Position == 0 ? left : right;

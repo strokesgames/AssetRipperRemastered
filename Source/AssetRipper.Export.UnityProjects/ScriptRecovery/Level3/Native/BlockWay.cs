@@ -115,7 +115,7 @@ internal sealed class BlockWay
 	{
 		if (state is null)
 		{
-			return FindPart(location);
+			return FindPart(location) ?? (location == StateLocation.ZeroFlag ? FindZeroFlag() : null);
 		}
 		if (location.Kind is StateLocationKind.General && state.IsUnread(NativeRegister.General(location.Position))
 			|| location.Kind is StateLocationKind.Vector && state.IsUnread(NativeRegister.Vector(location.Position)))
@@ -186,6 +186,16 @@ internal sealed class BlockWay
 	public bool Holds(Term condition)
 	{
 		return Conditions.Contains(condition) || state is not null && ConditionFacts.IsRefuted(Conditions.Select(context.Terms.Not), IsNonNull, context.Terms.Not(condition));
+	}
+
+	private Term? FindZeroFlag()
+	{
+		if (FindPart(new StateLocation(StateLocationKind.Flag, 0, FlagWidth)) is not { } left || FindPart(new StateLocation(StateLocationKind.Flag, 1, FlagWidth)) is not { } right)
+		{
+			return null;
+		}
+		NativeFlags flags = Flags is ComparisonFlags.Floats ? NativeFlags.CompareFloats(context.Terms, left, right) : NativeFlags.Compare(context.Terms, left, right);
+		return context.Terms.ZeroExtend(flags.Zero, StateLocation.ZeroFlag.Width);
 	}
 
 	private Term? FindPart(StateLocation location)

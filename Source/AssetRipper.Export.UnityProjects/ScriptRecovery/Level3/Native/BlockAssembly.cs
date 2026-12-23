@@ -194,7 +194,7 @@ internal sealed class BlockAssembly
 			ValueRules.CheckExpressible(value);
 			values.Set(tested.Symbol, value);
 		}
-		bool holds = entry.Flags is ComparisonFlags.None || entry.Flags == way.Flags || (entry.Flags is ComparisonFlags.IntegersWithoutCarry && way.Flags is ComparisonFlags.Integers);
+		bool holds = entry.Flags is ComparisonFlags.None or ComparisonFlags.Zero || entry.Flags == way.Flags || (entry.Flags is ComparisonFlags.IntegersWithoutCarry && way.Flags is ComparisonFlags.Integers);
 		holds = holds
 			&& entry.Parts.All(p => way.AreSame(values.Apply(p.Value), terms.Extract(p.Location.Read(terms, edge.State), p.Low, p.Value.Width)))
 			&& entry.NonNull.All(t => way.IsNonNull(values.Apply(t)))

@@ -15,4 +15,6 @@ internal enum ComparisonFlags
 	IntegersWithoutCarry,
 	/// <summary>How two floating-point numbers compare.</summary>
 	Floats,
+	/// <summary>Only the zero flag, because every way has compared something else.</summary>
+	Zero,
 }

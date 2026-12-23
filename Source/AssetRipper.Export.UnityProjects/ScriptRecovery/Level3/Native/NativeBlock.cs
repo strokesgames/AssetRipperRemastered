@@ -24,4 +24,26 @@ internal sealed record NativeBlock(ImmutableArray<NativeInstruction> Instruction
 	/// The address after the last instruction.
 	/// </summary>
 	public ulong End => Instructions[^1].NextIP;
+
+	/// <summary>
+	/// Whether it uses the zero flag as the block before has left it.
+	/// </summary>
+	public bool ReadsZeroFlag
+	{
+		get
+		{
+			foreach (NativeInstruction instruction in Instructions)
+			{
+				if (instruction.ReadsZeroFlag)
+				{
+					return true;
+				}
+				if (instruction.ChangesZeroFlag)
+				{
+					return false;
+				}
+			}
+			return false;
+		}
+	}
 }

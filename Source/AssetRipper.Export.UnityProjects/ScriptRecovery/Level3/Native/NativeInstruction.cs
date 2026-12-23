@@ -51,6 +51,16 @@ internal abstract class NativeInstruction
 	public abstract bool IsPlainReturn { get; }
 
 	/// <summary>
+	/// Whether it uses the zero flag that an instruction before it has left.
+	/// </summary>
+	public virtual bool ReadsZeroFlag => false;
+
+	/// <summary>
+	/// Whether the zero flag can be another one after it.
+	/// </summary>
+	public virtual bool ChangesZeroFlag => true;
+
+	/// <summary>
 	/// Whether it stops the program. Compilers write it where control never comes.
 	/// </summary>
 	public virtual bool IsTrap => false;

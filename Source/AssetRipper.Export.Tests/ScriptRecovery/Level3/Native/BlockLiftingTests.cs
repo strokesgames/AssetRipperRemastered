@@ -247,6 +247,39 @@ internal class BlockLiftingTests
 	}
 
 	/// <summary>
+	/// The comparison of two objects of Unity has three ways with a comparison each, and one instruction for all of them.
+	/// </summary>
+	[Test]
+	public async Task OneInstructionCanReadTheResultOfDifferentComparisons()
+	{
+		await Expect("Battle", "Smaller", c =>
+		{
+			Label other = c.CreateLabel();
+			Label join = c.CreateLabel();
+			c.test(ecx, ecx);
+			c.je(other);
+			c.cmp(ecx, edx);
+			c.jmp(join);
+			c.Label(ref other);
+			c.cmp(dl, 5);
+			c.Label(ref join);
+			c.sete(al);
+			c.movzx(eax, al);
+			c.ret();
+		},
+			"""
+			0() []
+			  Branch Equal(arg0, 0:32) -> 2() -> 1()
+			1() []
+			  Jump  -> 3(Equal(arg0, arg1))
+			2() []
+			  Jump  -> 3(Equal(Extract:8[0](arg1), 5:8))
+			3(symbol3.0:1 System.Boolean) []
+			  Return ZeroExtend:32(symbol3.0)
+			""");
+	}
+
+	/// <summary>
 	/// The number is only in the flags when the ways meet, and the jump looks at nothing but its sign. Parts of numbers are whole bytes.
 	/// </summary>
 	[Test]
@@ -311,6 +344,45 @@ internal class BlockLiftingTests
 			c.ret();
 			c.Label(ref less);
 			c.mov(eax, 2);
+			c.ret();
+		})).IsEqualTo(StubReason.UndefinedValue);
+	}
+
+	/// <summary>
+	/// The zero flag alone does not say which number is less, and one way must have compared something at all.
+	/// </summary>
+	[Test]
+	[Arguments(false, true)]
+	[Arguments(true, false)]
+	public async Task OnlyTheZeroFlagIsKeptOfDifferentComparisons(bool isEquality, bool isCompared)
+	{
+		await Assert.That(harness.FindReason("Battle", "Smaller", c =>
+		{
+			Label other = c.CreateLabel();
+			Label join = c.CreateLabel();
+			c.test(ecx, ecx);
+			c.je(other);
+			c.cmp(ecx, edx);
+			c.jmp(join);
+			c.Label(ref other);
+			if (isCompared)
+			{
+				c.cmp(dl, 5);
+			}
+			else
+			{
+				c.mul(edx);
+			}
+			c.Label(ref join);
+			if (isEquality)
+			{
+				c.sete(al);
+			}
+			else
+			{
+				c.setle(al);
+			}
+			c.movzx(eax, al);
 			c.ret();
 		})).IsEqualTo(StubReason.UndefinedValue);
 	}

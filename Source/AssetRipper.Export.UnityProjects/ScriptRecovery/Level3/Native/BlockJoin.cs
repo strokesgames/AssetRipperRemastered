@@ -29,6 +29,7 @@ internal sealed class BlockJoin
 	private readonly BlockEntry? previous;
 	private readonly ImmutableArray<BlockWay> ways;
 	private readonly bool canReadAgain;
+	private readonly bool readsZeroFlag;
 	private readonly ImmutableArray<StackVariable> variables;
 	private readonly List<KnownPart> parts = [];
 	private readonly List<(BlockParameter Parameter, Term[] Values)> parameters = [];
@@ -46,8 +47,9 @@ internal sealed class BlockJoin
 	private readonly Term[] narrowValues;
 	private readonly Dictionary<Term, bool> own = [];
 
-	private BlockJoin(LiftingContext context, int block, ImmutableArray<BlockWay> ways, BlockEntry? previous, bool canReadAgain)
+	private BlockJoin(LiftingContext context, int block, ImmutableArray<BlockWay> ways, BlockEntry? previous, bool canReadAgain, bool readsZeroFlag)
 	{
+		this.readsZeroFlag = readsZeroFlag;
 		this.canReadAgain = canReadAgain;
 		this.context = context;
 		this.block = block;
@@ -70,12 +72,13 @@ internal sealed class BlockJoin
 	/// <param name="canReadAgain">Whether a value that every way has read from the same place is the one that is there now.</param>
 	public static BlockEntry Run(LiftingContext context, int block, IEnumerable<FlowEdge> edges, BlockEntry? previous, bool canReadAgain = false)
 	{
-		List<BlockWay> ways = [.. edges.Select(e => new BlockWay(context, e))];
+		ImmutableArray<FlowEdge> all = [.. edges];
+		List<BlockWay> ways = [.. all.Select(e => new BlockWay(context, e))];
 		if (previous is not null)
 		{
 			ways.Add(new BlockWay(context, previous));
 		}
-		return new BlockJoin(context, block, [.. ways], previous, canReadAgain).Run();
+		return new BlockJoin(context, block, [.. ways], previous, canReadAgain, context.Graph.FindBlock(all[0].Target) is { ReadsZeroFlag: true }).Run();
 	}
 
 	private BlockEntry Run()
@@ -518,9 +521,22 @@ internal sealed class BlockJoin
 	}
 
 	/// <summary>
+	/// Adds what is known about the status flags.
+	/// </summary>
+	/// <remarks>
+	/// For <c>a == b</c> with two objects of Unity, compilers write three comparisons, each on a way of its own, and one instruction for all
+	/// of them that reads the zero flag. There are no two numbers then that the ways have in common, but the answer is a bit on each.
+	/// </remarks>
+	private ComparisonFlags AddFlags()
+	{
+		ComparisonFlags flags = AddComparison();
+		return flags is ComparisonFlags.None && readsZeroFlag && AddPlace(StateLocation.ZeroFlag) ? ComparisonFlags.Zero : flags;
+	}
+
+	/// <summary>
 	/// Adds the numbers that the status flags compare.
 	/// </summary>
-	private ComparisonFlags AddFlags()
+	private ComparisonFlags AddComparison()
 	{
 		ComparisonFlags flags = ways[0].Flags;
 		foreach (BlockWay way in ways)

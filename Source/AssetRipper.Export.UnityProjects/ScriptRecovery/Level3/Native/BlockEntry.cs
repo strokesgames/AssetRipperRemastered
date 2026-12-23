@@ -80,6 +80,9 @@ internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, Imm
 				case StateLocationKind.Stack:
 					state.Frame.Initialize(location.Position, value);
 					break;
+				case StateLocationKind.Flag when location == StateLocation.ZeroFlag:
+					state.Flags = NativeFlags.Create(terms, terms.Undefined(1), terms.Truncate(value, 1), terms.Undefined(1), terms.Undefined(1), terms.Undefined(1));
+					break;
 				case StateLocationKind.Flag:
 					compared[location.Position] = value;
 					break;
