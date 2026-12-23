@@ -19,23 +19,17 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// pointer must do just that.
 /// </para>
 /// </remarks>
-internal sealed class EngineFunctionLookup : RuntimeRegion
+internal sealed class EngineFunctionLookup : CachedFunctionLookup
 {
 	private const int MaximumNameLength = 1024;
 	private const int MaximumBlocks = 4;
 
 	private readonly ControlFlowGraph graph;
-	private readonly ulong variable;
-	private readonly Term cached;
 	private Term? name;
-	private Term? function;
-	private bool isKept;
 
 	protected override string Name => "lookup of a native function";
 
-	protected override bool IsComplete => isKept;
-
-	protected override Term? CallResult => function;
+	protected override Term? CallResult => Function;
 
 	/// <summary>
 	/// Creates a lookup.
@@ -47,50 +41,27 @@ internal sealed class EngineFunctionLookup : RuntimeRegion
 	/// <param name="variable">The address of the variable.</param>
 	/// <param name="cached">What the method has read from the variable.</param>
 	public EngineFunctionLookup(LifterServices services, TermFactory terms, ControlFlowGraph graph, ManagedMemory memory, ulong variable, Term cached)
-		: base(services, terms, graph, memory)
+		: base(services, terms, graph, memory, variable, cached)
 	{
 		this.graph = graph;
-		this.variable = variable;
-		this.cached = cached;
-	}
-
-	/// <summary>
-	/// If the variable is set, it holds what the lookup would find.
-	/// </summary>
-	public override void Explain(NativeState state)
-	{
-		if (function is not null)
-		{
-			state.Simplify(v => v == cached ? function : v);
-		}
 	}
 
 	protected override bool TryCall(ulong address, HelperRole role, Term argument)
 	{
-		if (role is not HelperRole.ResolveInternalCall || function is not null || ReadText(argument) is not { } text)
+		if (role is not HelperRole.ResolveInternalCall || Function is not null || ReadText(argument) is not { } text)
 		{
 			return false;
 		}
 		ManagedMethod method = Services.EngineCalls?.Find(text) ?? throw new StubException(StubReason.UnknownNativeFunction, text);
 		name = argument;
-		function = Terms.Runtime(new RuntimeValue(RuntimeValueKind.EngineFunction, method), 64);
-		return true;
-	}
-
-	protected override bool TryStore(Term address, Term value)
-	{
-		if (isKept || function is null || value != function || RuntimeValue.GetImageAddress(address) != variable)
-		{
-			return false;
-		}
-		isKept = true;
+		Function = Terms.Runtime(new RuntimeValue(RuntimeValueKind.EngineFunction, method), 64);
 		return true;
 	}
 
 	protected override ulong? FindNext(NativeState state, NativeInstruction branch)
 	{
-		if (function is null || !branch.HasTarget || branch.GetCondition(Terms, state) is not { } condition
-			|| !ValueRules.TryGetZeroTest(condition, out Term? tested, out bool isZeroIfTrue) || tested != function)
+		if (Function is null || !branch.HasTarget || branch.GetCondition(Terms, state) is not { } condition
+			|| !ValueRules.TryGetZeroTest(condition, out Term? tested, out bool isZeroIfTrue) || tested != Function)
 		{
 			return null;
 		}

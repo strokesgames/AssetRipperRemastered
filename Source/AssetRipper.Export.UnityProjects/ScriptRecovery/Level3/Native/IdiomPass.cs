@@ -133,6 +133,8 @@ internal sealed class IdiomPass
 					return Enter(state, branch.IP, new WriteBarrierCopy(services, terms, graph, memory, context.WriteBarriers.First(b => b.Flag == flag)), whenSet, whenZero);
 				case { Kind: RuntimeValueKind.GlobalVariable, Subject: ulong flag } when tested.Width == MetadataFlagWidth:
 					return Enter(state, branch.IP, new MetadataGuard(services, terms, graph, memory, flag), whenZero, whenSet);
+				case { Kind: RuntimeValueKind.GlobalVariable, Subject: ulong variable } when tested.Width == PointerWidth && context.LibraryCalls.IsKnown(variable):
+					return Enter(state, branch.IP, new LibraryFunctionLookup(context, graph, memory, variable, tested), whenZero, whenSet);
 				case { Kind: RuntimeValueKind.GlobalVariable, Subject: ulong variable } when tested.Width == PointerWidth:
 					return Enter(state, branch.IP, new EngineFunctionLookup(services, terms, graph, memory, variable, tested), whenZero, whenSet);
 				case { Kind: RuntimeValueKind.ConstructorFinished, Subject: ManagedType type }:

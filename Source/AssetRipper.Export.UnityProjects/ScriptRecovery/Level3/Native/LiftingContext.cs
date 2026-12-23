@@ -50,6 +50,11 @@ internal sealed class LiftingContext
 	public CodeCopies Copies { get; }
 
 	/// <summary>
+	/// The methods that call a function of a native library.
+	/// </summary>
+	public LibraryCalls LibraryCalls { get; }
+
+	/// <summary>
 	/// The factory of the method.
 	/// </summary>
 	public TermFactory Terms { get; }
@@ -95,7 +100,7 @@ internal sealed class LiftingContext
 	/// </summary>
 	public IReadOnlySet<ulong> Separations { get; }
 
-	public LiftingContext(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, SilentDivisions silentDivisions, Invokers invokers, Outlines outlines, CodeCopies copies, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, FlowOrder order, GuardDecisions decisions, IReadOnlySet<ulong>? separations = null, Dictionary<ulong, ImmutableArray<ulong>>? newJumpTables = null)
+	public LiftingContext(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, SilentDivisions silentDivisions, Invokers invokers, Outlines outlines, CodeCopies copies, LibraryCalls libraryCalls, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, FlowOrder order, GuardDecisions decisions, IReadOnlySet<ulong>? separations = null, Dictionary<ulong, ImmutableArray<ulong>>? newJumpTables = null)
 	{
 		Services = services;
 		WriteBarriers = writeBarriers;
@@ -103,6 +108,7 @@ internal sealed class LiftingContext
 		Invokers = invokers;
 		Outlines = outlines;
 		Copies = copies;
+		LibraryCalls = libraryCalls;
 		Terms = terms;
 		Method = method;
 		Graph = graph;

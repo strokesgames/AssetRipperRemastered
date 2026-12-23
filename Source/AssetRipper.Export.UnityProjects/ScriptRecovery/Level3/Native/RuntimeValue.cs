@@ -51,6 +51,7 @@ internal sealed record RuntimeValue(RuntimeValueKind Kind, object? Subject = nul
 			RuntimeValueKind.BarrierNeeded => "state of the garbage collector",
 			RuntimeValueKind.LoadBias => "address in the binary",
 			RuntimeValueKind.EngineFunction => "function of the engine",
+			RuntimeValueKind.LibraryFunction => "function of a library",
 			RuntimeValueKind.TableEntry => "table in the binary",
 			_ => null,
 		});

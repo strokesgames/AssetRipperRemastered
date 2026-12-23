@@ -73,6 +73,8 @@ internal sealed class IndirectCalls
 			case { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.EngineFunction, Subject: ManagedMethod function } }:
 				// The function has the same parameters as the method, but gets no MethodInfo behind them.
 				return new IndirectCallee(function, Read(function, services.Convention.GetPlacement(function), arguments), false, CalleeEvidence.EngineName);
+			case { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.LibraryFunction, Subject: ManagedMethod function } }:
+				return new IndirectCallee(function, Read(function, services.Convention.GetPlacement(function), arguments), false, CalleeEvidence.LibraryLookup);
 		}
 		return GetDelegate(target) is { } instance ? FindDelegateMethod(instance, arguments) : null;
 	}

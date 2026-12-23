@@ -14,18 +14,15 @@ internal class InlinedFunctionTests
 {
 	private const ulong First = 0x180020000;
 	private const ulong Second = 0x180021000;
-	private const int FunctionSize = 0x80;
 
 	private readonly LifterHarness harness = new(NativePlatform.Windows);
-	private readonly SyntheticImage image = new(NativePlatform.Windows, 0x180000000);
-	private readonly FunctionTable table = new();
+	private readonly AddedFunctions functions;
 
 	private ulong Heal => harness.Binary.GetAddress(harness.Game.FindMethod("Unit", "Enlist"))!.Value;
 
 	public InlinedFunctionTests()
 	{
-		harness.Services = harness.Services with { Image = image };
-		harness.UnwindTable = table;
+		functions = new AddedFunctions(harness);
 	}
 
 	[Test]
@@ -250,24 +247,6 @@ internal class InlinedFunctionTests
 
 	private void AddFunction(ulong address, Action<Assembler> assemble, bool hasHandler = false)
 	{
-		Assembler assembler = new(64);
-		assemble(assembler);
-		using MemoryStream stream = new();
-		assembler.Assemble(new StreamCodeWriter(stream), address);
-		byte[] bytes = new byte[FunctionSize];
-		bytes.AsSpan().Fill(0xCC);
-		stream.ToArray().CopyTo(bytes, 0);
-		image.Replace(address, bytes);
-		table.Entries[address] = new UnwindEntry([new CodeRange(address, FunctionSize)], hasHandler);
-	}
-
-	private sealed class FunctionTable : IUnwindTable
-	{
-		public Dictionary<ulong, UnwindEntry> Entries { get; } = [];
-
-		public UnwindLookup Find(ulong address, out UnwindEntry? entry)
-		{
-			return Entries.TryGetValue(address, out entry) ? UnwindLookup.Found : UnwindLookup.Missing;
-		}
+		functions.Add(address, assemble, hasHandler);
 	}
 }

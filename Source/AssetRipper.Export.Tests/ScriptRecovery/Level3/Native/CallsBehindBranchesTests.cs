@@ -148,7 +148,7 @@ internal class CallsBehindBranchesTests
 	public async Task AnEntryBelongsToTheBlockOfItsObject()
 	{
 		TermFactory terms = harness.Terms;
-		LiftingContext context = new(harness.Services, [], null!, null!, null!, null!, terms, harness.Game.FindMethod("Unit", "Tick"), null!, null!, new GuardDecisions());
+		LiftingContext context = new(harness.Services, [], null!, null!, null!, null!, null!, terms, harness.Game.FindMethod("Unit", "Tick"), null!, null!, new GuardDecisions());
 		Term self = terms.Argument(0, Unit);
 		Term result = terms.Result(0, 0, Unit);
 		Term parameter = terms.Symbol(1, 0, 64, Unit);

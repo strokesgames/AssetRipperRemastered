@@ -113,6 +113,8 @@ internal enum RuntimeValueKind
 	LoopValue,
 	/// <summary>The address of the function of the engine that implements the method in <see cref="RuntimeValue.Subject"/>.</summary>
 	EngineFunction,
+	/// <summary>The address of the function in a native library that the method in <see cref="RuntimeValue.Subject"/> calls.</summary>
+	LibraryFunction,
 	/// <summary>The address behind a call, where a function that the lifter enters returns to.</summary>
 	ReturnAddress,
 

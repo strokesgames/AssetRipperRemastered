@@ -21,6 +21,7 @@ internal sealed class MethodLifter : IMethodLifter
 	private readonly Outlines outlines;
 	private readonly CodeCopies copies;
 	private readonly InlinedFunctions inlinedFunctions;
+	private readonly LibraryCalls libraryCalls;
 
 	/// <summary>
 	/// Creates the lifter of a game.
@@ -37,6 +38,7 @@ internal sealed class MethodLifter : IMethodLifter
 		outlines = new Outlines(services, unwindTable, limits);
 		copies = new CodeCopies(services, unwindTable, limits);
 		inlinedFunctions = new InlinedFunctions(services, unwindTable, limits);
+		libraryCalls = new LibraryCalls(services, new MethodCodeReader(services.Image, unwindTable, limits), Lift, limits);
 	}
 
 	/// <inheritdoc/>
@@ -49,6 +51,11 @@ internal sealed class MethodLifter : IMethodLifter
 	/// </remarks>
 	public LiftedMethod Lift(ManagedMethod method, MethodCode code, TermFactory terms)
 	{
+		return Lift(method, code, terms, libraryCalls);
+	}
+
+	private LiftedMethod Lift(ManagedMethod method, MethodCode code, TermFactory terms, LibraryCalls libraries)
+	{
 		ValueRules.CheckSupported(method.ReturnType);
 		Dictionary<ulong, ImmutableArray<ulong>> jumpTables = [];
 		HashSet<ulong> inlined = [];
@@ -58,7 +65,7 @@ internal sealed class MethodLifter : IMethodLifter
 			ControlFlowGraph graph = new(code, terms.Limits, services.IsFunction, services.NeverReturns, jumpTables, a => inlined.Contains(a) ? inlinedFunctions.Find(a) : null);
 			try
 			{
-				return Lift(method, graph, terms, newTables);
+				return Lift(method, graph, terms, libraries, newTables);
 			}
 			catch (StubException) when (newTables.Count > 0 && jumpTables.Count < terms.Limits.Passes)
 			{
@@ -75,17 +82,17 @@ internal sealed class MethodLifter : IMethodLifter
 		}
 	}
 
-	private LiftedMethod Lift(ManagedMethod method, ControlFlowGraph graph, TermFactory terms, Dictionary<ulong, ImmutableArray<ulong>> newTables)
+	private LiftedMethod Lift(ManagedMethod method, ControlFlowGraph graph, TermFactory terms, LibraryCalls libraries, Dictionary<ulong, ImmutableArray<ulong>> newTables)
 	{
 		FlowOrder order = new(graph);
-		LiftedMethod result = Lift(method, graph, order, terms, null, newTables);
+		LiftedMethod result = Lift(method, graph, order, terms, libraries, null, newTables);
 		if (LoopChecks.Find(result.Blocks) is not { Count: > 0 } checks)
 		{
 			return result;
 		}
 		try
 		{
-			return Lift(method, graph, order, terms, checks, newTables);
+			return Lift(method, graph, order, terms, libraries, checks, newTables);
 		}
 		catch (StubException)
 		{
@@ -94,7 +101,8 @@ internal sealed class MethodLifter : IMethodLifter
 		}
 	}
 
-	private LiftedMethod Lift(ManagedMethod method, ControlFlowGraph graph, FlowOrder order, TermFactory terms, IReadOnlySet<ulong>? separations, Dictionary<ulong, ImmutableArray<ulong>> newTables)
+	private LiftedMethod Lift(ManagedMethod method, ControlFlowGraph graph, FlowOrder order, TermFactory terms, LibraryCalls libraries, IReadOnlySet<ulong>? separations,
+		Dictionary<ulong, ImmutableArray<ulong>> newTables)
 	{
 		LiftedMethod? result = null;
 		int passes = 0;
@@ -105,7 +113,7 @@ internal sealed class MethodLifter : IMethodLifter
 			{
 				throw new StubException(StubReason.PassLimit);
 			}
-			LiftingContext context = new(services, writeBarriers, silentDivisions, invokers, outlines, copies, terms, method, graph, order, decisions, separations, newTables);
+			LiftingContext context = new(services, writeBarriers, silentDivisions, invokers, outlines, copies, libraries, terms, method, graph, order, decisions, separations, newTables);
 			ImmutableArray<LiftedBlock> blocks = new BlockAssembly(context, new BlockDiscovery(context).Run()).Run();
 			result ??= new LiftedMethod(method, terms, context.Variables.All, blocks, services.Types);
 			if (!result.Variables.SequenceEqual(context.Variables.All) || !AreSame(result.Blocks, blocks))

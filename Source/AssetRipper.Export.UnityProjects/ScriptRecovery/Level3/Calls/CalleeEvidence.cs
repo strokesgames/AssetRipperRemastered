@@ -42,6 +42,8 @@ internal enum CalleeEvidence
 	RuntimeFunction,
 	/// <summary>The caller has looked up the function of the engine that implements the method by its name.</summary>
 	EngineName,
+	/// <summary>The caller looks up a function of a native library exactly as the code of the method does.</summary>
+	LibraryLookup,
 	/// <summary>The code comes from the fields of a delegate, which only its method <c>Invoke</c> calls in this way.</summary>
 	DelegateFields,
 }
