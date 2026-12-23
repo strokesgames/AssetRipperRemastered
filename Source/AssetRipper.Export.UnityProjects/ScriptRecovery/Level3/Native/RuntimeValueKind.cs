@@ -26,6 +26,11 @@ internal enum RuntimeValueKind
 	/// <summary>A metadata slot, read by the instruction at <see cref="RuntimeValue.Origin"/>, which may come before it is loaded.</summary>
 	UnloadedSlot,
 	/// <summary>
+	/// A part of a structure argument with unknown fields, or the address of one. <see cref="RuntimeValue.Subject"/> is the number of the
+	/// argument and <see cref="RuntimeValue.Origin"/> the offset of the part.
+	/// </summary>
+	UnknownArgument,
+	/// <summary>
 	/// The address of the code in an entry of a virtual table. <see cref="RuntimeValue.Subject"/> is the object, or an
 	/// <see cref="InterfaceTable"/> for the part that belongs to an interface, and <see cref="RuntimeValue.Origin"/> is the number of the
 	/// entry in the table or in that part.

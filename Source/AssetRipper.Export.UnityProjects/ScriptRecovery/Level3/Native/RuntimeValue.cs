@@ -25,6 +25,7 @@ internal sealed record RuntimeValue(RuntimeValueKind Kind, object? Subject = nul
 		RuntimeValueKind.StaticFields => StubReason.ByReference,
 		RuntimeValueKind.ObjectClass or RuntimeValueKind.ClassNumber => StubReason.TypeTest,
 		RuntimeValueKind.UnloadedSlot => StubReason.UnresolvedMetadata,
+		RuntimeValueKind.UnknownArgument => StubReason.UnknownTypeLayout,
 		RuntimeValueKind.VirtualMethodPointer or RuntimeValueKind.VirtualMethodInfo or RuntimeValueKind.InterfaceEntry or RuntimeValueKind.InterfaceList
 			or RuntimeValueKind.ListedInterface or RuntimeValueKind.ListedStart => StubReason.VirtualCall,
 		_ => StubReason.NotExpressible,

@@ -111,6 +111,27 @@ internal class MethodEntryTests
 	}
 
 	[Test]
+	public async Task AnUnknownStructureOnlyMattersIfItIsUsed()
+	{
+		ManagedType overlay = game.FindType("Overlay");
+		NativeState state = Enter(false,
+		[
+			new ArgumentPlacement(overlay, [InRegister(Register.RCX, 0, 8)], true),
+			new ArgumentPlacement(overlay, [InRegister(Register.RDX, 0, 4), InRegister(Register.XMM0, 4, 4)], false),
+			InRegister(game.Int32, Register.R8),
+		]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(FindReason(state.Read(Register.R8D))).IsNull();
+			await Assert.That(FindReason(state.Read(Register.RCX))).IsEqualTo(StubReason.UnknownTypeLayout);
+			await Assert.That(FindReason(state.Read(Register.EDX))).IsEqualTo(StubReason.UnknownTypeLayout);
+			await Assert.That(state.Read(Register.EDX)).IsNotSameReferenceAs(terms.Truncate(state.Read(Register.XMM0), 32));
+			await Assert.That(NativeState.GetStackOffset(state.Read(Register.RCX))).IsNull().Because("nobody knows how large the copy is");
+		}
+	}
+
+	[Test]
 	public async Task ALargeReturnValueIsReadFromTheMemoryOfTheCaller()
 	{
 		FixedConvention convention = new(new MethodPlacement([], NativeLocation.InRegister(Register.R9), [], NativeLocation.InRegister(Register.RCX), false));

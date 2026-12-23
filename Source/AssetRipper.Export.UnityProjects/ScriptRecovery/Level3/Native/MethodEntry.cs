@@ -2,6 +2,7 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
@@ -155,19 +156,38 @@ internal sealed class MethodEntry
 	/// <summary>
 	/// Puts the parts of a structure where they are passed, or a copy of it into memory that only its address leads to.
 	/// </summary>
+	/// <remarks>
+	/// Many methods have an argument that they never use, so it only matters to those that do if nothing is known about its fields.
+	/// </remarks>
 	private void EnterStructure(Term value, int index, ArgumentPlacement argument)
 	{
-		if (argument.IsIndirect)
+		ImmutableArray<Term> parts;
+		try
 		{
-			int offset = initial.Frame.AddLentMemory(index, structures.GetSize(argument.Type));
-			structures.Write(initial.Frame, offset, value, argument.Type);
-			Set(argument.Pieces[0].Location, GetStackAddress(offset));
-			return;
+			parts = argument.IsIndirect
+				? [AddCopy(value, index, argument.Type)]
+				: [.. argument.Pieces.Select(p => structures.GetBytes(value, argument.Type, p.ValueOffset, p.Size))];
 		}
-		foreach (PlacedPiece piece in argument.Pieces)
+		catch (StubException exception) when (exception.Reason is StubReason.UnknownTypeLayout)
 		{
-			Set(piece.Location, structures.GetBytes(value, argument.Type, piece.ValueOffset, piece.Size));
+			parts = [.. argument.Pieces.Select(p => terms.Runtime(new RuntimeValue(RuntimeValueKind.UnknownArgument, index, (ulong)p.ValueOffset), argument.IsIndirect ? 64 : p.Size * 8))];
 		}
+		for (int i = 0; i < parts.Length; i++)
+		{
+			Set(argument.Pieces[i].Location, parts[i]);
+		}
+	}
+
+	/// <summary>
+	/// Adds the copy of a structure that the caller has made, and returns its address.
+	/// </summary>
+	private Term AddCopy(Term value, int index, ManagedType type)
+	{
+		// This says whether the fields are known before the memory is added.
+		structures.GetLeaves(type);
+		int offset = initial.Frame.AddLentMemory(index, structures.GetSize(type));
+		structures.Write(initial.Frame, offset, value, type);
+		return GetStackAddress(offset);
 	}
 
 	private Term GetStackAddress(int offset)
