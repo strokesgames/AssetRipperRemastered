@@ -60,8 +60,9 @@ internal sealed class AccessRules : IAccessRules
 	/// <inheritdoc/>
 	/// <remarks>
 	/// The methods of a generated class may use the fields of that class. A method may use the class for the variables of its lambda
-	/// expressions, because the source has the variables themselves. An accessor may use the field that the compiler made for
-	/// its property. The field behind an event has the name of the event, which means the field only inside the type.
+	/// expressions, because the source has the variables themselves, and an iterator the class for its states. An accessor may use the
+	/// field that the compiler made for its property. The field behind an event has the name of the event, which means the field only
+	/// inside the type.
 	/// </remarks>
 	public bool IsCompilerGenerated(ManagedMethod from, ManagedField field)
 	{
@@ -73,6 +74,7 @@ internal sealed class AccessRules : IAccessRules
 		return !SourceNames.CanName(field.Definition)
 			&& !AreInOneGeneratedType(from.Definition, owner)
 			&& !SourceNames.IsClosureOf(from.Definition, owner)
+			&& !SourceNames.IsIteratorOf(from.Definition, owner)
 			&& !IsAccessorOf(from.Definition, field.Definition);
 	}
 
@@ -84,7 +86,8 @@ internal sealed class AccessRules : IAccessRules
 	{
 		return !SourceNames.CanName(method.Definition)
 			&& !AreInOneGeneratedType(from.Definition, method.Definition.DeclaringType)
-			&& !(method.IsInstanceConstructor && SourceNames.IsClosureOf(from.Definition, method.Definition.DeclaringType));
+			&& !(method.IsInstanceConstructor
+				&& (SourceNames.IsClosureOf(from.Definition, method.Definition.DeclaringType) || SourceNames.IsIteratorOf(from.Definition, method.Definition.DeclaringType)));
 	}
 
 	/// <inheritdoc/>

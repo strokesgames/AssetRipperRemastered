@@ -48,7 +48,8 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs,
 	/// </summary>
 	/// <param name="assembly">The assembly with the recovered bodies.</param>
 	/// <param name="getBody">Gives the body that takes the place of the original one, or null for a method that stays as it is.</param>
-	public void Run(AssemblyDefinition assembly, Func<MethodDefinition, CilMethodBody?> getBody)
+	/// <param name="isPart">Whether a method only gets its body, because another method runs it. Null if none is.</param>
+	public void Run(AssemblyDefinition assembly, Func<MethodDefinition, CilMethodBody?> getBody, Predicate<MethodDefinition>? isPart = null)
 	{
 		// Static constructors that call each other and recursive methods need more stack than a thread of the pool has.
 		ExceptionDispatchInfo? failure = null;
@@ -56,7 +57,7 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs,
 		{
 			try
 			{
-				RunAll(assembly, getBody);
+				RunAll(assembly, getBody, isPart ?? (_ => false));
 			}
 			catch (Exception exception)
 			{
@@ -68,7 +69,7 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs,
 		failure?.Throw();
 	}
 
-	private void RunAll(AssemblyDefinition assembly, Func<MethodDefinition, CilMethodBody?> getBody)
+	private void RunAll(AssemblyDefinition assembly, Func<MethodDefinition, CilMethodBody?> getBody, Predicate<MethodDefinition> isPart)
 	{
 		ModuleDefinition original = LoadOriginal(assembly, out _);
 		ModuleDefinition changed = LoadOriginal(assembly, out MemberMap map);
@@ -88,7 +89,10 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs,
 			try
 			{
 				transplanter.Replace(counterpart, body);
-				methods.Add((method, counterpart));
+				if (!isPart(method))
+				{
+					methods.Add((method, counterpart));
+				}
 			}
 			catch (InvalidOperationException exception)
 			{

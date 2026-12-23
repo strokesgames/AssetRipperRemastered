@@ -1,4 +1,5 @@
 using AsmResolver.DotNet;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.StateMachines;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Packages;
 using AssetRipper.Import.Logging;
 using Cpp2IL.Core.Model.Contexts;
@@ -20,6 +21,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
 /// the new body is proven to do the same. For macOS, whose files the proof cannot read, a few unambiguous shapes of simple methods are
 /// enough. These are <see cref="RecoveryConfidence.High"/>. It needs all assemblies, so it runs after every method has its stub.</item>
 /// <item>Everything else keeps the stub, with the reason recorded. Nothing is guessed.</item>
+/// <item><see cref="IteratorFinisher"/> then decides which iterators the decompiler may show with <c>yield return</c>.</item>
 /// </list>
 /// </remarks>
 public sealed class Level3OutputFormat : AsmResolverDllOutputFormatDefault
@@ -56,6 +58,7 @@ public sealed class Level3OutputFormat : AsmResolverDllOutputFormatDefault
 		List<AssemblyDefinition> assemblies = base.BuildAssemblies(context);
 		NativeBodyRecovery? native = NativeBodyRecovery.Create(context, report);
 		Parallel.ForEach(pending, method => RecoverNativeBody(native, method.Method, method.Context));
+		FinishIterators();
 
 		report.AnalysisTime = stopwatch.Elapsed;
 		report.Types = assemblies.Where(a => IsGameAssembly(a.Name)).Sum(a => a.Modules.Sum(m => m.GetAllTypes().Count()));
@@ -130,6 +133,20 @@ public sealed class Level3OutputFormat : AsmResolverDllOutputFormatDefault
 		catch (Exception ex)
 		{
 			RestoreStub(methodDefinition, methodContext, name, ex);
+		}
+	}
+
+	/// <summary>
+	/// Decides how the source of each iterator looks. That depends on all methods of its class.
+	/// </summary>
+	private void FinishIterators()
+	{
+		foreach ((MethodDefinition method, _) in pending)
+		{
+			if (IteratorFinisher.Finish(method, m => TryGetRecoveredBody(m, out _), out string? problem) is { } outcome)
+			{
+				report.IteratorFinished(Describe(method), outcome, problem);
+			}
 		}
 	}
 

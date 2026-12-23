@@ -165,7 +165,9 @@ internal sealed class InlinedCallFinder
 
 	private IEnumerable<CalleeMeaning> FindCandidates(LiftedMethod method, HiddenMember hidden)
 	{
-		return candidates.Find(method.Method, hidden.Owner, hidden.Member is ManagedType ? null : hidden.Member, hidden.Constructed is not null);
+		return hidden.IsIterator
+			? candidates.FindIterators(method.Method, hidden.Owner)
+			: candidates.Find(method.Method, hidden.Owner, hidden.Member is ManagedType ? null : hidden.Member, hidden.Constructed is not null);
 	}
 
 	/// <summary>

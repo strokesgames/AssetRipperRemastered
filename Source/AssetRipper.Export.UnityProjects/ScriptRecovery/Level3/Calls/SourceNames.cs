@@ -120,6 +120,41 @@ internal static class SourceNames
 	}
 
 	/// <summary>
+	/// Whether a type has the name that C# compilers give to the class for the states of an iterator or an async method.
+	/// </summary>
+	public static bool IsStateMachine(ITypeDescriptor type)
+	{
+		string? name = type.Name;
+		return name?.StartsWith('<') is true && name.LastIndexOf('>') is > 1 and int end && name.AsSpan(end + 1).StartsWith("d", StringComparison.Ordinal);
+	}
+
+	/// <summary>
+	/// The methods whose source is an iterator with its states in a class. There is one, unless overloads have the same name.
+	/// </summary>
+	public static IEnumerable<MethodDefinition> FindIterators(TypeDefinition type)
+	{
+		return IsStateMachine(type) && type.DeclaringType is { } home ? home.Methods.Where(m => IsIteratorOf(m, type)) : [];
+	}
+
+	/// <summary>
+	/// Whether a class holds the states of a method whose source is an iterator.
+	/// </summary>
+	/// <remarks>
+	/// The compiler puts such a class next to the method and names it after the method, with <c>-</c> for the dots of an explicit
+	/// implementation. All that is left of the method itself is that it creates the object and fills in its arguments.
+	/// </remarks>
+	public static bool IsIteratorOf(MethodDefinition method, TypeDefinition? type)
+	{
+		return type is not null
+			&& IsStateMachine(type)
+			&& IsMarked(type)
+			&& type.Interfaces.Any(i => i.Interface?.FullName == "System.Collections.IEnumerator")
+			&& type.DeclaringType == method.DeclaringType
+			&& method.Name?.Value is { } name
+			&& type.Name!.Value.StartsWith($"<{name.Replace('.', '-')}>d", StringComparison.Ordinal);
+	}
+
+	/// <summary>
 	/// Whether a method is a lambda expression in the source of another one.
 	/// </summary>
 	public static bool IsLambdaOf(MethodDefinition method, MethodDefinition lambda)

@@ -1,5 +1,6 @@
 using AsmResolver.DotNet;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Emit;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Execution;
 
@@ -58,6 +59,8 @@ internal class ExecutionComparisonTests
 				public ref int Place(bool x) { PLACE }
 				public T Generic<T>(T x, bool y) { return y ? x : default; }
 				public int Constrained<T>(T x) where T : Unit { return x.count; }
+				public IEnumerator<int> Iterate(int x) { ITERATE }
+				public IEnumerable<object> IterateObjects(int x) { yield return Iterate(x); yield return this; }
 				public U Table<T, U>(Dictionary<T, U> x, T y) where T : class, IComparable where U : struct, IFormattable { CONSTRAINED }
 			}
 			public class Worker : Unit
@@ -98,6 +101,30 @@ internal class ExecutionComparisonTests
 		yield return ("Point p = part.Position; p.x += 1f; part.Position = p; return 0;", "Point p = part.Position; p.y += 1f; part.Position = p; return 0;");
 		yield return ("return part.Count(this);", "return part.Count(next);");
 		yield return ("count = part.Count(this); return 0;", "part.Count(this); return 0;");
+	}
+
+	/// <summary>
+	/// Nothing of an iterator runs before somebody asks for its values.
+	/// </summary>
+	[Test]
+	[Arguments("for (int i = 0; i < 3; i++) { yield return i; }", "for (int i = 0; i < 4; i++) { yield return i; }")]
+	[Arguments("for (int i = 0; i < 3; i++) { yield return i; }", "yield return 0; yield return 1; yield return 3;")]
+	[Arguments("yield return 1; count = 5; yield return 2;", "count = 5; yield return 1; yield return 2;")]
+	[Arguments("yield return x; numbers[0] = 1; yield return 2;", "yield return x; yield return 2;")]
+	[Arguments("if (x < 0) { yield break; } yield return count;", "if (x <= 0) { yield break; } yield return count;")]
+	public async Task AnIteratorRunsToItsEnd(string before, string after)
+	{
+		ExecutionResult same = await Compare("ITERATE", before, before, "Iterate");
+		ExecutionResult different = await Compare("ITERATE", before, after, "Iterate");
+		ExecutionResult inside = await Compare("ITERATE", before, after, "IterateObjects");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(same.Difference).IsNull();
+			await Assert.That(same.Finished).IsGreaterThan(0);
+			await Assert.That(different.Difference).IsNotNull();
+			await Assert.That(inside.Difference).IsNotNull().Because("the iterator is a value of another one");
+		}
 	}
 
 	[Test]
@@ -202,7 +229,13 @@ internal class ExecutionComparisonTests
 			ModuleDefinition changed = ModuleDefinition.FromFile(Path.Combine(folder, "before", "Sample.dll"));
 			ModuleDefinition other = ModuleDefinition.FromFile(Path.Combine(folder, "after", "Sample.dll"));
 			MethodDefinition method = Find(changed, name);
-			new BodyTransplanter(changed).Replace(method, Find(other, name).CilMethodBody!);
+			BodyTransplanter transplanter = new(changed);
+			transplanter.Replace(method, Find(other, name).CilMethodBody!);
+			Dictionary<string, MethodDefinition> parts = changed.GetAllTypes().Where(t => SourceNames.IsStateMachine(t)).SelectMany(t => t.Methods).ToDictionary(m => m.FullName, StringComparer.Ordinal);
+			foreach (MethodDefinition changedPart in other.GetAllTypes().Where(t => SourceNames.IsStateMachine(t)).SelectMany(t => t.Methods))
+			{
+				transplanter.Replace(parts[changedPart.FullName], changedPart.CilMethodBody!);
+			}
 			return new ExecutionComparison(original, changed, engine, TimeSpan.FromSeconds(10)).Compare(method, Runs);
 		}
 		finally
@@ -255,7 +288,7 @@ internal class ExecutionComparisonTests
 
 	private static string GetSource(string part, string code)
 	{
-		(string Name, string Code)[] parts = [("RUN", "return 0;"), ("REFERENCE", ""), ("ADD", ""), ("PLACE", "return ref count;"), ("CONSTRAINED", "return default;")];
+		(string Name, string Code)[] parts = [("RUN", "return 0;"), ("REFERENCE", ""), ("ADD", ""), ("PLACE", "return ref count;"), ("CONSTRAINED", "return default;"), ("ITERATE", "yield break;")];
 		return parts.Aggregate(Source, (s, p) => s.Replace(p.Name, p.Name == part ? code : p.Code, StringComparison.Ordinal));
 	}
 

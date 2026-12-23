@@ -3,6 +3,8 @@ using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.DotNet.Collections;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
+using AsmResolver.PE.DotNet.Metadata.Tables;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Execution;
@@ -102,6 +104,17 @@ internal sealed class BodyTransplanter(ModuleDefinition target)
 				throw new InvalidOperationException($"{candidates.Length} counterparts of {method.FullName}");
 			}
 			return base.ImportMethod(method);
+		}
+
+		public override IFieldDescriptor ImportField(IFieldDescriptor field)
+		{
+			if (field is { DeclaringType: { } owner, Name: { } name, Signature: { } signature } && FindOwner(ImportType(owner.ToTypeDefOrRef())) is { } definition
+				&& SourceNames.IsStateMachine(definition) && !definition.Fields.Any(f => f.Name == name))
+			{
+				// Another compiler keeps the variables of an iterator in other fields.
+				definition.Fields.Add(new FieldDefinition(name, FieldAttributes.Public, new FieldSignature(ImportTypeSignature(signature.FieldType))));
+			}
+			return base.ImportField(field);
 		}
 
 		private static bool Matches(MethodDefinition candidate, IMethodDefOrRef method)

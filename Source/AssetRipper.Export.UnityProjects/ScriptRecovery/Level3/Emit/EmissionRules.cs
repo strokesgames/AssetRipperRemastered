@@ -159,6 +159,14 @@ internal sealed class EmissionRules
 	}
 
 	/// <summary>
+	/// Whether the source has the code that creates an object for the states of an iterator, which is the iterator itself or the class.
+	/// </summary>
+	public bool CanCreate(ManagedType states)
+	{
+		return states.Definition!.Methods.Any(m => m.IsConstructor && !m.IsStatic && !access.IsCompilerGenerated(method, model.GetManagedMethod(states, m, [])));
+	}
+
+	/// <summary>
 	/// Whether the source can create an object with a constructor.
 	/// </summary>
 	public bool CanConstruct(ManagedMethod constructor)

@@ -30,7 +30,7 @@ internal class Level3Validation
 		new("System.Void TMPro.Examples.Benchmark02::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.Void TMPro.Examples.Benchmark03::Start()", OverlappingFields, "2022.3.62f3 Windows"),
 		new("System.Void TMPro.Examples.TextMeshSpawner::Start()", OverlappingFields, "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
-		new("System.Void TMPro.Examples.TextMeshProFloatingText::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64"),
+		new("System.Void TMPro.Examples.TextMeshProFloatingText::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64"),
 		new("System.Void TMPro.Examples.TMP_ExampleScript_01::Update()", DivisionByConstant, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.Char TMPro.TMP_DigitValidator::Validate(System.String&, System.Int32&, System.Char)", "the native compiler tests with one subtraction and one unsigned comparison whether a character is a digit", "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64"),
 		new("System.String Corpus.Core.MathUtil::Classify(System.Int32)", DivisionByConstant, "2022.3.62f3 Windows"),

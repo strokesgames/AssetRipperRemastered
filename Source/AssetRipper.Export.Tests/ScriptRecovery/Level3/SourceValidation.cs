@@ -53,10 +53,26 @@ internal class SourceValidation
 			{
 				BuildComparison comparison = new(build.Model, new ManagedFolder(compiled));
 				Dictionary<MethodDefinition, CilMethodBody> undecided = [];
+				HashSet<MethodDefinition> parts = [];
 				foreach (MethodDefinition method in game.SelectMany(a => a.Modules).SelectMany(m => m.GetAllTypes()).SelectMany(t => t.Methods))
 				{
 					if (!Level3OutputFormat.TryGetRecoveredBody(method, out _))
 					{
+						continue;
+					}
+					if (IsPartOfIterator(method, out bool isStart, out bool hasCode))
+					{
+						// A newer compiler makes another class of the same source, so only the values of an iterator can be compared.
+						string iterator = hasCode ? "Part of an iterator" : "Iterator without code";
+						results[iterator] = results.GetValueOrDefault(iterator) + 1;
+						if (hasCode && comparison.FindBody(method) is { } compiledPart)
+						{
+							undecided.Add(method, compiledPart);
+							if (!isStart)
+							{
+								parts.Add(method);
+							}
+						}
 						continue;
 					}
 					string result = Compare(comparison, method, details);
@@ -70,10 +86,10 @@ internal class SourceValidation
 						undecided.Add(method, comparison.FindBody(method)!);
 					}
 				}
-				// What nobody can decide by reading has to run: the compiled source against the original.
+				// What nobody can decide by reading has to run: the compiled source against the original. Iterators run in any case.
 				foreach (AssemblyDefinition assembly in game)
 				{
-					execution.Run(assembly, undecided.GetValueOrDefault);
+					execution.Run(assembly, undecided.GetValueOrDefault, parts.Contains);
 				}
 				details.AppendLine($"The undecided ones: {execution.GetSummary()}");
 				foreach ((string method, string difference) in execution.Different)
@@ -131,6 +147,22 @@ internal class SourceValidation
 			errors.AddRange(decompiler.Errors);
 			errors.AddRange((await SourceCompiler.CompileFiles(Directory.EnumerateFiles(sources, "*.cs", SearchOption.AllDirectories), references, compiled, name)).Select(e => $"{name}: {e}"));
 		}
+	}
+
+	/// <summary>
+	/// Whether a method belongs to an iterator that the source shows as one.
+	/// </summary>
+	/// <param name="method">The method.</param>
+	/// <param name="isStart">Whether it is the method that the source has.</param>
+	/// <param name="hasCode">Whether the source has the code of the iterator.</param>
+	private static bool IsPartOfIterator(MethodDefinition method, out bool isStart, out bool hasCode)
+	{
+		TypeDefinition type = method.DeclaringType!;
+		TypeDefinition? states = type.NestedTypes.FirstOrDefault(t => SourceNames.IsIteratorOf(method, t));
+		isStart = states is not null;
+		states ??= SourceNames.FindIterators(type).Any(s => Level3OutputFormat.TryGetRecoveredBody(s, out _)) ? type : null;
+		hasCode = states is not null && Level3OutputFormat.TryGetRecoveredBody(states.Methods.Single(m => m.Name == "MoveNext"), out _);
+		return states is not null;
 	}
 
 	/// <summary>

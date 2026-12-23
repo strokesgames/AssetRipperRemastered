@@ -23,7 +23,7 @@ internal sealed class BodyGenerator : IBodyGenerator
 		GeneratedBody body = JoinedBranches.TryRun(method) is { } joined
 			? joined.Origin.Restore(writer.Write(planner.Plan(joined.Method, isPlain)))
 			: writer.Write(planner.Plan(method, isPlain));
-		if (ClosureRules.FindProblem(body.Body) is not { } problem)
+		if ((ClosureRules.FindProblem(body.Body) ?? IteratorStartRules.FindProblem(method.Method.Definition, body.Body)) is not { } problem)
 		{
 			return body;
 		}

@@ -183,6 +183,11 @@ internal sealed class InlinedCodeMatcher
 	/// </summary>
 	private IEnumerable<ArgumentFinder> Complete(ArgumentFinder finder, int end)
 	{
+		if (hidden.IsIterator && callee.Method.Method.HasThis && method.Method.HasThis && method.Method.Owner == callee.Method.Method.Owner)
+		{
+			// An iterator that does not use its object does not keep it either, so any object is right.
+			finder.Set(0, terms.Argument(0, method.Method.ArgumentTypes[0]));
+		}
 		if (finder.IsComplete)
 		{
 			yield return finder;

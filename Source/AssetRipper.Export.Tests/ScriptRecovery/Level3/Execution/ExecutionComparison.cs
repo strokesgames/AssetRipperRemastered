@@ -9,7 +9,7 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Execution;
 /// </summary>
 /// <remarks>
 /// This knows nothing of terms, effects or proofs. So it can find mistakes that the engine and its checker share. It compares the
-/// result, the exception, all objects that the method can reach, all static fields, and the calls of delegates and of the engine with
+/// result, all values of an iterator, the exception, all objects that the method can reach, all static fields, and the calls of delegates and of the engine with
 /// their order and arguments. It does not see when a static constructor runs, how often a field is read, or what other threads see.
 /// </remarks>
 internal sealed class ExecutionComparison
@@ -110,8 +110,8 @@ internal sealed class ExecutionComparison
 			result.Unsupported++;
 			return;
 		}
-		object? firstResult = Invoke(first, x, a, firstTarget, firstArguments, firstReplacement);
-		object? secondResult = Invoke(second, y, b, secondTarget, secondArguments, secondReplacement);
+		object? firstResult = Invoke(first, x, a, firstTarget, firstArguments, firstReplacement, seed);
+		object? secondResult = Invoke(second, y, b, secondTarget, secondArguments, secondReplacement, seed);
 		if (!first.HasBudgetLeft || !second.HasBudgetLeft || IsOutOfResources(firstResult) || IsOutOfResources(secondResult))
 		{
 			result.Unfinished++;
@@ -191,13 +191,13 @@ internal sealed class ExecutionComparison
 	/// <summary>
 	/// The result of a method, or the exception that it throws.
 	/// </summary>
-	private object? Invoke(ExecutableModule module, RandomWorld world, MethodBase method, object? target, object?[] arguments, object? replacement)
+	private object? Invoke(ExecutableModule module, RandomWorld world, MethodBase method, object? target, object?[] arguments, object? replacement, int seed)
 	{
 		module.SetBudget(Budget);
 		module.Engine.Listen(world.AnswerEngine);
 		try
 		{
-			return caller.Invoke(method, target, arguments, replacement);
+			return IteratorRun.Follow(caller.Invoke(method, target, arguments, replacement), seed);
 		}
 		catch (Exception exception)
 		{

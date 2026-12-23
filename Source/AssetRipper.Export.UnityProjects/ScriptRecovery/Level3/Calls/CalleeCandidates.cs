@@ -18,6 +18,7 @@ internal sealed class CalleeCandidates
 	private readonly ICalleeSummaries summaries;
 	private readonly InliningOrder order;
 	private readonly ConcurrentDictionary<ManagedType, ImmutableArray<CalleeMeaning>> meanings = new();
+	private readonly ConcurrentDictionary<ManagedType, ImmutableArray<CalleeMeaning>> iterators = new();
 
 	public CalleeCandidates(ManagedModel model, IAccessRules access, ICalleeSummaries summaries)
 	{
@@ -43,6 +44,16 @@ internal sealed class CalleeCandidates
 	}
 
 	/// <summary>
+	/// The iterators that a caller can name and that create an object of a class for their states.
+	/// </summary>
+	/// <param name="caller">The method in which the object is created.</param>
+	/// <param name="states">The class.</param>
+	public IEnumerable<CalleeMeaning> FindIterators(ManagedMethod caller, ManagedType states)
+	{
+		return iterators.GetOrAdd(states, FindIteratorMeanings).Where(m => CanCall(caller, m.Method.Method) && order.IsAllowed(caller, m));
+	}
+
+	/// <summary>
 	/// Whether the source of a method could contain a call of another one. The type of the object is not known yet, but a protected method
 	/// can only be called on an object of the type of the caller.
 	/// </summary>
@@ -56,20 +67,27 @@ internal sealed class CalleeCandidates
 
 	private ImmutableArray<CalleeMeaning> FindMeanings(ManagedType type)
 	{
-		if (type.Definition is not { } definition)
-		{
-			return [];
-		}
+		return type.Definition is { } definition ? FindMeanings(type, definition.Methods.Where(IsCandidate)) : [];
+	}
+
+	private ImmutableArray<CalleeMeaning> FindIteratorMeanings(ManagedType states)
+	{
+		// The class has the generic parameters of the type around it, too. Those of a generic method are not known here.
+		return states.Definition is { DeclaringType: { } home } definition && home.GenericParameters.Count == states.GenericArguments.Length
+			? FindMeanings(model.GetInstance(home, states.GenericArguments), SourceNames.FindIterators(definition).Where(IsCandidate))
+			: [];
+	}
+
+	private static bool IsCandidate(MethodDefinition method)
+	{
+		return !method.IsAbstract && method.GenericParameters.Count == 0 && (method.IsConstructor ? !method.IsStatic : SourceNames.CanName(method));
+	}
+
+	private ImmutableArray<CalleeMeaning> FindMeanings(ManagedType type, IEnumerable<MethodDefinition> methods)
+	{
 		ImmutableArray<CalleeMeaning>.Builder result = ImmutableArray.CreateBuilder<CalleeMeaning>();
-		foreach (MethodDefinition method in definition.Methods)
+		foreach (MethodDefinition method in methods)
 		{
-			bool isCandidate = !method.IsAbstract
-				&& method.GenericParameters.Count == 0
-				&& (method.IsConstructor ? !method.IsStatic : SourceNames.CanName(method));
-			if (!isCandidate)
-			{
-				continue;
-			}
 			try
 			{
 				if (summaries.FindMeaning(model.GetManagedMethod(type, method, [])) is { } meaning)

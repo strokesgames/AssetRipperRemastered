@@ -26,10 +26,10 @@ internal static class SampleScripts
 	/// </summary>
 	public static Dictionary<string, int> ExpectedCounts { get; } = new(StringComparer.Ordinal)
 	{
-		["2022.3.62f3 Windows"] = 1955,
-		["2022.3.62f3"] = 1946,
+		["2022.3.62f3 Windows"] = 1990,
+		["2022.3.62f3"] = 1970,
 		["2022.3.62f3 ARM64"] = 1896,
-		["6000.0.79f1"] = 1883,
+		["6000.0.79f1"] = 1909,
 		["6000.0.79f1 ARM64"] = 1834,
 	};
 

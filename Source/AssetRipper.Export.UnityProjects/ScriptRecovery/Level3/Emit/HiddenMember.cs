@@ -17,6 +17,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, object? Member, Term? Load = null, Term? Constructed = null)
 {
 	/// <summary>
+	/// Whether the place creates an object for the states of an iterator that the source has called.
+	/// </summary>
+	public bool IsIterator { get; init; }
+
+	/// <summary>
 	/// All such places in a method, in the order of the code. A constructor of which the base type is unclear comes last.
 	/// </summary>
 	public static IEnumerable<HiddenMember> FindAll(ManagedModel model, EmissionRules rules, LiftedMethod method)
@@ -35,7 +40,7 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 				{
 					yield return passed;
 				}
-				if (FindMissingConstructor(model, method, block, i) is { } missing)
+				if ((FindIterator(rules, block, i) ?? FindMissingConstructor(model, method, block, i)) is { } missing)
 				{
 					yield return missing;
 				}
@@ -48,6 +53,18 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 		{
 			yield return new HiddenMember(0, method.Blocks[0].Effects.Length, baseType, null, null, method.Terms.Argument(0, method.Method.ArgumentTypes[0]));
 		}
+	}
+
+	/// <summary>
+	/// Finds a new object for the states of an iterator. The source has called the iterator, and only the code of that one can create it.
+	/// </summary>
+	private static HiddenMember? FindIterator(EmissionRules rules, LiftedBlock block, int index)
+	{
+		return index < block.Effects.Length && block.Effects[index] is { Kind: EffectKind.Allocate, Type: { Definition: { } definition } type }
+			&& SourceNames.FindIterators(definition).Any()
+			&& !rules.CanCreate(type)
+				? new HiddenMember(block.Index, index, type, type) { IsIterator = true }
+				: null;
 	}
 
 	/// <summary>

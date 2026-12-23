@@ -354,6 +354,8 @@ public sealed class ScriptRecoveryReportPostExporter : IPostExporter
 		AppendCounts(md, "Called method identified by", "Calls", level3.CalleesByEvidence);
 		AppendCounts(md, "Given up at a limit", "Methods", level3.LimitsHit);
 		AppendMethods(md, "Bodies that were refused because they do not certainly do the same as the machine code. The methods have stubs.", level3.RefusedBodies);
+		AppendCounts(md, "Source of iterators (coroutines)", "Methods", level3.Iterators);
+		AppendMethods(md, "Iterators that are exported as the class that the compiler made of them, because `yield return` would not certainly do the same.", level3.IteratorClasses);
 	}
 
 	private static void AppendCounts(StringBuilder md, string title, string unit, Dictionary<string, int> counts)
@@ -542,6 +544,8 @@ public sealed class ScriptRecoveryReportPostExporter : IPostExporter
 		WriteCounts(json, "calleesByEvidence", level3.CalleesByEvidence);
 		WriteCounts(json, "limitsHit", level3.LimitsHit);
 		WriteMethods(json, "refusedBodies", level3.RefusedBodies);
+		WriteCounts(json, "iterators", level3.Iterators);
+		WriteMethods(json, "iteratorClasses", level3.IteratorClasses);
 	}
 
 	private static void WriteCounts(Utf8JsonWriter json, string name, Dictionary<string, int> counts)

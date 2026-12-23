@@ -1,3 +1,5 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.StateMachines;
+
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
 
 /// <summary>
@@ -114,6 +116,16 @@ public sealed class Level3RecoveryReport
 	public List<(string Method, string Reason)> RefusedBodies { get; } = [];
 
 	/// <summary>
+	/// The number of iterators for each way in which the source shows them.
+	/// </summary>
+	public Dictionary<string, int> Iterators { get; } = new(StringComparer.Ordinal);
+
+	/// <summary>
+	/// Iterators whose source has the class that the compiler made of them, with the reason why it cannot have <c>yield return</c>.
+	/// </summary>
+	public List<(string Method, string Reason)> IteratorClasses { get; } = [];
+
+	/// <summary>
 	/// Game MonoBehaviours whose serialized data was read with the recovered types.
 	/// </summary>
 	public int SerializedLayoutsChecked { get; set; }
@@ -226,6 +238,30 @@ public sealed class Level3RecoveryReport
 		}
 	}
 
+	/// <summary>
+	/// Notes how the source shows an iterator.
+	/// </summary>
+	/// <param name="method">The iterator.</param>
+	/// <param name="outcome">How it looks.</param>
+	/// <param name="problem">Why it is shown as a class, or null.</param>
+	internal void IteratorFinished(string method, IteratorOutcome outcome, string? problem)
+	{
+		string text = outcome switch
+		{
+			IteratorOutcome.Source => "yield return",
+			IteratorOutcome.Class => "class of the compiler",
+			_ => "no code",
+		};
+		lock (sync)
+		{
+			Iterators[text] = Iterators.GetValueOrDefault(text) + 1;
+			if (problem is not null)
+			{
+				IteratorClasses.Add((method, problem));
+			}
+		}
+	}
+
 	private static int Compare(string a, string b, string tieA, string tieB)
 	{
 		int comparison = string.CompareOrdinal(a, b);
@@ -242,6 +278,7 @@ public sealed class Level3RecoveryReport
 			RecoveredMethods.Sort((a, b) => Compare(a.Method, b.Method, a.Pattern, b.Pattern));
 			RejectedMethods.Sort((a, b) => Compare(a.Method, b.Method, a.Reason, b.Reason));
 			RefusedBodies.Sort((a, b) => Compare(a.Method, b.Method, a.Reason, b.Reason));
+			IteratorClasses.Sort((a, b) => Compare(a.Method, b.Method, a.Reason, b.Reason));
 			SerializedLayoutMismatches.Sort(StringComparer.Ordinal);
 			UnresolvedSerializedTypes.Sort(StringComparer.Ordinal);
 		}
