@@ -27,6 +27,7 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 ///     public static int Smaller(int value, int limit); public static void Strike(Unit unit); public static int Score(Unit unit, bool half);
 ///     public static bool AnyAlive(Unit first, Unit second); public static void Clear(bool all); public static int Sum(int count);
 ///     public static int TotalHealth(Unit first);
+///     public static int Repeat(Unit unit, int count);
 /// }
 /// struct Point { public int X; public int Y; public int GetX(); }
 /// struct Spot { public Point place; public float angle; public Unit owner; }
@@ -226,6 +227,7 @@ internal sealed class SampleGame
 		AddMethod(battle, "Clear", false, types.Void, types.Boolean);
 		AddMethod(battle, "Sum", false, types.Int32, types.Int32);
 		AddMethod(battle, "TotalHealth", false, types.Int32, unitType);
+		AddMethod(battle, "Repeat", false, types.Int32, unitType, types.Int32);
 
 		TypeDefinition box = AddType(scripts, null, "Box`1", systemObject);
 		box.GenericParameters.Add(new GenericParameter("T"));

@@ -40,8 +40,7 @@ internal sealed class BlockWriter
 		this.assembler = assembler;
 		this.emptyCalls = emptyCalls;
 		returnType = method.Method.ReturnType;
-		SharedValues values = new(block.Block, [.. block.Moves.SelectMany(m => m).Select(m => m.Value)]);
-		timeline = new BlockTimeline(method.Terms, block.Block, values.Leaves.Where(l => l.Kind is TermKind.Load));
+		timeline = block.Timeline;
 		builder = new ExpressionBuilder(model, method, rules, timeline, variables);
 		foreach (LocalBinding binding in block.Locals)
 		{

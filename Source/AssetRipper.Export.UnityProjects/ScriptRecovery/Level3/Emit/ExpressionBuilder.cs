@@ -130,7 +130,17 @@ internal sealed class ExpressionBuilder
 	{
 		size = 0;
 		isNegated = condition.Kind is TermKind.Not;
-		return Conditions.Build(isNegated ? condition.Arguments[0] : condition);
+		if (isNegated)
+		{
+			condition = condition.Arguments[0];
+		}
+		if (condition.Kind is TermKind.LessSigned && condition.Arguments[1] is { IsConstant: true } limit && limit.Value == UInt128.One)
+		{
+			// Less than 1 is not greater than 0, which is what people write.
+			isNegated = !isNegated;
+			condition = Terms.Not(condition);
+		}
+		return Conditions.Build(condition);
 	}
 
 	/// <summary>

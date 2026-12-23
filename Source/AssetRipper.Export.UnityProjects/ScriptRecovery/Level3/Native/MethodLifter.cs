@@ -38,6 +38,24 @@ internal sealed class MethodLifter : IMethodLifter
 		ValueRules.CheckSupported(method.ReturnType);
 		ControlFlowGraph graph = new(code, terms.Limits, services.IsFunction, services.NeverReturns);
 		FlowOrder order = new(graph);
+		LiftedMethod result = Lift(method, graph, order, terms, null);
+		if (LoopChecks.Find(result.Blocks) is not { Count: > 0 } checks)
+		{
+			return result;
+		}
+		try
+		{
+			return Lift(method, graph, order, terms, checks);
+		}
+		catch (StubException)
+		{
+			// What was found before is just as right.
+			return result;
+		}
+	}
+
+	private LiftedMethod Lift(ManagedMethod method, ControlFlowGraph graph, FlowOrder order, TermFactory terms, IReadOnlySet<ulong>? separations)
+	{
 		LiftedMethod? result = null;
 		int passes = 0;
 		Stack<GuardDecisions> pending = new([new GuardDecisions()]);
@@ -47,7 +65,7 @@ internal sealed class MethodLifter : IMethodLifter
 			{
 				throw new StubException(StubReason.PassLimit);
 			}
-			LiftingContext context = new(services, writeBarriers, silentDivisions, invokers, terms, method, graph, order, decisions);
+			LiftingContext context = new(services, writeBarriers, silentDivisions, invokers, terms, method, graph, order, decisions, separations);
 			ImmutableArray<LiftedBlock> blocks = new BlockAssembly(context, new BlockDiscovery(context).Run()).Run();
 			result ??= new LiftedMethod(method, terms, context.Variables.All, blocks, services.Types);
 			if (!result.Variables.SequenceEqual(context.Variables.All) || !AreSame(result.Blocks, blocks))

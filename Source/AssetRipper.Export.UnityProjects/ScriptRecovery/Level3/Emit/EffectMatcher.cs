@@ -9,6 +9,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal sealed class EffectMatcher
 {
 	private readonly BlockTimeline timeline;
+	private readonly List<Term> firstChecks = [];
 
 	/// <summary>
 	/// The position up to which the expression did what the block does. After a mismatch it is the effect that did not match.
@@ -29,6 +30,11 @@ internal sealed class EffectMatcher
 	/// An exception that the expression can throw although the block cannot, or null.
 	/// </summary>
 	public Guard? ExtraGuard { get; private set; }
+
+	/// <summary>
+	/// The references that the expression checks for null before the block does anything else, also those that cannot be null here.
+	/// </summary>
+	public IReadOnlyList<Term> FirstChecks => firstChecks;
 
 	/// <summary>
 	/// Starts behind a statement.
@@ -68,11 +74,18 @@ internal sealed class EffectMatcher
 	private bool MatchChoices(IlExpression expression)
 	{
 		int position = Position;
-		return expression.Choices.All(c => Match(c) && Position == position);
+		int checks = firstChecks.Count;
+		bool isMatch = expression.Choices.All(c => Match(c) && Position == position);
+		firstChecks.RemoveRange(checks, firstChecks.Count - checks);
+		return isMatch;
 	}
 
 	private bool MatchCheck(Term? reference)
 	{
+		if (reference is not null && timeline.Effects.Take(Position).All(e => e.Kind is EffectKind.NullCheck))
+		{
+			firstChecks.Add(reference);
+		}
 		if (reference is null || timeline.IsNonNull(reference, Position))
 		{
 			return true;

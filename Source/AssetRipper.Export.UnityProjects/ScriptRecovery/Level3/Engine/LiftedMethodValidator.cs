@@ -57,12 +57,20 @@ internal static class LiftedMethodValidator
 		}
 		foreach (LiftedBlock block in method.Blocks)
 		{
-			if (block.Exit.Kind is BlockExitKind.Jump && entries[block.Exit.Edges[0].Target] == 1)
+			if (block.Exit.Kind is BlockExitKind.Jump && entries[block.Exit.Edges[0].Target] == 1 && !HasOnlyChecks(method.Blocks[block.Exit.Edges[0].Target]))
 			{
 				return $"block {block.Index} and its successor are one block";
 			}
 		}
 		return null;
+	}
+
+	/// <summary>
+	/// Whether a block is only there to say where some null checks are. A compiler has moved them out of a loop, where the source has them.
+	/// </summary>
+	private static bool HasOnlyChecks(LiftedBlock block)
+	{
+		return block.Exit.Kind is BlockExitKind.Jump && block.Effects.Length > 0 && block.Effects.All(e => e.Kind is EffectKind.NullCheck);
 	}
 
 	private static string? FindProblem(LiftedMethod method, LiftedBlock block)

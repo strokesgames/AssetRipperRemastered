@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
@@ -17,4 +18,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// For each edge of the exit, the statements that only run on that way. They give the locals of the next block their values, and the
 /// earlier ones do not change what the later ones read.
 /// </param>
-internal sealed record PlannedBlock(LiftedBlock Block, ImmutableArray<LocalBinding> Locals, ImmutableArray<PlannedStatement> Statements, ImmutableArray<ImmutableArray<LocalStatement>> Moves);
+/// <param name="Timeline">What holds at each position, which decides the order of the operands. The writer needs the same one.</param>
+/// <param name="FirstChecks">The references that the statements check for null before they do anything else.</param>
+/// <param name="DeferredChecks">The references that the block checks at its end, but the statements do not. The next blocks have to.</param>
+internal sealed record PlannedBlock(LiftedBlock Block, ImmutableArray<LocalBinding> Locals, ImmutableArray<PlannedStatement> Statements, ImmutableArray<ImmutableArray<LocalStatement>> Moves, BlockTimeline Timeline, ImmutableArray<Term> FirstChecks, ImmutableArray<Term> DeferredChecks);

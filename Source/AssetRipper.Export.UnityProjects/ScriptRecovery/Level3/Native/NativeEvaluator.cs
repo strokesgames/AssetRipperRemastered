@@ -104,6 +104,10 @@ internal sealed class NativeEvaluator
 			NativeBlock block = graph.GetBlock(address);
 			foreach (Instruction instruction in block.Instructions)
 			{
+				if (instruction.IP != address && context.Separations.Contains(instruction.IP))
+				{
+					return Jump(instruction.IP);
+				}
 				Execute(instruction);
 			}
 			address = Leave(block, out BlockFlow? flow);

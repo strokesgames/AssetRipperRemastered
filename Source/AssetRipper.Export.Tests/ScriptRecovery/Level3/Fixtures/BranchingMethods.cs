@@ -21,7 +21,7 @@ internal static class BranchingMethods
 	/// </summary>
 	public static ImmutableArray<BranchingMethod> GetAll(SampleGame game)
 	{
-		return [Smaller(game), Strike(game), Score(game), AnyAlive(game), Clear(game), Sum(game), TotalHealth(game)];
+		return [Smaller(game), Strike(game), Score(game), AnyAlive(game), Clear(game), Sum(game), TotalHealth(game), Repeat(game)];
 	}
 
 	/// <summary>
@@ -414,6 +414,87 @@ internal static class BranchingMethods
 				new CutPoint(0, 0, []),
 				new CutPoint(1, 6, [new LocalBinding(0, terms.Symbol(1, 0, 32, game.Int32)), new LocalBinding(1, terms.Symbol(1, 1, 64, game.Unit))]),
 				new CutPoint(2, 16, [new LocalBinding(0, terms.Symbol(2, 0, 32, game.Int32))]),
+			]);
+	}
+
+	/// <summary>
+	/// <c>static int Repeat(Unit unit, int count) { int total = 0; do { total += unit.GetHealth(); count--; } while (count > 0); return total; }</c>,
+	/// where the null check comes before the loop, because the object is the same in every round.
+	/// </summary>
+	public static BranchingMethod Repeat(SampleGame game)
+	{
+		ManagedMethod method = game.FindMethod("Battle", "Repeat");
+		ManagedMethod getHealth = game.FindMethod("Unit", "GetHealth");
+		return Create(method,
+			(c, binary) =>
+			{
+				Label fail = c.CreateLabel();
+				Label repeat = c.CreateLabel();
+				c.push(rbx);
+				c.push(rbp);
+				c.push(r14);
+				c.sub(rsp, 0x20);
+				c.mov(r14, Argument64(binary, 0));
+				c.mov(ebx, Argument32(binary, 1));
+				c.xor(ebp, ebp);
+				c.test(r14, r14);
+				c.je(fail);
+				c.Label(ref repeat);
+				c.mov(Argument64(binary, 0), r14);
+				c.xor(Argument32(binary, 1), Argument32(binary, 1));
+				c.call(binary.GetAddress(getHealth)!.Value);
+				c.add(ebp, eax);
+				c.dec(ebx);
+				c.test(ebx, ebx);
+				c.jg(repeat);
+				c.mov(eax, ebp);
+				c.add(rsp, 0x20);
+				c.pop(r14);
+				c.pop(rbp);
+				c.pop(rbx);
+				c.ret();
+				c.Label(ref fail);
+				c.call(binary.GetHelper(HelperRole.ThrowNullReference));
+				c.int3();
+			},
+			terms =>
+			{
+				Term unit = terms.Argument(0, game.Unit);
+				Term zero = terms.Constant(0, 32);
+				Term count = terms.Symbol(2, 0, 32, game.Int32);
+				Term total = terms.Symbol(2, 1, 32, game.Int32);
+				Term result = terms.Symbol(3, 0, 32, game.Int32);
+				return
+				[
+					Block(terms, 0, [], [], r => BlockExit.Jump(new BlockEdge(1, []))),
+					Block(terms, 1, [], [], r =>
+					{
+						r.CheckNotNull(0, unit);
+						return BlockExit.Jump(new BlockEdge(2, [terms.Argument(1, game.Int32), zero]));
+					}),
+					Block(terms, 2, [count, total], [unit], r =>
+					{
+						Term sum = terms.Add(total, r.Call(0, getHealth, [unit], CalleeEvidence.SoleOwner)!);
+						Term next = terms.Subtract(count, terms.Constant(1, 32));
+						return BlockExit.Branch(terms.Less(true, zero, next), new BlockEdge(2, [next, sum]), new BlockEdge(3, [sum]));
+					}),
+					Block(terms, 3, [result], [unit], r => BlockExit.Return(result)),
+				];
+			},
+			[
+				new(CilOpCodes.Ldarg_1), new(CilOpCodes.Stloc_0), new(CilOpCodes.Ldc_I4_0), new(CilOpCodes.Stloc_1),
+				new(CilOpCodes.Ldloc_1), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, getHealth.Definition), new(CilOpCodes.Add), new(CilOpCodes.Stloc_1),
+				new(CilOpCodes.Ldloc_0), new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Sub), new(CilOpCodes.Stloc_0),
+				new(CilOpCodes.Ldloc_0), new(CilOpCodes.Ldc_I4_0), new(CilOpCodes.Bgt_S, 4),
+				new(CilOpCodes.Ldloc_1), new(CilOpCodes.Ret),
+			],
+			[game.Int32, game.Int32],
+			terms =>
+			[
+				new CutPoint(0, 0, []),
+				new CutPoint(1, 4, [new LocalBinding(0, terms.Argument(1, game.Int32)), new LocalBinding(1, terms.Constant(0, 32))]),
+				new CutPoint(2, 4, [new LocalBinding(0, terms.Symbol(2, 0, 32, game.Int32)), new LocalBinding(1, terms.Symbol(2, 1, 32, game.Int32))]),
+				new CutPoint(3, 16, [new LocalBinding(1, terms.Symbol(3, 0, 32, game.Int32))]),
 			]);
 	}
 

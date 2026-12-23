@@ -180,7 +180,7 @@ internal sealed class BlockTimeline
 
 	/// <summary>
 	/// When a value has to be computed: twice the position of the last moment at which it can still be read, or of the first effect
-	/// that computing it causes and one more. It is <see cref="int.MaxValue"/> if any moment will do.
+	/// that computing it causes and one more. It is <see cref="int.MaxValue"/> if any moment will do, and -1 for a variable.
 	/// </summary>
 	/// <remarks>
 	/// Operands whose order does not matter to the result are computed in the order of these numbers, which is that of the source.
@@ -191,6 +191,8 @@ internal sealed class BlockTimeline
 		{
 			deadline = term.Kind switch
 			{
+				// A variable comes first where nothing decides, as in "sum += Next()" and "i < Count()".
+				TermKind.Symbol => -1,
 				TermKind.Result => (2 * GetEffect(term)) + 1,
 				TermKind.ArrayLength => GetChecks(term) is [int check, ..] ? (2 * check) + 1 : int.MaxValue,
 				TermKind.Load => int.Min(GetChecks(term) is [int check, ..] ? (2 * check) + 1 : int.MaxValue, GetLifetime(term) is [.., (int _, int end)] && end <= End ? 2 * (end - 1) : int.MaxValue),

@@ -31,9 +31,10 @@ internal class GeneratedBranchMutationTests
 		["Sum: exchange 8"] = "both locals start with 0",
 		["Sum: exchange 11"] = "the order of the operands of an addition does not matter",
 		["Sum: exchange 15"] = "the order of the operands of an addition does not matter",
-		["Sum: 22 brfalse.s 26 -> brfalse.s 6"] = "the other target jumps to the same place",
-		["TotalHealth: exchange 0"] = "the order of the two sides of an equality does not matter",
-		["TotalHealth: 20 brtrue.s 25 -> brtrue.s 6"] = "the other target jumps to the same place",
+		["TotalHealth: exchange 4"] = "the order of the two sides of an equality does not matter",
+		["TotalHealth: exchange 16"] = "the order of the two sides of an equality does not matter",
+		["TotalHealth: 7 brtrue.s 20 -> brtrue.s 16"] = "null is compared with null again",
+		["TotalHealth: 19 brfalse.s 8 -> brfalse.s 4"] = "the object is compared with null again",
 	};
 
 	[Test]

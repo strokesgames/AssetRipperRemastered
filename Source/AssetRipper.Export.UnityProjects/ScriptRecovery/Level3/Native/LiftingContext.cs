@@ -74,7 +74,12 @@ internal sealed class LiftingContext
 	/// </summary>
 	public GuardDecisions Decisions { get; }
 
-	public LiftingContext(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, SilentDivisions silentDivisions, Invokers invokers, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, FlowOrder order, GuardDecisions decisions)
+	/// <summary>
+	/// Places inside a block where another one starts although only one way leads there, see <see cref="LoopChecks"/>.
+	/// </summary>
+	public IReadOnlySet<ulong> Separations { get; }
+
+	public LiftingContext(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, SilentDivisions silentDivisions, Invokers invokers, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, FlowOrder order, GuardDecisions decisions, IReadOnlySet<ulong>? separations = null)
 	{
 		Services = services;
 		WriteBarriers = writeBarriers;
@@ -86,6 +91,7 @@ internal sealed class LiftingContext
 		Order = order;
 		Decisions = decisions;
 		Variables = new FrameVariables(terms);
+		Separations = separations ?? new HashSet<ulong>();
 		Entry = new MethodEntry(method, services.Convention, services.Types, terms);
 		undefinedOnEntry = Entry.GetUndefinedValues();
 	}

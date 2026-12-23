@@ -37,24 +37,18 @@ internal sealed class IlWriter : IBodyWriter
 		body.InitializeLocals = locals.Length > 0;
 		IlAssembler assembler = new();
 		List<int> emptyCalls = [];
-		CutPoint[] cutPoints = new CutPoint[plan.Blocks.Length];
+		int[] starts = new int[plan.Blocks.Length];
 		ImmutableArray<CilInstructionLabel> labels = [.. plan.Blocks.Select(_ => new CilInstructionLabel())];
 		EmissionRules rules = plan.Rules ?? new(model, access, plan.Method.Method);
 		ImmutableArray<ValueLocal> variables = [.. plan.Variables.OrderBy(b => b.Variable).Select(b => locals[b.Local])];
 		for (int i = 0; i < plan.Order.Length; i++)
 		{
 			PlannedBlock block = plan.Blocks[plan.Order[i]];
-			int start = assembler.Count;
-			cutPoints[block.Block.Index] = new CutPoint(block.Block.Index, start, block.Locals);
+			starts[block.Block.Index] = assembler.Count;
 			assembler.Place(labels[block.Block.Index]);
 			new BlockWriter(model, plan.Method, rules, block, locals, variables, labels, assembler, emptyCalls).Write(i + 1 < plan.Order.Length ? plan.Order[i + 1] : null);
-			if (assembler.Count == start)
-			{
-				// Every block needs a place of its own.
-				assembler.Add(CilOpCodes.Nop);
-			}
 		}
 		body.Instructions.AddRange(assembler.Instructions);
-		return new GeneratedBody(body, new Witness([.. cutPoints], plan.Variables, [.. emptyCalls], [.. Enumerable.Range(0, assembler.Count).Where(i => assembler.Instructions[i] is InlinedCall)]));
+		return new GeneratedBody(body, new Witness([.. plan.Claims.Select(c => new CutPoint(c.Block, starts[c.Place], c.Locals))], plan.Variables, [.. emptyCalls], [.. Enumerable.Range(0, assembler.Count).Where(i => assembler.Instructions[i] is InlinedCall)]));
 	}
 }

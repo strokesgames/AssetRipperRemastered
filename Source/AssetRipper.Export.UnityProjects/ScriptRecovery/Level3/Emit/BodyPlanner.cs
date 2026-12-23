@@ -33,7 +33,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 	public BodyPlan Plan(LiftedMethod method)
 	{
 		IReadOnlySet<ManagedMethod> calls = CalleeReplay.FindCalls(method);
-		method = inlinedCalls.Restore(method, calls);
+		method = EdgeConditions.Apply(inlinedCalls.Restore(method, calls));
 		while (true)
 		{
 			try
@@ -75,7 +75,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 		{
 			constructors.CheckBehindBranch(method.Method, block.Statements);
 		}
-		return new BodyPlan(method, locals.Types, [.. variables.Select((v, i) => new VariableBinding(v.Index, i))], [.. blocks], BlockOrder.Find(method), rules);
+		return new BodyPlan(method, locals.Types, [.. variables.Select((v, i) => new VariableBinding(v.Index, i))], [.. blocks], BlockOrder.Find(method), BlockClaims.Find(method, blocks), rules);
 	}
 
 	private static void CheckEffect(Effect effect)

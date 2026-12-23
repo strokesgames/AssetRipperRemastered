@@ -38,8 +38,10 @@ internal sealed class StatementScheduler
 	private readonly BlockTimeline timeline;
 	private readonly ExpressionBuilder builder;
 	private readonly HashSet<Term> inlined = [];
+	private readonly List<Term> firstChecks = [];
 	private readonly ImmutableArray<PlannedStatement>.Builder statements = ImmutableArray.CreateBuilder<PlannedStatement>();
 	private int position;
+	private ImmutableArray<Term> deferredChecks = [];
 
 	/// <summary>
 	/// Prepares the plan of a block.
@@ -85,12 +87,27 @@ internal sealed class StatementScheduler
 		while (position <= timeline.End)
 		{
 			List<StatementRoot> roots = FindRoots();
-			if (!TryCast() && !TryShareValue(roots[0].Last) && !Enumerable.Reverse(roots).Any(TryFill) && !TryStatement(roots, out List<Term> endangered) && !TryReadAny(endangered, []) && !TryReadAny(FindLoadsBehindCheck(), []))
+			if (!TryCast() && !TryMoveEarly() && !TryShareValue(roots[0].Last) && !Enumerable.Reverse(roots).Any(TryFill) && !TryStatement(roots, out List<Term> endangered)
+				&& !TryReadAny(endangered, []) && !TryReadAny(FindLoadsBehindCheck(), []) && !TryDeferChecks())
 			{
 				throw CreateException(roots[0]);
 			}
 		}
-		return new PlannedBlock(block, parameters, statements.ToImmutable(), [.. moves.Select(PlanMoves)]);
+		return new PlannedBlock(block, parameters, statements.ToImmutable(), [.. moves.Select(PlanMoves)], timeline, [.. firstChecks], deferredChecks);
+	}
+
+	/// <summary>
+	/// Leaves the last null checks to the next blocks, which use the objects first.
+	/// </summary>
+	private bool TryDeferChecks()
+	{
+		if (position == timeline.End || block.Exit.Edges.IsEmpty || !timeline.Effects.Skip(position).All(e => e.Kind is EffectKind.NullCheck))
+		{
+			return false;
+		}
+		deferredChecks = [.. timeline.Effects.Skip(position).Select(c => c.Arguments[0])];
+		position = timeline.End;
+		return true;
 	}
 
 	/// <summary>
@@ -220,11 +237,12 @@ internal sealed class StatementScheduler
 			}
 			if (user == values.Edges)
 			{
-				// It can only be computed inside such a value if there is a single way to go.
-				int[] targets = moves is [var only] ? [.. Enumerable.Range(0, only.Length).Where(i => IsNeeded([result], [only[i].Value], null))] : [];
-				if (targets is [int target])
+				// It can only be computed inside such a value if that goes into the same local on every way, and nothing else needs it.
+				(ValueLocal, Term)[][] targets = [.. moves.Select(m => m.Where(v => IsNeeded([result], [v.Value], null)).ToArray())];
+				if (targets[0] is [var target] && targets.All(t => t.AsSpan().SequenceEqual(targets[0])))
 				{
-					roots.Add(new StatementRoot(values.Edges + 1 + target, values.Edges + 1 + target));
+					int number = values.Edges + 1 + moves[0].IndexOf(target);
+					roots.Add(new StatementRoot(number, number));
 				}
 				return roots;
 			}
@@ -284,6 +302,7 @@ internal sealed class StatementScheduler
 			endangered = FindEndangered(root.Last + 1, root.Last + 1, null);
 			if (endangered.Count == 0)
 			{
+				firstChecks.AddRange(matcher.FirstChecks);
 				AddStatement(root.Last);
 				return true;
 			}
@@ -374,8 +393,14 @@ internal sealed class StatementScheduler
 	/// <param name="value">The value.</param>
 	/// <param name="type">Its type.</param>
 	/// <param name="next">The number of the first effect behind the statement that computes it.</param>
-	private ValueLocal AddLocal(Term value, ManagedType type, int next)
+	/// <param name="target">The local that gets it in any case, or null.</param>
+	private ValueLocal AddLocal(Term value, ManagedType type, int next, ValueLocal? target = null)
 	{
+		if (target is not null)
+		{
+			builder.Keep(value, target);
+			return target;
+		}
 		if (!preferred.TryGetValue(TermLeaves.Unwrap(value), out ValueLocal? local) || local.Type != type || !IsFree(local, value, next))
 		{
 			rules.CheckVariable(type);
@@ -417,6 +442,7 @@ internal sealed class StatementScheduler
 			return TryReadAny(endangered, []);
 		}
 		statements.Add(new FillStatement(AddLocal(value, type, position).Index, value));
+		firstChecks.AddRange(matcher.FirstChecks);
 		position = matcher.Position;
 		return true;
 	}
@@ -500,9 +526,48 @@ internal sealed class StatementScheduler
 		{
 			return false;
 		}
-		statements.Add(new EvaluateStatement(AddLocal(value, type, matcher.Position).Index, value));
+		statements.Add(new EvaluateStatement(AddLocal(value, type, matcher.Position, target).Index, value));
+		firstChecks.AddRange(matcher.FirstChecks);
 		position = matcher.Position;
 		return true;
+	}
+
+	/// <summary>
+	/// Gives the local of a later block its new value before the block branches, if the value goes there on every way or the branch
+	/// depends on it. That is the end of a loop: <c>sum += i; i++;</c>, and then <c>i</c> is compared.
+	/// </summary>
+	private bool TryMoveEarly()
+	{
+		if (position != timeline.End || moves.Length < 2)
+		{
+			return false;
+		}
+		(ValueLocal Local, Term Value)[] candidates =
+		[
+			.. moves.SelectMany(m => m)
+				.Distinct()
+				.Where(c => !builder.Locals.IsIn(c.Value, c.Local) && moves.All(m => m.All(o => o.Local != c.Local || o.Value == c.Value))),
+		];
+		return candidates
+			.Where(c => moves.All(m => m.Contains(c)) || Mentions(block.Exit.Value!, c.Value.Width == 8 && c.Value.Kind is TermKind.ZeroExtend ? c.Value.Arguments[0] : c.Value))
+			.Any(c => TryMove(c, candidates, []));
+	}
+
+	/// <summary>
+	/// Gives a local its new value. If another local needs the old one, that one is first.
+	/// </summary>
+	private bool TryMove((ValueLocal Local, Term Value) move, (ValueLocal Local, Term Value)[] candidates, HashSet<ValueLocal> visited)
+	{
+		if (!visited.Add(move.Local))
+		{
+			return false;
+		}
+		if (TryRead(move.Value, move.Local.Type, out _, move.Local))
+		{
+			return true;
+		}
+		Term[] old = builder.Locals.GetOnlyValues(move.Local);
+		return candidates.Any(c => c.Local != move.Local && IsNeeded(old, [c.Value], null) && TryMove(c, candidates, visited));
 	}
 
 	/// <summary>

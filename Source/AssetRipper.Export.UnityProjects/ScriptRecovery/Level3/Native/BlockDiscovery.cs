@@ -86,7 +86,7 @@ internal sealed class BlockDiscovery
 		foreach (FlowBlock block in result)
 		{
 			// A loop that turned out to be none is just a part of the block before it.
-			if (block.Flow.Kind is BlockExitKind.Jump && counts[block.Flow.Edges[0].Target] == 1)
+			if (block.Flow.Kind is BlockExitKind.Jump && counts[block.Flow.Edges[0].Target] == 1 && !context.Separations.Contains(block.Flow.Edges[0].Target))
 			{
 				isComplete = false;
 				if (!joined.Add(block.Flow.Edges[0].Target))
@@ -116,7 +116,7 @@ internal sealed class BlockDiscovery
 				starts.Add(address);
 				return false;
 			}
-			if (ways is [(FlowBlock only, _)] && only.Flow.Kind is BlockExitKind.Jump && !IsLoopHead(address) && !starts.Contains(address))
+			if (ways is [(FlowBlock only, _)] && only.Flow.Kind is BlockExitKind.Jump && !IsLoopHead(address) && !starts.Contains(address) && !context.Separations.Contains(address))
 			{
 				passedBy.Add(address, only);
 				SetFlow(only, only.Evaluator.Run(address, IsBoundary));
@@ -165,7 +165,7 @@ internal sealed class BlockDiscovery
 
 	private bool IsBoundary(ulong address)
 	{
-		return order.IsJoin(address);
+		return order.IsJoin(address) || context.Separations.Contains(address);
 	}
 
 	/// <summary>

@@ -19,6 +19,10 @@ internal class BranchTests
 	[Arguments("Smaller", "if (P_0 > P_1)\n{\nreturn P_1;\n}\nreturn P_0;")]
 	[Arguments("Strike", "if (P_0 != null && P_0.alive)\n{\nP_0.SetHealth(5);\n}")]
 	[Arguments("Score", "int health = P_0.GetHealth();\nint num = ((!P_1) ? (health + 5) : (health - 10));\nreturn num * 3;")]
+	[Arguments("Sum", "int num;\nif (P_0 <= 0)\n{\nnum = 0;\n}\nelse\n{\nnum = 0;\nint num2 = 0;\ndo\n{\nnum += num2;\nnum2++;\n}\nwhile (num2 < P_0);\n}\nreturn num;")]
+	[Arguments("TotalHealth", "int num = 0;\nUnit unit = P_0;\nif (unit != null)\n{\ndo\n{\nnum += unit.health;\nunit = unit.target;\n}\nwhile (unit != null);\n}\nreturn num;")]
+	[Arguments("Repeat", "int num = P_1;\nint num2 = 0;\ndo\n{\nnum2 += P_0.GetHealth();\nnum--;\n}\nwhile (num > 0);\nreturn num2;")]
+	[Arguments("AnyAlive", "if (P_0.alive)\n{\nreturn true;\n}\nreturn P_1.alive;")]
 	[Arguments("Clear", "if (P_0)\n{\nRegistry.size = 0;\n}")]
 	public async Task SamplesLookLikeTheirSource(string name, string expected)
 	{
@@ -63,6 +67,54 @@ internal class BranchTests
 		string source = fixture.Print(lifted);
 
 		await Assert.That(source).IsEqualTo("int num = P_0;\nint num2 = P_1;\nwhile (num < num2)\n{\nint num3 = num;\nnum = num2;\nnum2 = num3;\n}\nreturn P_0;");
+	}
+
+	/// <summary>
+	/// The machine code returns the result of the first comparison if that is false already.
+	/// </summary>
+	[Test]
+	public async Task ConditionThatIsKnownOnOneWayNeedsNoVariable()
+	{
+		ManagedMethod method = fixture.AddMethod("Run", Game.Boolean, Game.Int32, Game.Boolean);
+		TermFactory terms = new(EngineLimits.Default);
+		Term isPositive = terms.Less(true, terms.Constant(0, 32), terms.Argument(1, Game.Int32));
+		Term result = terms.Symbol(2, 0, 8, Game.Boolean);
+		LiftedMethod lifted = new(method, terms, [],
+		[
+			CreateBlock(0, BlockExit.Branch(isPositive, new BlockEdge(1, []), new BlockEdge(2, [terms.ZeroExtend(isPositive, 8)]))),
+			CreateBlock(1, BlockExit.Jump(new BlockEdge(2, [terms.Argument(2, Game.Boolean)]))),
+			CreateBlock(2, BlockExit.Return(result), result),
+		]);
+
+		string source = fixture.Print(lifted);
+
+		await Assert.That(source).IsEqualTo("if (P_0 <= 0)\n{\nreturn false;\n}\nreturn P_1;");
+	}
+
+	/// <summary>
+	/// The field is read before the call can change it, although the sum of both goes to the next block.
+	/// </summary>
+	[Test]
+	public async Task OperandsOfAPassedValueKeepTheirOrder()
+	{
+		ManagedMethod method = fixture.AddMethod("Run", Game.Int32, Game.Unit, Game.Boolean);
+		TermFactory terms = new(EngineLimits.Default);
+		Term unit = terms.Argument(1, Game.Unit);
+		Term result = terms.Symbol(2, 0, 32, Game.Int32);
+		EffectRecorder recorder = new(terms, 1, [], []);
+		recorder.CheckNotNull(0, unit);
+		Term health = recorder.Load(terms.FieldAddress(unit, Game.FindField("Unit", "health")), Game.Int32);
+		Term sum = terms.Add(health, recorder.Call(0, Game.FindMethod("Unit", "GetHealth"), [unit])!);
+		LiftedMethod lifted = new(method, terms, [],
+		[
+			CreateBlock(0, BlockExit.Branch(terms.IsZero(terms.Argument(2, Game.Boolean)), new BlockEdge(2, [terms.Constant(0, 32)]), new BlockEdge(1, []))),
+			new LiftedBlock(1, 1, [], [], [], [.. recorder.Effects], BlockExit.Jump(new BlockEdge(2, [sum]))),
+			CreateBlock(2, BlockExit.Return(result), result),
+		]);
+
+		string source = fixture.Print(lifted);
+
+		await Assert.That(source).IsEqualTo("if (!P_1)\n{\nreturn 0;\n}\nreturn P_0.health + P_0.GetHealth();");
 	}
 
 	private static LiftedBlock CreateBlock(int index, BlockExit exit, params ImmutableArray<Term> parameters)
