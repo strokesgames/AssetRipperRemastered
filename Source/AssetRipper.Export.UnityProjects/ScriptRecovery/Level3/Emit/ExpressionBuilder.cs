@@ -29,6 +29,7 @@ internal sealed class ExpressionBuilder
 	private const int MaximumWork = 2_000_000;
 
 	private readonly ManagedModel model;
+	private readonly EmissionRules rules;
 	private readonly ManagedMethod method;
 	private readonly ITypeLayout? types;
 	private readonly EngineLimits limits;
@@ -99,6 +100,7 @@ internal sealed class ExpressionBuilder
 		types = lifted.Types;
 		method = lifted.Method;
 		this.model = model;
+		this.rules = rules;
 		this.variables = variables;
 		limits = terms.Limits;
 		Terms = terms;
@@ -182,12 +184,19 @@ internal sealed class ExpressionBuilder
 	/// What the statement for some stores writes, or null if the effect is no store. Of the locations that these stores fill, it is the
 	/// largest one whose value has an expression.
 	/// </summary>
+	/// <remarks>
+	/// A structure with a single field is as large as the field. If the source cannot name the field, it writes the structure.
+	/// </remarks>
 	public StoreGroup? FindStore(StatementRoot root)
 	{
-		return Timeline.Effects[root.Last].Kind is EffectKind.Store
-			? FindStores(root.First).Where(g => g.Last == root.Last).LastOrDefault(g => g.Type.Kind is not ManagedTypeKind.Struct || Structures.HasExpression(g.Value, g.Type))
-				?? FindStores(root.First).First(g => g.Last == root.Last)
-			: null;
+		if (Timeline.Effects[root.Last].Kind is not EffectKind.Store)
+		{
+			return null;
+		}
+		StoreGroup[] groups = [.. FindStores(root.First).Where(g => g.Last == root.Last)];
+		return groups.LastOrDefault(g => g.Type.Kind is ManagedTypeKind.Struct && Structures.HasExpression(g.Value, g.Type))
+			?? groups.FirstOrDefault(g => g.Address is not { Kind: TermKind.FieldAddress, Tag: ManagedField { IsStatic: false, Owner.Kind: ManagedTypeKind.Struct } field } || rules.CanUse(field, field.Owner, true, g.Address.Arguments[0]))
+			?? groups[0];
 	}
 
 	/// <summary>

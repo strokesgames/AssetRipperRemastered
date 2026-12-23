@@ -107,7 +107,7 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 	private static StoreGroup? FindCopy(EmissionRules rules, LiftedMethod method, LiftedBlock block, int index)
 	{
 		return index < block.Effects.Length && block.Effects[index].Kind is EffectKind.Store
-			? StoreGroup.Find(method.Terms, method.Types, block.Effects, index).LastOrDefault(g => g.Type.Kind is ManagedTypeKind.Struct && IsWhole(rules, method, g))
+			? StoreGroup.Find(method.Terms, method.Types, block.Effects, index).LastOrDefault(g => g.Type.Kind is ManagedTypeKind.Struct && IsWhole(rules, method, block, g))
 			: null;
 	}
 
@@ -115,10 +115,17 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 	/// Whether the source has one expression for the structure that some stores write: it comes from somewhere as a whole, it is the default
 	/// value, or a constructor makes it.
 	/// </summary>
-	private static bool IsWhole(EmissionRules rules, LiftedMethod method, StoreGroup store)
+	/// <remarks>
+	/// The default value does not need the static constructor of the structure. If that runs right before, a method has cleared the
+	/// structure, as in <c>id.Clear()</c>.
+	/// </remarks>
+	private static bool IsWhole(EmissionRules rules, LiftedMethod method, LiftedBlock block, StoreGroup store)
 	{
+		if (store.Value.Kind is TermKind.Aggregate && store.Value.Arguments.All(p => p.IsZero))
+		{
+			return store.First == 0 || block.Effects[store.First - 1] is not { Kind: EffectKind.ClassInitialization, Type: { } type } || type != store.Type;
+		}
 		return store.Value.Kind is not TermKind.Aggregate
-			|| store.Value.Arguments.All(p => p.IsZero)
 			|| FindLocation(method, store.Value) is not null
 			|| (method.Types is { } types && rules.FindConstructors(method.Terms, types, store.Value, store.Type).Any());
 	}

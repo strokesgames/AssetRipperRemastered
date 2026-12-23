@@ -91,10 +91,10 @@ internal sealed record InlinedCode(CalleeMeaning Callee, ImmutableArray<Term> Ar
 	private static int GetSize(Term? value)
 	{
 		HashSet<Term> visited = [];
-		if (value is { Kind: TermKind.ZeroExtend, Arguments: [{ Kind: TermKind.Not, Arguments: [Term opposite] }] })
+		if (value is { Kind: TermKind.ZeroExtend, Arguments: [{ Width: 1 } bit] })
 		{
 			// A comparison and its opposite explain the same.
-			value = opposite;
+			value = bit.Kind is TermKind.Not ? bit.Arguments[0] : bit;
 		}
 		if (value is not null)
 		{

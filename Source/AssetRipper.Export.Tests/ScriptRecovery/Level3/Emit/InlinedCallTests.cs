@@ -187,6 +187,78 @@ internal class InlinedCallTests
 	}
 
 	/// <summary>
+	/// <c>public struct Purse { public static readonly Purse Empty = ..; private int coins; public void Clear() { coins = 0; } }</c>, where
+	/// <c>purse = default;</c> would not run the static constructor.
+	/// </summary>
+	[Test]
+	public async Task AStructureIsClearedByItsMethodIfTheStaticConstructorRuns()
+	{
+		TypeDefinition definition = fixture.AddType("Purse", Game.Point.Definition!.BaseType!, TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout);
+		fixture.AddMethod(definition, ".cctor", MethodAttributes.Private | MethodAttributes.Static, null);
+		ManagedType purse = Game.Model.GetManagedType(definition);
+		ManagedField coins = fixture.AddField(definition, "coins", Game.Int32, FieldAttributes.Private);
+		ManagedField own = fixture.AddField(Game.Unit.Definition!, "purse", purse);
+		SampleTypeLayout layout = new(Game.Model);
+		fixture.Define(purse, "Clear", Public, null, [], (t, r) =>
+		{
+			r.Store(0, t.FieldAddress(t.Argument(0, Game.Model.GetByReferenceType(purse)), coins), Game.Int32, t.Constant(0, 32));
+			return null;
+		});
+		ManagedMethod method = fixture.AddMethod("Run", null);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.Print(Lift(true))).IsEqualTo("purse.Clear();");
+			await Assert.That(fixture.Print(Lift(false))).IsEqualTo("purse = default;");
+		}
+
+		LiftedMethod Lift(bool isInitialized)
+		{
+			return EmissionFixture.Lift(method, (t, r) =>
+			{
+				if (isInitialized)
+				{
+					r.InitializeClass(0, purse);
+				}
+				r.Store(0, t.FieldAddress(t.FieldAddress(t.Argument(0, Game.Unit), own), coins), Game.Int32, t.Constant(0, 32));
+				return null;
+			}, null, layout);
+		}
+	}
+
+	/// <summary>
+	/// <c>bool IsEmpty() => gold == 0;</c> and <c>bool HasGold() => gold != 0;</c>, of which the source uses the one without a negation.
+	/// </summary>
+	[Test]
+	public async Task AComparisonIsPreferredToItsOpposite()
+	{
+		fixture.Define(bank, "IsEmpty", Public, Game.Boolean, [], (t, r) => t.ZeroExtend(IsZero(t, r, t.Argument(0, bank)), 8));
+		fixture.Define(bank, "HasGold", Public, Game.Boolean, [], (t, r) => t.ZeroExtend(t.Not(IsZero(t, r, t.Argument(0, bank))), 8));
+		string isEmpty = Print("RunEmpty", (t, r) => IsZero(t, r, Bank(t)));
+		string hasGold = Print("RunFull", (t, r) => t.Not(IsZero(t, r, Bank(t))));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(isEmpty).IsEqualTo("return P_0.IsEmpty();");
+			await Assert.That(hasGold).IsEqualTo("return P_0.HasGold();");
+		}
+
+		string Print(string name, Func<TermFactory, EffectRecorder, Term> compute)
+		{
+			return fixture.Print(fixture.AddMethod(name, Game.Boolean, bank), (t, r) =>
+			{
+				r.CheckNotNull(0, Bank(t));
+				return t.ZeroExtend(compute(t, r), 8);
+			});
+		}
+
+		Term IsZero(TermFactory terms, EffectRecorder recorder, Term self)
+		{
+			return terms.Equal(Load(recorder, terms, self, gold), terms.Constant(0, 32));
+		}
+	}
+
+	/// <summary>
 	/// The result of a call behind the other code has another number, and the fields are read again.
 	/// </summary>
 	[Test]
