@@ -239,12 +239,22 @@ internal sealed class BlockExceptions
 	/// <summary>
 	/// What a call that throws leaves behind: everything that it neither uses nor returns.
 	/// </summary>
-	private static NativeState KeepCommon(NativeState before, NativeState after)
+	private NativeState KeepCommon(NativeState before, NativeState after)
 	{
 		NativeState result = after.Clone();
 		foreach (NativeRegister register in result.Registers.All)
 		{
-			if (result.Read(register) != before.Read(register))
+			Term left = result.Read(register);
+			Term old = before.Read(register);
+			if (left == old)
+			{
+				continue;
+			}
+			if (context.Services.Convention.IsLowerHalfPreserved(register) && terms.Truncate(left, left.Width / 2) == terms.Truncate(old, old.Width / 2))
+			{
+				result.ForgetUpperHalf(register);
+			}
+			else
 			{
 				result.Forget(register);
 			}

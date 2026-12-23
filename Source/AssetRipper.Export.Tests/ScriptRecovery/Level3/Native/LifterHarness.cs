@@ -140,12 +140,15 @@ internal sealed class LifterHarness
 	/// <summary>
 	/// Lifts ARM64 code for a method.
 	/// </summary>
-	public LiftedMethod LiftArm64(ManagedMethod method, Action<Arm64Assembler> assemble)
+	/// <param name="method">The method.</param>
+	/// <param name="assemble">Writes the code.</param>
+	/// <param name="getHandlers">Returns the handlers of the code, or null if there are none.</param>
+	public LiftedMethod LiftArm64(ManagedMethod method, Action<Arm64Assembler> assemble, Func<Arm64Assembler, FunctionHandlers>? getHandlers = null)
 	{
 		Arm64Assembler assembler = new(CodeAddress);
 		assemble(assembler);
 		byte[] bytes = assembler.ToArray();
-		MethodCode code = new(CodeAddress, [new CodeRange(CodeAddress, (uint)bytes.Length)], [[.. bytes]], true, NativeProcessor.Arm64);
+		MethodCode code = new(CodeAddress, [new CodeRange(CodeAddress, (uint)bytes.Length)], [[.. bytes]], true, NativeProcessor.Arm64) { Handlers = getHandlers?.Invoke(assembler) };
 		LiftedMethod lifted = new MethodLifter(Services, UnwindTable ?? new SampleUnwindTable(Binary), EngineLimits.Default).Lift(method, code, Terms);
 		return LiftedMethodValidator.FindProblem(lifted) is { } problem ? throw new InvalidOperationException(problem) : lifted;
 	}

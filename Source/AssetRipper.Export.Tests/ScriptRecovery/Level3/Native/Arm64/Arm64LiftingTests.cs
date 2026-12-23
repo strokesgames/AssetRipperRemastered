@@ -119,6 +119,34 @@ internal class Arm64LiftingTests
 		await Assert.That(lifted.Blocks.Single().Effects.Select(e => e.Kind).ToArray()).IsEquivalentTo([EffectKind.ClassInitialization, EffectKind.Call]);
 	}
 
+	/// <summary>
+	/// Unity 2020 asks first whether a class has a static constructor. Clang reads two bytes for that.
+	/// </summary>
+	[Test]
+	public async Task TheFlagOfAClassCanBeReadWithItsNeighbors()
+	{
+		Binary.HasConstructorBit = (0x133 * 8) + 2;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Lift("Enlist", c => Assemble(c, Game.Registry, 10)).Blocks.Single().Effects.Select(e => e.Kind).ToArray()).IsEquivalentTo([EffectKind.ClassInitialization]);
+			await Assert.That(Lift("Enlist", c => Assemble(c, Game.Unit, 10)).Blocks.Single().Effects).IsEmpty().Because("the class has none");
+			await Assert.That(FindReason("Enlist", c => Assemble(c, Game.Registry, 9))).IsNotNull().Because("it is another flag");
+			await Assert.That(FindReason("Enlist", c => Assemble(c, Game.Registry, 2))).IsNotNull().Because("it is the same bit of the other byte");
+		}
+
+		void Assemble(Arm64Assembler c, ManagedType type, int bit)
+		{
+			ulong slot = Binary.GetSlot(type);
+			c.Enter().Page(8, Binary.GuardFlag).Ldrb(8, 8, Low(Binary.GuardFlag)).TestBit(8, 0, true, "loaded")
+				.Address(0, slot).Bl(Binary.GetHelper(HelperRole.InitializeMetadata)).MovImmediate(8, 1).Page(9, Binary.GuardFlag).Strb(8, 9, Low(Binary.GuardFlag))
+				// ldrh w8, [x0, #0x132]
+				.Label("loaded").Page(8, slot).Ldr(0, 8, Low(slot)).Word(0x79426408).TestBit(8, bit, false, "finished")
+				.LdrW(8, 0, ConstructorFinished).Cbnz(8, "finished", false).Bl(Binary.GetHelper(HelperRole.InitializeClass))
+				.Label("finished").Leave().Ret();
+		}
+	}
+
 	[Test]
 	public async Task AFailedCheckThrows()
 	{

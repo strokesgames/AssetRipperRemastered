@@ -666,18 +666,18 @@ internal sealed class ManagedMemory : INativeMemory
 		{
 			return terms.Runtime(new RuntimeValue(RuntimeValueKind.ConstructorFinished, type), 32);
 		}
-		if (width == 8 && services.Layout.TryGet(RuntimeOffset.ClassHasConstructor, out int hasConstructor) && offset == hasConstructor / 8)
+		if (width < 64 && services.Layout.TryGet(RuntimeOffset.ClassHasConstructor, out int hasConstructor) && offset * 8L <= hasConstructor && hasConstructor < (offset * 8L) + width)
 		{
-			// Only one bit of the byte is known, but it is known for each class.
+			// Only one bit is known, but it is known for each class. Clang also reads the byte together with its neighbors.
 			List<Term> parts = [terms.Constant(type.HasStaticConstructor ? UInt128.One : UInt128.Zero, 1)];
-			int bit = hasConstructor % 8;
+			int bit = hasConstructor - (offset * 8);
 			if (bit > 0)
 			{
 				parts.Add(terms.Undefined(bit));
 			}
-			if (bit < 7)
+			if (bit < width - 1)
 			{
-				parts.Insert(0, terms.Undefined(7 - bit));
+				parts.Insert(0, terms.Undefined(width - 1 - bit));
 			}
 			return terms.Concat([.. parts]);
 		}
