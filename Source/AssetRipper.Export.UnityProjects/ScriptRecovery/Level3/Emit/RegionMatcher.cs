@@ -142,6 +142,9 @@ internal sealed class RegionMatcher
 			{
 				finder.Set(missing, terms.Constant(UInt128.Zero, 64));
 			}
+			finder.IsCautious = true;
+			Compare(finder, callee.Method.Blocks[0], block, start, [], []);
+			finder.IsCautious = false;
 			Compare(finder, callee.Method.Blocks[0], block, start, [], []);
 			if (finder.IsComplete && Replace(finder.Arguments, start, hidden) is { } found)
 			{

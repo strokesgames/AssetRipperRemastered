@@ -22,6 +22,12 @@ internal sealed class ArgumentFinder
 	private readonly Dictionary<(int Argument, int Leaf), Term> leaves = [];
 
 	/// <summary>
+	/// Whether to learn nothing from a comparison like <c>a == b</c> as long as both arguments are open, because it looks the same with
+	/// the two exchanged. Something else mostly says which one is which.
+	/// </summary>
+	public bool IsCautious { get; set; }
+
+	/// <summary>
 	/// Whether every argument is known.
 	/// </summary>
 	public bool IsComplete => Enumerable.Range(0, found.Length).All(i => Get(i) is not null);
@@ -46,6 +52,7 @@ internal sealed class ArgumentFinder
 	public ArgumentFinder Clone()
 	{
 		ArgumentFinder clone = new(terms, callee);
+		clone.IsCautious = IsCautious;
 		found.CopyTo(clone.found, 0);
 		foreach (((int, int) key, Term leaf) in leaves)
 		{
@@ -148,10 +155,15 @@ internal sealed class ArgumentFinder
 		}
 		if (IsCommutative(original.Kind))
 		{
-			List<Term> open = [.. value.Arguments];
-			foreach (Term operand in original.Arguments.OrderBy(IsParameter))
+			if (IsCautious && original.Arguments.Count(a => IsParameter(a) && GetKnown(a) is null) > 1)
 			{
-				if (open.FirstOrDefault(v => LooksLike(operand, v)) is { } match)
+				return;
+			}
+			List<Term> open = [.. value.Arguments];
+			foreach (Term operand in original.Arguments.OrderBy(a => !IsParameter(a) ? 0 : GetKnown(a) is null ? 2 : 1))
+			{
+				Term? known = IsParameter(operand) ? GetKnown(operand) : null;
+				if ((known is not null && open.Contains(known) ? known : open.FirstOrDefault(v => LooksLike(operand, v))) is { } match)
 				{
 					open.Remove(match);
 					Compare(operand, match);

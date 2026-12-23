@@ -190,6 +190,8 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 			RuntimeOffset.ClassTypeHierarchyDepth => 304,
 			RuntimeOffset.ArrayLength => 24,
 			RuntimeOffset.ArrayFirstElement => 32,
+			RuntimeOffset.StringLength => 16,
+			RuntimeOffset.StringFirstCharacter => 20,
 			_ => 0,
 		};
 		return value != 0 || offset is RuntimeOffset.ObjectClass or RuntimeOffset.VirtualEntryPointer or RuntimeOffset.MethodPointer;

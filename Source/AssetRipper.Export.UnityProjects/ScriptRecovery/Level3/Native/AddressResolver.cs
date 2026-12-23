@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
@@ -100,6 +101,10 @@ internal sealed class AddressResolver
 		{
 			throw new StubException(StubReason.UntypedMemory, target.Kind.ToString());
 		}
+		if (FindFirstCharacter(target, type, offset, element) is { } character)
+		{
+			return character;
+		}
 		switch (type.Kind)
 		{
 			case ManagedTypeKind.ByReference when type.ElementType == element && offset == 0:
@@ -132,6 +137,24 @@ internal sealed class AddressResolver
 		return leaves is [LayoutLeaf { Type.Kind: ManagedTypeKind.Reference } leaf] && leaf.Offset == offset
 			? (GetAddress(isStatic ? null : target, leaf.Path.AsSpan()), leaf.Type)
 			: null;
+	}
+
+	/// <summary>
+	/// The address of the first character of a string where a method wants that of a byte, or null for everything else.
+	/// </summary>
+	/// <remarks>
+	/// The class library compares strings as bytes: <c>ref Unsafe.As&lt;char, byte&gt;(ref text.GetRawStringData())</c>. That is the same
+	/// address. The field is private and has another type than the parameter, so no body can have such an argument. It is only there to
+	/// recognize the code of <see cref="string"/> in a caller.
+	/// </remarks>
+	private Term? FindFirstCharacter(Term target, ManagedType type, int offset, ManagedType element)
+	{
+		return type.Definition is { Namespace.Value: "System", Name.Value: "String" }
+			&& element.Definition is { Namespace.Value: "System", Name.Value: "Byte" }
+			&& services.Layout.TryGet(RuntimeOffset.StringFirstCharacter, out int first) && offset == first
+			&& types.FindInstanceLeaves(type, offset, 2) is [LayoutLeaf { Path: [ManagedField character] } leaf] && leaf.Offset == offset
+				? terms.FieldAddress(target, character)
+				: null;
 	}
 
 	/// <summary>

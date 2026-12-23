@@ -15,7 +15,7 @@ internal sealed record InlinedRegion(LiftedMethod Method, CalleeMeaning Callee, 
 {
 	/// <summary>
 	/// Whether a call explains more than another one. A comparison is more common in source code than a conversion, and of two opposite
-	/// comparisons the one that needs no negation.
+	/// comparisons the one that needs no negation. An operator is more common than a method that does the same.
 	/// </summary>
 	/// <returns>Zero if nothing makes one of them more likely.</returns>
 	public int CompareTo(InlinedRegion? other)
@@ -33,8 +33,14 @@ internal sealed record InlinedRegion(LiftedMethod Method, CalleeMeaning Callee, 
 		{
 			result = IsDirect.CompareTo(other.IsDirect);
 		}
-		return result == 0 ? other.ArgumentCount.CompareTo(ArgumentCount) : result;
+		if (result == 0)
+		{
+			result = other.ArgumentCount.CompareTo(ArgumentCount);
+		}
+		return result == 0 ? IsComparison.CompareTo(other.IsComparison) : result;
 	}
+
+	private bool IsComparison => Callee.Method.Method.Definition is { IsSpecialName: true, Name.Value: "op_Equality" or "op_Inequality" };
 
 	private bool IsConversion => Callee.Method.Method.Definition is { IsSpecialName: true, Name.Value: "op_Implicit" or "op_Explicit" };
 }

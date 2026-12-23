@@ -31,6 +31,10 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 				{
 					yield return found;
 				}
+				if (FindPassedField(model, rules, block, i) is { } passed)
+				{
+					yield return passed;
+				}
 				if (FindMissingConstructor(model, method, block, i) is { } missing)
 				{
 					yield return missing;
@@ -125,6 +129,20 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 		return null;
 	}
 
+	/// <summary>
+	/// Finds a field of which a method that the source cannot name either gets the address. The method can belong to a helper class, but
+	/// only the type of the field can have the address: <c>string.Equals</c> passes the first characters to such a class.
+	/// </summary>
+	private static HiddenMember? FindPassedField(ManagedModel model, EmissionRules rules, LiftedBlock block, int index)
+	{
+		return index < block.Effects.Length
+			&& block.Effects[index] is { Kind: EffectKind.Call, Method: { IsStatic: true } callee } call
+			&& !rules.CanUse(callee, null)
+			&& call.Arguments.Select(a => FindField(model, rules, a, false)).FirstOrDefault(f => f is not null) is { } field
+				? new HiddenMember(block.Index, index, field.Owner, field)
+				: null;
+	}
+
 	private static HiddenMember? Find(ManagedModel model, EmissionRules rules, LiftedMethod method, LiftedBlock block, int index, StoreGroup? copy, HashSet<Term> visited)
 	{
 		if (index == block.Effects.Length)
@@ -139,7 +157,7 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 		}
 		switch (effect.Kind)
 		{
-			case EffectKind.Store when FindField(copy?.Address ?? effect.Arguments[0], true) is { } field:
+			case EffectKind.Store when FindField(model, rules, copy?.Address ?? effect.Arguments[0], true) is { } field:
 				return new HiddenMember(block.Index, index, field.Owner, field);
 			case EffectKind.Call or EffectKind.VirtualCall when effect.Method is { } callee
 				&& !rules.CanUse(callee, callee.IsStatic ? null : StaticTypes.Find(model, effect.Arguments[0]) ?? callee.Owner):
@@ -163,7 +181,7 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 			}
 			if (FindLocation(method, term) is { } location)
 			{
-				return FindField(location, false) is { } structure ? new HiddenMember(block.Index, index, structure.Owner, structure, TermLeaves.Unwrap(term.Arguments[0])) : null;
+				return FindField(model, rules, location, false) is { } structure ? new HiddenMember(block.Index, index, structure.Owner, structure, TermLeaves.Unwrap(term.Arguments[0])) : null;
 			}
 			if (term is { Kind: TermKind.Aggregate, Type: { } type } && method.Types is { } types && StructureExpressions.FindPart(method.Terms, types, term, type) is { } part)
 			{
@@ -183,7 +201,7 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 					? new HiddenMember(block.Index, index, leaf.Owner, leaf, term)
 					: null;
 			}
-			return term.Kind is TermKind.Load && FindField(term.Arguments[1], false) is { } field
+			return term.Kind is TermKind.Load && FindField(model, rules, term.Arguments[1], false) is { } field
 				? new HiddenMember(block.Index, index, field.Owner, field, term)
 				: null;
 		}
@@ -194,25 +212,27 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 		{
 			return path.LastOrDefault(f => !rules.CanUse(f, f.Owner, false, null) || rules.FindAccessor(f, false) is not null);
 		}
+	}
 
-		// The outermost field on the way to a location that the source cannot name. Whatever is inside of it needs its value first.
-		ManagedField? FindField(Term address, bool isWritten)
+	/// <summary>
+	/// The outermost field on the way to a location that the source cannot name, or null. Whatever is inside of it needs its value first.
+	/// </summary>
+	private static ManagedField? FindField(ManagedModel model, EmissionRules rules, Term address, bool isWritten)
+	{
+		ManagedField? hidden = null;
+		for (Term current = address; current is { Kind: TermKind.FieldAddress, Tag: ManagedField field }; current = current.Arguments[0])
 		{
-			ManagedField? hidden = null;
-			for (Term current = address; current is { Kind: TermKind.FieldAddress, Tag: ManagedField field }; current = current.Arguments[0])
+			bool isInObject = field.Owner.Kind is ManagedTypeKind.Reference;
+			ManagedType? receiver = field.IsStatic ? null : isInObject ? StaticTypes.Find(model, current.Arguments[0]) ?? field.Owner : field.Owner;
+			if (!rules.CanUse(field, receiver, isWritten, current.Arguments.IsEmpty ? null : current.Arguments[0]))
 			{
-				bool isInObject = field.Owner.Kind is ManagedTypeKind.Reference;
-				ManagedType? receiver = field.IsStatic ? null : isInObject ? StaticTypes.Find(model, current.Arguments[0]) ?? field.Owner : field.Owner;
-				if (!rules.CanUse(field, receiver, isWritten, current.Arguments.IsEmpty ? null : current.Arguments[0]))
-				{
-					hidden = field;
-				}
-				if (field.IsStatic || isInObject)
-				{
-					break;
-				}
+				hidden = field;
 			}
-			return hidden;
+			if (field.IsStatic || isInObject)
+			{
+				break;
+			}
 		}
+		return hidden;
 	}
 }
