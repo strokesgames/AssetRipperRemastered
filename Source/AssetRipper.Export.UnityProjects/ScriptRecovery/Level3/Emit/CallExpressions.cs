@@ -112,7 +112,7 @@ internal sealed class CallExpressions
 	/// </summary>
 	private IlExpression BuildDelegateTarget(Term target, ManagedMethod function)
 	{
-		rules.CheckCall(function, function.IsStatic ? null : builder.GetStaticType(target) ?? function.Owner);
+		rules.CheckDelegate(function, function.IsStatic ? null : builder.GetStaticType(target) ?? function.Owner);
 		if (VirtualMethods.IsOverridable(function))
 		{
 			// The source would name the method that the object has instead.

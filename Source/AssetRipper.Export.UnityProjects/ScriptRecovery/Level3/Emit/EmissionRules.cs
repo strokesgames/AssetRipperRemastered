@@ -252,6 +252,19 @@ internal sealed class EmissionRules
 	}
 
 	/// <summary>
+	/// Checks that the source can create a delegate for a method, which can also be a lambda expression.
+	/// </summary>
+	/// <param name="function">The method.</param>
+	/// <param name="receiver">The static type of the object, or null for a static method.</param>
+	public void CheckDelegate(ManagedMethod function, ManagedType? receiver)
+	{
+		if (!access.IsLambda(method, function))
+		{
+			CheckCall(function, receiver);
+		}
+	}
+
+	/// <summary>
 	/// The instruction for a direct call.
 	/// </summary>
 	/// <remarks>

@@ -113,6 +113,10 @@ internal sealed class BodyProof
 				return CheckResult.Rejected(ProofObligation.ValidBody, $"instruction {i} is never reached");
 			}
 		}
+		if (ClosureRules.FindProblem(code.Body) is { } closure)
+		{
+			nameProblem ??= CheckResult.Rejected(ProofObligation.AccessibleMembers, closure);
+		}
 		return nameProblem ?? CheckResult.Accepted;
 	}
 

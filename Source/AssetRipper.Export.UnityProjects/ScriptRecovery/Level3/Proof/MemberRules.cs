@@ -24,7 +24,7 @@ internal static class MemberRules
 		{
 			ManagedType type => rules.CanAccess(caller, type),
 			ManagedField field => rules.CanAccess(caller, field, field.IsStatic ? null : receiver ?? field.Owner) && (!rules.IsCompilerGenerated(caller, field) || IsAssignment(caller, use, field, isInitializer)) && MayWrite(caller, use, field),
-			ManagedMethod method => rules.CanAccess(caller, method, method.IsStatic ? null : receiver ?? method.Owner) && !rules.IsCompilerGenerated(caller, method),
+			ManagedMethod method => rules.CanAccess(caller, method, method.IsStatic ? null : receiver ?? method.Owner) && (!rules.IsCompilerGenerated(caller, method) || (use.Code is CilCode.Ldftn && rules.IsLambda(caller, method))),
 			_ => false,
 		};
 	}

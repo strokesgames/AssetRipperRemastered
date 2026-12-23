@@ -68,6 +68,11 @@ internal sealed class SampleRules : IAccessRules, ICalleeSummaries
 		return CompilerGenerated.Contains(method);
 	}
 
+	public bool IsLambda(ManagedMethod from, ManagedMethod method)
+	{
+		return false;
+	}
+
 	public bool IsEmpty(ManagedMethod method)
 	{
 		return Empty.Contains(method);

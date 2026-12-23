@@ -644,9 +644,16 @@ internal class InlinedCallTests
 			return r.Call(0, Game.FindMethod("Unit", "GetHealth"), [t.Argument(0, Game.Unit)]);
 		});
 
+		StubReason? opposite = fixture.FindReason(fixture.AddMethod("RunOpposite", Game.Int32, Game.Int32, Game.Int32), (t, r) =>
+		{
+			r.InitializeClass(0, Game.Registry);
+			return t.Multiply(t.Argument(1, Game.Int32), t.Argument(2, Game.Int32));
+		});
+
 		using (Assert.Multiple())
 		{
 			await Assert.That(constant).IsEqualTo(StubReason.ClassInitializationWithoutSource);
+			await Assert.That(opposite).IsEqualTo(StubReason.ClassInitializationWithoutSource).Because("nobody negates a product twice");
 			await Assert.That(unrelated).IsEqualTo(StubReason.ClassInitializationWithoutSource);
 		}
 	}

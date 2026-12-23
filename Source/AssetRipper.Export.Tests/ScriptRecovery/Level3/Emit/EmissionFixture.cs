@@ -276,7 +276,7 @@ internal sealed class EmissionFixture
 	/// <summary>
 	/// The C# compiler marks what it adds, and the decompiler looks for the mark.
 	/// </summary>
-	private void MarkAsGenerated(IHasCustomAttribute member)
+	public void MarkAsGenerated(IHasCustomAttribute member)
 	{
 		TypeReference attribute = new(Game.Scripts, Game.Scripts.CorLibTypeFactory.CorLibScope, "System.Runtime.CompilerServices", "CompilerGeneratedAttribute");
 		MemberReference constructor = new(attribute, ".ctor", MethodSignature.CreateInstance(Game.Scripts.CorLibTypeFactory.Void));

@@ -352,6 +352,11 @@ internal class OriginalCodeValidation
 			return false;
 		}
 
+		public bool IsLambda(ManagedMethod from, ManagedMethod method)
+		{
+			return true;
+		}
+
 		public bool IsCompilerGenerated(ManagedMethod from, ManagedMethod method)
 		{
 			return false;

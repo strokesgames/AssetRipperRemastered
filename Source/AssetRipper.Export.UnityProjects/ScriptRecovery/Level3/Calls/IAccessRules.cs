@@ -47,4 +47,9 @@ internal interface IAccessRules
 	/// Methods that the compiler generated itself may use such members.
 	/// </remarks>
 	bool IsCompilerGenerated(ManagedMethod from, ManagedMethod method);
+
+	/// <summary>
+	/// Whether a method is a lambda expression in the source of another one, which can create a delegate for it but not call it.
+	/// </summary>
+	bool IsLambda(ManagedMethod from, ManagedMethod method);
 }

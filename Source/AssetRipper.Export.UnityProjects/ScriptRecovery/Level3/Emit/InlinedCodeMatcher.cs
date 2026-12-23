@@ -246,7 +246,7 @@ internal sealed class InlinedCodeMatcher
 			{
 				ArgumentFinder finder = new(terms, callee);
 				finder.Compare(form.Form, used);
-				if (finder.IsComplete && FindPlace(finder.Arguments, used) is { } found)
+				if (finder.IsComplete && !(IsHere && IsPointless(finder.Arguments, used)) && FindPlace(finder.Arguments, used) is { } found)
 				{
 					return found;
 				}
@@ -390,6 +390,23 @@ internal sealed class InlinedCodeMatcher
 	private static bool IsForm(Term term, Term value)
 	{
 		return ValueForm.GetAll(value).Any(f => f.Form == term);
+	}
+
+	/// <summary>
+	/// Whether nobody would write a call only to get a value: it returns one of its arguments, or it gets the opposite of a number to turn
+	/// it around again.
+	/// </summary>
+	private bool IsPointless(ImmutableArray<Term> arguments, Term used)
+	{
+		Term? location = used is { Kind: TermKind.Aggregate, Type: { } type } && method.Types?.GetLeaves(type) is { } leaves ? StructureExpressions.FindLocation(terms, used, leaves) : null;
+		return arguments.Any(a => a == used || a == location || IsNegated(a));
+	}
+
+	private static bool IsNegated(Term term)
+	{
+		return term.Kind is TermKind.Aggregate
+			? term.Arguments.Any(IsNegated)
+			: term.Kind is TermKind.Linear && term.Value == UInt128.Zero && term.Factors.All(f => f == TermFactory.Mask(term.Width));
 	}
 
 	private static bool IsConstant(Term term)

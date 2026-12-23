@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 
@@ -19,8 +20,9 @@ internal sealed class BodyGenerator : IBodyGenerator
 	/// <inheritdoc/>
 	public GeneratedBody Generate(LiftedMethod method)
 	{
-		return JoinedBranches.TryRun(method) is { } joined
+		GeneratedBody body = JoinedBranches.TryRun(method) is { } joined
 			? joined.Origin.Restore(writer.Write(planner.Plan(joined.Method)))
 			: writer.Write(planner.Plan(method));
+		return ClosureRules.FindProblem(body.Body) is { } problem ? throw new StubException(StubReason.CompilerGeneratedMember, problem) : body;
 	}
 }

@@ -53,6 +53,75 @@ internal static class SourceNames
 	}
 
 	/// <summary>
+	/// Whether a type has the name that C# compilers give to a class for the variables of lambda expressions.
+	/// </summary>
+	public static bool IsClosure(ITypeDescriptor type)
+	{
+		return type.Name?.StartsWith("<>c__DisplayClass", StringComparison.Ordinal) is true;
+	}
+
+	/// <summary>
+	/// Whether a class holds the variables of lambda expressions in the source of a method.
+	/// </summary>
+	/// <remarks>
+	/// The name of the class has a number for the method, but the names of its own methods have the name of the method.
+	/// </remarks>
+	public static bool IsClosureOf(MethodDefinition method, TypeDefinition? type)
+	{
+		return type is not null
+			&& IsClosure(type)
+			&& IsMarked(type)
+			&& type.DeclaringType is { } home
+			&& home == GetSourceType(method.DeclaringType)
+			&& GetSourceName(method) is { } name
+			&& type.Methods.Any(m => IsLambdaName(m.Name, name));
+	}
+
+	/// <summary>
+	/// Whether a method is a lambda expression in the source of another one.
+	/// </summary>
+	public static bool IsLambdaOf(MethodDefinition method, MethodDefinition lambda)
+	{
+		return lambda.DeclaringType is { } type
+			&& GetSourceName(method) is { } name
+			&& IsLambdaName(lambda.Name, name)
+			&& (IsClosureOf(method, type) || (IsMarked(lambda) && type == GetSourceType(method.DeclaringType)));
+	}
+
+	/// <summary>
+	/// The type whose source has the code of a type that a compiler made, or the type itself.
+	/// </summary>
+	private static TypeDefinition? GetSourceType(TypeDefinition? type)
+	{
+		return GetGeneratedType(type) is { } generated ? generated.DeclaringType : type;
+	}
+
+	/// <summary>
+	/// The name of the method whose source has the code of a method, which can be a lambda expression or a part of an iterator.
+	/// </summary>
+	private static string? GetSourceName(MethodDefinition method)
+	{
+		string? name = method.Name;
+		string? made = name?.StartsWith('<') is true ? name : GetGeneratedType(method.DeclaringType)?.Name?.Value;
+		if (made is null)
+		{
+			return name;
+		}
+		int end = made.LastIndexOf('>');
+		return made.StartsWith('<') && end > 1 ? made[1..end] : null;
+	}
+
+	private static bool IsLambdaName(string? name, string source)
+	{
+		return name?.StartsWith($"<{source}>b__", StringComparison.Ordinal) is true;
+	}
+
+	private static bool IsMarked(IHasCustomAttribute member)
+	{
+		return member.CustomAttributes.Any(a => a.Constructor?.DeclaringType?.Name == "CompilerGeneratedAttribute");
+	}
+
+	/// <summary>
 	/// Whether a compiler made a name. It uses characters that no identifier can have, so that nothing in the source has the same name.
 	/// </summary>
 	private static bool IsGenerated(string? name)

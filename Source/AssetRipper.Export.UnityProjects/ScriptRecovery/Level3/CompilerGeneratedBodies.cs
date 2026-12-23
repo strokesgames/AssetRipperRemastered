@@ -15,6 +15,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
 /// <item>an iterator's <c>IEnumerator.Reset</c>, which always throws <see cref="NotSupportedException"/>;</item>
 /// <item>an iterator's <c>Current</c> getters, which return the <c>&lt;&gt;2__current</c> field;</item>
 /// <item>the static constructor of a lambda cache class <c>&lt;&gt;c</c>, which creates its singleton <c>&lt;&gt;9</c>;</item>
+/// <item>the constructor of a class for lambda expressions, <c>&lt;&gt;c</c> or <c>&lt;&gt;c__DisplayClass</c>, which does nothing;</item>
 /// <item>an anonymous type's property getters and constructor.</item>
 /// </list>
 /// </remarks>
@@ -46,6 +47,13 @@ public static class CompilerGeneratedBodies
 		{
 			pattern = "lambda cache initializer";
 			return TryEmitLambdaCacheInitializer(method, type);
+		}
+		bool isClosure = typeName == "<>c" || typeName.StartsWith("<>c__DisplayClass", StringComparison.Ordinal);
+		if (isClosure && method.IsConstructor && !method.IsStatic && method.Parameters.Count == 0 && type.BaseType?.FullName == "System.Object")
+		{
+			pattern = "closure constructor";
+			Emit(method, [.. CallObjectConstructor(method), new CilInstruction(CilOpCodes.Ret)]);
+			return true;
 		}
 		if (typeName.StartsWith("<>f__AnonymousType", StringComparison.Ordinal))
 		{
@@ -150,16 +158,21 @@ public static class CompilerGeneratedBodies
 		return true;
 	}
 
-	private static bool TryEmitAnonymousTypeConstructor(MethodDefinition method, TypeDefinition type)
+	private static CilInstruction[] CallObjectConstructor(MethodDefinition method)
 	{
 		ModuleDefinition module = method.DeclaringModule!;
+		MemberReference constructor = module.CorLibTypeFactory.Object.Type
+			.CreateMemberReference(".ctor", MethodSignature.CreateInstance(module.CorLibTypeFactory.Void));
+		return [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Call, module.DefaultImporter.ImportMethod(constructor))];
+	}
+
+	private static bool TryEmitAnonymousTypeConstructor(MethodDefinition method, TypeDefinition type)
+	{
 		if (type.BaseType?.FullName != "System.Object" || method.Parameters.Count != type.Fields.Count(f => !f.IsStatic))
 		{
 			return false;
 		}
-		MemberReference objectConstructor = module.CorLibTypeFactory.Object.Type
-			.CreateMemberReference(".ctor", MethodSignature.CreateInstance(module.CorLibTypeFactory.Void));
-		List<CilInstruction> il = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Call, module.DefaultImporter.ImportMethod(objectConstructor))];
+		List<CilInstruction> il = [.. CallObjectConstructor(method)];
 		foreach (AsmResolver.DotNet.Collections.Parameter parameter in method.Parameters)
 		{
 			if (type.Fields.FirstOrDefault(f => f.Name == $"<{parameter.Name}>i__Field" && !f.IsStatic) is not { } field
