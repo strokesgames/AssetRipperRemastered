@@ -41,6 +41,11 @@ internal sealed class ExecutionResult
 	public string? Difference { get; set; }
 
 	/// <summary>
+	/// The backward jumps and calls of all runs in both builds.
+	/// </summary>
+	public long Steps { get; set; }
+
+	/// <summary>
 	/// What the runs say.
 	/// </summary>
 	public ExecutionVerdict Verdict

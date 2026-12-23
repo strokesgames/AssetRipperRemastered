@@ -135,6 +135,15 @@ internal sealed class ExecutableModule
 	}
 
 	/// <summary>
+	/// How many of its steps the last run has used.
+	/// </summary>
+	/// <param name="steps">The number that it had.</param>
+	public int GetUsedSteps(int steps)
+	{
+		return steps - int.Max((int)left.GetValue(null)!, 0);
+	}
+
+	/// <summary>
 	/// Forgets which code has run.
 	/// </summary>
 	public void ClearReached()

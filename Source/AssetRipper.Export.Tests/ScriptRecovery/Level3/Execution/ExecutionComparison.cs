@@ -20,6 +20,7 @@ internal sealed class ExecutionComparison
 	private const BindingFlags Declared = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 
 	private readonly TimeSpan timeLimit;
+	private readonly long stepLimit;
 	private readonly ExecutableModule first;
 	private readonly ExecutableModule second;
 	private readonly MethodCaller caller = new();
@@ -29,9 +30,12 @@ internal sealed class ExecutionComparison
 	/// <param name="second">The second build. It is changed.</param>
 	/// <param name="folder">The folder with the assemblies that the builds need and the runtime does not have.</param>
 	/// <param name="timeLimit">The time for all runs of one method.</param>
-	public ExecutionComparison(ModuleDefinition first, ModuleDefinition second, string folder, TimeSpan timeLimit)
+	/// <param name="stepLimit">The number of steps for all runs of one method. Unlike the time, it does not depend on what else the machine
+	/// does.</param>
+	public ExecutionComparison(ModuleDefinition first, ModuleDefinition second, string folder, TimeSpan timeLimit, long stepLimit = long.MaxValue)
 	{
 		this.timeLimit = timeLimit;
+		this.stepLimit = stepLimit;
 		EngineRewriter rewriter = new();
 		this.first = new ExecutableModule(first, new EngineAssemblies(rewriter, folder));
 		this.second = new ExecutableModule(second, new EngineAssemblies(rewriter, folder));
@@ -72,7 +76,7 @@ internal sealed class ExecutionComparison
 		second.ClearReached();
 		(MethodBase A, MethodBase B)[] instances = [.. FindInstances(method, index)];
 		Stopwatch watch = Stopwatch.StartNew();
-		for (int seed = 0; seed < runs * ExtraRuns && (seed < runs || result.Verdict is ExecutionVerdict.PartlyTheSame or ExecutionVerdict.AlwaysThrows) && result.Difference is null && watch.Elapsed < (seed < runs ? timeLimit : timeLimit / 5); seed++)
+		for (int seed = 0; seed < runs * ExtraRuns && (seed < runs || result.Verdict is ExecutionVerdict.PartlyTheSame or ExecutionVerdict.AlwaysThrows) && result.Difference is null && result.Steps < stepLimit && watch.Elapsed < (seed < runs ? timeLimit : timeLimit / 5); seed++)
 		{
 			foreach ((MethodBase a, MethodBase b) in instances)
 			{
@@ -86,7 +90,7 @@ internal sealed class ExecutionComparison
 				}
 				catch (OutOfMemoryException)
 				{
-					result.Unfinished++;
+					AddUnfinished(result);
 				}
 				catch (Exception exception) when (exception is TypeInitializationException or TargetInvocationException)
 				{
@@ -114,11 +118,12 @@ internal sealed class ExecutionComparison
 		object? secondResult = Invoke(second, y, b, secondTarget, secondArguments, secondReplacement, seed);
 		if (!first.HasBudgetLeft || !second.HasBudgetLeft || IsOutOfResources(firstResult) || IsOutOfResources(secondResult))
 		{
-			result.Unfinished++;
+			AddUnfinished(result);
 			return;
 		}
 
 		result.Finished++;
+		result.Steps += first.GetUsedSteps(Budget) + second.GetUsedSteps(Budget);
 		if (firstResult is Exception)
 		{
 			result.Thrown++;
@@ -137,6 +142,15 @@ internal sealed class ExecutionComparison
 			new RandomWorld(first.Types, hints, 0).FillStaticFields(first.Types.Variables);
 			new RandomWorld(second.Types, hints, 0).FillStaticFields(second.Types.Variables);
 		}
+	}
+
+	/// <summary>
+	/// Counts a run that was stopped. It could have been the time or the memory, so it counts like one that has used all its steps.
+	/// </summary>
+	private static void AddUnfinished(ExecutionResult result)
+	{
+		result.Unfinished++;
+		result.Steps += 2 * Budget;
 	}
 
 	private string? CompareStaticFields(WorldComparer comparer, FieldInfo[] a, FieldInfo[] b)

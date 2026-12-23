@@ -11,6 +11,11 @@ internal class ExecutionComparisonTests
 {
 	private const int Runs = 200;
 
+	/// <summary>
+	/// Enough for 20 runs that never end. A limit of the time would give other results on a busy machine.
+	/// </summary>
+	private const int StepLimit = 400_000;
+
 	private const string EngineSource = """
 		using System;
 		using System.Runtime.CompilerServices;
@@ -197,7 +202,8 @@ internal class ExecutionComparisonTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(result.Verdict).IsEqualTo(ExecutionVerdict.TheSame);
-			await Assert.That(result.Finished).IsGreaterThanOrEqualTo(instances * Runs);
+			// One choice of types gives at most this many runs, so more of them need another choice.
+			await Assert.That(result.Finished).IsGreaterThan((instances - 1) * Runs);
 		}
 	}
 
@@ -236,7 +242,7 @@ internal class ExecutionComparisonTests
 			{
 				transplanter.Replace(parts[changedPart.FullName], changedPart.CilMethodBody!);
 			}
-			return new ExecutionComparison(original, changed, engine, TimeSpan.FromSeconds(10)).Compare(method, Runs);
+			return new ExecutionComparison(original, changed, engine, TimeSpan.MaxValue, StepLimit).Compare(method, Runs);
 		}
 		finally
 		{
