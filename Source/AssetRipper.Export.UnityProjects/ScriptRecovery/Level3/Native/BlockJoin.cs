@@ -359,9 +359,9 @@ internal sealed class BlockJoin
 		foreach (Term reference in ways[0].NonNull)
 		{
 			// Whoever reads the same field again gets the same object, as long as nothing has changed the memory.
-			if (reference.Kind is TermKind.Load && FindGeneral(reference, (w, t) => w.IsNonNull(t)) is { } general)
+			if (reference.Kind is TermKind.Load)
 			{
-				result.Add(general);
+				result.UnionWith(FindGeneral(reference, (w, t) => w.IsNonNull(t)));
 			}
 		}
 		return [.. result.OrderBy(t => t.Id)];
@@ -376,39 +376,33 @@ internal sealed class BlockJoin
 		{
 			return [];
 		}
-		return [.. ways[0].Conditions.Select(c => FindGeneral(c, (w, t) => w.Holds(t))).OfType<Term>().Distinct().OrderBy(t => t.Id)];
+		return [.. ways[0].Conditions.SelectMany(c => FindGeneral(c, (w, t) => w.Holds(t))).Distinct().OrderBy(t => t.Id)];
 	}
 
 	/// <summary>
 	/// Says something about the first way in terms of the block, if it is true for every way then.
 	/// </summary>
 	/// <remarks>
-	/// It can be about a value that has the same term everywhere, about one that is a parameter, or about one in memory.
+	/// It can be about a value that has the same term everywhere, about one that is a parameter, or about one in memory. The same value can
+	/// be both: machine code reads a field again that it has in a register, too.
 	/// </remarks>
 	/// <param name="fact">What holds on the first way.</param>
 	/// <param name="holds">Whether it holds on a way.</param>
-	/// <returns>The term, or null if there is none.</returns>
-	private Term? FindGeneral(Term fact, Func<BlockWay, Term, bool> holds)
+	/// <returns>The terms, or nothing if there are none.</returns>
+	private IEnumerable<Term> FindGeneral(Term fact, Func<BlockWay, Term, bool> holds)
 	{
 		if (context.IsPortable(fact))
 		{
-			return ways.All(w => holds(w, fact)) ? fact : null;
+			return ways.All(w => holds(w, fact)) ? [fact] : [];
 		}
 		Term memory = terms.Memory(block, 0);
 		Dictionary<Term, Term> replacements = [];
 		AddMemories(fact);
-		if (Check(terms.Substitute(fact, replacements)) is { } inMemory)
-		{
-			return inMemory;
-		}
-		foreach ((BlockParameter parameter, Term[] values) in parameters)
-		{
-			if (!values[0].IsConstant)
-			{
-				replacements.TryAdd(values[0], parameter.Symbol);
-			}
-		}
-		return Check(terms.Substitute(fact, replacements));
+		AddParameters(false);
+		Term? inMemory = Check(terms.Substitute(fact, replacements));
+		AddParameters(true);
+		Term? inParameters = Check(terms.Substitute(fact, replacements));
+		return new Term?[] { inMemory, inParameters }.OfType<Term>().Distinct();
 
 		Term? Check(Term general)
 		{
@@ -430,6 +424,17 @@ internal sealed class BlockJoin
 				result.Add(memory, end);
 			}
 			return result;
+		}
+
+		void AddParameters(bool withLoads)
+		{
+			foreach ((BlockParameter parameter, Term[] values) in parameters)
+			{
+				if (!values[0].IsConstant && values[0].Contains(TermContents.Load) == withLoads)
+				{
+					replacements.TryAdd(values[0], parameter.Symbol);
+				}
+			}
 		}
 
 		void AddMemories(Term term)

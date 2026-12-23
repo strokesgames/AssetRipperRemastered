@@ -234,7 +234,7 @@ internal sealed class StatementScheduler
 			}
 			int root = builder.GetRoot(effect);
 			roots.Add(new StatementRoot(root, root));
-			if (builder.GetResult(root) is not { } result || values.GetUsers(result).Where(u => u > root).ToArray() is not [int user, ..] users
+			if (builder.GetResult(root) is not { } result || values.GetUsers(result).Where(u => u > root && !IsCheck(u)).ToArray() is not [int user, ..] users
 				|| (users.Length > 1 && !AreTogether(users)))
 			{
 				return roots;
@@ -583,14 +583,14 @@ internal sealed class StatementScheduler
 	}
 
 	/// <summary>
-	/// Puts an object into a local of its new type, if the next effect is a cast and more than one statement uses the object.
+	/// Puts an object into a local of its new type, if the next effect is a cast and more than one statement uses the object, or none.
 	/// </summary>
 	private bool TryCast()
 	{
 		if (position == timeline.End || timeline.Effects[position] is not { Kind: EffectKind.ThrowIf, Exception: RuntimeException.InvalidCast } check
 			|| ConditionFacts.FindCastReference(check.Arguments[0]) is not { } reference
 			|| ConditionFacts.FindCast(check.Arguments[0], reference) is not { Kind: ManagedTypeKind.Reference } type
-			|| builder.Locals.Find(reference) is not null
+			|| (builder.Locals.Find(reference) is { } known && model.IsAssignable(known.Type, type))
 			|| (StaticTypes.Find(model, reference) is { } current && !model.IsAssignable(type, current)))
 		{
 			return false;
@@ -598,7 +598,16 @@ internal sealed class StatementScheduler
 		int uses = Enumerable.Range(position, values.Edges - position + 1)
 			.Where(root => root >= timeline.End || timeline.Effects[root].Kind is not EffectKind.ThrowIf)
 			.Count(root => values.GetValues(root).Any(v => Mentions(v, reference)));
-		return uses > 1 && TryRead(reference, type, out _);
+		// If nobody uses it, the source has the cast in a statement of its own.
+		return uses != 1 && TryRead(reference, type, out _);
+	}
+
+	/// <summary>
+	/// Whether an effect only checks something, which whoever uses the value does.
+	/// </summary>
+	private bool IsCheck(int effect)
+	{
+		return effect < timeline.End && timeline.Effects[effect].Kind is EffectKind.NullCheck or EffectKind.ThrowIf;
 	}
 
 	private static bool Mentions(Term term, Term wanted)

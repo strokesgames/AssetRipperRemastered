@@ -70,15 +70,21 @@ internal static class EffectComparer
 	{
 		List<KnownEffect> result = [];
 		PathConditions original = conditions;
+		List<Term> refuted = [];
 		foreach (Effect effect in effects)
 		{
 			ImmutableArray<Term> arguments = [.. effect.Arguments.Select(conditions.Apply)];
 			bool isNothing = effect.Kind switch
 			{
 				EffectKind.NullCheck => conditions.IsNotNull(effect.Arguments[0]),
-				EffectKind.ThrowIf => arguments[0].IsZero,
+				EffectKind.ThrowIf => arguments[0].IsZero || ConditionFacts.IsRefuted(refuted, conditions.IsNotNull, arguments[0]),
 				_ => false,
 			};
+			if (effect.Kind is EffectKind.ThrowIf && !isNothing)
+			{
+				// The path can say more about an index than the block, so an earlier check can make a later one unnecessary only here.
+				refuted.Add(arguments[0]);
+			}
 			if (!isNothing)
 			{
 				result.Add(new KnownEffect(effect, arguments));

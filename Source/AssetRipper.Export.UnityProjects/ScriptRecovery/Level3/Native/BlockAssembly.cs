@@ -94,7 +94,7 @@ internal sealed class BlockAssembly
 		};
 		ulong address = index == 0 ? context.Graph.Address : blocks[index].Address;
 		return entries[index] is { } entry
-			? new LiftedBlock(index, address, [.. entry.Parameters.Select(p => p.Symbol)], entry.NonNull, entry.InitializedClasses, [.. evaluators[index].Effects], exit, entry.Conditions)
+			? new LiftedBlock(index, address, [.. entry.Parameters.Select(p => p.Symbol)], entry.NonNull, entry.InitializedClasses, [.. evaluators[index].Effects], exit, [.. entry.Conditions.Where(ImpliedFacts.IsAboutCheck)])
 			: new LiftedBlock(index, address, [], EntryFacts.GetNonNull(context.Method, terms), EntryFacts.GetInitializedClasses(context.Method), [.. evaluators[index].Effects], exit);
 	}
 

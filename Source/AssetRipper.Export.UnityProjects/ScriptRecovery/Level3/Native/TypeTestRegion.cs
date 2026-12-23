@@ -243,7 +243,7 @@ internal sealed class TypeTestRegion : INativeMemory
 			return null;
 		}
 		(ulong shallow, ulong deep) = isNegated ? (whenFalse, whenTrue) : (whenTrue, whenFalse);
-		if (FollowToTest(state.Clone(), deep, isRight) is not { } ways || test != terms.IsInstance(reference, type))
+		if (FollowToTest(state.Clone(), deep, isRight, type) is not { } ways || test != terms.IsInstance(reference, type))
 		{
 			return null;
 		}
@@ -253,7 +253,11 @@ internal sealed class TypeTestRegion : INativeMemory
 	/// <summary>
 	/// Goes from the comparison of the depths to that of the classes.
 	/// </summary>
-	private ImmutableArray<Way>? FollowToTest(NativeState state, ulong address, bool isRight)
+	/// <param name="state">The state behind the comparison of the depths.</param>
+	/// <param name="address">Where the method goes on.</param>
+	/// <param name="isRight">Whether the object is an instance.</param>
+	/// <param name="type">The type whose depth was compared.</param>
+	private ImmutableArray<Way>? FollowToTest(NativeState state, ulong address, bool isRight, ManagedType type)
 	{
 		for (int i = 0; i < MaximumBlocks && graph.FindBlock(address) is { } block && Execute(state, block, true); i++)
 		{
@@ -267,6 +271,14 @@ internal sealed class TypeTestRegion : INativeMemory
 			if (!TryGetNext(block, out address))
 			{
 				return null;
+			}
+			Term isInstance = terms.IsInstance(reference, type);
+			if (state.GetValues().Any(v => v.Kind is TermKind.IfThenElse && v.Arguments[0] == isInstance))
+			{
+				// The classes were compared without a branch, and a value depends on the result.
+				test = isInstance;
+				state.Simplify(v => v.Kind is TermKind.IfThenElse && v.Arguments[0] == isInstance ? v.Arguments[isRight ? 1 : 2] : v);
+				return [Follow(state, address, false, isRight)];
 			}
 		}
 		return null;

@@ -200,6 +200,20 @@ internal class ObjectStatementTests
 	/// <summary>
 	/// Nothing in C# checks an index without using the element.
 	/// </summary>
+	[Test]
+	public async Task ACastWhoseResultNobodyUsesIsAStatement()
+	{
+		ManagedMethod find = fixture.AddMethod("Find", ObjectType);
+		string source = Print(null, [], (t, r) =>
+		{
+			Term found = r.Call(0, find, [t.Argument(0, Game.Unit)])!;
+			r.CheckCast(0, found, Game.Unit);
+			return null;
+		});
+
+		await Assert.That(source).IsEqualTo("object obj = Find();\nUnit unit = (Unit)obj;");
+	}
+
 	/// <summary>
 	/// The machine code goes on with the object itself, because it knows the type.
 	/// </summary>

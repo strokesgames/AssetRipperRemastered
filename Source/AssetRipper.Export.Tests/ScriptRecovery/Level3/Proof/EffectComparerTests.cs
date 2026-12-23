@@ -116,6 +116,51 @@ internal class EffectComparerTests
 		}
 	}
 
+	/// <summary>
+	/// On one way the index is 1, and the array has more than 5 elements. Only the path knows the first part.
+	/// </summary>
+	[Test]
+	public async Task AnEarlierCheckCanDecideALaterOneOnAPath()
+	{
+		Term array = terms.Argument(2, game.Model.GetArrayType(game.Int32));
+		Term flag = terms.IsZero(terms.Argument(3, game.Int32));
+		Term index = terms.IfThenElse(flag, terms.Constant(1, 32), terms.Argument(4, game.Int32));
+		PathConditions isOne = new(terms);
+		isOne.Add(flag, true);
+		PathConditions isOther = new(terms);
+		isOther.Add(flag, false);
+		void Expected(EffectRecorder r)
+		{
+			r.CheckIndex(0, array, terms.Constant(5, 32));
+			r.CheckIndex(0, array, index);
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Compare(Expected, r => r.CheckIndex(0, array, terms.Constant(5, 32)), isOne)).IsNull();
+			await Assert.That(Compare(Expected, r => r.CheckIndex(0, array, terms.Constant(5, 32)), isOther)).IsNotNull();
+			await Assert.That(Compare(Expected, r => r.CheckIndex(0, array, terms.Constant(1, 32)), isOne)).IsNotNull().Because("the array can have 3 elements");
+		}
+	}
+
+	/// <summary>
+	/// After <c>(x as Unit).health</c>, the object itself and the result of the test are the same.
+	/// </summary>
+	[Test]
+	public async Task ATypeTestThatDidNotFailGivesTheObject()
+	{
+		ManagedMethod attack = game.FindMethod("Unit", "Attack");
+		Term value = terms.Argument(2, game.Model.ObjectType);
+		Term tested = terms.IfThenElse(terms.IsInstance(value, game.Unit), value, terms.Null());
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Compare(r => { r.CheckNotNull(0, tested); r.Call(0, attack, [value, First]); }, r => { r.CheckNotNull(0, tested); r.Call(0, attack, [tested, First]); })).IsNull();
+			await Assert.That(Compare(r => r.Call(0, attack, [First, value]), r => r.Call(0, attack, [First, tested]))).IsNotNull().Because("nothing has tested it");
+			await Assert.That(Compare(r => { r.Call(0, attack, [First, value]); r.CheckNotNull(0, tested); }, r => { r.Call(0, attack, [First, tested]); r.CheckNotNull(0, tested); })).IsNotNull().Because("the test comes later");
+		}
+	}
+
 	private string? Compare(Action<EffectRecorder> expected, Action<EffectRecorder> actual, PathConditions? conditions = null)
 	{
 		EffectRecorder a = new(terms, 0, [], []);

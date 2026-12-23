@@ -7,6 +7,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// </summary>
 internal static class ImpliedFacts
 {
+	private const int NumberWidth = 32;
+
 	/// <summary>
 	/// Adds the references that are not null if a condition holds, or if it does not.
 	/// </summary>
@@ -55,22 +57,54 @@ internal static class ImpliedFacts
 			case TermKind.And or TermKind.Or when condition.Arguments.Any(a => IsUseful(a, false) || IsUseful(a, true)):
 			case not (TermKind.And or TermKind.Or) when IsUseful(condition, isTrue):
 				conditions.Add(isTrue ? condition : terms.Not(condition));
+				if (isTrue && condition is { Kind: TermKind.LessSigned or TermKind.LessUnsigned, Arguments: [{ Width: NumberWidth, IsConstant: false } number, _] })
+				{
+					// This says less, but it can be true for longer: the array or the limit can be forgotten.
+					conditions.Add(terms.Not(terms.Equal(number, terms.Constant(int.MaxValue, NumberWidth))));
+				}
 				break;
 		}
 	}
 
 	/// <summary>
-	/// Whether a condition can make a check in a later block unnecessary, or says that a counter does not overflow: an object has a type,
-	/// a number is in an array, or a number is less than another one.
+	/// Whether a condition can make a check in a later block unnecessary. All others only help to follow the counters of loops.
 	/// </summary>
+	public static bool IsAboutCheck(Term condition)
+	{
+		return condition.Kind is TermKind.And or TermKind.Or
+			? condition.Arguments.Any(a => IsCheck(a, false) || IsCheck(a, true))
+			: IsCheck(condition, true);
+	}
+
 	private static bool IsUseful(Term condition, bool isTrue)
+	{
+		return IsCheck(condition, isTrue) || IsLimit(condition, isTrue);
+	}
+
+	/// <summary>
+	/// Whether a condition says that an object has a type, or that a number is in an array.
+	/// </summary>
+	private static bool IsCheck(Term condition, bool isTrue)
 	{
 		return condition.Kind switch
 		{
-			TermKind.Not => IsUseful(condition.Arguments[0], !isTrue),
+			TermKind.Not => IsCheck(condition.Arguments[0], !isTrue),
 			TermKind.IsInstance or TermKind.IsBoxed or TermKind.FitsArray => isTrue,
-			TermKind.LessSigned => isTrue && condition.Arguments[0].Width == 32 && !condition.Arguments[0].IsConstant,
 			TermKind.Equal or TermKind.LessUnsigned => condition.Arguments.Any(a => a.Kind is TermKind.ArrayLength || a is { Kind: TermKind.ZeroExtend, Arguments: [{ Kind: TermKind.ArrayLength }] }),
+			_ => false,
+		};
+	}
+
+	/// <summary>
+	/// Whether a condition says that a number is not the largest one, so that a counter can still go up.
+	/// </summary>
+	private static bool IsLimit(Term condition, bool isTrue)
+	{
+		return condition switch
+		{
+			{ Kind: TermKind.Not, Arguments: [Term inner] } => IsLimit(inner, !isTrue),
+			{ Kind: TermKind.LessSigned, Arguments: [{ Width: NumberWidth, IsConstant: false }, _] } => isTrue,
+			{ Kind: TermKind.Equal, Arguments: [{ Width: NumberWidth }, { IsConstant: true } largest] } => !isTrue && largest.Value == int.MaxValue,
 			_ => false,
 		};
 	}

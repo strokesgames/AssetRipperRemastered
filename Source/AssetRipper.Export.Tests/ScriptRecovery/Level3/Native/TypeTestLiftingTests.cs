@@ -134,6 +134,61 @@ internal class TypeTestLiftingTests
 	}
 
 	/// <summary>
+	/// <c>return x as Unit;</c>, where only the depths are compared with a branch.
+	/// </summary>
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public async Task TheClassesCanBeComparedWithoutABranch(bool isRight)
+	{
+		void Assemble(Assembler c)
+		{
+			Label isDone = c.CreateLabel();
+			Label isDeep = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.mov(__qword_ptr[rsp + 0x30], rcx);
+			harness.LoadMetadata(c, [Game.Unit]);
+			c.mov(rcx, __qword_ptr[rsp + 0x30]);
+			c.xor(eax, eax);
+			c.test(rcx, rcx);
+			c.je(isDone);
+			LifterHarness.LoadGlobal(c, rdx, harness.Binary.GetSlot(Game.Unit));
+			c.mov(r9, __qword_ptr[rcx]);
+			c.movzx(r8d, __byte_ptr[rdx + Depth]);
+			c.cmp(__byte_ptr[r9 + Depth], r8b);
+			c.jae(isDeep);
+			c.xor(eax, eax);
+			c.jmp(isDone);
+			c.Label(ref isDeep);
+			c.mov(r9, __qword_ptr[r9 + Hierarchy]);
+			c.xor(eax, eax);
+			c.cmp(__qword_ptr[r9 + r8 * 8 - 8], rdx);
+			if (isRight)
+			{
+				c.cmove(rax, rcx);
+			}
+			else
+			{
+				c.cmovne(rax, rcx);
+			}
+			c.Label(ref isDone);
+			c.add(rsp, 0x28);
+			c.ret();
+		}
+
+		if (isRight)
+		{
+			LiftedMethod lifted = Lift(Game.Unit, Assemble);
+			await Assert.That(lifted.Blocks.Length).IsEqualTo(1);
+			await Assert.That(lifted.Blocks[0].Exit.Value).IsSameReferenceAs(Terms.IfThenElse(Terms.IsInstance(Self, Game.Unit), Self, Terms.Null()));
+		}
+		else
+		{
+			await Assert.That(FindReason(Game.Unit, Assemble)).IsNotNull().Because("no source gives the object only if it is of another class, but only sometimes");
+		}
+	}
+
+	/// <summary>
 	/// <c>return x as Unit;</c>, where the class is sealed.
 	/// </summary>
 	[Test]

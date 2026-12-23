@@ -26,6 +26,8 @@ internal sealed class ExpressionBuilder
 	/// </summary>
 	private const int MaximumDepth = 100;
 
+	private const int MaximumWork = 2_000_000;
+
 	private readonly ManagedModel model;
 	private readonly ManagedMethod method;
 	private readonly ITypeLayout? types;
@@ -35,6 +37,7 @@ internal sealed class ExpressionBuilder
 	private readonly ElementExpressions elements;
 	private readonly CallExpressions calls;
 	private int size;
+	private int work;
 	private int depth;
 
 	/// <summary>
@@ -457,12 +460,13 @@ internal sealed class ExpressionBuilder
 	}
 
 	/// <summary>
-	/// Counts a part of an expression. A value that is shared inside a term is written once for each use, which could be a lot.
+	/// Counts a part of an expression. A value that is shared inside a term is written once for each use, which could be a lot. Each
+	/// statement is tried in several ways, too, so there is another limit for everything together.
 	/// </summary>
 	/// <exception cref="StubException">The expression is too large.</exception>
 	private void CountNode()
 	{
-		if (++size > limits.Instructions)
+		if (++size > limits.Instructions || ++work > MaximumWork)
 		{
 			throw new StubException(StubReason.WorkLimit);
 		}

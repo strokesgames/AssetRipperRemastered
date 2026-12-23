@@ -30,6 +30,7 @@ internal class WideNumbersTests
 		{
 			await Assert.That(WideNumbers.Expand(terms, [terms.Less(true, Number, Other)], next)).IsSameReferenceAs(wide);
 			await Assert.That(WideNumbers.Expand(terms, [terms.Less(false, Number, Length)], next)).IsSameReferenceAs(wide);
+			await Assert.That(WideNumbers.Expand(terms, [terms.Not(terms.Equal(Number, terms.Constant(int.MaxValue, 32)))], next)).IsSameReferenceAs(wide);
 			await Assert.That(WideNumbers.Expand(terms, [], next)).IsSameReferenceAs(next).Because("it can be the largest number");
 			await Assert.That(WideNumbers.Expand(terms, [terms.Less(true, Other, Number)], next)).IsSameReferenceAs(next).Because("that is the wrong direction");
 			await Assert.That(WideNumbers.Expand(terms, [terms.Less(false, Number, Other)], next)).IsSameReferenceAs(next).Because("without a sign, a negative number is a large one");

@@ -46,7 +46,7 @@ internal static class BlockClaims
 				{
 					claims[target] = null;
 				}
-				else if (source.Index > 0 && block.Statements.IsEmpty && source.Exit.Edges is [BlockEdge edge])
+				else if (source.Index > 0 && block.Statements.IsEmpty && source.Exit.Edges is [BlockEdge edge] && edge.Arguments.All(a => !a.Contains(TermContents.Load) && a.Kind is not TermKind.Result))
 				{
 					claims[source.Index] = new PlannedClaim(source.Index, target, Pass(method, blocks[target], edge));
 				}

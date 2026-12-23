@@ -94,6 +94,9 @@ internal static class WideNumbers
 				case { Kind: TermKind.LessSigned, Arguments: [Term smaller, _] } when smaller == number:
 					maximum = Int128.Min(maximum, int.MaxValue - 1);
 					break;
+				case { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.Equal, Arguments: [Term different, { IsConstant: true } constant] }] } when different == number && constant.Value == int.MaxValue:
+					maximum = Int128.Min(maximum, int.MaxValue - 1);
+					break;
 				case { Kind: TermKind.LessSigned, Arguments: [_, Term larger] } when larger == number:
 					minimum = Int128.Max(minimum, int.MinValue + 1);
 					break;
