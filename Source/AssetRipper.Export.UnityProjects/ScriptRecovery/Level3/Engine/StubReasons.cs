@@ -22,7 +22,7 @@ internal static class StubReasons
 		{
 			StubReason.NoNativeCode => "no native code",
 			StubReason.NoManagedCode => "no managed code",
-			StubReason.UnsupportedArchitecture => "not x86-64 code",
+			StubReason.UnsupportedArchitecture => "not x86-64 or ARM64 code",
 			StubReason.GenericCode => "generic code",
 			StubReason.ExceptionHandler => "exception handler",
 			StubReason.UnknownUnwindInformation => "unknown unwind information",

@@ -12,6 +12,11 @@ internal struct RegisterValue
 	private readonly int number;
 	private Term? value;
 
+	/// <summary>
+	/// Whether it is an undefined value that nobody has read.
+	/// </summary>
+	public readonly bool IsUnread => value is null;
+
 	public RegisterValue(Term value)
 	{
 		this.value = value;

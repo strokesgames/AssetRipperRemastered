@@ -37,6 +37,10 @@ internal class CallingConventionTests
 		AddStructure("Small3", 3, (types.Byte, 0), (types.Byte, 1), (types.Byte, 2));
 		AddStructure("Large", 24, (types.Int64, 0), (types.Int64, 8), (types.Int64, 16));
 		AddStructure("Empty", 1);
+		AddStructure("Doubles", 16, (types.Double, 0), (types.Double, 8));
+		AddStructure("FloatDouble", 16, (types.Single, 0), (types.Double, 8));
+		AddStructure("Float5", 20, (types.Single, 0), (types.Single, 4), (types.Single, 8), (types.Single, 12), (types.Single, 16));
+		AddStructure("Nested", 12, (Find("Float2").ToTypeSignature(), 0), (Find("Float1").ToTypeSignature(), 8));
 		game.Scripts.AddStructure("Sized", types.Single).ClassLayout = new ClassLayout(0, 8);
 		tables.Set(Find("Sized"), 0).SetSize(Find("Sized"), 8);
 		// The size is the one that the structure would have anyway, but it changes the C++ code and with it the registers.
@@ -90,28 +94,31 @@ internal class CallingConventionTests
 	{
 		TypeLayout layout = new(game.Model, tables, false);
 		usesFullySharedCode ??= _ => false;
-		return platform is NativePlatform.Windows
-			? new WindowsCallingConvention(layout, usesFullySharedCode)
-			: new SystemVCallingConvention(game.Model, layout, usesFullySharedCode);
+		return platform switch
+		{
+			NativePlatform.Windows => new WindowsCallingConvention(layout, usesFullySharedCode),
+			NativePlatform.SystemV => new SystemVCallingConvention(game.Model, layout, usesFullySharedCode),
+			_ => new Arm64CallingConvention(game.Model, layout, usesFullySharedCode),
+		};
 	}
 
-	private static string Describe(MethodPlacement placement)
+	private static string Describe(MethodPlacement placement, RegisterFile? registers = null)
 	{
 		IEnumerable<string> arguments = placement.Arguments.Select(a => string.Join("+", a.Pieces.Select(DescribePiece)) + (a.IsIndirect ? "*" : ""));
 		string result = placement.ReturnBuffer is { } buffer
 			? $"{DescribeLocation(buffer)}*"
 			: string.Join("+", placement.ReturnPieces.Select(DescribePiece));
 		return $"{string.Join(" ", [.. arguments, DescribeLocation(placement.MethodInfo)])} -> {result}".TrimEnd();
-	}
 
-	private static string DescribePiece(PlacedPiece piece)
-	{
-		return $"{DescribeLocation(piece.Location)}:{piece.Size}";
-	}
+		string DescribePiece(PlacedPiece piece)
+		{
+			return $"{DescribeLocation(piece.Location)}:{piece.Size}";
+		}
 
-	private static string DescribeLocation(NativeLocation location)
-	{
-		return location.IsOnStack ? $"[{location.StackOffset}]" : RegisterFile.X64.GetName(location.Register).ToLowerInvariant();
+		string DescribeLocation(NativeLocation location)
+		{
+			return location.IsOnStack ? $"[{location.StackOffset}]" : (registers ?? RegisterFile.X64).GetName(location.Register).ToLowerInvariant();
+		}
 	}
 
 	[Test]
@@ -156,6 +163,59 @@ internal class CallingConventionTests
 		{
 			await Assert.That(Describe(placement)).IsEqualTo(expected);
 			await Assert.That(placement.AreNarrowArgumentsExtended).IsTrue();
+		}
+	}
+
+	/// <summary>
+	/// Clang gives these signatures the same places.
+	/// </summary>
+	[Test]
+	[Arguments("void ()", "x0:8 x1 ->")]
+	[Arguments("static float (float, int, double)", "v0:4 x0:4 v1:8 x1 -> v0:4")]
+	[Arguments("static Float3 (Float3, Float2)", "v0:4+v1:4+v2:4 v3:4+v4:4 x0 -> v0:4+v1:4+v2:4")]
+	[Arguments("static Mixed (Mixed)", "x0:8+x1:8 x2 -> x0:8+x1:8")]
+	[Arguments("static Large (int, Large)", "x0:4 x1:8* x2 -> x8*")]
+	[Arguments("static void (int, int, int, int, int, int, int, Tail, int)", "x0:4 x1:4 x2:4 x3:4 x4:4 x5:4 x6:4 [0]:8+[8]:4 [16]:4 [24] ->")]
+	[Arguments("static void (Float4, Float3, Float2, float)", "v0:4+v1:4+v2:4+v3:4 v4:4+v5:4+v6:4 [0]:4+[4]:4 [8]:4 x0 ->")]
+	[Arguments("static void (Float4, Float4, Float1, double, int)", "v0:4+v1:4+v2:4+v3:4 v4:4+v5:4+v6:4+v7:4 [0]:4 [8]:8 x0:4 x1 ->")]
+	[Arguments("static FloatInt (FloatInt, Small3, Empty, Byte1)", "x0:8 x1:3 x2:1 x3:1 x4 -> x0:8")]
+	[Arguments("static Nested (Nested, Doubles, FloatDouble)", "v0:4+v1:4+v2:4 v3:8+v4:8 x0:4+x1:8 x2 -> v0:4+v1:4+v2:4")]
+	[Arguments("static Tail ()", "x0 -> x0:8+x1:4")]
+	[Arguments("static void (int, int, int, int, int, int, int, int, bool, short, float)", "x0:4 x1:4 x2:4 x3:4 x4:4 x5:4 x6:4 x7:4 [0]:1 [8]:2 v0:4 [16] ->")]
+	[Arguments("static Float5 (Float5)", "x0:8* x1 -> x8*")]
+	public async Task Arm64GivesFloatsRegistersOfTheirOwn(string method, string expected)
+	{
+		MethodPlacement placement = CreateConvention(NativePlatform.Arm64).GetPlacement(CreateMethod(method));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Describe(placement, RegisterFile.Arm64)).IsEqualTo(expected);
+			await Assert.That(placement.AreNarrowArgumentsExtended).IsFalse();
+			await Assert.That(placement.ReturnsBufferAddress).IsFalse();
+		}
+	}
+
+	[Test]
+	[Arguments("static void (Sized)")]
+	[Arguments("static SameSize ()")]
+	public async Task Arm64DoesNotPlaceFloatsWithAnUnusualDeclaration(string method)
+	{
+		StubException? exception = await Assert.That(() => CreateConvention(NativePlatform.Arm64).GetPlacement(CreateMethod(method))).Throws<StubException>();
+
+		await Assert.That(exception!.Reason).IsEqualTo(StubReason.UnknownTypeLayout);
+	}
+
+	[Test]
+	public async Task Arm64CalleesKeepOnlyHalfOfSomeVectors()
+	{
+		ICallingConvention convention = CreateConvention(NativePlatform.Arm64);
+		string preserved = string.Join(' ', convention.Registers.All.Where(convention.IsPreserved).Select(convention.Registers.GetName));
+		string halves = string.Join(' ', convention.Registers.All.Where(convention.IsLowerHalfPreserved).Select(convention.Registers.GetName));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(preserved).IsEqualTo("X19 X20 X21 X22 X23 X24 X25 X26 X27 X28 X29 SP");
+			await Assert.That(halves).IsEqualTo("V8 V9 V10 V11 V12 V13 V14 V15");
 		}
 	}
 

@@ -65,7 +65,7 @@ internal sealed class NativeBodyRecovery
 		report.NativeAnalysisNote = note;
 		if (matcher is null)
 		{
-			return null;
+			return CreateWithoutMatcher(context, report);
 		}
 		return Create(matcher.TryRecover, () => GameEngine.Create(context), report);
 	}
@@ -147,6 +147,23 @@ internal sealed class NativeBodyRecovery
 	/// <summary>
 	/// Reports a method that the engine gave up.
 	/// </summary>
+	/// <summary>
+	/// Prepares a game whose code only the engine understands, or returns null if it does not either.
+	/// </summary>
+	private static NativeBodyRecovery? CreateWithoutMatcher(ApplicationAnalysisContext context, Level3RecoveryReport report)
+	{
+		NativeBodyRecovery recovery = Create((_, _) => new NativeMethodRecovery.Result(null, "unsupported instruction set", false), () => GameEngine.Create(context), report);
+		if (recovery.recover is null)
+		{
+			// The note about the instruction set says it all.
+			report.EngineNote = null;
+			return null;
+		}
+		report.NativeAnalysisAvailable = true;
+		report.NativeAnalysisNote = null;
+		return recovery;
+	}
+
 	private void AddStub(RecoveryOutcome outcome, string name)
 	{
 		if (outcome.Reason is StubReason.ProofFailed)

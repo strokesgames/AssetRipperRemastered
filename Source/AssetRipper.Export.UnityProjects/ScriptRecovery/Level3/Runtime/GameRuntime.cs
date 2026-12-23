@@ -62,10 +62,13 @@ internal sealed class GameRuntime
 		MetadataSlots slots = new(metadata, usages);
 		MetadataSlots = slots;
 		GenericContexts = new GenericContexts(metadata);
-		TypeLayout = new TypeLayout(Model, new GameFieldTables(metadata), image.Platform is NativePlatform.SystemV);
-		CallingConvention = image.Platform is NativePlatform.Windows
-			? new WindowsCallingConvention(TypeLayout, methods.UsesFullySharedCode)
-			: new SystemVCallingConvention(Model, TypeLayout, methods.UsesFullySharedCode);
+		TypeLayout = new TypeLayout(Model, new GameFieldTables(metadata), image.Platform is not NativePlatform.Windows);
+		CallingConvention = image.Platform switch
+		{
+			NativePlatform.Windows => new WindowsCallingConvention(TypeLayout, methods.UsesFullySharedCode),
+			NativePlatform.SystemV => new SystemVCallingConvention(Model, TypeLayout, methods.UsesFullySharedCode),
+			_ => new Arm64CallingConvention(Model, TypeLayout, methods.UsesFullySharedCode),
+		};
 		EngineCalls = new EngineCallNames(Model, metadata.IsInternalCall);
 
 		CodeRunReader code = new(image);
@@ -83,7 +86,7 @@ internal sealed class GameRuntime
 	}
 
 	/// <summary>
-	/// Reads a game, or returns null if its binary is not x86-64 code for Windows, Linux or Android.
+	/// Reads a game, or returns null if its binary is not x86-64 code for Windows, Linux or Android, or ARM64 code for Android.
 	/// </summary>
 	/// <param name="context">The game, for which an output format has already built the assemblies.</param>
 	/// <exception cref="InvalidDataException">The binary is damaged.</exception>

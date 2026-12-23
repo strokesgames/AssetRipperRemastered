@@ -1,4 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
 using System.Collections.Immutable;
@@ -38,7 +40,7 @@ internal sealed class NativeTracer
 	/// <summary>
 	/// The registers that pass integers and pointers, in order.
 	/// </summary>
-	public ImmutableArray<Register> ArgumentRegisters { get; }
+	public ImmutableArray<NativeRegister> ArgumentRegisters { get; }
 
 	public NativeTracer(CodeRunReader code, IImageSymbols symbols, NoReturnAnalysis returns, NativePlatform platform)
 	{
@@ -46,9 +48,12 @@ internal sealed class NativeTracer
 		this.symbols = symbols;
 		this.returns = returns;
 		this.platform = platform;
-		ArgumentRegisters = platform is NativePlatform.Windows
-			? [Register.RCX, Register.RDX, Register.R8, Register.R9]
-			: [Register.RDI, Register.RSI, Register.RDX, Register.RCX, Register.R8, Register.R9];
+		ArgumentRegisters = platform switch
+		{
+			NativePlatform.Windows => [Register.RCX, Register.RDX, Register.R8, Register.R9],
+			NativePlatform.SystemV => [Register.RDI, Register.RSI, Register.RDX, Register.RCX, Register.R8, Register.R9],
+			_ => [.. Enumerable.Range(0, 8).Select(NativeRegister.General)],
+		};
 	}
 
 	/// <summary>
@@ -62,7 +67,7 @@ internal sealed class NativeTracer
 	{
 		TermFactory terms = new(EngineLimits.Default);
 		ImmutableArray<NativePath>.Builder paths = ImmutableArray.CreateBuilder<NativePath>();
-		Stack<TraceState> pending = new([new TraceState(terms, address, platform)]);
+		Stack<TraceState> pending = new([new TraceState(terms, address, platform, code.Image)]);
 		int runs = 0;
 		try
 		{
@@ -145,22 +150,26 @@ internal sealed class NativeTracer
 			case CodeRunEnd.Jump:
 				return Jump(state, run.Last.NearBranchTarget, isFunction, pending);
 			case CodeRunEnd.ConditionalJump:
-				Term condition = NativeTraceSemantics.GetCondition(state, run.Last.ConditionCode);
+				Term condition = NativeTraceSemantics.GetCondition(state, run.Last);
 				return Branch(state, condition, run.Last.NearBranchTarget, isFunction, pending);
 			case CodeRunEnd.Call:
 				ulong target = run.Last.NearBranchTarget;
+				if (TryReadAtomically(state, target))
+				{
+					return Continue(state, false, pending);
+				}
 				Call(state, target, null);
 				return Continue(state, returns.NeverReturns(target), pending);
 			case CodeRunEnd.CallThroughPointer:
-				ulong pointer = run.Last.IPRelativeMemoryAddress;
+				ulong pointer = run.Pointer;
 				Call(state, pointer, symbols.FindImport(pointer));
 				return Continue(state, returns.NeverReturnsThroughPointer(pointer), pending);
 			case CodeRunEnd.ComputedCall:
 				Call(state, 0, null);
 				return Continue(state, false, pending);
-			case CodeRunEnd.JumpThroughPointer when state.IsStackBalanced && symbols.FindImport(run.Last.IPRelativeMemoryAddress) is { } name:
-				Call(state, run.Last.IPRelativeMemoryAddress, name);
-				return state.Finish(returns.NeverReturnsThroughPointer(run.Last.IPRelativeMemoryAddress) ? NativePathEnd.NeverReturns : NativePathEnd.Returns);
+			case CodeRunEnd.JumpThroughPointer when state.IsStackBalanced && symbols.FindImport(run.Pointer) is { } name:
+				Call(state, run.Pointer, name);
+				return state.Finish(returns.NeverReturnsThroughPointer(run.Pointer) ? NativePathEnd.NeverReturns : NativePathEnd.Returns);
 			default:
 				return state.Finish(NativePathEnd.Unknown);
 		}
@@ -207,17 +216,33 @@ internal sealed class NativeTracer
 		return Jump(taken, target, isFunction, pending);
 	}
 
+	/// <summary>
+	/// Combines zero with a number in memory, which is a way to read it.
+	/// </summary>
+	/// <returns>Whether the called function does that.</returns>
+	private bool TryReadAtomically(TraceState state, ulong target)
+	{
+		if (platform is not NativePlatform.Arm64 || Arm64AtomicFunctions.FindSize(code, target) is not { } size || !state.Terms.Truncate(state.Get(ArgumentRegisters[0]), size * 8).IsZero)
+		{
+			return false;
+		}
+		Term value = state.Load(state.Get(ArgumentRegisters[1]), size);
+		state.LeaveForCall([]);
+		state.Set(state.Registers.Result, state.Terms.ZeroExtend(value, 64));
+		return true;
+	}
+
 	private void Call(TraceState state, ulong target, string? name)
 	{
 		ImmutableArray<Term> arguments = [.. ArgumentRegisters.Select(state.Get)];
 		Term result = state.Terms.Runtime(new CallOutcome(state.Events.Count), 64);
 		// An argument that the function has put there is worth keeping. Anything else can as well be the result of the call.
-		Term previous = state.Get(Register.RAX);
+		Term previous = state.Get(state.Registers.Result);
 		bool isArgument = ArgumentRegisters.Any(r => NativeFunctionTrace.IsEntry(previous, r));
 		Term? kept = isArgument && name is null && target != 0 && KeepsResultRegister(target) ? previous : null;
 		state.Events.Add(new NativeCall(target, name, arguments, result));
 		state.LeaveForCall(arguments);
-		state.Set(Register.RAX, kept ?? result);
+		state.Set(state.Registers.Result, kept ?? result);
 	}
 
 	/// <summary>
@@ -225,7 +250,7 @@ internal sealed class NativeTracer
 	/// </summary>
 	/// <remarks>
 	/// The compiler of a whole binary knows what its functions do. It leaves a value in that register over the call of a function that
-	/// returns nothing and does not use it.
+	/// returns nothing and does not use it. On ARM64 the register is also that of the first argument, so nothing like that can be seen.
 	/// </remarks>
 	private bool KeepsResultRegister(ulong address)
 	{
@@ -234,9 +259,13 @@ internal sealed class NativeTracer
 			return false;
 		}
 		InstructionInfoFactory factory = new();
-		foreach (Instruction instruction in run.Instructions)
+		foreach (NativeInstruction instruction in run.Instructions)
 		{
-			foreach (UsedRegister register in factory.GetInfo(instruction).GetUsedRegisters())
+			if (instruction is not X86Instruction x86)
+			{
+				return false;
+			}
+			foreach (UsedRegister register in factory.GetInfo(x86.Value).GetUsedRegisters())
 			{
 				if (register.Register.GetFullRegister() is Register.RAX && register.Access is not (OpAccess.Read or OpAccess.CondRead or OpAccess.NoMemAccess))
 				{

@@ -99,7 +99,11 @@ internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IR
 	{
 		foreach (NativeRegister register in state.Registers.All)
 		{
-			if (!Convention.IsPreserved(register))
+			if (Convention.IsLowerHalfPreserved(register))
+			{
+				state.ForgetUpperHalf(register);
+			}
+			else if (!Convention.IsPreserved(register))
 			{
 				state.Forget(register);
 			}
@@ -121,6 +125,7 @@ internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IR
 			(NativePlatform.SystemV, 0) => Register.RDI,
 			(NativePlatform.SystemV, 1) => Register.RSI,
 			(NativePlatform.SystemV, 2) => Register.RDX,
+			(NativePlatform.Arm64, >= 0 and < 3) => NativeRegister.General(index),
 			_ => throw new ArgumentOutOfRangeException(nameof(index), index, null),
 		};
 	}

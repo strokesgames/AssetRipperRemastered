@@ -48,4 +48,16 @@ internal interface INativeImage
 	/// table may be read from there.
 	/// </summary>
 	bool IsReadOnly(ulong address, int length);
+
+	/// <summary>
+	/// Reads a pointer to a place in the image that the loader writes and that nobody can change afterwards.
+	/// </summary>
+	/// <param name="address">The address of the pointer.</param>
+	/// <param name="target">The address that it holds, or 0.</param>
+	/// <returns>Whether there certainly is such a pointer. Images for x86-64 never say so.</returns>
+	bool TryReadPointer(ulong address, out ulong target)
+	{
+		target = 0;
+		return false;
+	}
 }

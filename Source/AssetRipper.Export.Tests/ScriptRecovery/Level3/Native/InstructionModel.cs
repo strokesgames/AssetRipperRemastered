@@ -197,7 +197,7 @@ internal sealed class InstructionModel : INativeMemory
 	/// <summary>
 	/// Whether two vectors are equal except that some of their numbers are "not a number" in different ways.
 	/// </summary>
-	private static bool AreSameNumbers(UInt128 a, UInt128 b)
+	internal static bool AreSameNumbers(UInt128 a, UInt128 b)
 	{
 		return IsSameHalf((ulong)(a & ulong.MaxValue), (ulong)(b & ulong.MaxValue)) && IsSameHalf((ulong)(a >> 64), (ulong)(b >> 64));
 	}

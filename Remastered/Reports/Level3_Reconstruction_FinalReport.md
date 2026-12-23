@@ -17,7 +17,7 @@ Level 3 does not change Mono games, because they already contain the original IL
 ## How a body is recovered
 
 1. **Compiler patterns (Exact).** `CompilerGeneratedBodies` and `Level3OutputFormat` rebuild what the C# compiler generates from metadata alone. An auto-property accessor counts as Exact only if the native body really accesses the backing field.
-2. **Proven translation (High), x86-64 only.** The engine in `ScriptRecovery/Level3` translates the machine code of a method to IL, evaluates the IL again and accepts it only if both sides have the same results and the same effects in the same order. It handles methods without branches of their own: assignments, arithmetic, direct calls, `new`, strings, static fields, fields of other objects, delegates and constructors. Methods with an exception handler are refused before anything else is looked at. The architecture document describes the steps.
+2. **Proven translation (High), x86-64 and ARM64.** The engine in `ScriptRecovery/Level3` translates the machine code of a method to IL, evaluates the IL again and accepts it only if both sides have the same results and the same effects in the same order. It handles methods without branches of their own: assignments, arithmetic, direct calls, `new`, strings, static fields, fields of other objects, delegates and constructors. Methods with an exception handler are refused before anything else is looked at. The architecture document describes the steps.
 3. **Native shapes (High), x86-64 only.** `NativeMethodRecovery`, the pattern matcher that was here first, gets the methods that the engine gives up. It reads Cpp2IL's ISIL for methods up to 256 bytes and accepts a few straight-line shapes, which it checks against the machine code with the Iced decoder. The engine reviews every body it finds, and one that it cannot prove becomes a stub again.
 4. **Everything else is a stub** with the reason recorded. Medium and Low confidence are never emitted: methods that could only be guessed stay stubs.
 
@@ -100,7 +100,26 @@ This comparison found mistakes that the proof cannot see, and all are fixed: a `
 
 ### ARM64 and other platforms
 
-Neither the engine nor the pattern matcher reads ARM64 code. On the ARM64 corpus build (Unity 2022.3), Level 3 rebuilt the 72 compiler-generated members exactly and stubbed the other 400 methods. The report states that native analysis is unavailable.
+The engine reads ARM64 code of Android games too. The corpus project is also built for ARM64 with all four versions of Unity, from the same scripts as the x86-64 builds, and `Level3Validation` compares the recovered bodies with the same original IL:
+
+| Unity | Methods | Recovered | Different |
+|---|---|---|---|
+| 2021.3.58f1 | 519 | 420 (80.9 %) | 0 |
+| 2022.3.62f3 | 523 | 430 (82.2 %) | 0 |
+| 6000.0.79f1 | 523 | 415 (79.3 %) | 0 |
+| 6000.3.1f1 | 472 | 362 (76.7 %) | 0 |
+
+That is as much as in the x86-64 builds of the same versions, within one point.
+
+What the ARM64 part rests on was checked on its own:
+- **Decoder.** All 28,285,753 instructions of the four builds were compared with `llvm-objdump`. No field was different. The decoder does not know 612 of them (`clrex`, `tbl`, and loads and stores of single lanes and whole structures), and a method with one of these stays a stub. The text of another 9,784 was not compared.
+- **Meaning.** A second implementation of the pseudocode in the manual runs next to the engine's terms, with random and special values, for one instruction of every form in the four builds that the engine translates. It refuses the others.
+- **Calling convention.** The expected places in the tests are what Clang gives the same C++ signatures.
+- **Runtime.** Every function with a role was compared with the symbols of the Unity 6000.0 build.
+
+Two things follow the native code and not the source. Clang replaces `Mathf.Max(0, x)` by an instruction that turns -0 into 0, and the recovered body does the same. One method of the corpus has this, `InventoryEntry.set_Weight`, and `ExecutionValidation` lists it as a known difference. And a division whose divisor may be zero stays a stub, because the processor gives zero there and C# an exception.
+
+Games for iOS and Apple silicon have the same code in Mach-O files, which the engine does not read, and 32-bit ARM is not covered. They get the compiler-generated members only.
 
 ## Serialization check
 

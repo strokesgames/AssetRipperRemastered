@@ -1,4 +1,4 @@
-using Iced.Intel;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
@@ -12,10 +12,20 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 /// </param>
 /// <param name="End">What happens at the end.</param>
 /// <param name="Next">The address after the last instruction.</param>
-internal sealed record CodeRun(ImmutableArray<Instruction> Instructions, CodeRunEnd End, ulong Next)
+/// <param name="Pointer">
+/// The address of the pointer through which the run ends with a jump or a call, for <see cref="CodeRunEnd.JumpThroughPointer"/> and
+/// <see cref="CodeRunEnd.CallThroughPointer"/>.
+/// </param>
+internal sealed record CodeRun(ImmutableArray<NativeInstruction> Instructions, CodeRunEnd End, ulong Next, ulong Pointer = 0)
 {
+	/// <summary>
+	/// Whether the run is nothing but a jump to a function of another library. That takes one instruction on x86-64, and all others only
+	/// end with <see cref="CodeRunEnd.JumpThroughPointer"/> if the whole run is such a jump.
+	/// </summary>
+	public bool IsImportStub => End is CodeRunEnd.JumpThroughPointer && (Instructions.Length == 1 || Last is not X86Instruction);
+
 	/// <summary>
 	/// The last instruction. Only a run that <see cref="CodeRunEnd.Unreadable"/> ends can have none.
 	/// </summary>
-	public Instruction Last => Instructions[^1];
+	public NativeInstruction Last => Instructions[^1];
 }

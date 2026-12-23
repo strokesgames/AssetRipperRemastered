@@ -551,6 +551,10 @@ internal sealed class ManagedMemory : INativeMemory
 				? slot.ToTerm(terms)
 				: terms.Runtime(new RuntimeValue(RuntimeValueKind.UnloadedSlot, null, origin), width);
 		}
+		if (width == 64 && services.Image.TryReadPointer(address, out ulong target))
+		{
+			return RuntimeValue.CreateImageAddress(terms, target);
+		}
 		if (services.ReadConstant(terms, address, width) is { } constant)
 		{
 			return constant;

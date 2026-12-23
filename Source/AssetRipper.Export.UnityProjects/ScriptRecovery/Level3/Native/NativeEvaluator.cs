@@ -197,6 +197,7 @@ internal sealed class NativeEvaluator
 				flow = ReturnFrom(last.NearBranchTarget, (long)last.IP);
 				return 0;
 			case FlowControl.Return when last.IsPlainReturn:
+				entry.CheckReturnAddress(state);
 				entry.CheckRestored(state);
 				flow = Return();
 				return 0;
@@ -345,6 +346,7 @@ internal sealed class NativeEvaluator
 		{
 			return Throw(origin);
 		}
+		entry.CheckReturnAddress(state);
 		entry.CheckRestored(state);
 		Call(target, origin, true);
 		// The code of another function can have run as a part of this one, and it must not change more than a call may.
@@ -412,7 +414,7 @@ internal sealed class NativeEvaluator
 	/// </summary>
 	private void AddUnprovenDivision(string? detail)
 	{
-		if (services.Image.Platform is NativePlatform.SystemV)
+		if (services.Image.Platform is not NativePlatform.Windows)
 		{
 			throw new StubException(StubReason.UnprovenDivision, detail);
 		}
@@ -500,6 +502,10 @@ internal sealed class NativeEvaluator
 		{
 			return false;
 		}
+		if (isTailCall)
+		{
+			entry.CheckReturnAddress(state);
+		}
 		Call((long)instruction.IP, callee.Method, callee.Arguments, callee.Evidence, callee.IsVirtual, isTailCall);
 		return true;
 	}
@@ -509,7 +515,8 @@ internal sealed class NativeEvaluator
 	/// </summary>
 	private bool TryCallInvoker(long origin, ulong target, bool isTailCall)
 	{
-		if (context.Invokers.Find(target) is not { } graph)
+		// No compiler for ARM64 is known to make such functions.
+		if (state.Registers.ReturnAddress is not null || context.Invokers.Find(target) is not { } graph)
 		{
 			return false;
 		}
@@ -716,7 +723,10 @@ internal sealed class NativeEvaluator
 		if (returnBuffer is { } offset)
 		{
 			memory.WriteStructure(state, (ulong)origin, offset, result, type);
-			state.Write(state.Registers.Result, terms.Add(terms.StackPointer(), terms.SignedConstant(offset, 64)));
+			if (placement.ReturnsBufferAddress)
+			{
+				state.Write(state.Registers.Result, terms.Add(terms.StackPointer(), terms.SignedConstant(offset, 64)));
+			}
 			return;
 		}
 		foreach (PlacedPiece piece in placement.ReturnPieces)

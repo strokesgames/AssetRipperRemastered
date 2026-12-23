@@ -124,7 +124,8 @@ internal sealed class BlockWay
 		for (int width = location.Width; width >= 8; width /= 2)
 		{
 			Term low = context.Terms.Truncate(value, width);
-			if (!low.Contains(TermContents.Inexpressible))
+			// The caller's value of a vector register is only complete in the lower half after a call on ARM64.
+			if (!low.Contains(TermContents.Inexpressible) || context.IsPortable(low))
 			{
 				return low;
 			}

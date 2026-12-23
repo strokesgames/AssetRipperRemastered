@@ -1,5 +1,5 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
-using Iced.Intel;
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Collections.Immutable;
@@ -71,7 +71,7 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 	private readonly GeneratedCodeCensus census;
 	private readonly IRuntimeLayout layout;
 	private readonly Func<ulong, bool> isManaged;
-	private readonly Register first;
+	private readonly NativeRegister first;
 	private readonly int? listPosition;
 
 	/// <inheritdoc/>
@@ -144,8 +144,8 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 	/// </summary>
 	private string? FindImport(ulong address)
 	{
-		return code.Read(address) is { End: CodeRunEnd.JumpThroughPointer, Instructions.Length: 1 } jump
-			? symbols.FindImport(jump.Last.IPRelativeMemoryAddress) ?? ""
+		return code.Read(address) is { End: CodeRunEnd.JumpThroughPointer, IsImportStub: true } jump
+			? symbols.FindImport(jump.Pointer) ?? ""
 			: null;
 	}
 

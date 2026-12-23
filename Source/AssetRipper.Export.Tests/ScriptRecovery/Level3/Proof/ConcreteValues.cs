@@ -126,7 +126,8 @@ internal sealed class ConcreteValues : IIlDecisions
 				UsesVariables = true;
 				return $"variable {address.Value}";
 			default:
-				return $"reference {Evaluate(address):x}";
+				// Two references to values of different types never lead to the same place.
+				return address.Type is { Kind: ManagedTypeKind.ByReference, ElementType: { } element } ? $"reference {Evaluate(address):x} to {element}" : $"reference {Evaluate(address):x}";
 		}
 	}
 

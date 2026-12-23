@@ -1,5 +1,5 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
-using Iced.Intel;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
@@ -37,8 +37,8 @@ internal sealed class RuntimeLayoutProbe
 	private readonly GeneratedCodeCensus census;
 	private readonly Func<ulong, bool> initializesClass;
 	private readonly Func<StaticAccess, bool> isStaticField;
-	private readonly Register first;
-	private readonly Register second;
+	private readonly NativeRegister first;
+	private readonly NativeRegister second;
 
 	/// <param name="symbols">The exported functions.</param>
 	/// <param name="tracer">Shows what they do.</param>

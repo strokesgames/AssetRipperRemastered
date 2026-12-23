@@ -45,6 +45,11 @@ internal sealed class NativeFlags
 	/// </summary>
 	public (Term Left, Term Right)? FloatComparison => source is FlagSource.FloatComparison && computeCarry is null ? (left!, right!) : null;
 
+	/// <summary>
+	/// The condition that decides between two other sets of flags, and these, or null.
+	/// </summary>
+	public (Term Condition, NativeFlags WhenTrue, NativeFlags WhenFalse)? Choice => source is FlagSource.Choice ? (left!, whenTrue!, whenFalse!) : null;
+
 	public Term Carry => carry ??= computeCarry is null ? ComputeCarry() : computeCarry();
 
 	public Term Zero => zero ??= ComputeZero();

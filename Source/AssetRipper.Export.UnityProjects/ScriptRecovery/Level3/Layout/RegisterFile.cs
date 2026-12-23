@@ -17,6 +17,11 @@ internal sealed class RegisterFile
 	public static RegisterFile X64 { get; } = new([.. Enumerable.Range(0, 16).Select(i => (Register.RAX + i).ToString())], "XMM", 16, Register.RSP, Register.RAX, 8);
 
 	/// <summary>
+	/// The registers of ARM64. The stack pointer has the last number, which means zero in most instructions.
+	/// </summary>
+	public static RegisterFile Arm64 { get; } = new([.. Enumerable.Range(0, 31).Select(i => $"X{i}"), "SP"], "V", 32, NativeRegister.General(31), NativeRegister.General(0), 0, NativeRegister.General(30));
+
+	/// <summary>
 	/// The number of general registers, which have the numbers from 0.
 	/// </summary>
 	public int GeneralCount => generalNames.Length;
@@ -51,7 +56,12 @@ internal sealed class RegisterFile
 	/// </summary>
 	public ImmutableArray<NativeRegister> All { get; }
 
-	private RegisterFile(ImmutableArray<string> generalNames, string vectorPrefix, int vectorCount, NativeRegister stackPointer, NativeRegister result, int returnAddressSize)
+	/// <summary>
+	/// The register in which a call leaves the address to return to, or null if it is on the stack.
+	/// </summary>
+	public NativeRegister? ReturnAddress { get; }
+
+	private RegisterFile(ImmutableArray<string> generalNames, string vectorPrefix, int vectorCount, NativeRegister stackPointer, NativeRegister result, int returnAddressSize, NativeRegister? returnAddress = null)
 	{
 		this.generalNames = generalNames;
 		this.vectorPrefix = vectorPrefix;
@@ -59,6 +69,7 @@ internal sealed class RegisterFile
 		StackPointer = stackPointer;
 		Result = result;
 		ReturnAddressSize = returnAddressSize;
+		ReturnAddress = returnAddress;
 		All = [.. Enumerable.Range(0, int.Max(generalNames.Length, vectorCount))
 			.SelectMany(i => new[] { NativeRegister.General(i), NativeRegister.Vector(i) })
 			.Where(r => r.Index < (r.IsVector ? vectorCount : generalNames.Length))];

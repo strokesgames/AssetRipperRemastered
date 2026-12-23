@@ -12,15 +12,20 @@ internal class ElfReaderTests
 	/// <summary>
 	/// A library with tables at 0, code at 0x1400 and variables at 0x2600. In the file they are at 0, 0x400 and 0x600.
 	/// </summary>
-	private static BinaryBuilder CreateLibrary(bool usesGnuHash = false, bool isPacked = false)
+	private static BinaryBuilder CreateLibrary(bool usesGnuHash = false, bool isPacked = false, bool isArm64 = false)
 	{
 		BinaryBuilder file = new(0x900);
-		file.Int(0, 0x464C457F).Short(4, 0x0102).Short(18, 62).Long(32, 0x40).Short(54, 56).Short(56, 5);
+		file.Int(0, 0x464C457F).Short(4, 0x0102).Short(18, isArm64 ? 183 : 62).Long(32, 0x40).Short(54, 56).Short(56, isArm64 ? 6 : 5);
 		AddSegment(0, 1, 4, 0, 0, 0x400, 0x400);
 		AddSegment(1, 1, 5, 0x400, 0x1400, 0x100, 0x100);
 		AddSegment(2, 1, 6, 0x600, 0x2600, 0x300, 0x1000);
 		AddSegment(3, 2, 6, Dynamic, 0x2700, 0x100, 0x100);
 		AddSegment(4, 0x6474E550, 4, 0x3C0, 0x3C0, 0x20, 0x20);
+		if (isArm64)
+		{
+			// The part that is read-only after loading ends behind the first pointer.
+			AddSegment(5, 0x6474E552, 4, 0x600, 0x2600, 0x28, 0x28);
+		}
 
 		// Symbols: nothing, two functions of other libraries, and two functions of this one.
 		AddSymbol(1, 1, 0, 0);
@@ -49,11 +54,11 @@ internal class ElfReaderTests
 		}
 		else
 		{
-			AddRelocation(0x280, 0x2620, 0, 8);
-			AddRelocation(0x298, 0x2628, 3, 1);
-			AddRelocation(0x2B0, 0x2630, 1, 7);
-			AddRelocation(0x2C8, 0x2638, 2, 6);
-			AddRelocation(0x2E0, 0x2640, 4, 7);
+			AddRelocation(0x280, 0x2620, 0, isArm64 ? 1027u : 8);
+			AddRelocation(0x298, 0x2628, 3, isArm64 ? 257u : 1);
+			AddRelocation(0x2B0, 0x2630, 1, isArm64 ? 1026u : 7);
+			AddRelocation(0x2C8, 0x2638, 2, isArm64 ? 1025u : 6);
+			AddRelocation(0x2E0, 0x2640, 4, isArm64 ? 1026u : 7);
 			table.AddRange([(7, 0x280), (8, 48), (23, 0x2B0), (2, 72)]);
 		}
 		for (int i = 0; i < table.Count; i++)
@@ -102,6 +107,26 @@ internal class ElfReaderTests
 			await Assert.That(CanRead(image, 0x14FF, 1)).IsTrue();
 			await Assert.That(CanRead(image, 0x14FF, 2)).IsFalse();
 			await Assert.That(CanRead(image, 0x2900, 1)).IsFalse().Because("the rest of the segment is not in the file");
+		}
+	}
+
+	[Test]
+	public async Task LibrariesForArm64HaveOtherRelocations()
+	{
+		NativeImage image = ElfReader.Read(CreateLibrary(isArm64: true).GetContent)!;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(image.Platform).IsEqualTo(NativePlatform.Arm64);
+			await Assert.That(image.TryReadPointer(0x2620, out ulong target)).IsTrue();
+			await Assert.That(target).IsEqualTo(0x1410UL);
+			await Assert.That(image.TryReadPointer(0x2628, out _)).IsFalse().Because("the program can change it");
+			await Assert.That(image.TryReadPointer(0x2618, out _)).IsFalse().Because("there is no relocation");
+			await Assert.That(CanRead(image, 0x2628, 8)).IsTrue();
+			await Assert.That(CanRead(image, 0x2630, 8)).IsFalse();
+			await Assert.That(image.FindImport(0x2630)).IsEqualTo("abort");
+			await Assert.That(image.FindImport(0x2638)).IsEqualTo("puts");
+			await Assert.That(ElfReader.Read(CreateLibrary().GetContent)!.TryReadPointer(0x2620, out _)).IsFalse().Because("no code for x86-64 needs it");
 		}
 	}
 
@@ -157,7 +182,7 @@ internal class ElfReaderTests
 	{
 		using (Assert.Multiple())
 		{
-			await Assert.That(ElfReader.Read(CreateLibrary().Short(18, 183).GetContent)).IsNull().Because("the machine is ARM64");
+			await Assert.That(ElfReader.Read(CreateLibrary().Short(18, 40).GetContent)).IsNull().Because("the machine is a 32-bit ARM");
 			await Assert.That(ElfReader.Read(CreateLibrary().Short(4, 0x0101).GetContent)).IsNull().Because("the image is 32-bit");
 			await Assert.That(ElfReader.Read(new BinaryBuilder(0x100).GetContent)).IsNull();
 		}

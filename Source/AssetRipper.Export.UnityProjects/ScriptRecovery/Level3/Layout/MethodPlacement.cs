@@ -25,22 +25,27 @@ internal sealed class MethodPlacement
 	public ImmutableArray<PlacedPiece> ReturnPieces { get; }
 
 	/// <summary>
-	/// Where the caller passes the address of the memory for a large return value, or null. The callee returns the same address in
-	/// <c>rax</c>.
+	/// Where the caller passes the address of the memory for a large return value, or null.
 	/// </summary>
 	public NativeLocation? ReturnBuffer { get; }
+
+	/// <summary>
+	/// Whether the callee returns the address in <see cref="ReturnBuffer"/> like an ordinary result.
+	/// </summary>
+	public bool ReturnsBufferAddress { get; }
 
 	/// <summary>
 	/// Whether the caller extends integer arguments of 8 and 16 bits to 32 bits by their sign, as Clang relies on for System V.
 	/// </summary>
 	public bool AreNarrowArgumentsExtended { get; }
 
-	public MethodPlacement(ImmutableArray<ArgumentPlacement> arguments, NativeLocation methodInfo, ImmutableArray<PlacedPiece> returnPieces, NativeLocation? returnBuffer, bool areNarrowArgumentsExtended)
+	public MethodPlacement(ImmutableArray<ArgumentPlacement> arguments, NativeLocation methodInfo, ImmutableArray<PlacedPiece> returnPieces, NativeLocation? returnBuffer, bool areNarrowArgumentsExtended, bool returnsBufferAddress = true)
 	{
 		Arguments = arguments;
 		MethodInfo = methodInfo;
 		ReturnPieces = returnPieces;
 		ReturnBuffer = returnBuffer;
 		AreNarrowArgumentsExtended = areNarrowArgumentsExtended;
+		ReturnsBufferAddress = returnsBufferAddress;
 	}
 }

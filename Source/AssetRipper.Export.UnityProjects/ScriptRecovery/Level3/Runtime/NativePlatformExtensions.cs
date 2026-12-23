@@ -13,6 +13,7 @@ internal static class NativePlatformExtensions
 		return platform switch
 		{
 			NativePlatform.Windows or NativePlatform.SystemV => NativeProcessor.X64,
+			NativePlatform.Arm64 => NativeProcessor.Arm64,
 			_ => throw new ArgumentOutOfRangeException(nameof(platform), platform, null),
 		};
 	}

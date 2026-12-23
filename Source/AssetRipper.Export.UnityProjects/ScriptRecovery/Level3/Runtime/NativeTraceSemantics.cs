@@ -1,3 +1,5 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native.Arm64;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
 
@@ -13,9 +15,29 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 internal static class NativeTraceSemantics
 {
 	/// <summary>
-	/// Executes an instruction that is no jump, call or return.
+	/// Executes an instruction of any processor that is no jump, call or return.
 	/// </summary>
-	public static void Execute(TraceState state, in Instruction instruction)
+	public static void Execute(TraceState state, NativeInstruction instruction)
+	{
+		if (instruction is Arm64Instruction arm64)
+		{
+			Arm64TraceSemantics.Execute(state, arm64.Value);
+		}
+		else
+		{
+			Execute(state, ((X86Instruction)instruction).Value);
+		}
+	}
+
+	/// <summary>
+	/// The condition of a jump, which is undefined if it is not known.
+	/// </summary>
+	public static Term GetCondition(TraceState state, NativeInstruction jump)
+	{
+		return jump is Arm64Instruction arm64 ? Arm64TraceSemantics.GetCondition(state, arm64.Value) : GetCondition(state, ((X86Instruction)jump).Value.ConditionCode);
+	}
+
+	private static void Execute(TraceState state, in Instruction instruction)
 	{
 		TermFactory terms = state.Terms;
 		if (instruction.Op0Kind is OpKind.Memory && instruction.HasLockPrefix)
@@ -106,7 +128,7 @@ internal static class NativeTraceSemantics
 	/// <summary>
 	/// The condition that a jump tests, which is undefined if the flags are not known.
 	/// </summary>
-	public static Term GetCondition(TraceState state, ConditionCode code)
+	private static Term GetCondition(TraceState state, ConditionCode code)
 	{
 		TermFactory terms = state.Terms;
 		if (state.Comparison is not { } comparison)

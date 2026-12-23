@@ -2,6 +2,7 @@ using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Native.Arm64;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
@@ -56,7 +57,7 @@ internal sealed class LifterHarness
 	public LifterHarness(NativePlatform platform)
 	{
 		Binary = new SampleBinary(Game, platform);
-		SampleCallingConvention convention = new(platform);
+		ICallingConvention convention = platform is NativePlatform.Arm64 ? new Arm64CallingConvention(Game.Model, new SampleTypeLayout(Game.Model), _ => false) : new SampleCallingConvention(platform);
 		Services = new LifterServices(Game.Model, Binary, Binary, Binary, Binary, Binary, new SampleTypeLayout(Game.Model), convention, new SoleOwnerResolver(Binary, convention), Contexts);
 	}
 
@@ -106,6 +107,35 @@ internal sealed class LifterHarness
 		}
 		LiftedMethod lifted = new MethodLifter(services, UnwindTable ?? new SampleUnwindTable(Binary), EngineLimits.Default).Lift(method, code, Terms);
 		return LiftedMethodValidator.FindProblem(lifted) is { } problem ? throw new InvalidOperationException(problem) : lifted;
+	}
+
+	/// <summary>
+	/// Lifts ARM64 code for a method.
+	/// </summary>
+	public LiftedMethod LiftArm64(ManagedMethod method, Action<Arm64Assembler> assemble)
+	{
+		Arm64Assembler assembler = new(CodeAddress);
+		assemble(assembler);
+		byte[] bytes = assembler.ToArray();
+		MethodCode code = new(CodeAddress, [new CodeRange(CodeAddress, (uint)bytes.Length)], [[.. bytes]], true, NativeProcessor.Arm64);
+		LiftedMethod lifted = new MethodLifter(Services, UnwindTable ?? new SampleUnwindTable(Binary), EngineLimits.Default).Lift(method, code, Terms);
+		return LiftedMethodValidator.FindProblem(lifted) is { } problem ? throw new InvalidOperationException(problem) : lifted;
+	}
+
+	/// <summary>
+	/// The reason why ARM64 code is refused, or null if it is lifted.
+	/// </summary>
+	public StubReason? FindArm64Reason(ManagedMethod method, Action<Arm64Assembler> assemble)
+	{
+		try
+		{
+			LiftArm64(method, assemble);
+			return null;
+		}
+		catch (StubException exception)
+		{
+			return exception.Reason;
+		}
 	}
 
 	/// <summary>

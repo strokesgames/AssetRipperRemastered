@@ -269,7 +269,7 @@
     "script_content_level_2": "Level 2",
     "script_content_level_2_description": "Default. This exports full methods for Mono games and dummy methods for IL2Cpp games.",
     "script_content_level_3": "Level 3",
-    "script_content_level_3_description": "IL2Cpp method bodies are recovered only where the result can be verified: compiler-generated members are rebuilt from metadata, and simple methods are recovered from x86-64 native code. Everything else keeps a safe stub. The export report lists each method's confidence and checks that the recovered types read all serialized data. Otherwise the same as Level 2.",
+    "script_content_level_3_description": "IL2Cpp method bodies are recovered only where the result can be verified: compiler-generated members are rebuilt from metadata, and other methods are recovered from x86-64 and ARM64 native code. Everything else keeps a safe stub. The export report lists each method's confidence and checks that the recovered types read all serialized data. Otherwise the same as Level 2.",
     "script_content_level_3_note": "Script Content Level 3 is chosen with the Script Content Level setting on the General tab.",
     "script_content_level_4": "Level 4",
     "script_content_level_4_description": "IL2Cpp methods are recovered without regard to safety.",

@@ -125,12 +125,12 @@ internal sealed class NoReturnAnalysis
 						calls.Push(run);
 						break;
 					case CodeRunEnd.CallThroughPointer:
-						if (!NeverReturnsThroughPointer(run.Last.IPRelativeMemoryAddress))
+						if (!NeverReturnsThroughPointer(run.Pointer))
 						{
 							pending.Push(run.Next);
 						}
 						break;
-					case CodeRunEnd.JumpThroughPointer when NeverReturnsThroughPointer(run.Last.IPRelativeMemoryAddress):
+					case CodeRunEnd.JumpThroughPointer when NeverReturnsThroughPointer(run.Pointer):
 					case CodeRunEnd.Trap:
 						break;
 					default:

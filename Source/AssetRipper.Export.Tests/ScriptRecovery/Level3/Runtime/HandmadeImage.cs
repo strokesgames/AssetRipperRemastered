@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Native.Arm64;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using Iced.Intel;
@@ -26,6 +27,7 @@ internal sealed class HandmadeImage : INativeImage, IImageSymbols, ICatchTable, 
 	private readonly SortedDictionary<ulong, byte[]> blocks = [];
 	private readonly Dictionary<string, ulong> exports = new(StringComparer.Ordinal);
 	private readonly Dictionary<ulong, string> imports = [];
+	private readonly Dictionary<ulong, ulong> pointers = [];
 	private readonly Dictionary<ulong, ImmutableArray<ulong>> handlers = [];
 	private readonly Dictionary<ulong, MetadataUsageReference> slots = [];
 	private ulong nextText = TextStart;
@@ -91,6 +93,36 @@ internal sealed class HandmadeImage : INativeImage, IImageSymbols, ICatchTable, 
 		{
 			exports.Add(export, address);
 		}
+		return address;
+	}
+
+	/// <summary>
+	/// Adds a function in ARM64 code.
+	/// </summary>
+	/// <param name="number">Its number.</param>
+	/// <param name="body">Writes its code.</param>
+	/// <param name="isManaged">Whether it is the function of a managed method.</param>
+	/// <returns>Its address.</returns>
+	public ulong AddArm64Function(int number, Action<Arm64Assembler> body, bool isManaged = false)
+	{
+		ulong address = GetFunction(number);
+		Arm64Assembler assembler = new(address);
+		body(assembler);
+		blocks.Add(address, assembler.ToArray());
+		if (isManaged)
+		{
+			Managed.Add(address);
+		}
+		return address;
+	}
+
+	/// <summary>
+	/// Adds a pointer that the loader writes and that nobody can change afterwards, and returns its address.
+	/// </summary>
+	public ulong AddPointer(ulong target)
+	{
+		ulong address = AddData();
+		pointers.Add(address, target);
 		return address;
 	}
 
@@ -174,6 +206,11 @@ internal sealed class HandmadeImage : INativeImage, IImageSymbols, ICatchTable, 
 	public bool IsReadOnly(ulong address, int length)
 	{
 		return address is >= CodeStart and < TextEnd;
+	}
+
+	public bool TryReadPointer(ulong address, out ulong target)
+	{
+		return pointers.TryGetValue(address, out target);
 	}
 
 	public ulong? FindExport(string name)

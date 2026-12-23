@@ -6,14 +6,14 @@ using System.Runtime.InteropServices;
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 
 /// <summary>
-/// Counts what generated code does with the runtime, one method after the other.
+/// Counts what generated x86-64 code does with the runtime.
 /// </summary>
 /// <remarks>
 /// It reads the instructions in the order of their addresses. Where jumps lead to, it goes on with what the registers have in common on
 /// all ways there, and forgets everything if a jump comes from below. What it knows about a register is therefore true whichever way the
 /// code got there.
 /// </remarks>
-internal sealed class GeneratedCodeScanner
+internal sealed class GeneratedCodeScanner : IGeneratedCodeScanner
 {
 	private const int RegisterCount = 16;
 	private const int MaximumInstructionLength = 15;

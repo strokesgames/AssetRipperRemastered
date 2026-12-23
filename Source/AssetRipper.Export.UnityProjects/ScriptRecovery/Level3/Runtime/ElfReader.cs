@@ -3,7 +3,7 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 
 /// <summary>
-/// Reads a shared library for Linux or Android on x86-64.
+/// Reads a shared library for Linux or Android on x86-64 or ARM64.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -19,12 +19,14 @@ internal static class ElfReader
 {
 	private const uint Magic = 0x464C457F;
 	private const ushort MachineX64 = 62;
+	private const ushort MachineArm64 = 183;
 	private const int MaximumTableLength = 0x1000000;
 	private const ulong SymbolSize = 24;
 
 	private const uint LoadSegment = 1;
 	private const uint DynamicSegment = 2;
 	private const uint UnwindSegment = 0x6474E550;
+	private const uint ReadOnlySegment = 0x6474E552;
 	private const uint ExecutableFlag = 1;
 	private const uint WritableFlag = 2;
 
@@ -40,8 +42,10 @@ internal static class ElfReader
 	private const ulong DynamicPackedRelocationsSize = 0x60000012;
 
 	private const uint RelocationNone = 0;
-	private const uint RelocationAbsolute = 1;
-	private const uint RelocationRelative = 8;
+	private const uint RelocationAbsoluteX64 = 1;
+	private const uint RelocationRelativeX64 = 8;
+	private const uint RelocationAbsoluteArm64 = 257;
+	private const uint RelocationRelativeArm64 = 1027;
 
 	/// <summary>
 	/// Reads an image, or returns null if the file is not a library of this kind.
@@ -51,16 +55,18 @@ internal static class ElfReader
 	{
 		FileCursor file = new(content());
 		// 64-bit and little-endian.
-		if (file.Length < 0x40 || file.ReadUInt32(0) != Magic || file.ReadUInt16(4) != 0x0102 || file.ReadUInt16(18) != MachineX64)
+		if (file.Length < 0x40 || file.ReadUInt32(0) != Magic || file.ReadUInt16(4) != 0x0102 || file.ReadUInt16(18) is not (MachineX64 or MachineArm64))
 		{
 			return null;
 		}
+		bool isArm64 = file.ReadUInt16(18) == MachineArm64;
 		ulong headers = file.ReadUInt64(32);
 		ushort headerSize = file.ReadUInt16(54);
 		ushort headerCount = file.ReadUInt16(56);
 		List<ImageSection> sections = [];
 		Dictionary<ulong, ulong> dynamic = [];
 		CodeRange? unwindTable = null;
+		CodeRange? readOnlyRange = null;
 		for (ulong i = 0; i < headerCount; i++)
 		{
 			ulong header = headers + i * headerSize;
@@ -84,17 +90,22 @@ internal static class ElfReader
 				case UnwindSegment:
 					unwindTable = new CodeRange(address, (uint)size);
 					break;
+				case ReadOnlySegment:
+					readOnlyRange = new CodeRange(address, (uint)size);
+					break;
 			}
 		}
 
-		Tables tables = new(file, sections, dynamic);
+		// Nobody writes these after the loader. On x86-64 no code reads them, because linkers put the addresses into the instructions.
+		List<ulong>? pointers = isArm64 && readOnlyRange is not null ? [] : null;
+		Tables tables = new(file, sections, dynamic, isArm64, readOnlyRange ?? default, pointers);
 		List<CodeRange> loaderRanges = [];
 		Dictionary<ulong, string> imports = [];
 		tables.ReadRelocations(DynamicRelocations, DynamicRelocationsSize, loaderRanges, imports);
 		tables.ReadRelocations(DynamicJumpRelocations, DynamicJumpRelocationsSize, loaderRanges, imports);
 		tables.ReadPackedRelocations(loaderRanges, imports);
 		ulong baseAddress = sections.Count == 0 ? 0 : sections.Min(s => s.Start);
-		return new NativeImage(NativePlatform.SystemV, baseAddress, content, sections, loaderRanges, tables.ReadExports(), imports, unwindTable);
+		return new NativeImage(isArm64 ? NativePlatform.Arm64 : NativePlatform.SystemV, baseAddress, content, sections, loaderRanges, tables.ReadExports(), imports, unwindTable, pointers);
 	}
 
 	private static void ReadDynamicTable(FileCursor file, ulong offset, ulong size, Dictionary<ulong, ulong> result)
@@ -118,12 +129,26 @@ internal static class ElfReader
 		private readonly FileCursor file;
 		private readonly List<ImageSection> sections;
 		private readonly Dictionary<ulong, ulong> dynamic;
+		private readonly uint relocationAbsolute;
+		private readonly uint relocationRelative;
+		private readonly CodeRange readOnlyRange;
+		private readonly List<ulong>? pointers;
 
-		public Tables(FileCursor file, List<ImageSection> sections, Dictionary<ulong, ulong> dynamic)
+		/// <param name="file">The file.</param>
+		/// <param name="sections">The parts that are loaded.</param>
+		/// <param name="dynamic">The dynamic table.</param>
+		/// <param name="isArm64">Whether the library is for ARM64, which has other numbers for the kinds of relocations.</param>
+		/// <param name="readOnlyRange">The range that is read-only after loading.</param>
+		/// <param name="pointers">Gets the addresses of all pointers to the image itself in that range, or null if nobody needs them.</param>
+		public Tables(FileCursor file, List<ImageSection> sections, Dictionary<ulong, ulong> dynamic, bool isArm64, CodeRange readOnlyRange, List<ulong>? pointers)
 		{
 			this.file = file;
 			this.sections = sections;
 			this.dynamic = dynamic;
+			this.readOnlyRange = readOnlyRange;
+			this.pointers = pointers;
+			relocationAbsolute = isArm64 ? RelocationAbsoluteArm64 : RelocationAbsoluteX64;
+			relocationRelative = isArm64 ? RelocationRelativeArm64 : RelocationRelativeX64;
 		}
 
 		public void ReadRelocations(ulong tableTag, ulong sizeTag, List<CodeRange> loaderRanges, Dictionary<ulong, string> imports)
@@ -220,13 +245,17 @@ internal static class ElfReader
 		{
 			uint kind = (uint)(info & uint.MaxValue);
 			uint symbol = (uint)(info >> 32);
-			if (kind is RelocationNone or RelocationRelative)
+			if (kind == relocationRelative && readOnlyRange.Contains(address))
+			{
+				pointers?.Add(address);
+			}
+			if (kind == RelocationNone || kind == relocationRelative)
 			{
 				return;
 			}
 			ulong entry = GetOffset(dynamic.TryGetValue(DynamicSymbols, out ulong symbols) ? symbols : throw new InvalidDataException("There are no symbols.")) + symbol * SymbolSize;
 			bool isDefined = file.ReadUInt16(entry + 6) != 0;
-			if (kind == RelocationAbsolute && isDefined)
+			if (kind == relocationAbsolute && isDefined)
 			{
 				return;
 			}

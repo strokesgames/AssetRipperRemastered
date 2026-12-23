@@ -105,7 +105,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 	{
 		ulong address = FirstMethod + (ulong)addresses.Count * MethodSize;
 		addresses.Add((address, method));
-		code.Add(address, [0xC3]);
+		code.Add(address, Platform is NativePlatform.Arm64 ? [0xC0, 0x03, 0x5F, 0xD6] : [0xC3]);
 	}
 
 	/// <summary>

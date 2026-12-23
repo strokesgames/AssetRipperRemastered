@@ -27,6 +27,9 @@ internal sealed class GameBuild
 	public const string Requirements = "Needs an IL2CPP build and the original assemblies of the same source, from a Mono build or from the files that IL2CPP compiled. "
 		+ "Set ASSETRIPPER_ISIL_INPUT (folder with global-metadata.dat and libil2cpp.so or GameAssembly.dll), ASSETRIPPER_ISIL_VERSION, ASSETRIPPER_MONO_MANAGED and ASSETRIPPER_ISIL_OUTPUT.";
 
+	private const int MachinePosition = 18;
+	private const int Arm64Machine = 183;
+
 	private readonly BuildComparison original;
 
 	/// <summary>
@@ -65,6 +68,11 @@ internal sealed class GameBuild
 	public bool IsWindows { get; }
 
 	/// <summary>
+	/// Whether the binary is for ARM64.
+	/// </summary>
+	public bool IsArm64 { get; }
+
+	/// <summary>
 	/// Where to write the results.
 	/// </summary>
 	public string Output { get; }
@@ -75,6 +83,7 @@ internal sealed class GameBuild
 		Output = output;
 		string windowsBinary = Path.Combine(input, "GameAssembly.dll");
 		IsWindows = File.Exists(windowsBinary);
+		IsArm64 = !IsWindows && ReadMachine(Path.Combine(input, "libil2cpp.so")) == Arm64Machine;
 		RuntimeHelpers.RunClassConstructor(typeof(IL2CppManager).TypeHandle);
 		Cpp2IlApi.InitializeLibCpp2Il(IsWindows ? windowsBinary : Path.Combine(input, "libil2cpp.so"), Path.Combine(input, "global-metadata.dat"), UnityVersion.Parse(version), false);
 		Context = Cpp2IlApi.CurrentAppContext!;
@@ -113,6 +122,16 @@ internal sealed class GameBuild
 	public BodyComparison Compare(MethodDefinition method, CilMethodBody body, out string? detail)
 	{
 		return original.Compare(method, body, out detail);
+	}
+
+	/// <summary>
+	/// The number of the processor in the header of an ELF file.
+	/// </summary>
+	private static int ReadMachine(string path)
+	{
+		using FileStream stream = File.OpenRead(path);
+		stream.Position = MachinePosition;
+		return stream.ReadByte();
 	}
 
 	private static string GetInput(string name)

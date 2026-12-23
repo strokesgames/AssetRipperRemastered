@@ -72,7 +72,7 @@ internal sealed class MethodEntry
 	{
 		if (ReturnBuffer is { } buffer)
 		{
-			return state.Read(state.Registers.Result) == GetStackAddress(buffer)
+			return !Placement.ReturnsBufferAddress || state.Read(state.Registers.Result) == GetStackAddress(buffer)
 				? structures.Read(state.Frame, buffer, returnType)
 				: throw new StubException(StubReason.UndefinedValue, "address of the return value");
 		}
@@ -134,6 +134,18 @@ internal sealed class MethodEntry
 		foreach (NativeRegister register in state.Registers.All)
 		{
 			CheckRestored(state, register);
+		}
+	}
+
+	/// <summary>
+	/// Checks that the method returns to its caller when it leaves, if the address is in a register.
+	/// </summary>
+	/// <exception cref="StubException">It is another address.</exception>
+	public void CheckReturnAddress(NativeState state)
+	{
+		if (state.Registers.ReturnAddress is { } register && state.Read(register) != initial.Read(register))
+		{
+			throw new StubException(StubReason.UndefinedValue, "return address is not restored");
 		}
 	}
 
@@ -214,7 +226,10 @@ internal sealed class MethodEntry
 
 	private void CheckRestored(NativeState state, NativeRegister register)
 	{
-		if ((register == state.Registers.StackPointer || convention.IsPreserved(register)) && state.Read(register) != initial.Read(register))
+		bool isRestored = register == state.Registers.StackPointer || convention.IsPreserved(register)
+			? state.Read(register) == initial.Read(register)
+			: !convention.IsLowerHalfPreserved(register) || terms.Truncate(state.Read(register), 64) == terms.Truncate(initial.Read(register), 64);
+		if (!isRestored)
 		{
 			throw new StubException(StubReason.UndefinedValue, $"{state.Registers.GetName(register)} is not restored");
 		}

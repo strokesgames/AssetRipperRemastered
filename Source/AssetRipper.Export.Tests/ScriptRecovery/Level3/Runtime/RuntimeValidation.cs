@@ -62,6 +62,13 @@ internal partial class RuntimeValidation
 		[HelperRole.ThrowOverflow] = ["il2cpp_codegen_raise_overflow_exception"],
 		[HelperRole.ThrowInvalidCast] = ["RaiseInvalidCastException"],
 		[HelperRole.ThrowArrayTypeMismatch] = ["il2cpp_codegen_raise_array_type_mismatch_exception"],
+		[HelperRole.IsAssignableFrom] = ["il2cpp_codegen_class_is_assignable_from"],
+		[HelperRole.PrepareClass] = ["InitFromCodegenSlow"],
+		[HelperRole.PrepareMethod] = ["InitRgctxFromCodegenSlow"],
+		[HelperRole.CreateArrayTypeMismatch] = ["il2cpp_codegen_get_array_type_mismatch_exception"],
+		[HelperRole.Unbox] = ["Unbox_internal", "UnBox"],
+		[HelperRole.IsInstance] = ["_Z6IsInstP12Il2CppObjectP11Il2CppClass", "IsInst"],
+		[HelperRole.CastClass] = ["Castclass"],
 		[HelperRole.ProbeStack] = ["__chkstk"],
 	};
 
@@ -81,9 +88,9 @@ internal partial class RuntimeValidation
 	};
 
 	/// <summary>
-	/// Only generic code uses these, and nothing that is understood without them shows where they are.
+	/// Only code from before Unity 2021 reads this, so nothing shows where it is.
 	/// </summary>
-	private static readonly RuntimeOffset[] UnprovenOffsets = [RuntimeOffset.ClassRuntimeGenericContext, RuntimeOffset.MethodRuntimeGenericContext];
+	private static readonly RuntimeOffset[] UnprovenOffsets = [RuntimeOffset.ClassHasConstructor];
 
 	private static readonly Lazy<GameRuntime> SharedRuntime = new(LoadRuntime);
 

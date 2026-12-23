@@ -1,5 +1,5 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
-using Iced.Intel;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
@@ -11,6 +11,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 /// <param name="Paths">The paths. There are none if the function has more than can be followed.</param>
 internal sealed record NativeFunctionTrace(TermFactory Terms, ImmutableArray<NativePath> Paths)
 {
+	/// <summary>
+	/// The register in which functions return integers and addresses. It has the same number on both processors.
+	/// </summary>
+	private static readonly NativeRegister Result = NativeRegister.General(0);
+
 	/// <summary>
 	/// Whether every path is known to its end.
 	/// </summary>
@@ -24,30 +29,31 @@ internal sealed record NativeFunctionTrace(TermFactory Terms, ImmutableArray<Nat
 	/// <summary>
 	/// Whether a term is exactly what a register held on entry.
 	/// </summary>
-	public static bool IsEntry(Term term, Register register)
+	public static bool IsEntry(Term term, NativeRegister register)
 	{
 		return term.Tag is EntryRegister entry && entry.Register == register;
 	}
 
 	/// <summary>
-	/// Whether a path of a function that returns nothing can end with a value in <c>rax</c>.
+	/// Whether a path of a function that returns nothing can end with a value in the register for results.
 	/// </summary>
 	/// <remarks>
 	/// Such a function leaves the register as it was, or as a call left it. Anything else is a result, and a function with a result does
-	/// more than one without.
+	/// more than one without. On ARM64 the register also has the first argument, so a function that returns it cannot be told from one
+	/// without a result. The lifter does not use what such a function leaves there.
 	/// </remarks>
 	public static bool IsWithoutResult(NativePath path)
 	{
 		return path.Value is null
 			|| path.Value.Kind is TermKind.Undefined
-			|| IsEntry(path.Value, Register.RAX)
+			|| IsEntry(path.Value, Result)
 			|| path.Value.Tag is CallOutcome;
 	}
 
 	/// <summary>
 	/// Splits an address into what a register held on entry and a constant offset.
 	/// </summary>
-	public static bool TryGetEntryOffset(Term address, Register register, out long offset)
+	public static bool TryGetEntryOffset(Term address, NativeRegister register, out long offset)
 	{
 		return TryGetOffset(address, out Term? start, out offset) && IsEntry(start, register);
 	}

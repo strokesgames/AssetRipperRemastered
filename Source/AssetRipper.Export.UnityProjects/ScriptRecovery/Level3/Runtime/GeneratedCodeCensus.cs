@@ -69,7 +69,7 @@ internal sealed class GeneratedCodeCensus
 		FrozenSet<ulong> managed = starts.ToFrozenSet();
 		GeneratedCodeCounts total = new();
 		Lock merging = new();
-		Parallel.For(0, starts.Length, () => new GeneratedCodeScanner(image, usages, managed), (index, _, scanner) =>
+		Parallel.For(0, starts.Length, () => CreateScanner(image, usages, managed), (index, _, scanner) =>
 		{
 			ulong end = index + 1 < starts.Length ? starts[index + 1] : ulong.MaxValue;
 			scanner.Scan(starts[index], (int)ulong.Min(end - starts[index], MaximumCodeLength), findMethodInfo(starts[index]));
@@ -82,5 +82,10 @@ internal sealed class GeneratedCodeCensus
 			}
 		});
 		return new GeneratedCodeCensus(total);
+	}
+
+	private static IGeneratedCodeScanner CreateScanner(INativeImage image, IMetadataUsages usages, FrozenSet<ulong> managed)
+	{
+		return image.Platform.GetProcessor() is NativeProcessor.Arm64 ? new Arm64GeneratedCodeScanner(image, usages, managed) : new GeneratedCodeScanner(image, usages, managed);
 	}
 }

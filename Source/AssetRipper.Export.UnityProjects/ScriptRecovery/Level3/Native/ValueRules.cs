@@ -8,6 +8,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// </summary>
 internal static class ValueRules
 {
+	private const int BooleanWidth = 8;
+
 	/// <summary>
 	/// Refuses a value that IL cannot express, with the reason that describes it best.
 	/// </summary>
@@ -137,5 +139,24 @@ internal static class ValueRules
 		}
 		value = null;
 		return false;
+	}
+
+	/// <summary>
+	/// Recognizes a comparison of a variable of the runtime with zero, or a test of its lowest bit, which is the only one that a
+	/// boolean uses.
+	/// </summary>
+	/// <param name="condition">The condition.</param>
+	/// <param name="value">The value that is tested.</param>
+	/// <param name="isZeroIfTrue">Whether the value is zero if the condition holds.</param>
+	public static bool TryGetFlagTest(Term condition, [NotNullWhen(true)] out Term? value, out bool isZeroIfTrue)
+	{
+		if (TryGetZeroTest(condition, out value, out isZeroIfTrue))
+		{
+			return true;
+		}
+		isZeroIfTrue = condition.Kind is TermKind.Not;
+		Term bit = isZeroIfTrue ? condition.Arguments[0] : condition;
+		value = bit is { Kind: TermKind.Extract, Width: 1, Arguments: [{ Kind: TermKind.Runtime, Width: BooleanWidth } flag] } && bit.Value == UInt128.Zero ? flag : null;
+		return value is not null;
 	}
 }

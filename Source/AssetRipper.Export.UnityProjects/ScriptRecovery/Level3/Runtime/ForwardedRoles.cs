@@ -1,5 +1,5 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
-using Iced.Intel;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
@@ -14,8 +14,8 @@ internal sealed class ForwardedRoles
 {
 	private readonly NativeTracer tracer;
 	private readonly RuntimeFunctions functions;
-	private readonly Register first;
-	private readonly Register second;
+	private readonly NativeRegister first;
+	private readonly NativeRegister second;
 
 	public ForwardedRoles(NativeTracer tracer, RuntimeFunctions functions)
 	{

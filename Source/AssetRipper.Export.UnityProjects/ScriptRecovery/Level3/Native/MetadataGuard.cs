@@ -35,7 +35,7 @@ internal sealed class MetadataGuard : RuntimeRegion
 
 	protected override bool TryStore(Term address, Term value)
 	{
-		if (RuntimeValue.GetImageAddress(address) != flag || value is not { IsConstant: true, IsZero: false })
+		if (RuntimeValue.GetImageAddress(address) != flag || !value.IsConstant || (value.Value & UInt128.One) == UInt128.Zero)
 		{
 			return false;
 		}

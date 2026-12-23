@@ -16,7 +16,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
 /// Every method first gets the same safe stub as Level 2. Then, for the game's own assemblies:
 /// <list type="number">
 /// <item>Compiler-generated members are rebuilt from metadata: auto-property accessors (already done by the stub) and field-like event accessors. These are <see cref="RecoveryConfidence.Exact"/>.</item>
-/// <item>On x86-64, <see cref="NativeBodyRecovery"/> translates the machine code of the remaining methods and replaces the stub only if
+/// <item>On x86-64 and ARM64, <see cref="NativeBodyRecovery"/> translates the machine code of the remaining methods and replaces the stub only if
 /// the new body is proven to do the same. For macOS, whose files the proof cannot read, a few unambiguous shapes of simple methods are
 /// enough. These are <see cref="RecoveryConfidence.High"/>. It needs all assemblies, so it runs after every method has its stub.</item>
 /// <item>Everything else keeps the stub, with the reason recorded. Nothing is guessed.</item>

@@ -1,3 +1,5 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
 using System.Collections.Immutable;
@@ -9,18 +11,23 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 /// </summary>
 internal sealed class TraceState
 {
-	private const int RegisterCount = 16;
 	private readonly RegisterValue[] general;
 	private readonly RegisterValue[] vectors;
 	private readonly Dictionary<long, Term> stack;
 	private readonly NativePlatform platform;
+	private readonly INativeImage? image;
 	private int version;
 	private bool isStackShared;
 
 	/// <summary>
 	/// A bit for each general register that still has the value from the entry and for which there is no term yet.
 	/// </summary>
-	private int entryRegisters = (1 << RegisterCount) - 1;
+	private long entryRegisters;
+
+	/// <summary>
+	/// The registers of the processor.
+	/// </summary>
+	public RegisterFile Registers { get; }
 
 	/// <summary>
 	/// The factory of all terms of the function.
@@ -48,19 +55,33 @@ internal sealed class TraceState
 	public (Term Left, Term Right)? Comparison { get; set; }
 
 	/// <summary>
-	/// Whether the stack pointer is where it was on entry, which it is at a return and at a jump to another function.
+	/// The flags of ARM64, or null if they are not known. Those of x86-64 are in <see cref="Comparison"/>.
 	/// </summary>
-	public bool IsStackBalanced => Get(Register.RSP) == Terms.StackPointer();
+	public NativeFlags? Flags { get; set; }
 
-	public TraceState(TermFactory terms, ulong position, NativePlatform platform)
+	/// <summary>
+	/// Whether the stack pointer is where it was on entry, which it is at a return and at a jump to another function. If the address to
+	/// return to is in a register, it has to be there again too.
+	/// </summary>
+	public bool IsStackBalanced => Get(Registers.StackPointer) == Terms.StackPointer()
+		&& (Registers.ReturnAddress is not { } register || NativeFunctionTrace.IsEntry(Get(register), register));
+
+	/// <param name="terms">The factory of the function.</param>
+	/// <param name="position">The address of the first instruction.</param>
+	/// <param name="platform">The platform.</param>
+	/// <param name="image">The image, for pointers that the loader has written into it.</param>
+	public TraceState(TermFactory terms, ulong position, NativePlatform platform, INativeImage? image = null)
 	{
 		this.platform = platform;
+		this.image = image;
+		Registers = platform.GetProcessor() is NativeProcessor.Arm64 ? RegisterFile.Arm64 : RegisterFile.X64;
+		entryRegisters = (1L << Registers.GeneralCount) - 1;
 		Terms = terms;
 		Position = position;
-		general = new RegisterValue[RegisterCount];
-		SetFull(Register.RSP - Register.RAX, new RegisterValue(terms.StackPointer()));
-		vectors = new RegisterValue[RegisterCount];
-		for (int i = 0; i < RegisterCount; i++)
+		general = new RegisterValue[Registers.GeneralCount];
+		SetFull(Registers.StackPointer.Index, new RegisterValue(terms.StackPointer()));
+		vectors = new RegisterValue[Registers.VectorCount];
+		for (int i = 0; i < vectors.Length; i++)
 		{
 			vectors[i] = new RegisterValue(terms);
 		}
@@ -72,6 +93,8 @@ internal sealed class TraceState
 	private TraceState(TraceState other)
 	{
 		platform = other.platform;
+		image = other.image;
+		Registers = other.Registers;
 		Terms = other.Terms;
 		Position = other.Position;
 		general = [.. other.general];
@@ -83,6 +106,7 @@ internal sealed class TraceState
 		Events = [.. other.Events];
 		Visited = [.. other.Visited];
 		Comparison = other.Comparison;
+		Flags = other.Flags;
 	}
 
 	/// <summary>
@@ -98,18 +122,56 @@ internal sealed class TraceState
 	/// </summary>
 	public NativePath Finish(NativePathEnd end)
 	{
-		return new NativePath([.. Events], end, end is NativePathEnd.Returns ? Get(Register.RAX) : null);
+		return new NativePath([.. Events], end, end is NativePathEnd.Returns ? Get(Registers.Result) : null);
 	}
 
 	/// <summary>
-	/// The value of a register of any size.
+	/// The value of a whole register.
+	/// </summary>
+	public Term Get(NativeRegister register)
+	{
+		return register.IsVector ? vectors[register.Index].Get(Terms, 128) : GetFull(register.Index);
+	}
+
+	/// <summary>
+	/// Sets a whole register.
+	/// </summary>
+	public void Set(NativeRegister register, Term value)
+	{
+		if (register.IsVector)
+		{
+			vectors[register.Index] = new RegisterValue(value);
+		}
+		else
+		{
+			SetFull(register.Index, new RegisterValue(value));
+		}
+	}
+
+	/// <summary>
+	/// Makes a register undefined.
+	/// </summary>
+	public void Forget(NativeRegister register)
+	{
+		if (register.IsVector)
+		{
+			vectors[register.Index] = new RegisterValue(Terms);
+		}
+		else
+		{
+			SetFull(register.Index, new RegisterValue(Terms));
+		}
+	}
+
+	/// <summary>
+	/// The value of a register of x86-64 of any size.
 	/// </summary>
 	public Term Get(Register register)
 	{
 		if (register.IsXMM())
 		{
 			int number = register - Register.XMM0;
-			return number < RegisterCount ? vectors[number].Get(Terms, 128) : Terms.Undefined(128);
+			return number < vectors.Length ? vectors[number].Get(Terms, 128) : Terms.Undefined(128);
 		}
 		if (!register.IsGPR())
 		{
@@ -124,14 +186,14 @@ internal sealed class TraceState
 	}
 
 	/// <summary>
-	/// Sets a register of any size. Writing 32 bits clears the upper half, and writing fewer keeps the rest.
+	/// Sets a register of x86-64 of any size. Writing 32 bits clears the upper half, and writing fewer keeps the rest.
 	/// </summary>
 	public void Set(Register register, Term value)
 	{
 		if (register.IsVectorRegister())
 		{
 			int number = register.GetFullRegister().GetNumber();
-			if (number < RegisterCount)
+			if (number < vectors.Length)
 			{
 				vectors[number] = value.Width == 128 ? new RegisterValue(value) : new RegisterValue(Terms);
 			}
@@ -160,6 +222,10 @@ internal sealed class TraceState
 		if (TryGetStackOffset(address, out long offset))
 		{
 			return LoadFromStack(offset, size);
+		}
+		if (address.IsConstant && size == 8 && image is not null && image.TryReadPointer((ulong)address.Value, out ulong target))
+		{
+			return Terms.Constant(target, 64);
 		}
 		return address.Contains(TermContents.StackAddress | TermContents.Undefined)
 			? Terms.Undefined(size * 8)
@@ -198,9 +264,13 @@ internal sealed class TraceState
 		isStackShared |= arguments.Any(a => a.Contains(TermContents.StackAddress));
 		if (isStackShared)
 		{
-			stack.Clear();
+			// No function changes the place where its caller keeps the address to return to.
+			foreach (long offset in stack.Keys.Where(k => !IsReturnAddress(stack[k])).ToArray())
+			{
+				stack.Remove(offset);
+			}
 		}
-		else if (platform is NativePlatform.Windows && TryGetStackOffset(Get(Register.RSP), out long top))
+		else if (platform is NativePlatform.Windows && TryGetStackOffset(Get(Registers.StackPointer), out long top))
 		{
 			// The called function may use the space for its first four arguments.
 			foreach (long offset in stack.Keys.Where(k => k >= top && k < top + 32).ToArray())
@@ -208,25 +278,38 @@ internal sealed class TraceState
 				stack.Remove(offset);
 			}
 		}
-		for (int i = 0; i < RegisterCount; i++)
+		foreach (NativeRegister register in Registers.All)
 		{
-			Register register = Register.RAX + i;
-			bool isPreserved = register is Register.RBX or Register.RBP or Register.RSP or (>= Register.R12 and <= Register.R15)
-				|| (platform is NativePlatform.Windows && register is Register.RSI or Register.RDI);
-			if (!isPreserved)
+			// The numbers in vector registers never matter to a proof.
+			if (register.IsVector || !IsPreserved(register))
 			{
-				SetFull(i, new RegisterValue(Terms));
+				Forget(register);
 			}
-			vectors[i] = new RegisterValue(Terms);
 		}
 		Comparison = null;
+		Flags = null;
+	}
+
+	private bool IsReturnAddress(Term value)
+	{
+		return Registers.ReturnAddress is { } register && NativeFunctionTrace.IsEntry(value, register);
+	}
+
+	private bool IsPreserved(NativeRegister register)
+	{
+		return register == Registers.StackPointer || platform switch
+		{
+			NativePlatform.Arm64 => register.Index is >= 19 and <= 29,
+			NativePlatform.Windows => (Register.RAX + register.Index) is Register.RBX or Register.RBP or Register.RSI or Register.RDI or (>= Register.R12 and <= Register.R15),
+			_ => (Register.RAX + register.Index) is Register.RBX or Register.RBP or (>= Register.R12 and <= Register.R15),
+		};
 	}
 
 	private Term GetFull(int index)
 	{
-		if ((entryRegisters & (1 << index)) != 0)
+		if ((entryRegisters & (1L << index)) != 0)
 		{
-			SetFull(index, new RegisterValue(Terms.Runtime(new EntryRegister(Register.RAX + index), 64)));
+			SetFull(index, new RegisterValue(Terms.Runtime(new EntryRegister(NativeRegister.General(index)), 64)));
 		}
 		return general[index].Get(Terms, 64);
 	}
@@ -234,7 +317,7 @@ internal sealed class TraceState
 	private void SetFull(int index, RegisterValue value)
 	{
 		general[index] = value;
-		entryRegisters &= ~(1 << index);
+		entryRegisters &= ~(1L << index);
 	}
 
 	private Term LoadFromStack(long offset, int size)

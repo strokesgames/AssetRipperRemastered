@@ -27,20 +27,22 @@ internal class Level3Validation
 	/// </summary>
 	internal static readonly ReviewedBody[] ReviewedBodies =
 	[
-		new("System.Void TMPro.Examples.Benchmark02::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1"),
-		new("System.Void TMPro.Examples.TextMeshSpawner::Start()", OverlappingFields, "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1"),
-		new("System.Void TMPro.Examples.TextMeshProFloatingText::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3"),
-		new("System.Void TMPro.Examples.TMP_ExampleScript_01::Update()", DivisionByConstant, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1"),
+		new("System.Void TMPro.Examples.Benchmark02::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
+		new("System.Void TMPro.Examples.TextMeshSpawner::Start()", OverlappingFields, "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
+		new("System.Void TMPro.Examples.TextMeshProFloatingText::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64"),
+		new("System.Void TMPro.Examples.TMP_ExampleScript_01::Update()", DivisionByConstant, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.String Corpus.Core.MathUtil::Classify(System.Int32)", DivisionByConstant, "2022.3.62f3 Windows"),
-		new("System.Int32 Corpus.Core.MathUtil::CollatzSteps(System.Int32)", "half of a number that is known to be even is a shift, and the number of rounds is tested before it is increased", "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1"),
-		new("System.Int32 Corpus.Core.MathUtil::Clamp(System.Int32, System.Int32, System.Int32)", "a number that is neither less nor greater than the limit is the limit", "6000.0.79f1", "6000.3.1f1"),
-		new("System.Void TMPro.Examples.Benchmark04::Start()", DivisionByConstant, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1"),
+		new("System.Int32 Corpus.Core.MathUtil::CollatzSteps(System.Int32)", "half of a number that is known to be even is a shift, and the number of rounds is tested before it is increased", "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
+		new("System.Int32 Corpus.Core.MathUtil::Clamp(System.Int32, System.Int32, System.Int32)", "a number that is neither less nor greater than the limit is the limit", "6000.0.79f1", "6000.3.1f1", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
+		new("System.Void TMPro.Examples.Benchmark04::Start()", DivisionByConstant, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.Boolean TMPro.Examples.Benchmark01+<Start>d__10::MoveNext()", DivisionByConstant, "2022.3.62f3 Windows"),
 		new("System.Boolean TMPro.Examples.Benchmark01_UGUI+<Start>d__10::MoveNext()", DivisionByConstant, "2022.3.62f3 Windows"),
 		new("System.Void Corpus.GameController::FixedUpdate()", "it has the conversion from Vector3 to Vector2, which takes x and y, as a constructor that the comparison does not look into", "6000.3.1f1"),
-		new("System.Void Corpus.GameController::LateUpdate()", "it has the sums of Vector3.Lerp with a constructor that the comparison does not look into", "6000.3.1f1"),
-		new("Corpus.Core.Pool`1<!0> Corpus.Core.Pool`1::Create(System.Int32)", "the native compiler counts the rounds down to 0 instead of up to the number", "2022.3.62f3", "6000.0.79f1", "6000.3.1f1"),
-		new("System.Void Corpus.Core.Inventory::OnValidate()", "a number that is less than 2 and not less than 1 is 1", "6000.0.79f1", "6000.3.1f1"),
+		new("System.Void Corpus.GameController::LateUpdate()", "it has the sums of Vector3.Lerp with a constructor that the comparison does not look into", "6000.3.1f1", "6000.3.1f1 ARM64"),
+		new("Corpus.Core.Pool`1<!0> Corpus.Core.Pool`1::Create(System.Int32)", "the native compiler counts the rounds down to 0 instead of up to the number", "2022.3.62f3", "6000.0.79f1", "6000.3.1f1", "2022.3.62f3 ARM64"),
+		new("System.Void Corpus.Core.Inventory::OnValidate()", "a number that is less than 2 and not less than 1 is 1", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
+		new("System.Boolean Corpus.AsyncLoader::TryGetStatus(System.String&, System.Int32&)", "two stores through references to different types can come in any order", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
+		new("System.Void Corpus.Core.InventoryEntry::set_Weight(System.Single)", "the native compiler uses an instruction for Mathf.Max(0, x) that makes 0 of -0, and the recovered body does the same", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64"),
 	];
 
 	/// <summary>
@@ -53,6 +55,17 @@ internal class Level3Validation
 		[("2022.3.62f3", true)] = 420,
 		[("6000.0.79f1", false)] = 414,
 		[("6000.3.1f1", false)] = 362,
+	};
+
+	/// <summary>
+	/// The same for the builds for ARM64.
+	/// </summary>
+	private static readonly Dictionary<string, int> ExpectedArm64Counts = new()
+	{
+		["2021.3.58f1"] = 420,
+		["2022.3.62f3"] = 430,
+		["6000.0.79f1"] = 415,
+		["6000.3.1f1"] = 362,
 	};
 
 	[Test]
@@ -133,11 +146,12 @@ internal class Level3Validation
 			}
 			else
 			{
-				string name = ReviewedBody.GetBuildName(build.Version, build.IsWindows);
+				string name = ReviewedBody.GetBuildName(build.Version, build.IsWindows, build.IsArm64);
 				await Assert.That(gate.FindProblems(ReviewedBodies.Where(b => b.Builds.Contains(name)).Select(b => b.Method))).IsEmpty();
 				await Assert.That(report.RefusedBodies).IsEmpty().Because("a body of the pattern matcher that is refused is a body that was recovered before");
 			}
-			await Assert.That(report.MethodsByConfidence.Where(p => p.Key is not RecoveryConfidence.Stub).Sum(p => p.Value)).IsGreaterThanOrEqualTo((isSample ? SampleScripts.ExpectedCounts : ExpectedCounts).GetValueOrDefault((build.Version, build.IsWindows)));
+			int expectedCount = build.IsArm64 ? ExpectedArm64Counts.GetValueOrDefault(build.Version) : (isSample ? SampleScripts.ExpectedCounts : ExpectedCounts).GetValueOrDefault((build.Version, build.IsWindows));
+			await Assert.That(report.MethodsByConfidence.Where(p => p.Key is not RecoveryConfidence.Stub).Sum(p => p.Value)).IsGreaterThanOrEqualTo(expectedCount);
 			await Assert.That(withHandler).IsNotEmpty();
 			foreach (string method in withHandler)
 			{

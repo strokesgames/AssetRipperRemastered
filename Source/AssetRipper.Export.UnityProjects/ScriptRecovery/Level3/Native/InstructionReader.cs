@@ -1,3 +1,4 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native.Arm64;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using System.Collections.Immutable;
 
@@ -19,6 +20,7 @@ internal abstract class InstructionReader
 		return processor switch
 		{
 			NativeProcessor.X64 => new X86InstructionReader(code, start),
+			NativeProcessor.Arm64 => new Arm64InstructionReader(code, start),
 			_ => throw new ArgumentOutOfRangeException(nameof(processor), processor, null),
 		};
 	}

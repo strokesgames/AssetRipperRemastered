@@ -1,3 +1,4 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 using Iced.Intel;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
@@ -28,9 +29,9 @@ internal static class StackProbe
 		while (position < Code.Length)
 		{
 			CodeRun run = code.Read(start);
-			foreach (Instruction instruction in run.Instructions)
+			foreach (NativeInstruction any in run.Instructions)
 			{
-				if (position >= Code.Length || instruction.Mnemonic != Code[position++] || !OnlyUsesOwnRegisters(instruction))
+				if (any is not X86Instruction { Value: Instruction instruction } || position >= Code.Length || instruction.Mnemonic != Code[position++] || !OnlyUsesOwnRegisters(instruction))
 				{
 					return false;
 				}
@@ -41,7 +42,7 @@ internal static class StackProbe
 			}
 			start = run.Next;
 		}
-		return code.Read(address).Instructions.Any(i => i is { Mnemonic: Mnemonic.Mov, SegmentPrefix: Register.GS, MemoryDisplacement64: 0x10 });
+		return code.Read(address).Instructions.Any(i => i is X86Instruction { Value: { Mnemonic: Mnemonic.Mov, SegmentPrefix: Register.GS, MemoryDisplacement64: 0x10 } });
 	}
 
 	/// <summary>

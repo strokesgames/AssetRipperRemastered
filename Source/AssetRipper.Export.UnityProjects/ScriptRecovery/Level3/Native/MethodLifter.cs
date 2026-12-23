@@ -5,7 +5,7 @@ using System.Collections.Immutable;
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
 /// <summary>
-/// Lifts x86-64 methods. Any number of threads can use it, and what it remembers does not depend on the order of the methods.
+/// Lifts methods. Any number of threads can use it, and what it remembers does not depend on the order of the methods.
 /// </summary>
 internal sealed class MethodLifter : IMethodLifter
 {

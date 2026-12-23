@@ -1,5 +1,5 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
-using Iced.Intel;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 
@@ -21,8 +21,8 @@ internal sealed class TypeTestFunctions
 	private readonly NativeTracer tracer;
 	private readonly RuntimeFunctions functions;
 	private readonly IRuntimeLayout layout;
-	private readonly Register first;
-	private readonly Register second;
+	private readonly NativeRegister first;
+	private readonly NativeRegister second;
 
 	/// <param name="tracer">The platform.</param>
 	/// <param name="functions">The functions inside the runtime.</param>
@@ -112,7 +112,9 @@ internal sealed class TypeTestFunctions
 			{
 				return false;
 			}
-			Term isNo = terms.IsZero(terms.Truncate(call.Result, 8));
+			// Clang tests only the lowest bit of a boolean on ARM64.
+			Term bit = terms.Extract(call.Result, 0, 1);
+			Term isNo = answer == bit || answer == terms.Not(bit) ? terms.Not(bit) : terms.IsZero(terms.Truncate(call.Result, 8));
 			if (answer == terms.Not(isNo) && path.End is NativePathEnd.Returns && rest.IsEmpty && path.Value == reference)
 			{
 				hasInstance = true;

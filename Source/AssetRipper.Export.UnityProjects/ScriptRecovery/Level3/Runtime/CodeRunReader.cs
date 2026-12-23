@@ -1,4 +1,7 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native.Arm64;
 using Iced.Intel;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 
@@ -23,6 +26,11 @@ internal sealed class CodeRunReader
 	private readonly ConcurrentDictionary<ulong, CodeRun> runs = new();
 	private readonly INativeImage image;
 
+	/// <summary>
+	/// The image that contains the code.
+	/// </summary>
+	public INativeImage Image => image;
+
 	public CodeRunReader(INativeImage image)
 	{
 		this.image = image;
@@ -42,6 +50,10 @@ internal sealed class CodeRunReader
 		{
 			return new CodeRun([], CodeRunEnd.Unreadable, address);
 		}
+		if (image.Platform.GetProcessor() is NativeProcessor.Arm64)
+		{
+			return DecodeArm64(address);
+		}
 		return Decode(address, UsualLength) ?? Decode(address, MaximumInstructions * MaximumInstructionLength)!;
 	}
 
@@ -52,7 +64,7 @@ internal sealed class CodeRunReader
 	{
 		Decoder decoder = Decoder.Create(64, new ByteArrayCodeReader(image.ReadAvailable(address, length)));
 		decoder.IP = address;
-		ImmutableArray<Instruction>.Builder instructions = ImmutableArray.CreateBuilder<Instruction>();
+		ImmutableArray<NativeInstruction>.Builder instructions = ImmutableArray.CreateBuilder<NativeInstruction>();
 		while (instructions.Count < MaximumInstructions)
 		{
 			if (length < MaximumInstructions * MaximumInstructionLength && decoder.IP - address > (ulong)(length - MaximumInstructionLength))
@@ -64,14 +76,46 @@ internal sealed class CodeRunReader
 			{
 				return new CodeRun(instructions.ToImmutable(), CodeRunEnd.Unreadable, instruction.IP);
 			}
-			instructions.Add(instruction);
+			instructions.Add(new X86Instruction(instruction));
 			CodeRunEnd end = GetEnd(instruction);
 			if (end is not CodeRunEnd.Continues)
 			{
-				return new CodeRun(instructions.ToImmutable(), end, instruction.NextIP);
+				return new CodeRun(instructions.ToImmutable(), end, instruction.NextIP, instruction.IsIPRelativeMemoryOperand ? instruction.IPRelativeMemoryAddress : 0);
 			}
 		}
 		return new CodeRun(instructions.ToImmutable(), CodeRunEnd.Continues, decoder.IP);
+	}
+
+	/// <summary>
+	/// Decodes a run of ARM64 code.
+	/// </summary>
+	private CodeRun DecodeArm64(ulong address)
+	{
+		byte[] bytes = image.ReadAvailable(address, MaximumInstructions * Arm64Code.Size);
+		ImmutableArray<NativeInstruction>.Builder instructions = ImmutableArray.CreateBuilder<NativeInstruction>();
+		for (int offset = 0; offset + Arm64Code.Size <= bytes.Length; offset += Arm64Code.Size)
+		{
+			Arm64Instruction instruction = new(Arm64Code.Decode(address + (ulong)offset, BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset))));
+			instructions.Add(instruction);
+			CodeRunEnd? end = instruction.FlowControl switch
+			{
+				FlowControl.Next => null,
+				FlowControl.Return => instruction.IsPlainReturn ? CodeRunEnd.Return : CodeRunEnd.ComputedJump,
+				FlowControl.UnconditionalBranch => CodeRunEnd.Jump,
+				FlowControl.ConditionalBranch => CodeRunEnd.ConditionalJump,
+				FlowControl.IndirectBranch => CodeRunEnd.ComputedJump,
+				FlowControl.Call => CodeRunEnd.Call,
+				FlowControl.Exception => CodeRunEnd.Trap,
+				_ => CodeRunEnd.ComputedCall,
+			};
+			if (end is { } found)
+			{
+				ulong? pointer = found is CodeRunEnd.ComputedJump ? Arm64ImportStub.FindPointer(instructions) : null;
+				return new CodeRun(instructions.ToImmutable(), pointer is null ? found : CodeRunEnd.JumpThroughPointer, instruction.NextIP, pointer ?? 0);
+			}
+		}
+		CodeRunEnd cut = instructions.Count == MaximumInstructions ? CodeRunEnd.Continues : CodeRunEnd.Unreadable;
+		return new CodeRun(instructions.ToImmutable(), cut, address + (ulong)(instructions.Count * Arm64Code.Size));
 	}
 
 	private static CodeRunEnd GetEnd(in Instruction instruction)

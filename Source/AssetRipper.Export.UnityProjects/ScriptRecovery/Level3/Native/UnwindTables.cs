@@ -16,7 +16,7 @@ internal static class UnwindTables
 		return image.Platform switch
 		{
 			NativePlatform.Windows => new PeUnwindTable(image),
-			NativePlatform.SystemV => new ElfUnwindTable(image),
+			NativePlatform.SystemV or NativePlatform.Arm64 => new ElfUnwindTable(image),
 			_ => throw new ArgumentOutOfRangeException(nameof(image), image.Platform, null),
 		};
 	}

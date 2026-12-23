@@ -46,7 +46,7 @@ internal sealed class GameEngine
 	/// Creates the engine for a game.
 	/// </summary>
 	/// <param name="context">The game, for which an output format has already built the assemblies.</param>
-	/// <returns>The engine, or null if the binary is not x86-64 code for Windows, Linux or Android.</returns>
+	/// <returns>The engine, or null if the binary is not x86-64 code for Windows, Linux or Android, or ARM64 code for Android.</returns>
 	/// <exception cref="InvalidDataException">The binary is damaged.</exception>
 	public static GameEngine? Create(ApplicationAnalysisContext context)
 	{

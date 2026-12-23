@@ -31,6 +31,14 @@ internal interface ICallingConvention
 	bool IsPreserved(NativeRegister register);
 
 	/// <summary>
+	/// Whether a callee leaves only the lower 64 bits of a vector register as they were.
+	/// </summary>
+	bool IsLowerHalfPreserved(NativeRegister register)
+	{
+		return false;
+	}
+
+	/// <summary>
 	/// The number of bytes above the return address that a callee may overwrite even though it has no arguments there.
 	/// </summary>
 	int ShadowSpace { get; }

@@ -32,6 +32,14 @@ internal class ExecutionValidation
 	};
 
 	/// <summary>
+	/// The same for builds for ARM64 only.
+	/// </summary>
+	private static readonly Dictionary<string, string> KnownArm64Differences = new(StringComparer.Ordinal)
+	{
+		["System.Void Corpus.Core.InventoryEntry::set_Weight(System.Single)"] = "the native compiler uses an instruction for Mathf.Max(0, x) that makes 0 of -0. The recovered body does the same",
+	};
+
+	/// <summary>
 	/// The bodies that neither the runs nor the comparison can decide, each with the reason why it is right.
 	/// </summary>
 	private static readonly Dictionary<string, string> ReviewedBodies = new(StringComparer.Ordinal)
@@ -80,8 +88,8 @@ internal class ExecutionValidation
 		TestContext.Current?.Output.WriteLine(summary);
 		using (Assert.Multiple())
 		{
-			await Assert.That(execution.Different.Keys.Except(KnownDifferences.Keys)).IsEmpty();
-			string name = ReviewedBody.GetBuildName(build.Version, build.IsWindows);
+			await Assert.That(execution.Different.Keys.Except(KnownDifferences.Keys).Except(build.IsArm64 ? KnownArm64Differences.Keys : [])).IsEmpty();
+			string name = ReviewedBody.GetBuildName(build.Version, build.IsWindows, build.IsArm64);
 			await Assert.That(undecided.Except(ReviewedBodies.Keys).Except(Level3Validation.ReviewedBodies.Where(b => b.Builds.Contains(name)).Select(b => b.Method))).IsEmpty();
 			await Assert.That(execution.Results.GetValueOrDefault(ExecutionVerdict.TheSame)).IsGreaterThan(0);
 		}

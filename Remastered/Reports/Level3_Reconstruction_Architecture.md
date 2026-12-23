@@ -17,7 +17,7 @@ No new script level was added. Level 3 is still the highest level.
 
 | | Before | After |
 |---|---|---|
-| IL2CPP method bodies at Level 3 | Same as Level 2: every body is a stub. The free build never set `IL2CppManager.RecoveryOutputFormat`. | Compiler-generated bodies are rebuilt exactly. On x86-64, the machine code of methods without branches is translated to IL and the IL is proven to do the same. The rest are stubs. |
+| IL2CPP method bodies at Level 3 | Same as Level 2: every body is a stub. The free build never set `IL2CppManager.RecoveryOutputFormat`. | Compiler-generated bodies are rebuilt exactly. On x86-64 and ARM64, the machine code of methods without branches is translated to IL and the IL is proven to do the same. The rest are stubs. |
 | By-reference return stubs at Level 3 | `NullRefReturnProcessor` skipped Level 3, so these stubs did not compile | Processed at every level |
 | Mono games at Level 3 | Original IL | Original IL (unchanged), now with a report |
 | Report | None | Confidence per method, recovery patterns, stub reasons, what is proven about the IL2CPP runtime, refused bodies, serialization check, decompiler errors |
@@ -83,11 +83,11 @@ These bodies are rebuilt from metadata alone, because the C# compiler always gen
 | Lambda cache `<>c..cctor` | Class `<>c` with a static `<>9` of its own type and a parameterless constructor | `<>9 = new <>c()` |
 | Anonymous type getters and constructor | `<>f__AnonymousType`, `<Name>i__Field` fields matching parameter names and types | Field loads and stores on the generic instance |
 
-### 4–8. Proven translation (High, x86-64 only)
+### 4–8. Proven translation (High, x86-64 and ARM64)
 
-`GameEngine` puts the parts together, one engine per game. It works on 64-bit x86 binaries for Windows (PE) and for Linux and Android (ELF). Its idea: machine code and IL are both evaluated to the same kind of terms, and a body is only accepted if both sides give the same results and the same effects in the same order. The part that writes IL is not trusted at all; a mistake there makes the proof fail and the method stays a stub.
+`GameEngine` puts the parts together, one engine per game. It works on x86-64 binaries for Windows (PE) and for Linux and Android (ELF), and on ARM64 binaries for Android (ELF). Its idea: machine code and IL are both evaluated to the same kind of terms, and a body is only accepted if both sides give the same results and the same effects in the same order. The part that writes IL is not trusted at all; a mistake there makes the proof fail and the method stays a stub.
 
-What both sides share, and what a proof therefore cannot show, is tested in other ways: the meaning of each x86-64 instruction against the processor, the meaning of IL against the .NET runtime and against the C++ code that IL2CPP generates, the facts about the runtime against symbol files, and the whole result against original IL (see the final report).
+What both sides share, and what a proof therefore cannot show, is tested in other ways: the meaning of each x86-64 instruction against the processor and of each ARM64 instruction against a second implementation of the pseudocode in the manual, the meaning of IL against the .NET runtime and against the C++ code that IL2CPP generates, the facts about the runtime against symbol files, and the whole result against original IL (see the final report).
 
 **4. Facts about the runtime** (`Runtime`, `Layout`). Nothing is taken from the version number alone:
 - `RuntimeLayoutProbe` looks for code whose meaning is known without an offset and reads the offset from it, for example where a class keeps its static fields. Each offset is proven on its own. Methods that need an unproven one stay stubs, and others are not affected.
@@ -144,9 +144,20 @@ The checker proves that the IL does what the lifter says. This list has everythi
 
 That the C# text means the same as the IL is not part of the proof. The decompiler and the rules for what C# can say (`AccessRules`, `ConstructorRules`, `MemberRules`) are tested by compiling the exported source again and comparing it with the bodies (`SourceValidation`).
 
+### Two processors
+
+The lifter, the terms, the generator and the checker are the same for both processors. What differs is behind four types:
+
+- `NativeInstruction` is an instruction with its meaning. `X86Instruction` uses the Iced decoder. `Arm64Instruction` uses a decoder of its own, `Arm64Code`, which follows the encoding tables of the manual and calls everything outside of them unknown.
+- `RegisterFile` names the registers. ARM64 has no return address on the stack. It is in `x30`, and a method may only return or leave with a jump if `x30` has its first value again.
+- `Arm64CallingConvention` places arguments: up to four equal floating-point fields go to vector registers of their own, other structures up to 16 bytes to general registers, larger ones are copied and passed by address, and `x8` holds the address for a large result. A callee keeps only the lower halves of `v8` to `v15`.
+- `Arm64GeneratedCodeScanner` and `Arm64TraceSemantics` read the runtime and generated code for the facts of step 4.
+
+Three things exist only on ARM64. Generated code finds metadata slots through a table that the loader fills and then write-protects, so the relocations of the file say what is in it. The status flags of a subtraction have the opposite carry. And a division by zero gives zero instead of an exception, so a division is only translated if the divisor cannot be zero.
+
 ### 9. Pattern matcher
 
-`NativeMethodRecovery` was the only native recovery before the engine. It still runs for methods whose machine code the engine understands but for which it finds no body, and for all methods of macOS binaries, whose files the engine does not support. If the engine does not know what the machine code of a method means, nothing could be proven for it, so the matcher is not asked and its slow analysis is saved. Cpp2IL's ARM64 and ARMv7 instruction sets produce no usable analysis, so ARM games keep stubs and the report says why.
+`NativeMethodRecovery` was the only native recovery before the engine. It still runs for methods whose machine code the engine understands but for which it finds no body, and for all methods of macOS binaries, whose files the engine does not support. If the engine does not know what the machine code of a method means, nothing could be proven for it, so the matcher is not asked and its slow analysis is saved. It only knows x86-64, so on ARM64 a method that the engine gives up is a stub at once.
 
 The engine reviews every body the matcher finds (`NativeBodyEngine.Review`):
 
@@ -264,6 +275,7 @@ Lists are sorted, so the report is deterministic even though bodies are filled i
 | `ScriptRecovery/Level3/Terms` | Terms and their normal form |
 | `ScriptRecovery/Level3/Runtime`, `Layout` | Binary readers, facts about the runtime, addresses of methods, metadata slots, layouts, calling conventions |
 | `ScriptRecovery/Level3/Native` | Exception handler gate, meaning of x86-64 instructions, recognition of runtime code, lifter |
+| `ScriptRecovery/Level3/Native/Arm64` | Decoder for ARM64 and the meaning of its instructions |
 | `ScriptRecovery/Level3/Calls`, `Emit` | Callee resolution, accessibility, empty methods, planning and writing IL |
 | `ScriptRecovery/Level3/Proof` | IL evaluator and checker |
 | `ScriptRecovery/Level3/NativeMethodRecovery.cs` | Eligibility, ISIL accept-list, type checks, machine code store verification, IL emission |

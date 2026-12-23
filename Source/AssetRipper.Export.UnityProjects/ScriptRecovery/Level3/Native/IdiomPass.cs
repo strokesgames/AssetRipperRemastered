@@ -110,7 +110,7 @@ internal sealed class IdiomPass
 			state.Simplify(SimplifyCast);
 			return BranchResolution.Continue(whenTrue, state);
 		}
-		if (ValueRules.TryGetZeroTest(condition, out Term? tested, out bool isZeroIfTrue) && tested is { Kind: TermKind.Runtime, Tag: RuntimeValue value })
+		if (ValueRules.TryGetFlagTest(condition, out Term? tested, out bool isZeroIfTrue) && tested is { Kind: TermKind.Runtime, Tag: RuntimeValue value })
 		{
 			(ulong whenZero, ulong whenSet) = isZeroIfTrue ? (whenTrue, whenFalse) : (whenFalse, whenTrue);
 			switch (value)

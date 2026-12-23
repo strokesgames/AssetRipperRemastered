@@ -124,6 +124,18 @@ internal sealed class NativeState
 	}
 
 	/// <summary>
+	/// Makes the upper half of a vector register undefined.
+	/// </summary>
+	public void ForgetUpperHalf(NativeRegister register)
+	{
+		// Nobody can tell the difference if the whole register is undefined.
+		if (!vectorRegisters[register.Index].IsUnread)
+		{
+			WriteLow(register, terms.Truncate(Read(register), VectorWidth / 2));
+		}
+	}
+
+	/// <summary>
 	/// Sets the lowest bits of a register. The others have no meaning afterwards.
 	/// </summary>
 	public void WriteLow(NativeRegister register, Term value)

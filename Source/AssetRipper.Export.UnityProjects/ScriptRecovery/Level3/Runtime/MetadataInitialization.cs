@@ -1,5 +1,5 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
-using Iced.Intel;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 
@@ -42,7 +42,7 @@ internal static class MetadataInitialization
 	/// <summary>
 	/// Whether a path starts by testing the lowest bit in the slot, or by handing over the slot to another function.
 	/// </summary>
-	private static bool IsPossible(Register argument, ReadOnlySpan<NativeEvent> events, NativePathEnd? end)
+	private static bool IsPossible(NativeRegister argument, ReadOnlySpan<NativeEvent> events, NativePathEnd? end)
 	{
 		int start = 0;
 		while (start < events.Length && events[start] is NativeBarrier)
@@ -62,7 +62,7 @@ internal static class MetadataInitialization
 		};
 	}
 
-	private static bool IsTestOfLowestBit(Term condition, Register argument)
+	private static bool IsTestOfLowestBit(Term condition, NativeRegister argument)
 	{
 		Term bit = condition.Kind is TermKind.Not ? condition.Arguments[0] : condition;
 		return bit is { Kind: TermKind.Extract, Width: 1, Arguments: [{ Tag: LoadedValue { Size: 8 } content }] } && bit.Value == UInt128.Zero

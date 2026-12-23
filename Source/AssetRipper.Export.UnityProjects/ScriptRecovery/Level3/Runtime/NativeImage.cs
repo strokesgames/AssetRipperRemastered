@@ -1,10 +1,11 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 
 /// <summary>
-/// An x86-64 image in the form that <see cref="PortableExecutableReader"/> and <see cref="ElfReader"/> give it.
+/// An image in the form that <see cref="PortableExecutableReader"/> and <see cref="ElfReader"/> give it.
 /// </summary>
 internal sealed class NativeImage : INativeImage, IImageSymbols
 {
@@ -15,6 +16,7 @@ internal sealed class NativeImage : INativeImage, IImageSymbols
 	private readonly ImmutableArray<CodeRange> loaderRanges;
 	private readonly IReadOnlyDictionary<string, ulong> exports;
 	private readonly IReadOnlyDictionary<ulong, string> imports;
+	private readonly ulong[] pointers;
 
 	/// <inheritdoc/>
 	public NativePlatform Platform { get; }
@@ -33,8 +35,9 @@ internal sealed class NativeImage : INativeImage, IImageSymbols
 	/// <param name="exports">The exported functions by name.</param>
 	/// <param name="imports">The names of imported functions by the address of the pointer to them.</param>
 	/// <param name="unwindTable">The place of the unwind information.</param>
+	/// <param name="pointers">The addresses of pointers to the image itself that nobody can change after the loader, in any order.</param>
 	public NativeImage(NativePlatform platform, ulong baseAddress, ImageContent content, IEnumerable<ImageSection> sections, IEnumerable<CodeRange> loaderRanges,
-		IReadOnlyDictionary<string, ulong> exports, IReadOnlyDictionary<ulong, string> imports, CodeRange? unwindTable)
+		IReadOnlyDictionary<string, ulong> exports, IReadOnlyDictionary<ulong, string> imports, CodeRange? unwindTable, IEnumerable<ulong>? pointers = null)
 	{
 		Platform = platform;
 		BaseAddress = baseAddress;
@@ -44,6 +47,8 @@ internal sealed class NativeImage : INativeImage, IImageSymbols
 		this.exports = exports;
 		this.imports = imports;
 		UnwindTable = unwindTable;
+		this.pointers = [.. pointers ?? []];
+		Array.Sort(this.pointers);
 	}
 
 	/// <inheritdoc/>
@@ -73,6 +78,19 @@ internal sealed class NativeImage : INativeImage, IImageSymbols
 	public bool IsReadOnly(ulong address, int length)
 	{
 		return TryFindSection(address, length, out ImageSection section) && !section.IsWritable && !IsWrittenByLoader(address, length);
+	}
+
+	/// <inheritdoc/>
+	public bool TryReadPointer(ulong address, out ulong target)
+	{
+		target = 0;
+		Span<byte> bytes = stackalloc byte[PointerSize];
+		if (Array.BinarySearch(pointers, address) < 0 || !TryRead(address, bytes))
+		{
+			return false;
+		}
+		target = BinaryPrimitives.ReadUInt64LittleEndian(bytes);
+		return true;
 	}
 
 	/// <inheritdoc/>

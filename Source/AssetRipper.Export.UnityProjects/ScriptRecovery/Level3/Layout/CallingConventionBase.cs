@@ -57,6 +57,12 @@ internal abstract class CallingConventionBase : ICallingConvention
 	/// <inheritdoc/>
 	public abstract bool IsPreserved(NativeRegister register);
 
+	/// <inheritdoc/>
+	public virtual bool IsLowerHalfPreserved(NativeRegister register)
+	{
+		return false;
+	}
+
 	/// <summary>
 	/// Places the arguments and the return value of a method.
 	/// </summary>
