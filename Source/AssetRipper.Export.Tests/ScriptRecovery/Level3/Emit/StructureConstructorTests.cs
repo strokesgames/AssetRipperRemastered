@@ -106,6 +106,32 @@ internal class StructureConstructorTests
 	}
 
 	/// <summary>
+	/// <c>public struct Area { private Cell start; public Area(in Cell start) { ... } }</c>. The method has the structure, but no variable for
+	/// it, so there is no address for the constructor.
+	/// </summary>
+	[Test]
+	public async Task AConstructorThatNeedsAnAddressIsNoWayToWriteIt()
+	{
+		TypeDefinition definition = fixture.AddType("Area", Game.Point.Definition!.BaseType!, TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed);
+		ManagedType area = Game.Model.GetManagedType(definition);
+		ManagedField start = fixture.AddField(definition, "start", cell, FieldAttributes.Private);
+		ManagedMethod constructor = fixture.AddMethod(definition, ".ctor", MethodAttributes.Public, null, Game.Model.GetByReferenceType(cell));
+		fixture.Meanings[constructor] = new CalleeMeaning(EmissionFixture.Lift(constructor, (t, r) =>
+		{
+			Term address = t.FieldAddress(t.Argument(0, constructor.ArgumentTypes[0]), start);
+			Term source = t.Argument(1, constructor.ArgumentTypes[1]);
+			Term[] values = [r.Load(t.FieldAddress(source, row), Game.Int32), r.Load(t.FieldAddress(source, column), Game.Int32)];
+			r.Store(0, t.FieldAddress(address, row), Game.Int32, values[0]);
+			r.Store(0, t.FieldAddress(address, column), Game.Int32, values[1]);
+			return null;
+		}, null, layout));
+		StubReason? reason = fixture.FindReason(EmissionFixture.Lift(fixture.AddMethod("Run", area, cell),
+			(t, r) => t.Aggregate(area, [t.Member(t.Argument(1, cell), 0, Game.Int32), t.Member(t.Argument(1, cell), 1, Game.Int32)]), null, layout));
+
+		await Assert.That(reason).IsEqualTo(StubReason.InaccessibleMember);
+	}
+
+	/// <summary>
 	/// A constructor that is private, calls something or can give other parts than these is no way to write it.
 	/// </summary>
 	[Test]

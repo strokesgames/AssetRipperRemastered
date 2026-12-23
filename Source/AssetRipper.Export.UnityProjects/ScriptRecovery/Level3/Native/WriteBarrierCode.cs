@@ -154,7 +154,7 @@ internal sealed class WriteBarrierCode
 			address = instruction.NextIP;
 			switch (instruction.FlowControl)
 			{
-				case FlowControl.Next when instruction is { Mnemonic: Mnemonic.Cmp, IsIPRelativeMemoryOperand: true, MemorySize: MemorySize.UInt32 or MemorySize.Int32 } && instruction.GetImmediate(1) == 0:
+				case FlowControl.Next when instruction is { Mnemonic: Mnemonic.Cmp, IsIPRelativeMemoryOperand: true, MemorySize: MemorySize.UInt32 or MemorySize.Int32, Op1Kind: OpKind.Immediate8to32 or OpKind.Immediate32 } && instruction.GetImmediate(1) == 0:
 					tested = instruction.IPRelativeMemoryAddress;
 					break;
 				case FlowControl.Next:

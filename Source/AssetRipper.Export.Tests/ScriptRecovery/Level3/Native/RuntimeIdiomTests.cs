@@ -743,6 +743,35 @@ internal class RuntimeIdiomTests
 		}
 	}
 
+	/// <summary>
+	/// Every unknown function is compared with the barrier, and one that also begins with the comparison of a variable is no barrier.
+	/// </summary>
+	[Test]
+	public async Task AFunctionThatComparesARegisterWithAVariableIsNoWriteBarrier()
+	{
+		const ulong Function = 0x180020000;
+		AddedFunctions functions = new(harness);
+		functions.Add(harness.Binary.GetHelper(HelperRole.WriteBarrier), c =>
+		{
+			WriteBarrier(c, rcx, r8, rdx, 0);
+			c.ret();
+		});
+		functions.Add(Function, c =>
+		{
+			c.AddInstruction(Instruction.Create(Code.Cmp_r32_rm32, ecx, LifterHarness.Global(harness.Binary.GuardFlag + 0x10)));
+			c.sete(al);
+			c.ret();
+		});
+
+		await Assert.That(harness.FindReason("Unit", "Attack", c =>
+		{
+			c.sub(rsp, 0x28);
+			c.call(Function);
+			c.add(rsp, 0x28);
+			c.ret();
+		})).IsNotEqualTo(StubReason.InternalError);
+	}
+
 	[Test]
 	public async Task ACopyOfTheWriteBarrierMustMarkTheStoredReference()
 	{

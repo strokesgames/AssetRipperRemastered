@@ -75,6 +75,11 @@ internal sealed record ConstructorRecipe(CalleeMeaning Callee, ImmutableArray<Te
 		TermTransfer transfer = new(terms);
 		for (int i = 1; i < arguments.Length; i++)
 		{
+			if (Arguments[i].Width != arguments[i].Width)
+			{
+				// The constructor gets the address of a structure, and only the structure is known.
+				return null;
+			}
 			transfer.Set(Arguments[i], arguments[i]);
 		}
 		try
