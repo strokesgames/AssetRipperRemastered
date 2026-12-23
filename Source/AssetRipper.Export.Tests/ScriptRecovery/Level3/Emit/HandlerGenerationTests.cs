@@ -13,6 +13,8 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Emit;
 /// </summary>
 internal class HandlerGenerationTests
 {
+	private const MethodAttributes FinalizerAttributes = MethodAttributes.Family | MethodAttributes.Virtual | MethodAttributes.HideBySig;
+
 	private readonly EmissionFixture fixture = new();
 	private readonly ProofSamplesWithHandlers samples;
 
@@ -160,45 +162,65 @@ internal class HandlerGenerationTests
 	public async Task AFinalizerIsADestructor()
 	{
 		SampleGame game = fixture.Game;
-		const MethodAttributes Attributes = MethodAttributes.Family | MethodAttributes.Virtual | MethodAttributes.HideBySig;
-		ManagedMethod parent = fixture.AddMethod(game.FindType("Entity").Definition!, "Finalize", Attributes, null, []);
-		ManagedMethod finalizer = fixture.AddMethod(game.Unit.Definition!, "Finalize", Attributes, null, []);
+		ManagedMethod parent = fixture.AddMethod(game.FindType("Entity").Definition!, "Finalize", FinalizerAttributes, null, []);
+		ManagedMethod finalizer = fixture.AddMethod(game.Unit.Definition!, "Finalize", FinalizerAttributes, null, []);
 		using (Assert.Multiple())
 		{
-			await Assert.That(fixture.FindReason(Lift(false))).IsEqualTo(StubReason.CompilerGeneratedMember).Because("the call of the base class is missing");
-			LiftedMethod lifted = Lift(true);
-			GeneratedBody body = fixture.Generate(lifted);
-			await Assert.That(fixture.Check(lifted, body).IsAccepted).IsTrue();
-			new GeneratedBodyImporter().Attach(finalizer.Definition, body);
-			string text = string.Join(' ', fixture.PrintType(game.Unit).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-			await Assert.That(text).Contains("~Unit() { count = 1; Tick(); }");
+			await Assert.That(fixture.FindReason(LiftFinalizer(finalizer, null))).IsEqualTo(StubReason.CompilerGeneratedMember).Because("the call of the base class is missing");
+			await Assert.That(PrintUnit(finalizer, LiftFinalizer(finalizer, parent))).Contains("~Unit() { count = 1; Tick(); }");
 		}
+	}
 
-		LiftedMethod Lift(bool callsBase)
-		{
-			TermFactory t = new(EngineLimits.Default);
-			Term self = t.Argument(0, game.Unit);
-			Term caught = CaughtException.Create(t, game.Model, 2);
-			return ProofSamples.Method(finalizer, t,
-				FlowSamples.Block(t, 0, [], [self], r =>
-				{
-					r.Store(0, t.FieldAddress(null, game.FindField("Unit", "count")), game.Int32, t.Constant(1, 32));
-					r.VirtualCall(0, game.FindMethod("Unit", "Tick"), [self]);
-					return BlockExit.Jump(new BlockEdge(1, []));
-				}).Change(new BlockEdge(2, [])),
-				FlowSamples.Block(t, 1, [], [self], r => End(r, BlockExit.Jump(new BlockEdge(3, [])))),
-				ProofSamplesWithHandlers.Handler(FlowSamples.Block(t, 2, [], [self, caught], r => End(r, BlockExit.Rethrow(caught))), caught),
-				FlowSamples.Block(t, 3, [], [self], r => BlockExit.Return(null)));
+	/// <summary>
+	/// The finalizer of <see cref="object"/> does nothing, so a linker can leave out its call. The compiler adds it again. The handler is still
+	/// there, but it is empty.
+	/// </summary>
+	[Test]
+	public async Task ADestructorDoesNotNeedTheCallOfAnEmptyFinalizer()
+	{
+		ManagedMethod finalizer = fixture.AddMethod(fixture.Game.Unit.Definition!, "Finalize", FinalizerAttributes, null, []);
 
-			BlockExit End(EffectRecorder recorder, BlockExit exit)
+		await Assert.That(PrintUnit(finalizer, LiftFinalizer(finalizer, null))).Contains("~Unit() { try { count = 1; Tick(); } finally { } }");
+	}
+
+	/// <param name="finalizer">The finalizer.</param>
+	/// <param name="parent">The one of the base class if the machine code calls it.</param>
+	private LiftedMethod LiftFinalizer(ManagedMethod finalizer, ManagedMethod? parent)
+	{
+		SampleGame game = fixture.Game;
+		TermFactory t = new(EngineLimits.Default);
+		Term self = t.Argument(0, game.Unit);
+		Term caught = CaughtException.Create(t, game.Model, 2);
+		return ProofSamples.Method(finalizer, t,
+			FlowSamples.Block(t, 0, [], [self], r =>
 			{
-				if (callsBase)
-				{
-					recorder.Call(0, parent, [self]);
-				}
-				return exit;
+				r.Store(0, t.FieldAddress(null, game.FindField("Unit", "count")), game.Int32, t.Constant(1, 32));
+				r.VirtualCall(0, game.FindMethod("Unit", "Tick"), [self]);
+				return BlockExit.Jump(new BlockEdge(1, []));
+			}).Change(new BlockEdge(2, [])),
+			FlowSamples.Block(t, 1, [], [self], r => End(r, BlockExit.Jump(new BlockEdge(3, [])))),
+			ProofSamplesWithHandlers.Handler(FlowSamples.Block(t, 2, [], [self, caught], r => End(r, BlockExit.Rethrow(caught))), caught),
+			FlowSamples.Block(t, 3, [], [self], r => BlockExit.Return(null)));
+
+		BlockExit End(EffectRecorder recorder, BlockExit exit)
+		{
+			if (parent is not null)
+			{
+				recorder.Call(0, parent, [self]);
 			}
+			return exit;
 		}
+	}
+
+	private string PrintUnit(ManagedMethod finalizer, LiftedMethod lifted)
+	{
+		GeneratedBody body = fixture.Generate(lifted);
+		if (!fixture.Check(lifted, body).IsAccepted)
+		{
+			return "refused";
+		}
+		new GeneratedBodyImporter().Attach(finalizer.Definition, body);
+		return string.Join(' ', fixture.PrintType(fixture.Game.Unit).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 	}
 
 	private string Print(ProofSample sample)
