@@ -52,6 +52,7 @@ internal class ExecutionValidation
 		["System.Void Truth.Loops::NestedOuterExit(System.Int32)"] = "the question for 1 is always answered with yes, so more than one outer round never comes. The rounds are counted right",
 		["System.Int32 Truth.Loops::MaxOf(System.Int32)"] = "each number is larger than the one before, so the old maximum never stays",
 		["System.Int32 Truth.Loops::Product(System.Int32)"] = "it multiplies four numbers per round and chooses those of the last round. Two of the choices always go the same way",
+		["System.Void Corpus.GameController::FixedUpdate()"] = "a position becomes a Vector2 with a constructor and not with the conversion of Vector3, and the rays of random values hit nothing",
 		["System.Void Truth.HardLoops::LoopUntilDone()"] = "it stores a flag that it has read once before the loop and that is always false behind it",
 	};
 

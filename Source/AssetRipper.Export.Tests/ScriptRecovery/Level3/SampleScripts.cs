@@ -24,9 +24,9 @@ internal static class SampleScripts
 	/// </summary>
 	public static Dictionary<(string Version, bool IsWindows), int> ExpectedCounts { get; } = new()
 	{
-		[("2022.3.62f3", true)] = 1944,
-		[("2022.3.62f3", false)] = 1916,
-		[("6000.0.79f1", false)] = 1872,
+		[("2022.3.62f3", true)] = 1955,
+		[("2022.3.62f3", false)] = 1946,
+		[("6000.0.79f1", false)] = 1883,
 	};
 
 	/// <summary>

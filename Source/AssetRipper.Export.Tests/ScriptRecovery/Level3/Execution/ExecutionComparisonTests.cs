@@ -144,6 +144,7 @@ internal class ExecutionComparisonTests
 	[Arguments("throw new InvalidOperationException();", ExecutionVerdict.AlwaysThrows)]
 	[Arguments("for (int i = 0; i < 1000; i++) { System.Threading.Thread.Sleep(5); } return 0;", ExecutionVerdict.NeverFinished)]
 	[Arguments("return new int[(x & 1) + 5000000].Length;", ExecutionVerdict.NeverFinished)]
+	[Arguments("return Peek(x); static unsafe int Peek(int z) { byte* p = (byte*)z; return *p; }", ExecutionVerdict.NeverStarted)]
 	[Arguments("return (x & 1) == 2 ? count : 3;", ExecutionVerdict.PartlyTheSame)]
 	[Arguments("int s = 0; for (int i = x; i < y; i++) { s += i; } return s;", ExecutionVerdict.TheSame)]
 	public async Task CodeThatDidNotRunIsNotTheSame(string code, ExecutionVerdict verdict)

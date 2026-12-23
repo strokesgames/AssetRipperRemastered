@@ -3,6 +3,7 @@ using AsmResolver.DotNet.Code.Cil;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Execution;
 
@@ -15,6 +16,8 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Execution;
 /// <param name="timeLimit">The time for all runs of one method.</param>
 internal sealed class BodyExecution(ManagedModel model, string folder, int runs, TimeSpan timeLimit)
 {
+	private const int StackSize = 64 << 20;
+
 	/// <summary>
 	/// The number of methods for each result.
 	/// </summary>
@@ -31,6 +34,11 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs,
 	public IReadOnlyList<(TimeSpan Time, string Method)> Slowest { get; private set; } = [];
 
 	/// <summary>
+	/// Gets each difference at once, for runs that take long, or null.
+	/// </summary>
+	public Action<string>? Listener { get; init; }
+
+	/// <summary>
 	/// The methods about which the runs say little or nothing.
 	/// </summary>
 	public List<(MethodDefinition Method, ExecutionVerdict Verdict, string Note)> Unproven { get; } = [];
@@ -41,6 +49,26 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs,
 	/// <param name="assembly">The assembly with the recovered bodies.</param>
 	/// <param name="getBody">Gives the body that takes the place of the original one, or null for a method that stays as it is.</param>
 	public void Run(AssemblyDefinition assembly, Func<MethodDefinition, CilMethodBody?> getBody)
+	{
+		// Static constructors that call each other and recursive methods need more stack than a thread of the pool has.
+		ExceptionDispatchInfo? failure = null;
+		Thread thread = new(() =>
+		{
+			try
+			{
+				RunAll(assembly, getBody);
+			}
+			catch (Exception exception)
+			{
+				failure = ExceptionDispatchInfo.Capture(exception);
+			}
+		}, StackSize);
+		thread.Start();
+		thread.Join();
+		failure?.Throw();
+	}
+
+	private void RunAll(AssemblyDefinition assembly, Func<MethodDefinition, CilMethodBody?> getBody)
 	{
 		ModuleDefinition original = LoadOriginal(assembly, out _);
 		ModuleDefinition changed = LoadOriginal(assembly, out MemberMap map);
@@ -70,6 +98,11 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs,
 		}
 
 		ExecutionComparison comparison = new(original, changed, folder, timeLimit);
+		foreach (string failure in comparison.FindFailedTypes())
+		{
+			Different[failure] = "nothing that uses the type can be compared";
+			Listener?.Invoke(failure);
+		}
 		foreach ((MethodDefinition method, MethodDefinition counterpart) in methods)
 		{
 			Stopwatch watch = Stopwatch.StartNew();
@@ -77,6 +110,7 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs,
 			if (result.Difference is not null)
 			{
 				Different[method.FullName] = result.Difference;
+				Listener?.Invoke($"Different: {method.FullName}: {result.Difference}");
 			}
 			Slowest = [.. Slowest.Append((watch.Elapsed, method.FullName)).OrderByDescending(s => s.Item1).Take(5)];
 			Add(method, result.Verdict, $"{result.Finished} runs finished, {result.Thrown} of them with an exception, {result.Unfinished} stopped, {result.Unsupported} without values, never ran: original {Describe(result.FirstMissing)}, recovered {Describe(result.SecondMissing)}");

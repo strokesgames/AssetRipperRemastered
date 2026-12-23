@@ -8,4 +8,5 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Execution;
 /// <param name="Hints">The constants in it.</param>
 /// <param name="StaticFields">The static fields of the module that it uses, each with its type.</param>
 /// <param name="Callees">The methods of the module that it calls.</param>
-internal sealed record MethodCode(int FirstBlock, IReadOnlyList<int> Blocks, ValueHints Hints, IReadOnlyList<string> StaticFields, IReadOnlyList<(string Type, int Index)> Callees);
+/// <param name="HasPointers">Whether it uses memory that no object owns.</param>
+internal sealed record MethodCode(int FirstBlock, IReadOnlyList<int> Blocks, ValueHints Hints, IReadOnlyList<string> StaticFields, IReadOnlyList<(string Type, int Index)> Callees, bool HasPointers);

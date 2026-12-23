@@ -19,8 +19,6 @@ internal sealed class ExecutionComparison
 	private const int MaximumInstances = 6;
 	private const BindingFlags Declared = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 
-	private static readonly TimeSpan ExtraTimeLimit = TimeSpan.FromSeconds(2);
-
 	private readonly TimeSpan timeLimit;
 	private readonly ExecutableModule first;
 	private readonly ExecutableModule second;
@@ -40,6 +38,18 @@ internal sealed class ExecutionComparison
 	}
 
 	/// <summary>
+	/// The types whose static constructor only works in one of the builds. Nothing that uses such a type can be compared.
+	/// </summary>
+	public IEnumerable<string> FindFailedTypes()
+	{
+		Dictionary<string, string> a = first.Engine.FailedTypes;
+		Dictionary<string, string> b = second.Engine.FailedTypes;
+		return a.Keys.Union(b.Keys, StringComparer.Ordinal)
+			.Where(t => !a.ContainsKey(t) || !b.ContainsKey(t))
+			.Select(t => $"static constructor of {t}: {a.GetValueOrDefault(t, "works")} instead of {b.GetValueOrDefault(t, "works")}");
+	}
+
+	/// <summary>
 	/// Runs one method.
 	/// </summary>
 	/// <param name="method">The method, in the module that one of the builds was written from.</param>
@@ -51,13 +61,18 @@ internal sealed class ExecutionComparison
 		int index = type.Methods.IndexOf(method);
 		MethodCode[] codes = [first.GetCode(type.FullName, index), second.GetCode(type.FullName, index)];
 		ValueHints hints = codes[0].Hints.With(codes[1].Hints);
+		if (first.UsesPointers(type.FullName, index) || second.UsesPointers(type.FullName, index))
+		{
+			result.Unsupported++;
+			return result;
+		}
 		HashSet<string> names = [.. first.FindStaticFields(type.FullName, index), .. second.FindStaticFields(type.FullName, index)];
 		UsedFields fields = new(first.Types, second.Types, names);
 		first.ClearReached();
 		second.ClearReached();
 		(MethodBase A, MethodBase B)[] instances = [.. FindInstances(method, index)];
 		Stopwatch watch = Stopwatch.StartNew();
-		for (int seed = 0; seed < runs * ExtraRuns && (seed < runs || result.Verdict is ExecutionVerdict.PartlyTheSame or ExecutionVerdict.AlwaysThrows) && result.Difference is null && watch.Elapsed < (seed < runs ? timeLimit : ExtraTimeLimit); seed++)
+		for (int seed = 0; seed < runs * ExtraRuns && (seed < runs || result.Verdict is ExecutionVerdict.PartlyTheSame or ExecutionVerdict.AlwaysThrows) && result.Difference is null && watch.Elapsed < (seed < runs ? timeLimit : timeLimit / 5); seed++)
 		{
 			foreach ((MethodBase a, MethodBase b) in instances)
 			{
@@ -72,6 +87,11 @@ internal sealed class ExecutionComparison
 				catch (OutOfMemoryException)
 				{
 					result.Unfinished++;
+				}
+				catch (Exception exception) when (exception is TypeInitializationException or TargetInvocationException)
+				{
+					// The static constructor of a type cannot do without the engine, so there are no values of that type.
+					result.Unsupported++;
 				}
 			}
 			result.FirstMissing = [.. first.FindMissing(codes[0])];

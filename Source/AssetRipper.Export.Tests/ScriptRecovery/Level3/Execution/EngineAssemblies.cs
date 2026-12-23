@@ -15,9 +15,14 @@ internal sealed class EngineAssemblies(EngineRewriter rewriter, string folder)
 	private int thread;
 
 	/// <summary>
-	/// Answers the calls of functions that are only in the engine. While it is null, every function does nothing and returns zero.
+	/// Answers the calls of functions that are only in the engine. While it is null, every function does nothing and returns zero, or an address that exists.
 	/// </summary>
 	public Func<string, object?[], Type?, object?>? Listener { get; private set; }
+
+	/// <summary>
+	/// The types whose static constructor failed, each with the reason.
+	/// </summary>
+	public Dictionary<string, string> FailedTypes { get; } = new(StringComparer.Ordinal);
 
 	/// <summary>
 	/// Loads a module and everything around it, and runs all static constructors.
@@ -44,7 +49,9 @@ internal sealed class EngineAssemblies(EngineRewriter rewriter, string folder)
 			}
 			catch (Exception exception) when (exception is TypeInitializationException or TypeLoadException)
 			{
-				// It cannot do without the engine. Its methods fail the same way in both builds.
+				// It cannot do without the engine. That is fine if it is the same in both builds.
+				Exception reason = exception.InnerException ?? exception;
+				FailedTypes[type.FullName!] = $"{reason.GetType().Name}: {reason.Message} {reason.StackTrace?.Split('\n')[0].Trim()}";
 			}
 		}
 		return result;
@@ -115,6 +122,11 @@ internal sealed class EngineAssemblies(EngineRewriter rewriter, string folder)
 		if (Listener is { } listener && Environment.CurrentManagedThreadId == thread)
 		{
 			return listener.Invoke(name, arguments, result);
+		}
+		if (result == typeof(IntPtr))
+		{
+			// A static constructor that gets no memory from the engine fails, and then nothing can use its type any more.
+			return EngineMemory.GetAddress(0);
 		}
 		return result is { IsValueType: true } ? RuntimeHelpers.GetUninitializedObject(result) : null;
 	}

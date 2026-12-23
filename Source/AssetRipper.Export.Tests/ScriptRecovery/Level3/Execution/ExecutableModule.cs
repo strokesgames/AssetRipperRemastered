@@ -24,6 +24,7 @@ internal sealed class ExecutableModule
 	private const string HelperType = "ExecutionHelper";
 	private const int MaximumLength = 1 << 20;
 	private const int CalleeDepth = 3;
+	private const int PointerDepth = 12;
 
 	/// <summary>
 	/// The time for one run, in milliseconds. Loops that call the engine are slow.
@@ -89,28 +90,39 @@ internal sealed class ExecutableModule
 	}
 
 	/// <summary>
+	/// Whether a method or something that it calls uses pointers. The world has no memory for them, and a wrong address ends the process.
+	/// </summary>
+	public bool UsesPointers(string type, int index)
+	{
+		return FindCallees(type, index, PointerDepth).Any(c => c.HasPointers);
+	}
+
+	/// <summary>
 	/// The static fields that a method and what it calls use, each with its type. Only those can matter, and filling all of a large
 	/// assembly for each run takes too long.
 	/// </summary>
 	public HashSet<string> FindStaticFields(string type, int index)
 	{
-		HashSet<string> result = new(StringComparer.Ordinal);
+		return [.. FindCallees(type, index, CalleeDepth).SelectMany(c => c.StaticFields)];
+	}
+
+	private IEnumerable<MethodCode> FindCallees(string type, int index, int maximumDepth)
+	{
 		HashSet<(string, int)> known = [(type, index)];
 		List<(string Type, int Index)> level = [(type, index)];
-		for (int depth = 0; depth <= CalleeDepth && level.Count > 0; depth++)
+		for (int depth = 0; depth <= maximumDepth && level.Count > 0; depth++)
 		{
 			List<(string Type, int Index)> next = [];
 			foreach ((string Type, int Index) method in level)
 			{
 				if (methods.TryGetValue(method, out MethodCode? code))
 				{
-					result.UnionWith(code.StaticFields);
+					yield return code;
 					next.AddRange(code.Callees.Where(known.Add));
 				}
 			}
 			level = next;
 		}
-		return result;
 	}
 
 	/// <summary>
@@ -191,9 +203,11 @@ internal sealed class ExecutableModule
 				{
 					ValueHints hints = ValueHints.Read(code);
 					string[] fields = [.. code.Instructions.Select(i => i.Operand).OfType<FieldDefinition>().Where(f => f.IsStatic).Select(f => $"{f.DeclaringType!.FullName}::{f.Name}").Distinct()];
+					bool hasPointers = code.LocalVariables.Any(l => l.VariableType is PointerTypeSignature)
+						|| code.Instructions.Any(i => i.Operand is IFieldDescriptor { Signature.FieldType: PointerTypeSignature } or IMethodDescriptor { Signature.ReturnType: PointerTypeSignature });
 					(string, int)[] callees = [.. code.Instructions.SelectMany(i => FindDefinitions(i.Operand)).Select(m => (m.DeclaringType!.FullName, m.DeclaringType.Methods.IndexOf(m))).Distinct()];
 					IReadOnlyList<int> starts = Instrument(code, tick, check, probe, blocks, count);
-					methods.Add((owner.FullName, i), new MethodCode(count, starts, hints, fields, callees));
+					methods.Add((owner.FullName, i), new MethodCode(count, starts, hints, fields, callees, hasPointers));
 					count += starts.Count;
 				}
 			}
