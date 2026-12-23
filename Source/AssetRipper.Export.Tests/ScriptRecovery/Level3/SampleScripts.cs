@@ -73,6 +73,7 @@ internal static class SampleScripts
 	public static Dictionary<string, string> KnownSourceDifferences { get; } = new(StringComparer.Ordinal)
 	{
 		["System.String Truth.FastWorker::get_Label()"] = "the compiler joins two constant strings",
+		["System.String Corpus.Effects::DescribeAll()"] = "Clang has made two copies of the end, so the source has the lambda expression twice and the compiler makes two methods of it",
 	};
 
 	/// <summary>
