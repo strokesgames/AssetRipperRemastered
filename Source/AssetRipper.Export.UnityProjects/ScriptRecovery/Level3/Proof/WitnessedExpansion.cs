@@ -19,22 +19,22 @@ internal sealed class WitnessedExpansion : IIlExpansion
 	private readonly IlContext context;
 	private readonly IlPaths paths;
 	private readonly ICalleeSummaries summaries;
-	private readonly ManagedMethod method;
+	private readonly LiftedMethod method;
 	private readonly InliningOrder? order;
 	private readonly ITypeLayout layout;
-	private readonly IReadOnlySet<int> calls;
+	private readonly IReadOnlyDictionary<int, ImmutableArray<CalleeFrame>> calls;
 	private readonly IReadOnlySet<ManagedMethod> machineCalls;
 	private readonly AccessorExpansion accessors;
 
-	/// <param name="method">The method whose body it is.</param>
+	/// <param name="method">The machine code of the method whose body it is.</param>
 	/// <param name="context">What the path is evaluated with.</param>
 	/// <param name="paths">The path.</param>
 	/// <param name="summaries">What methods do.</param>
 	/// <param name="order">Which methods may be called, or null if that is known already.</param>
 	/// <param name="layout">The parts of structures.</param>
-	/// <param name="calls">The indices of the calls to replace.</param>
+	/// <param name="calls">The indices of the calls to replace, and the frame variables that the code of their callees uses.</param>
 	/// <param name="machineCalls">The methods that the machine code calls.</param>
-	public WitnessedExpansion(ManagedMethod method, IlContext context, IlPaths paths, ICalleeSummaries summaries, InliningOrder? order, ITypeLayout layout, IReadOnlySet<int> calls, IReadOnlySet<ManagedMethod> machineCalls)
+	public WitnessedExpansion(LiftedMethod method, IlContext context, IlPaths paths, ICalleeSummaries summaries, InliningOrder? order, ITypeLayout layout, IReadOnlyDictionary<int, ImmutableArray<CalleeFrame>> calls, IReadOnlySet<ManagedMethod> machineCalls)
 	{
 		this.layout = layout;
 		this.order = order;
@@ -50,7 +50,7 @@ internal sealed class WitnessedExpansion : IIlExpansion
 	/// <inheritdoc/>
 	public IlExit? Evaluate(IlState caller, int index, ManagedMethod method, ImmutableArray<Term> arguments, Func<IlState, IlExit> evaluate)
 	{
-		if (!calls.Contains(index))
+		if (!calls.TryGetValue(index, out ImmutableArray<CalleeFrame> frames))
 		{
 			return null;
 		}
@@ -66,7 +66,7 @@ internal sealed class WitnessedExpansion : IIlExpansion
 		CheckOrder(meaning);
 		Dictionary<IlSlot, StructurePlace> slots = [];
 		Dictionary<int, StructurePlace> places = FindPlaces(caller, method, arguments, slots);
-		CalleeReplay replay = new(summaries, machineCalls, layout, context.Terms, context.Recorder, paths.Conditions, paths.Decide);
+		CalleeReplay replay = new(summaries, machineCalls, layout, context.Terms, context.Recorder, paths.Conditions, paths.Decide, new KnownFrames(frames, this.method.Variables));
 		// The instruction has initialized the class of the method, unless Unity does that before all other code.
 		BlockExitKind ending = replay.Run(meaning, arguments, places, t => t == method.Owner && EmissionRules.GetInitializedClass(caller.Method, method) is null, out Term? value)
 			?? throw IlEvaluationException.Unknown($"the code of {method} at this place");
@@ -80,13 +80,13 @@ internal sealed class WitnessedExpansion : IIlExpansion
 	/// <inheritdoc/>
 	public Term? Construct(int index, ManagedMethod constructor, ImmutableArray<Term> arguments)
 	{
-		if (!calls.Contains(index) || summaries.FindMeaning(constructor) is not { } meaning)
+		if (!calls.TryGetValue(index, out ImmutableArray<CalleeFrame> frames) || summaries.FindMeaning(constructor) is not { } meaning)
 		{
 			return null;
 		}
 		CheckOrder(meaning);
 		StructurePlace place = StructurePlace.Create(context.Terms, layout, constructor.Owner, null);
-		CalleeReplay replay = new(summaries, machineCalls, layout, context.Terms, context.Recorder, paths.Conditions, paths.Decide);
+		CalleeReplay replay = new(summaries, machineCalls, layout, context.Terms, context.Recorder, paths.Conditions, paths.Decide, new KnownFrames(frames, this.method.Variables));
 		// Creating a structure does not run its static constructor, so nothing has initialized its class here.
 		return replay.Run(meaning, arguments.Insert(0, place.Value), new Dictionary<int, StructurePlace> { [0] = place }, t => false, out _) is BlockExitKind.Return
 			? place.Value
@@ -104,7 +104,7 @@ internal sealed class WitnessedExpansion : IIlExpansion
 	/// </summary>
 	private void CheckOrder(CalleeMeaning callee)
 	{
-		if (order is not null && !order.IsAllowed(method, callee))
+		if (order?.IsAllowed(method.Method, callee) == false)
 		{
 			throw IlEvaluationException.Unknown($"{callee.Method.Method} could call the method again");
 		}

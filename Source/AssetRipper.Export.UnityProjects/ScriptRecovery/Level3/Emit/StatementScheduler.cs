@@ -54,7 +54,7 @@ internal sealed class StatementScheduler
 	/// <param name="allocator">The locals of the method, to which new ones are added.</param>
 	/// <param name="frame">The locals that are variables of the native frame, by the number of the variable.</param>
 	/// <param name="variables">The locals of the parameters of all blocks.</param>
-	public StatementScheduler(ManagedModel model, LiftedMethod method, LiftedBlock block, EmissionRules rules, LocalAllocator allocator, ImmutableArray<ValueLocal> frame, ParameterLocals variables)
+	public StatementScheduler(ManagedModel model, LiftedMethod method, LiftedBlock block, EmissionRules rules, LocalAllocator allocator, ImmutableArray<ValueLocal?> frame, ParameterLocals variables)
 	{
 		this.model = model;
 		this.method = method;

@@ -40,7 +40,7 @@ internal sealed class IlWriter : IBodyWriter
 		int[] starts = new int[plan.Blocks.Length];
 		ImmutableArray<CilInstructionLabel> labels = [.. plan.Blocks.Select(_ => new CilInstructionLabel())];
 		EmissionRules rules = plan.Rules ?? new(model, access, plan.Method.Method);
-		ImmutableArray<ValueLocal> variables = [.. plan.Variables.OrderBy(b => b.Variable).Select(b => locals[b.Local])];
+		ImmutableArray<ValueLocal?> variables = [.. plan.Method.Variables.Select(v => plan.Variables.FirstOrDefault(b => b.Variable == v.Index) is { } binding ? locals[binding.Local] : null)];
 		HashSet<int> empty = [];
 		for (int i = 0; i < plan.Order.Length; i++)
 		{
@@ -62,6 +62,17 @@ internal sealed class IlWriter : IBodyWriter
 			}
 		}
 		body.Instructions.AddRange(assembler.Instructions);
-		return new GeneratedBody(body, new Witness([.. plan.Claims.Where(c => !empty.Contains(c.Block)).Select(c => new CutPoint(c.Block, starts[c.Place], c.Locals))], plan.Variables, [.. emptyCalls], [.. Enumerable.Range(0, assembler.Count).Where(i => assembler.Instructions[i] is InlinedCall)]), plan.HasChangedLoops);
+		return new GeneratedBody(body, new Witness([.. plan.Claims.Where(c => !empty.Contains(c.Block)).Select(c => new CutPoint(c.Block, starts[c.Place], c.Locals))], plan.Variables, [.. emptyCalls], [.. Enumerable.Range(0, assembler.Count).Where(i => assembler.Instructions[i] is InlinedCall)], [.. GetFrames(assembler.Instructions)]), plan.HasChangedLoops);
+	}
+
+	private static IEnumerable<InlinedFrames> GetFrames(IReadOnlyList<CilInstruction> instructions)
+	{
+		for (int i = 0; i < instructions.Count; i++)
+		{
+			if (instructions[i] is InlinedCall { Frames.IsEmpty: false } call)
+			{
+				yield return new InlinedFrames(i, call.Frames);
+			}
+		}
 	}
 }

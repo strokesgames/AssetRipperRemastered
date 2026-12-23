@@ -51,8 +51,13 @@ internal sealed class Effect
 	/// </summary>
 	public CalleeEvidence Evidence { get; }
 
+	/// <summary>
+	/// The variables that the code of the method uses if it is in the machine code in place of the call.
+	/// </summary>
+	public ImmutableArray<CalleeFrame> Frames { get; }
+
 	internal Effect(EffectKind kind, long origin, ImmutableArray<Term> arguments, ManagedType? type = null, ManagedMethod? method = null,
-		RuntimeException exception = RuntimeException.None, Term? result = null, CalleeEvidence evidence = CalleeEvidence.None)
+		RuntimeException exception = RuntimeException.None, Term? result = null, CalleeEvidence evidence = CalleeEvidence.None, ImmutableArray<CalleeFrame> frames = default)
 	{
 		Kind = kind;
 		Origin = origin;
@@ -62,6 +67,7 @@ internal sealed class Effect
 		Exception = exception;
 		Result = result;
 		Evidence = evidence;
+		Frames = frames.IsDefault ? [] : frames;
 	}
 
 	/// <summary>

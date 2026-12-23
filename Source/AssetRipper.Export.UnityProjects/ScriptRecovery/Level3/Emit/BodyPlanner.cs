@@ -127,21 +127,29 @@ internal sealed class BodyPlanner : IBodyPlanner
 		StructureConstructorRules.Check(model, method);
 		LocalAllocator locals = new();
 		EmissionRules rules = new(model, access, method.Method, structures);
+		HashSet<int> foreign = [.. method.Blocks.SelectMany(b => b.Effects).SelectMany(e => e.Frames).SelectMany(f => f.Variables)];
+		method = DeadFrameStores.Remove(method, foreign);
+		HashSet<int> mentioned = MentionedVariables.Find(method);
+		ValueLocal?[] variables = new ValueLocal?[method.Variables.Length];
 		foreach (FrameVariable variable in method.Variables)
 		{
-			rules.CheckVariable(variable.Type);
+			// The source has nothing for the variables of other methods.
+			if (mentioned.Contains(variable.Index) && !foreign.Contains(variable.Index))
+			{
+				rules.CheckVariable(variable.Type);
+				variables[variable.Index] = locals.Add(variable.Type);
+			}
 		}
-		ImmutableArray<ValueLocal> variables = [.. method.Variables.Select(v => locals.Add(v.Type))];
 		ParameterLocals parameters = new(model, method, locals);
 		HashSet<int> used = UnusedBlocks.FindUsed(method.Blocks);
-		PlannedBlock[] blocks = [.. method.Blocks.Select(b => used.Contains(b.Index) ? new StatementScheduler(model, method, b, rules, locals, variables, parameters).Run() : new PlannedBlock(b, [], [], [], new BlockTimeline(method.Terms, b, []), [], []))];
+		PlannedBlock[] blocks = [.. method.Blocks.Select(b => used.Contains(b.Index) ? new StatementScheduler(model, method, b, rules, locals, [.. variables], parameters).Run() : new PlannedBlock(b, [], [], [], new BlockTimeline(method.Terms, b, []), [], []))];
 		blocks[0] = blocks[0] with { Statements = constructors.Apply(method.Method, blocks[0].Statements) };
 		foreach (PlannedBlock block in blocks.Skip(1))
 		{
 			constructors.CheckBehindBranch(method.Method, block.Statements);
 		}
 		ImmutableArray<int> order = BlockOrder.Find(method);
-		return new BodyPlan(method, locals.Types, [.. variables.Select((v, i) => new VariableBinding(v.Index, i))], [.. blocks], order, BlockClaims.Find(method, blocks, order, count), rules, locals.Defaults);
+		return new BodyPlan(method, locals.Types, [.. method.Variables.Where(v => variables[v.Index] is not null).Select(v => new VariableBinding(variables[v.Index]!.Index, v.Index))], [.. blocks], order, BlockClaims.Find(method, blocks, order, count), rules, locals.Defaults);
 	}
 
 	private static void CheckEffect(Effect effect)

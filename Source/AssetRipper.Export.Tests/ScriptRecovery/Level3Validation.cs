@@ -41,6 +41,7 @@ internal class Level3Validation
 		new("System.Boolean TMPro.Examples.Benchmark01_UGUI+<Start>d__10::MoveNext()", DivisionByConstant, "2022.3.62f3 Windows"),
 		new("System.Void Corpus.GameController::FixedUpdate()", "it has the conversion from Vector3 to Vector2, which takes x and y, as a constructor that the comparison does not look into", "6000.3.1f1"),
 		new("System.Void Corpus.GameController::LateUpdate()", "it has the sums of Vector3.Lerp with a constructor that the comparison does not look into", "6000.3.1f1", "6000.3.1f1 ARM64"),
+		new("System.Void TMPro.Examples.CameraController::LateUpdate()", "it has the sums of two positions with a constructor that the comparison does not look into", "2021.3.58f1", "2022.3.62f3", "6000.0.79f1"),
 		new("Corpus.Core.Pool`1<!0> Corpus.Core.Pool`1::Create(System.Int32)", "the native compiler counts the rounds down to 0 instead of up to the number", "2022.3.62f3", "6000.0.79f1", "6000.3.1f1", "2022.3.62f3 ARM64"),
 		new("System.Void Corpus.Core.Inventory::OnValidate()", "a number that is less than 2 and not less than 1 is 1", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.Boolean Corpus.AsyncLoader::TryGetStatus(System.String&, System.Int32&)", "two stores through references to different types can come in any order", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),

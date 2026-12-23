@@ -154,7 +154,7 @@ internal sealed class JoinedBranches
 
 		IEnumerable<Effect> SimplifyEffects(ImmutableArray<Effect> effects)
 		{
-			return effects.Select(e => new Effect(e.Kind, e.Origin, [.. e.Arguments.Select(t => Simplify(t)!)], e.Type, e.Method, e.Exception, e.Result, e.Evidence))
+			return effects.Select(e => new Effect(e.Kind, e.Origin, [.. e.Arguments.Select(t => Simplify(t)!)], e.Type, e.Method, e.Exception, e.Result, e.Evidence, e.Frames))
 				.Where(e => e.Kind is not EffectKind.ThrowIf || !e.Arguments[0].IsZero);
 		}
 	}

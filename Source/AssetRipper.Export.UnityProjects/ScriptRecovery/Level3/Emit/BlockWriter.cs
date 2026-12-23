@@ -33,7 +33,7 @@ internal sealed class BlockWriter
 	/// <param name="assembler">Gets the instructions.</param>
 	/// <param name="emptyCalls">Gets the indices of the calls that the machine code does not have.</param>
 	/// <param name="getDefault">The local in which the default value of a type is made.</param>
-	public BlockWriter(ManagedModel model, LiftedMethod method, EmissionRules rules, PlannedBlock block, ImmutableArray<ValueLocal> locals, ImmutableArray<ValueLocal> variables, ImmutableArray<CilInstructionLabel> labels, IlAssembler assembler, List<int> emptyCalls, Func<ManagedType, ValueLocal> getDefault)
+	public BlockWriter(ManagedModel model, LiftedMethod method, EmissionRules rules, PlannedBlock block, ImmutableArray<ValueLocal> locals, ImmutableArray<ValueLocal?> variables, ImmutableArray<CilInstructionLabel> labels, IlAssembler assembler, List<int> emptyCalls, Func<ManagedType, ValueLocal> getDefault)
 	{
 		this.block = block;
 		this.locals = locals;

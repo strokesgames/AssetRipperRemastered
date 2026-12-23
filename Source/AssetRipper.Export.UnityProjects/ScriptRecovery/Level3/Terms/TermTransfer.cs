@@ -68,7 +68,10 @@ internal sealed class TermTransfer
 		else
 		{
 			ImmutableArray<Term> arguments = [.. original.Arguments.Select(Get)];
-			value = TermRules.Rebuild(target, original, arguments);
+			// What a value becomes can be a constant, and a compiler computes with constants.
+			value = arguments is [Term first, Term second] && FloatFacts.TryCompute(original.Kind, first, second, out UInt128 result)
+				? target.Constant(result, original.Width)
+				: TermRules.Rebuild(target, original, arguments);
 		}
 		values.Add(original, value);
 		return value;

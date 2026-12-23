@@ -216,10 +216,11 @@ internal sealed class EffectRecorder
 	/// <param name="method">The method.</param>
 	/// <param name="arguments">One term per IL argument, with the width of its type.</param>
 	/// <param name="evidence">How the method was identified.</param>
+	/// <param name="frames">See <see cref="Effect.Frames"/>.</param>
 	/// <returns>The return value, or null if there is none.</returns>
-	public Term? Call(long origin, ManagedMethod method, ImmutableArray<Term> arguments, CalleeEvidence evidence = CalleeEvidence.None)
+	public Term? Call(long origin, ManagedMethod method, ImmutableArray<Term> arguments, CalleeEvidence evidence = CalleeEvidence.None, ImmutableArray<CalleeFrame> frames = default)
 	{
-		return Call(EffectKind.Call, origin, method, arguments, evidence);
+		return Call(EffectKind.Call, origin, method, arguments, evidence, frames);
 	}
 
 	/// <summary>
@@ -228,7 +229,7 @@ internal sealed class EffectRecorder
 	/// <inheritdoc cref="Call(long, ManagedMethod, ImmutableArray{Term}, CalleeEvidence)"/>
 	public Term? VirtualCall(long origin, ManagedMethod method, ImmutableArray<Term> arguments, CalleeEvidence evidence = CalleeEvidence.None)
 	{
-		return Call(EffectKind.VirtualCall, origin, method, arguments, evidence);
+		return Call(EffectKind.VirtualCall, origin, method, arguments, evidence, []);
 	}
 
 	/// <summary>
@@ -424,7 +425,7 @@ internal sealed class EffectRecorder
 		StartEpoch(VariableUse.None);
 	}
 
-	private Term? Call(EffectKind kind, long origin, ManagedMethod method, ImmutableArray<Term> arguments, CalleeEvidence evidence)
+	private Term? Call(EffectKind kind, long origin, ManagedMethod method, ImmutableArray<Term> arguments, CalleeEvidence evidence, ImmutableArray<CalleeFrame> frames)
 	{
 		if (arguments.Length != method.ArgumentTypes.Length)
 		{
@@ -440,7 +441,7 @@ internal sealed class EffectRecorder
 			}
 		}
 		Term? result = method.ReturnType.Kind is ManagedTypeKind.Void ? null : terms.Result(block, resultCount++, method.ReturnType);
-		effects.Add(new Effect(kind, origin, arguments, null, method, RuntimeException.None, result, evidence));
+		effects.Add(new Effect(kind, origin, arguments, null, method, RuntimeException.None, result, evidence, frames));
 		if (evidence is not CalleeEvidence.InlinedValue)
 		{
 			StartEpoch(VariableUse.Find(method, arguments));

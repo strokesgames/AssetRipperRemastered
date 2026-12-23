@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
@@ -92,6 +93,65 @@ internal static class FloatFacts
 		}
 		reciprocal = GetBits(inverse, constant.Width);
 		return constant.Width == 64 || float.IsNormal((float)value) && float.IsNormal((float)inverse);
+	}
+
+	/// <summary>
+	/// The shortest text that means exactly the value of a constant.
+	/// </summary>
+	public static string GetText(Term constant)
+	{
+		double value = GetValue(constant);
+		return constant.Width == 32 ? ((float)value).ToString(CultureInfo.InvariantCulture) : value.ToString(CultureInfo.InvariantCulture);
+	}
+
+	/// <summary>
+	/// Computes an operation on two constants, as a compiler does it.
+	/// </summary>
+	/// <param name="kind">The operation.</param>
+	/// <param name="a">The first operand.</param>
+	/// <param name="b">The second operand.</param>
+	/// <param name="bits">The result.</param>
+	/// <returns>False if the operands or the result are such that the machine that computes it could make a difference: anything that is not
+	/// a number, infinite, or too small for all its digits.</returns>
+	public static bool TryCompute(TermKind kind, Term a, Term b, out UInt128 bits)
+	{
+		bits = default;
+		if (!a.IsConstant || !b.IsConstant || a.Width != b.Width || a.Width is not (32 or 64) || !IsOrdinary(GetValue(a), a.Width) || !IsOrdinary(GetValue(b), b.Width))
+		{
+			return false;
+		}
+		double result;
+		if (a.Width == 32)
+		{
+			float x = (float)GetValue(a);
+			float y = (float)GetValue(b);
+			result = kind switch
+			{
+				TermKind.FloatAdd => x + y,
+				TermKind.FloatMultiply => x * y,
+				TermKind.FloatDivide => x / y,
+				_ => double.NaN,
+			};
+		}
+		else
+		{
+			double x = GetValue(a);
+			double y = GetValue(b);
+			result = kind switch
+			{
+				TermKind.FloatAdd => x + y,
+				TermKind.FloatMultiply => x * y,
+				TermKind.FloatDivide => x / y,
+				_ => double.NaN,
+			};
+		}
+		bits = GetBits(result, a.Width);
+		return IsOrdinary(result, a.Width);
+	}
+
+	private static bool IsOrdinary(double value, int width)
+	{
+		return value == 0 || (width == 32 ? float.IsNormal((float)value) : double.IsNormal(value));
 	}
 
 	/// <summary>

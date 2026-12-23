@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
@@ -25,10 +26,12 @@ internal sealed class InlinedCodeMatcher
 	private readonly HiddenMember hidden;
 	private readonly CalleeMeaning callee;
 	private readonly LiftedBlock calleeBlock;
+	private readonly ImmutableArray<CalleeFrame> frames;
 
-	private InlinedCodeMatcher(LiftedMethod method, EmissionRules rules, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, HiddenMember hidden, CalleeMeaning callee)
+	private InlinedCodeMatcher(LiftedMethod method, EmissionRules rules, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, HiddenMember hidden, CalleeMeaning callee, ImmutableArray<CalleeFrame> frames)
 	{
 		this.method = method;
+		this.frames = frames;
 		this.rules = rules;
 		this.summaries = summaries;
 		this.calls = calls;
@@ -57,11 +60,11 @@ internal sealed class InlinedCodeMatcher
 		}
 		try
 		{
-			if (ExpandCalls(callee, summaries, calls) is not { } expanded)
+			if (ExpandCalls(callee, summaries, calls) is not var (expanded, frames))
 			{
 				return null;
 			}
-			InlinedCodeMatcher matcher = new(method, rules, summaries, calls, hidden, expanded);
+			InlinedCodeMatcher matcher = new(method, rules, summaries, calls, hidden, expanded, frames);
 			return matcher.calleeBlock.Effects.IsEmpty && hidden.Constructed is null ? matcher.FindValue()
 				: matcher.calleeBlock.Effects.IsEmpty && !matcher.IsHere ? null
 				: matcher.FindEffects();
@@ -73,26 +76,27 @@ internal sealed class InlinedCodeMatcher
 	}
 
 	/// <summary>
-	/// The meaning of a method with the code of all calls in it that the caller has nowhere.
+	/// The meaning of a method with the code of all calls in it that the caller has nowhere, and whose variables it has.
 	/// </summary>
-	private static CalleeMeaning? ExpandCalls(CalleeMeaning callee, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls)
+	private static (CalleeMeaning Callee, ImmutableArray<CalleeFrame> Frames)? ExpandCalls(CalleeMeaning callee, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls)
 	{
 		LiftedMethod original = callee.Method;
 		if (!original.Blocks[0].Effects.Any(e => CalleeReplay.IsReplaced(calls, e) && summaries.FindMeaning(e.Method!) is not null))
 		{
-			return callee;
+			return (callee, original.Variables.IsEmpty ? [] : [new CalleeFrame(original.Method, [.. original.Variables.Select(v => v.Index)])]);
 		}
 		TermFactory terms = new(original.Terms.Limits);
+		NewFrames frames = new();
 		LiftedBlock entry = new(0, original.Blocks[0].Address, [], EntryFacts.GetNonNull(original.Method, terms), EntryFacts.GetInitializedClasses(original.Method), [], BlockExit.Return(null));
 		EffectRecorder recorder = new(terms, 0, entry.KnownNonNull, entry.InitializedClasses);
-		CalleeReplay replay = new(summaries, calls, original.Types, terms, recorder, new PathConditions(terms), c => throw new StubException(StubReason.ControlFlow));
+		CalleeReplay replay = new(summaries, calls, original.Types, terms, recorder, new PathConditions(terms), c => throw new StubException(StubReason.ControlFlow), frames);
 		ImmutableArray<Term> arguments = [.. original.Method.ArgumentTypes.Select((t, i) => terms.Argument(i, t))];
 		if (replay.Run(callee, arguments, new Dictionary<int, StructurePlace>(), t => false, out Term? value) is not BlockExitKind.Return)
 		{
 			return null;
 		}
 		LiftedBlock block = new(0, entry.Address, [], entry.KnownNonNull, entry.InitializedClasses, [.. recorder.Effects], BlockExit.Return(value));
-		return new CalleeMeaning(new LiftedMethod(original.Method, terms, [], [block], original.Types));
+		return (new CalleeMeaning(new LiftedMethod(original.Method, terms, frames.Variables, [block], original.Types)), frames.Frames);
 	}
 
 	/// <summary>
@@ -116,7 +120,7 @@ internal sealed class InlinedCodeMatcher
 			int end = CompareEffects(finder, start);
 			foreach (ArgumentFinder complete in Complete(finder, end))
 			{
-				if (Try(complete.Arguments, start) is { } found)
+				if (Try(complete.Arguments, complete.Variables, start) is { } found)
 				{
 					return found;
 				}
@@ -203,10 +207,10 @@ internal sealed class InlinedCodeMatcher
 	/// <summary>
 	/// Does what the callee does with some arguments at a position and compares it with the block.
 	/// </summary>
-	private InlinedCode? Try(ImmutableArray<Term> arguments, int start)
+	private InlinedCode? Try(ImmutableArray<Term> arguments, ImmutableArray<int> variables, int start)
 	{
 		EffectRecorder recorder = Repeat(start);
-		if (!CanCall(recorder, arguments) || Run(recorder, arguments, out Term? value) is null)
+		if (!CanCall(recorder, arguments) || Run(recorder, arguments, variables, out Term? value) is null)
 		{
 			return null;
 		}
@@ -222,12 +226,14 @@ internal sealed class InlinedCodeMatcher
 				return null;
 			}
 		}
-		bool isValueUsed = value is not null && ValueForm.IsComputed(value) && GetValues(end).Any(t => IsForm(t, value));
+		// The block can also use what the callee has left in its variable, by handing the variable to another method.
+		bool isValueUsed = value is not null && ValueForm.IsComputed(value)
+			&& (GetValues(end).Any(t => IsForm(t, value)) || (!variables.IsEmpty && block.Effects.Skip(end).Any(e => e.Arguments.Any(a => VariableUse.FindVariable(a) is { } used && variables.Contains(used)))));
 		if (hidden.Load is not null && hidden.Effect >= end && !(isValueUsed && Contains(value!, hidden.Load)) && !arguments.Any(a => Contains(a, hidden.Load)))
 		{
 			return null;
 		}
-		return Create(arguments, start, end, isValueUsed ? value : null);
+		return Create(arguments, variables, start, end, isValueUsed ? value : null);
 	}
 
 	/// <summary>
@@ -246,7 +252,7 @@ internal sealed class InlinedCodeMatcher
 			{
 				ArgumentFinder finder = new(terms, callee);
 				finder.Compare(form.Form, used);
-				if (finder.IsComplete && !IsPointless(finder.Arguments, used) && FindPlace(finder.Arguments, used) is { } found)
+				if (finder.IsComplete && !IsPointless(finder.Arguments, used) && FindPlace(finder.Arguments, finder.Variables, used) is { } found)
 				{
 					return found;
 				}
@@ -260,17 +266,17 @@ internal sealed class InlinedCodeMatcher
 	/// or as late as possible. The checks right before the effect that uses the value belong to that effect, and C# computes the value
 	/// before them.
 	/// </summary>
-	private InlinedCode? FindPlace(ImmutableArray<Term> arguments, Term used)
+	private InlinedCode? FindPlace(ImmutableArray<Term> arguments, ImmutableArray<int> variables, Term used)
 	{
 		Dictionary<int, InlinedCode> places = [];
 		for (int position = IsHere ? hidden.Effect : 0; position <= hidden.Effect; position++)
 		{
 			EffectRecorder recorder = Repeat(position);
-			if (!CanCall(recorder, arguments) || Run(recorder, arguments, out Term? value) is null || recorder.Effects.Count != position || value is null || !IsForm(used, value))
+			if (!CanCall(recorder, arguments) || Run(recorder, arguments, variables, out Term? value) is null || recorder.Effects.Count != position || value is null || !IsForm(used, value))
 			{
 				continue;
 			}
-			InlinedCode place = Create(arguments, position, position, value);
+			InlinedCode place = Create(arguments, variables, position, position, value);
 			places.Add(position, place);
 			bool isBehindCheck = callee.Method.Method.HasThis && position > 0
 				&& block.Effects[position - 1] is { Kind: EffectKind.NullCheck } check && check.Arguments[0] == arguments[0];
@@ -294,17 +300,18 @@ internal sealed class InlinedCodeMatcher
 	/// <summary>
 	/// Describes the code and how much of the value the block uses.
 	/// </summary>
-	private InlinedCode Create(ImmutableArray<Term> arguments, int start, int end, Term? value)
+	private InlinedCode Create(ImmutableArray<Term> arguments, ImmutableArray<int> variables, int start, int end, Term? value)
 	{
+		ImmutableArray<CalleeFrame> used = [.. frames.Select(f => new CalleeFrame(f.Method, [.. f.Variables.Select(v => variables[v])]))];
 		if (value is null)
 		{
-			return new InlinedCode(callee, arguments, block.Index, start, end, null);
+			return new InlinedCode(callee, arguments, block.Index, start, end, null, used);
 		}
 		ValueForm[] forms = [.. ValueForm.GetAll(value)];
-		HashSet<Term> used = [.. GetValues(end).Where(v => forms.Any(f => f.Form == v))];
-		bool isWhole = forms.Any(f => f.Leaf < 0 && !f.IsOpposite && used.Contains(f.Form));
-		int unused = isWhole ? 0 : forms.Where(f => f.Leaf >= 0).GroupBy(f => f.Leaf).Count(g => !g.Any(f => used.Contains(f.Form)));
-		return new InlinedCode(callee, arguments, block.Index, start, end, value, unused, value is { Kind: TermKind.ZeroExtend, Arguments: [{ Width: 1 } bit] } && IsOpposite(bit, end));
+		HashSet<Term> values = [.. GetValues(end).Where(v => forms.Any(f => f.Form == v))];
+		bool isWhole = forms.Any(f => f.Leaf < 0 && !f.IsOpposite && values.Contains(f.Form));
+		int unused = isWhole ? 0 : forms.Where(f => f.Leaf >= 0).GroupBy(f => f.Leaf).Count(g => !g.Any(f => values.Contains(f.Form)));
+		return new InlinedCode(callee, arguments, block.Index, start, end, value, used, unused, value is { Kind: TermKind.ZeroExtend, Arguments: [{ Width: 1 } bit] } && IsOpposite(bit, end));
 	}
 
 	/// <summary>
@@ -324,17 +331,31 @@ internal sealed class InlinedCodeMatcher
 		return value.Kind is TermKind.Not ? !used.Contains(value) : used.Contains(opposite);
 	}
 
-	private BlockExitKind? Run(EffectRecorder recorder, ImmutableArray<Term> arguments, out Term? value)
+	/// <summary>
+	/// The structures that the caller has in registers and whose address the callee wants.
+	/// </summary>
+	/// <param name="method">The caller.</param>
+	/// <param name="callee">The other method.</param>
+	/// <param name="arguments">The arguments in the terms of the caller.</param>
+	public static Dictionary<int, StructurePlace> CreatePlaces(LiftedMethod method, ManagedMethod callee, ImmutableArray<Term> arguments)
 	{
-		CalleeReplay replay = new(summaries, calls, method.Types, terms, recorder, new PathConditions(terms), c => throw new StubException(StubReason.ControlFlow));
 		Dictionary<int, StructurePlace> places = [];
 		for (int i = 0; i < arguments.Length; i++)
 		{
-			if (callee.Method.Method.ArgumentTypes[i].Kind is ManagedTypeKind.ByReference && StructureExpressions.IsValue(arguments[i]) && method.Types is { } types)
+			if (callee.ArgumentTypes[i].Kind is ManagedTypeKind.ByReference && StructureExpressions.IsValue(arguments[i]))
 			{
-				places.Add(i, StructurePlace.Create(terms, types, arguments[i].Type!, arguments[i]));
+				ITypeLayout types = method.Types ?? throw new StubException(StubReason.UnknownTypeLayout, arguments[i].Type!.ToString());
+				places.Add(i, StructurePlace.Create(method.Terms, types, arguments[i].Type!, arguments[i]));
 			}
 		}
+		return places;
+	}
+
+	private BlockExitKind? Run(EffectRecorder recorder, ImmutableArray<Term> arguments, ImmutableArray<int> variables, out Term? value)
+	{
+		KnownFrames known = new([new CalleeFrame(callee.Method.Method, variables)], method.Variables);
+		CalleeReplay replay = new(summaries, calls, method.Types, terms, recorder, new PathConditions(terms), c => throw new StubException(StubReason.ControlFlow), known);
+		Dictionary<int, StructurePlace> places = CreatePlaces(method, callee.Method.Method, arguments);
 		BlockExitKind? ending = replay.Run(callee, arguments, places, t => InitializationRules.GetInitializedClass(method.Method, callee.Method.Method) != t, out value);
 		// The machine code has no place in which the callee could change such a structure.
 		return places.All(p => p.Value.Value == arguments[p.Key]) ? ending : null;

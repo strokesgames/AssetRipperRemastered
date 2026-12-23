@@ -43,6 +43,15 @@ internal static class WitnessRules
 				return $"local {binding.Local} does not have the type of variable {binding.Variable}";
 			}
 		}
+		HashSet<int> inlined = [];
+		foreach (InlinedFrames frames in witness.Frames)
+		{
+			// What the code of a callee does with its variable must not change a local.
+			if (!witness.InlinedCalls.Contains(frames.Instruction) || !inlined.Add(frames.Instruction) || frames.Frames.Any(f => f.Variables.Any(usedVariables.Contains)))
+			{
+				return $"the call at instruction {frames.Instruction} cannot have such variables";
+			}
+		}
 		return null;
 	}
 

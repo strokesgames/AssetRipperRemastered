@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
@@ -13,9 +14,10 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// <param name="Start">The first effect that belongs to the other method, or where the call can be if none does.</param>
 /// <param name="End">The first effect behind it.</param>
 /// <param name="Value">What the other method returns, in the terms of the block, or null.</param>
+/// <param name="Frames">The variables of the caller that the code uses for itself.</param>
 /// <param name="UnusedParts">The number of parts of a returned structure that the block does not use.</param>
 /// <param name="IsOpposite">Whether the block only uses the opposite of the <see cref="bool"/> that the other method returns.</param>
-internal sealed record InlinedCode(CalleeMeaning Callee, ImmutableArray<Term> Arguments, int Block, int Start, int End, Term? Value, int UnusedParts = 0, bool IsOpposite = false) : IComparable<InlinedCode>
+internal sealed record InlinedCode(CalleeMeaning Callee, ImmutableArray<Term> Arguments, int Block, int Start, int End, Term? Value, ImmutableArray<CalleeFrame> Frames, int UnusedParts = 0, bool IsOpposite = false) : IComparable<InlinedCode>
 {
 	/// <summary>
 	/// Whether a call explains more than another one: more of the effects, more of the value, and more with fewer arguments. A structure

@@ -146,7 +146,7 @@ internal sealed class RegionMatcher
 			Compare(finder, callee.Method.Blocks[0], block, start, [], []);
 			finder.IsCautious = false;
 			Compare(finder, callee.Method.Blocks[0], block, start, [], []);
-			if (finder.IsComplete && Replace(finder.Arguments, start, hidden) is { } found)
+			if (finder.IsComplete && Replace(finder.Arguments, finder.Variables, start, hidden) is { } found)
 			{
 				return found;
 			}
@@ -233,8 +233,9 @@ internal sealed class RegionMatcher
 	/// <summary>
 	/// Does the callee again on all paths and puts the call into the caller if it does the same.
 	/// </summary>
-	private InlinedRegion? Replace(ImmutableArray<Term> arguments, int start, HiddenMember hidden)
+	private InlinedRegion? Replace(ImmutableArray<Term> arguments, ImmutableArray<int> variables, int start, HiddenMember hidden)
 	{
+		ImmutableArray<CalleeFrame> frames = variables.IsEmpty ? [] : [new CalleeFrame(Target, variables)];
 		EffectRecorder before = Repeat(start);
 		if (!InlinedCodeMatcher.Exist(arguments, before) || !CanCall(before, arguments))
 		{
@@ -248,8 +249,9 @@ internal sealed class RegionMatcher
 		while (paths.MoveNext())
 		{
 			EffectRecorder recorder = Repeat(start);
-			CalleeReplay replay = new(summaries, calls, method.Types, terms, recorder, paths.Conditions, paths.Decide);
-			BlockExitKind? ending = replay.Run(callee, arguments, new Dictionary<int, StructurePlace>(), t => InitializationRules.GetInitializedClass(method.Method, Target) != t, out Term? value);
+			CalleeReplay replay = new(summaries, calls, method.Types, terms, recorder, paths.Conditions, paths.Decide, new KnownFrames(frames, method.Variables));
+			Dictionary<int, StructurePlace> places = InlinedCodeMatcher.CreatePlaces(method, Target, arguments);
+			BlockExitKind? ending = replay.Run(callee, arguments, places, t => InitializationRules.GetInitializedClass(method.Method, Target) != t, out Term? value);
 			if (ending is BlockExitKind.Return && Target.ReturnType.IsBoolean)
 			{
 				// The caller can go on in different ways for true and false.
@@ -257,7 +259,8 @@ internal sealed class RegionMatcher
 			}
 			RegionWalk walk = new(method, block.Index, paths.Conditions);
 			List<Effect> effects = [.. recorder.Effects.Where(e => !RegionWalk.DoesNothing(paths.Conditions, e))];
-			if (ending is null || !walk.Follow(effects))
+			bool isChanged = places.Any(p => p.Value.Value != arguments[p.Key]);
+			if (ending is null || isChanged || !walk.Follow(effects))
 			{
 				return null;
 			}
@@ -279,7 +282,7 @@ internal sealed class RegionMatcher
 		}
 		EffectRecorder changed = Repeat(start);
 		long origin = start < block.Effects.Length ? block.Effects[start].Origin : (long)block.Address;
-		Term? result = changed.Call(origin, Target, arguments, isValue ? CalleeEvidence.InlinedValue : CalleeEvidence.InlinedCode);
+		Term? result = changed.Call(origin, Target, arguments, isValue ? CalleeEvidence.InlinedValue : CalleeEvidence.InlinedCode, frames);
 		RegionEnd region = new(method, block, before, changed, result);
 		if (region.Join(ends) is not { } joined)
 		{

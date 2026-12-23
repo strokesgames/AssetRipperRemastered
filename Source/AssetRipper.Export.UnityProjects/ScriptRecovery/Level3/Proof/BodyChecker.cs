@@ -49,6 +49,7 @@ internal sealed class BodyChecker : IBodyChecker
 
 	private CheckResult Check(LiftedMethod method, GeneratedBody body, InliningOrder? order)
 	{
+		method = DeadFrameStores.Remove(method, body.Witness.Frames.SelectMany(f => f.Frames).SelectMany(f => f.Variables).ToHashSet());
 		CheckResult result = Check(method, body, order, false);
 		if (result.IsAccepted || !body.Witness.InlinedCalls.IsEmpty || !body.Body.Instructions.Any(i => i.Operand is IMethodDescriptor { Name: { } name } && IsAccessorName(name)))
 		{
@@ -77,7 +78,7 @@ internal sealed class BodyChecker : IBodyChecker
 				{
 					continue;
 				}
-				CheckResult result = Check(instance, new GeneratedBody(body.Body, new Witness(witness.CutPoints, witness.Variables, witness.EmptyCalls, inlined)), null);
+				CheckResult result = Check(instance, new GeneratedBody(body.Body, new Witness(witness.CutPoints, witness.Variables, witness.EmptyCalls, inlined, [.. body.Witness.Frames.Where(f => inlined.Contains(f.Instruction))])), null);
 				if (result.IsAccepted || result.Obligation is ProofObligation.AccessibleMembers)
 				{
 					// The names come last, so everything else is shown, and they have been checked with the parameters of the method.

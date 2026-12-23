@@ -34,6 +34,8 @@ internal sealed class CalleeReplay
 	private readonly TermFactory terms;
 	private readonly PathConditions conditions;
 	private readonly Func<Term, bool> decide;
+	private readonly ICalleeFrames? frames;
+	private readonly HashSet<int> active = [];
 	private int blockCount;
 
 	/// <summary>
@@ -46,7 +48,8 @@ internal sealed class CalleeReplay
 	/// <param name="recorder">What the caller has done so far.</param>
 	/// <param name="conditions">What is known on the path of the caller.</param>
 	/// <param name="decide">Chooses the way at a branch of the callee.</param>
-	public CalleeReplay(ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, ITypeLayout? layout, TermFactory terms, EffectRecorder recorder, PathConditions conditions, Func<Term, bool> decide)
+	/// <param name="frames">The variables of the caller that have the place of those of the callees, or null if there are none.</param>
+	public CalleeReplay(ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, ITypeLayout? layout, TermFactory terms, EffectRecorder recorder, PathConditions conditions, Func<Term, bool> decide, ICalleeFrames? frames = null)
 	{
 		this.summaries = summaries;
 		this.calls = calls;
@@ -55,6 +58,7 @@ internal sealed class CalleeReplay
 		this.recorder = recorder;
 		this.conditions = conditions;
 		this.decide = decide;
+		this.frames = frames;
 	}
 
 	/// <summary>
@@ -92,11 +96,24 @@ internal sealed class CalleeReplay
 	private BlockExitKind? Run(CalleeMeaning callee, ImmutableArray<Term> arguments, IReadOnlyDictionary<int, StructurePlace> places, Predicate<ManagedType> isInitialized, int depth, out Term? value)
 	{
 		value = null;
-		LiftedMethod method = callee.Method;
-		if (!method.Variables.IsEmpty)
+		if (callee.Variables.IsEmpty)
+		{
+			return RunBlocks(callee, arguments, places, isInitialized, [], depth, out value);
+		}
+		// While a method runs, nothing else has its variables. After that, the place is free again.
+		if (frames?.Enter(callee.Method) is not { } frame || !frame.All(active.Add))
 		{
 			return null;
 		}
+		BlockExitKind? ending = RunBlocks(callee, arguments, places, isInitialized, frame, depth, out value);
+		active.ExceptWith(frame);
+		return ending;
+	}
+
+	private BlockExitKind? RunBlocks(CalleeMeaning callee, ImmutableArray<Term> arguments, IReadOnlyDictionary<int, StructurePlace> places, Predicate<ManagedType> isInitialized, ImmutableArray<int> frame, int depth, out Term? value)
+	{
+		value = null;
+		LiftedMethod method = callee.Method;
 		LiftedBlock block = method.Blocks[0];
 		ImmutableArray<Term> parameters = [];
 		while (blockCount++ < MaximumBlocks)
@@ -113,6 +130,10 @@ internal sealed class CalleeReplay
 			for (int i = 0; i < parameters.Length; i++)
 			{
 				transfer.Set(block.Parameters[i], parameters[i]);
+			}
+			for (int i = 0; i < frame.Length; i++)
+			{
+				transfer.Set(callee.Variables[i], terms.VariableAddress(frame[i], method.Variables[i].Type));
 			}
 			SetMemory(transfer, callee, places, block, 0);
 			if (!FactsHold(block, transfer, isInitialized))

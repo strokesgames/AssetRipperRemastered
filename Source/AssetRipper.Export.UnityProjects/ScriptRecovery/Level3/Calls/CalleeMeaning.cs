@@ -27,6 +27,11 @@ internal sealed class CalleeMeaning
 	public ImmutableArray<Term> Arguments { get; }
 
 	/// <summary>
+	/// The addresses of the frame variables in the terms of the method.
+	/// </summary>
+	public ImmutableArray<Term> Variables { get; }
+
+	/// <summary>
 	/// For each block, the memory at its start and after each of its effects. An entry is null if the memory is still the one before,
 	/// apart from what the effect has stored.
 	/// </summary>
@@ -41,6 +46,7 @@ internal sealed class CalleeMeaning
 	{
 		Method = method;
 		Arguments = [.. method.Method.ArgumentTypes.Select((t, i) => method.Terms.Argument(i, t))];
+		Variables = [.. method.Variables.Select(v => method.Terms.VariableAddress(v.Index, v.Type))];
 		Memories = [.. method.Blocks.Select(FindMemories)];
 		HashSet<Term> visited = [];
 		foreach (LiftedBlock block in method.Blocks)

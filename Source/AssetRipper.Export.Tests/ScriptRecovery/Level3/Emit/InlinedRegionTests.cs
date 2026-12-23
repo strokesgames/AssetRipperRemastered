@@ -210,6 +210,36 @@ internal class InlinedRegionTests
 	}
 
 	/// <summary>
+	/// <c>bool Equals(object other) { if (pointer == 0) { return other == null; } return other != null; }</c> is the same as <c>GetPointer() == 0</c> if
+	/// the other object is null, but nobody would write that.
+	/// </summary>
+	[Test]
+	public async Task AGetterIsPreferredToAMethodWithoutAReasonForItsArgument()
+	{
+		fixture.Define(handle, "GetPointer", MethodAttributes.Public, Game.Int64, [], (t, r) => r.Load(t.FieldAddress(t.Argument(0, handle), pointer), Game.Int64));
+		ManagedMethod equals = fixture.AddMethod(handle.Definition!, "IsSame", MethodAttributes.Public, Game.Boolean, Game.Model.ObjectType);
+		TermFactory terms = new(EngineLimits.Default);
+		Term other = terms.ZeroExtend(terms.Equal(terms.Argument(1, Game.Model.ObjectType), terms.Constant(0, 64)), 8);
+		Term notOther = terms.ZeroExtend(terms.Not(terms.Equal(terms.Argument(1, Game.Model.ObjectType), terms.Constant(0, 64))), 8);
+		fixture.Meanings[equals] = new CalleeMeaning(Create(equals, terms,
+			Block(equals, terms, 0, [], r => BlockExit.Branch(terms.Truncate(IsPointerSet(terms, r, terms.Argument(0, handle)), 1), new BlockEdge(2, []), new BlockEdge(1, []))),
+			Block(equals, terms, 1, [], r => BlockExit.Return(other)),
+			Block(equals, terms, 2, [], r => BlockExit.Return(notOther))));
+		ManagedMethod method = fixture.AddMethod("Run", Game.Int32, handle);
+		TermFactory own = new(EngineLimits.Default);
+		string source = fixture.Print(Create(method, own,
+			Block(method, own, 0, [], r =>
+			{
+				r.CheckNotNull(0, own.Argument(1, handle));
+				return BlockExit.Branch(own.Truncate(IsPointerSet(own, r, own.Argument(1, handle)), 1), new BlockEdge(2, []), new BlockEdge(1, []));
+			}),
+			Block(method, own, 1, [], r => BlockExit.Return(own.Constant(3, 32))),
+			Block(method, own, 2, [], r => BlockExit.Return(own.Constant(4, 32)))));
+
+		await Assert.That(source).Contains("P_0.GetPointer()").And.DoesNotContain("IsSame");
+	}
+
+	/// <summary>
 	/// <c>IsAlive</c> says more than a getter for the pointer.
 	/// </summary>
 	[Test]

@@ -1,6 +1,7 @@
 using AsmResolver.DotNet;
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 
@@ -12,7 +13,13 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// </remarks>
 internal sealed class InlinedCall : CilInstruction
 {
-	public InlinedCall(CilOpCode opCode, IMethodDescriptor method) : base(opCode, method)
+	/// <summary>
+	/// The variables of the native frame that the code of the method uses.
+	/// </summary>
+	public ImmutableArray<CalleeFrame> Frames { get; }
+
+	public InlinedCall(CilOpCode opCode, IMethodDescriptor method, ImmutableArray<CalleeFrame> frames = default) : base(opCode, method)
 	{
+		Frames = frames.IsDefault ? [] : frames;
 	}
 }

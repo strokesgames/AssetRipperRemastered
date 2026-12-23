@@ -37,7 +37,7 @@ internal sealed class BodyProof
 	private readonly ModelMembers members;
 	private readonly ImmutableArray<ManagedType> locals;
 	private readonly HashSet<int> emptyCalls;
-	private readonly HashSet<int> inlinedCalls;
+	private readonly Dictionary<int, ImmutableArray<CalleeFrame>> inlinedCalls;
 	private readonly IReadOnlySet<ManagedMethod> machineCalls;
 	private readonly bool expandsAccessors;
 	private readonly HashSet<int> visited = [];
@@ -70,7 +70,7 @@ internal sealed class BodyProof
 		members = new ModelMembers(model);
 		locals = [.. body.Body.LocalVariables.Select(l => members.GetType(l.VariableType, method.Method))];
 		emptyCalls = [.. witness.EmptyCalls];
-		inlinedCalls = [.. witness.InlinedCalls];
+		inlinedCalls = witness.InlinedCalls.Distinct().ToDictionary(i => i, i => witness.Frames.FirstOrDefault(f => f.Instruction == i)?.Frames ?? []);
 		machineCalls = inlinedCalls.Count > 0 ? CalleeReplay.FindCalls(method) : ImmutableHashSet<ManagedMethod>.Empty;
 	}
 
@@ -132,7 +132,7 @@ internal sealed class BodyProof
 		EffectRecorder recorder = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
 		IlContext context = new(model, members, layout, terms, recorder);
 		IlState state = CreateState(start, context);
-		IIlExpansion? expansion = expandsAccessors ? new AccessorExpansion(context) : inlinedCalls.Count > 0 ? new WitnessedExpansion(method.Method, context, paths, summaries, order, layout, inlinedCalls, machineCalls) : null;
+		IIlExpansion? expansion = expandsAccessors ? new AccessorExpansion(context) : inlinedCalls.Count > 0 ? new WitnessedExpansion(method, context, paths, summaries, order, layout, inlinedCalls, machineCalls) : null;
 		IlExit exit = new IlEvaluator(context, paths, emptyCalls, expansion).Run(state, cutPoints.Instructions, visited);
 		// This can add conditions to the path, so it comes before everything that uses them.
 		MachineWalk walk = new(method, block.Index, cutPoints, paths, IsEmptyConstructor);

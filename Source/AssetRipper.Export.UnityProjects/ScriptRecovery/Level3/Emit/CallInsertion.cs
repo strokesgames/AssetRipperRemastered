@@ -18,18 +18,21 @@ internal sealed class CallInsertion
 {
 	private readonly TermFactory terms;
 	private readonly ITypeLayout? types;
+	private readonly ImmutableArray<FrameVariable> variables;
 	private readonly LiftedBlock block;
 	private readonly InlinedCode code;
 	private readonly EffectRecorder original;
 	private readonly EffectRecorder changed;
 	private readonly List<Term> loads = [];
 	private readonly Dictionary<Term, Term> values = [];
+	private readonly Dictionary<int, List<(Term Address, ManagedType Type, Term Value)>> outputs = [];
 	private Term? result;
 
 	private CallInsertion(LiftedMethod method, InlinedCode code)
 	{
 		terms = method.Terms;
 		types = method.Types;
+		variables = method.Variables;
 		block = method.Blocks[code.Block];
 		this.code = code;
 		original = new EffectRecorder(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
@@ -109,6 +112,7 @@ internal sealed class CallInsertion
 			{
 				ReadLoads();
 				SetResult();
+				FindOutputs();
 			}
 		}
 		// What the callee has checked needs no check behind the call. The block says so at its start, where nobody asks.
@@ -124,7 +128,7 @@ internal sealed class CallInsertion
 		bool isValue = code.Start == code.End;
 		long origin = code.Start < block.Effects.Length ? block.Effects[code.Start].Origin : 0;
 		ImmutableArray<Term> arguments = [.. code.Arguments.Select(Translate)];
-		result = changed.Call(origin, code.Callee.Method.Method, arguments, isValue ? CalleeEvidence.InlinedValue : CalleeEvidence.InlinedCode);
+		result = changed.Call(origin, code.Callee.Method.Method, arguments, isValue ? CalleeEvidence.InlinedValue : CalleeEvidence.InlinedCode, code.Frames);
 		if (isValue)
 		{
 			SetResult();
@@ -148,8 +152,57 @@ internal sealed class CallInsertion
 		ReadLoads();
 	}
 
+	/// <summary>
+	/// Finds out what the callee leaves in its variables. If the block hands one of them to the next method, it gets the return value there.
+	/// </summary>
+	private void FindOutputs()
+	{
+		foreach (int variable in code.Frames.SelectMany(f => f.Variables))
+		{
+			ManagedType type = variables[variable].Type;
+			Term root = terms.VariableAddress(variable, type);
+			if (type.Kind is not ManagedTypeKind.Struct || types?.GetLeaves(type) is not { } leaves)
+			{
+				continue;
+			}
+			List<(Term, ManagedType, Term)> content = [];
+			foreach (LayoutLeaf leaf in leaves)
+			{
+				Term address = StructureExpressions.GetAddress(terms, root, leaf.Path);
+				Term value = original.Load(address, leaf.Type);
+				if (!CanTranslate(value))
+				{
+					break;
+				}
+				content.Add((address, leaf.Type, Translate(value)));
+			}
+			if (content.Count == leaves.Length)
+			{
+				outputs[variable] = content;
+			}
+		}
+	}
+
+	/// <summary>
+	/// Stores the return value to a variable of the callee, right before something uses the variable.
+	/// </summary>
+	private void StoreOutput(Effect effect)
+	{
+		foreach (Term argument in effect.Arguments)
+		{
+			if (VariableUse.FindVariable(argument) is { } variable && outputs.Remove(variable, out List<(Term Address, ManagedType Type, Term Value)>? content))
+			{
+				foreach ((Term address, ManagedType type, Term value) in content)
+				{
+					changed.Store(effect.Origin, address, type, value);
+				}
+			}
+		}
+	}
+
 	private void RepeatEffect(Effect effect)
 	{
+		StoreOutput(effect);
 		Term? here = EffectRepetition.Repeat(changed, effect, [.. effect.Arguments.Select(Translate)]);
 		EffectRepetition.Repeat(original, effect, effect.Arguments);
 		if (effect.Result is not null)

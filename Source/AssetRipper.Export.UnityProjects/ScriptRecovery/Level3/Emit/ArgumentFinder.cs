@@ -20,6 +20,7 @@ internal sealed class ArgumentFinder
 	private readonly CalleeMeaning callee;
 	private readonly Term?[] found;
 	private readonly Dictionary<(int Argument, int Leaf), Term> leaves = [];
+	private readonly int?[] variables;
 
 	/// <summary>
 	/// Whether to learn nothing from a comparison like <c>a == b</c> as long as both arguments are open, because it looks the same with
@@ -28,14 +29,19 @@ internal sealed class ArgumentFinder
 	public bool IsCautious { get; set; }
 
 	/// <summary>
-	/// Whether every argument is known.
+	/// Whether every argument and every frame variable is known.
 	/// </summary>
-	public bool IsComplete => Enumerable.Range(0, found.Length).All(i => Get(i) is not null);
+	public bool IsComplete => variables.All(v => v is not null) && Enumerable.Range(0, found.Length).All(i => Get(i) is not null);
 
 	/// <summary>
 	/// The arguments. Only meaningful if every one is known.
 	/// </summary>
 	public ImmutableArray<Term> Arguments => [.. Enumerable.Range(0, found.Length).Select(i => Get(i)!)];
+
+	/// <summary>
+	/// The variables of the caller that have the place of those of the callee. Only meaningful if every one is known.
+	/// </summary>
+	public ImmutableArray<int> Variables => [.. variables.Select(v => v!.Value)];
 
 	/// <param name="terms">The factory of the caller.</param>
 	/// <param name="callee">The method.</param>
@@ -44,6 +50,7 @@ internal sealed class ArgumentFinder
 		this.terms = terms;
 		this.callee = callee;
 		found = new Term?[callee.Arguments.Length];
+		variables = new int?[callee.Variables.Length];
 	}
 
 	/// <summary>
@@ -54,6 +61,7 @@ internal sealed class ArgumentFinder
 		ArgumentFinder clone = new(terms, callee);
 		clone.IsCautious = IsCautious;
 		found.CopyTo(clone.found, 0);
+		variables.CopyTo(clone.variables, 0);
 		foreach (((int, int) key, Term leaf) in leaves)
 		{
 			clone.leaves.Add(key, leaf);
@@ -78,6 +86,10 @@ internal sealed class ArgumentFinder
 		for (int i = 0; i < found.Length; i++)
 		{
 			transfer.Set(callee.Arguments[i], found[i] is { IsConstant: true } constant ? constant : terms.Argument(i, callee.Method.Method.ArgumentTypes[i]));
+		}
+		for (int i = 0; i < variables.Length; i++)
+		{
+			transfer.Set(callee.Variables[i], terms.VariableAddress(i, callee.Method.Variables[i].Type));
 		}
 		foreach (Term memory in callee.Memories.SelectMany(m => m).OfType<Term>())
 		{
@@ -111,6 +123,14 @@ internal sealed class ArgumentFinder
 			}
 			return;
 		}
+		if (original.Kind is TermKind.VariableAddress)
+		{
+			if (value.Kind is TermKind.VariableAddress && value.Tag == original.Tag)
+			{
+				variables[(int)original.Value] ??= (int)value.Value;
+			}
+			return;
+		}
 		if (IsStructureLeaf(original))
 		{
 			if (original.Width == value.Width)
@@ -126,11 +146,11 @@ internal sealed class ArgumentFinder
 		}
 		if (original.Kind is TermKind.FloatMultiply && value.IsConstant && original.Arguments is [Term first, Term second])
 		{
-			// The product of a constant argument is one number. This is undone by a division, which can be a little wrong.
+			// The product of a constant argument is one number.
 			(Term operand, Term factor) = first.IsConstant ? (second, first) : (first, second);
-			if (factor.IsConstant && !factor.IsZero)
+			if (factor.IsConstant && FindFactor(value, factor) is { } other)
 			{
-				Compare(operand, terms.FloatOperation(TermKind.FloatDivide, value, terms.Constant(factor.Value, factor.Width)));
+				Compare(operand, other);
 			}
 			return;
 		}
@@ -176,6 +196,34 @@ internal sealed class ArgumentFinder
 		{
 			Compare(original.Arguments[i], value.Arguments[i]);
 		}
+	}
+
+	/// <summary>
+	/// The number that gives a product with a constant. Division undoes a multiplication, but both round, so the numbers next to the quotient
+	/// can be right as well. The source has most likely the one with the fewest digits.
+	/// </summary>
+	private Term? FindFactor(Term product, Term factor)
+	{
+		if (!FloatFacts.TryCompute(TermKind.FloatDivide, product, terms.Constant(factor.Value, factor.Width), out UInt128 quotient))
+		{
+			return null;
+		}
+		Term? best = null;
+		int length = int.MaxValue;
+		for (int distance = -2; distance <= 2; distance++)
+		{
+			Term candidate = terms.Constant(quotient.Equals(UInt128.Zero) ? quotient : (UInt128)((Int128)quotient + distance), product.Width);
+			if (FloatFacts.TryCompute(TermKind.FloatMultiply, candidate, terms.Constant(factor.Value, factor.Width), out UInt128 result) && result == product.Value)
+			{
+				int digits = FloatFacts.GetText(candidate).Length;
+				if (digits < length)
+				{
+					best = candidate;
+					length = digits;
+				}
+			}
+		}
+		return best;
 	}
 
 	/// <summary>
@@ -310,7 +358,7 @@ internal sealed class ArgumentFinder
 			&& original.Width == value.Width
 			&& Equals(original.Tag, value.Tag)
 			&& original.Arguments.Length == value.Arguments.Length
-			&& (original.Value == value.Value || original.Kind is TermKind.Result or TermKind.Memory or TermKind.Symbol);
+			&& (original.Value == value.Value || original.Kind is TermKind.Result or TermKind.Memory or TermKind.Symbol or TermKind.VariableAddress);
 	}
 
 	/// <summary>

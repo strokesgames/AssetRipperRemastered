@@ -32,7 +32,7 @@ internal sealed class ExpressionBuilder
 	private readonly ManagedMethod method;
 	private readonly ITypeLayout? types;
 	private readonly EngineLimits limits;
-	private readonly ImmutableArray<ValueLocal> variables;
+	private readonly ImmutableArray<ValueLocal?> variables;
 	private readonly MemoryExpressions memory;
 	private readonly ElementExpressions elements;
 	private readonly CallExpressions calls;
@@ -89,9 +89,10 @@ internal sealed class ExpressionBuilder
 	/// <param name="lifted">The method.</param>
 	/// <param name="rules">The rules for the method.</param>
 	/// <param name="timeline">The effects of the block.</param>
-	/// <param name="variables">The locals that are variables of the native frame, by the number of the variable.</param>
+	/// <param name="variables">The locals that are variables of the native frame, by the number of the variable. Null for a variable that only
+	/// the code of a callee uses.</param>
 	/// <param name="getDefault">The local in which the default value of a generic parameter is made, or null if there is none.</param>
-	public ExpressionBuilder(ManagedModel model, LiftedMethod lifted, EmissionRules rules, BlockTimeline timeline, ImmutableArray<ValueLocal> variables, Func<ManagedType, ValueLocal>? getDefault = null)
+	public ExpressionBuilder(ManagedModel model, LiftedMethod lifted, EmissionRules rules, BlockTimeline timeline, ImmutableArray<ValueLocal?> variables, Func<ManagedType, ValueLocal>? getDefault = null)
 	{
 		this.getDefault = getDefault;
 		TermFactory terms = lifted.Terms;
@@ -470,7 +471,7 @@ internal sealed class ExpressionBuilder
 	/// </summary>
 	internal ValueLocal GetVariable(Term address)
 	{
-		return variables[(int)address.Value];
+		return variables[(int)address.Value] ?? throw new StubException(StubReason.NotExpressible, "variable of another method");
 	}
 
 	/// <summary>

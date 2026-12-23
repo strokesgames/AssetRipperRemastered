@@ -57,11 +57,17 @@ internal sealed class Witness
 	/// </remarks>
 	public ImmutableArray<int> InlinedCalls { get; }
 
-	public Witness(ImmutableArray<CutPoint> cutPoints, ImmutableArray<VariableBinding> variables, ImmutableArray<int> emptyCalls, ImmutableArray<int> inlinedCalls = default)
+	/// <summary>
+	/// The variables of the native frame that the code of the callees in <see cref="InlinedCalls"/> uses. No IL local stands for them.
+	/// </summary>
+	public ImmutableArray<InlinedFrames> Frames { get; }
+
+	public Witness(ImmutableArray<CutPoint> cutPoints, ImmutableArray<VariableBinding> variables, ImmutableArray<int> emptyCalls, ImmutableArray<int> inlinedCalls = default, ImmutableArray<InlinedFrames> frames = default)
 	{
 		CutPoints = cutPoints;
 		Variables = variables;
 		EmptyCalls = emptyCalls;
 		InlinedCalls = inlinedCalls.IsDefault ? [] : inlinedCalls;
+		Frames = frames.IsDefault ? [] : frames;
 	}
 }

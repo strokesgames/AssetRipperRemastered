@@ -118,7 +118,7 @@ internal sealed class CallExpressions
 	private static CilInstruction CreateInstruction(CilOpCode opCode, Effect call)
 	{
 		IMethodDescriptor operand = MemberReferences.GetOperand(call.Method!);
-		return call.Evidence is CalleeEvidence.InlinedCode or CalleeEvidence.InlinedValue ? new InlinedCall(opCode, operand) : new CilInstruction(opCode, operand);
+		return call.Evidence is CalleeEvidence.InlinedCode or CalleeEvidence.InlinedValue ? new InlinedCall(opCode, operand, call.Frames) : new CilInstruction(opCode, operand);
 	}
 
 	/// <summary>
