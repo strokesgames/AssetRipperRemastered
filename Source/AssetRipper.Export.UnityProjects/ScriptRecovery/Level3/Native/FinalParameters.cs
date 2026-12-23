@@ -98,11 +98,8 @@ internal sealed class FinalParameters
 				parts.AddRange(divided[symbol].Select(p => p with { Location = part.Location }));
 			}
 		}
-		bool hasFlags = parts.Count(p => p.Location.Kind is StateLocationKind.Flag && p.Value.Width == p.Location.Width) == 2;
-		if (!hasFlags)
-		{
-			parts.RemoveAll(p => p.Location.Kind is StateLocationKind.Flag);
-		}
+		// A later block can need only one of the two compared numbers, and the flags are the place where it finds it.
+		bool hasFlags = parts.Any(p => p.Location.Kind is StateLocationKind.Flag);
 		ImmutableArray<Term> nonNull = [.. entry.NonNull.Where(IsComplete).Select(t => terms.Substitute(t, replacements)).Distinct().OrderBy(t => t.Id)];
 		ImmutableArray<Term> conditions = [.. entry.Conditions.Where(IsComplete).Select(t => terms.Substitute(t, replacements)).Where(t => !t.IsConstant).Distinct().OrderBy(t => t.Id)];
 		ImmutableArray<Term> zeros = [.. entry.Zeros.Where(IsComplete).Select(t => terms.Substitute(t, replacements)).Where(t => !t.IsConstant).Distinct().OrderBy(t => t.Id)];

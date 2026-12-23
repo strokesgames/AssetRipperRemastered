@@ -246,6 +246,48 @@ internal class BlockLiftingTests
 			""");
 	}
 
+	/// <summary>
+	/// The number is only in the flags when the ways meet, and the jump looks at nothing but its sign. Parts of numbers are whole bytes.
+	/// </summary>
+	[Test]
+	public async Task FlagsAreKeptIfOnlyAPartOfThemIsNeeded()
+	{
+		await Expect("Battle", "Smaller", c =>
+		{
+			Label other = c.CreateLabel();
+			Label join = c.CreateLabel();
+			Label negative = c.CreateLabel();
+			c.cmp(ecx, edx);
+			c.je(other);
+			c.cmp(ecx, 0);
+			c.jmp(join);
+			c.Label(ref other);
+			c.lea(eax, __dword_ptr[rdx + 7]);
+			c.cmp(eax, 0);
+			c.Label(ref join);
+			c.mov(eax, 1);
+			c.js(negative);
+			c.ret();
+			c.Label(ref negative);
+			c.mov(eax, 2);
+			c.ret();
+		},
+			"""
+			0() []
+			  Branch Equal(arg0, arg1) -> 2() -> 1()
+			1() []
+			  Jump  -> 3(Extract:8[24](arg0))
+			2() []
+			  Jump  -> 3(Extract:8[24]((arg1 + 7)))
+			3(symbol3.0:8 ?) []
+			  Branch Extract[7](symbol3.0) -> 5() -> 4()
+			4() []
+			  Return 1:32
+			5() []
+			  Return 2:32
+			""");
+	}
+
 	[Test]
 	public async Task FlagsOfDifferentWaysAreNotMixed()
 	{

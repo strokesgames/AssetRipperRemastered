@@ -78,7 +78,8 @@ internal sealed class BodyTransplanter(ModuleDefinition target)
 
 		protected override ITypeDefOrRef ImportType(TypeDefinition type)
 		{
-			return Find(type) ?? base.ImportType(type);
+			// The compiler can need a nested type that it did not need the first time, and that has no scope to refer to.
+			return Find(type) ?? (type.DeclaringType is null ? base.ImportType(type) : throw new InvalidOperationException($"no counterpart of {type.FullName}"));
 		}
 
 		protected override ITypeDefOrRef ImportType(TypeReference type)

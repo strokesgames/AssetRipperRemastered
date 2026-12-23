@@ -46,7 +46,7 @@ internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, Imm
 	{
 		TermFactory terms = context.Terms;
 		NativeState state = context.CreateEmptyState();
-		Term? left = null;
+		Term?[] compared = new Term?[2];
 		foreach (IGrouping<StateLocation, KnownPart> group in Parts.GroupBy(p => p.Location))
 		{
 			StateLocation location = group.Key;
@@ -62,13 +62,15 @@ internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, Imm
 				case StateLocationKind.Stack:
 					state.Frame.Initialize(location.Position, value);
 					break;
-				case StateLocationKind.Flag when left is null:
-					left = value;
-					break;
 				case StateLocationKind.Flag:
-					state.Flags = Compare(terms, left, value);
+					compared[location.Position] = value;
 					break;
 			}
+		}
+		if ((compared[0] ?? compared[1]) is { } known)
+		{
+			// Nobody needs a number that is missing here, and every condition that uses it anyway is refused.
+			state.Flags = Compare(terms, compared[0] ?? terms.Undefined(known.Width), compared[1] ?? terms.Undefined(known.Width));
 		}
 		foreach (StackVariable variable in Variables)
 		{
