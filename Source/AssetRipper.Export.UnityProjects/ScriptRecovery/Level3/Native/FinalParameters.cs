@@ -63,6 +63,8 @@ internal sealed class FinalParameters
 		}
 		Dictionary<Term, Term> replacements = new(whole);
 		replacements.Add(terms.Memory(blocks[index].Number, 0), terms.Memory(index, 0));
+		Dictionary<Term, bool> complete = [];
+		Dictionary<Term, bool> partly = [];
 		// Of a place that follows from a parameter, the block needs only what it needs of the parameter.
 		Dictionary<Term, Term> incomplete = new(replacements);
 		foreach (BlockParameter parameter in entry.Parameters)
@@ -82,7 +84,7 @@ internal sealed class FinalParameters
 				{
 					parts.Add(part with { Value = terms.Substitute(part.Value, replacements) });
 				}
-				else if (CanKeep(part.Value, incomplete) && FindDefined(terms.Substitute(part.Value, incomplete)) is { } value)
+				else if (CanKeep(part.Value, incomplete, partly) && FindDefined(terms.Substitute(part.Value, incomplete)) is { } value)
 				{
 					parts.Add(part with { Value = value });
 				}
@@ -108,12 +110,18 @@ internal sealed class FinalParameters
 
 		bool IsComplete(Term term)
 		{
-			return CanKeep(term, replacements);
+			return CanKeep(term, replacements, complete);
 		}
 
-		bool CanKeep(Term term, Dictionary<Term, Term> known)
+		// Terms share their parts, so it matters to look at each of them only once.
+		bool CanKeep(Term term, Dictionary<Term, Term> known, Dictionary<Term, bool> results)
 		{
-			return context.IsPortable(term) || known.ContainsKey(term) || (term.Kind is not TermKind.Symbol && !term.Arguments.IsEmpty && term.Arguments.All(a => CanKeep(a, known)));
+			if (!results.TryGetValue(term, out bool result))
+			{
+				result = context.IsPortable(term) || known.ContainsKey(term) || (term.Kind is not TermKind.Symbol && !term.Arguments.IsEmpty && term.Arguments.All(a => CanKeep(a, known, results)));
+				results.Add(term, result);
+			}
+			return result;
 		}
 	}
 

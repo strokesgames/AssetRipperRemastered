@@ -248,7 +248,7 @@ internal sealed class BlockJoin
 			}
 		}
 		RelateLengths();
-		parameters.RemoveAll(p => !parts.Any(k => Mentions(k.Value, p.Parameter.Symbol)));
+		parameters.RemoveAll(p => !parts.Any(k => TermSearch.Mentions(k.Value, p.Parameter.Symbol)));
 	}
 
 	/// <summary>
@@ -257,7 +257,7 @@ internal sealed class BlockJoin
 	/// </summary>
 	private bool IsMadeFrom(Term[] numbers, Term[] others)
 	{
-		return ways.Length == 1 && numbers[0].Kind is TermKind.Linear && !others[0].IsConstant && others[0].Width <= numbers[0].Width && Mentions(numbers[0], others[0]);
+		return ways.Length == 1 && numbers[0].Kind is TermKind.Linear && !others[0].IsConstant && others[0].Width <= numbers[0].Width && TermSearch.Mentions(numbers[0], others[0]);
 	}
 
 	/// <summary>
@@ -341,11 +341,6 @@ internal sealed class BlockJoin
 			}
 		}
 		return relation is not null && Enumerable.Range(0, ways.Length).All(i => ways[i].AreSame(relation.Apply(terms, counts[i]), values[i])) ? relation : null;
-	}
-
-	private static bool Mentions(Term term, Term wanted)
-	{
-		return term == wanted || term.Arguments.Any(a => Mentions(a, wanted));
 	}
 
 	private Term Extend(Term value, int width, bool isSigned)

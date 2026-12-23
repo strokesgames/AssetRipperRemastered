@@ -69,7 +69,7 @@ internal sealed class BlockReplay
 		foreach (Effect effect in block.Effects)
 		{
 			ImmutableArray<Term> resolved = [.. effect.Arguments.Select(Resolve)];
-			if (tested is not null && effect.Kind is EffectKind.ThrowIf && Mentions(resolved[0], tested))
+			if (tested is not null && effect.Kind is EffectKind.ThrowIf && TermSearch.Mentions(resolved[0], tested))
 			{
 				if (resolved[0] is not { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsInstance or TermKind.FitsArray } isRight] } || isRight.Arguments[0] != tested)
 				{
@@ -126,8 +126,4 @@ internal sealed class BlockReplay
 		values[original] = value;
 	}
 
-	private static bool Mentions(Term term, Term wanted)
-	{
-		return term == wanted || term.Arguments.Any(a => Mentions(a, wanted));
-	}
 }
