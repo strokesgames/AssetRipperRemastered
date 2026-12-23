@@ -108,21 +108,21 @@ internal sealed class SilentDivisions
 		{
 			return null;
 		}
-		List<Instruction> instructions = Decode(code, out bool isComplete);
-		if (!code.IsExact && !instructions.All(i => LeafFunctions.CanContain(i)))
+		List<NativeInstruction> instructions = Decode(code, out bool isComplete);
+		if (!code.IsExact && !instructions.All(i => i.CanBeInLeaf))
 		{
 			return null;
 		}
-		HashSet<ulong> targets = [.. instructions.Where(i => i.Op0Kind is OpKind.NearBranch64).Select(i => i.NearBranchTarget)];
+		HashSet<ulong> targets = [.. instructions.Where(i => i.HasTarget).Select(i => i.NearBranchTarget)];
 		bool canUnwind = false;
 		bool hasDivision = false;
 		SortedSet<ulong> callees = [];
 		for (int i = 0; i < instructions.Count; i++)
 		{
-			Instruction instruction = instructions[i];
-			hasDivision |= instruction.Mnemonic is Mnemonic.Div or Mnemonic.Idiv && !HasConstantDivisor(instructions, i, targets);
+			NativeInstruction instruction = instructions[i];
+			hasDivision |= instruction.IsDivision && !X86ConstantDivisors.Contains(instructions, i, targets);
 			canUnwind |= instruction.FlowControl is FlowControl.IndirectCall;
-			if (instruction.Op0Kind is OpKind.NearBranch64)
+			if (instruction.HasTarget)
 			{
 				ulong target = instruction.NearBranchTarget;
 				canUnwind |= helpers.Find(target) is { } helper && CanThrow(helper.Role);
@@ -139,24 +139,25 @@ internal sealed class SilentDivisions
 	/// <summary>
 	/// Decodes a function from its start to its end, or as far as possible if there is something else in it, such as a jump table.
 	/// </summary>
-	private static List<Instruction> Decode(MethodCode code, out bool isComplete)
+	private static List<NativeInstruction> Decode(MethodCode code, out bool isComplete)
 	{
 		isComplete = true;
-		List<Instruction> instructions = [];
+		List<NativeInstruction> instructions = [];
 		for (int i = 0; i < code.Ranges.Length; i++)
 		{
-			Decoder decoder = Decoder.Create(64, new ByteArrayCodeReader([.. code.Bytes[i]]), code.Ranges[i].Start);
+			InstructionReader reader = InstructionReader.Create(code.Processor, code.Bytes[i], code.Ranges[i].Start);
+			ulong address = code.Ranges[i].Start;
 			ulong lastTarget = 0;
-			while (decoder.IP < code.Ranges[i].End)
+			while (address < code.Ranges[i].End)
 			{
-				Instruction instruction = decoder.Decode();
-				if (instruction.IsInvalid)
+				if (reader.Read(address) is not { } instruction)
 				{
 					isComplete = false;
 					break;
 				}
+				address = instruction.NextIP;
 				instructions.Add(instruction);
-				if (instruction.FlowControl is FlowControl.ConditionalBranch or FlowControl.UnconditionalBranch && instruction.Op0Kind is OpKind.NearBranch64)
+				if (instruction.FlowControl is FlowControl.ConditionalBranch or FlowControl.UnconditionalBranch && instruction.HasTarget)
 				{
 					lastTarget = ulong.Max(lastTarget, code.Ranges[i].Contains(instruction.NearBranchTarget) ? instruction.NearBranchTarget : 0);
 				}
@@ -178,39 +179,5 @@ internal sealed class SilentDivisions
 	{
 		return ThrowBlocks.IsThrow(role) || role is HelperRole.InitializeClass or HelperRole.AllocateObject or HelperRole.AllocateArray
 			or HelperRole.Box or HelperRole.Unbox or HelperRole.CastClass or HelperRole.FindInterfaceMethod;
-	}
-
-	/// <summary>
-	/// Whether the code before a division sets the divisor to a constant for which it never fails.
-	/// </summary>
-	private static bool HasConstantDivisor(List<Instruction> instructions, int index, HashSet<ulong> targets)
-	{
-		Instruction division = instructions[index];
-		if (division.Op0Kind is not OpKind.Register)
-		{
-			return false;
-		}
-		Register divisor = division.Op0Register.GetFullRegister();
-		InstructionInfoFactory informationFactory = new();
-		// A jump into the code between the two could bring another value.
-		for (int i = index - 1; i >= 0 && !targets.Contains(instructions[i + 1].IP); i--)
-		{
-			Instruction instruction = instructions[i];
-			if (instruction.FlowControl is not FlowControl.Next)
-			{
-				return false;
-			}
-			if (informationFactory.GetInfo(instruction).GetUsedRegisters().Any(r => r.Register.GetFullRegister() == divisor && r.Access is not (OpAccess.Read or OpAccess.CondRead)))
-			{
-				// Small constants are often pushed and popped.
-				bool isPopped = instruction.Mnemonic is Mnemonic.Pop && i > 0 && instructions[i - 1].Mnemonic is Mnemonic.Push;
-				Instruction source = isPopped ? instructions[i - 1] : instruction;
-				int operand = isPopped ? 0 : 1;
-				bool isConstant = source.Mnemonic is Mnemonic.Mov or Mnemonic.Push && source.OpCount > operand
-					&& source.GetOpKind(operand) is >= OpKind.Immediate8 and <= OpKind.Immediate32to64;
-				return isConstant && unchecked((int)source.GetImmediate(operand)) is not (0 or -1);
-			}
-		}
-		return false;
 	}
 }

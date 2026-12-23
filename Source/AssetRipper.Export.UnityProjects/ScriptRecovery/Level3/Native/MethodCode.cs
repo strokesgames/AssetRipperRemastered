@@ -1,3 +1,4 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
@@ -33,8 +34,14 @@ internal sealed class MethodCode
 	/// </summary>
 	public bool IsExact { get; }
 
-	public MethodCode(ulong address, ImmutableArray<CodeRange> ranges, ImmutableArray<ImmutableArray<byte>> bytes, bool isExact)
+	/// <summary>
+	/// The processor that the code is for.
+	/// </summary>
+	public NativeProcessor Processor { get; }
+
+	public MethodCode(ulong address, ImmutableArray<CodeRange> ranges, ImmutableArray<ImmutableArray<byte>> bytes, bool isExact, NativeProcessor processor = NativeProcessor.X64)
 	{
+		Processor = processor;
 		Address = address;
 		Ranges = ranges;
 		Bytes = bytes;

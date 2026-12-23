@@ -38,7 +38,7 @@ internal sealed class InterfaceLookup : INativeMemory
 	private readonly HashSet<ulong> joined = [];
 	private readonly Stack<ulong> pending = new();
 	private readonly SortedDictionary<ulong, (ulong Address, NativeState State, InterfacePosition Position, ManagedType Interface)> found = [];
-	private readonly SortedDictionary<ulong, (Instruction Call, NativeState State)> missing = [];
+	private readonly SortedDictionary<ulong, (NativeInstruction Call, NativeState State)> missing = [];
 	private (InterfacePosition Position, ManagedType Interface)? match;
 
 	/// <summary>
@@ -75,7 +75,7 @@ internal sealed class InterfaceLookup : INativeMemory
 	/// code behind the search, one for the way on which the interface is found and one for the other.
 	/// </returns>
 	/// <exception cref="StubException">The code does anything else.</exception>
-	public ImmutableArray<(ulong Address, NativeState State)> Run(NativeState state, in Instruction branch)
+	public ImmutableArray<(ulong Address, NativeState State)> Run(NativeState state, NativeInstruction branch)
 	{
 		Arrive(branch.NearBranchTarget, state);
 		Arrive(branch.NextIP, state);
@@ -89,7 +89,7 @@ internal sealed class InterfaceLookup : INativeMemory
 		}
 		List<(ulong Address, NativeState State)> ways = [];
 		RuntimeValue? entry = null;
-		foreach ((Instruction call, NativeState before) in missing.Values)
+		foreach ((NativeInstruction call, NativeState before) in missing.Values)
 		{
 			Check(ref entry, CallRuntime(call, before));
 			AddWay(ways, call.NextIP, before);
@@ -176,34 +176,33 @@ internal sealed class InterfaceLookup : INativeMemory
 	{
 		NativeState state = states[address].Clone();
 		NativeBlock block = graph.GetBlock(address);
-		foreach (Instruction instruction in block.Instructions)
+		foreach (NativeInstruction instruction in block.Instructions)
 		{
 			switch (instruction.FlowControl)
 			{
 				case FlowControl.Next:
-					X86Semantics.Execute(terms, state, this, instruction);
+					instruction.Execute(terms, state, this);
 					break;
 				case FlowControl.UnconditionalBranch when graph.TryGetInnerTarget(instruction, out ulong target):
 					Arrive(target, state);
 					return;
-				case FlowControl.ConditionalBranch when graph.TryGetInnerTarget(instruction, out ulong target) && instruction.ConditionCode is not ConditionCode.None:
-					Branch(instruction, target, state);
+				case FlowControl.ConditionalBranch when graph.TryGetInnerTarget(instruction, out ulong target) && instruction.GetCondition(terms, state) is { } condition:
+					Branch(instruction, condition, target, state);
 					return;
-				case FlowControl.Call when instruction.Op0Kind is OpKind.NearBranch64:
+				case FlowControl.Call when instruction.HasTarget:
 					missing[instruction.IP] = (instruction, state);
 					return;
 				default:
-					throw Refuse($"with {instruction.Mnemonic}");
+					throw Refuse($"with {instruction.Name}");
 			}
 		}
 		Arrive(block.End, state);
 	}
 
-	private void Branch(in Instruction branch, ulong target, NativeState state)
+	private void Branch(NativeInstruction branch, Term condition, ulong target, NativeState state)
 	{
 		// An earlier visit knew more about the registers and may have seen something else.
 		found.Remove(branch.IP);
-		Term condition = X86Conditions.Get(terms, state.Flags, branch.ConditionCode);
 		if (condition.IsConstant)
 		{
 			Arrive(condition.IsZero ? branch.NextIP : target, state);
@@ -251,7 +250,7 @@ internal sealed class InterfaceLookup : INativeMemory
 	/// Nothing has to be known about the function itself. Whatever takes the place of the entry if the search fails, and gets exactly
 	/// what describes the entry, has to find it.
 	/// </remarks>
-	private RuntimeValue CallRuntime(in Instruction call, NativeState state)
+	private RuntimeValue CallRuntime(NativeInstruction call, NativeState state)
 	{
 		if (services.Methods.HasOwner(call.NearBranchTarget) || services.Helpers.Find(call.NearBranchTarget) is not null and not { Role: HelperRole.FindInterfaceMethod })
 		{
@@ -328,28 +327,19 @@ internal sealed class InterfaceLookup : INativeMemory
 	/// </summary>
 	private bool TryStep(ref ulong address, NativeState state, INativeMemory source)
 	{
-		Instruction instruction = graph.GetBlock(address).Instructions[0];
+		NativeInstruction instruction = graph.GetBlock(address).Instructions[0];
 		if (instruction.FlowControl is FlowControl.UnconditionalBranch && graph.TryGetInnerTarget(instruction, out ulong target))
 		{
 			address = target;
 			return true;
 		}
-		if (instruction.FlowControl is not FlowControl.Next || instruction.HasLockPrefix || MayStore(instruction))
+		if (instruction.FlowControl is not FlowControl.Next || instruction.IsAtomic || instruction.MayStore)
 		{
 			return false;
 		}
-		X86Semantics.Execute(terms, state, source, instruction);
+		instruction.Execute(terms, state, source);
 		address = instruction.NextIP;
 		return true;
-	}
-
-	/// <summary>
-	/// Whether an instruction can write memory. Reading a stack slot back is allowed, pushing is not.
-	/// </summary>
-	private static bool MayStore(in Instruction instruction)
-	{
-		return instruction.Mnemonic is Mnemonic.Push
-			|| (instruction.OpCount > 0 && instruction.Op0Kind is OpKind.Memory && instruction.Mnemonic is not (Mnemonic.Cmp or Mnemonic.Test));
 	}
 
 	/// <summary>

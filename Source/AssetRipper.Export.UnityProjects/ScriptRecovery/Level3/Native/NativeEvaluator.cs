@@ -107,7 +107,7 @@ internal sealed class NativeEvaluator
 				throw new StubException(StubReason.Loop);
 			}
 			NativeBlock block = graph.GetBlock(address);
-			foreach (Instruction instruction in block.Instructions)
+			foreach (NativeInstruction instruction in block.Instructions)
 			{
 				if (instruction.IP != address && context.Separations.Contains(instruction.IP))
 				{
@@ -138,29 +138,29 @@ internal sealed class NativeEvaluator
 	/// <summary>
 	/// Executes an instruction, unless it is a jump or a return.
 	/// </summary>
-	private void Execute(in Instruction instruction)
+	private void Execute(NativeInstruction instruction)
 	{
 		switch (instruction.FlowControl)
 		{
-			case FlowControl.Next when MemoryBarriers.Contains(state, instruction):
+			case FlowControl.Next when instruction.IsMemoryBarrier(state):
 				recorder.MemoryBarrier((long)instruction.IP);
 				state.Flags = NativeFlags.CreateUndefined(terms);
 				break;
-			case FlowControl.Next when instruction.Mnemonic is Mnemonic.Div or Mnemonic.Idiv:
+			case FlowControl.Next when instruction.IsDivision:
 				Divide(instruction);
 				break;
 			case FlowControl.Next:
-				X86Semantics.Execute(terms, state, memory, instruction);
-				if (instruction.Mnemonic is >= Mnemonic.Cmova and <= Mnemonic.Cmovs && instruction.Op0Register.IsGPR64())
+				instruction.Execute(terms, state, memory);
+				if (instruction.ChosenRegister is { } chosen)
 				{
 					// What the method has checked can decide it.
-					state.Write(instruction.Op0Register, idioms.Simplify(state.Read(instruction.Op0Register)));
+					state.Write(chosen, idioms.Simplify(state.Read(chosen)));
 				}
 				break;
-			case FlowControl.Call when instruction.Op0Kind is OpKind.NearBranch64 && IsThrow(instruction.NearBranchTarget):
+			case FlowControl.Call when instruction.HasTarget && IsThrow(instruction.NearBranchTarget):
 				// This ends the block.
 				break;
-			case FlowControl.Call when instruction.Op0Kind is OpKind.NearBranch64:
+			case FlowControl.Call when instruction.HasTarget:
 				Call(instruction.NearBranchTarget, (long)instruction.IP, false);
 				break;
 			case FlowControl.IndirectCall when TryCallIndirectly(instruction, false):
@@ -168,7 +168,7 @@ internal sealed class NativeEvaluator
 			case FlowControl.Call or FlowControl.IndirectCall:
 				throw RefuseIndirect(instruction, StubReason.VirtualCall);
 			case FlowControl.Interrupt or FlowControl.Exception or FlowControl.XbeginXabortXend:
-				throw new StubException(StubReason.ControlFlow, instruction.Mnemonic.ToString());
+				throw new StubException(StubReason.ControlFlow, instruction.Name);
 		}
 	}
 
@@ -181,7 +181,7 @@ internal sealed class NativeEvaluator
 	private ulong Leave(NativeBlock block, out BlockFlow? flow)
 	{
 		flow = null;
-		Instruction last = block.Last;
+		NativeInstruction last = block.Last;
 		switch (last.FlowControl)
 		{
 			case FlowControl.ConditionalBranch:
@@ -191,11 +191,10 @@ internal sealed class NativeEvaluator
 				return resolution.First.Address;
 			case FlowControl.UnconditionalBranch when graph.TryGetInnerTarget(last, out ulong target):
 				return target;
-			case FlowControl.UnconditionalBranch when last.Op0Kind is OpKind.NearBranch64:
+			case FlowControl.UnconditionalBranch when last.HasTarget:
 				flow = ReturnFrom(last.NearBranchTarget, (long)last.IP);
 				return 0;
-			// Some returns have the size of the arguments to remove, which is zero in both calling conventions.
-			case FlowControl.Return when last.OpCount == 0 || last.GetImmediate(0) == 0:
+			case FlowControl.Return when last.IsPlainReturn:
 				entry.CheckRestored(state);
 				flow = Return();
 				return 0;
@@ -205,13 +204,13 @@ internal sealed class NativeEvaluator
 				return 0;
 			case FlowControl.IndirectBranch:
 				throw RefuseIndirect(last, StubReason.JumpTable);
-			case FlowControl.Call when last.Op0Kind is OpKind.NearBranch64 && IsThrow(last.NearBranchTarget):
+			case FlowControl.Call when last.HasTarget && IsThrow(last.NearBranchTarget):
 				flow = Throw((long)last.IP);
 				return 0;
 			case FlowControl.Next or FlowControl.Call or FlowControl.IndirectCall:
 				return block.End;
 			default:
-				throw new StubException(StubReason.UnsupportedInstruction, last.Mnemonic.ToString());
+				throw new StubException(StubReason.UnsupportedInstruction, last.Name);
 		}
 	}
 
@@ -306,9 +305,9 @@ internal sealed class NativeEvaluator
 	/// So a division that can fail is only trusted if there is nothing it could have been moved across, and with Clang not at all.
 	/// </para>
 	/// </remarks>
-	private void Divide(in Instruction instruction)
+	private void Divide(NativeInstruction instruction)
 	{
-		NativeDivision division = X86DivisionSemantics.Execute(new InstructionContext(terms, state, memory, instruction));
+		NativeDivision division = instruction.Divide(terms, state, memory);
 		Term isByZero = division.IsByZero(terms);
 		Term isOverflow = division.IsOverflow(terms);
 		ValueRules.CheckExpressible(isByZero);
@@ -341,9 +340,9 @@ internal sealed class NativeEvaluator
 	/// <summary>
 	/// Refuses a jump or call whose target is computed, after finding out as much as possible about the target.
 	/// </summary>
-	private StubException RefuseIndirect(in Instruction instruction, StubReason reason)
+	private StubException RefuseIndirect(NativeInstruction instruction, StubReason reason)
 	{
-		Term target = new InstructionContext(terms, state, memory, instruction).Read(0);
+		Term target = instruction.ReadTarget(terms, state, memory);
 		if (target.Contains(TermContents.RuntimeValue) && ValueRules.FindRuntimeValue(target) is { Kind: RuntimeValueKind.GlobalVariable })
 		{
 			return new StubException(StubReason.UnknownNativeFunction, "function pointer in a global variable");
@@ -393,9 +392,9 @@ internal sealed class NativeEvaluator
 	/// <summary>
 	/// Calls a method through a pointer, or returns false if nothing is known about the pointer.
 	/// </summary>
-	private bool TryCallIndirectly(in Instruction instruction, bool isTailCall)
+	private bool TryCallIndirectly(NativeInstruction instruction, bool isTailCall)
 	{
-		Term target = new InstructionContext(terms, state, memory, instruction).Read(0);
+		Term target = instruction.ReadTarget(terms, state, memory);
 		if (indirectCalls.Find(target, GetArguments(isTailCall)) is not { } callee)
 		{
 			return false;

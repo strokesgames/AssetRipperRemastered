@@ -72,6 +72,10 @@ internal sealed class CodeCopies
 	/// </summary>
 	private int? GetKey(ulong address)
 	{
+		if (services.Image.Platform.GetProcessor() is not NativeProcessor.X64)
+		{
+			return null;
+		}
 		Span<byte> bytes = stackalloc byte[KeyInstructions * 8];
 		while (!services.Image.TryRead(address, bytes))
 		{
@@ -146,11 +150,13 @@ internal sealed class CodeCopies
 			}
 			return a.Blocks.Zip(b.Blocks).All(p => p.First.Address - first == p.Second.Address - second
 				&& p.First.Instructions.Length == p.Second.Instructions.Length
-				&& p.First.Instructions.Zip(p.Second.Instructions).All(i => AreSame(a, i.First, b, i.Second, depth)));
+				&& p.First.Instructions.Zip(p.Second.Instructions).All(i => i is (X86Instruction x, X86Instruction y) && AreSame(a, x, b, y, depth)));
 		}
 
-		private bool AreSame(ControlFlowGraph a, Instruction first, ControlFlowGraph b, Instruction second, int depth)
+		private bool AreSame(ControlFlowGraph a, X86Instruction firstInstruction, ControlFlowGraph b, X86Instruction secondInstruction, int depth)
 		{
+			Instruction first = firstInstruction.Value;
+			Instruction second = secondInstruction.Value;
 			if (first.Code != second.Code || first.Length != second.Length || first.HasLockPrefix != second.HasLockPrefix
 				|| first.HasRepPrefix != second.HasRepPrefix || first.HasRepnePrefix != second.HasRepnePrefix || first.SegmentPrefix != second.SegmentPrefix)
 			{
@@ -162,8 +168,8 @@ internal sealed class CodeCopies
 				{
 					OpKind.Register => first.GetOpRegister(i) == second.GetOpRegister(i),
 					OpKind.Memory => IsSameMemory(first, second),
-					OpKind.NearBranch64 => a.TryGetInnerTarget(first, out ulong inner)
-						? b.TryGetInnerTarget(second, out ulong otherInner) && inner - a.Address == otherInner - b.Address
+					OpKind.NearBranch64 => a.TryGetInnerTarget(firstInstruction, out ulong inner)
+						? b.TryGetInnerTarget(secondInstruction, out ulong otherInner) && inner - a.Address == otherInner - b.Address
 						: AreSame(first.NearBranchTarget, second.NearBranchTarget, depth + 1),
 					OpKind.NearBranch16 or OpKind.NearBranch32 or OpKind.FarBranch16 or OpKind.FarBranch32 => false,
 					>= OpKind.Immediate8 and <= OpKind.Immediate32to64 => first.GetImmediate(i) == second.GetImmediate(i),

@@ -135,7 +135,7 @@ internal sealed class TypeTestRegion : INativeMemory
 			{
 				return null;
 			}
-			Instruction last = block.Last;
+			NativeInstruction last = block.Last;
 			if (last.FlowControl is not FlowControl.ConditionalBranch)
 			{
 				if (!TryGetNext(block, out address))
@@ -144,11 +144,10 @@ internal sealed class TypeTestRegion : INativeMemory
 				}
 				continue;
 			}
-			if (last.ConditionCode is ConditionCode.None)
+			if (last.GetCondition(terms, state) is not { } condition)
 			{
 				return null;
 			}
-			Term condition = X86Conditions.Get(terms, state.Flags, last.ConditionCode);
 			if (Decide(condition, false, null) is { } isTrue)
 			{
 				address = isTrue ? last.NearBranchTarget : last.NextIP;
@@ -261,12 +260,10 @@ internal sealed class TypeTestRegion : INativeMemory
 	{
 		for (int i = 0; i < MaximumBlocks && graph.FindBlock(address) is { } block && Execute(state, block, true); i++)
 		{
-			Instruction last = block.Last;
+			NativeInstruction last = block.Last;
 			if (last.FlowControl is FlowControl.ConditionalBranch)
 			{
-				return last.ConditionCode is ConditionCode.None
-					? null
-					: FollowTest(state, X86Conditions.Get(terms, state.Flags, last.ConditionCode), last.NearBranchTarget, last.NextIP, isRight);
+				return last.GetCondition(terms, state) is { } condition ? FollowTest(state, condition, last.NearBranchTarget, last.NextIP, isRight) : null;
 			}
 			if (!TryGetNext(block, out address))
 			{
@@ -298,14 +295,14 @@ internal sealed class TypeTestRegion : INativeMemory
 				return new Way([.. entries], helper.Role);
 			}
 			entries.Add((address, state.Clone()));
-			if (graph.FindBlock(address) is not { } block || !block.Instructions.All(IsMove) || !Execute(state, block, false))
+			if (graph.FindBlock(address) is not { } block || !block.Instructions.All(i => i.IsMove) || !Execute(state, block, false))
 			{
 				break;
 			}
-			Instruction last = block.Last;
+			NativeInstruction last = block.Last;
 			if (last.FlowControl is FlowControl.ConditionalBranch)
 			{
-				if (last.ConditionCode is ConditionCode.None || Decide(X86Conditions.Get(terms, state.Flags, last.ConditionCode), isNull, isRight) is not { } isTrue)
+				if (last.GetCondition(terms, state) is not { } condition || Decide(condition, isNull, isRight) is not { } isTrue)
 				{
 					break;
 				}
@@ -320,31 +317,19 @@ internal sealed class TypeTestRegion : INativeMemory
 	}
 
 	/// <summary>
-	/// Whether an instruction only computes with registers and constants, so that executing it never fails.
-	/// </summary>
-	private static bool IsMove(Instruction instruction)
-	{
-		bool usesMemory = instruction.Mnemonic is not (Mnemonic.Lea or Mnemonic.Nop)
-			&& Enumerable.Range(0, instruction.OpCount).Any(i => instruction.GetOpKind(i) is OpKind.Memory);
-		return instruction.FlowControl is FlowControl.ConditionalBranch or FlowControl.UnconditionalBranch
-			|| (!usesMemory && instruction.Mnemonic is Mnemonic.Mov or Mnemonic.Movzx or Mnemonic.Movsx or Mnemonic.Movsxd or Mnemonic.Xor or Mnemonic.Test or Mnemonic.Cmp or Mnemonic.Lea or Mnemonic.Nop
-				or (>= Mnemonic.Cmova and <= Mnemonic.Cmovs) or (>= Mnemonic.Seta and <= Mnemonic.Sets));
-	}
-
-	/// <summary>
 	/// Executes the instructions of a block up to the jump at its end.
 	/// </summary>
 	/// <returns>Whether they do nothing that could be noticed.</returns>
 	private bool Execute(NativeState state, NativeBlock block, bool canCall)
 	{
-		foreach (Instruction instruction in block.Instructions)
+		foreach (NativeInstruction instruction in block.Instructions)
 		{
 			switch (instruction.FlowControl)
 			{
-				case FlowControl.Next when !instruction.HasLockPrefix && instruction.Mnemonic is not (Mnemonic.Div or Mnemonic.Idiv):
-					X86Semantics.Execute(terms, state, this, instruction);
+				case FlowControl.Next when !instruction.IsAtomic && !instruction.IsDivision:
+					instruction.Execute(terms, state, this);
 					break;
-				case FlowControl.Call when canCall && instruction.Op0Kind is OpKind.NearBranch64 && services.Helpers.Find(instruction.NearBranchTarget) is { Role: HelperRole.IsInstance }:
+				case FlowControl.Call when canCall && instruction.HasTarget && services.Helpers.Find(instruction.NearBranchTarget) is { Role: HelperRole.IsInstance }:
 					if (services.TryTestInstance(terms, state) is not { } result)
 					{
 						return false;

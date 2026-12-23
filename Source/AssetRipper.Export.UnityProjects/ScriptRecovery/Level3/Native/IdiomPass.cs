@@ -1,7 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
-using Iced.Intel;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
@@ -51,17 +50,13 @@ internal sealed class IdiomPass
 	/// <param name="state">The state at the branch.</param>
 	/// <param name="branch">The branch.</param>
 	/// <exception cref="StubException">The condition is not understood, or it is a guard that does something unexpected.</exception>
-	public BranchResolution Resolve(NativeState state, in Instruction branch)
+	public BranchResolution Resolve(NativeState state, NativeInstruction branch)
 	{
 		if (++count > terms.Limits.Guards)
 		{
 			throw new StubException(StubReason.PassLimit);
 		}
-		if (branch.ConditionCode is ConditionCode.None || branch.Op0Kind is not OpKind.NearBranch64)
-		{
-			throw new StubException(StubReason.UnsupportedInstruction, branch.Mnemonic.ToString());
-		}
-		Term condition = X86Conditions.Get(terms, state.Flags, branch.ConditionCode);
+		Term condition = branch.GetCondition(terms, state) ?? throw new StubException(StubReason.UnsupportedInstruction, branch.Name);
 		ulong whenTrue = branch.NearBranchTarget;
 		ulong whenFalse = branch.NextIP;
 		if (whenTrue == whenFalse)

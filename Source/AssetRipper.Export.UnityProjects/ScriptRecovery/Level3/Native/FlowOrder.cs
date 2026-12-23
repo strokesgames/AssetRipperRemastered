@@ -130,7 +130,7 @@ internal sealed class FlowOrder
 			return [];
 		}
 		List<ulong> successors = [];
-		Instruction last = block.Last;
+		NativeInstruction last = block.Last;
 		if (last.FlowControl is FlowControl.ConditionalBranch || graph.TryGetInnerTarget(last, out _))
 		{
 			successors.Add(last.NearBranchTarget);

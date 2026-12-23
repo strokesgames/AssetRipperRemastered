@@ -1,6 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
-using Iced.Intel;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
@@ -61,8 +60,8 @@ internal sealed class MetadataGuard : RuntimeRegion
 		return true;
 	}
 
-	protected override bool TryExecute(NativeState state, in Instruction instruction)
+	protected override bool TryExecute(NativeState state, NativeInstruction instruction)
 	{
-		return MemoryBarriers.Contains(state, instruction);
+		return instruction.IsMemoryBarrier(state);
 	}
 }

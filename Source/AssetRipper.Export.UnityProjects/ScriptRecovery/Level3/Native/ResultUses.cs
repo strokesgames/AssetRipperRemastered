@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using Iced.Intel;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
@@ -14,6 +15,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 internal static class ResultUses
 {
 	private const int MaximumInstructions = 24;
+
+	/// <summary>
+	/// The register in which functions return integers and addresses. It has the same number on both processors.
+	/// </summary>
+	private static readonly NativeRegister Result = NativeRegister.General(0);
 
 	/// <summary>
 	/// The first use of the result of a call.
@@ -33,14 +39,13 @@ internal static class ResultUses
 		{
 			return null;
 		}
-		InstructionInfoFactory informationFactory = new();
 		HashSet<ulong> visited = [block.Address];
-		IEnumerable<Instruction> instructions = block.Instructions.SkipWhile(i => i.IP <= call);
+		IEnumerable<NativeInstruction> instructions = block.Instructions.SkipWhile(i => i.IP <= call);
 		for (int count = 0; count < MaximumInstructions;)
 		{
-			foreach (Instruction instruction in instructions)
+			foreach (NativeInstruction instruction in instructions)
 			{
-				if (Find(informationFactory, instruction) is { } use)
+				if (instruction.GetResultUse() is { } use)
 				{
 					return use;
 				}
@@ -48,13 +53,13 @@ internal static class ResultUses
 				{
 					return FromReturn(method.ReturnType);
 				}
-				if (instruction.FlowControl is not (FlowControl.Next or FlowControl.UnconditionalBranch) || IsOverwritten(informationFactory, instruction))
+				if (instruction.FlowControl is not (FlowControl.Next or FlowControl.UnconditionalBranch) || instruction.Writes(Result))
 				{
 					return null;
 				}
 				count++;
 			}
-			Instruction last = block.Last;
+			NativeInstruction last = block.Last;
 			ulong next = graph.TryGetInnerTarget(last, out ulong target) ? target : block.End;
 			if (graph.FindBlock(next) is not { } following || !visited.Add(next))
 			{
@@ -69,63 +74,5 @@ internal static class ResultUses
 	private static ResultUse? FromReturn(ManagedType type)
 	{
 		return type.Kind is ManagedTypeKind.Void or ManagedTypeKind.Struct ? null : new ResultUse(type.Width, type.Kind is ManagedTypeKind.Float, null);
-	}
-
-	private static ResultUse? Find(InstructionInfoFactory informationFactory, in Instruction instruction)
-	{
-		foreach (UsedRegister used in informationFactory.GetInfo(instruction).GetUsedRegisters())
-		{
-			if (used.Access is not (OpAccess.Read or OpAccess.CondRead or OpAccess.ReadWrite or OpAccess.ReadCondWrite))
-			{
-				continue;
-			}
-			if (used.Register is Register.XMM0)
-			{
-				return new ResultUse(GetFloatWidth(instruction.Mnemonic), true, null);
-			}
-			if (used.Register is Register.AL or Register.AX or Register.EAX or Register.RAX)
-			{
-				// Clang copies 32 bits even if only some of them have a meaning.
-				bool isCopy = instruction.Mnemonic is Mnemonic.Mov && instruction.Op0Kind is OpKind.Register && used.Register is Register.EAX;
-				return isCopy ? null : new ResultUse(used.Register.GetSize() * 8, false, instruction.Mnemonic switch
-				{
-					Mnemonic.Movsx or Mnemonic.Movsxd or Mnemonic.Cdqe or Mnemonic.Cwde => true,
-					Mnemonic.Movzx => false,
-					_ => null,
-				});
-			}
-		}
-		return null;
-	}
-
-	/// <summary>
-	/// Whether the register for results has another value after an instruction.
-	/// </summary>
-	private static bool IsOverwritten(InstructionInfoFactory informationFactory, in Instruction instruction)
-	{
-		foreach (UsedRegister used in informationFactory.GetInfo(instruction).GetUsedRegisters())
-		{
-			if (used.Register.GetFullRegister() is Register.RAX && used.Access is OpAccess.Write or OpAccess.CondWrite)
-			{
-				return true;
-			}
-		}
-		return false;
-	}
-
-	/// <summary>
-	/// The size of the number that an instruction reads, or zero if it could be any.
-	/// </summary>
-	private static int GetFloatWidth(Mnemonic mnemonic)
-	{
-		string name = mnemonic.ToString();
-		if (name.StartsWith("Cvt", StringComparison.Ordinal))
-		{
-			// The type that a conversion reads comes first.
-			return name.StartsWith("Cvtss", StringComparison.Ordinal) || name.StartsWith("Cvttss", StringComparison.Ordinal) ? 32
-				: name.StartsWith("Cvtsd", StringComparison.Ordinal) || name.StartsWith("Cvttsd", StringComparison.Ordinal) ? 64
-				: 0;
-		}
-		return name.EndsWith("ss", StringComparison.OrdinalIgnoreCase) ? 32 : name.EndsWith("sd", StringComparison.OrdinalIgnoreCase) ? 64 : 0;
 	}
 }

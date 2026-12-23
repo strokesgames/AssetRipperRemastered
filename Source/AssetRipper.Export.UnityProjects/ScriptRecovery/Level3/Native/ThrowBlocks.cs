@@ -1,3 +1,4 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using Iced.Intel;
 
@@ -19,7 +20,6 @@ internal sealed class ThrowBlocks
 {
 	private readonly LifterServices services;
 	private readonly ControlFlowGraph graph;
-	private readonly InstructionInfoFactory informationFactory = new();
 
 	public ThrowBlocks(LifterServices services, ControlFlowGraph graph)
 	{
@@ -33,11 +33,11 @@ internal sealed class ThrowBlocks
 	public RuntimeHelper? Find(ulong address)
 	{
 		HashSet<ulong> visited = [];
-		HashSet<Register> created = [];
+		HashSet<NativeRegister> created = [];
 		while (visited.Add(address) && graph.FindBlock(address) is { } block)
 		{
-			Instruction last = block.Last;
-			foreach (Instruction instruction in block.Instructions)
+			NativeInstruction last = block.Last;
+			foreach (NativeInstruction instruction in block.Instructions)
 			{
 				// A call that returns does not end a block, so there can be others before the last instruction.
 				bool isEnd = instruction.IP == last.IP && last.FlowControl is not FlowControl.Next;
@@ -47,9 +47,9 @@ internal sealed class ThrowBlocks
 				}
 				if (created.Count == 0 && IsCreation(instruction))
 				{
-					created.Add(Register.RAX);
+					created.Add(services.Convention.Registers.Result);
 				}
-				else if (instruction.FlowControl is not FlowControl.Next || HasEffect(instruction))
+				else if (instruction.FlowControl is not FlowControl.Next || instruction.HasEffect)
 				{
 					return null;
 				}
@@ -66,7 +66,7 @@ internal sealed class ThrowBlocks
 				case FlowControl.UnconditionalBranch when graph.TryGetInnerTarget(last, out ulong target):
 					address = target;
 					break;
-				case FlowControl.Call or FlowControl.UnconditionalBranch when last.Op0Kind is OpKind.NearBranch64:
+				case FlowControl.Call or FlowControl.UnconditionalBranch when last.HasTarget:
 					return services.Helpers.Find(last.NearBranchTarget) is { NeverReturns: true } helper && IsThrow(helper.Role) ? GetThrown(helper, created) : null;
 				default:
 					return null;
@@ -78,38 +78,32 @@ internal sealed class ThrowBlocks
 	/// <summary>
 	/// What a call at the end throws: what its helper says, or the exception that was created before.
 	/// </summary>
-	private RuntimeHelper? GetThrown(RuntimeHelper helper, HashSet<Register> created)
+	private RuntimeHelper? GetThrown(RuntimeHelper helper, HashSet<NativeRegister> created)
 	{
 		return created.Count == 0 ? helper
-			: helper.Role is HelperRole.Throw && created.Any(r => r == services.GetHelperRegister(0)) ? helper with { Role = HelperRole.ThrowArrayTypeMismatch }
+			: helper.Role is HelperRole.Throw && created.Contains(services.GetHelperRegister(0)) ? helper with { Role = HelperRole.ThrowArrayTypeMismatch }
 			: null;
 	}
 
 	/// <summary>
 	/// Whether an instruction creates the exception for an object that does not fit into an array.
 	/// </summary>
-	private bool IsCreation(in Instruction instruction)
+	private bool IsCreation(NativeInstruction instruction)
 	{
-		return instruction.FlowControl is FlowControl.Call && instruction.Op0Kind is OpKind.NearBranch64
+		return instruction.FlowControl is FlowControl.Call && instruction.HasTarget
 			&& services.Helpers.Find(instruction.NearBranchTarget) is { Role: HelperRole.CreateArrayTypeMismatch, NeverReturns: false };
 	}
 
 	/// <summary>
 	/// Keeps track of the registers that hold the new exception.
 	/// </summary>
-	private void FollowMove(in Instruction instruction, HashSet<Register> created)
+	private static void FollowMove(NativeInstruction instruction, HashSet<NativeRegister> created)
 	{
-		bool isCopy = instruction.Mnemonic is Mnemonic.Mov && instruction.Op0Kind is OpKind.Register && instruction.Op1Kind is OpKind.Register && created.Contains(instruction.Op1Register);
-		foreach (UsedRegister register in informationFactory.GetInfo(instruction).GetUsedRegisters())
-		{
-			if (register.Access is not (OpAccess.Read or OpAccess.CondRead or OpAccess.NoMemAccess))
-			{
-				created.Remove(register.Register.GetFullRegister());
-			}
-		}
+		bool isCopy = instruction.TryGetCopy(out NativeRegister target, out NativeRegister source) && created.Contains(source);
+		created.RemoveWhere(instruction.Writes);
 		if (isCopy)
 		{
-			created.Add(instruction.Op0Register);
+			created.Add(target);
 		}
 	}
 
@@ -120,25 +114,5 @@ internal sealed class ThrowBlocks
 	{
 		return role is HelperRole.Throw or HelperRole.ThrowNullReference or HelperRole.ThrowIndexOutOfRange or HelperRole.ThrowDivideByZero
 			or HelperRole.ThrowOverflow or HelperRole.ThrowInvalidCast or HelperRole.ThrowArrayTypeMismatch;
-	}
-
-	/// <summary>
-	/// Whether an instruction can change memory outside the stack or fail by itself.
-	/// </summary>
-	private bool HasEffect(in Instruction instruction)
-	{
-		if (instruction.HasLockPrefix || instruction.Mnemonic is Mnemonic.Div or Mnemonic.Idiv)
-		{
-			return true;
-		}
-		foreach (UsedMemory memory in informationFactory.GetInfo(instruction).GetUsedMemory())
-		{
-			bool isRead = memory.Access is OpAccess.Read or OpAccess.CondRead or OpAccess.NoMemAccess;
-			if (!isRead && memory.Base is not Register.RSP)
-			{
-				return true;
-			}
-		}
-		return false;
 	}
 }

@@ -80,14 +80,14 @@ internal abstract class RuntimeRegion : INativeMemory
 			}
 			NativeBlock block = graph.GetBlock(address);
 			address = block.End;
-			foreach (Instruction instruction in block.Instructions)
+			foreach (NativeInstruction instruction in block.Instructions)
 			{
 				if (instruction.FlowControl is FlowControl.UnconditionalBranch && graph.TryGetInnerTarget(instruction, out ulong target))
 				{
 					address = target;
 					continue;
 				}
-				NativeState before = instruction.OpCount > 0 && instruction.Op0Kind is OpKind.Memory ? inner.Clone() : inner;
+				NativeState before = instruction.MayStore ? inner.Clone() : inner;
 				Execute(inner, instruction);
 				if (refused is not null)
 				{
@@ -144,12 +144,12 @@ internal abstract class RuntimeRegion : INativeMemory
 	/// <summary>
 	/// Executes an instruction that no other part of a method may contain, or returns false.
 	/// </summary>
-	protected virtual bool TryExecute(NativeState state, in Instruction instruction)
+	protected virtual bool TryExecute(NativeState state, NativeInstruction instruction)
 	{
 		return false;
 	}
 
-	private void Execute(NativeState state, in Instruction instruction)
+	private void Execute(NativeState state, NativeInstruction instruction)
 	{
 		if (TryExecute(state, instruction))
 		{
@@ -158,9 +158,9 @@ internal abstract class RuntimeRegion : INativeMemory
 		switch (instruction.FlowControl)
 		{
 			case FlowControl.Next:
-				X86Semantics.Execute(Terms, state, this, instruction);
+				instruction.Execute(Terms, state, this);
 				break;
-			case FlowControl.Call when instruction.Op0Kind is OpKind.NearBranch64
+			case FlowControl.Call when instruction.HasTarget
 				&& Services.Helpers.Find(instruction.NearBranchTarget) is { } helper && TryCall(instruction.IP, helper.Role, Services.GetHelperArgument(state, 0)):
 				Services.Clobber(Terms, state, 0);
 				break;
@@ -168,7 +168,7 @@ internal abstract class RuntimeRegion : INativeMemory
 				refused = "a call";
 				break;
 			default:
-				refused = instruction.Mnemonic.ToString();
+				refused = instruction.Name;
 				break;
 		}
 	}

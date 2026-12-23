@@ -1,5 +1,4 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
-using Iced.Intel;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
@@ -53,8 +52,8 @@ internal sealed class WriteBarrierCopy : RuntimeRegion
 		return true;
 	}
 
-	protected override bool TryExecute(NativeState state, in Instruction instruction)
+	protected override bool TryExecute(NativeState state, NativeInstruction instruction)
 	{
-		return marks.TryExecute(state, this, instruction);
+		return instruction is X86Instruction x86 && marks.TryExecute(state, this, x86.Value);
 	}
 }

@@ -1,7 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using Iced.Intel;
 using System.Collections.Immutable;
-using System.Runtime.InteropServices;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
@@ -17,8 +16,7 @@ internal sealed class ControlFlowGraph
 	private readonly SortedDictionary<ulong, NativeBlock> blocks = [];
 	private readonly Dictionary<ulong, StubReason> problems = [];
 	private readonly MethodCode code;
-	private readonly ByteArrayCodeReader[] readers;
-	private readonly Decoder[] decoders;
+	private readonly InstructionReader[] readers;
 	private readonly Func<ulong, bool> isFunction;
 	private readonly Func<ulong, bool> neverReturns;
 
@@ -49,21 +47,20 @@ internal sealed class ControlFlowGraph
 		this.code = code;
 		this.isFunction = isFunction;
 		this.neverReturns = neverReturns;
-		readers = [.. code.Bytes.Select(b => new ByteArrayCodeReader(ImmutableCollectionsMarshal.AsArray(b) ?? []))];
-		decoders = [.. readers.Select(r => Decoder.Create(64, r))];
-		List<Instruction> instructions = [];
+		readers = [.. code.Bytes.Select((b, i) => InstructionReader.Create(code.Processor, b, code.Ranges[i].Start))];
+		List<NativeInstruction> instructions = [];
 		HashSet<ulong> decoded = [];
 		HashSet<ulong> leaders = [code.Address];
 		Stack<ulong> pending = new([code.Address]);
 		while (pending.TryPop(out ulong address))
 		{
-			while (!decoded.Contains(address) && TryDecode(address, out Instruction instruction))
+			while (!decoded.Contains(address) && TryDecode(address, out NativeInstruction? instruction))
 			{
 				if (instructions.Count >= limits.Instructions)
 				{
 					throw new StubException(StubReason.CodeSizeLimit);
 				}
-				if (!code.IsExact && !LeafFunctions.CanContain(instruction))
+				if (!code.IsExact && !instruction.CanBeInLeaf)
 				{
 					// The information is missing, and with it perhaps a handler.
 					throw new StubException(StubReason.UnknownUnwindInformation, "not a leaf function");
@@ -129,10 +126,10 @@ internal sealed class ControlFlowGraph
 	/// <summary>
 	/// The address a jump leads to if that is part of the method. A jump to anywhere else leaves the method.
 	/// </summary>
-	public bool TryGetInnerTarget(in Instruction jump, out ulong target)
+	public bool TryGetInnerTarget(NativeInstruction jump, out ulong target)
 	{
 		target = 0;
-		if (jump.FlowControl is not (FlowControl.ConditionalBranch or FlowControl.UnconditionalBranch) || jump.Op0Kind is not OpKind.NearBranch64)
+		if (jump.FlowControl is not (FlowControl.ConditionalBranch or FlowControl.UnconditionalBranch) || !jump.HasTarget)
 		{
 			return false;
 		}
@@ -140,19 +137,17 @@ internal sealed class ControlFlowGraph
 		return FindRange(target) >= 0 && (code.IsExact || target == code.Address || !isFunction(target));
 	}
 
-	private bool TryDecode(ulong address, out Instruction instruction)
+	private bool TryDecode(ulong address, [NotNullWhen(true)] out NativeInstruction? instruction)
 	{
 		int range = FindRange(address);
 		if (range < 0)
 		{
-			instruction = default;
+			instruction = null;
 			problems[address] = StubReason.JumpOutOfMethod;
 			return false;
 		}
-		readers[range].Position = (int)(address - code.Ranges[range].Start);
-		decoders[range].IP = address;
-		decoders[range].Decode(out instruction);
-		if (instruction.IsInvalid)
+		instruction = readers[range].Read(address);
+		if (instruction is null)
 		{
 			problems[address] = StubReason.UndecodableCode;
 			return false;
@@ -175,20 +170,20 @@ internal sealed class ControlFlowGraph
 	/// <summary>
 	/// Whether the instruction behind another one is not reached from there: after a jump, a return and a call that never comes back.
 	/// </summary>
-	public bool IsEnd(in Instruction instruction)
+	public bool IsEnd(NativeInstruction instruction)
 	{
 		return instruction.FlowControl switch
 		{
 			FlowControl.Next or FlowControl.ConditionalBranch or FlowControl.IndirectCall => false,
-			FlowControl.Call => instruction.Op0Kind is OpKind.NearBranch64 && neverReturns(instruction.NearBranchTarget),
+			FlowControl.Call => instruction.HasTarget && neverReturns(instruction.NearBranchTarget),
 			_ => true,
 		};
 	}
 
-	private void CreateBlocks(List<Instruction> instructions, HashSet<ulong> leaders)
+	private void CreateBlocks(List<NativeInstruction> instructions, HashSet<ulong> leaders)
 	{
-		ImmutableArray<Instruction>.Builder current = ImmutableArray.CreateBuilder<Instruction>();
-		foreach (Instruction instruction in instructions)
+		ImmutableArray<NativeInstruction>.Builder current = ImmutableArray.CreateBuilder<NativeInstruction>();
+		foreach (NativeInstruction instruction in instructions)
 		{
 			ulong address = instruction.IP;
 			if (current.Count > 0)
@@ -210,7 +205,7 @@ internal sealed class ControlFlowGraph
 		AddBlock(current);
 	}
 
-	private void AddBlock(ImmutableArray<Instruction>.Builder instructions)
+	private void AddBlock(ImmutableArray<NativeInstruction>.Builder instructions)
 	{
 		if (instructions.Count > 0)
 		{

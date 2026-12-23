@@ -102,7 +102,7 @@ internal class ControlFlowGraphTests
 
 		ControlFlowGraph exact = Create(Assemble, true);
 		ControlFlowGraph open = Create(Assemble, false);
-		Instruction jump = exact.GetBlock(CodeAddress).Last;
+		NativeInstruction jump = exact.GetBlock(CodeAddress).Last;
 
 		using (Assert.Multiple())
 		{

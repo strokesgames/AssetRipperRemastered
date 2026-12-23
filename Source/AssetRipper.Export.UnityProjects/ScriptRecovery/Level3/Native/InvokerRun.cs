@@ -29,7 +29,7 @@ internal sealed class InvokerRun : INativeMemory
 	/// <summary>
 	/// The instruction of that call. If it is a jump, the method returns directly to the caller of the function.
 	/// </summary>
-	public Instruction Call { get; private set; }
+	public NativeInstruction Call { get; private set; } = null!;
 
 	/// <summary>
 	/// Prepares a run.
@@ -80,7 +80,7 @@ internal sealed class InvokerRun : INativeMemory
 			}
 			bool isJump = instruction.FlowControl is FlowControl.IndirectBranch;
 			int calleeStackPointer = way.State.GetStackPointer() - (isJump ? 0 : state.Registers.ReturnAddressSize);
-			Term target = new InstructionContext(terms, way.State, this, instruction).Read(0);
+			Term target = instruction.ReadTarget(terms, way.State, this);
 			IndirectCallee? callee = indirectCalls.Find(target, new CallArguments(terms, way.State, memory, calleeStackPointer));
 			if (callee is null || (isJump && way.State.GetStackPointer() != stackPointer))
 			{
@@ -106,7 +106,7 @@ internal sealed class InvokerRun : INativeMemory
 	public void Finish(NativeState state)
 	{
 		int stackPointer = State.GetStackPointer();
-		if (Follow(Call.NextIP, state) is not { FlowControl: FlowControl.Return, OpCount: 0 } || state.GetStackPointer() < stackPointer)
+		if (Follow(Call.NextIP, state) is not { IsPlainReturn: true } || state.GetStackPointer() < stackPointer)
 		{
 			throw new StubException(StubReason.VirtualCall, "function that does more than a call");
 		}
@@ -132,19 +132,19 @@ internal sealed class InvokerRun : INativeMemory
 	/// Executes instructions up to one that needs a decision.
 	/// </summary>
 	/// <returns>A conditional branch, a call or jump through a pointer or a return, or null if there is anything else.</returns>
-	private Instruction? Follow(ulong address, NativeState state)
+	private NativeInstruction? Follow(ulong address, NativeState state)
 	{
 		HashSet<ulong> visited = [];
 		while (visited.Add(address))
 		{
 			NativeBlock block = graph.GetBlock(address);
 			address = block.End;
-			foreach (Instruction instruction in block.Instructions)
+			foreach (NativeInstruction instruction in block.Instructions)
 			{
 				switch (instruction.FlowControl)
 				{
 					case FlowControl.Next:
-						X86Semantics.Execute(terms, state, this, instruction);
+						instruction.Execute(terms, state, this);
 						break;
 					case FlowControl.UnconditionalBranch when graph.TryGetInnerTarget(instruction, out ulong target):
 						address = target;
@@ -159,10 +159,10 @@ internal sealed class InvokerRun : INativeMemory
 		return null;
 	}
 
-	private bool TrySearch(NativeState state, in Instruction branch, out ImmutableArray<(ulong Address, NativeState State)> ends)
+	private bool TrySearch(NativeState state, NativeInstruction branch, out ImmutableArray<(ulong Address, NativeState State)> ends)
 	{
 		ends = [];
-		if (branch.ConditionCode is ConditionCode.None || !InterfaceLookup.IsStart(X86Conditions.Get(terms, state.Flags, branch.ConditionCode)))
+		if (branch.GetCondition(terms, state) is not { } condition || !InterfaceLookup.IsStart(condition))
 		{
 			return false;
 		}

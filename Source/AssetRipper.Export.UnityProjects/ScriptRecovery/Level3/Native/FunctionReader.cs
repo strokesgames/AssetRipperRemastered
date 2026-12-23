@@ -81,7 +81,7 @@ internal sealed class FunctionReader
 			}
 			parts.Add(ImmutableCollectionsMarshal.AsImmutableArray(bytes));
 		}
-		code = new MethodCode(address, entry.Ranges, parts.ToImmutable(), true);
+		code = new MethodCode(address, entry.Ranges, parts.ToImmutable(), true, image.Platform.GetProcessor());
 		return null;
 	}
 
