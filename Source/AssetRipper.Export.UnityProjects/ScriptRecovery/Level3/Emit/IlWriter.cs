@@ -39,7 +39,7 @@ internal sealed class IlWriter : IBodyWriter
 		List<int> emptyCalls = [];
 		CutPoint[] cutPoints = new CutPoint[plan.Blocks.Length];
 		ImmutableArray<CilInstructionLabel> labels = [.. plan.Blocks.Select(_ => new CilInstructionLabel())];
-		EmissionRules rules = new(model, access, plan.Method.Method);
+		EmissionRules rules = plan.Rules ?? new(model, access, plan.Method.Method);
 		ImmutableArray<ValueLocal> variables = [.. plan.Variables.OrderBy(b => b.Variable).Select(b => locals[b.Local])];
 		for (int i = 0; i < plan.Order.Length; i++)
 		{

@@ -25,6 +25,15 @@ internal interface IIlExpansion
 	IlExit? Evaluate(IlState caller, int index, ManagedMethod method, ImmutableArray<Term> arguments, Func<IlState, IlExit> evaluate);
 
 	/// <summary>
+	/// Makes a structure with a constructor whose code is known.
+	/// </summary>
+	/// <param name="index">The index of the instruction.</param>
+	/// <param name="constructor">The constructor.</param>
+	/// <param name="arguments">The IL arguments without the object.</param>
+	/// <returns>The structure, or null if the constructor has to fill a variable.</returns>
+	Term? Construct(int index, ManagedMethod constructor, ImmutableArray<Term> arguments);
+
+	/// <summary>
 	/// Creates a variable for the structure that a constructor fills.
 	/// </summary>
 	/// <returns>The address of the variable.</returns>

@@ -14,6 +14,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 internal sealed class CalleeMeaning
 {
 	private readonly HashSet<object> members = [];
+	private readonly ILookup<Term, Term> loads;
 
 	/// <summary>
 	/// The method and its blocks. The terms belong to a factory of their own.
@@ -68,6 +69,15 @@ internal sealed class CalleeMeaning
 				FindMembers(block.Exit.Value, visited);
 			}
 		}
+		loads = visited.Where(t => t.Kind is TermKind.Load).ToLookup(t => t.Arguments[0]);
+	}
+
+	/// <summary>
+	/// The values that the method reads from a memory.
+	/// </summary>
+	public IEnumerable<Term> GetLoads(Term memory)
+	{
+		return loads[memory];
 	}
 
 	private ImmutableArray<Term?> FindMemories(LiftedBlock block)

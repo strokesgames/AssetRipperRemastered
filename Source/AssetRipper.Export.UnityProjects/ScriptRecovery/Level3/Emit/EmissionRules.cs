@@ -1,7 +1,9 @@
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 
@@ -13,6 +15,7 @@ internal sealed class EmissionRules
 	private readonly ManagedModel model;
 	private readonly IAccessRules access;
 	private readonly ManagedMethod method;
+	private readonly StructureConstructors? constructors;
 
 	/// <summary>
 	/// Whether the method is a constructor of a class.
@@ -25,8 +28,10 @@ internal sealed class EmissionRules
 	/// <param name="model">The model of the game.</param>
 	/// <param name="access">Which members the method can name.</param>
 	/// <param name="method">The method whose body is written.</param>
-	public EmissionRules(ManagedModel model, IAccessRules access, ManagedMethod method)
+	/// <param name="constructors">Finds constructors of structures, or null if structures are only filled field by field.</param>
+	public EmissionRules(ManagedModel model, IAccessRules access, ManagedMethod method, StructureConstructors? constructors = null)
 	{
+		this.constructors = constructors;
 		this.model = model;
 		this.access = access;
 		this.method = method;
@@ -118,6 +123,14 @@ internal sealed class EmissionRules
 		{
 			return false;
 		}
+	}
+
+	/// <summary>
+	/// The constructor calls that the source could have for a structure, the best one first.
+	/// </summary>
+	public IEnumerable<(ManagedMethod Constructor, ImmutableArray<Term> Arguments)> FindConstructors(TermFactory terms, ITypeLayout types, Term structure, ManagedType type)
+	{
+		return constructors?.Find(method, terms, types, structure, type) ?? [];
 	}
 
 	/// <summary>

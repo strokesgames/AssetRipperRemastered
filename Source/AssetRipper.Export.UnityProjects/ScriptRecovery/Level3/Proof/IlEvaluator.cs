@@ -23,7 +23,7 @@ internal sealed class IlEvaluator
 	/// <summary>
 	/// No method has that many variables, so the numbers behind it are free for locals that the machine code does not have in memory.
 	/// </summary>
-	private const int PrivateVariableStart = 0x100000;
+	internal const int PrivateVariableStart = 0x100000;
 
 	private readonly IlContext context;
 	private readonly IIlDecisions decisions;

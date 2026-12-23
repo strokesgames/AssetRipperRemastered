@@ -224,6 +224,29 @@ internal class BodyComparerTests
 	}
 
 	/// <summary>
+	/// The constructor of a structure only sees the structure, so a store can be on either side of it.
+	/// </summary>
+	[Test]
+	public async Task AStoreCanBeOnTheOtherSideOfAConstructor()
+	{
+		FieldDefinition position = game.FindField("Unit", "position").Definition;
+		TypeDefinition point = game.Point.Definition!;
+		MethodDefinition constructor = new(".ctor", MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RuntimeSpecialName, MethodSignature.CreateInstance(game.Scripts.CorLibTypeFactory.Void, [game.Scripts.CorLibTypeFactory.Int32]));
+		point.Methods.Add(constructor);
+		SetBody(constructor, new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Stfld, game.FindField("Point", "X").Definition), new(CilOpCodes.Ret));
+		ManagedMethod method = samples.AddMethod("Place", GetVoid(), game.Unit);
+		CilInstruction[] use = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, GetHealth), new(CilOpCodes.Pop)];
+		CilInstruction[] health = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Stfld, Health)];
+
+		await Expect(BodyComparison.Equivalent, method, [], [.. use, .. health, .. Create(3)], [.. use, .. Create(3)[..^1], .. health, new(CilOpCodes.Ret)]);
+
+		CilInstruction[] Create(int number)
+		{
+			return [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4, number), new(CilOpCodes.Newobj, constructor), new(CilOpCodes.Stfld, position), new(CilOpCodes.Ret)];
+		}
+	}
+
+	/// <summary>
 	/// What a method reads through a reference to the variable must be the same.
 	/// </summary>
 	[Test]

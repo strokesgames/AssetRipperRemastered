@@ -85,9 +85,9 @@ internal sealed class InlinedCodeMatcher
 		TermFactory terms = new(original.Terms.Limits);
 		LiftedBlock entry = new(0, original.Blocks[0].Address, [], EntryFacts.GetNonNull(original.Method, terms), EntryFacts.GetInitializedClasses(original.Method), [], BlockExit.Return(null));
 		EffectRecorder recorder = new(terms, 0, entry.KnownNonNull, entry.InitializedClasses);
-		CalleeReplay replay = new(summaries, calls, terms, recorder, new PathConditions(terms), c => throw new StubException(StubReason.ControlFlow));
+		CalleeReplay replay = new(summaries, calls, original.Types, terms, recorder, new PathConditions(terms), c => throw new StubException(StubReason.ControlFlow));
 		ImmutableArray<Term> arguments = [.. original.Method.ArgumentTypes.Select((t, i) => terms.Argument(i, t))];
-		if (replay.Run(callee, arguments, t => false, out Term? value) is not BlockExitKind.Return)
+		if (replay.Run(callee, arguments, new Dictionary<int, StructurePlace>(), t => false, out Term? value) is not BlockExitKind.Return)
 		{
 			return null;
 		}
@@ -282,8 +282,8 @@ internal sealed class InlinedCodeMatcher
 
 	private BlockExitKind? Run(EffectRecorder recorder, ImmutableArray<Term> arguments, out Term? value)
 	{
-		CalleeReplay replay = new(summaries, calls, terms, recorder, new PathConditions(terms), c => throw new StubException(StubReason.ControlFlow));
-		return replay.Run(callee, arguments, t => InitializationRules.GetInitializedClass(method.Method, callee.Method.Method) != t, out value);
+		CalleeReplay replay = new(summaries, calls, method.Types, terms, recorder, new PathConditions(terms), c => throw new StubException(StubReason.ControlFlow));
+		return replay.Run(callee, arguments, new Dictionary<int, StructurePlace>(), t => InitializationRules.GetInitializedClass(method.Method, callee.Method.Method) != t, out value);
 	}
 
 	/// <summary>

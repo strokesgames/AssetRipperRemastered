@@ -99,6 +99,11 @@ internal sealed class BodyComparer : IBodyComparer
 		string? contradiction = verdict.IsProof ? null : FindContradiction(method, recovered, original, _ => false, m => !callees.Contains(m));
 		if (contradiction is null)
 		{
+			if (verdict.Difference is not null && AreEqualWithoutCalls(method, recovered, original, callees))
+			{
+				detail = null;
+				return BodyComparison.Equivalent;
+			}
 			detail = verdict.Difference ?? verdict.Describe();
 			return verdict.Result;
 		}
@@ -117,6 +122,27 @@ internal sealed class BodyComparer : IBodyComparer
 		}
 		detail = verdict.Difference ?? verdict.Describe();
 		return verdict.Result;
+	}
+
+	/// <summary>
+	/// Whether both bodies do the same if every call is replaced by the code of its method. The compiler may have moved a store to the
+	/// other side of a call that has nothing to do with it.
+	/// </summary>
+	private bool AreEqualWithoutCalls(ManagedMethod method, Side recovered, Side original, HashSet<ManagedMethod> callees)
+	{
+		if (!callees.IsSubsetOf(FindCallees(method, original.Body, MaximumDepth)))
+		{
+			return false;
+		}
+		try
+		{
+			return Compare(method, recovered, original, _ => true, _ => true).IsProof;
+		}
+		catch (Exception exception) when (exception is IlEvaluationException or StubException)
+		{
+			// One of the methods cannot be evaluated.
+			return false;
+		}
 	}
 
 	/// <summary>

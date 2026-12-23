@@ -76,6 +76,12 @@ internal sealed class CallExpansion : IIlExpansion
 		return CreateState(method, body, [.. body.LocalVariables.Select(l => context.Members.GetType(l.VariableType, method))], arguments, true);
 	}
 
+	/// <inheritdoc/>
+	public Term? Construct(int index, ManagedMethod constructor, ImmutableArray<Term> arguments)
+	{
+		return null;
+	}
+
 	public Term CreateVariable(ManagedType type)
 	{
 		return context.Terms.VariableAddress(variableCount++, type);

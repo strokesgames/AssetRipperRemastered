@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
@@ -18,6 +19,7 @@ internal sealed class WitnessedExpansion : IIlExpansion
 	private readonly IlContext context;
 	private readonly IlPaths paths;
 	private readonly ICalleeSummaries summaries;
+	private readonly ITypeLayout layout;
 	private readonly IReadOnlySet<int> calls;
 	private readonly IReadOnlySet<ManagedMethod> machineCalls;
 	private readonly AccessorExpansion accessors;
@@ -25,10 +27,12 @@ internal sealed class WitnessedExpansion : IIlExpansion
 	/// <param name="context">What the path is evaluated with.</param>
 	/// <param name="paths">The path.</param>
 	/// <param name="summaries">What methods do.</param>
+	/// <param name="layout">The parts of structures.</param>
 	/// <param name="calls">The indices of the calls to replace.</param>
 	/// <param name="machineCalls">The methods that the machine code calls.</param>
-	public WitnessedExpansion(IlContext context, IlPaths paths, ICalleeSummaries summaries, IReadOnlySet<int> calls, IReadOnlySet<ManagedMethod> machineCalls)
+	public WitnessedExpansion(IlContext context, IlPaths paths, ICalleeSummaries summaries, ITypeLayout layout, IReadOnlySet<int> calls, IReadOnlySet<ManagedMethod> machineCalls)
 	{
+		this.layout = layout;
 		this.machineCalls = machineCalls;
 		this.context = context;
 		this.paths = paths;
@@ -52,16 +56,80 @@ internal sealed class WitnessedExpansion : IIlExpansion
 		{
 			return null;
 		}
-		CalleeReplay replay = new(summaries, machineCalls, context.Terms, context.Recorder, paths.Conditions, paths.Decide);
+		Dictionary<IlSlot, StructurePlace> slots = [];
+		Dictionary<int, StructurePlace> places = FindPlaces(caller, method, arguments, slots);
+		CalleeReplay replay = new(summaries, machineCalls, layout, context.Terms, context.Recorder, paths.Conditions, paths.Decide);
 		// The instruction has initialized the class of the method, unless Unity does that before all other code.
-		BlockExitKind ending = replay.Run(meaning, arguments, t => t == method.Owner && EmissionRules.GetInitializedClass(caller.Method, method) is null, out Term? value)
+		BlockExitKind ending = replay.Run(meaning, arguments, places, t => t == method.Owner && EmissionRules.GetInitializedClass(caller.Method, method) is null, out Term? value)
 			?? throw IlEvaluationException.Unknown($"the code of {method} at this place");
+		foreach ((IlSlot slot, StructurePlace place) in slots)
+		{
+			slot.Value = context.FromLocation(place.Value, slot.Type);
+		}
 		return new IlExit(ending is BlockExitKind.Throw ? IlExitKind.Throw : IlExitKind.Return, value, index);
+	}
+
+	/// <inheritdoc/>
+	public Term? Construct(int index, ManagedMethod constructor, ImmutableArray<Term> arguments)
+	{
+		if (!calls.Contains(index) || summaries.FindMeaning(constructor) is not { } meaning)
+		{
+			return null;
+		}
+		StructurePlace place = StructurePlace.Create(context.Terms, layout, constructor.Owner, null);
+		CalleeReplay replay = new(summaries, machineCalls, layout, context.Terms, context.Recorder, paths.Conditions, paths.Decide);
+		// Creating a structure does not run its static constructor, so nothing has initialized its class here.
+		return replay.Run(meaning, arguments.Insert(0, place.Value), new Dictionary<int, StructurePlace> { [0] = place }, t => false, out _) is BlockExitKind.Return
+			? place.Value
+			: throw IlEvaluationException.Unknown($"the code of {constructor} at this place");
 	}
 
 	/// <inheritdoc/>
 	public Term CreateVariable(ManagedType type)
 	{
 		return accessors.CreateVariable(type);
+	}
+
+	/// <summary>
+	/// The locals and arguments to which managed pointers in the arguments lead, if the machine code has no memory for them.
+	/// </summary>
+	/// <param name="caller">The state of the caller.</param>
+	/// <param name="method">The method that is called.</param>
+	/// <param name="arguments">Its arguments.</param>
+	/// <param name="slots">Gets the structure in each of the locals and arguments, which the call can change.</param>
+	private Dictionary<int, StructurePlace> FindPlaces(IlState caller, ManagedMethod method, ImmutableArray<Term> arguments, Dictionary<IlSlot, StructurePlace> slots)
+	{
+		Dictionary<int, StructurePlace> places = [];
+		for (int i = 0; i < arguments.Length; i++)
+		{
+			if (method.ArgumentTypes[i].Kind is not ManagedTypeKind.ByReference)
+			{
+				continue;
+			}
+			Term root = arguments[i];
+			while (root is { Kind: TermKind.FieldAddress, Arguments: [Term container] })
+			{
+				root = container;
+			}
+			if (root.Kind is not TermKind.VariableAddress || root.Value < (UInt128)IlEvaluator.PrivateVariableStart)
+			{
+				continue;
+			}
+			int number = (int)root.Value - IlEvaluator.PrivateVariableStart;
+			IlSlot slot = number < caller.Locals.Length ? caller.Locals[number] : caller.Arguments[number - caller.Locals.Length];
+			if (slot.Type.Kind is not ManagedTypeKind.Struct)
+			{
+				throw IlEvaluationException.Unknown($"a pointer to a {slot.Type} for {method}");
+			}
+			if (!slots.TryGetValue(slot, out StructurePlace? place))
+			{
+				place = StructurePlace.Create(context.Terms, layout, slot.Type, context.ToLocation(slot.Value!, slot.Type));
+				slots.Add(slot, place);
+			}
+			places.Add(i, place.TryGetPart(StructurePlace.FindPath(arguments[i], root)!.Value, layout, out StructurePlace? part)
+				? part
+				: throw IlEvaluationException.Unknown($"the pointer {arguments[i]} for {method}"));
+		}
+		return places;
 	}
 }

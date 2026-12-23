@@ -18,6 +18,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 	private readonly IAccessRules access;
 	private readonly ConstructorRules constructors;
 	private readonly InlinedCallFinder inlinedCalls;
+	private readonly StructureConstructors structures;
 
 	public BodyPlanner(ManagedModel model, IAccessRules access, ICalleeSummaries summaries)
 	{
@@ -25,6 +26,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 		this.access = access;
 		constructors = new ConstructorRules(model, access, summaries);
 		inlinedCalls = new InlinedCallFinder(model, access, summaries);
+		structures = new StructureConstructors(model, access, summaries);
 	}
 
 	/// <inheritdoc/>
@@ -60,7 +62,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 		}
 		StructureConstructorRules.Check(model, method);
 		LocalAllocator locals = new();
-		EmissionRules rules = new(model, access, method.Method);
+		EmissionRules rules = new(model, access, method.Method, structures);
 		foreach (FrameVariable variable in method.Variables)
 		{
 			rules.CheckVariable(variable.Type);
@@ -73,7 +75,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 		{
 			constructors.CheckBehindBranch(method.Method, block.Statements);
 		}
-		return new BodyPlan(method, locals.Types, [.. variables.Select((v, i) => new VariableBinding(v.Index, i))], [.. blocks], BlockOrder.Find(method));
+		return new BodyPlan(method, locals.Types, [.. variables.Select((v, i) => new VariableBinding(v.Index, i))], [.. blocks], BlockOrder.Find(method), rules);
 	}
 
 	private static void CheckEffect(Effect effect)

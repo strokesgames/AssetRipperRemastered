@@ -45,6 +45,12 @@ internal sealed class AccessorExpansion : IIlExpansion
 	}
 
 	/// <inheritdoc/>
+	public Term? Construct(int index, ManagedMethod constructor, ImmutableArray<Term> arguments)
+	{
+		return null;
+	}
+
+	/// <inheritdoc/>
 	public Term CreateVariable(ManagedType type)
 	{
 		throw IlEvaluationException.Unknown("newobj of a structure");

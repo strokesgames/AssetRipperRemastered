@@ -155,6 +155,11 @@ internal sealed class IlCalls
 			throw IlEvaluationException.Unknown("newobj of a structure");
 		}
 		ManagedType type = constructor.Owner;
+		if (expansion.Construct(index, constructor, arguments) is { } value)
+		{
+			state.Push(context.FromLocation(value, type));
+			return null;
+		}
 		Term address = expansion.CreateVariable(type);
 		context.Memory.Store(index, address, type, context.Memory.GetZero(type));
 		IlExit? exit = CallDirectly(state, index, constructor, [address, .. arguments]);

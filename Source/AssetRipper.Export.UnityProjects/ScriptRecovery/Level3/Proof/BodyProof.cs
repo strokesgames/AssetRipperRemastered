@@ -125,7 +125,7 @@ internal sealed class BodyProof
 		EffectRecorder recorder = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
 		IlContext context = new(model, members, layout, terms, recorder);
 		IlState state = CreateState(start, context);
-		IIlExpansion? expansion = expandsAccessors ? new AccessorExpansion(context) : inlinedCalls.Count > 0 ? new WitnessedExpansion(context, paths, summaries, inlinedCalls, machineCalls) : null;
+		IIlExpansion? expansion = expandsAccessors ? new AccessorExpansion(context) : inlinedCalls.Count > 0 ? new WitnessedExpansion(context, paths, summaries, layout, inlinedCalls, machineCalls) : null;
 		IlExit exit = new IlEvaluator(context, paths, emptyCalls, expansion).Run(state, cutPoints.Instructions, visited);
 		// This can add conditions to the path, so it comes before everything that uses them.
 		MachineWalk walk = new(method, block.Index, cutPoints, paths, IsEmptyConstructor);

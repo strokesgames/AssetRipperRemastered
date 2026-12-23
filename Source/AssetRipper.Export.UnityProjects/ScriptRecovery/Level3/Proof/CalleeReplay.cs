@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
@@ -28,6 +29,7 @@ internal sealed class CalleeReplay
 	private const int MaximumDepth = 8;
 	private readonly ICalleeSummaries summaries;
 	private readonly IReadOnlySet<ManagedMethod> calls;
+	private readonly ITypeLayout? layout;
 	private readonly EffectRecorder recorder;
 	private readonly TermFactory terms;
 	private readonly PathConditions conditions;
@@ -39,14 +41,16 @@ internal sealed class CalleeReplay
 	/// </summary>
 	/// <param name="summaries">What other methods do.</param>
 	/// <param name="calls">The methods that the machine code of the caller calls: see <see cref="FindCalls"/>.</param>
+	/// <param name="layout">The parts of structures, or null if there are none.</param>
 	/// <param name="terms">The factory of the caller.</param>
 	/// <param name="recorder">What the caller has done so far.</param>
 	/// <param name="conditions">What is known on the path of the caller.</param>
 	/// <param name="decide">Chooses the way at a branch of the callee.</param>
-	public CalleeReplay(ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, TermFactory terms, EffectRecorder recorder, PathConditions conditions, Func<Term, bool> decide)
+	public CalleeReplay(ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, ITypeLayout? layout, TermFactory terms, EffectRecorder recorder, PathConditions conditions, Func<Term, bool> decide)
 	{
 		this.summaries = summaries;
 		this.calls = calls;
+		this.layout = layout;
 		this.terms = terms;
 		this.recorder = recorder;
 		this.conditions = conditions;
@@ -74,16 +78,18 @@ internal sealed class CalleeReplay
 	/// </summary>
 	/// <param name="callee">The method.</param>
 	/// <param name="arguments">The IL arguments.</param>
+	/// <param name="places">The structures to which managed pointers in the arguments lead, by the number of the argument, if only the
+	/// callee sees them. The callee changes them.</param>
 	/// <param name="isInitialized">Whether the static constructor of a class has run, although the recorder does not know it.</param>
 	/// <param name="value">The return value or the exception, or null for a method that returns nothing.</param>
 	/// <returns>How the method ends, or null if its code cannot be used here. Some of its effects may have been recorded then.</returns>
 	/// <exception cref="StubException">A limit is exceeded.</exception>
-	public BlockExitKind? Run(CalleeMeaning callee, ImmutableArray<Term> arguments, Predicate<ManagedType> isInitialized, out Term? value)
+	public BlockExitKind? Run(CalleeMeaning callee, ImmutableArray<Term> arguments, IReadOnlyDictionary<int, StructurePlace> places, Predicate<ManagedType> isInitialized, out Term? value)
 	{
-		return Run(callee, arguments, isInitialized, 0, out value);
+		return Run(callee, arguments, places, isInitialized, 0, out value);
 	}
 
-	private BlockExitKind? Run(CalleeMeaning callee, ImmutableArray<Term> arguments, Predicate<ManagedType> isInitialized, int depth, out Term? value)
+	private BlockExitKind? Run(CalleeMeaning callee, ImmutableArray<Term> arguments, IReadOnlyDictionary<int, StructurePlace> places, Predicate<ManagedType> isInitialized, int depth, out Term? value)
 	{
 		value = null;
 		LiftedMethod method = callee.Method;
@@ -98,18 +104,22 @@ internal sealed class CalleeReplay
 			TermTransfer transfer = new(terms);
 			for (int i = 0; i < arguments.Length; i++)
 			{
-				transfer.Set(callee.Arguments[i], arguments[i]);
+				// A pointer that only the callee sees has no value here.
+				if (!places.ContainsKey(i))
+				{
+					transfer.Set(callee.Arguments[i], arguments[i]);
+				}
 			}
 			for (int i = 0; i < parameters.Length; i++)
 			{
 				transfer.Set(block.Parameters[i], parameters[i]);
 			}
-			SetMemory(transfer, callee, block, 0);
+			SetMemory(transfer, callee, places, block, 0);
 			if (!FactsHold(block, transfer, isInitialized))
 			{
 				return null;
 			}
-			if (RepeatEffects(callee, block, transfer, depth, out value) is not BlockExitKind.Return and var ending)
+			if (RepeatEffects(callee, block, transfer, places, depth, out value) is not BlockExitKind.Return and var ending)
 			{
 				return ending;
 			}
@@ -130,18 +140,31 @@ internal sealed class CalleeReplay
 	/// </summary>
 	/// <returns><see cref="BlockExitKind.Return"/> if the block goes on behind its last effect. If one of its calls throws, the exception
 	/// is <paramref name="exception"/>. Null if the code of a call cannot be used here.</returns>
-	private BlockExitKind? RepeatEffects(CalleeMeaning callee, LiftedBlock block, TermTransfer transfer, int depth, out Term? exception)
+	private BlockExitKind? RepeatEffects(CalleeMeaning callee, LiftedBlock block, TermTransfer transfer, IReadOnlyDictionary<int, StructurePlace> places, int depth, out Term? exception)
 	{
 		exception = null;
 		for (int i = 0; i < block.Effects.Length; i++)
 		{
 			Effect effect = block.Effects[i];
-			ImmutableArray<Term> arguments = [.. effect.Arguments.Select(transfer.Get)];
+			if (effect.Kind is EffectKind.Store && FindPlace(callee, places, effect.Arguments[0]) is { } target)
+			{
+				if (!target.Place.TryStore(target.Path, transfer.Get(effect.Arguments[1])))
+				{
+					return null;
+				}
+				SetMemory(transfer, callee, places, block, i + 1);
+				continue;
+			}
 			Term? result;
 			if (depth < MaximumDepth && IsReplaced(calls, effect) && summaries.FindMeaning(effect.Method!) is { } inner)
 			{
+				if (FindInnerPlaces(callee, places, effect) is not { } innerPlaces)
+				{
+					return null;
+				}
+				ImmutableArray<Term> arguments = [.. effect.Arguments.Select((a, n) => innerPlaces.ContainsKey(n) ? a : transfer.Get(a))];
 				ManagedMethod caller = callee.Method.Method;
-				BlockExitKind? ending = Run(inner, arguments, t => t == effect.Method!.Owner && EmissionRules.GetInitializedClass(caller, effect.Method) is null, depth + 1, out result);
+				BlockExitKind? ending = Run(inner, arguments, innerPlaces, t => t == effect.Method!.Owner && EmissionRules.GetInitializedClass(caller, effect.Method) is null, depth + 1, out result);
 				if (ending is not BlockExitKind.Return)
 				{
 					exception = result;
@@ -150,23 +173,67 @@ internal sealed class CalleeReplay
 			}
 			else
 			{
-				result = EffectRepetition.Repeat(recorder, effect, arguments);
+				result = EffectRepetition.Repeat(recorder, effect, [.. effect.Arguments.Select(transfer.Get)]);
 			}
 			if (effect.Result is not null)
 			{
 				transfer.Set(effect.Result, result!);
 			}
-			SetMemory(transfer, callee, block, i + 1);
+			SetMemory(transfer, callee, places, block, i + 1);
 		}
 		return BlockExitKind.Return;
 	}
 
-	private void SetMemory(TermTransfer transfer, CalleeMeaning callee, LiftedBlock block, int position)
+	private void SetMemory(TermTransfer transfer, CalleeMeaning callee, IReadOnlyDictionary<int, StructurePlace> places, LiftedBlock block, int position)
 	{
 		if (callee.Memories[block.Index][position] is { } memory)
 		{
 			transfer.Set(memory, recorder.Memory);
+			// What is read later in the same memory is what the structure holds now, unless the callee itself has stored something else.
+			foreach (Term load in places.Count == 0 ? [] : callee.GetLoads(memory))
+			{
+				if (FindPlace(callee, places, load.Arguments[1]) is { } source && source.Place.Load(source.Path) is { } value)
+				{
+					transfer.Set(load, value);
+				}
+			}
 		}
+	}
+
+	/// <summary>
+	/// The place in which an address of the callee lies, and the way to it, or null.
+	/// </summary>
+	private static (StructurePlace Place, ImmutableArray<ManagedField> Path)? FindPlace(CalleeMeaning callee, IReadOnlyDictionary<int, StructurePlace> places, Term address)
+	{
+		foreach ((int index, StructurePlace place) in places)
+		{
+			if (StructurePlace.FindPath(address, callee.Arguments[index]) is { } path)
+			{
+				return (place, path);
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// The places to which the arguments of a call in the callee lead, or null if one of them is not a structure.
+	/// </summary>
+	private Dictionary<int, StructurePlace>? FindInnerPlaces(CalleeMeaning callee, IReadOnlyDictionary<int, StructurePlace> places, Effect call)
+	{
+		Dictionary<int, StructurePlace> result = [];
+		for (int i = 0; i < call.Arguments.Length; i++)
+		{
+			if (FindPlace(callee, places, call.Arguments[i]) is not { } found)
+			{
+				continue;
+			}
+			if (layout is null || !found.Place.TryGetPart(found.Path, layout, out StructurePlace? part))
+			{
+				return null;
+			}
+			result.Add(i, part);
+		}
+		return result;
 	}
 
 	private bool FactsHold(LiftedBlock block, TermTransfer transfer, Predicate<ManagedType> isInitialized)

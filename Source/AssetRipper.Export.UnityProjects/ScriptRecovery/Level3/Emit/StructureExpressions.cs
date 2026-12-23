@@ -22,6 +22,7 @@ internal sealed class StructureExpressions
 	private readonly EmissionRules rules;
 	private readonly MemoryExpressions memory;
 	private readonly ITypeLayout? types;
+	private readonly Dictionary<Term, ImmutableArray<(ManagedMethod Constructor, ImmutableArray<Term> Arguments)>> constructions = [];
 
 	/// <param name="builder">Computes everything else.</param>
 	/// <param name="rules">What the source can name.</param>
@@ -60,7 +61,7 @@ internal sealed class StructureExpressions
 	/// </summary>
 	public bool HasExpression(Term value, ManagedType type)
 	{
-		return value.Kind is not TermKind.Aggregate || ValueRules.IsMetadataHandle(value, type) || builder.HasLocal(value) || FindPart(value, type) is not null || FindLocation(value, type) is not null;
+		return value.Kind is not TermKind.Aggregate || ValueRules.IsMetadataHandle(value, type) || builder.HasLocal(value) || FindPart(value, type) is not null || FindLocation(value, type) is not null || FindConstructor(value, type) is not null;
 	}
 
 	/// <summary>
@@ -81,7 +82,62 @@ internal sealed class StructureExpressions
 		{
 			return memory.BuildLoad(address, type, [.. value.Arguments.Select(TermLeaves.Unwrap)]);
 		}
+		if (FindConstructor(value, type) is { } construction)
+		{
+			return new IlExpression(BuildArguments(construction.Constructor, construction.Arguments), new InlinedCall(CilOpCodes.Newobj, MemberReferences.GetOperand(construction.Constructor)));
+		}
 		throw new StubException(StubReason.StructValue, type.ToString());
+	}
+
+	/// <summary>
+	/// The constructor call that makes a structure from its parts, or null if there is none that C# could have here.
+	/// </summary>
+	private (ManagedMethod Constructor, ImmutableArray<Term> Arguments)? FindConstructor(Term value, ManagedType type)
+	{
+		if (types is null || value.Arguments.All(p => p.IsZero))
+		{
+			// The default value needs no constructor.
+			return null;
+		}
+		if (!constructions.TryGetValue(value, out ImmutableArray<(ManagedMethod Constructor, ImmutableArray<Term> Arguments)> candidates))
+		{
+			candidates = [.. rules.FindConstructors(builder.Terms, types, value, type)];
+			constructions.Add(value, candidates);
+		}
+		foreach ((ManagedMethod constructor, ImmutableArray<Term> arguments) in candidates)
+		{
+			if (CanBuildArguments(constructor, arguments))
+			{
+				return (constructor, arguments);
+			}
+		}
+		return null;
+	}
+
+	private bool CanBuildArguments(ManagedMethod constructor, ImmutableArray<Term> arguments)
+	{
+		for (int i = 0; i < arguments.Length; i++)
+		{
+			ManagedType type = constructor.ArgumentTypes[i + 1];
+			if (type.Kind is ManagedTypeKind.Struct && !HasExpression(arguments[i], type))
+			{
+				return false;
+			}
+		}
+		try
+		{
+			BuildArguments(constructor, arguments);
+			return true;
+		}
+		catch (StubException exception) when (!StubReasons.IsLimit(exception.Reason))
+		{
+			return false;
+		}
+	}
+
+	private ImmutableArray<IlExpression> BuildArguments(ManagedMethod constructor, ImmutableArray<Term> arguments)
+	{
+		return [.. arguments.Select((a, i) => builder.Build(a, constructor.ArgumentTypes[i + 1]))];
 	}
 
 	/// <summary>
