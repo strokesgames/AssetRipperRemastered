@@ -68,7 +68,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 		{
 			return Plan(divided.Method, search, method.Blocks.Length, restoresLate, divided.Plan);
 		}
-		if (!isPlain && IteratorDispatch.Apply(LoopConditions.Apply(SharedTails.Apply(method))) is { } changed && changed != method)
+		if (!isPlain && IteratorDispatch.Apply(LoopConditions.Apply(SharedTails.Apply(EqualBranches.Apply(method)))) is { } changed && changed != method)
 		{
 			try
 			{
