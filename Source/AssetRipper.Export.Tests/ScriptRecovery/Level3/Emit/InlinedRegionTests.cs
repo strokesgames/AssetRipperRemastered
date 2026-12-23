@@ -96,6 +96,59 @@ internal class InlinedRegionTests
 	}
 
 	/// <summary>
+	/// <c>handle.Choose(unit);</c>, whose code can all be written here, too: <c>if (unit.health == 1) { unit.Open(); } else { unit.Close(); }</c>.
+	/// Only the check of the handle tells that there was a call.
+	/// </summary>
+	[Test]
+	public async Task ANullCheckWithoutAnotherUseIsACall()
+	{
+		ManagedMethod open = fixture.AddMethod("Open", null);
+		ManagedMethod close = fixture.AddMethod("Close", null);
+		ManagedMethod run = fixture.AddMethod("Run", null, handle, Game.Unit);
+		StubReason? reason = fixture.FindReason(CreateCaller(false));
+		ManagedMethod choose = fixture.AddMethod(handle.Definition!, "Choose", MethodAttributes.Public, null, Game.Unit);
+		fixture.Meanings[choose] = new CalleeMeaning(CreateChoice(choose, 1, false, false));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(reason).IsEqualTo(StubReason.NullCheckWithoutSource);
+			await Assert.That(fixture.Print(CreateCaller(false))).IsEqualTo("P_0.Choose(P_1);");
+			await Assert.That(fixture.FindReason(CreateCaller(true))).IsEqualTo(StubReason.NullCheckWithoutSource).Because("the two calls are the other way round");
+		}
+
+		LiftedMethod CreateCaller(bool isOpposite)
+		{
+			return CreateChoice(run, 2, true, isOpposite);
+		}
+
+		LiftedMethod CreateChoice(ManagedMethod method, int parameter, bool isChecked, bool isOpposite)
+		{
+			TermFactory terms = new(EngineLimits.Default);
+			Term unit = terms.Argument(parameter, Game.Unit);
+			ImmutableArray<Term> own = EntryFacts.GetNonNull(method, terms);
+			EffectRecorder start = new(terms, 0, own, []);
+			if (isChecked)
+			{
+				start.CheckNotNull(0, terms.Argument(1, handle));
+			}
+			start.CheckNotNull(0, unit);
+			Term isOpen = terms.Equal(start.Load(terms.FieldAddress(unit, Game.FindField("Unit", "health")), Game.Int32), terms.Constant(1, 32));
+			return Create(method, terms,
+				new LiftedBlock(0, 0, [], own, [], [.. start.Effects], BlockExit.Branch(isOpen, new BlockEdge(1, []), new BlockEdge(2, []))),
+				CreateCall(1, isOpposite ? close : open),
+				CreateCall(2, isOpposite ? open : close));
+
+			LiftedBlock CreateCall(int index, ManagedMethod callee)
+			{
+				ImmutableArray<Term> known = [.. own.Append(unit).OrderBy(t => t.Id)];
+				EffectRecorder recorder = new(terms, index, known, []);
+				recorder.Call(0, callee, [unit]);
+				return new LiftedBlock(index, (ulong)index, [], known, [], [.. recorder.Effects], BlockExit.Return(null));
+			}
+		}
+	}
+
+	/// <summary>
 	/// <c>return handle is alive;</c>, where both ways meet again and the result is a parameter of the last block.
 	/// </summary>
 	[Test]

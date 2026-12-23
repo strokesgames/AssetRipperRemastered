@@ -22,6 +22,11 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 	public bool IsIterator { get; init; }
 
 	/// <summary>
+	/// The object on which the method has to be called, or null if any object is right.
+	/// </summary>
+	public Term? Receiver { get; init; }
+
+	/// <summary>
 	/// All such places in a method, in the order of the code. A constructor of which the base type is unclear comes last.
 	/// </summary>
 	public static IEnumerable<HiddenMember> FindAll(ManagedModel model, EmissionRules rules, LiftedMethod method)

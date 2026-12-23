@@ -105,17 +105,17 @@ internal sealed class CallInsertion
 				RepeatEffect(block.Effects[i]);
 				continue;
 			}
-			HashSet<Term> before = [.. original.KnownNonNull];
 			EffectRepetition.Repeat(original, block.Effects[i], block.Effects[i].Arguments);
-			added.UnionWith(original.KnownNonNull.Except(before));
 			if (i == code.End - 1)
 			{
+				// The block knows more about memory behind the code than behind a call: an object that was checked before is still the same.
+				added.UnionWith(original.KnownNonNull);
 				ReadLoads();
 				SetResult();
 				FindOutputs();
 			}
 		}
-		// What the callee has checked needs no check behind the call. The block says so at its start, where nobody asks.
+		// What was checked needs no check behind the call. The block says so at its start, where nobody asks.
 		IEnumerable<Term> known = added.OrderBy(t => t.Id).Select(Translate).Where(t => !changed.KnownNonNull.Contains(t));
 		return new LiftedBlock(block.Index, block.Address, block.Parameters, [.. block.KnownNonNull.Union(known)], block.InitializedClasses, [.. changed.Effects], TranslateExit(), block.KnownConditions) { Exception = block.Exception, Handler = block.Handler };
 	}

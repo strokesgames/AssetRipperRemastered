@@ -89,6 +89,33 @@ internal sealed class BodyPlanner : IBodyPlanner
 	/// <param name="handlers">The <c>try</c> blocks, or null if there are none.</param>
 	private BodyPlan Plan(LiftedMethod method, InlinedCallSearch search, int count, bool restoresLate, HandlerPlan? handlers = null)
 	{
+		for (int i = 0; ; i++)
+		{
+			(LiftedMethod Method, int Block, int Effect)? unused = null;
+			try
+			{
+				return Plan(method, search, count, restoresLate, handlers, ref unused);
+			}
+			catch (StubException) when (unused is not null && handlers is null && i < MaximumInitializations)
+			{
+				// A null check in a strange place can come from a call that has no other trace, because its code can be written here, too.
+				if (inlinedCalls.RestoreCheck(unused.Value.Method, search, unused.Value.Block, unused.Value.Effect) is not { } restored)
+				{
+					throw;
+				}
+				method = restored;
+			}
+		}
+	}
+
+	/// <param name="method">The method.</param>
+	/// <param name="search">What was already found in the method.</param>
+	/// <param name="count">The number of blocks of the machine code.</param>
+	/// <param name="restoresLate">Whether a class initialization without a source gets a call here.</param>
+	/// <param name="handlers">The <c>try</c> blocks, or null if there are none.</param>
+	/// <param name="unused">The first check that no statement causes, and the method in which it is.</param>
+	private BodyPlan Plan(LiftedMethod method, InlinedCallSearch search, int count, bool restoresLate, HandlerPlan? handlers, ref (LiftedMethod Method, int Block, int Effect)? unused)
+	{
 		LateChecks? checks = null;
 		int moves = 0;
 		int initializations = 0;
@@ -102,6 +129,13 @@ internal sealed class BodyPlanner : IBodyPlanner
 			}
 			catch (UnusedCheckException exception)
 			{
+				if (EarlyStores.TryMove(method, exception.Block, exception.Effect) is { } moved)
+				{
+					method = moved;
+					checks?.Continue(method);
+					continue;
+				}
+				unused ??= checks is null ? (method, exception.Block, exception.Effect) : null;
 				checks ??= new LateChecks(method);
 				if (++moves > MaximumMoves || !checks.TryMove(exception.Block, exception.Effect))
 				{

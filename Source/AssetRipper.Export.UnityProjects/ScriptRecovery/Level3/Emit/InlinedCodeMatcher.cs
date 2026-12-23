@@ -113,9 +113,9 @@ internal sealed class InlinedCodeMatcher
 				continue;
 			}
 			ArgumentFinder finder = new(terms, callee);
-			if (hidden.Constructed is not null)
+			if ((hidden.Constructed ?? hidden.Receiver) is { } known)
 			{
-				finder.Set(0, hidden.Constructed);
+				finder.Set(0, known);
 			}
 			int end = CompareEffects(finder, start);
 			foreach (ArgumentFinder complete in Complete(finder, end))

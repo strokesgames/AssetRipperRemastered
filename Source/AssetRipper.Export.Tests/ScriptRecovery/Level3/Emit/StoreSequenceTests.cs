@@ -74,6 +74,39 @@ internal class StoreSequenceTests
 	}
 
 	/// <summary>
+	/// <c>int num = 5; unit.AddTo(ref num);</c>, where the compiler checks the unit before it gives the variable its value.
+	/// </summary>
+	[Test]
+	public async Task AVariableGetsItsValueBeforeTheCheckForTheCall()
+	{
+		ManagedMethod run = fixture.AddMethod("Run", null, Game.Unit, Game.Unit);
+		LiftedMethod lifted = Lift((t, r, variable) => t.Constant(5, 32), 1);
+		LiftedMethod dependent = Lift((t, r, variable) => r.Load(t.FieldAddress(t.Argument(1, Game.Unit), Game.FindField("Unit", "health")), Game.Int32), 1);
+		LiftedMethod other = Lift((t, r, variable) => t.Constant(5, 32), 2);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.Print(lifted)).IsEqualTo("int num = 5;\nP_0.AddTo(ref num);");
+			await Assert.That(fixture.Print(dependent)).IsEqualTo("int num = P_0.health;\nP_0.AddTo(ref num);");
+			await Assert.That(fixture.FindReason(other)).IsEqualTo(StubReason.NullCheckWithoutSource).Because("the check is about another unit");
+		}
+
+		LiftedMethod Lift(Func<TermFactory, EffectRecorder, Term, Term> compute, int @checked)
+		{
+			LiftedMethod result = EmissionFixture.Lift(run, (t, r) =>
+			{
+				Term variable = t.VariableAddress(0, Game.Int32);
+				r.CheckNotNull(0, t.Argument(1, Game.Unit));
+				r.CheckNotNull(0, t.Argument(@checked, Game.Unit));
+				r.Store(0, variable, Game.Int32, compute(t, r, variable));
+				r.Call(0, Game.FindMethod("Unit", "AddTo"), [t.Argument(1, Game.Unit), variable]);
+				return null;
+			});
+			return new LiftedMethod(run, result.Terms, [new FrameVariable(0, Game.Int32)], result.Blocks);
+		}
+	}
+
+	/// <summary>
 	/// <c>int number = (int)Math.Ceiling(value); AddTo(ref number);</c>, where the class of the function is initialized first.
 	/// </summary>
 	[Test]

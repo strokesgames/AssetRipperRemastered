@@ -752,6 +752,7 @@ internal sealed class StatementScheduler
 		{
 			EffectKind.NullCheck => new UnusedCheckException(block.Index, mismatch.Position, StubReason.NullCheckWithoutSource, null),
 			EffectKind.ClassInitialization => new StubException(StubReason.ClassInitializationWithoutSource, timeline.Effects[mismatch.Position].Type!.ToString()),
+			_ when mismatch.ExtraCheck is not null && !deferredChecks.IsDefaultOrEmpty => new UnusedCheckException(block.Index, timeline.End - deferredChecks.Length, StubReason.NullCheckWithoutSource, null),
 			_ when mismatch.ExtraCheck is not null => new StubException(StubReason.NotExpressible, "access without a null check"),
 			_ when mismatch.ExtraGuard is { } guard => new StubException(StubReason.NotExpressible, $"no check for {guard.Exception}"),
 			EffectKind.ThrowIf => new UnusedCheckException(block.Index, mismatch.Position, StubReason.NotExpressible, $"{timeline.Effects[mismatch.Position].Exception} without a source"),

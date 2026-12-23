@@ -83,6 +83,32 @@ internal class InlinedCallTests
 	}
 
 	/// <summary>
+	/// <c>bank.Clear(); bank.Open();</c>, where the compiler knows that <c>Clear</c> does not change the field with the bank. So it reads the
+	/// field and checks the bank only once.
+	/// </summary>
+	[Test]
+	public async Task AnObjectIsStillCheckedBehindACall()
+	{
+		ManagedField field = fixture.AddField(Game.Unit.Definition!, "bank", bank);
+		fixture.Define(bank, "Clear", Public, null, [], (t, r) =>
+		{
+			r.Store(0, t.FieldAddress(t.Argument(0, bank), gold), Game.Int32, t.Constant(0, 32));
+			return null;
+		});
+		ManagedMethod open = fixture.AddMethod(bank.Definition!, "Open", Public, null);
+		string source = fixture.Print(fixture.AddMethod("Run", null), (t, r) =>
+		{
+			Term own = Load(r, t, t.Argument(0, Game.Unit), field);
+			r.CheckNotNull(0, own);
+			r.Store(0, t.FieldAddress(own, gold), Game.Int32, t.Constant(0, 32));
+			r.Call(0, open, [own]);
+			return null;
+		});
+
+		await Assert.That(source).IsEqualTo("bank.Clear();\nbank.Open();");
+	}
+
+	/// <summary>
 	/// C# computes a value before it looks at the index with which it stores it, but behind the check of an element that comes first.
 	/// </summary>
 	[Test]

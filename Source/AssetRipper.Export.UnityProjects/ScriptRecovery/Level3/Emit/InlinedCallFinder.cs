@@ -144,6 +144,43 @@ internal sealed class InlinedCallFinder
 		return null;
 	}
 
+	/// <summary>
+	/// Replaces the code behind a null check by the call of a method of the checked object.
+	/// </summary>
+	/// <remarks>
+	/// <c>panel.Select(button);</c> checks the panel first, whatever the code of <c>Select</c> needs next. If the compiler has put that code
+	/// here, only the call explains why the check comes so early.
+	/// </remarks>
+	/// <param name="method">The method.</param>
+	/// <param name="search">What was already found in the method.</param>
+	/// <param name="block">The number of the block.</param>
+	/// <param name="effect">The number of the check among the effects of the block.</param>
+	/// <returns>The new method, or null if there is no such call.</returns>
+	public LiftedMethod? RestoreCheck(LiftedMethod method, InlinedCallSearch search, int block, int effect)
+	{
+		if (method.Blocks[block].Effects[effect] is not { Kind: EffectKind.NullCheck } check)
+		{
+			return null;
+		}
+		// The compiler knows the type of what as gives.
+		Term receiver = ConditionFacts.FindTested(check.Arguments[0]) ?? check.Arguments[0];
+		ManagedType? type = receiver == check.Arguments[0] ? receiver.Type : (ManagedType)check.Arguments[0].Arguments[0].Tag!;
+		if (type is not { Kind: ManagedTypeKind.Reference })
+		{
+			return null;
+		}
+		EmissionRules rules = new(model, access, method.Method);
+		for (ManagedType? owner = type; owner is not null && owner != model.ObjectType; owner = model.GetBaseType(owner))
+		{
+			HiddenMember hidden = new(block, effect + 1, owner, owner);
+			if (Replace(method, search, rules, hidden with { Receiver = receiver }) is { } changed)
+			{
+				return changed;
+			}
+		}
+		return null;
+	}
+
 	private LiftedMethod? Replace(LiftedMethod method, InlinedCallSearch search, EmissionRules rules, HiddenMember hidden)
 	{
 		return FindBest(method, search, rules, hidden) is { } code ? CallInsertion.Insert(method, code) : FindBestRegion(method, search, rules, hidden)?.Method;
@@ -171,8 +208,8 @@ internal sealed class InlinedCallFinder
 
 	private IEnumerable<CalleeMeaning> FindCandidates(LiftedMethod method, HiddenMember hidden)
 	{
-		return hidden.IsIterator
-			? candidates.FindIterators(method.Method, hidden.Owner)
+		return hidden.IsIterator ? candidates.FindIterators(method.Method, hidden.Owner)
+			: hidden.Receiver is not null ? candidates.Find(method.Method, hidden.Owner, null, false).Where(c => c.Method.Method.HasThis)
 			: candidates.Find(method.Method, hidden.Owner, hidden.Member is ManagedType ? null : hidden.Member, hidden.Constructed is not null);
 	}
 
@@ -195,7 +232,7 @@ internal sealed class InlinedCallFinder
 		bool isAmbiguous = false;
 		foreach (CalleeMeaning callee in FindCandidates(method, hidden))
 		{
-			if (InlinedCodeMatcher.Find(method, rules, summaries, search.Calls, hidden, callee) is not { } found)
+			if (InlinedCodeMatcher.Find(method, rules, summaries, search.Calls, hidden, callee) is not { } found || (hidden.Receiver is not null && found.Arguments[0] != hidden.Receiver))
 			{
 				continue;
 			}

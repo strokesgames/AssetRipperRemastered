@@ -84,6 +84,63 @@ internal class EffectComparerTests
 	}
 
 	/// <summary>
+	/// <c>int number = 1; unit.Read(ref number);</c>, where the compiler has checked the unit first. Without a handler, nobody sees a variable
+	/// after an exception.
+	/// </summary>
+	[Test]
+	public async Task AStoreToAVariableCanPassANullCheck()
+	{
+		Term variable = terms.VariableAddress(0, game.Int32);
+		ManagedField health = game.FindField("Unit", "health");
+		PathConditions isNull = new(terms);
+		isNull.Add(terms.IsZero(First), true);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(CompareBoth(r => { Check(r, First); Give(r, 1); }, r => { Give(r, 1); Check(r, First); })).IsNull();
+			await Assert.That(CompareBoth(r => { Check(r, First, Second); Give(r, 1); }, r => { Check(r, Second); Give(r, 1); Check(r, First); })).IsNull();
+			await Assert.That(CompareBoth(r => { Check(r, First); Give(r, 1); }, r => { Give(r, 1); Check(r, First); }, null, false)).IsNotNull().Because("a handler could read the variable");
+			await Assert.That(CompareBoth(r => { Check(r, First); Give(r, 1); }, r => { Give(r, 2); Check(r, First); })).IsNotNull().Because("the value is wrong");
+			await Assert.That(CompareBoth(r => { Check(r, First); Give(r, 1); }, r => Give(r, 1))).IsNotNull().Because("the check is missing");
+			await Assert.That(CompareBoth(r => { Check(r, First); Give(r, 1); }, r => Check(r, First))).IsNotNull().Because("the store is missing");
+			await Assert.That(CompareBoth(r => { Check(r, First); Store(r, Second, 1); }, r => { Store(r, Second, 1); Check(r, First); })).IsNotNull().Because("others can see a field");
+			await Assert.That(CompareBoth(r => { r.Allocate(0, game.Unit); Give(r, 1); }, r => { Give(r, 1); r.Allocate(0, game.Unit); })).IsNotNull().Because("only null checks are passed");
+			await Assert.That(CompareBoth(r => { Fail(r); Give(r, 1); }, r => { Give(r, 1); Fail(r); })).IsNotNull();
+			await Assert.That(CompareBoth(r => { Check(r, First); Copy(r); }, r => { Copy(r); Check(r, First); })).IsNotNull().Because("the value cannot be read before the check");
+			await Assert.That(CompareBoth(r => { Check(r, First); Give(r, 1); }, r => { Give(r, 2); Check(r, First); }, isNull)).IsNull().Because("the variable is gone");
+			await Assert.That(CompareBoth(r => { Check(r, First); Give(r, 1); }, r => { Give(r, 2); Store(r, Second, 1); Check(r, First); }, isNull)).IsNotNull().Because("the field is not");
+			await Assert.That(CompareBoth(r => { Check(r, First); Give(r, 1); }, r => { Give(r, 2); Check(r, First); }, isNull, false)).IsNotNull().Because("a handler could read it");
+		}
+
+		void Give(EffectRecorder recorder, int value)
+		{
+			recorder.Store(0, variable, game.Int32, terms.Constant((UInt128)value, 32));
+		}
+
+		void Copy(EffectRecorder recorder)
+		{
+			recorder.Store(0, variable, game.Int32, recorder.Load(terms.FieldAddress(First, health), game.Int32));
+		}
+
+		void Fail(EffectRecorder recorder)
+		{
+			recorder.ThrowIf(0, terms.Equal(terms.Argument(2, game.Int32), terms.Constant(3, 32)), RuntimeException.IndexOutOfRange);
+		}
+
+		string? CompareBoth(Action<EffectRecorder> expected, Action<EffectRecorder> actual, PathConditions? conditions = null, bool endsAtException = true)
+		{
+			return EffectComparer.Compare(conditions ?? new PathConditions(terms), Record(expected).Effects, Record(actual).Effects, null, endsAtException).Difference;
+		}
+
+		EffectRecorder Record(Action<EffectRecorder> record)
+		{
+			EffectRecorder recorder = new(terms, 0, [], []);
+			record(recorder);
+			return recorder;
+		}
+	}
+
+	/// <summary>
 	/// If the first unit is null, its check is the end. Everything before it still counts, and so does which check it is.
 	/// </summary>
 	[Test]

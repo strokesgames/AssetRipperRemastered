@@ -166,9 +166,9 @@ internal sealed class RegionMatcher
 		ArgumentFinder CreateFinder(int? nullArgument)
 		{
 			ArgumentFinder finder = new(terms, callee);
-			if (hidden.Constructed is not null)
+			if ((hidden.Constructed ?? hidden.Receiver) is { } known)
 			{
-				finder.Set(0, hidden.Constructed);
+				finder.Set(0, known);
 			}
 			if (nullArgument is { } index)
 			{
@@ -276,7 +276,7 @@ internal sealed class RegionMatcher
 	private InlinedRegion? Replace(ImmutableArray<Term> arguments, ImmutableArray<int> variables, int start, HiddenMember hidden)
 	{
 		EffectRecorder before = Repeat(start);
-		if (!InlinedCodeMatcher.Exist(arguments, before) || !CanCall(before, arguments))
+		if ((hidden.Receiver is not null && arguments[0] != hidden.Receiver) || !InlinedCodeMatcher.Exist(arguments, before) || !CanCall(before, arguments))
 		{
 			return null;
 		}

@@ -12,7 +12,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 /// The order counts, with one exception: null checks that directly follow each other throw the same exception from the same state,
 /// so it does not matter which one comes first. A check that cannot fail on the path does not count at all, for example that of
 /// <c>(b ? x : y)</c> on a path where <c>b</c> holds and <c>x</c> has been checked. Once an object has passed a type test, whatever comes
-/// later knows its type. On a path where a reference is null, its check throws, and whatever comes later never happens.
+/// later knows its type. On a path where a reference is null, its check throws, and whatever comes later never happens. If an exception
+/// ends the method, a store to a variable can come before or behind a check, see <see cref="VariableStores"/>.
 /// </remarks>
 internal static class EffectComparer
 {
@@ -117,7 +118,40 @@ internal static class EffectComparer
 			}
 			conditions = Learn(original, conditions, effect);
 		}
+		if (endsAtException)
+		{
+			MoveStores(result, hasThrown);
+		}
 		return result;
+	}
+
+	/// <summary>
+	/// Puts every store to a variable in front of the null checks right before it, as far as they are independent. If the last checks throw,
+	/// the stores right before them do nothing, because the variables are gone.
+	/// </summary>
+	private static void MoveStores(List<KnownEffect> effects, bool hasThrown)
+	{
+		for (int i = 1; i < effects.Count; i++)
+		{
+			KnownEffect store = effects[i];
+			int target = i;
+			while (target > 0 && effects[target - 1].Effect.Kind is EffectKind.NullCheck && VariableStores.IsStore(store.Effect.Kind, store.Arguments)
+				&& VariableStores.IsIndependent(store.Arguments, effects[target - 1].Arguments[0]))
+			{
+				target--;
+			}
+			if (target < i)
+			{
+				effects.RemoveAt(i);
+				effects.Insert(target, store);
+			}
+		}
+		if (hasThrown)
+		{
+			int end = effects.FindLastIndex(e => e.Effect.Kind is not EffectKind.NullCheck) + 1;
+			int start = effects.FindLastIndex(int.Max(end - 1, 0), e => !VariableStores.IsStore(e.Effect.Kind, e.Arguments)) + 1;
+			effects.RemoveRange(start, int.Max(end - start, 0));
+		}
 	}
 
 	/// <summary>
