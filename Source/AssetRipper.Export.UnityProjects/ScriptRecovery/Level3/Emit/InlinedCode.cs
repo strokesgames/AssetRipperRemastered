@@ -62,6 +62,14 @@ internal sealed record InlinedCode(CalleeMeaning Callee, ImmutableArray<Term> Ar
 	/// </summary>
 	private bool IsAccessor => Callee.Method.Method.Definition.IsSpecialName;
 
+	/// <summary>
+	/// Whether this is a longer part of the same block with all of another one inside.
+	/// </summary>
+	public bool IsAround(InlinedCode other)
+	{
+		return Block == other.Block && Start <= other.Start && End >= other.End && End - Start > other.End - other.Start;
+	}
+
 	private bool IsConversion => Callee.Method.Method.Definition is { IsSpecialName: true, Name.Value: "op_Implicit" or "op_Explicit" };
 
 	private static int GetCost(Term argument)

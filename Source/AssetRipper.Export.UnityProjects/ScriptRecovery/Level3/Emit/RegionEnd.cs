@@ -45,7 +45,7 @@ internal sealed class RegionEnd
 	/// <returns>The exit of the block, and whether the return value is used without a negation. Null if there is none.</returns>
 	public (BlockExit Exit, bool IsDirect)? Join(List<(RegionWalk Walk, Term? Value)> ends)
 	{
-		List<(RegionWalk Walk, Term? Value)>[] groups = [.. ends.GroupBy(e => (e.Walk.Block.Index, e.Walk.Effect)).Select(g => g.ToList())];
+		List<(RegionWalk Walk, Term? Value)>[] groups = [.. ends.GroupBy(e => GetPlace(e.Walk)).Select(g => g.ToList())];
 		if (groups is [var only])
 		{
 			BlockExit? exit = Continue(only);
@@ -65,6 +65,16 @@ internal sealed class RegionEnd
 		return CreateEdge(whenTrue) is { } edgeIfTrue && CreateEdge(whenFalse) is { } edgeIfFalse
 			? (BlockExit.Branch(bit, edgeIfTrue, edgeIfFalse), edgeIfTrue.Target < edgeIfFalse.Target)
 			: null;
+	}
+
+	/// <summary>
+	/// The place where the caller goes on. Compilers copy a return to all the places that lead to it, but it is still the same one.
+	/// </summary>
+	private static (int Block, int Effect, Term? Value) GetPlace(RegionWalk walk)
+	{
+		return walk.Block.Exit is { Kind: BlockExitKind.Return, Value: null or { IsConstant: true } } exit && walk.Effect == walk.Block.Effects.Length
+			? (-1, 0, exit.Value)
+			: (walk.Block.Index, walk.Effect, null);
 	}
 
 	private static bool IsConstant(List<(RegionWalk Walk, Term? Value)> ends, bool value)

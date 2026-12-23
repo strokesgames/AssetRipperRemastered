@@ -95,6 +95,40 @@ internal class InlinedRegionTests
 	}
 
 	/// <summary>
+	/// <c>private static int count; public static void Grow() { if (count == 0) { count = 5; return; } count = 6; }</c> at the end of a method,
+	/// where both ways have a return of their own.
+	/// </summary>
+	[Test]
+	public async Task EveryWayCanHaveItsOwnReturn()
+	{
+		ManagedField count = fixture.AddField(handle.Definition!, "count", Game.Int32, FieldAttributes.Private | FieldAttributes.Static);
+		ManagedMethod grow = fixture.AddMethod(handle.Definition!, "Grow", PublicStatic, null);
+		fixture.Meanings[grow] = new CalleeMeaning(CreateGrowth(grow, count, null, null));
+		ManagedMethod nothing = fixture.AddMethod("Run", null);
+		ManagedMethod value = fixture.AddMethod("RunAndCount", Game.Int32);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.Print(CreateGrowth(nothing, count, null, null))).IsEqualTo("Handle.Grow();");
+			await Assert.That(fixture.Print(CreateGrowth(value, count, 3, 3))).IsEqualTo("Handle.Grow();\nreturn 3;");
+			await Assert.That(fixture.FindReason(CreateGrowth(value, count, 3, 4))).IsNotNull().Because("the caller goes on in another way");
+		}
+	}
+
+	/// <summary>
+	/// <c>IsAlive</c> says more than a getter for the pointer.
+	/// </summary>
+	[Test]
+	public async Task AMethodWithBranchesIsPreferredToAGetter()
+	{
+		DefineIsAlive();
+		ManagedMethod getter = fixture.Define(handle, "GetPointer", MethodAttributes.Public, Game.Int64, [], (t, r) => r.Load(t.FieldAddress(t.Argument(0, handle), pointer), Game.Int64));
+		string source = fixture.Print(CreateTick(fixture.AddMethod("Run", null, handle)));
+
+		await Assert.That(source).IsEqualTo("if (Handle.IsAlive(P_0))\n{\nTick();\n}").Because($"{getter} is only a part of it");
+	}
+
+	/// <summary>
 	/// The caller does something else on one of the ways, so there is no such call.
 	/// </summary>
 	[Test]
@@ -243,6 +277,22 @@ internal class InlinedRegionTests
 				return BlockExit.Jump(new BlockEdge(2, [terms.Constant(5, 32)]));
 			}),
 			Block(method, terms, 2, [value], r => BlockExit.Return(terms.Add(value, terms.Constant((UInt128)added, 32)))));
+	}
+
+	private LiftedMethod CreateGrowth(ManagedMethod method, ManagedField count, int? first, int? second)
+	{
+		TermFactory terms = new(EngineLimits.Default);
+		Term address = terms.FieldAddress(null, count);
+		return Create(method, terms,
+			Block(method, terms, 0, [], r => BlockExit.Branch(terms.Equal(r.Load(address, Game.Int32), terms.Constant(0, 32)), new BlockEdge(1, []), new BlockEdge(2, []))),
+			Block(method, terms, 1, [], r => End(r, 5, first)),
+			Block(method, terms, 2, [], r => End(r, 6, second)));
+
+		BlockExit End(EffectRecorder recorder, uint stored, int? value)
+		{
+			recorder.Store(0, address, Game.Int32, terms.Constant(stored, 32));
+			return BlockExit.Return(value is { } number ? terms.Constant((UInt128)number, 32) : null);
+		}
 	}
 
 	private Term IsPointerSet(TermFactory terms, EffectRecorder recorder, Term reference)

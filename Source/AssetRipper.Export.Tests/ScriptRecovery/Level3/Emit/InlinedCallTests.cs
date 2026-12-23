@@ -978,6 +978,61 @@ internal class InlinedCallTests
 	}
 
 	/// <summary>
+	/// <c>bank.Rob()</c> has the code of <c>Spend</c> inside, but it does more than that. <c>Spend</c> alone would leave the rest without a name.
+	/// </summary>
+	[Test]
+	public async Task TheLargerCallIsTakenFirst()
+	{
+		DefineSpend();
+		fixture.Define(bank, "Rob", Public, null, [], (t, r) => Rob(t, r, t.Argument(0, bank)));
+		string source = fixture.Print(fixture.AddMethod("Run", null, bank), (t, r) =>
+		{
+			r.CheckNotNull(0, Bank(t));
+			return Rob(t, r, Bank(t));
+		});
+
+		await Assert.That(source).IsEqualTo("P_0.Rob();");
+
+		Term? Rob(TermFactory terms, EffectRecorder recorder, Term reference)
+		{
+			recorder.Store(0, terms.FieldAddress(reference, gold), Game.Int32, terms.Subtract(Load(recorder, terms, reference, gold), terms.Constant(5, 32)));
+			recorder.Store(0, terms.FieldAddress(reference, silver), Game.Int32, terms.Constant(0, 32));
+			recorder.Store(0, terms.FieldAddress(reference, gold), Game.Int32, terms.Constant(0, 32));
+			return null;
+		}
+	}
+
+	/// <summary>
+	/// <c>class Desk { private Drawer drawer; Drawer Drawer => drawer; }</c>, where the getter returns a structure whose own field is private, too.
+	/// The caller only needs a part of that: <c>desk.Drawer.Coins</c>.
+	/// </summary>
+	[Test]
+	public async Task TheOutermostFieldIsReadFirst()
+	{
+		SampleTypeLayout layout = new(Game.Model);
+		TypeDefinition drawer = fixture.AddType("Drawer", Game.Point.Definition!.BaseType!, TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed);
+		ManagedType drawerType = Game.Model.GetManagedType(drawer);
+		ManagedField coins = fixture.AddField(drawer, "coins", Game.Int32, FieldAttributes.Private);
+		ManagedField notes = fixture.AddField(drawer, "notes", Game.Int32, FieldAttributes.Private);
+		ManagedMethod getCoins = fixture.AddMethod(drawer, "GetCoins", Public, Game.Int32);
+		fixture.Meanings[getCoins] = new CalleeMeaning(EmissionFixture.Lift(getCoins, (t, r) => r.Load(t.FieldAddress(t.Argument(0, getCoins.ArgumentTypes[0]), coins), Game.Int32), null, layout));
+		ManagedField content = fixture.AddField(bank.Definition!, "content", drawerType, FieldAttributes.Private);
+		ManagedMethod getContent = fixture.AddMethod(bank.Definition!, "GetContent", Public, drawerType);
+		fixture.Meanings[getContent] = new CalleeMeaning(EmissionFixture.Lift(getContent, (t, r) =>
+		{
+			Term address = t.FieldAddress(t.Argument(0, bank), content);
+			return t.Aggregate(drawerType, [r.Load(t.FieldAddress(address, coins), Game.Int32), r.Load(t.FieldAddress(address, notes), Game.Int32)]);
+		}, null, layout));
+		string source = fixture.Print(EmissionFixture.Lift(fixture.AddMethod("Run", Game.Int32, bank), (t, r) =>
+		{
+			r.CheckNotNull(0, Bank(t));
+			return t.Add(r.Load(t.FieldAddress(t.FieldAddress(Bank(t), content), coins), Game.Int32), t.Constant(1, 32));
+		}, null, layout));
+
+		await Assert.That(source).IsEqualTo("return P_0.GetContent().GetCoins() + 1;");
+	}
+
+	/// <summary>
 	/// The getter explains a part of the code, but then nothing is left for the class initialization. <c>Vault.Open</c> explains all of it.
 	/// </summary>
 	[Test]

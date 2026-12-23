@@ -195,23 +195,24 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 			return path.LastOrDefault(f => !rules.CanUse(f, f.Owner, false, null) || rules.FindAccessor(f, false) is not null);
 		}
 
-		// The first field on the way to a location that the source cannot name.
+		// The outermost field on the way to a location that the source cannot name. Whatever is inside of it needs its value first.
 		ManagedField? FindField(Term address, bool isWritten)
 		{
+			ManagedField? hidden = null;
 			for (Term current = address; current is { Kind: TermKind.FieldAddress, Tag: ManagedField field }; current = current.Arguments[0])
 			{
 				bool isInObject = field.Owner.Kind is ManagedTypeKind.Reference;
 				ManagedType? receiver = field.IsStatic ? null : isInObject ? StaticTypes.Find(model, current.Arguments[0]) ?? field.Owner : field.Owner;
 				if (!rules.CanUse(field, receiver, isWritten, current.Arguments.IsEmpty ? null : current.Arguments[0]))
 				{
-					return field;
+					hidden = field;
 				}
 				if (field.IsStatic || isInObject)
 				{
 					break;
 				}
 			}
-			return null;
+			return hidden;
 		}
 	}
 }

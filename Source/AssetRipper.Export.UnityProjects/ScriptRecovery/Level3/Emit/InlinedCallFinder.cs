@@ -23,6 +23,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal sealed class InlinedCallFinder
 {
 	private const int MaximumCalls = 32;
+
+	/// <summary>
+	/// How many places behind the first one can show that a larger call is around it.
+	/// </summary>
+	private const int MaximumLookahead = 6;
 	private readonly ManagedModel model;
 	private readonly IAccessRules access;
 	private readonly ICalleeSummaries summaries;
@@ -47,8 +52,7 @@ internal sealed class InlinedCallFinder
 		EmissionRules rules = new(model, access, method.Method);
 		for (int i = 0; i < MaximumCalls; i++)
 		{
-			LiftedMethod current = method;
-			if (HiddenMember.FindAll(model, rules, current).Select(h => Replace(current, calls, rules, h)).FirstOrDefault(m => m is not null) is not { } changed)
+			if (ReplaceNext(method, calls, rules) is not { } changed)
 			{
 				break;
 			}
@@ -91,6 +95,48 @@ internal sealed class InlinedCallFinder
 	/// <summary>
 	/// Puts the call into a method that explains the use of a hidden member, or returns null.
 	/// </summary>
+	/// <summary>
+	/// Replaces the code around the first place for which there is a call.
+	/// </summary>
+	/// <remarks>
+	/// The members that a method uses are often used by smaller methods, too. If those came first, they would be in the way of the larger
+	/// one, and nothing would explain the rest of its code.
+	/// </remarks>
+	private LiftedMethod? ReplaceNext(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, EmissionRules rules)
+	{
+		using IEnumerator<HiddenMember> places = HiddenMember.FindAll(model, rules, method).GetEnumerator();
+		Queue<HiddenMember> open = [];
+		while (open.Count > 0 || places.MoveNext())
+		{
+			HiddenMember place = open.Count > 0 ? open.Dequeue() : places.Current;
+			InlinedCode? code = FindBest(method, calls, rules, place);
+			if ((code is null || code.Start == code.End) && FindBestRegion(method, calls, rules, place) is { } region)
+			{
+				return region.Method;
+			}
+			if (code is null)
+			{
+				continue;
+			}
+			while (open.Count < MaximumLookahead && places.MoveNext())
+			{
+				open.Enqueue(places.Current);
+			}
+			foreach (HiddenMember next in open.TakeWhile(h => h.Block == code.Block))
+			{
+				if (FindBest(method, calls, rules, next) is { } larger && larger.IsAround(code))
+				{
+					code = larger;
+				}
+			}
+			if (CallInsertion.Insert(method, code) is { } changed)
+			{
+				return changed;
+			}
+		}
+		return null;
+	}
+
 	private LiftedMethod? Replace(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, EmissionRules rules, HiddenMember hidden)
 	{
 		return FindBest(method, calls, rules, hidden) is { } code ? CallInsertion.Insert(method, code) : FindBestRegion(method, calls, rules, hidden)?.Method;
