@@ -40,13 +40,14 @@ internal sealed class IlWriter : IBodyWriter
 		CutPoint[] cutPoints = new CutPoint[plan.Blocks.Length];
 		ImmutableArray<CilInstructionLabel> labels = [.. plan.Blocks.Select(_ => new CilInstructionLabel())];
 		EmissionRules rules = new(model, access, plan.Method.Method);
+		ImmutableArray<ValueLocal> variables = [.. plan.Variables.OrderBy(b => b.Variable).Select(b => locals[b.Local])];
 		for (int i = 0; i < plan.Order.Length; i++)
 		{
 			PlannedBlock block = plan.Blocks[plan.Order[i]];
 			int start = assembler.Count;
 			cutPoints[block.Block.Index] = new CutPoint(block.Block.Index, start, block.Locals);
 			assembler.Place(labels[block.Block.Index]);
-			new BlockWriter(model, plan.Method, rules, block, locals, labels, assembler, emptyCalls).Write(i + 1 < plan.Order.Length ? plan.Order[i + 1] : null);
+			new BlockWriter(model, plan.Method, rules, block, locals, variables, labels, assembler, emptyCalls).Write(i + 1 < plan.Order.Length ? plan.Order[i + 1] : null);
 			if (assembler.Count == start)
 			{
 				// Every block needs a place of its own.

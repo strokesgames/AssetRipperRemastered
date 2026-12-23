@@ -1,6 +1,7 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
@@ -50,6 +51,12 @@ internal sealed class BlockWay
 	/// <inheritdoc cref="FlowEdge.IsEverythingLoaded"/>
 	public bool IsEverythingLoaded { get; }
 
+	/// <inheritdoc cref="FlowEdge.Variables"/>
+	public ImmutableArray<StackVariable> Variables { get; }
+
+	/// <inheritdoc cref="StackFrame.AreVariablesExposed"/>
+	public bool AreVariablesExposed { get; }
+
 	/// <summary>
 	/// A way through the method.
 	/// </summary>
@@ -62,6 +69,8 @@ internal sealed class BlockWay
 		InitializedClasses = edge.InitializedClasses;
 		LoadedSlots = edge.LoadedSlots;
 		IsEverythingLoaded = edge.IsEverythingLoaded;
+		Variables = edge.Variables;
+		AreVariablesExposed = state.Frame.AreVariablesExposed;
 		// What is below the stack pointer is lost.
 		int lowest = NativeState.GetStackOffset(state.Read(Register.RSP)) is { } stackPointer ? stackPointer - context.RedZone : int.MaxValue;
 		StackRuns = [.. state.Frame.GetRuns().Where(r => r.Start >= lowest)];
@@ -86,6 +95,8 @@ internal sealed class BlockWay
 		InitializedClasses = previous.InitializedClasses.ToHashSet();
 		LoadedSlots = previous.LoadedSlots.ToHashSet();
 		IsEverythingLoaded = previous.IsEverythingLoaded;
+		Variables = previous.Variables;
+		AreVariablesExposed = previous.AreVariablesExposed;
 		StackRuns = [.. previous.Parts.Where(p => p.Location.Kind is StateLocationKind.Stack).Select(p => (p.Location.Position, p.Location.Position + p.Value.Width / 8))];
 		Flags = previous.Flags;
 		FlagWidth = previous.Parts.FirstOrDefault(p => p.Location.Kind is StateLocationKind.Flag)?.Location.Width ?? 0;

@@ -49,8 +49,9 @@ internal sealed class StatementScheduler
 	/// <param name="block">One of its blocks.</param>
 	/// <param name="rules">The rules for the method.</param>
 	/// <param name="allocator">The locals of the method, to which new ones are added.</param>
+	/// <param name="frame">The locals that are variables of the native frame, by the number of the variable.</param>
 	/// <param name="variables">The locals of the parameters of all blocks.</param>
-	public StatementScheduler(ManagedModel model, LiftedMethod method, LiftedBlock block, EmissionRules rules, LocalAllocator allocator, ParameterLocals variables)
+	public StatementScheduler(ManagedModel model, LiftedMethod method, LiftedBlock block, EmissionRules rules, LocalAllocator allocator, ImmutableArray<ValueLocal> frame, ParameterLocals variables)
 	{
 		this.model = model;
 		this.block = block;
@@ -60,7 +61,7 @@ internal sealed class StatementScheduler
 		moves = [.. block.Exit.Edges.Select(variables.GetMoves)];
 		values = new SharedValues(block, [.. moves.SelectMany(m => m).Select(m => m.Value)]);
 		timeline = new BlockTimeline(method.Terms, block, values.Leaves.Where(l => l.Kind is TermKind.Load));
-		builder = new ExpressionBuilder(model, method, rules, timeline);
+		builder = new ExpressionBuilder(model, method, rules, timeline, frame);
 		ImmutableArray<LocalBinding>.Builder bindings = ImmutableArray.CreateBuilder<LocalBinding>();
 		foreach ((Term parameter, ValueLocal local) in variables.GetParameters(block))
 		{

@@ -29,6 +29,83 @@ internal class EffectRecorderTests
 	}
 
 	[Test]
+	public async Task OnlyACallThatGetsItsAddressChangesAVariable()
+	{
+		ManagedMethod addTo = game.FindMethod("Unit", "AddTo");
+		EffectRecorder recorder = Create();
+		Term number = terms.VariableAddress(0, game.Int32);
+		Term other = terms.VariableAddress(1, game.Int32);
+		Term position = terms.FieldAddress(terms.VariableAddress(2, game.Point), game.FindField("Point", "X"));
+		recorder.Store(0, number, game.Int32, terms.Constant(5, 32));
+		recorder.Call(0, addTo, [Self, other]);
+		Term kept = recorder.Load(number, game.Int32);
+		Term changed = recorder.Load(other, game.Int32);
+		recorder.Call(0, addTo, [Self, Health]);
+		recorder.InitializeClass(0, game.Registry);
+		Term keptLonger = recorder.Load(other, game.Int32);
+		recorder.Call(0, addTo, [Self, number]);
+		Term lost = recorder.Load(number, game.Int32);
+		Term untouched = recorder.Load(position, game.Int32);
+		recorder.Call(0, addTo, [Self, position]);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(kept).IsSameReferenceAs(terms.Constant(5, 32));
+			await Assert.That(changed.Kind).IsEqualTo(TermKind.Load);
+			await Assert.That(keptLonger).IsSameReferenceAs(changed);
+			await Assert.That(lost.Kind).IsEqualTo(TermKind.Load);
+			await Assert.That(recorder.Load(position, game.Int32)).IsNotSameReferenceAs(untouched);
+			await Assert.That(recorder.Load(number, game.Int32)).IsSameReferenceAs(lost);
+		}
+	}
+
+	/// <summary>
+	/// <c>before = number; number = health; use(number);</c> uses the health, although that was read at the start of the same epoch.
+	/// </summary>
+	[Test]
+	public async Task AVariableHoldsWhatWasStoredThereLast()
+	{
+		EffectRecorder recorder = Create();
+		Term number = terms.VariableAddress(0, game.Int32);
+		Term before = recorder.Load(number, game.Int32);
+		recorder.Call(0, game.FindMethod("Unit", "Attack"), [Self, Self]);
+		Term health = recorder.Load(Health, game.Int32);
+		recorder.Store(0, number, game.Int32, health);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(recorder.Load(number, game.Int32)).IsSameReferenceAs(health);
+			await Assert.That(recorder.Load(number, game.Int32)).IsNotSameReferenceAs(before);
+			recorder.Call(0, game.FindMethod("Unit", "Attack"), [Self, Self]);
+			await Assert.That(recorder.Load(number, game.Int32)).IsSameReferenceAs(health);
+		}
+	}
+
+	/// <summary>
+	/// <c>ref int found = ref Find(ref number); AddTo(ref found);</c> changes the number.
+	/// </summary>
+	[Test]
+	public async Task AReturnedAddressCanLeadToAVariable()
+	{
+		ManagedType reference = game.Model.GetByReferenceType(game.Int32);
+		MethodDefinition find = new("Find", MethodAttributes.Public | MethodAttributes.HideBySig, MethodSignature.CreateInstance(reference.Signature, [reference.Signature]));
+		game.Unit.Definition!.Methods.Add(find);
+		EffectRecorder recorder = Create();
+		Term number = terms.VariableAddress(0, game.Int32);
+		Term found = recorder.Call(0, game.Model.GetManagedMethod(find), [Self, number])!;
+		Term before = recorder.Load(number, game.Int32);
+		recorder.Call(0, game.FindMethod("Unit", "AddTo"), [Self, found]);
+		Term after = recorder.Load(number, game.Int32);
+		recorder.Store(0, found, game.Int32, terms.Constant(7, 32));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(after).IsNotSameReferenceAs(before);
+			await Assert.That(recorder.Load(number, game.Int32)).IsNotSameReferenceAs(after);
+		}
+	}
+
+	[Test]
 	public async Task ABarrierAndAClassInitializationStartANewEpoch()
 	{
 		EffectRecorder recorder = Create();

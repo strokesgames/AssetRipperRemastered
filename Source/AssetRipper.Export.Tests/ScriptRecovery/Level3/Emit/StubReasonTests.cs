@@ -42,7 +42,6 @@ internal class StubReasonTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(Find(terms, CreateBlock(0, BlockExit.Throw(terms.Argument(1, Game.Unit))))).IsEqualTo(StubReason.NotExpressible).Because("throwing null throws something else");
-			await Assert.That(fixture.FindReason(new LiftedMethod(method, terms, [new FrameVariable(0, Game.Int32)], [CreateBlock(0, BlockExit.Return(null))]))).IsEqualTo(StubReason.ByReference);
 		}
 	}
 
@@ -50,16 +49,12 @@ internal class StubReasonTests
 	public async Task ValuesThatAreNotEnabled()
 	{
 		ManagedType numbers = Game.Model.GetArrayType(Game.Int32);
-		ManagedType reference = Game.Model.GetByReferenceType(Game.Int32);
 		ManagedMethod clear = fixture.AddMethod(Game.FindType("Box`1").Definition!, "Clear", MethodAttributes.Public, null);
-		ManagedMethod useReference = Game.FindMethod("Unit", "AddTo");
 
 		using (Assert.Multiple())
 		{
 			await Assert.That(Find(Game.Int32, [numbers], (t, r) => t.ArrayLength(t.Argument(1, numbers)))).IsEqualTo(StubReason.NotExpressible).Because("nothing checks the array for null");
 			await Assert.That(Find(Game.Int32, [numbers], (t, r) => r.Load(t.ElementAddress(t.Argument(1, numbers), t.Constant(0, 32), Game.Int32), Game.Int32))).IsEqualTo(StubReason.NotExpressible).Because("nothing checks the array and the index");
-			await Assert.That(Find(Game.Int32, [reference], (t, r) => r.Load(t.Argument(1, reference), Game.Int32))).IsEqualTo(StubReason.ByReference);
-			await Assert.That(Find((t, r) => r.Call(0, useReference, [Self(t), t.FieldAddress(Self(t), Game.FindField("Unit", "health"))]))).IsEqualTo(StubReason.ByReference);
 			await Assert.That(Find(Game.Int32, [Game.Point], (t, r) => t.Member(t.Argument(1, Game.Point), 0, Game.Int32))).IsEqualTo(StubReason.UnknownTypeLayout);
 			await Assert.That(Find(Game.Model.GetManagedType(Game.Int32.Signature.MakePointerType()), [], (t, r) => t.Constant(0, 64))).IsEqualTo(StubReason.UnsafeCode);
 			await Assert.That(Find(Game.Model.ObjectType, [], (t, r) => t.TypeHandle(Game.Unit))).IsEqualTo(StubReason.NotExpressible);

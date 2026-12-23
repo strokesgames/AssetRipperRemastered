@@ -65,6 +65,11 @@ internal sealed class LiftingContext
 	public MethodEntry Entry { get; }
 
 	/// <summary>
+	/// The variables whose address the method passes to others.
+	/// </summary>
+	public FrameVariables Variables { get; }
+
+	/// <summary>
 	/// Which way to go where the compiler made two copies of the rest of the method.
 	/// </summary>
 	public GuardDecisions Decisions { get; }
@@ -80,6 +85,7 @@ internal sealed class LiftingContext
 		Graph = graph;
 		Order = order;
 		Decisions = decisions;
+		Variables = new FrameVariables(terms);
 		Entry = new MethodEntry(method, services.Convention, services.Types, terms);
 		undefinedOnEntry = Entry.GetUndefinedValues();
 	}

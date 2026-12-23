@@ -6,7 +6,7 @@ using System.Collections.Immutable;
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 
 /// <summary>
-/// Reads and writes fields.
+/// Reads and writes fields and the locations behind by-references, and takes their addresses.
 /// </summary>
 internal sealed class MemoryExpressions
 {
@@ -22,7 +22,7 @@ internal sealed class MemoryExpressions
 	}
 
 	/// <summary>
-	/// Reads the field of a load.
+	/// Reads the location of a load.
 	/// </summary>
 	public IlExpression BuildLoad(Term load)
 	{
@@ -30,7 +30,7 @@ internal sealed class MemoryExpressions
 	}
 
 	/// <summary>
-	/// Reads a field, an array element or the value in a box, which can be a structure.
+	/// Reads a location, which can be a structure.
 	/// </summary>
 	/// <param name="address">The address of the location.</param>
 	/// <param name="type">The type of the location.</param>
@@ -40,6 +40,14 @@ internal sealed class MemoryExpressions
 		if (elements.TryBuildLoad(address, type, loads) is { } element)
 		{
 			return element;
+		}
+		if (IsByReference(address))
+		{
+			return new IlExpression(IndirectInstructions.CreateLoad(type), [BuildAddress(address, type, false)], null, null, loads);
+		}
+		if (address.Kind is TermKind.VariableAddress && address.Tag == type)
+		{
+			return new IlExpression(builder.GetVariable(address).Load(), [], null, null, loads);
 		}
 		ManagedField field = GetField(address, type);
 		if (rules.FindAccessor(field, false) is { } getter)
@@ -60,7 +68,7 @@ internal sealed class MemoryExpressions
 	}
 
 	/// <summary>
-	/// Writes a field, which can be a structure.
+	/// Writes a location, which can be a structure.
 	/// </summary>
 	public IlExpression BuildStore(StoreGroup store)
 	{
@@ -69,6 +77,14 @@ internal sealed class MemoryExpressions
 		if (elements.TryBuildStore(store, effects) is { } element)
 		{
 			return element;
+		}
+		if (IsByReference(address))
+		{
+			return new IlExpression(IndirectInstructions.CreateStore(store.Type), [BuildAddress(address, store.Type, true), builder.Build(store.Value, store.Type)], null, null, null, effects);
+		}
+		if (address.Kind is TermKind.VariableAddress && address.Tag == store.Type)
+		{
+			return new IlExpression(builder.GetVariable(address).Store(), [builder.Build(store.Value, store.Type)], null, null, null, effects);
 		}
 		ManagedField field = GetField(address, store.Type);
 		bool isInitializer = IsBeforeConstructorCall(effects[^1]);
@@ -85,7 +101,7 @@ internal sealed class MemoryExpressions
 		Term container = address.Arguments[0];
 		rules.CheckWrite(field, container, GetReceiverType(field, container), isInitializer);
 		bool isInObject = field.Owner.Kind is ManagedTypeKind.Reference;
-		IlExpression target = isInObject ? builder.BuildReference(container, field.Owner) : BuildAddress(container, true);
+		IlExpression target = isInObject ? builder.BuildReference(container, field.Owner) : BuildAddress(container, field.Owner, true);
 		CilInstruction instruction = new(CilOpCodes.Stfld, MemberReferences.GetOperand(field));
 		return new IlExpression(instruction, [target, builder.Build(store.Value, field.Type)], isInObject ? container : null, null, null, effects);
 	}
@@ -105,7 +121,7 @@ internal sealed class MemoryExpressions
 		CilOpCode opCode = isInObject ? rules.GetCallInstruction(accessor, container) : CilOpCodes.Call;
 		if (container is not null)
 		{
-			arguments = arguments.Insert(0, isInObject ? builder.BuildReference(container, accessor.Owner) : BuildAddress(container, !effects.IsEmpty));
+			arguments = arguments.Insert(0, isInObject ? builder.BuildReference(container, accessor.Owner) : BuildAddress(container, accessor.Owner, !effects.IsEmpty));
 		}
 		InlinedCall instruction = new(opCode, MemberReferences.GetOperand(accessor));
 		return new IlExpression(instruction, arguments, opCode == CilOpCodes.Callvirt ? container : null, rules.GetInitializedClass(accessor), loads, effects);
@@ -135,7 +151,7 @@ internal sealed class MemoryExpressions
 		isValue = false;
 		if (address is not { Kind: TermKind.FieldAddress, Tag: ManagedField field })
 		{
-			return BuildAddress(address, false);
+			return BuildAddress(address, address.Type?.ElementType ?? (ManagedType)address.Tag!, false);
 		}
 		Term? container = field.IsStatic ? null : address.Arguments[0];
 		if (rules.FindAccessor(field, false) is { } getter)
@@ -145,7 +161,7 @@ internal sealed class MemoryExpressions
 		}
 		if (container is null || field.Owner.Kind is ManagedTypeKind.Reference)
 		{
-			return BuildAddress(address, false);
+			return BuildAddress(address, field.Type, false);
 		}
 		rules.CheckRead(field, field.Owner);
 		IlExpression outer = BuildStructure(container, out isValue);
@@ -153,19 +169,32 @@ internal sealed class MemoryExpressions
 	}
 
 	/// <summary>
-	/// Gets the address of a field that holds a structure, of which only a part is used.
+	/// Gets the address of a location.
 	/// </summary>
-	private IlExpression BuildAddress(Term address, bool isWritten)
+	/// <param name="address">The address.</param>
+	/// <param name="type">The type of the location.</param>
+	/// <param name="isWritten">Whether the location or a part of it can be written through the address.</param>
+	public IlExpression BuildAddress(Term address, ManagedType type, bool isWritten)
 	{
-		if (elements.TryBuildAddress(address, isWritten) is { } element)
+		if (address.Tag == type && elements.TryBuildAddress(address, isWritten) is { } element)
 		{
 			return element;
 		}
-		if (address.Kind is not TermKind.FieldAddress)
+		if (IsByReference(address))
 		{
-			throw new StubException(address.Kind is TermKind.ElementAddress ? StubReason.ArrayAccess : StubReason.ByReference, address.Kind.ToString());
+			if (isWritten)
+			{
+				rules.CheckWrite(address);
+			}
+			return builder.TryBuildLeaf(address, out IlExpression? leaf, out ManagedType? actual) && actual.ElementType == type
+				? leaf
+				: throw new StubException(StubReason.NotExpressible, $"{address.Type} as the address of {type}");
 		}
-		ManagedField field = (ManagedField)address.Tag!;
+		if (address.Kind is TermKind.VariableAddress && address.Tag == type)
+		{
+			return new IlExpression([], builder.GetVariable(address).LoadAddress());
+		}
+		ManagedField field = GetField(address, type);
 		Term? container = field.IsStatic ? null : address.Arguments[0];
 		ManagedType? receiver = container is null ? null : GetReceiverType(field, container);
 		if (isWritten)
@@ -183,12 +212,20 @@ internal sealed class MemoryExpressions
 		CilInstruction instruction = new(CilOpCodes.Ldflda, MemberReferences.GetOperand(field));
 		return field.Owner.Kind is ManagedTypeKind.Reference
 			? new IlExpression(instruction, [builder.BuildReference(container, field.Owner)], container, null, null)
-			: new IlExpression(instruction, [BuildAddress(container, isWritten)], null, null, null);
+			: new IlExpression(instruction, [BuildAddress(container, field.Owner, isWritten)], null, null, null);
 	}
 
 	private ManagedType GetReceiverType(ManagedField field, Term container)
 	{
 		return field.Owner.Kind is ManagedTypeKind.Reference ? builder.GetStaticType(container, field.Owner) ?? field.Owner : field.Owner;
+	}
+
+	/// <summary>
+	/// Whether an address is a value of its own, such as a <c>ref</c> parameter or <c>this</c> of a structure.
+	/// </summary>
+	private static bool IsByReference(Term address)
+	{
+		return address.Type is { Kind: ManagedTypeKind.ByReference };
 	}
 
 	/// <summary>

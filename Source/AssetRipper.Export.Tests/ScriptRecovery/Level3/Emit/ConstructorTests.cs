@@ -1,6 +1,7 @@
 using AsmResolver.DotNet;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Terms;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
@@ -189,11 +190,65 @@ internal class ConstructorTests
 	}
 
 	[Test]
-	public async Task AStructureIsNotConstructedYet()
+	public async Task AStructureGetsAllItsValues()
 	{
-		ManagedMethod constructor = fixture.AddMethod(Game.Point.Definition!, ".ctor", MethodAttributes.Public, null);
+		ManagedMethod constructor = fixture.AddMethod(Game.Point.Definition!, ".ctor", MethodAttributes.Public, null, Game.Int32);
+		string source = fixture.Print(constructor, "Point", (terms, recorder) =>
+		{
+			StoreCoordinate(terms, recorder, "Y");
+			StoreCoordinate(terms, recorder, "X");
+			return null;
+		});
 
-		await Assert.That(fixture.FindReason(constructor, (terms, recorder) => null)).IsEqualTo(StubReason.ByReference).Because("C# wants every field to be assigned");
+		await Assert.That(source).IsEqualTo("X = P_0;\nY = P_0;").Because("the stores to one structure are written in the order of its fields");
+	}
+
+	[Test]
+	public async Task AStructureNeedsAllItsValues()
+	{
+		ManagedMethod constructor = fixture.AddMethod(Game.Point.Definition!, ".ctor", MethodAttributes.Public, null, Game.Int32);
+		ManagedType self = constructor.ArgumentTypes[0];
+		ManagedMethod getX = Game.FindMethod("Point", "GetX");
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.FindReason(constructor, (terms, recorder) => null)).IsEqualTo(StubReason.ConstructorChain);
+			await Assert.That(fixture.FindReason(constructor, (terms, recorder) =>
+			{
+				StoreCoordinate(terms, recorder, "X");
+				return null;
+			})).IsEqualTo(StubReason.ConstructorChain);
+			await Assert.That(fixture.FindReason(constructor, (terms, recorder) =>
+			{
+				StoreCoordinate(terms, recorder, "X");
+				recorder.Call(0, getX, [terms.Argument(0, self)]);
+				StoreCoordinate(terms, recorder, "Y");
+				return null;
+			})).IsEqualTo(StubReason.ConstructorChain).Because("the structure is used before Y has a value");
+			await Assert.That(fixture.FindReason(constructor, (terms, recorder) =>
+			{
+				StoreCoordinate(terms, recorder, "X");
+				StoreCoordinate(terms, recorder, "Y");
+				recorder.Call(0, getX, [terms.Argument(0, self)]);
+				return null;
+			})).IsNull();
+		}
+	}
+
+	[Test]
+	public async Task AnotherConstructorCanGiveAStructureItsValues()
+	{
+		ManagedMethod other = fixture.AddMethod(Game.Point.Definition!, ".ctor", MethodAttributes.Public, null, Game.Int32, Game.Int32);
+		ManagedMethod constructor = fixture.AddMethod(Game.Point.Definition!, ".ctor", MethodAttributes.Public, null, Game.Int32);
+
+		await Assert.That(fixture.FindReason(constructor, (terms, recorder) =>
+			recorder.Call(0, other, [terms.Argument(0, constructor.ArgumentTypes[0]), terms.Argument(1, Game.Int32), terms.Int32(0)]))).IsNull();
+	}
+
+	private void StoreCoordinate(TermFactory terms, EffectRecorder recorder, string name)
+	{
+		Term self = terms.Argument(0, Game.Model.GetByReferenceType(Game.Point));
+		recorder.Store(0, terms.FieldAddress(self, Game.FindField("Point", name)), Game.Int32, terms.Argument(1, Game.Int32));
 	}
 
 	private ManagedMethod AddConstructor(params ManagedType[] parameters)

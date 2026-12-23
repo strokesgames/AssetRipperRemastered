@@ -215,16 +215,23 @@ internal sealed class StructureExpressions
 		return (structure, path);
 	}
 
-	/// <summary>
-	/// The address from which all parts of a value were read.
-	/// </summary>
 	private Term? FindLocation(Term value, ManagedType type)
+	{
+		return FindLocation(builder.Terms, value, GetLeaves(type));
+	}
+
+	/// <summary>
+	/// The address from which all parts of a structure were read, or null.
+	/// </summary>
+	/// <param name="terms">The factory of the method.</param>
+	/// <param name="value">The structure.</param>
+	/// <param name="leaves">The leaves of its type.</param>
+	public static Term? FindLocation(TermFactory terms, Term value, ImmutableArray<LayoutLeaf> leaves)
 	{
 		if (value.Arguments.IsEmpty || TermLeaves.Unwrap(value.Arguments[0]) is not { Kind: TermKind.Load } first)
 		{
 			return null;
 		}
-		ImmutableArray<LayoutLeaf> leaves = GetLeaves(type);
 		Term address = first.Arguments[1];
 		foreach (ManagedField _ in leaves[0].Path)
 		{
@@ -236,7 +243,7 @@ internal sealed class StructureExpressions
 		}
 		for (int i = 0; i < leaves.Length; i++)
 		{
-			if (TermLeaves.Unwrap(value.Arguments[i]) is not { Kind: TermKind.Load } load || load.Arguments[1] != GetAddress(builder.Terms, address, leaves[i].Path))
+			if (TermLeaves.Unwrap(value.Arguments[i]) is not { Kind: TermKind.Load } load || load.Arguments[1] != GetAddress(terms, address, leaves[i].Path))
 			{
 				return null;
 			}

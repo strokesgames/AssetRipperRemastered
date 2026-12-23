@@ -51,10 +51,6 @@ internal sealed class BodyPlanner : IBodyPlanner
 
 	private BodyPlan PlanStatements(LiftedMethod method)
 	{
-		if (!method.Variables.IsEmpty)
-		{
-			throw new StubException(StubReason.ByReference, "address of a local variable");
-		}
 		foreach (LiftedBlock block in method.Blocks)
 		{
 			foreach (Effect effect in block.Effects)
@@ -62,16 +58,22 @@ internal sealed class BodyPlanner : IBodyPlanner
 				CheckEffect(effect);
 			}
 		}
+		StructureConstructorRules.Check(model, method);
 		LocalAllocator locals = new();
-		ParameterLocals parameters = new(model, method, locals);
 		EmissionRules rules = new(model, access, method.Method);
-		PlannedBlock[] blocks = [.. method.Blocks.Select(b => new StatementScheduler(model, method, b, rules, locals, parameters).Run())];
+		foreach (FrameVariable variable in method.Variables)
+		{
+			rules.CheckVariable(variable.Type);
+		}
+		ImmutableArray<ValueLocal> variables = [.. method.Variables.Select(v => locals.Add(v.Type))];
+		ParameterLocals parameters = new(model, method, locals);
+		PlannedBlock[] blocks = [.. method.Blocks.Select(b => new StatementScheduler(model, method, b, rules, locals, variables, parameters).Run())];
 		blocks[0] = blocks[0] with { Statements = constructors.Apply(method.Method, blocks[0].Statements) };
 		foreach (PlannedBlock block in blocks.Skip(1))
 		{
 			constructors.CheckBehindBranch(method.Method, block.Statements);
 		}
-		return new BodyPlan(method, locals.Types, [], [.. blocks], BlockOrder.Find(method));
+		return new BodyPlan(method, locals.Types, [.. variables.Select((v, i) => new VariableBinding(v.Index, i))], [.. blocks], BlockOrder.Find(method));
 	}
 
 	private static void CheckEffect(Effect effect)

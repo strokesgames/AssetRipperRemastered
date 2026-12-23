@@ -109,6 +109,15 @@ internal sealed class EmissionFixture
 	/// </summary>
 	public string Print(ManagedMethod method, Func<TermFactory, EffectRecorder, Term?> lift)
 	{
+		return Print(method, method.Name, lift);
+	}
+
+	/// <inheritdoc cref="Print(ManagedMethod, Func{TermFactory, EffectRecorder, Term?})"/>
+	/// <param name="method">The method.</param>
+	/// <param name="name">The name of the method in the source, which is that of the type for a constructor.</param>
+	/// <param name="lift">Records the effects of the method and returns its return value.</param>
+	public string Print(ManagedMethod method, string name, Func<TermFactory, EffectRecorder, Term?> lift)
+	{
 		LiftedMethod lifted = Lift(method, lift);
 		GeneratedBody body = Generate(lifted);
 		if (FindProblem(lifted, body) is { } problem)
@@ -116,7 +125,7 @@ internal sealed class EmissionFixture
 			throw new InvalidOperationException(problem);
 		}
 		new GeneratedBodyImporter().Attach(method.Definition, body);
-		return PrintType(method.Owner, method.Name);
+		return PrintType(method.Owner, name);
 	}
 
 	/// <summary>

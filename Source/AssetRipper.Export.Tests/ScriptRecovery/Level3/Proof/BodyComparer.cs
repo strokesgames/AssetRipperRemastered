@@ -164,21 +164,23 @@ internal sealed class BodyComparer : IBodyComparer
 			names.UnionWith(b.Expansion.Expanded.Select(m => m.ToString()));
 			bool isPathUnfinished = a.Exit is null && b.Exit is null;
 			isUnfinished |= isPathUnfinished;
-			difference = TraceComparer.FindDifference(terms, paths.Conditions, HiddenVariables.RemoveStores(a.Recorder.Effects, a.Exit?.Value), HiddenVariables.RemoveStores(b.Recorder.Effects, b.Exit?.Value), isPathUnfinished)
-				?? FindDifference(paths.Conditions, a.Exit, b.Exit);
+			(List<Effect> effectsA, Term? valueA) = HiddenVariables.Normalize(terms, a.Recorder.Effects, a.Exit?.Value);
+			(List<Effect> effectsB, Term? valueB) = HiddenVariables.Normalize(terms, b.Recorder.Effects, b.Exit?.Value);
+			difference = TraceComparer.FindDifference(terms, paths.Conditions, effectsA, effectsB, isPathUnfinished)
+				?? FindDifference(paths.Conditions, a.Exit, valueA, b.Exit, valueB);
 		}
 		string? limit = !paths.AreAll ? $"{SampledPathCount} paths" : isUnfinished ? $"{rounds} rounds" : null;
 		return new Verdict(difference, string.Join(", ", names), limit);
 	}
 
-	private static string? FindDifference(PathConditions conditions, IlExit? a, IlExit? b)
+	private static string? FindDifference(PathConditions conditions, IlExit? a, Term? valueA, IlExit? b, Term? valueB)
 	{
 		if (a is null || b is null)
 		{
 			return a == b ? null : $"{(a is null ? "the recovered body" : "the original")} makes more rounds than the other one";
 		}
-		Term? valueA = a.Value is null ? null : conditions.Apply(a.Value);
-		Term? valueB = b.Value is null ? null : conditions.Apply(b.Value);
+		valueA = valueA is null ? null : conditions.Apply(valueA);
+		valueB = valueB is null ? null : conditions.Apply(valueB);
 		return a.Kind != b.Kind || valueA != valueB
 			? $"{a.Kind} {valueA?.ToString() ?? "nothing"} instead of {b.Kind} {valueB?.ToString() ?? "nothing"}"
 			: null;

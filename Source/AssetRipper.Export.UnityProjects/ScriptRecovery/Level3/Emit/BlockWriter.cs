@@ -28,10 +28,11 @@ internal sealed class BlockWriter
 	/// <param name="rules">The rules for the method.</param>
 	/// <param name="block">The plan of the block.</param>
 	/// <param name="locals">The locals of the method.</param>
+	/// <param name="variables">Those that are variables of the native frame, by the number of the variable.</param>
 	/// <param name="labels">Where each block of the method starts.</param>
 	/// <param name="assembler">Gets the instructions.</param>
 	/// <param name="emptyCalls">Gets the indices of the calls that the machine code does not have.</param>
-	public BlockWriter(ManagedModel model, LiftedMethod method, EmissionRules rules, PlannedBlock block, ImmutableArray<ValueLocal> locals, ImmutableArray<CilInstructionLabel> labels, IlAssembler assembler, List<int> emptyCalls)
+	public BlockWriter(ManagedModel model, LiftedMethod method, EmissionRules rules, PlannedBlock block, ImmutableArray<ValueLocal> locals, ImmutableArray<ValueLocal> variables, ImmutableArray<CilInstructionLabel> labels, IlAssembler assembler, List<int> emptyCalls)
 	{
 		this.block = block;
 		this.locals = locals;
@@ -41,7 +42,7 @@ internal sealed class BlockWriter
 		returnType = method.Method.ReturnType;
 		SharedValues values = new(block.Block, [.. block.Moves.SelectMany(m => m).Select(m => m.Value)]);
 		timeline = new BlockTimeline(method.Terms, block.Block, values.Leaves.Where(l => l.Kind is TermKind.Load));
-		builder = new ExpressionBuilder(model, method, rules, timeline);
+		builder = new ExpressionBuilder(model, method, rules, timeline, variables);
 		foreach (LocalBinding binding in block.Locals)
 		{
 			// A single bit is widened in the binding, but the values of the block use the bit.

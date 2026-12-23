@@ -38,7 +38,7 @@ internal sealed class MethodLifter : IMethodLifter
 		ValueRules.CheckSupported(method.ReturnType);
 		ControlFlowGraph graph = new(code, terms.Limits, services.IsFunction, services.NeverReturns);
 		FlowOrder order = new(graph);
-		ImmutableArray<LiftedBlock>? result = null;
+		LiftedMethod? result = null;
 		int passes = 0;
 		Stack<GuardDecisions> pending = new([new GuardDecisions()]);
 		while (pending.TryPop(out GuardDecisions? decisions))
@@ -49,8 +49,8 @@ internal sealed class MethodLifter : IMethodLifter
 			}
 			LiftingContext context = new(services, writeBarriers, silentDivisions, invokers, terms, method, graph, order, decisions);
 			ImmutableArray<LiftedBlock> blocks = new BlockAssembly(context, new BlockDiscovery(context).Run()).Run();
-			result ??= blocks;
-			if (!AreSame(result.Value, blocks))
+			result ??= new LiftedMethod(method, terms, context.Variables.All, blocks, services.Types);
+			if (!result.Variables.SequenceEqual(context.Variables.All) || !AreSame(result.Blocks, blocks))
 			{
 				throw new StubException(StubReason.ControlFlow, "the ways after a guard differ");
 			}
@@ -59,7 +59,7 @@ internal sealed class MethodLifter : IMethodLifter
 				pending.Push(others);
 			}
 		}
-		return new LiftedMethod(method, terms, [], result!.Value, services.Types);
+		return result!;
 	}
 
 	private static bool AreSame(ImmutableArray<LiftedBlock> a, ImmutableArray<LiftedBlock> b)

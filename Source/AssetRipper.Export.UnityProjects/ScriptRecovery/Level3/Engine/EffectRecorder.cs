@@ -23,6 +23,10 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 /// It can change any location too, so it starts a new epoch unless the class is known to be initialized.
 /// </para>
 /// <para>
+/// The variables of the frame are an exception: only a call that gets the address of one can change it, because a by-reference cannot be
+/// kept anywhere after a call. So their values live on in the next epoch.
+/// </para>
+/// <para>
 /// A null check, class initialization or conditional throw that the block already made, or that a fact on entry makes unnecessary, is
 /// left out. One side may therefore have more of them than the other without a difference.
 /// </para>
@@ -43,7 +47,7 @@ internal sealed class EffectRecorder
 	private Term memory;
 	private Term memoryBeforeStores;
 	private int firstStore;
-	private int epoch;
+	private readonly List<(Term End, VariableUse Use)> epochs = [];
 	private int resultCount;
 
 	/// <summary>
@@ -99,7 +103,26 @@ internal sealed class EffectRecorder
 	/// <param name="type">The type of the location, which is never a structure.</param>
 	public Term Load(Term address, ManagedType type)
 	{
-		return terms.Load(memory, address, type);
+		return Load(memory, address, type);
+	}
+
+	/// <summary>
+	/// The value at an address at an earlier point.
+	/// </summary>
+	/// <param name="memory">What <see cref="Memory"/> was.</param>
+	/// <param name="address">The address of a leaf.</param>
+	/// <param name="type">The type of the location, which is never a structure.</param>
+	public Term Load(Term memory, Term address, ManagedType type)
+	{
+		Term value = terms.Load(memory, address, type);
+		if (VariableUse.FindVariable(address) is { } variable)
+		{
+			for (int i = GetEpoch(memory) - 1; i >= 0 && IsFromStart(value, address) && !epochs[i].Use.CanChange(variable); i--)
+			{
+				value = terms.Load(epochs[i].End, address, type);
+			}
+		}
+		return value;
 	}
 
 	/// <summary>
@@ -195,7 +218,7 @@ internal sealed class EffectRecorder
 		if (initialized.Add(type))
 		{
 			effects.Add(new Effect(EffectKind.ClassInitialization, origin, [], type));
-			StartEpoch();
+			StartEpoch(VariableUse.None);
 		}
 	}
 
@@ -316,7 +339,7 @@ internal sealed class EffectRecorder
 	public void MemoryBarrier(long origin)
 	{
 		effects.Add(new Effect(EffectKind.MemoryBarrier, origin, []));
-		StartEpoch();
+		StartEpoch(VariableUse.None);
 	}
 
 	private Term? Call(EffectKind kind, long origin, ManagedMethod method, ImmutableArray<Term> arguments, CalleeEvidence evidence)
@@ -336,7 +359,7 @@ internal sealed class EffectRecorder
 		effects.Add(new Effect(kind, origin, arguments, null, method, RuntimeException.None, result, evidence));
 		if (evidence is not CalleeEvidence.InlinedValue)
 		{
-			StartEpoch();
+			StartEpoch(VariableUse.Find(method, arguments));
 		}
 		return result;
 	}
@@ -352,13 +375,40 @@ internal sealed class EffectRecorder
 		}
 		if (kind is not EffectKind.AllocateArray && type.HasStaticConstructor && initialized.Add(type))
 		{
-			StartEpoch();
+			StartEpoch(VariableUse.None);
 		}
 		return result;
 	}
 
-	private void StartEpoch()
+	/// <summary>
+	/// Forgets what is in memory, except for the variables of the frame that a step does not use.
+	/// </summary>
+	private void StartEpoch(VariableUse use)
 	{
-		memory = terms.Memory(block, ++epoch);
+		epochs.Add((memory, use));
+		memory = terms.Memory(block, epochs.Count);
+	}
+
+	/// <summary>
+	/// The number of the epoch that a memory belongs to.
+	/// </summary>
+	private static int GetEpoch(Term memory)
+	{
+		while (memory.Kind is TermKind.MemoryUpdate)
+		{
+			memory = memory.Arguments[0];
+		}
+		return (int)(memory.Value & uint.MaxValue);
+	}
+
+	/// <summary>
+	/// Whether a value is what an address held at the start of an epoch, and not something that was stored there, which can have been
+	/// read from another place at the same time.
+	/// </summary>
+	private static bool IsFromStart(Term value, Term address)
+	{
+		// A bool is a single bit inside an extension.
+		Term leaf = value.Kind is TermKind.ZeroExtend ? value.Arguments[0] : value;
+		return leaf.Kind is TermKind.Load && leaf.Arguments[0].Kind is TermKind.Memory && leaf.Arguments[1] == address;
 	}
 }

@@ -18,12 +18,16 @@ internal sealed class MethodEntry
 	private readonly ManagedType returnType;
 	private readonly StructureValues structures;
 	private readonly NativeState initial;
-	private readonly int? returnBuffer;
 
 	/// <summary>
 	/// How the method takes its arguments and returns its value.
 	/// </summary>
 	public MethodPlacement Placement { get; }
+
+	/// <summary>
+	/// Where on the stack the method puts a large return value, or null if it returns none.
+	/// </summary>
+	public int? ReturnBuffer { get; }
 
 	public MethodEntry(ManagedMethod method, ICallingConvention convention, ITypeLayout types, TermFactory terms)
 	{
@@ -51,8 +55,8 @@ internal sealed class MethodEntry
 		Set(Placement.MethodInfo, terms.Runtime(new RuntimeValue(RuntimeValueKind.MethodInfo), 64));
 		if (Placement.ReturnBuffer is { } buffer)
 		{
-			returnBuffer = initial.Frame.AddLentMemory(Placement.Arguments.Length, structures.GetSize(returnType));
-			Set(buffer, GetStackAddress(returnBuffer.Value));
+			ReturnBuffer = initial.Frame.AddLentMemory(Placement.Arguments.Length, structures.GetSize(returnType));
+			Set(buffer, GetStackAddress(ReturnBuffer.Value));
 		}
 	}
 
@@ -65,7 +69,7 @@ internal sealed class MethodEntry
 	/// </exception>
 	public Term ReadReturnValue(NativeState state)
 	{
-		if (returnBuffer is { } buffer)
+		if (ReturnBuffer is { } buffer)
 		{
 			return state.Read(Register.RAX) == GetStackAddress(buffer)
 				? structures.Read(state.Frame, buffer, returnType)

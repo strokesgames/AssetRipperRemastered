@@ -82,6 +82,46 @@ internal class InlinedCallTests
 	}
 
 	/// <summary>
+	/// A copy of a structure does not name its fields, so nobody has called the constructor that copies them one by one.
+	/// </summary>
+	[Test]
+	public async Task ACopyOfAStructureIsNoCall()
+	{
+		TypeDefinition definition = fixture.AddType("Purse", Game.Point.Definition!.BaseType!, TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout);
+		ManagedType purse = Game.Model.GetManagedType(definition);
+		ManagedField[] coins = [fixture.AddField(definition, "large", Game.Int32, FieldAttributes.Private), fixture.AddField(definition, "small", Game.Int32, FieldAttributes.Private)];
+		ManagedField own = fixture.AddField(Game.Unit.Definition!, "purse", purse);
+		SampleTypeLayout layout = new(Game.Model);
+		fixture.Define(purse, ".ctor", Public | MethodAttributes.SpecialName | MethodAttributes.RuntimeSpecialName, null, [purse], (t, r) =>
+		{
+			Copy(t, r, t.Argument(0, Game.Model.GetByReferenceType(purse)), i => t.Member(t.Argument(1, purse), i, Game.Int32));
+			return null;
+		});
+		ManagedMethod method = fixture.AddMethod("Run", null, purse, Game.Unit);
+		LiftedMethod lifted = EmissionFixture.Lift(method, (t, r) =>
+		{
+			Term self = t.Argument(0, Game.Unit);
+			Term other = t.Argument(2, Game.Unit);
+			r.CheckNotNull(0, other);
+			Copy(t, r, t.FieldAddress(self, own), i => r.Load(t.FieldAddress(t.FieldAddress(other, own), coins[i]), Game.Int32));
+			r.Call(0, Game.FindMethod("Unit", "Attack"), [self, other]);
+			Copy(t, r, t.FieldAddress(other, own), i => t.Member(t.Argument(1, purse), i, Game.Int32));
+			return null;
+		}, null, layout);
+
+		await Assert.That(fixture.Print(lifted)).IsEqualTo("purse = P_1.purse;\nAttack(P_1);\nP_1.purse = P_0;");
+
+		void Copy(TermFactory t, EffectRecorder r, Term target, Func<int, Term> read)
+		{
+			Term[] values = [.. Enumerable.Range(0, coins.Length).Select(read)];
+			for (int i = 0; i < coins.Length; i++)
+			{
+				r.Store(0, t.FieldAddress(target, coins[i]), Game.Int32, values[i]);
+			}
+		}
+	}
+
+	/// <summary>
 	/// The result of a call behind the other code has another number, and the fields are read again.
 	/// </summary>
 	[Test]

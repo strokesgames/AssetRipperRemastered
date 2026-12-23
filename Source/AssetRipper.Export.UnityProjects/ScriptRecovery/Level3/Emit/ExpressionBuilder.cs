@@ -2,6 +2,7 @@ using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 
@@ -24,6 +25,7 @@ internal sealed class ExpressionBuilder
 	private readonly ManagedMethod method;
 	private readonly ITypeLayout? types;
 	private readonly EngineLimits limits;
+	private readonly ImmutableArray<ValueLocal> variables;
 	private readonly MemoryExpressions memory;
 	private readonly ElementExpressions elements;
 	private readonly CallExpressions calls;
@@ -69,12 +71,21 @@ internal sealed class ExpressionBuilder
 	/// </summary>
 	public LocalValues Locals { get; set; } = new();
 
-	public ExpressionBuilder(ManagedModel model, LiftedMethod lifted, EmissionRules rules, BlockTimeline timeline)
+	/// <summary>
+	/// Prepares a block.
+	/// </summary>
+	/// <param name="model">The model of the game.</param>
+	/// <param name="lifted">The method.</param>
+	/// <param name="rules">The rules for the method.</param>
+	/// <param name="timeline">The effects of the block.</param>
+	/// <param name="variables">The locals that are variables of the native frame, by the number of the variable.</param>
+	public ExpressionBuilder(ManagedModel model, LiftedMethod lifted, EmissionRules rules, BlockTimeline timeline, ImmutableArray<ValueLocal> variables)
 	{
 		TermFactory terms = lifted.Terms;
 		types = lifted.Types;
 		method = lifted.Method;
 		this.model = model;
+		this.variables = variables;
 		limits = terms.Limits;
 		Terms = terms;
 		Timeline = timeline;
@@ -225,7 +236,7 @@ internal sealed class ExpressionBuilder
 			case ManagedTypeKind.Struct:
 				return Objects.TryBuildTypeToken(value) ?? Structures.Build(value, type);
 			case ManagedTypeKind.ByReference:
-				throw new StubException(StubReason.ByReference, type.ToString());
+				return memory.BuildAddress(value, type.ElementType!, true);
 			case ManagedTypeKind.Pointer:
 				throw new StubException(StubReason.UnsafeCode, type.ToString());
 			default:
@@ -288,6 +299,17 @@ internal sealed class ExpressionBuilder
 		return whenTrue == whenFalse || choice.Arguments[1].IsZero || choice.Arguments[2].IsZero
 			? BuildChoice(choice, v => BuildReference(v, type))
 			: throw new StubException(StubReason.NotExpressible, $"{whenTrue} or {whenFalse}");
+	}
+
+	/// <summary>
+	/// Computes the address of a location for a by-reference argument.
+	/// </summary>
+	/// <param name="address">The address.</param>
+	/// <param name="type">The type of the location.</param>
+	/// <param name="isWritten">Whether the location can be written through the address.</param>
+	internal IlExpression BuildAddress(Term address, ManagedType type, bool isWritten)
+	{
+		return memory.BuildAddress(address, type, isWritten);
 	}
 
 	/// <summary>
@@ -368,6 +390,14 @@ internal sealed class ExpressionBuilder
 	{
 		ManagedType? type = Locals.Find(reference)?.Type ?? StaticTypes.Find(model, reference);
 		return type is null || needed is null || model.IsAssignable(type, needed) ? type : Objects.FindCast(reference, needed) ?? type;
+	}
+
+	/// <summary>
+	/// The local that is a variable of the native frame, from its address.
+	/// </summary>
+	internal ValueLocal GetVariable(Term address)
+	{
+		return variables[(int)address.Value];
 	}
 
 	/// <summary>

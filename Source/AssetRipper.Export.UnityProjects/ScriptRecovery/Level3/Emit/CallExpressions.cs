@@ -42,7 +42,8 @@ internal sealed class CallExpressions
 			return new IlExpression(creation, arguments, null, null, null, allocation, call);
 		}
 		Term? receiver = callee.IsStatic ? null : call.Arguments[0];
-		rules.CheckCall(callee, receiver is null ? null : builder.GetStaticType(receiver, callee.ArgumentTypes[0]) ?? callee.Owner);
+		bool isOnObject = receiver is not null && callee.Owner.Kind is ManagedTypeKind.Reference;
+		rules.CheckCall(callee, receiver is null ? null : isOnObject ? builder.GetStaticType(receiver, callee.ArgumentTypes[0]) ?? callee.Owner : callee.Owner);
 		CilOpCode opCode = call.Kind is EffectKind.VirtualCall ? CilOpCodes.Callvirt : rules.GetCallInstruction(callee, receiver);
 		CilInstruction instruction = CreateInstruction(opCode, call);
 		Term? @checked = opCode == CilOpCodes.Callvirt ? receiver : null;
@@ -105,7 +106,10 @@ internal sealed class CallExpressions
 		ImmutableArray<IlExpression>.Builder arguments = ImmutableArray.CreateBuilder<IlExpression>();
 		for (int i = start; i < call.Arguments.Length; i++)
 		{
-			arguments.Add(builder.Build(call.Arguments[i], call.Method!.ArgumentTypes[i]));
+			ManagedType type = call.Method!.ArgumentTypes[i];
+			arguments.Add(type.Kind is ManagedTypeKind.ByReference
+				? builder.BuildAddress(call.Arguments[i], type.ElementType!, !ReadOnlyLocations.IsReadOnly(call.Method, i))
+				: builder.Build(call.Arguments[i], type));
 		}
 		return arguments.ToImmutable();
 	}
@@ -117,7 +121,6 @@ internal sealed class CallExpressions
 	{
 		StubReason? reason = type.Kind switch
 		{
-			ManagedTypeKind.ByReference => StubReason.ByReference,
 			ManagedTypeKind.Pointer => StubReason.UnsafeCode,
 			ManagedTypeKind.GenericParameter => StubReason.GenericCode,
 			_ => null,

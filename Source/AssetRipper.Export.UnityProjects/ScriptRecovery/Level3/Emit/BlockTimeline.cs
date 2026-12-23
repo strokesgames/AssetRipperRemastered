@@ -16,6 +16,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal sealed class BlockTimeline
 {
 	private readonly LiftedBlock block;
+	private readonly EffectRecorder recorder;
 	private readonly List<Term> memories = [];
 	private readonly Dictionary<Term, int> nonNull = [];
 	private readonly Dictionary<ManagedType, int> initialized = [];
@@ -62,15 +63,17 @@ internal sealed class BlockTimeline
 		{
 			initialized.TryAdd(type, 0);
 		}
-		ILookup<Term, Term> loadsByEpoch = loads.ToLookup(l => GetEpoch(l.Arguments[0]));
-		EffectRecorder recorder = new(Terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		Term[] variables = [.. loads.Where(l => VariableUse.FindVariable(l.Arguments[1]) is not null)];
+		ILookup<Term, Term> loadsByEpoch = loads.Except(variables).ToLookup(l => GetEpoch(l.Arguments[0]));
+		recorder = new EffectRecorder(Terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
 		Term? lastMemory = null;
 		for (int position = 0; position <= End + 1; position++)
 		{
 			memories.Add(recorder.Memory);
 			bool isMemoryChanged = recorder.Memory != lastMemory;
 			lastMemory = recorder.Memory;
-			foreach (Term load in loadsByEpoch[GetEpoch(lastMemory)])
+			// The variables of the frame keep their values longer than an epoch.
+			foreach (Term load in loadsByEpoch[GetEpoch(lastMemory)].Concat(variables))
 			{
 				List<(int Start, int End)> lifetime = GetLifetime(load);
 				bool wasAlive = lifetime.Count > 0 && lifetime[^1].End == position;
@@ -146,7 +149,7 @@ internal sealed class BlockTimeline
 	/// </summary>
 	public Term Read(Term address, ManagedType type, int position)
 	{
-		return Terms.Load(memories[position], address, type);
+		return recorder.Load(memories[position], address, type);
 	}
 
 	/// <summary>

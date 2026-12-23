@@ -67,11 +67,11 @@ internal sealed class NativeEvaluator
 		method = context.Method;
 		graph = context.Graph;
 		entry = context.Entry;
-		structures = new StructureValues(terms, services.Types);
 		recorder = start is null
 			? new EffectRecorder(terms, block, EntryFacts.GetNonNull(method, terms), EntryFacts.GetInitializedClasses(method))
 			: new EffectRecorder(terms, block, start.NonNull, start.InitializedClasses, start.Conditions);
-		memory = new ManagedMemory(services, terms, recorder);
+		memory = new ManagedMemory(services, terms, recorder, context.Variables);
+		structures = memory.Structures;
 		idioms = new IdiomPass(context, memory, recorder);
 		indirectCalls = new IndirectCalls(services, terms, recorder);
 		isStart = start is null;
@@ -229,7 +229,16 @@ internal sealed class NativeEvaluator
 		{
 			ImpliedFacts.AddConditions(terms, conditions, condition, false);
 		}
-		return new FlowEdge(target, end, nonNull, conditions, recorder.InitializedClasses, memory.LoadedSlots, memory.IsEverythingLoaded);
+		ImmutableArray<StackVariable> variables = end.Frame.Variables;
+		if (!variables.IsEmpty && !end.Frame.AreVariablesExposed)
+		{
+			end = end.Clone();
+			foreach (StackVariable variable in variables)
+			{
+				memory.Release(end, variable);
+			}
+		}
+		return new FlowEdge(target, end, nonNull, conditions, recorder.InitializedClasses, memory.LoadedSlots, memory.IsEverythingLoaded, variables);
 	}
 
 	/// <summary>
@@ -458,7 +467,7 @@ internal sealed class NativeEvaluator
 	/// </summary>
 	private CallArguments GetArguments(bool isTailCall)
 	{
-		return new CallArguments(terms, state, services.Types, state.GetStackPointer() - (isTailCall ? 0 : StackFrame.ReturnAddressSize));
+		return new CallArguments(terms, state, memory, state.GetStackPointer() - (isTailCall ? 0 : StackFrame.ReturnAddressSize));
 	}
 
 	/// <summary>
@@ -466,6 +475,7 @@ internal sealed class NativeEvaluator
 	/// </summary>
 	private void Call(long origin, ManagedMethod callee, ImmutableArray<Term> values, CalleeEvidence evidence, bool isVirtual, bool isTailCall)
 	{
+		values = FindVariables(origin, callee, values);
 		for (int i = 0; i < values.Length; i++)
 		{
 			CheckValue(values[i], callee.ArgumentTypes[i]);
@@ -475,6 +485,7 @@ internal sealed class NativeEvaluator
 		CallArguments arguments = GetArguments(isTailCall);
 		MethodPlacement placement = services.Convention.GetPlacement(callee);
 		int? returnBuffer = arguments.ReadReturnBuffer(placement);
+		CheckReturnBuffer(returnBuffer, callee, values);
 		ImmutableArray<(int Offset, int Size)> copies = arguments.FindCopies(placement);
 		Term? result;
 		if (NumberMethods.Find(callee) is { } number)
@@ -488,22 +499,75 @@ internal sealed class NativeEvaluator
 		services.Clobber(terms, state, isTailCall ? 0 : MethodEntry.GetArgumentSize(services.Convention, placement));
 		foreach ((int offset, int size) in copies)
 		{
-			state.Frame.Forget(offset, size);
+			memory.Forget(state, offset, size);
 		}
 		if (result is not null)
 		{
-			SetResult(placement, returnBuffer, result, returnType);
+			SetResult(origin, placement, returnBuffer, result, returnType);
+		}
+	}
+
+	/// <summary>
+	/// The arguments of a call, in which the addresses of places on the stack are those of variables.
+	/// </summary>
+	private ImmutableArray<Term> FindVariables(long origin, ManagedMethod callee, ImmutableArray<Term> arguments)
+	{
+		if (!arguments.Any(a => NativeState.GetStackOffset(a) is not null))
+		{
+			return arguments;
+		}
+		Term[] values = [.. arguments];
+		// If one variable is passed twice, it has a value as soon as one of the parameters needs it.
+		FindVariables(false);
+		FindVariables(true);
+		for (int i = 0; i < values.Length; i++)
+		{
+			if (values[i] != arguments[i])
+			{
+				memory.CheckVariable(state, arguments[i], values[i]);
+			}
+		}
+		if (AddressHolders.CanKeepArguments(callee))
+		{
+			state.Frame.ExposeVariables();
+		}
+		return [.. values];
+
+		void FindVariables(bool isAssigned)
+		{
+			for (int i = 0; i < values.Length; i++)
+			{
+				if (callee.ArgumentTypes[i] is { Kind: ManagedTypeKind.ByReference, ElementType: { } element }
+					&& NativeState.GetStackOffset(values[i]) is { } offset
+					&& ParameterRules.IsAssignedFirst(callee, i) == isAssigned)
+				{
+					values[i] = memory.GetVariableAddress(state, (ulong)origin, offset, element, isAssigned);
+				}
+			}
+		}
+	}
+
+	/// <summary>
+	/// Makes sure that a callee cannot see the place of its return value while it still runs.
+	/// </summary>
+	private void CheckReturnBuffer(int? returnBuffer, ManagedMethod callee, ImmutableArray<Term> values)
+	{
+		if (returnBuffer is { } offset
+			&& state.Frame.FindVariable(offset, structures.GetSize(callee.ReturnType)) is { } variable
+			&& (state.Frame.AreVariablesExposed || VariableUse.Find(callee, values).CanChange((int)context.Variables.GetAddress(variable).Value)))
+		{
+			throw new StubException(StubReason.StackAddressEscapes, "return value in the place of an argument");
 		}
 	}
 
 	/// <summary>
 	/// Puts the return value of a call where the callee does.
 	/// </summary>
-	private void SetResult(MethodPlacement placement, int? returnBuffer, Term result, ManagedType type)
+	private void SetResult(long origin, MethodPlacement placement, int? returnBuffer, Term result, ManagedType type)
 	{
 		if (returnBuffer is { } offset)
 		{
-			structures.Write(state.Frame, offset, result, type);
+			memory.WriteStructure(state, (ulong)origin, offset, result, type);
 			state.Write(Register.RAX, terms.Add(terms.StackPointer(), terms.SignedConstant(offset, 64)));
 			return;
 		}
@@ -565,7 +629,7 @@ internal sealed class NativeEvaluator
 		{
 			throw new StubException(StubReason.Boxing, type.ToString());
 		}
-		ImmutableArray<Term> values = [.. leaves.Select(l => state.Frame.Load(terms, offset + l.Offset, l.Size))];
+		ImmutableArray<Term> values = memory.ReadLeaves(state, offset, leaves);
 		foreach ((Term value, LayoutLeaf leaf) in values.Zip(leaves))
 		{
 			ValueRules.Check(value, leaf.Type);
@@ -683,7 +747,15 @@ internal sealed class NativeEvaluator
 		{
 			return new BlockFlow(BlockExitKind.Return, null, []);
 		}
+		while (entry.ReturnBuffer is { } buffer && state.Frame.FindVariable(buffer, structures.GetSize(method.ReturnType)) is { } variable)
+		{
+			memory.Release(state, variable);
+		}
 		Term value = entry.ReadReturnValue(state);
+		if (method.ReturnType is { Kind: ManagedTypeKind.ByReference, ElementType: { } element })
+		{
+			value = memory.Addresses.Find(value, element) ?? throw new StubException(StubReason.UntypedMemory, "address of another type");
+		}
 		CheckValue(value, method.ReturnType);
 		return new BlockFlow(BlockExitKind.Return, value, []);
 	}

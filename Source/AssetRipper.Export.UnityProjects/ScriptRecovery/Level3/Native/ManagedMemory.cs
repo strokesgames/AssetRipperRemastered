@@ -33,6 +33,7 @@ internal sealed class ManagedMemory : INativeMemory
 	private readonly TermFactory terms;
 	private readonly EffectRecorder recorder;
 	private readonly KnownTypes types;
+	private readonly FrameVariables variables;
 	private readonly HashSet<ulong> loadedSlots = [];
 	private readonly List<Term> storedReferences = [];
 	private bool isEverythingLoaded;
@@ -42,12 +43,32 @@ internal sealed class ManagedMemory : INativeMemory
 	/// </summary>
 	public IReadOnlyList<Term> StoredReferences => storedReferences;
 
-	public ManagedMemory(LifterServices services, TermFactory terms, EffectRecorder recorder)
+	/// <summary>
+	/// Finds the locations that addresses mean.
+	/// </summary>
+	public AddressResolver Addresses { get; }
+
+	/// <summary>
+	/// Turns structures into bytes and back.
+	/// </summary>
+	public StructureValues Structures { get; }
+
+	/// <summary>
+	/// Prepares a block.
+	/// </summary>
+	/// <param name="services">What is known about the game.</param>
+	/// <param name="terms">The factory of the method.</param>
+	/// <param name="recorder">The effects of the block.</param>
+	/// <param name="variables">The variables of the method.</param>
+	public ManagedMemory(LifterServices services, TermFactory terms, EffectRecorder recorder, FrameVariables variables)
 	{
 		this.services = services;
 		this.terms = terms;
 		this.recorder = recorder;
+		this.variables = variables;
 		types = new KnownTypes(services.Model, recorder);
+		Addresses = new AddressResolver(services, terms, recorder, types);
+		Structures = new StructureValues(terms, services.Types);
 	}
 
 	/// <summary>
@@ -105,13 +126,13 @@ internal sealed class ManagedMemory : INativeMemory
 	{
 		if (NativeState.GetStackOffset(address) is { } stackOffset)
 		{
-			return state.Frame.Load(terms, stackOffset, width / 8);
+			return LoadStack(state, stackOffset, width / 8);
 		}
 		if (RuntimeValue.GetImageAddress(address) is { } imageAddress)
 		{
 			return LoadGlobal(origin, imageAddress, width);
 		}
-		if (FindArray(address) is { } array)
+		if (Addresses.FindArray(address) is { } array)
 		{
 			return LoadFromArray(array, terms.Subtract(address, array), width);
 		}
@@ -143,50 +164,21 @@ internal sealed class ManagedMemory : INativeMemory
 	{
 		if (NativeState.GetStackOffset(address) is { } stackOffset)
 		{
-			state.Frame.Store(stackOffset, value);
+			StoreStack(state, origin, stackOffset, value);
 			return;
 		}
 		if (RuntimeValue.GetImageAddress(address) is not null)
 		{
 			throw new StubException(StubReason.UntypedMemory, "store to a global variable");
 		}
-		if (FindArray(address) is { } array)
+		if (Addresses.FindArray(address) is { } array)
 		{
-			(Term element, int elementOffset) = ElementAccess.Find(services, terms, recorder, array, GetElementType(array), terms.Subtract(address, array));
+			(Term element, int elementOffset) = ElementAccess.Find(services, terms, recorder, array, Addresses.GetElementType(array), terms.Subtract(address, array));
 			StoreLeaves(origin, address, FindElementLeaves(element, elementOffset, value.Width / 8), elementOffset, value);
 			return;
 		}
 		(Term target, int offset) = Split(address);
 		StoreLeaves(origin, address, FindLeaves(target, offset, value.Width / 8), offset, value);
-	}
-
-	/// <summary>
-	/// The array that an address points into, or null.
-	/// </summary>
-	private Term? FindArray(Term address)
-	{
-		if (address.Kind is not TermKind.Linear)
-		{
-			return IsArray(address) ? address : null;
-		}
-		for (int i = 0; i < address.Arguments.Length; i++)
-		{
-			if (address.Factors[i] == UInt128.One && IsArray(address.Arguments[i]))
-			{
-				return address.Arguments[i];
-			}
-		}
-		return null;
-	}
-
-	private bool IsArray(Term value)
-	{
-		return types.Find(value) is { IsArray: true };
-	}
-
-	private ManagedType GetElementType(Term array)
-	{
-		return types.Find(array)!.ElementType!;
 	}
 
 	/// <summary>
@@ -205,7 +197,7 @@ internal sealed class ManagedMemory : INativeMemory
 				return terms.ZeroExtend(terms.ArrayLength(array), width);
 			}
 		}
-		(Term element, int offset) = ElementAccess.Find(services, terms, recorder, array, GetElementType(array), distance);
+		(Term element, int offset) = ElementAccess.Find(services, terms, recorder, array, Addresses.GetElementType(array), distance);
 		return LoadLeaves(FindElementLeaves(element, offset, width / 8), offset, width / 8);
 	}
 
@@ -262,7 +254,7 @@ internal sealed class ManagedMemory : INativeMemory
 	private int GetStep(Term address, int offset, int size)
 	{
 		// The size of an array element is a multiple of the largest value in it, so the index makes no difference.
-		int start = (NativeState.GetStackOffset(address) ?? (FindArray(address) is null ? Split(address).Offset : (int)(address.Value % (UInt128)MaximumLeafSize))) + offset;
+		int start = (NativeState.GetStackOffset(address) ?? (Addresses.FindArray(address) is null ? Split(address).Offset : (int)(address.Value % (UInt128)MaximumLeafSize))) + offset;
 		int step = MaximumLeafSize;
 		while (start % step != 0 || step > size - offset)
 		{
@@ -272,9 +264,227 @@ internal sealed class ManagedMemory : INativeMemory
 	}
 
 	/// <summary>
+	/// The address of a place on the stack for a by-reference argument. The place belongs to a variable from now on.
+	/// </summary>
+	/// <remarks>
+	/// What is there already is stored to the variable, unless the called method gives it a value before it can use it. Then the source
+	/// does not need one either, and the zeros that IL2CPP puts there say nothing.
+	/// </remarks>
+	/// <param name="state">The state before the call.</param>
+	/// <param name="origin">The address of the call.</param>
+	/// <param name="offset">The offset of the place from the stack pointer on entry.</param>
+	/// <param name="type">The type of the location that the called method expects.</param>
+	/// <param name="isAssigned">Whether the called method certainly gives it a value first.</param>
+	/// <exception cref="StubException">The called method may read something that nothing has written.</exception>
+	public Term GetVariableAddress(NativeState state, ulong origin, int offset, ManagedType type, bool isAssigned)
+	{
+		int size = Structures.GetSize(type);
+		if (FindAddress(state, offset, type) is { } inner)
+		{
+			return inner;
+		}
+		while (state.Frame.FindVariable(offset, size) is { } other)
+		{
+			Release(state, other);
+		}
+		ImmutableArray<LayoutLeaf> leaves = Structures.GetLeaves(type);
+		ImmutableArray<Term> values = isAssigned ? [] : ReadLeaves(state, offset, leaves);
+		if (values.Any(v => v.Contains(TermContents.Undefined)))
+		{
+			throw new StubException(StubReason.UndefinedValue, "variable without a value");
+		}
+		StackVariable variable = new(offset, size, type);
+		state.Frame.AddVariable(variable);
+		Term address = variables.GetAddress(variable);
+		for (int i = 0; i < values.Length; i++)
+		{
+			// If the place belonged to the variable before, it may still have the value.
+			if (recorder.Load(Addresses.GetAddress(address, leaves[i].Path.AsSpan()), leaves[i].Type) != values[i])
+			{
+				StoreStack(state, origin, offset + leaves[i].Offset, values[i]);
+			}
+		}
+		return address;
+	}
+
+	/// <summary>
+	/// Ends the use of a place on the stack by a variable. What the variable holds is an ordinary value there from now on.
+	/// </summary>
+	/// <exception cref="StubException">Something may still lead to the variable.</exception>
+	public void Release(NativeState state, StackVariable variable)
+	{
+		ImmutableArray<LayoutLeaf> leaves = Structures.GetLeaves(variable.Type);
+		ImmutableArray<Term> values = ReadLeaves(state, variable.Offset, leaves);
+		state.Frame.RemoveVariable(variable);
+		for (int i = 0; i < values.Length; i++)
+		{
+			state.Frame.Store(variable.Offset + leaves[i].Offset, values[i]);
+		}
+	}
+
+	/// <summary>
+	/// Forgets a range of the stack. A variable that has a part of it is no variable any more.
+	/// </summary>
+	public void Forget(NativeState state, int offset, int size)
+	{
+		while (state.Frame.FindVariable(offset, size) is { } variable)
+		{
+			state.Frame.RemoveVariable(variable);
+		}
+		state.Frame.Forget(offset, size);
+	}
+
+	/// <summary>
+	/// Reads a structure from the stack.
+	/// </summary>
+	public Term ReadStructure(NativeState state, int offset, ManagedType type)
+	{
+		return terms.Aggregate(type, ReadLeaves(state, offset, Structures.GetLeaves(type)));
+	}
+
+	/// <summary>
+	/// Reads the parts of a value from the stack.
+	/// </summary>
+	public ImmutableArray<Term> ReadLeaves(NativeState state, int offset, ImmutableArray<LayoutLeaf> leaves)
+	{
+		return [.. leaves.Select(l => LoadStack(state, offset + l.Offset, l.Size))];
+	}
+
+	/// <summary>
+	/// Writes a structure to the stack, which can be a new value of a variable or of a structure in it.
+	/// </summary>
+	public void WriteStructure(NativeState state, ulong origin, int offset, Term structure, ManagedType type)
+	{
+		if (FindAddress(state, offset, type) is { } address)
+		{
+			ImmutableArray<LayoutLeaf> leaves = Structures.GetLeaves(type);
+			for (int i = 0; i < leaves.Length; i++)
+			{
+				recorder.Store((long)origin, Addresses.GetAddress(address, leaves[i].Path.AsSpan()), leaves[i].Type, terms.Member(structure, i, leaves[i].Type));
+			}
+			return;
+		}
+		int size = Structures.GetSize(type);
+		while (state.Frame.FindVariable(offset, size) is { } variable)
+		{
+			Release(state, variable);
+		}
+		Structures.Write(state.Frame, offset, structure, type);
+	}
+
+	/// <summary>
+	/// Checks that a place on the stack still belongs to the variable that an address leads to.
+	/// </summary>
+	/// <param name="state">The state before the call to which both are passed.</param>
+	/// <param name="place">The address of the place.</param>
+	/// <param name="address">The address in the variable.</param>
+	public void CheckVariable(NativeState state, Term place, Term address)
+	{
+		while (address.Kind is TermKind.FieldAddress)
+		{
+			address = address.Arguments[0];
+		}
+		if (NativeState.GetStackOffset(place) is not { } offset || state.Frame.FindVariable(offset, 1) is not { } variable || variables.GetAddress(variable) != address)
+		{
+			throw new StubException(StubReason.StackAddressEscapes, "two variables in one place");
+		}
+	}
+
+	/// <summary>
+	/// The address of a place in a variable, or null if the place does not belong to one or does not have a part with the type.
+	/// </summary>
+	private Term? FindAddress(NativeState state, int offset, ManagedType type)
+	{
+		return state.Frame.FindVariable(offset, 1) is { } variable && offset + Structures.GetSize(type) <= variable.Offset + variable.Size && offset >= variable.Offset
+			? Addresses.Find(terms.Add(variables.GetAddress(variable), terms.SignedConstant(offset - variable.Offset, 64)), type)
+			: null;
+	}
+
+	/// <summary>
+	/// Reads from the stack, where a part can belong to variables.
+	/// </summary>
+	private Term LoadStack(NativeState state, int offset, int size)
+	{
+		// The parts from the least significant to the most.
+		List<Term> parts = [];
+		int end = offset + size;
+		while (offset < end)
+		{
+			StackVariable? variable = FindPiece(state, offset, end, out int next);
+			parts.Add(variable is null ? state.Frame.Load(terms, offset, next - offset) : LoadLeaves(FindLeaves(variables.GetAddress(variable), offset - variable.Offset, next - offset), offset - variable.Offset, next - offset));
+			offset = next;
+		}
+		parts.Reverse();
+		return terms.Concat([.. parts]);
+	}
+
+	/// <summary>
+	/// Writes to the stack, where a part can belong to variables.
+	/// </summary>
+	private void StoreStack(NativeState state, ulong origin, int offset, Term value)
+	{
+		int start = offset;
+		int end = offset + value.Width / 8;
+		while (offset < end)
+		{
+			StackVariable? variable = FindPiece(state, offset, end, out int next);
+			Term part = terms.Extract(value, (offset - start) * 8, (next - offset) * 8);
+			if (variable is not null && !IsValueOf(variable, offset - variable.Offset, part))
+			{
+				// The compiler uses the place for something else, because the variable is not needed any more.
+				Release(state, variable);
+				variable = null;
+			}
+			if (variable is null)
+			{
+				state.Frame.Store(offset, part);
+			}
+			else
+			{
+				StoreLeaves(origin, terms.Add(terms.StackPointer(), terms.SignedConstant(offset, 64)), FindLeaves(variables.GetAddress(variable), offset - variable.Offset, next - offset), offset - variable.Offset, part);
+			}
+			offset = next;
+		}
+	}
+
+	/// <summary>
+	/// Whether something that is stored in the place of a variable can be a new value of the variable or of its fields.
+	/// </summary>
+	private bool IsValueOf(StackVariable variable, int offset, Term value)
+	{
+		int size = value.Width / 8;
+		foreach (LayoutLeaf leaf in Addresses.FindReferencedLeaves(variable.Type, offset, size)!.Value)
+		{
+			if (leaf.Offset < offset || leaf.Offset + leaf.Size > offset + size)
+			{
+				return false;
+			}
+			Term part = terms.Extract(value, (leaf.Offset - offset) * 8, leaf.Type.Width);
+			bool isReference = leaf.Type.Kind is ManagedTypeKind.Reference;
+			bool isKnown = !part.Contains(TermContents.Inexpressible) && (isReference ? part.IsReference || part.IsZero : !part.IsReference);
+			if (!isKnown || (isReference && StaticTypes.Find(services.Model, part) is { } type && !services.Model.IsAssignable(type, leaf.Type)))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/// <summary>
+	/// The variable at the start of a range on the stack, or null if there is none, and the end of the part that belongs to it.
+	/// </summary>
+	private static StackVariable? FindPiece(NativeState state, int offset, int end, out int next)
+	{
+		StackVariable? variable = state.Frame.FindVariable(offset, end - offset);
+		next = variable is null ? end : int.Min(end, variable.Offset > offset ? variable.Offset : variable.Offset + variable.Size);
+		return variable is null || variable.Offset > offset ? null : variable;
+	}
+
+	/// <summary>
 	/// Divides an address into what it points into and the offset.
 	/// </summary>
-	private static (Term Target, int Offset) Split(Term address)
+	/// <exception cref="StubException">The offset is not constant.</exception>
+	public static (Term Target, int Offset) Split(Term address)
 	{
 		if (address.Kind is not TermKind.Linear)
 		{
@@ -390,7 +600,7 @@ internal sealed class ManagedMemory : INativeMemory
 			{
 				throw new StubException(StubReason.UnknownField, "part of a reference");
 			}
-			Term value = recorder.Load(GetAddress(container, leaf), leaf.Type);
+			Term value = recorder.Load(Addresses.GetAddress(container, leaf.Path.AsSpan()), leaf.Type);
 			parts.Add(terms.Extract(value, (from - leaf.Offset) * 8, (to - from) * 8));
 			end = from;
 		}
@@ -418,7 +628,7 @@ internal sealed class ManagedMemory : INativeMemory
 		{
 			Term part = terms.Extract(value, (leaf.Offset - offset) * 8, leaf.Type.Width);
 			ValueRules.Check(part, leaf.Type);
-			recorder.Store((long)origin, GetAddress(container, leaf), leaf.Type, part);
+			recorder.Store((long)origin, Addresses.GetAddress(container, leaf.Path.AsSpan()), leaf.Type, part);
 			if (leaf.Type.Kind is ManagedTypeKind.Reference)
 			{
 				storedReferences.Add(terms.Add(address, terms.SignedConstant(leaf.Offset - offset, 64)));
@@ -427,8 +637,8 @@ internal sealed class ManagedMemory : INativeMemory
 	}
 
 	/// <summary>
-	/// The leaves in a range of bytes of an object or of the static fields of a class, by offset, and the object, which is null for
-	/// static fields.
+	/// The leaves in a range of bytes of an object, of the location behind a by-reference or of the static fields of a class, by offset,
+	/// and the object or by-reference, which is null for static fields.
 	/// </summary>
 	private (Term? Container, ImmutableArray<LayoutLeaf> Leaves) FindLeaves(Term target, int offset, int size)
 	{
@@ -460,6 +670,11 @@ internal sealed class ManagedMemory : INativeMemory
 		{
 			throw new StubException(StubReason.UntypedMemory, target.Kind.ToString());
 		}
+		if (type is { Kind: ManagedTypeKind.ByReference, ElementType: { } element })
+		{
+			// IL2CPP does not check such an address for null, and neither does IL.
+			return (target, Order(Addresses.FindReferencedLeaves(element, offset, size), type, offset));
+		}
 		if (type.Kind is not ManagedTypeKind.Reference)
 		{
 			ValueRules.CheckSupported(type);
@@ -487,16 +702,6 @@ internal sealed class ManagedMemory : INativeMemory
 			}
 		}
 		return ordered;
-	}
-
-	private Term GetAddress(Term? container, LayoutLeaf leaf)
-	{
-		Term? address = container;
-		foreach (ManagedField field in leaf.Path)
-		{
-			address = terms.FieldAddress(address, field);
-		}
-		return address ?? throw new StubException(StubReason.UnknownField, "no field");
 	}
 
 	/// <summary>

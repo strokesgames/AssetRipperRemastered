@@ -40,14 +40,10 @@ internal sealed class ConstructorRules
 	/// <exception cref="StubException">C# has no such constructor.</exception>
 	public ImmutableArray<PlannedStatement> Apply(ManagedMethod method, ImmutableArray<PlannedStatement> statements)
 	{
-		if (!method.IsInstanceConstructor)
+		if (!method.IsInstanceConstructor || method.Owner.Kind is not ManagedTypeKind.Reference)
 		{
+			// The constructor of a structure does not have to call another one.
 			return statements;
-		}
-		if (method.Owner.Kind is not ManagedTypeKind.Reference)
-		{
-			// It has no such call, but it has to fill all fields of the structure.
-			throw new StubException(StubReason.ByReference, "constructor of a structure");
 		}
 		if (model.GetBaseType(method.Owner) is not { } baseType)
 		{

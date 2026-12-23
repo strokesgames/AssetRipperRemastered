@@ -165,6 +165,18 @@ internal sealed class StraightLineEvaluator
 				Term value = Pop(stored.Type);
 				recorder.Store(index, GetAddress(index, stored, stored.IsStatic ? null : stack.Pop().Value), stored.Type, value);
 				break;
+			case (>= CilCode.Ldind_I1 and <= CilCode.Ldind_Ref) or CilCode.Ldobj:
+				Term source = stack.Pop().Value;
+				ManagedType sourceType = GetTarget(instruction.OpCode.Code, source);
+				Push(recorder.Load(source, sourceType), sourceType);
+				break;
+			case (>= CilCode.Stind_Ref and <= CilCode.Stind_R8) or CilCode.Stind_I or CilCode.Stobj:
+				Slot written = stack.Pop();
+				Term destination = stack.Pop().Value;
+				ManagedType destinationType = GetTarget(instruction.OpCode.Code, destination);
+				stack.Push(written);
+				recorder.Store(index, destination, destinationType, Pop(destinationType));
+				break;
 			case CilCode.Call or CilCode.Callvirt:
 				Call(index, instruction);
 				break;
@@ -188,6 +200,25 @@ internal sealed class StraightLineEvaluator
 			CheckType(field.Type);
 		}
 		return field;
+	}
+
+	/// <summary>
+	/// The type of the location behind a by-reference, for which the compilers choose exactly one instruction.
+	/// </summary>
+	private ManagedType GetTarget(CilCode code, Term address)
+	{
+		if (StaticTypes.Find(model, address) is not { Kind: ManagedTypeKind.ByReference, ElementType: { } type })
+		{
+			throw new NotSupportedException("no by-reference");
+		}
+		string name = type.Kind switch
+		{
+			ManagedTypeKind.Reference => "Ref",
+			ManagedTypeKind.Float => $"R{type.Width / 8}",
+			_ when type.Definition?.Name?.Value is "IntPtr" or "UIntPtr" => "I",
+			_ => $"{(type.IsSigned || type.Width == 64 || code >= CilCode.Stind_Ref ? "I" : "U")}{type.Width / 8}",
+		};
+		return code.ToString().EndsWith($"ind_{name}", StringComparison.Ordinal) ? type : throw new NotSupportedException($"{code} of {type}");
 	}
 
 	private ManagedMethod GetMethod(CilInstruction instruction)
@@ -238,7 +269,7 @@ internal sealed class StraightLineEvaluator
 		bool isVirtual = instruction.OpCode.Code is CilCode.Callvirt
 			&& callee.Definition is { IsVirtual: true, IsFinal: false }
 			&& callee.Owner.Definition is { IsSealed: false };
-		if (callee.IsStatic || callee.IsInstanceConstructor)
+		if (callee.IsStatic || callee.IsInstanceConstructor || callee.Owner.Kind is not ManagedTypeKind.Reference)
 		{
 			Initialize(index, callee.Owner);
 		}

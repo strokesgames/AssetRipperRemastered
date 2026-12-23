@@ -25,11 +25,16 @@ internal sealed record ProofSample(
 	ImmutableArray<int> EmptyCalls)
 {
 	/// <summary>
+	/// The locals that are variables of the machine code.
+	/// </summary>
+	public ImmutableArray<VariableBinding> Variables { get; init; } = [];
+
+	/// <summary>
 	/// The body with its witness.
 	/// </summary>
 	public GeneratedBody Generate(TermFactory terms)
 	{
-		return new GeneratedBody(CreateBody(Code, Locals), new Witness(CutPoints(terms), [], EmptyCalls));
+		return new GeneratedBody(CreateBody(Code, Locals), new Witness(CutPoints(terms), Variables, EmptyCalls));
 	}
 
 	/// <summary>

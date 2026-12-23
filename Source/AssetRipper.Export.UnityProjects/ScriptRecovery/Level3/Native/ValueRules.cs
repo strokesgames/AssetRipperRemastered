@@ -44,7 +44,14 @@ internal static class ValueRules
 		}
 		CheckSupported(type);
 		CheckExpressible(value);
-		if (type.Kind is ManagedTypeKind.Reference)
+		if (type.Kind is ManagedTypeKind.ByReference)
+		{
+			if (!IsLocation(value))
+			{
+				throw new StubException(StubReason.ByReference, "number as an address");
+			}
+		}
+		else if (type.Kind is ManagedTypeKind.Reference)
 		{
 			if (value.Kind is TermKind.TypeHandle or TermKind.TypeToken or TermKind.MethodHandle or TermKind.FieldHandle)
 			{
@@ -71,13 +78,22 @@ internal static class ValueRules
 	}
 
 	/// <summary>
+	/// Whether a value is the address of a location with a type.
+	/// </summary>
+	private static bool IsLocation(Term value)
+	{
+		return value.Kind is TermKind.FieldAddress or TermKind.ElementAddress or TermKind.VariableAddress
+			|| value.Type is { Kind: ManagedTypeKind.ByReference }
+			|| (value.Kind is TermKind.IfThenElse && IsLocation(value.Arguments[1]) && IsLocation(value.Arguments[2]));
+	}
+
+	/// <summary>
 	/// Refuses the types whose values are not enabled yet.
 	/// </summary>
 	public static void CheckSupported(ManagedType type)
 	{
 		StubReason? reason = type.Kind switch
 		{
-			ManagedTypeKind.ByReference => StubReason.ByReference,
 			ManagedTypeKind.Pointer => StubReason.UnsafeCode,
 			ManagedTypeKind.GenericParameter => StubReason.GenericCode,
 			_ => null,

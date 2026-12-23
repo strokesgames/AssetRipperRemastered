@@ -66,6 +66,7 @@ internal sealed class BlockDiscovery
 		blocks.Clear();
 		passedBy.Clear();
 		pending.Clear();
+		context.Variables.Restart();
 		ulong first = context.Graph.Address;
 		FlowBlock start = new(0, IsLoopHead(first) ? SeparateStart : first, new NativeEvaluator(context, 0, null));
 		blocks.Add(start.Address, start);

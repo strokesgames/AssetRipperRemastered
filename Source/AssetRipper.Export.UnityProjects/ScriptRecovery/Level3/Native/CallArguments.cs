@@ -13,7 +13,7 @@ internal sealed class CallArguments : ICallArguments
 {
 	private readonly TermFactory terms;
 	private readonly NativeState state;
-	private readonly StructureValues structures;
+	private readonly ManagedMemory memory;
 	private readonly int calleeStackPointer;
 
 	/// <summary>
@@ -21,13 +21,13 @@ internal sealed class CallArguments : ICallArguments
 	/// </summary>
 	/// <param name="terms">The factory of the method.</param>
 	/// <param name="state">The state at the call. It must not change while the arguments are used.</param>
-	/// <param name="types">The layout of structures.</param>
+	/// <param name="memory">Knows structures and the locations that by-reference arguments mean.</param>
 	/// <param name="calleeStackPointer">The offset of the stack pointer when the callee starts, where the return address is.</param>
-	public CallArguments(TermFactory terms, NativeState state, ITypeLayout types, int calleeStackPointer)
+	public CallArguments(TermFactory terms, NativeState state, ManagedMemory memory, int calleeStackPointer)
 	{
 		this.terms = terms;
 		this.state = state;
-		structures = new StructureValues(terms, types);
+		this.memory = memory;
 		this.calleeStackPointer = calleeStackPointer;
 	}
 
@@ -36,7 +36,12 @@ internal sealed class CallArguments : ICallArguments
 		ImmutableArray<Term>.Builder result = ImmutableArray.CreateBuilder<Term>(placement.Arguments.Length);
 		foreach (ArgumentPlacement argument in placement.Arguments)
 		{
-			Term? value = argument.Type.Kind is ManagedTypeKind.Struct ? ReadStructure(argument) : Read(argument.Pieces[0]);
+			Term? value = argument.Type.Kind switch
+			{
+				ManagedTypeKind.Struct => ReadStructure(argument),
+				ManagedTypeKind.ByReference => memory.Addresses.Find(Read(argument.Pieces[0]), argument.Type.ElementType!),
+				_ => Read(argument.Pieces[0]),
+			};
 			if (value is null)
 			{
 				return null;
@@ -71,7 +76,7 @@ internal sealed class CallArguments : ICallArguments
 	{
 		return [.. placement.Arguments
 			.Where(a => a.IsIndirect)
-			.Select(a => (NativeState.GetStackOffset(Read(a.Pieces[0])) ?? throw new StubException(StubReason.StructValue), structures.GetSize(a.Type)))];
+			.Select(a => (NativeState.GetStackOffset(Read(a.Pieces[0])) ?? throw new StubException(StubReason.StructValue), memory.Structures.GetSize(a.Type)))];
 	}
 
 	private Term Read(PlacedPiece piece)
@@ -88,12 +93,12 @@ internal sealed class CallArguments : ICallArguments
 	{
 		if (!argument.IsIndirect)
 		{
-			return structures.Read(argument.Pieces, argument.Type, Read);
+			return memory.Structures.Read(argument.Pieces, argument.Type, Read);
 		}
 		Term address = Read(argument.Pieces[0]);
 		if (NativeState.GetStackOffset(address) is { } offset)
 		{
-			return structures.Read(state.Frame, offset, argument.Type);
+			return memory.ReadStructure(state, offset, argument.Type);
 		}
 		if (address.Contains(TermContents.RuntimeValue))
 		{

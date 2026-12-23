@@ -44,12 +44,12 @@ internal sealed class EmissionRules
 	/// The class that calling a method initializes first, or null.
 	/// </summary>
 	/// <remarks>
-	/// IL2CPP does this before it calls a static method or the constructor of a base type. Creating an object is not such a call:
-	/// the function that allocates the memory initializes the class.
+	/// IL2CPP does this before it calls a static method, a method of a structure or the constructor of a base type. Creating an object
+	/// is not such a call: the function that allocates the memory initializes the class.
 	/// </remarks>
 	public ManagedType? GetInitializedClass(ManagedMethod callee)
 	{
-		return callee.IsStatic || callee.IsInstanceConstructor ? GetInitializedClass(callee.Owner) : null;
+		return callee.IsStatic || callee.IsInstanceConstructor || callee.Owner.Kind is not ManagedTypeKind.Reference ? GetInitializedClass(callee.Owner) : null;
 	}
 
 	/// <summary>
@@ -191,6 +191,17 @@ internal sealed class EmissionRules
 	}
 
 	/// <summary>
+	/// Checks that the source can assign to the location behind a by-reference.
+	/// </summary>
+	public void CheckWrite(Term byReference)
+	{
+		if (!method.IsInstanceConstructor && ReadOnlyLocations.IsIn(method, byReference))
+		{
+			throw new StubException(StubReason.InaccessibleMember, $"{byReference} is read-only");
+		}
+	}
+
+	/// <summary>
 	/// Checks that the source can call a method, or create an object with a constructor.
 	/// </summary>
 	/// <param name="callee">The method.</param>
@@ -215,14 +226,14 @@ internal sealed class EmissionRules
 	/// The instruction for a direct call.
 	/// </summary>
 	/// <remarks>
-	/// <c>call</c> is for static methods and for <c>this</c>, <c>base</c> and constructors. Every other call is a <c>callvirt</c>,
-	/// which checks the object for null, as C# compilers write it for methods that are not virtual, too.
+	/// <c>call</c> is for static methods, methods of structures, and for <c>this</c>, <c>base</c> and constructors. Every other call is a
+	/// <c>callvirt</c>, which checks the object for null, as C# compilers write it for methods that are not virtual, too.
 	/// </remarks>
 	/// <param name="callee">The method.</param>
 	/// <param name="receiver">The object, or null for a static method.</param>
 	public CilOpCode GetCallInstruction(ManagedMethod callee, Term? receiver)
 	{
-		if (receiver is null)
+		if (receiver is null || callee.Owner.Kind is not ManagedTypeKind.Reference)
 		{
 			return CilOpCodes.Call;
 		}

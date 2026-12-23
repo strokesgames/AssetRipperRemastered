@@ -5,7 +5,7 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 
 /// <summary>
-/// An IL local that keeps one value.
+/// An IL local that keeps one value, or a variable whose address is used.
 /// </summary>
 /// <param name="Index">The number of the local.</param>
 /// <param name="Type">Its type.</param>
@@ -34,6 +34,14 @@ internal sealed record ValueLocal(int Index, ManagedType Type, CilLocalVariable 
 			<= byte.MaxValue => new CilInstruction(CilOpCodes.Ldloc_S, Variable),
 			_ => new CilInstruction(CilOpCodes.Ldloc, Variable),
 		};
+	}
+
+	/// <summary>
+	/// The shortest instruction that puts the address of the local on the stack.
+	/// </summary>
+	public CilInstruction LoadAddress()
+	{
+		return new CilInstruction(Index <= byte.MaxValue ? CilOpCodes.Ldloca_S : CilOpCodes.Ldloca, Variable);
 	}
 
 	/// <summary>

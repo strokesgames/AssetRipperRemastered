@@ -25,7 +25,8 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 		{
 			for (int i = 0; i <= block.Effects.Length; i++)
 			{
-				if (Find(model, rules, block, i, visited) is { } found)
+				StoreGroup? copy = FindCopy(method, block, i);
+				if (Find(model, rules, method, block, i, copy, visited) is { } found)
 				{
 					return found;
 				}
@@ -33,6 +34,7 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 				{
 					return missing;
 				}
+				i += copy is null ? 0 : copy.Count - 1;
 			}
 		}
 		return null;
@@ -66,7 +68,26 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 		return new HiddenMember(block.Index, index, baseType, effect.Method, null, effect.Arguments[0]);
 	}
 
-	private static HiddenMember? Find(ManagedModel model, EmissionRules rules, LiftedBlock block, int index, HashSet<Term> visited)
+	/// <summary>
+	/// The stores that copy a whole structure from one place to another, starting with an effect, or null. The source does not name the
+	/// fields of the structure then.
+	/// </summary>
+	private static StoreGroup? FindCopy(LiftedMethod method, LiftedBlock block, int index)
+	{
+		return index < block.Effects.Length && block.Effects[index].Kind is EffectKind.Store
+			? StoreGroup.Find(method.Terms, method.Types, block.Effects, index).LastOrDefault(g => g.Count > 1 && (g.Value.Kind is not TermKind.Aggregate || FindLocation(method, g.Value) is not null))
+			: null;
+	}
+
+	/// <summary>
+	/// The address from which a structure is read as a whole, or null.
+	/// </summary>
+	private static Term? FindLocation(LiftedMethod method, Term value)
+	{
+		return value is { Kind: TermKind.Aggregate, Type: { } type } && method.Types?.GetLeaves(type) is { } leaves ? StructureExpressions.FindLocation(method.Terms, value, leaves) : null;
+	}
+
+	private static HiddenMember? Find(ManagedModel model, EmissionRules rules, LiftedMethod method, LiftedBlock block, int index, StoreGroup? copy, HashSet<Term> visited)
 	{
 		if (index == block.Effects.Length)
 		{
@@ -74,13 +95,13 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 			return FindLoads(block.Exit.Value is null ? values : values.Prepend(block.Exit.Value));
 		}
 		Effect effect = block.Effects[index];
-		if (FindLoads(effect.Arguments) is { } inside)
+		if (FindLoads(copy is null ? effect.Arguments : [copy.Value]) is { } inside)
 		{
 			return inside;
 		}
 		switch (effect.Kind)
 		{
-			case EffectKind.Store when FindField(effect.Arguments[0], true) is { } field:
+			case EffectKind.Store when FindField(copy?.Address ?? effect.Arguments[0], true) is { } field:
 				return new HiddenMember(block.Index, index, field.Owner, field);
 			case EffectKind.Call or EffectKind.VirtualCall when effect.Method is { } callee
 				&& !rules.CanUse(callee, callee.IsStatic ? null : StaticTypes.Find(model, effect.Arguments[0]) ?? callee.Owner):
@@ -99,6 +120,10 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 			if (!visited.Add(term))
 			{
 				return null;
+			}
+			if (FindLocation(method, term) is { } location)
+			{
+				return FindField(location, false) is { } structure ? new HiddenMember(block.Index, index, structure.Owner, structure, TermLeaves.Unwrap(term.Arguments[0])) : null;
 			}
 			foreach (Term operand in TermLeaves.GetOperands(term))
 			{

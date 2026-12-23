@@ -64,6 +64,7 @@ internal sealed class BlockAssembly
 			indices.Add(blocks[i].Address, i);
 		}
 		FinalParameters parameters = new(context, blocks);
+		context.Variables.Restart();
 		for (int i = 0; i < blocks.Length; i++)
 		{
 			entries[i] = i == 0 ? null : parameters.Create(i);
@@ -119,7 +120,9 @@ internal sealed class BlockAssembly
 			&& entry.Conditions.All(c => way.Holds(terms.Substitute(c, values)))
 			&& entry.InitializedClasses.All(edge.InitializedClasses.Contains)
 			&& entry.LoadedSlots.All(edge.LoadedSlots.Contains)
-			&& (edge.IsEverythingLoaded || !entry.IsEverythingLoaded);
+			&& (edge.IsEverythingLoaded || !entry.IsEverythingLoaded)
+			&& entry.Variables.All(edge.Variables.Contains)
+			&& (entry.AreVariablesExposed || !edge.State.Frame.AreVariablesExposed);
 		return holds ? new BlockEdge(target, arguments) : throw new StubException(StubReason.ControlFlow, "state that differs between two ways");
 	}
 

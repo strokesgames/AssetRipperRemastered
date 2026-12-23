@@ -2,6 +2,7 @@ using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
+using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
@@ -236,6 +237,85 @@ internal class BodyComparerTests
 		(BodyComparison result, _) = Compare(method, [game.Int32], call, [.. five, .. call]);
 
 		await Assert.That(result is BodyComparison.Identical or BodyComparison.Equivalent or BodyComparison.EquivalentOnSomePaths).IsFalse();
+	}
+
+	/// <summary>
+	/// It does not matter when a variable got its value, as long as it has the same one when another method looks at it.
+	/// </summary>
+	[Test]
+	public async Task AVariableOnlyCountsWhenAnotherMethodSeesIt()
+	{
+		ManagedMethod addTo = game.FindMethod("Unit", "AddTo");
+		MethodDefinition tick = game.FindMethod("Unit", "Tick").Definition;
+		ManagedMethod method = samples.AddMethod("TickAndAdd", GetVoid(), game.Unit);
+		CilInstruction[] five = [new(CilOpCodes.Ldc_I4_5), new(CilOpCodes.Stloc_0)];
+		CilInstruction[] callTick = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, tick)];
+		CilInstruction[] add = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Callvirt, addTo.Definition)];
+		CilInstruction end = new(CilOpCodes.Ret);
+
+		using (Assert.Multiple())
+		{
+			await Expect(BodyComparison.Equivalent, method, [game.Int32], [.. callTick, .. five, .. add, end], [.. five, .. callTick, .. add, end]);
+			await Expect(BodyComparison.Undecided, method, [game.Int32], [.. callTick, .. add, .. five, end], [.. five, .. callTick, .. add, end]);
+			await Expect(BodyComparison.Undecided, method, [game.Int32], [.. five, .. add, .. five, .. add, end], [.. five, .. add, .. add, end]);
+		}
+	}
+
+	[Test]
+	public async Task TheOldValueOfAnOutArgumentDoesNotCount()
+	{
+		ManagedMethod addTo = game.FindMethod("Unit", "AddTo");
+		ManagedMethod method = samples.AddMethod("AddAndGet", game.Int32, game.Unit);
+		CilInstruction[] call = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Callvirt, addTo.Definition), new(CilOpCodes.Ldloc_0), new(CilOpCodes.Ret)];
+		CilInstruction[] five = [new(CilOpCodes.Ldc_I4_5), new(CilOpCodes.Stloc_0)];
+
+		await Expect(BodyComparison.Undecided, method, [game.Int32], call, [.. five, .. call]);
+		addTo.Definition.ParameterDefinitions.Add(new ParameterDefinition(1, "total", ParameterAttributes.Out));
+		await Expect(BodyComparison.Equivalent, method, [game.Int32], call, [.. five, .. call]);
+	}
+
+	/// <summary>
+	/// <c>this</c> of a structure is not the variable in which a method builds another one, whatever happens in between.
+	/// </summary>
+	[Test]
+	public async Task AStructureIsBuiltFromAnother()
+	{
+		FieldDefinition x = game.FindField("Point", "X").Definition;
+		FieldDefinition y = game.FindField("Point", "Y").Definition;
+		MethodDefinition smaller = game.FindMethod("Battle", "Smaller").Definition;
+		MethodDefinition constructor = new(".ctor", MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RuntimeSpecialName, MethodSignature.CreateInstance(GetVoid().Signature, [game.Int32.Signature, game.Int32.Signature]));
+		game.Point.Definition!.Methods.Add(constructor);
+		SetBody(constructor, new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Stfld, x), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldarg_2), new(CilOpCodes.Stfld, y), new(CilOpCodes.Ret));
+		ManagedMethod method = samples.AddMethod("Limit", game.Point, game.Model.GetByReferenceType(game.Point));
+		CilInstruction[] newX = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, x), new(CilOpCodes.Ldc_I4_3), new(CilOpCodes.Call, smaller)];
+		CilInstruction[] oldY = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, y)];
+
+		await Expect(BodyComparison.Equivalent, method, [game.Point],
+			[
+				new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Initobj, game.Point.Definition), new(CilOpCodes.Ldloca_S, (byte)0), .. newX, new(CilOpCodes.Stfld, x),
+				new(CilOpCodes.Ldloca_S, (byte)0), .. oldY, new(CilOpCodes.Stfld, y), new(CilOpCodes.Ldloc_0), new(CilOpCodes.Ret),
+			],
+			[.. newX, .. oldY, new(CilOpCodes.Newobj, constructor), new(CilOpCodes.Ret)]);
+	}
+
+	/// <summary>
+	/// The numbers of two variables say nothing, but which of them a method gets does.
+	/// </summary>
+	[Test]
+	public async Task VariablesCanHaveOtherNumbers()
+	{
+		ManagedMethod addTo = game.FindMethod("Unit", "AddTo");
+		ManagedMethod method = samples.AddMethod("AddTwice", GetVoid(), game.Unit);
+		CilInstruction[] Set(byte local, int value) => [new(CilOpCodes.Ldc_I4, value), new(CilOpCodes.Stloc_S, local)];
+		CilInstruction[] Add(byte local) => [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldloca_S, local), new(CilOpCodes.Callvirt, addTo.Definition)];
+		CilInstruction end = new(CilOpCodes.Ret);
+
+		using (Assert.Multiple())
+		{
+			await Expect(BodyComparison.Equivalent, method, [game.Int32, game.Int32], [.. Set(1, 5), .. Set(0, 6), .. Add(1), .. Add(0), end], [.. Set(0, 5), .. Set(1, 6), .. Add(0), .. Add(1), end]);
+			await Expect(BodyComparison.Undecided, method, [game.Int32, game.Int32], [.. Set(0, 5), .. Set(1, 6), .. Add(1), .. Add(0), end], [.. Set(0, 5), .. Set(1, 6), .. Add(0), .. Add(1), end]);
+			await Expect(BodyComparison.Undecided, method, [game.Int32, game.Int32], [.. Set(0, 5), .. Set(1, 5), .. Add(0), .. Add(0), end], [.. Set(0, 5), .. Set(1, 5), .. Add(0), .. Add(1), end]);
+		}
 	}
 
 	[Test]

@@ -10,6 +10,10 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// <remarks>
 /// A place that has the same portable value on all ways keeps it. Another place becomes a parameter with the narrowest width that
 /// all values have, and two places that are equal on every way share one. A place that is undefined on any way is undefined.
+/// <para>
+/// A variable goes on if all ways have it, and its value is in memory then. If only some have it, its place is an ordinary one from here
+/// on, with the value of the variable on these ways.
+/// </para>
 /// </remarks>
 internal sealed class BlockJoin
 {
@@ -20,6 +24,7 @@ internal sealed class BlockJoin
 	private readonly int block;
 	private readonly BlockEntry? previous;
 	private readonly ImmutableArray<BlockWay> ways;
+	private readonly ImmutableArray<StackVariable> variables;
 	private readonly List<KnownPart> parts = [];
 	private readonly List<(BlockParameter Parameter, Term[] Values)> parameters = [];
 
@@ -30,6 +35,7 @@ internal sealed class BlockJoin
 		this.ways = ways;
 		this.previous = previous;
 		terms = context.Terms;
+		variables = [.. ways[0].Variables.Where(v => ways.All(w => w.Variables.Contains(v)))];
 	}
 
 	/// <summary>
@@ -51,6 +57,11 @@ internal sealed class BlockJoin
 
 	private BlockEntry Run()
 	{
+		bool areExposed = ways.Any(w => w.AreVariablesExposed);
+		if (areExposed && ways.Any(w => w.Variables.Length > variables.Length))
+		{
+			throw new StubException(StubReason.StackAddressEscapes, "the address of a variable is still in use");
+		}
 		for (int i = 0; i < NativeState.RegisterCount; i++)
 		{
 			AddPlace(StateLocation.ForRegister(StateLocationKind.General, i));
@@ -67,7 +78,7 @@ internal sealed class BlockJoin
 		return new BlockEntry([.. parameters.Select(p => p.Parameter)], [.. parts], flags, GetNonNull(), GetConditions(),
 			[.. ways[0].InitializedClasses.Where(t => ways.All(w => w.InitializedClasses.Contains(t))).OrderBy(t => t.ToString(), StringComparer.Ordinal)],
 			[.. ways[0].LoadedSlots.Where(s => ways.All(w => w.LoadedSlots.Contains(s))).Order()],
-			ways.All(w => w.IsEverythingLoaded));
+			ways.All(w => w.IsEverythingLoaded), variables, areExposed);
 	}
 
 	/// <summary>
@@ -230,12 +241,12 @@ internal sealed class BlockJoin
 	/// </summary>
 	private List<(int Offset, int Size)> GetStackPieces()
 	{
-		SortedSet<int> bounds = [.. ways.SelectMany(w => w.StackRuns).SelectMany(r => new int[] { r.Start, r.End })];
+		SortedSet<int> bounds = [.. ways.SelectMany(w => w.StackRuns).Concat(variables.Select(v => (v.Offset, v.Offset + v.Size))).SelectMany(r => new int[] { r.Item1, r.Item2 })];
 		List<(int, int)> pieces = [];
 		int? last = null;
 		foreach (int bound in bounds)
 		{
-			if (last is { } start && ways.All(w => w.StackRuns.Any(r => r.Start <= start && bound <= r.End)))
+			if (last is { } start && ways.All(w => w.StackRuns.Any(r => r.Start <= start && bound <= r.End)) && !variables.Any(v => v.Offset <= start && bound <= v.Offset + v.Size))
 			{
 				while (start < bound)
 				{
