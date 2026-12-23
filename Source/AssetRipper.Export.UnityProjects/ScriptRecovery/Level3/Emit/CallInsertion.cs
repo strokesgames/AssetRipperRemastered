@@ -85,7 +85,8 @@ internal sealed class CallInsertion
 	private LiftedBlock Run()
 	{
 		ReadLoads();
-		HashSet<Term> added = [];
+		// A check in a block before can be about the value that the call returns now.
+		HashSet<Term> added = [.. block.KnownNonNull];
 		for (int i = 0; i <= block.Effects.Length; i++)
 		{
 			if (i == code.Start)

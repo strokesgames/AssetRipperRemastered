@@ -3,6 +3,7 @@ using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
@@ -805,6 +806,58 @@ internal class InlinedCallTests
 		{
 			await Assert.That(result.IsAccepted).IsTrue().Because($"{result.Obligation} {result.Detail}");
 			await Assert.That(fixture.PrintType(type)).Contains("public Vault()\n\t\t: base(8)\n\t{\n\t}");
+		}
+	}
+
+	/// <summary>
+	/// <c>if (bank.GetOwner().health != 5) { bank.GetOwner().health = 5; }</c>, where the machine code checks the owner only once because
+	/// nothing can have changed the private field behind the method in between.
+	/// </summary>
+	[Test]
+	public async Task ACheckBeforeABranchIsAboutTheNextCallToo()
+	{
+		ManagedField owner = fixture.AddField(bank.Definition!, "owner", Game.Unit, FieldAttributes.Private);
+		ManagedField health = Game.FindField("Unit", "health");
+		fixture.Define(bank, "GetOwner", Public, Game.Unit, [], (t, r) => Load(r, t, t.Argument(0, bank), owner));
+		ManagedMethod method = fixture.AddMethod("Run", null, bank);
+		LiftedMethod lifted = Lift(true, false);
+		GeneratedBody body = fixture.Generate(lifted);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.Check(lifted, body).IsAccepted).IsTrue();
+			await Assert.That(body.Body.Instructions.Count(i => i.Operand is MethodDefinition { Name.Value: "GetOwner" })).IsEqualTo(2);
+			await Assert.That(fixture.FindReason(Lift(false, false))).IsEqualTo(StubReason.NotExpressible).Because("the call would check an object that the machine code does not check");
+			await Assert.That(fixture.Check(Lift(false, false), body).IsAccepted).IsFalse().Because("nothing says that the owner is there");
+			await Assert.That(fixture.Check(Lift(true, true), body).IsAccepted).IsFalse().Because("the owner has changed since the check");
+		}
+
+		LiftedMethod Lift(bool isKnown, bool isChanged)
+		{
+			TermFactory t = new(EngineLimits.Default);
+			Term address = t.FieldAddress(Bank(t), owner);
+			Term known = t.Load(t.Memory(1, 0), address, Game.Unit);
+			return new LiftedMethod(method, t, [],
+			[
+				FlowSamples.Block(t, 0, [], [], r =>
+				{
+					r.CheckNotNull(0, Bank(t));
+					Term unit = r.Load(address, Game.Unit);
+					r.CheckNotNull(0, unit);
+					Term value = Load(r, t, unit, health);
+					if (isChanged)
+					{
+						r.Store(0, address, Game.Unit, t.Constant(0, 64));
+					}
+					return BlockExit.Branch(t.IsZero(t.Subtract(value, t.Constant(5, 32))), new BlockEdge(2, []), new BlockEdge(1, []));
+				}),
+				FlowSamples.Block(t, 1, [], isKnown ? [Bank(t), known] : [Bank(t)], r =>
+				{
+					r.Store(0, t.FieldAddress(r.Load(address, Game.Unit), health), Game.Int32, t.Constant(5, 32));
+					return BlockExit.Jump(new BlockEdge(2, []));
+				}),
+				FlowSamples.Block(t, 2, [], [], r => BlockExit.Return(null)),
+			]);
 		}
 	}
 
