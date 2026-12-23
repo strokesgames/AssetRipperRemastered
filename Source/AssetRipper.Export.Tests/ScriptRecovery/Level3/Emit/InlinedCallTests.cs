@@ -83,6 +83,44 @@ internal class InlinedCallTests
 	}
 
 	/// <summary>
+	/// C# computes a value before it looks at the index with which it stores it, but behind the check of an element that comes first.
+	/// </summary>
+	[Test]
+	public async Task AValueForAnElementComesBeforeTheCheckOfTheIndex()
+	{
+		DefineGetGold();
+		ManagedType numbers = Game.Model.GetArrayType(Game.Int32);
+		string stored = fixture.Print(fixture.AddMethod("Store", null, bank, numbers), (t, r) =>
+		{
+			(Term array, Term index) = Check(t, r);
+			r.Store(0, t.ElementAddress(array, index, Game.Int32), Game.Int32, Load(r, t, Bank(t), gold));
+			return null;
+		});
+		string added = fixture.Print(fixture.AddMethod("Add", Game.Int32, bank, numbers), (t, r) =>
+		{
+			(Term array, Term index) = Check(t, r);
+			return t.Subtract(r.Load(t.ElementAddress(array, index, Game.Int32), Game.Int32), Load(r, t, Bank(t), gold));
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(stored).IsEqualTo("P_0.GetGold();\nP_1[1] = P_0.GetGold();");
+			await Assert.That(added).IsEqualTo("P_0.GetGold();\nreturn P_1[1] - P_0.GetGold();");
+		}
+
+		(Term Array, Term Index) Check(TermFactory t, EffectRecorder r)
+		{
+			Term array = t.Argument(2, numbers);
+			Term index = t.Constant(1, 32);
+			r.CheckNotNull(0, Bank(t));
+			r.Call(0, Game.Model.GetManagedMethod(bank, bank.Definition!.Methods.Single(m => m.Name == "GetGold"), []), [Bank(t)]);
+			r.CheckNotNull(0, array);
+			r.CheckIndex(0, array, index);
+			return (array, index);
+		}
+	}
+
+	/// <summary>
 	/// A copy of a structure does not name its fields, so nobody has called the constructor that copies them one by one.
 	/// </summary>
 	[Test]

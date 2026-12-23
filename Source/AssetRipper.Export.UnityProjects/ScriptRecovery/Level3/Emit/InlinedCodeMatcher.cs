@@ -295,11 +295,29 @@ internal sealed class InlinedCodeMatcher
 			return null;
 		}
 		int last = places.Keys.Max();
-		while (places.ContainsKey(last - 1) && block.Effects[last - 1].Kind is EffectKind.NullCheck or EffectKind.ClassInitialization)
+		while (places.ContainsKey(last - 1) && (block.Effects[last - 1].Kind is EffectKind.NullCheck or EffectKind.ClassInitialization || IsCheckOfStore(block.Effects[last - 1])))
 		{
 			last--;
 		}
 		return places[last];
+	}
+
+	/// <summary>
+	/// Whether an effect checks the index with which the effect that uses the value stores it. For <c>array[i] = Value</c>, C# computes the
+	/// value before it looks at the index, but for <c>array[i] + Value</c> it is the other way round.
+	/// </summary>
+	private bool IsCheckOfStore(Effect check)
+	{
+		if (check is not { Kind: EffectKind.ThrowIf, Exception: RuntimeException.IndexOutOfRange } || hidden.Effect == block.Effects.Length || block.Effects[hidden.Effect] is not { Kind: EffectKind.Store } store)
+		{
+			return false;
+		}
+		Term address = store.Arguments[0];
+		while (address.Kind is TermKind.FieldAddress && !address.Arguments.IsEmpty)
+		{
+			address = address.Arguments[0];
+		}
+		return address.Kind is TermKind.ElementAddress && check.Arguments[0] == method.Terms.IsOutOfRange(address.Arguments[0], address.Arguments[1]);
 	}
 
 	/// <summary>
