@@ -93,33 +93,51 @@ internal class IteratorMutationValidation
 		refused = 0;
 		foreach (IteratorClass iterator in GetIterators(folder))
 		{
-			CilMethodBody original = iterator.MoveNext.CilMethodBody!;
-			MutableBody body = MutableBody.Read(folder.Model.GetManagedMethod(iterator.MoveNext), original);
-			Mutant[] mutants = [.. mutator.GetAll(body).Where(m => change is null || m.Description.Contains(change, StringComparison.Ordinal))];
+			(MethodDefinition Method, Mutant Mutant)[] mutants = [.. GetParts(iterator).SelectMany(p => GetMutants(folder.Model, mutator, p).Select(m => (p, m))).Where(m => change is null || Describe(m).Contains(change, StringComparison.Ordinal))];
 			new Random(seed + mutants.Length).Shuffle(mutants);
 			List<string> descriptions = [];
-			foreach (Mutant mutant in mutants.Take(limit))
+			foreach ((MethodDefinition Method, Mutant Mutant) mutant in mutants.Take(limit))
 			{
-				if (mutant.Body.Write() is { } changed && IsAccepted(iterator, changed) && IsValid(comparer, body.Method, changed))
+				CilMethodBody original = mutant.Method.CilMethodBody!;
+				if (mutant.Mutant.Body.Write() is { } changed && IsAccepted(iterator, mutant.Method, changed) && IsValid(comparer, folder.Model.GetManagedMethod(mutant.Method), changed))
 				{
-					descriptions.Add(mutant.Description);
+					descriptions.Add(Describe(mutant));
 				}
 				else
 				{
 					refused++;
 				}
+				mutant.Method.CilMethodBody = original;
 			}
-			iterator.MoveNext.CilMethodBody = original;
 			result.Add(iterator.Start.FullName, descriptions);
 		}
 		return result;
 	}
 
-	private static bool IsAccepted(IteratorClass iterator, CilMethodBody changed)
+	/// <summary>
+	/// The methods of an iterator that have code of the source: that of the values, and that of the <c>finally</c> blocks, which
+	/// <c>Dispose</c> also runs.
+	/// </summary>
+	private static IEnumerable<MethodDefinition> GetParts(IteratorClass iterator)
 	{
-		if (iterator.MoveNext.CilMethodBody != changed)
+		return iterator.Type.Methods.Where(m => m.CilMethodBody is not null && (m == iterator.MoveNext || m.Name!.Value.EndsWith("Dispose", StringComparison.Ordinal) || m.Name.Value.Contains("Finally", StringComparison.Ordinal)));
+	}
+
+	private static IEnumerable<Mutant> GetMutants(ManagedModel model, BodyMutator mutator, MethodDefinition method)
+	{
+		return mutator.GetAll(MutableBody.Read(model.GetManagedMethod(method), method.CilMethodBody!));
+	}
+
+	private static string Describe((MethodDefinition Method, Mutant Mutant) mutant)
+	{
+		return $"{mutant.Method.Name}: {mutant.Mutant.Description}";
+	}
+
+	private static bool IsAccepted(IteratorClass iterator, MethodDefinition method, CilMethodBody changed)
+	{
+		if (method.CilMethodBody != changed)
 		{
-			iterator.MoveNext.CilMethodBody = changed;
+			method.CilMethodBody = changed;
 		}
 		try
 		{
@@ -150,7 +168,7 @@ internal class IteratorMutationValidation
 		List<IteratorClass> result = [];
 		foreach (MethodDefinition method in folder.Modules.Single(m => m.Assembly!.Name == Scripts).GetAllTypes().SelectMany(t => t.Methods))
 		{
-			if ((filter is null || method.FullName.Contains(filter, StringComparison.Ordinal)) && IteratorClass.Find(method) is { } iterator && IsAccepted(iterator, iterator.MoveNext.CilMethodBody!))
+			if ((filter is null || method.FullName.Contains(filter, StringComparison.Ordinal)) && IteratorClass.Find(method) is { } iterator && IsAccepted(iterator, iterator.MoveNext, iterator.MoveNext.CilMethodBody!))
 			{
 				result.Add(iterator);
 			}
@@ -181,8 +199,8 @@ internal class IteratorMutationValidation
 			HashSet<MethodDefinition> starts = [];
 			foreach (IteratorClass iterator in GetIterators(game).Where(i => chosen.ContainsKey(i.Start.FullName)))
 			{
-				MutableBody body = MutableBody.Read(game.Model.GetManagedMethod(iterator.MoveNext), iterator.MoveNext.CilMethodBody!);
-				iterator.MoveNext.CilMethodBody = mutator.GetAll(body).First(m => m.Description == chosen[iterator.Start.FullName]).Body.Write();
+				(MethodDefinition method, Mutant mutant) = GetParts(iterator).SelectMany(p => GetMutants(game.Model, mutator, p).Select(m => (p, m))).First(m => Describe(m) == chosen[iterator.Start.FullName]);
+				method.CilMethodBody = mutant.Body.Write();
 				IteratorFinisher.Finish(iterator.Start, _ => true, out _);
 				starts.Add(iterator.Start);
 				parts.UnionWith(iterator.Type.Methods);
