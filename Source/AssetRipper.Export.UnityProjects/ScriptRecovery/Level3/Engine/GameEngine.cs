@@ -33,7 +33,7 @@ internal sealed class GameEngine
 		EngineLimits limits = EngineLimits.Default;
 		AccessRules access = new(runtime.Model);
 		IUnwindTable unwindTable = UnwindTables.Create(runtime.Image);
-		MethodCodeReader codeReader = new(runtime.Image, unwindTable, limits);
+		MethodCodeReader codeReader = new(runtime.Image, unwindTable, limits, ReadInternalCall(runtime, unwindTable, limits));
 		ConstantFunctions constants = new(runtime.Methods, codeReader, runtime.CallingConvention, runtime.TypeLayout, limits);
 		CalleeResolver resolver = new(runtime.Model, runtime.Methods, runtime.CallingConvention, access, constants);
 		LifterServices services = new(runtime.Model, runtime.Image, runtime.Layout, runtime.Helpers, runtime.MetadataSlots, runtime.Methods, runtime.TypeLayout, runtime.CallingConvention, resolver, runtime.GenericContexts, runtime.EngineCalls, runtime.Defaults);
@@ -44,6 +44,20 @@ internal sealed class GameEngine
 		BodyGenerator generator = new(new BodyPlanner(runtime.Model, access, summaries), new IlWriter(runtime.Model, access));
 		BodyChecker checker = new(runtime.Model, runtime.TypeLayout, access, summaries);
 		bodies = new NativeBodyEngine(runtime.Methods, lifted, generator, checker, limits);
+	}
+
+	/// <summary>
+	/// Reads the function that creates the native part of a thread. Each iterator asks for the number of its thread, so with link-time
+	/// optimization this function is in the code of all of them.
+	/// </summary>
+	private static X86InternalCall? ReadInternalCall(GameRuntime runtime, IUnwindTable unwindTable, EngineLimits limits)
+	{
+		MethodDefinition? method = runtime.Model.ObjectType.Definition?.DeclaringModule?.TopLevelTypes
+			.FirstOrDefault(t => t.Namespace == "System.Threading" && t.Name == "Thread")?.Methods
+			.FirstOrDefault(m => m is { IsStatic: false, Parameters.Count: 0, Signature.ReturnsValue: false } && m.Name == "ConstructInternalThread");
+		return method is not null && runtime.Methods.GetAddress(runtime.Model.GetManagedMethod(method)) is { } address
+			? X86InternalCall.Read(runtime.Image, unwindTable, limits, address)
+			: null;
 	}
 
 	/// <summary>

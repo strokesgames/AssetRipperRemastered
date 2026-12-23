@@ -23,14 +23,14 @@ internal sealed class WindowsHandlerData
 	/// <summary>
 	/// For each state, the one around it and whether code runs when an exception leaves it.
 	/// </summary>
-	public ImmutableArray<(int Next, bool HasAction)> Unwinds { get; }
+	public ImmutableArray<WindowsUnwind> Unwinds { get; }
 
 	/// <summary>
 	/// The addresses at which a new state starts, in order.
 	/// </summary>
 	public ImmutableArray<(ulong Address, int State)> States { get; }
 
-	private WindowsHandlerData(ImmutableArray<WindowsTryBlock> blocks, ImmutableArray<(int, bool)> unwinds, ImmutableArray<(ulong, int)> states)
+	private WindowsHandlerData(ImmutableArray<WindowsTryBlock> blocks, ImmutableArray<WindowsUnwind> unwinds, ImmutableArray<(ulong, int)> states)
 	{
 		Blocks = blocks;
 		Unwinds = unwinds;
@@ -72,6 +72,30 @@ internal sealed class WindowsHandlerData
 		return state;
 	}
 
+	/// <summary>
+	/// The tables of the function with a call in the place of a copy, or null if an exception in the copy could do more than run its own
+	/// cleanup and leave it.
+	/// </summary>
+	public WindowsHandlerData? Replace(InternalCallCopy copy)
+	{
+		int outer = GetState(copy.Calls[0].Start);
+		foreach (CodeRange call in copy.Calls)
+		{
+			int state = GetState(call.Start);
+			if (state != GetState(call.End) || (state != outer && (state < 0 || Unwinds[state].Next != outer || !Unwinds[state].HasAction || !copy.Function.IsCleanup(Unwinds[state].Action, copy))))
+			{
+				return null;
+			}
+		}
+		return new WindowsHandlerData(Blocks, Unwinds,
+		[
+			.. States.Where(s => s.Address < copy.Range.Start),
+			(copy.Range.Start, outer),
+			(copy.Range.End, GetState(copy.Range.End)),
+			.. States.Where(s => s.Address > copy.Range.End),
+		]);
+	}
+
 	private bool IsPlausible()
 	{
 		return Enumerable.Range(1, int.Max(States.Length - 1, 0)).All(i => States[i - 1].Address <= States[i].Address)
@@ -94,10 +118,12 @@ internal sealed class WindowsHandlerData
 			return null;
 		}
 		cursor.Position = image.BaseAddress + unwinds;
-		List<(int, bool)> states = [];
+		List<WindowsUnwind> states = [];
 		for (int i = 0; i < stateCount; i++)
 		{
-			states.Add((unchecked((int)cursor.ReadUInt32()), cursor.ReadUInt32() != 0));
+			int next = unchecked((int)cursor.ReadUInt32());
+			uint action = cursor.ReadUInt32();
+			states.Add(new WindowsUnwind(next, action == 0 ? 0 : image.BaseAddress + action));
 		}
 		cursor.Position = image.BaseAddress + entries;
 		List<(ulong, int)> map = [];
@@ -143,23 +169,23 @@ internal sealed class WindowsHandlerData
 		uint unwinds = (header & 8) != 0 ? cursor.ReadUInt32() : 0;
 		uint blocks = (header & 16) != 0 ? cursor.ReadUInt32() : 0;
 		uint entries = cursor.ReadUInt32();
-		if (!cursor.IsValid || unwinds == 0 || blocks == 0)
+		if (!cursor.IsValid || unwinds == 0)
 		{
 			return null;
 		}
 		return ReadCompressedUnwinds(image, image.BaseAddress + unwinds) is { } states
-			&& ReadCompressedBlocks(image, image.BaseAddress + blocks, function) is { } result
+			&& (blocks == 0 ? [] : ReadCompressedBlocks(image, image.BaseAddress + blocks, function)) is { } result
 			&& ReadCompressedMap(image, image.BaseAddress + entries, function) is { } map
 				? new WindowsHandlerData(result, states, map)
 				: null;
 	}
 
-	private static ImmutableArray<(int, bool)>? ReadCompressedUnwinds(INativeImage image, ulong address)
+	private static ImmutableArray<WindowsUnwind>? ReadCompressedUnwinds(INativeImage image, ulong address)
 	{
 		ImageCursor cursor = new(image, address);
 		uint count = ReadCompressed(cursor);
 		Dictionary<ulong, int> numbers = [];
-		ImmutableArray<(int, bool)>.Builder result = ImmutableArray.CreateBuilder<(int, bool)>();
+		ImmutableArray<WindowsUnwind>.Builder result = ImmutableArray.CreateBuilder<WindowsUnwind>();
 		for (int i = 0; i < count && cursor.IsValid && count <= MaximumCount; i++)
 		{
 			ulong place = cursor.Position;
@@ -167,11 +193,7 @@ internal sealed class WindowsHandlerData
 			uint value = ReadCompressed(cursor);
 			uint kind = value & 3;
 			// The state around this one is given as the distance of its entry. The first one that is outside of the list stands for none.
-			result.Add((numbers.GetValueOrDefault(place - (value >> 2), -1), kind != 0));
-			if (kind != 0)
-			{
-				cursor.ReadUInt32();
-			}
+			result.Add(new WindowsUnwind(numbers.GetValueOrDefault(place - (value >> 2), -1), kind == 0 ? 0 : image.BaseAddress + cursor.ReadUInt32()));
 			if (kind is 1 or 2)
 			{
 				ReadCompressed(cursor);

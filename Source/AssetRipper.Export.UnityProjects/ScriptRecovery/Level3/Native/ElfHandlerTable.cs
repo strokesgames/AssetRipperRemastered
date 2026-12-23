@@ -28,7 +28,7 @@ internal sealed class ElfHandlerTable : IHandlerTable
 	}
 
 	/// <inheritdoc/>
-	public FunctionHandlers? Read(UnwindEntry entry)
+	public FunctionHandlers? Read(UnwindEntry entry, IReadOnlyList<InternalCallCopy>? copies = null)
 	{
 		if (entry.Ranges is not [CodeRange function] || entry.Information == 0)
 		{

@@ -23,6 +23,11 @@ internal sealed class FunctionHandlers
 	/// </summary>
 	public ImmutableArray<HandlerPart> Parts { get; }
 
+	/// <summary>
+	/// Whether every exception leaves the function.
+	/// </summary>
+	public bool IsEmpty => Handlers.IsEmpty && ranges.All(r => r.Handler == ProtectedRange.None);
+
 	/// <param name="handlers">The handlers.</param>
 	/// <param name="parts">Their code if it is not in the function.</param>
 	/// <param name="ranges">The ranges, which do not overlap. Nothing is known about what is between them.</param>

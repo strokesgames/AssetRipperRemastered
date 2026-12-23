@@ -21,7 +21,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// </remarks>
 internal sealed class WindowsHandlerTable : IHandlerTable
 {
-	private const int ExceptionFlags = 3;
+	private const int ExceptionFlag = 1;
+	private const int CleanupFlag = 2;
 	private const int CodeSize = 2;
 	private const int MaximumFunctionSize = 0x100000;
 
@@ -37,8 +38,26 @@ internal sealed class WindowsHandlerTable : IHandlerTable
 	}
 
 	/// <inheritdoc/>
-	public FunctionHandlers? Read(UnwindEntry entry)
+	public FunctionHandlers? Read(UnwindEntry entry, IReadOnlyList<InternalCallCopy>? copies = null)
 	{
+		WindowsHandlerData? data = ReadData(image, entry, out (int Register, int Offset)? frame);
+		foreach (InternalCallCopy copy in copies ?? [])
+		{
+			// The cleanup finds its variable relative to the stack pointer only if the function has no other register for its frame.
+			data = frame is null ? data?.Replace(copy) : null;
+		}
+		return data is null ? null : Create(entry, data, frame, copies ?? []);
+	}
+
+	/// <summary>
+	/// Reads the tables of a function, or returns null if it has none or they are damaged.
+	/// </summary>
+	/// <param name="image">The image.</param>
+	/// <param name="entry">The function.</param>
+	/// <param name="frame">The register that points into the frame, and where it points to. Null if it is the stack pointer.</param>
+	public static WindowsHandlerData? ReadData(INativeImage image, UnwindEntry entry, out (int Register, int Offset)? frame)
+	{
+		frame = null;
 		if (entry.Information == 0)
 		{
 			return null;
@@ -47,20 +66,20 @@ internal sealed class WindowsHandlerTable : IHandlerTable
 		int flags = cursor.ReadByte() >> 3;
 		cursor.ReadByte();
 		int codeCount = cursor.ReadByte();
-		byte frame = cursor.ReadByte();
+		byte register = cursor.ReadByte();
 		// The number of codes is even in memory. The address of the function that searches for a handler follows them.
 		cursor.Position += (ulong)((codeCount + 1) / 2 * 2 * CodeSize + sizeof(uint));
 		uint data = cursor.ReadUInt32();
-		if (!cursor.IsValid || flags != ExceptionFlags || data == 0)
+		// A function without a try block only has the second one.
+		if (!cursor.IsValid || (flags & CleanupFlag) == 0 || data == 0)
 		{
 			return null;
 		}
-		ulong start = entry.Ranges[0].Start;
-		WindowsHandlerData? found = WindowsHandlerData.Read(image, image.BaseAddress + data, start);
-		return found is null ? null : Create(entry, found, (frame & 0x0F) == 0 ? null : (frame & 0x0F, (frame >> 4) * 16));
+		frame = (register & 0x0F) == 0 ? null : (register & 0x0F, (register >> 4) * 16);
+		return WindowsHandlerData.Read(image, image.BaseAddress + data, entry.Ranges[0].Start) is { } result && ((flags & ExceptionFlag) != 0 || result.Blocks.IsEmpty) ? result : null;
 	}
 
-	private FunctionHandlers? Create(UnwindEntry entry, WindowsHandlerData data, (int Register, int Offset)? frame)
+	private FunctionHandlers? Create(UnwindEntry entry, WindowsHandlerData data, (int Register, int Offset)? frame, IReadOnlyList<InternalCallCopy> copies)
 	{
 		List<NativeHandler> handlers = [];
 		List<HandlerPart> parts = [];
@@ -90,7 +109,7 @@ internal sealed class WindowsHandlerTable : IHandlerTable
 				ranges.Add(new ProtectedRange(range.Start + distance, range.End + distance + 1, FindHandler(data, block.High + 1)));
 			}
 			ImmutableArray<ulong> continuations = block.Continuations.IsEmpty ? FindContinuations(parts.Where(p => p.Distance == distance), entry) : block.Continuations;
-			if (!continuations.All(c => entry.Ranges.Any(r => r.Contains(c))))
+			if (!continuations.All(c => entry.Ranges.Any(r => r.Contains(c))) || continuations.Any(c => copies.Any(i => c > i.Range.Start && c < i.Range.End)))
 			{
 				return null;
 			}
