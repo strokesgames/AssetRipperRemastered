@@ -11,8 +11,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 /// ranges that cannot be read.
 /// </para>
 /// <para>
-/// Sections are not used, because a stripped library may have none. Everything comes from the program headers and the dynamic table,
-/// which the loader needs too.
+/// Everything that is needed comes from the program headers and the dynamic table, which the loader needs too. A library may have no
+/// sections. If it has some, they can only say in addition that nobody changes a table, see <see cref="FindLinkerTable"/>.
 /// </para>
 /// </remarks>
 internal static class ElfReader
@@ -27,6 +27,14 @@ internal static class ElfReader
 	private const uint DynamicSegment = 2;
 	private const uint UnwindSegment = 0x6474E550;
 	private const uint ReadOnlySegment = 0x6474E552;
+	private const int SectionHeaderSize = 64;
+	private const ulong AllocatedFlag = 2;
+
+	/// <summary>
+	/// The name of the section, with its end.
+	/// </summary>
+	private static ReadOnlySpan<byte> LinkerTableName => ".got\0"u8;
+
 	private const uint ExecutableFlag = 1;
 	private const uint WritableFlag = 2;
 
@@ -96,6 +104,7 @@ internal static class ElfReader
 			}
 		}
 
+		readOnlyRange ??= isArm64 ? FindLinkerTable(file) : null;
 		// Nobody writes these after the loader. On x86-64 no code reads them, because linkers put the addresses into the instructions.
 		List<ulong>? pointers = isArm64 && readOnlyRange is not null ? [] : null;
 		Tables tables = new(file, sections, dynamic, isArm64, readOnlyRange ?? default, pointers);
@@ -106,6 +115,59 @@ internal static class ElfReader
 		tables.ReadPackedRelocations(loaderRanges, imports);
 		ulong baseAddress = sections.Count == 0 ? 0 : sections.Min(s => s.Start);
 		return new NativeImage(isArm64 ? NativePlatform.Arm64 : NativePlatform.SystemV, baseAddress, content, sections, loaderRanges, tables.ReadExports(), imports, unwindTable, pointers);
+	}
+
+	/// <summary>
+	/// The table of addresses that the linker makes for code that can be loaded anywhere.
+	/// </summary>
+	/// <remarks>
+	/// Newer linkers protect it after loading, and then the program headers say so. Those of Unity 2020 and before do not. But the table is
+	/// no variable of the program, so no C++ code has a way to change it.
+	/// </remarks>
+	/// <returns>The table, or null if the file does not say where it is, or says something else about the same place.</returns>
+	private static CodeRange? FindLinkerTable(FileCursor file)
+	{
+		ulong headers = file.ReadUInt64(40);
+		ushort headerSize = file.ReadUInt16(58);
+		ushort headerCount = file.ReadUInt16(60);
+		ushort nameSection = file.ReadUInt16(62);
+		ulong length = (ulong)file.Length;
+		if (headerSize != SectionHeaderSize || nameSection >= headerCount || headers > length || (ulong)headerSize * headerCount > length - headers)
+		{
+			return null;
+		}
+		ulong names = file.ReadUInt64(headers + (ulong)nameSection * headerSize + 24);
+		if (names >= length)
+		{
+			return null;
+		}
+		CodeRange? table = null;
+		List<CodeRange> others = [];
+		for (int i = 0; i < headerCount; i++)
+		{
+			ulong header = headers + (ulong)i * headerSize;
+			ulong name = names + file.ReadUInt32(header);
+			ulong address = file.ReadUInt64(header + 16);
+			ulong size = file.ReadUInt64(header + 32);
+			if ((file.ReadUInt64(header + 8) & AllocatedFlag) == 0 || size == 0)
+			{
+				continue;
+			}
+			if (name >= length || address > int.MaxValue || size > int.MaxValue)
+			{
+				return null;
+			}
+			CodeRange range = new(address, (uint)size);
+			if (table is null && file.StartsWith(name, LinkerTableName))
+			{
+				table = range;
+			}
+			else
+			{
+				others.Add(range);
+			}
+		}
+		return table is { } found && others.All(o => o.Start + o.Length <= found.Start || found.Start + found.Length <= o.Start) ? found : null;
 	}
 
 	private static void ReadDynamicTable(FileCursor file, ulong offset, ulong size, Dictionary<ulong, ulong> result)

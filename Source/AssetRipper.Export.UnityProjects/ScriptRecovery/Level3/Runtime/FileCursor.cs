@@ -55,6 +55,14 @@ internal readonly ref struct FileCursor
 		return length >= 0 ? Encoding.UTF8.GetString(rest[..length]) : throw new InvalidDataException("A name has no end.");
 	}
 
+	/// <summary>
+	/// Whether there are certain bytes at an offset. They are not if the file ends before.
+	/// </summary>
+	public bool StartsWith(ulong offset, ReadOnlySpan<byte> expected)
+	{
+		return offset <= (ulong)bytes.Length && bytes[(int)offset..].StartsWith(expected);
+	}
+
 	private ReadOnlySpan<byte> Read(ulong offset, int length)
 	{
 		return offset <= (ulong)bytes.Length && (ulong)length <= (ulong)bytes.Length - offset

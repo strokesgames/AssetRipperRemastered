@@ -12,16 +12,16 @@ internal class ElfReaderTests
 	/// <summary>
 	/// A library with tables at 0, code at 0x1400 and variables at 0x2600. In the file they are at 0, 0x400 and 0x600.
 	/// </summary>
-	private static BinaryBuilder CreateLibrary(bool usesGnuHash = false, bool isPacked = false, bool isArm64 = false)
+	private static BinaryBuilder CreateLibrary(bool usesGnuHash = false, bool isPacked = false, bool isArm64 = false, bool isProtected = true)
 	{
 		BinaryBuilder file = new(0x900);
-		file.Int(0, 0x464C457F).Short(4, 0x0102).Short(18, isArm64 ? 183 : 62).Long(32, 0x40).Short(54, 56).Short(56, isArm64 ? 6 : 5);
+		file.Int(0, 0x464C457F).Short(4, 0x0102).Short(18, isArm64 ? 183 : 62).Long(32, 0x40).Short(54, 56).Short(56, isArm64 && isProtected ? 6 : 5);
 		AddSegment(0, 1, 4, 0, 0, 0x400, 0x400);
 		AddSegment(1, 1, 5, 0x400, 0x1400, 0x100, 0x100);
 		AddSegment(2, 1, 6, 0x600, 0x2600, 0x300, 0x1000);
 		AddSegment(3, 2, 6, Dynamic, 0x2700, 0x100, 0x100);
 		AddSegment(4, 0x6474E550, 4, 0x3C0, 0x3C0, 0x20, 0x20);
-		if (isArm64)
+		if (isArm64 && isProtected)
 		{
 			// The part that is read-only after loading ends behind the first pointer.
 			AddSegment(5, 0x6474E552, 4, 0x600, 0x2600, 0x28, 0x28);
@@ -127,6 +127,43 @@ internal class ElfReaderTests
 			await Assert.That(image.FindImport(0x2630)).IsEqualTo("abort");
 			await Assert.That(image.FindImport(0x2638)).IsEqualTo("puts");
 			await Assert.That(ElfReader.Read(CreateLibrary().GetContent)!.TryReadPointer(0x2620, out _)).IsFalse().Because("no code for x86-64 needs it");
+		}
+	}
+
+	/// <summary>
+	/// Libraries of Unity 2020 do not say that the table of the linker is protected.
+	/// </summary>
+	[Test]
+	[Arguments(0x2628, 4, true, "the section is the table")]
+	[Arguments(0x2620, 4, false, "another section has the same place")]
+	[Arguments(0x2628, 0x4000, false, "the names are outside of the file")]
+	[Arguments(0x2628, -1, false, "there are no sections")]
+	public async Task TheTableOfTheLinkerIsNotChanged(int data, int count, bool isFound, string reason)
+	{
+		const int Sections = 0x500;
+		const int Names = 0x3A0;
+		BinaryBuilder file = CreateLibrary(isArm64: true, isProtected: false);
+		file.Name(Names + 1, ".got").Name(Names + 6, ".data");
+		if (count > 0)
+		{
+			file.Long(40, Sections).Short(58, 64).Short(60, count).Short(62, 3);
+			AddSection(1, 1, 0x2618, 0x10);
+			AddSection(2, 6, data, 0x40);
+			file.Long(Sections + 3 * 64 + 24, Names);
+		}
+		NativeImage image = ElfReader.Read(file.GetContent)!;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(image.TryReadPointer(0x2620, out ulong target) && target == 0x1410).IsEqualTo(isFound).Because(reason);
+			await Assert.That(image.TryReadPointer(0x2628, out _)).IsFalse().Because("it is not in the table");
+			await Assert.That(CanRead(image, 0x2628, 8)).IsTrue();
+		}
+
+		void AddSection(int index, uint name, int address, int size)
+		{
+			int header = Sections + index * 64;
+			file.Int(header, name).Int(header + 4, 1).Long(header + 8, 3).Long(header + 16, (ulong)address).Long(header + 32, (ulong)size);
 		}
 	}
 
