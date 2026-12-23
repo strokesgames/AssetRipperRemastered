@@ -2,6 +2,7 @@ using AssetRipper.Assets.Bundles;
 using AssetRipper.Assets.Collections;
 using AssetRipper.Export.UnityProjects;
 using AssetRipper.GUI.Localizations;
+using AssetRipper.GUI.Web.ExportJobs;
 using AssetRipper.GUI.Web.Pages;
 using AssetRipper.Import.Structure.Assembly.Managers;
 using AssetRipper.Primitives;
@@ -193,7 +194,9 @@ internal class UnityPackageExportTests
 		}
 	}
 
+	// This overload runs the export as the job that all pages share.
 	[Test]
+	[NotInParallel(nameof(ExportJobRunner.Shared))]
 	public async Task HeadlessExportReplacesWithoutAsking()
 	{
 		string directory = CreateTemporaryDirectory(nameof(HeadlessExportReplacesWithoutAsking));
