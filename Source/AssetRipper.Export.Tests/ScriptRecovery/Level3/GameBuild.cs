@@ -30,6 +30,7 @@ internal sealed class GameBuild
 	private const int MachinePosition = 18;
 	private const int Arm64Machine = 183;
 
+	private readonly ManagedFolder folder;
 	private readonly BuildComparison original;
 
 	/// <summary>
@@ -97,7 +98,8 @@ internal sealed class GameBuild
 
 		OriginalFolder = managed;
 		Model = new ManagedModel(Context.GetExtraData<RuntimeContext>("AsmResolverRuntimeContext")!);
-		original = new BuildComparison(Model, new ManagedFolder(managed));
+		folder = new ManagedFolder(managed);
+		original = CreateComparison();
 	}
 
 	/// <summary>
@@ -106,6 +108,14 @@ internal sealed class GameBuild
 	public static GameBuild Load()
 	{
 		return new GameBuild(GetInput("ASSETRIPPER_ISIL_INPUT"), GetInput("ASSETRIPPER_ISIL_VERSION"), GetInput("ASSETRIPPER_MONO_MANAGED"), GetInput("ASSETRIPPER_ISIL_OUTPUT"));
+	}
+
+	/// <summary>
+	/// Creates another comparison with the original build. One can only be used by one thread at a time.
+	/// </summary>
+	public BuildComparison CreateComparison()
+	{
+		return new BuildComparison(Model, folder);
 	}
 
 	/// <summary>
