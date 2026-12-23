@@ -74,6 +74,38 @@ internal class StoreSequenceTests
 	}
 
 	/// <summary>
+	/// <c>int number = (int)Math.Ceiling(value); AddTo(ref number);</c>, where the class of the function is initialized first.
+	/// </summary>
+	[Test]
+	public async Task AVariableCanGetTheResultOfAFunction()
+	{
+		Game.AddNumberMethods();
+		ManagedMethod run = fixture.AddMethod("Run", null, fixture.Double);
+		LiftedMethod rounded = Lift(t => t.FloatFunction(NumberFunction.Ceiling, t.Argument(1, fixture.Double)));
+		LiftedMethod plain = Lift(t => t.Argument(1, fixture.Double));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.FindReason(rounded)).IsEqualTo(StubReason.NotExpressible);
+			await Assert.That(fixture.Print(rounded, StoreSequence.Apply(rounded))).IsEqualTo("int num = (int)Math.Ceiling(P_0);\nAddTo(ref num);");
+			await Assert.That(StoreSequence.Apply(plain)).IsSameReferenceAs(plain).Because("the class belongs to something else");
+		}
+
+		LiftedMethod Lift(Func<TermFactory, Term> compute)
+		{
+			LiftedMethod lifted = EmissionFixture.Lift(run, (t, r) =>
+			{
+				Term variable = t.VariableAddress(0, Game.Int32);
+				r.InitializeClass(0, Game.Model.NumberMethods.FindAll(NumberFunction.Ceiling, 64)[0].Owner);
+				r.Store(0, variable, Game.Int32, t.ConvertFloatToSigned(compute(t), 32));
+				r.Call(0, Game.FindMethod("Unit", "AddTo"), [t.Argument(0, Game.Unit), variable]);
+				return null;
+			});
+			return new LiftedMethod(run, lifted.Terms, [new FrameVariable(0, Game.Int32)], lifted.Blocks);
+		}
+	}
+
+	/// <summary>
 	/// The order of the plan is only a guess. The checker still sees when each value was read.
 	/// </summary>
 	[Test]

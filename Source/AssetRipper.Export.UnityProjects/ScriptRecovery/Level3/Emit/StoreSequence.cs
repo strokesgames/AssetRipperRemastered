@@ -15,6 +15,10 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// which all locations are written once before one of them is written again: <c>x = 0, y = 0, x = a, y = b</c>.
 /// </para>
 /// <para>
+/// A store to a variable of the frame is listed before the initialization of a class, because nobody could see the difference. If the
+/// value comes from a method of this class, as in <c>int seconds = Mathf.CeilToInt(time);</c>, the source initializes it first.
+/// </para>
+/// <para>
 /// This is only a plan for the generator. The checker records the stores of the IL in the same way as those of the machine code.
 /// </para>
 /// </remarks>
@@ -33,6 +37,45 @@ internal static class StoreSequence
 	}
 
 	private static LiftedBlock Apply(TermFactory terms, LiftedBlock block)
+	{
+		return MoveInitializations(SortStores(terms, block));
+	}
+
+	/// <summary>
+	/// Initializes the class for mathematical functions before a variable gets the result of one.
+	/// </summary>
+	private static LiftedBlock MoveInitializations(LiftedBlock block)
+	{
+		if (block.Handler is not null)
+		{
+			// A static constructor that throws leads to the handler, and there the order can be seen.
+			return block;
+		}
+		Effect[] effects = [.. block.Effects];
+		bool isChanged = false;
+		for (int i = 0; i + 1 < effects.Length; i++)
+		{
+			if (effects[i] is { Kind: EffectKind.Store } store && VariableUse.FindVariable(store.Arguments[0]) is not null
+				&& effects[i + 1] is { Kind: EffectKind.ClassInitialization, Type.Definition: { Name.Value: "Math" or "MathF" or "Mathf", Namespace.Value: "System" or "UnityEngine" } }
+				&& HasFunction(store.Arguments[1], []))
+			{
+				(effects[i], effects[i + 1]) = (effects[i + 1], effects[i]);
+				isChanged = true;
+			}
+		}
+		return isChanged ? new LiftedBlock(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, [.. effects], block.Exit, block.KnownConditions) { Exception = block.Exception, Handler = block.Handler } : block;
+	}
+
+	/// <summary>
+	/// Whether the source calls a method to compute a value.
+	/// </summary>
+	private static bool HasFunction(Term value, HashSet<Term> visited)
+	{
+		return visited.Add(value)
+			&& (value.Kind is TermKind.FloatFunction or TermKind.FloatRound or TermKind.FloatSquareRoot || TermLeaves.GetOperands(value).ToArray().Any(o => HasFunction(o, visited)));
+	}
+
+	private static LiftedBlock SortStores(TermFactory terms, LiftedBlock block)
 	{
 		List<Effect> effects = [];
 		EffectRecorder recorder = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
