@@ -374,7 +374,7 @@ internal sealed class NativeEvaluator
 	/// <remarks>
 	/// Compilers choose values before a branch with the same condition. And for <c>if (list is null) return false;</c>, the compiler for
 	/// ARM64 tests the register with the list, which is also the one for the result, and returns. The reference that is null is then the
-	/// number zero.
+	/// number zero. The object of <c>x as T</c> stays a choice, because nothing else says that it is a <c>T</c>.
 	/// </remarks>
 	/// <param name="after">The state after the branch, which is not changed.</param>
 	/// <param name="condition">What certainly holds there.</param>
@@ -383,10 +383,16 @@ internal sealed class NativeEvaluator
 	{
 		NativeState changed = after.Clone();
 		Term inverse = terms.Not(condition);
-		changed.Simplify(v => v.Kind is not TermKind.IfThenElse ? v
-			: v.Arguments[0] == condition ? v.Arguments[1]
-			: v.Arguments[0] == inverse ? v.Arguments[2]
-			: v);
+		bool isTypeTest = condition.Kind is TermKind.IsInstance || inverse.Kind is TermKind.IsInstance;
+		changed.Simplify(v =>
+		{
+			if (v.Kind is not TermKind.IfThenElse || (v.Arguments[0] != condition && v.Arguments[0] != inverse))
+			{
+				return v;
+			}
+			Term chosen = v.Arguments[v.Arguments[0] == condition ? 1 : 2];
+			return isTypeTest && !chosen.IsZero ? v : chosen;
+		});
 		if (changed.Registers.IsResultAnArgument)
 		{
 			Term value = changed.Read(changed.Registers.Result);

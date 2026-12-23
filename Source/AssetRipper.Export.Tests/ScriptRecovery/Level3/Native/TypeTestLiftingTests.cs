@@ -280,6 +280,56 @@ internal class TypeTestLiftingTests
 	}
 
 	/// <summary>
+	/// <c>return x as Unit ?? Create();</c>. Behind the branch it is certain that the object is a <c>Unit</c>, but only the choice says so.
+	/// </summary>
+	[Test]
+	public async Task ACastKeepsItsTypeBehindABranch()
+	{
+		ManagedMethod create = harness.AddStaticMethod("Create", Game.Unit);
+		harness.Binary.AddMethod(create);
+		LiftedMethod lifted = Lift(Game.Unit, c =>
+		{
+			Label isOther = c.CreateLabel();
+			Label isTested = c.CreateLabel();
+			Label isChosen = c.CreateLabel();
+			Label isFound = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.mov(__qword_ptr[rsp + 0x30], rcx);
+			harness.LoadMetadata(c, [Game.Unit]);
+			c.mov(rcx, __qword_ptr[rsp + 0x30]);
+			LifterHarness.LoadGlobal(c, rdx, harness.Binary.GetSlot(Game.Unit));
+			c.mov(rax, rcx);
+			c.test(rax, rax);
+			// If the object is null, its register is the result of the cast.
+			c.je(isChosen);
+			CompareAncestors(c, isOther);
+			c.mov(r8b, 1);
+			c.jmp(isTested);
+			c.Label(ref isOther);
+			c.mov(r8b, 0);
+			c.Label(ref isTested);
+			c.xor(eax, eax);
+			c.test(r8b, r8b);
+			c.cmovne(rax, rcx);
+			c.Label(ref isChosen);
+			c.test(rax, rax);
+			c.jne(isFound);
+			c.call(harness.Binary.GetAddress(create)!.Value);
+			c.Label(ref isFound);
+			c.add(rsp, 0x28);
+			c.ret();
+		});
+		Term cast = Terms.IfThenElse(Terms.IsInstance(Self, Game.Unit), Self, Terms.Null());
+		Term[] results = [.. lifted.Blocks.SelectMany(b => b.Exit.Edges.SelectMany(e => e.Arguments)), .. lifted.Blocks.Select(b => b.Exit.Value).OfType<Term>()];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(results.Contains(cast)).IsTrue();
+			await Assert.That(results.Contains(Self)).IsFalse().Because("the argument is only an object");
+		}
+	}
+
+	/// <summary>
 	/// <c>return x is Unit ? 5 : x == null ? 1 : 0;</c>, where the last comparison is before the branch that two ways take.
 	/// </summary>
 	[Test]
