@@ -93,6 +93,14 @@ internal sealed class AccessRules : IAccessRules
 		return SourceNames.IsLambdaOf(from.Definition, method.Definition);
 	}
 
+	/// <inheritdoc/>
+	public bool IsLambdaCache(ManagedMethod from, ManagedField field)
+	{
+		return field.IsStatic
+			&& field.Definition.Name?.Value.StartsWith(SourceNames.LambdaObject, StringComparison.Ordinal) is true
+			&& SourceNames.IsLambdaHolderOf(from.Definition, field.Definition.DeclaringType);
+	}
+
 	private static bool AreInOneGeneratedType(MethodDefinition from, TypeDefinition? type)
 	{
 		return SourceNames.GetGeneratedType(type) is { } generated && SourceNames.GetGeneratedType(from.DeclaringType) == generated;

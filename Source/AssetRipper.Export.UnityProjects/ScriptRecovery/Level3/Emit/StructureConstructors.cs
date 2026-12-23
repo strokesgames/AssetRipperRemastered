@@ -23,12 +23,18 @@ internal sealed class StructureConstructors
 	private readonly InliningOrder order;
 	private readonly ConcurrentDictionary<ManagedType, ImmutableArray<ConstructorRecipe>> recipes = new();
 
+	/// <summary>
+	/// The operators that make structures.
+	/// </summary>
+	public StructureOperators Operators { get; }
+
 	public StructureConstructors(ManagedModel model, IAccessRules access, ICalleeSummaries summaries)
 	{
 		this.model = model;
 		this.access = access;
 		this.summaries = summaries;
 		order = new InliningOrder(access, summaries);
+		Operators = new StructureOperators(model, access, summaries);
 	}
 
 	/// <summary>

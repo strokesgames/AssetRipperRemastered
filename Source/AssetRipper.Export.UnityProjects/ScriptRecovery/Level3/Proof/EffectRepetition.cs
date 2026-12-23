@@ -33,6 +33,8 @@ internal static class EffectRepetition
 				return recorder.AllocateArray(effect.Origin, effect.Result!.Type!, arguments[0]);
 			case EffectKind.Box:
 				return recorder.Box(effect.Origin, effect.Type!, arguments[0], effect.Result!.Type!);
+			case EffectKind.LambdaCache:
+				return recorder.CacheLambda(effect.Origin, effect.Type!, arguments[0], arguments[1], arguments[2]);
 			case EffectKind.ClassInitialization:
 				recorder.InitializeClass(effect.Origin, effect.Type!);
 				return null;

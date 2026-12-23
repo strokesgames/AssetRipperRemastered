@@ -363,6 +363,7 @@ internal class FlowProofTests
 		original.Box(0, game.Int32, terms.Constant(3, 32), game.Model.ObjectType);
 		original.InitializeClass(0, game.Registry);
 		original.ThrowIf(0, terms.IsZero(terms.Argument(1, game.Int32)), RuntimeException.DivideByZero);
+		original.CacheLambda(0, game.Unit, terms.FieldAddress(null, game.FindField("Registry", "current")), terms.FieldAddress(null, game.FindField("Registry", "current")), terms.MethodHandle(game.FindMethod("Unit", "Tick")));
 		original.MemoryBarrier(0);
 		EffectRecorder copy = new(terms, 0, [], []);
 

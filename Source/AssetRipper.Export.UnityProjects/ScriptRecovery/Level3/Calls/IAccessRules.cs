@@ -52,4 +52,13 @@ internal interface IAccessRules
 	/// Whether a method is a lambda expression in the source of another one, which can create a delegate for it but not call it.
 	/// </summary>
 	bool IsLambda(ManagedMethod from, ManagedMethod method);
+
+	/// <summary>
+	/// Whether a static field belongs to the lambda expressions without variables in the source of a method. No source can name it, but the
+	/// IL of such an expression uses it.
+	/// </summary>
+	bool IsLambdaCache(ManagedMethod from, ManagedField field)
+	{
+		return false;
+	}
 }

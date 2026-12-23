@@ -224,6 +224,24 @@ internal sealed class EffectRecorder
 	}
 
 	/// <summary>
+	/// Creates the delegate for a lambda expression unless a static field has it already.
+	/// </summary>
+	/// <param name="origin">The address or index of the instruction.</param>
+	/// <param name="type">The type of the delegate.</param>
+	/// <param name="cache">The address of the field for the delegate.</param>
+	/// <param name="instance">The address of the field with the object on which the method runs.</param>
+	/// <param name="lambda">The handle of the method.</param>
+	/// <returns>The delegate.</returns>
+	public Term CacheLambda(long origin, ManagedType type, Term cache, Term instance, Term lambda)
+	{
+		Term result = terms.Result(block, resultCount++, type);
+		effects.Add(new Effect(EffectKind.LambdaCache, origin, [cache, instance, lambda], type, null, RuntimeException.None, result));
+		nonNull.Add(result);
+		StartEpoch(VariableUse.None);
+		return result;
+	}
+
+	/// <summary>
 	/// Calls a method through the table of its receiver. The caller has already recorded the null check.
 	/// </summary>
 	/// <inheritdoc cref="Call(long, ManagedMethod, ImmutableArray{Term}, CalleeEvidence)"/>

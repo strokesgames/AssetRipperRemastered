@@ -85,7 +85,8 @@ internal sealed class StructureExpressions
 		}
 		if (FindConstructor(value, type) is { } construction)
 		{
-			return new IlExpression(BuildArguments(construction.Constructor, construction.Arguments), new InlinedCall(CilOpCodes.Newobj, MemberReferences.GetOperand(construction.Constructor)));
+			CilOpCode opCode = construction.Constructor.IsStatic ? CilOpCodes.Call : CilOpCodes.Newobj;
+			return new IlExpression(BuildArguments(construction.Constructor, construction.Arguments), new InlinedCall(opCode, MemberReferences.GetOperand(construction.Constructor)));
 		}
 		throw new StubException(StubReason.StructValue, type.ToString());
 	}
@@ -123,11 +124,19 @@ internal sealed class StructureExpressions
 		}
 	}
 
+	/// <summary>
+	/// Whether the source has an expression for a structure that does not put it together from its parts.
+	/// </summary>
+	private bool IsNatural(Term value, ManagedType type)
+	{
+		return value.Kind is not TermKind.Aggregate || !IsAssembled(value, type) || FindConstructor(value, type) is { Constructor.IsStatic: true };
+	}
+
 	private (ManagedMethod Constructor, ImmutableArray<Term> Arguments)? ChooseConstructor(Term value, ManagedType type, ITypeLayout types)
 	{
 		if (!constructions.TryGetValue(value, out ImmutableArray<(ManagedMethod Constructor, ImmutableArray<Term> Arguments)> candidates))
 		{
-			candidates = [.. rules.FindConstructors(builder.Terms, types, value, type)];
+			candidates = [.. rules.FindOperators(builder.Terms, value, type, v => IsNatural(v, type)), .. rules.FindConstructors(builder.Terms, types, value, type)];
 			constructions.Add(value, candidates);
 		}
 		foreach ((ManagedMethod constructor, ImmutableArray<Term> arguments) in candidates)
@@ -144,7 +153,7 @@ internal sealed class StructureExpressions
 	{
 		for (int i = 0; i < arguments.Length; i++)
 		{
-			ManagedType type = constructor.ArgumentTypes[i + 1];
+			ManagedType type = GetParameter(constructor, i);
 			if (type.Kind is ManagedTypeKind.Struct && !HasExpression(arguments[i], type))
 			{
 				return false;
@@ -163,7 +172,15 @@ internal sealed class StructureExpressions
 
 	private ImmutableArray<IlExpression> BuildArguments(ManagedMethod constructor, ImmutableArray<Term> arguments)
 	{
-		return [.. arguments.Select((a, i) => builder.Build(a, constructor.ArgumentTypes[i + 1]))];
+		return [.. arguments.Select((a, i) => builder.Build(a, GetParameter(constructor, i)))];
+	}
+
+	/// <summary>
+	/// The type of an argument. That of a constructor does not count the structure itself, and an operator has none.
+	/// </summary>
+	private static ManagedType GetParameter(ManagedMethod method, int argument)
+	{
+		return method.ArgumentTypes[method.HasThis ? argument + 1 : argument];
 	}
 
 	/// <summary>

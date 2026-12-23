@@ -40,6 +40,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 	public BodyPlan Plan(LiftedMethod method, bool isPlain = false)
 	{
 		IReadOnlySet<ManagedMethod> calls = CalleeReplay.FindCalls(method);
+		method = CachedLambdas.Apply(access, method);
 		for (int i = 0; i < MaximumInitializations; i++)
 		{
 			try

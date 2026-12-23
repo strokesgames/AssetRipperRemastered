@@ -150,6 +150,15 @@ internal sealed class EmissionRules
 	}
 
 	/// <summary>
+	/// The operator calls that make a structure.
+	/// </summary>
+	/// <inheritdoc cref="StructureOperators.Find"/>
+	public IEnumerable<(ManagedMethod Operator, ImmutableArray<Term> Arguments)> FindOperators(TermFactory terms, Term structure, ManagedType type, Predicate<Term> isNatural)
+	{
+		return constructors?.Operators.Find(method, terms, structure, type, isNatural) ?? [];
+	}
+
+	/// <summary>
 	/// Whether the source can create an object with a constructor.
 	/// </summary>
 	public bool CanConstruct(ManagedMethod constructor)

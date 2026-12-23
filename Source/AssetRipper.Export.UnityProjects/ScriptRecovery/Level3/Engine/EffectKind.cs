@@ -30,6 +30,8 @@ internal enum EffectKind
 	NullCheck,
 	/// <summary>Throws <see cref="Effect.Exception"/> if the condition in the argument holds.</summary>
 	ThrowIf,
+	/// <summary>Creates the delegate for a lambda expression without variables unless a static field has it already. Only the generator uses it, in place of a branch. Arguments: the address of the field, the address of the one with the object of the lambda expression, and the handle of its method. Type: the type of the delegate. Result: the delegate, which is not null.</summary>
+	LambdaCache,
 	/// <summary>Keeps memory accesses before it from moving behind it and the other way round.</summary>
 	MemoryBarrier,
 }

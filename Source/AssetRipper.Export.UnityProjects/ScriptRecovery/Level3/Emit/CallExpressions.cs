@@ -168,6 +168,25 @@ internal sealed class CallExpressions
 	/// <summary>
 	/// The object that a delegate calls its method on, or null for a static method.
 	/// </summary>
+	/// <summary>
+	/// Writes a lambda expression without variables as C# compilers do, so that the decompiler recognizes it.
+	/// </summary>
+	public IlExpression BuildLambda(Effect effect)
+	{
+		ManagedField cache = (ManagedField)effect.Arguments[0].Tag!;
+		ManagedField instance = (ManagedField)effect.Arguments[1].Tag!;
+		ManagedMethod lambda = (ManagedMethod)effect.Arguments[2].Tag!;
+		ManagedMethod constructor = model.GetManagedMethod(effect.Type!, effect.Type!.Definition!.Methods.Single(m => m.IsConstructor && !m.IsStatic), []);
+		rules.CheckDelegate(lambda, instance.Type);
+		IlExpression load = new(new CilInstruction(CilOpCodes.Ldsfld, MemberReferences.GetOperand(cache)), [], null, rules.GetInitializedClass(cache), (Term?)null, effect);
+		return load.OrElse(
+			new CilInstruction(CilOpCodes.Ldsfld, MemberReferences.GetOperand(instance)),
+			new CilInstruction(CilOpCodes.Ldftn, MemberReferences.GetOperand(lambda)),
+			new CilInstruction(CilOpCodes.Newobj, MemberReferences.GetOperand(constructor)),
+			new CilInstruction(CilOpCodes.Dup),
+			new CilInstruction(CilOpCodes.Stsfld, MemberReferences.GetOperand(cache)));
+	}
+
 	private IlExpression BuildDelegateTarget(Term target, ManagedMethod function)
 	{
 		rules.CheckDelegate(function, function.IsStatic ? null : builder.GetStaticType(target) ?? function.Owner);

@@ -432,6 +432,7 @@ internal sealed class ExpressionBuilder
 			{
 				EffectKind.AllocateArray => Objects.BuildArray(step),
 				EffectKind.Box => Objects.BuildBox(step),
+				EffectKind.LambdaCache => calls.BuildLambda(step),
 				_ => calls.Build(effect),
 			};
 		}

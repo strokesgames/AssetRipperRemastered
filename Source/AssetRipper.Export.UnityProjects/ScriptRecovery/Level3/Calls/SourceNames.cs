@@ -78,6 +78,48 @@ internal static class SourceNames
 	}
 
 	/// <summary>
+	/// The name of the field with the only object of a class for lambda expressions without variables. The names of the fields for their
+	/// delegates begin with it.
+	/// </summary>
+	public const string LambdaObject = "<>9";
+
+	/// <summary>
+	/// Whether a type has the name that C# compilers give to a class for lambda expressions without variables: <c>&lt;&gt;c</c>, or with a
+	/// number behind it if they are in a generic method.
+	/// </summary>
+	public static bool IsLambdaHolder(ITypeDescriptor type)
+	{
+		return type.Name is { } name && name.StartsWith("<>c", StringComparison.Ordinal)
+			&& (name.Length == 3 || (name.StartsWith("<>c__", StringComparison.Ordinal) && name.Length > 5 && char.IsAsciiDigit(name[5])));
+	}
+
+	/// <summary>
+	/// Whether a class holds the lambda expressions without variables in the source of a method.
+	/// </summary>
+	public static bool IsLambdaHolderOf(MethodDefinition method, TypeDefinition? type)
+	{
+		return type is not null
+			&& IsLambdaHolder(type)
+			&& IsMarked(type)
+			&& type.DeclaringType is { } home
+			&& home == GetSourceType(method.DeclaringType)
+			&& GetSourceName(method) is { } name
+			&& type.Methods.Any(m => IsLambdaName(m.Name, name));
+	}
+
+	/// <summary>
+	/// Whether the names of a field and a method say that the field is for the delegate of the method: <c>&lt;&gt;9__1_0</c> and
+	/// <c>&lt;Run&gt;b__1_0</c>.
+	/// </summary>
+	public static bool IsCacheFor(string? field, string? lambda)
+	{
+		const string Prefix = LambdaObject + "__";
+		return field?.StartsWith(Prefix, StringComparison.Ordinal) is true
+			&& lambda?.LastIndexOf(">b__", StringComparison.Ordinal) is > 0 and int end
+			&& field.AsSpan(Prefix.Length).SequenceEqual(lambda.AsSpan(end + 4));
+	}
+
+	/// <summary>
 	/// Whether a method is a lambda expression in the source of another one.
 	/// </summary>
 	public static bool IsLambdaOf(MethodDefinition method, MethodDefinition lambda)
@@ -85,7 +127,7 @@ internal static class SourceNames
 		return lambda.DeclaringType is { } type
 			&& GetSourceName(method) is { } name
 			&& IsLambdaName(lambda.Name, name)
-			&& (IsClosureOf(method, type) || (IsMarked(lambda) && type == GetSourceType(method.DeclaringType)));
+			&& (IsClosureOf(method, type) || IsLambdaHolderOf(method, type) || (IsMarked(lambda) && type == GetSourceType(method.DeclaringType)));
 	}
 
 	/// <summary>

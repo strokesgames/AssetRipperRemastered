@@ -58,6 +58,11 @@ internal sealed class IlExpression
 	public ImmutableArray<IlExpression> Choices { get; }
 
 	/// <summary>
+	/// The instructions that compute another value if the one of the expression is null, or nothing.
+	/// </summary>
+	public ImmutableArray<CilInstruction> Replacement { get; private init; } = [];
+
+	/// <summary>
 	/// An expression without observable steps of its own.
 	/// </summary>
 	public IlExpression(ImmutableArray<IlExpression> operands, params ImmutableArray<CilInstruction> instructions)
@@ -137,6 +142,15 @@ internal sealed class IlExpression
 	}
 
 	/// <summary>
+	/// The expression with a value that takes the place of null, which is what <c>??</c> does. Whatever the instructions do has to be a part of
+	/// what the expression says about itself.
+	/// </summary>
+	public IlExpression OrElse(params ImmutableArray<CilInstruction> replacement)
+	{
+		return new IlExpression(Operands, Instructions, Checked, Guards, Initialized, Loads, Effects, Choices) { Replacement = replacement };
+	}
+
+	/// <summary>
 	/// Adds all instructions to a body in the order in which they run.
 	/// </summary>
 	public void WriteTo(IlAssembler assembler)
@@ -158,6 +172,18 @@ internal sealed class IlExpression
 			assembler.Add(CilOpCodes.Br, end);
 			assembler.Place(otherwise);
 			whenFalse.WriteTo(assembler);
+			assembler.Place(end);
+		}
+		if (!Replacement.IsEmpty)
+		{
+			CilInstructionLabel end = new();
+			assembler.Add(CilOpCodes.Dup);
+			assembler.Add(CilOpCodes.Brtrue, end);
+			assembler.Add(CilOpCodes.Pop);
+			foreach (CilInstruction instruction in Replacement)
+			{
+				assembler.Add(instruction);
+			}
 			assembler.Place(end);
 		}
 	}
