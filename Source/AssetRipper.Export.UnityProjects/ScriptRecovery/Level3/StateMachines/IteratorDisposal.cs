@@ -32,6 +32,7 @@ internal static class IteratorDisposal
 		Dictionary<int, int?> locals = [];
 		int index = 0;
 		int? target = null;
+		bool isCleared = false;
 		for (int step = 0; step < MaximumSteps && index < code.Instructions.Length; step++)
 		{
 			CilInstruction instruction = code.Instructions[index];
@@ -80,6 +81,7 @@ internal static class IteratorDisposal
 							return null;
 						}
 						stack.Pop();
+						isCleared = true;
 						break;
 					case CilCode.Sub when stack.Pop() is { } right && stack.Pop() is { } left:
 						stack.Push(unchecked(left - right));
@@ -90,7 +92,8 @@ internal static class IteratorDisposal
 					case CilCode.Ceq or CilCode.Clt or CilCode.Clt_Un or CilCode.Cgt or CilCode.Cgt_Un when stack.Pop() is { } right && stack.Pop() is { } left:
 						stack.Push(Compare(instruction.OpCode.Code, left, right) ? 1 : 0);
 						break;
-					case CilCode.Call or CilCode.Callvirt when stack.Count == 1 && stack.Pop() is null && instruction.Operand is IMethodDescriptor callee && iterator.GetFinallyState(callee) is { } called && (last < 0 || RunsAlways(code, last, index)):
+					// A finally block would find nothing in the fields anymore.
+					case CilCode.Call or CilCode.Callvirt when !isCleared && stack.Count == 1 && stack.Pop() is null && instruction.Operand is IMethodDescriptor callee && iterator.GetFinallyState(callee) is { } called && (last < 0 || RunsAlways(code, last, index)):
 						result.Add(called);
 						last = index;
 						break;

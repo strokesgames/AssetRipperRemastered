@@ -261,6 +261,11 @@ internal class IteratorFlowTests
 				int one = Enumerable.Range(0, code.Count).Last(i => code[i].IsLdcI4() && code[i].GetLdcI4Constant() == 1);
 				code[one].ReplaceWith(CilOpCodes.Ldc_I4, 7);
 			});
+			await RefuseOther("Guarded", "System.IDisposable.Dispose", "Dispose does something else in state 1", "there is nothing left that the finally block could dispose", code =>
+			{
+				IFieldDescriptor enumerator = code.Owner.Owner!.DeclaringType!.Fields.First(f => f.Name!.Value.StartsWith("<>7__wrap", StringComparison.Ordinal));
+				code.InsertRange(0, [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldnull), new(CilOpCodes.Stfld, enumerator)]);
+			});
 			await RefuseOther("Nested", "System.IDisposable.Dispose", "Dispose does something else in state 2", "the outer block does not run if the inner one throws something", code =>
 			{
 				CilInstruction[] calls = [.. code.Where(i => i.OpCode.Code is CilCode.Call).OrderByDescending(i => ((IMethodDescriptor)i.Operand!).Name!.Value, StringComparer.Ordinal)];
