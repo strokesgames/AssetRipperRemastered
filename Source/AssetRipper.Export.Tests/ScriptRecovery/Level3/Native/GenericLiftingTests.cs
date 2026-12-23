@@ -95,7 +95,9 @@ internal class GenericLiftingTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(Lift(c => Load(c, HelperRole.PrepareClass, 0)).Blocks[0].Effects.Single().Type).IsSameReferenceAs(Game.Unit);
+			await Assert.That(Lift(c => Load(c, HelperRole.SetUpClass, 0)).Blocks[0].Effects.Single().Type).IsSameReferenceAs(Game.Unit);
 			await Assert.That(FindReason(c => Load(c, HelperRole.PrepareClass, 1))).IsEqualTo(StubReason.ControlFlow).Because("it prepares another class");
+			await Assert.That(FindReason(c => Load(c, HelperRole.SetUpClass, 1))).IsEqualTo(StubReason.ControlFlow).Because("it prepares another class");
 			await Assert.That(FindReason(c => Load(c, HelperRole.InitializeClass, 0))).IsEqualTo(StubReason.ControlFlow).Because("that would run a static constructor");
 		}
 

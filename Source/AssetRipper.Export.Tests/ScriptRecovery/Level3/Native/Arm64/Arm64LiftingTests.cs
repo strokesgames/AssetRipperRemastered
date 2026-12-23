@@ -133,17 +133,22 @@ internal class Arm64LiftingTests
 			await Assert.That(Lift("Enlist", c => Assemble(c, Game.Unit, 10)).Blocks.Single().Effects).IsEmpty().Because("the class has none");
 			await Assert.That(FindReason("Enlist", c => Assemble(c, Game.Registry, 9))).IsNotNull().Because("it is another flag");
 			await Assert.That(FindReason("Enlist", c => Assemble(c, Game.Registry, 2))).IsNotNull().Because("it is the same bit of the other byte");
+			await Assert.That(Lift("Enlist", c => Assemble(c, Game.Registry, 0, true, HelperRole.SetUpClass)).Blocks.Single().Effects).IsEmpty().Because("the class is only prepared");
+			await Assert.That(FindReason("Enlist", c => Assemble(c, Game.Registry, 0, true))).IsEqualTo(StubReason.ControlFlow).Because("that would run a static constructor");
 		}
 
-		void Assemble(Arm64Assembler c, ManagedType type, int bit)
+		void Assemble(Arm64Assembler c, ManagedType type, int bit, bool isReady = false, HelperRole role = HelperRole.InitializeClass)
 		{
 			ulong slot = Binary.GetSlot(type);
 			c.Enter().Page(8, Binary.GuardFlag).Ldrb(8, 8, Low(Binary.GuardFlag)).TestBit(8, 0, true, "loaded")
 				.Address(0, slot).Bl(Binary.GetHelper(HelperRole.InitializeMetadata)).MovImmediate(8, 1).Page(9, Binary.GuardFlag).Strb(8, 9, Low(Binary.GuardFlag))
 				// ldrh w8, [x0, #0x132]
-				.Label("loaded").Page(8, slot).Ldr(0, 8, Low(slot)).Word(0x79426408).TestBit(8, bit, false, "finished")
-				.LdrW(8, 0, ConstructorFinished).Cbnz(8, "finished", false).Bl(Binary.GetHelper(HelperRole.InitializeClass))
-				.Label("finished").Leave().Ret();
+				.Label("loaded").Page(8, slot).Ldr(0, 8, Low(slot)).Word(0x79426408).TestBit(8, bit, isReady, "finished");
+			if (!isReady)
+			{
+				c.LdrW(8, 0, ConstructorFinished).Cbnz(8, "finished", false);
+			}
+			c.Bl(Binary.GetHelper(role)).Label("finished").Leave().Ret();
 		}
 	}
 

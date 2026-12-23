@@ -64,6 +64,7 @@ internal partial class RuntimeValidation
 		[HelperRole.ThrowArrayTypeMismatch] = ["il2cpp_codegen_raise_array_type_mismatch_exception"],
 		[HelperRole.IsAssignableFrom] = ["il2cpp_codegen_class_is_assignable_from"],
 		[HelperRole.PrepareClass] = ["InitFromCodegenSlow"],
+		[HelperRole.GetClass] = ["il2cpp_codegen_class_from_type"],
 		[HelperRole.PrepareMethod] = ["InitRgctxFromCodegenSlow"],
 		[HelperRole.CreateArrayTypeMismatch] = ["il2cpp_codegen_get_array_type_mismatch_exception"],
 		[HelperRole.Unbox] = ["Unbox_internal", "UnBox"],

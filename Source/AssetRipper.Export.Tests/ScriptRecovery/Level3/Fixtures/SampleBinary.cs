@@ -25,7 +25,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 		HelperRole.InitializeMetadata, HelperRole.InitializeClass, HelperRole.AllocateObject, HelperRole.WriteBarrier, HelperRole.ThrowNullReference,
 		HelperRole.CheckNull, HelperRole.MemoryBarrier, HelperRole.AllocateArray, HelperRole.Box, HelperRole.Unbox, HelperRole.IsInstance, HelperRole.CastClass, HelperRole.Throw,
 		HelperRole.ThrowIndexOutOfRange, HelperRole.ThrowInvalidCast, HelperRole.ThrowArrayTypeMismatch, HelperRole.CreateArrayTypeMismatch, HelperRole.IsAssignableFrom, HelperRole.ComputeNumber,
-		HelperRole.ResolveInternalCall, HelperRole.InitializeMethodMetadata, HelperRole.PrepareClass, HelperRole.PrepareMethod,
+		HelperRole.ResolveInternalCall, HelperRole.InitializeMethodMetadata, HelperRole.PrepareClass, HelperRole.SetUpClass, HelperRole.PrepareMethod,
 		HelperRole.CreateIndexOutOfRange, HelperRole.GetTypeObject, HelperRole.CompareExchange, HelperRole.GetClass,
 		HelperRole.Rethrow, HelperRole.BeginCatch, HelperRole.EndCatch,
 	];

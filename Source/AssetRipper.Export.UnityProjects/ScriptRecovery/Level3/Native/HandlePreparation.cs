@@ -56,7 +56,7 @@ internal sealed class HandlePreparation : RuntimeRegion
 			result = Memory.MarkLoaded(argument);
 			return true;
 		}
-		if (isPrepared || role != this.role || argument != handle)
+		if (isPrepared || (role != this.role && !(role is HelperRole.SetUpClass && this.role is HelperRole.PrepareClass)) || argument != handle)
 		{
 			return false;
 		}

@@ -21,6 +21,8 @@ internal enum HelperRole
 	/// code does not show it.
 	/// </summary>
 	PrepareClass,
+	/// <summary>Does the same, but returns whether that was possible. Generated code of Unity 2020 and older calls it.</summary>
+	SetUpClass,
 	/// <summary>Makes the runtime generic context of a method unless it has one. Takes the method. The generated code does not show it.</summary>
 	PrepareMethod,
 	/// <summary>Creates an object without calling a constructor. Takes the class.</summary>

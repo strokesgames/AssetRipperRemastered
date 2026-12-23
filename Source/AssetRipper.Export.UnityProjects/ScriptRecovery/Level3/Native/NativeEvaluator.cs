@@ -1153,6 +1153,9 @@ internal sealed class NativeEvaluator
 			case HelperRole.PrepareClass:
 				result = terms.TypeHandle(GetClass(argument));
 				break;
+			case HelperRole.SetUpClass:
+				GetClass(argument);
+				break;
 			case HelperRole.PrepareMethod:
 				if (argument.Kind is not TermKind.MethodHandle)
 				{

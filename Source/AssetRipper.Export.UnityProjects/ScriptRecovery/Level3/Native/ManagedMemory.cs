@@ -668,16 +668,25 @@ internal sealed class ManagedMemory : INativeMemory
 		}
 		if (width < 64 && services.Layout.TryGet(RuntimeOffset.ClassHasConstructor, out int hasConstructor) && offset * 8L <= hasConstructor && hasConstructor < (offset * 8L) + width)
 		{
-			// Only one bit is known, but it is known for each class. Clang also reads the byte together with its neighbors.
+			// Only one bit is known, but it is known for each class.
 			List<Term> parts = [terms.Constant(type.HasStaticConstructor ? UInt128.One : UInt128.Zero, 1)];
-			int bit = hasConstructor - (offset * 8);
+			int bit = hasConstructor % 8;
 			if (bit > 0)
 			{
 				parts.Add(terms.Undefined(bit));
 			}
-			if (bit < width - 1)
+			if (bit < 7)
 			{
-				parts.Insert(0, terms.Undefined(width - 1 - bit));
+				parts.Insert(0, terms.Undefined(7 - bit));
+			}
+			// Clang also reads the byte together with its neighbors.
+			for (int i = hasConstructor / 8 - 1; i >= offset; i--)
+			{
+				parts.Add(CreateFlags(i));
+			}
+			for (int i = hasConstructor / 8 + 1; i < offset + (width / 8); i++)
+			{
+				parts.Insert(0, CreateFlags(i));
 			}
 			return terms.Concat([.. parts]);
 		}
@@ -687,10 +696,15 @@ internal sealed class ManagedMemory : INativeMemory
 		}
 		if (width == 8 && offset >= 0)
 		{
-			// Only a guard may use it, whose work says what the flag stands for.
-			return terms.Runtime(new RuntimeValue(RuntimeValueKind.ClassFlag, type, (ulong)offset), 8);
+			return CreateFlags(offset);
 		}
 		throw new StubException(StubReason.RuntimeLayout, $"class offset 0x{offset:x}");
+
+		// Only a guard may use it, whose work says what the flag stands for.
+		Term CreateFlags(int position)
+		{
+			return terms.Runtime(new RuntimeValue(RuntimeValueKind.ClassFlag, type, (ulong)position), 8);
+		}
 	}
 
 	private Term LoadMethod(ManagedMethod method, int offset, int width)

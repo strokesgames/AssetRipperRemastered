@@ -218,7 +218,7 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 		return IsConditionalClassInitialization(trace) ? HelperRole.InitializeClass
 			: IsNullCheck(trace) ? HelperRole.CheckNull
 			: IsMemoryBarrier(trace) ? HelperRole.MemoryBarrier
-			: IsClassPreparation(address) ? HelperRole.PrepareClass
+			: FindClassPreparation(address) is { } preparation ? preparation
 			: IsMethodPreparation(address) ? HelperRole.PrepareMethod
 			: StackProbe.IsMatch(code, address) ? HelperRole.ProbeStack
 			: AtomicExchange.IsMatch(code, address, tracer.ArgumentRegisters) ? HelperRole.CompareExchange
@@ -249,7 +249,7 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 		{
 			HelperRole.InitializeMethodMetadata => use.SlotAddresses == 0 && use.Classes == 0 && use.OtherMetadata == 0 && use.StoredAddresses == 0,
 			HelperRole.InitializeMetadata => use.SlotAddresses > 0 && use.Classes == 0 && use.OtherMetadata == 0 && use.OtherConstants == 0,
-			HelperRole.InitializeClass or HelperRole.PrepareClass or HelperRole.AllocateObject or HelperRole.AllocateArray or HelperRole.Box
+			HelperRole.InitializeClass or HelperRole.PrepareClass or HelperRole.SetUpClass or HelperRole.AllocateObject or HelperRole.AllocateArray or HelperRole.Box
 				=> use.SlotAddresses == 0 && use.OtherMetadata == 0 && use.OtherConstants == 0,
 			HelperRole.GetTypeObject => use.SlotAddresses == 0 && use.Classes == 0 && use.OtherConstants == 0,
 			HelperRole.WriteBarrier => use.StoredAddresses > 0 && use.SlotAddresses == 0 && use.Classes == 0 && use.OtherMetadata == 0 && use.OtherConstants == 0,
@@ -277,16 +277,23 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 	}
 
 	/// <summary>
-	/// Whether a function prepares the class that it gets and returns it, unless the preparation has failed.
+	/// Finds out whether a function prepares the class that it gets, unless the preparation fails. It returns the class or, in Unity 2020 and
+	/// before, <see langword="true"/>.
 	/// </summary>
-	private bool IsClassPreparation(ulong address)
+	private HelperRole? FindClassPreparation(ulong address)
 	{
 		if (code.Read(address) is not { End: CodeRunEnd.Call } start || functions.Find(start.Last.NearBranchTarget) is not RuntimeFunction.PrepareClass)
 		{
-			return false;
+			return null;
 		}
 		NativeFunctionTrace trace = tracer.Trace(address, functions.Contains, IsPossiblePreparation, 2);
-		return trace.IsComplete && trace.ReturningPaths.Any() && trace.ReturningPaths.All(p => IsPassedThrough(p, out NativeCall? call) && functions.Find(call.Target) is RuntimeFunction.PrepareClass);
+		if (!trace.IsComplete || !trace.ReturningPaths.Any() || !trace.ReturningPaths.All(p => FindOnlyCall(p) is { } call && functions.Find(call.Target) is RuntimeFunction.PrepareClass))
+		{
+			return null;
+		}
+		return trace.ReturningPaths.All(p => IsPassedThrough(p, out _)) ? HelperRole.PrepareClass
+			: trace.ReturningPaths.All(p => p.Value is { } value && trace.Terms.Truncate(value, 8) == trace.Terms.Constant(UInt128.One, 8)) ? HelperRole.SetUpClass
+			: null;
 	}
 
 	/// <summary>
@@ -322,8 +329,16 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 	/// </summary>
 	private bool IsPassedThrough(NativePath path, [NotNullWhen(true)] out NativeCall? call)
 	{
-		call = path.Calls.ToArray() is [NativeCall only] && NativeFunctionTrace.IsEntry(only.Arguments[0], first) ? only : null;
-		return call is not null && path.Value is { } value && NativeFunctionTrace.IsEntry(value, first) && path.Events.All(e => e is NativeCall or NativeCondition);
+		call = FindOnlyCall(path);
+		return call is not null && path.Value is { } value && NativeFunctionTrace.IsEntry(value, first);
+	}
+
+	/// <summary>
+	/// The call of a path that does nothing else and hands over the first argument of the function, or null.
+	/// </summary>
+	private NativeCall? FindOnlyCall(NativePath path)
+	{
+		return path.Calls.ToArray() is [NativeCall only] && NativeFunctionTrace.IsEntry(only.Arguments[0], first) && path.Events.All(e => e is NativeCall or NativeCondition) ? only : null;
 	}
 
 	private bool IsNullCheck(NativeFunctionTrace trace)
