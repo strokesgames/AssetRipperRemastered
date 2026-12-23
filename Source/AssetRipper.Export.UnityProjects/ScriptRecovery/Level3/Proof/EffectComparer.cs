@@ -63,7 +63,9 @@ internal static class EffectComparer
 			}
 			if (!a[i].IsSameAs(b[j]))
 			{
-				return new EffectComparison($"effect {j} is {b[j]} instead of {a[i]}", false, a.Count);
+				// The machine code can still come to the same store behind its last null checks.
+				bool isUnfinished = endsAtException && VariableStores.IsStore(b[j].Effect.Kind, b[j].Arguments) && a.Skip(i).All(e => e.Effect.Kind is EffectKind.NullCheck);
+				return new EffectComparison($"effect {j} is {b[j]} instead of {a[i]}", isUnfinished, a.Count);
 			}
 			if (a[i].Effect.CanThrow)
 			{

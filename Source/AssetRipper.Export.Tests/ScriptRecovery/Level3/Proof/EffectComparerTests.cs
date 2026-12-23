@@ -110,6 +110,15 @@ internal class EffectComparerTests
 			await Assert.That(CompareBoth(r => { Check(r, First); Give(r, 1); }, r => { Give(r, 2); Check(r, First); }, isNull)).IsNull().Because("the variable is gone");
 			await Assert.That(CompareBoth(r => { Check(r, First); Give(r, 1); }, r => { Give(r, 2); Store(r, Second, 1); Check(r, First); }, isNull)).IsNotNull().Because("the field is not");
 			await Assert.That(CompareBoth(r => { Check(r, First); Give(r, 1); }, r => { Give(r, 2); Check(r, First); }, isNull, false)).IsNotNull().Because("a handler could read it");
+			// The store of the machine code is in the next block.
+			await Assert.That(IsUnfinished(r => Check(r, First), r => { Give(r, 1); Check(r, First); })).IsTrue();
+			await Assert.That(IsUnfinished(r => Check(r, First), r => { Store(r, Second, 1); Check(r, First); })).IsFalse().Because("others can see a field");
+			await Assert.That(IsUnfinished(r => { Check(r, First); Store(r, Second, 1); }, r => { Give(r, 1); Check(r, First); Store(r, Second, 1); })).IsFalse().Because("the store cannot come before another one");
+		}
+
+		bool IsUnfinished(Action<EffectRecorder> expected, Action<EffectRecorder> actual)
+		{
+			return EffectComparer.Compare(new PathConditions(terms), Record(expected).Effects, Record(actual).Effects, null, true) is { Difference: not null, IsUnfinished: true };
 		}
 
 		void Give(EffectRecorder recorder, int value)

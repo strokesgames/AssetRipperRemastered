@@ -42,7 +42,8 @@ internal static class StoreSequence
 	}
 
 	/// <summary>
-	/// Initializes the class for mathematical functions before a variable gets the result of one.
+	/// Initializes a class before a variable gets the result of one of its methods: a mathematical function, or a conversion that returns a
+	/// field of a structure.
 	/// </summary>
 	private static LiftedBlock MoveInitializations(LiftedBlock block)
 	{
@@ -56,14 +57,23 @@ internal static class StoreSequence
 		for (int i = 0; i + 1 < effects.Length; i++)
 		{
 			if (effects[i] is { Kind: EffectKind.Store } store && VariableUse.FindVariable(store.Arguments[0]) is not null
-				&& effects[i + 1] is { Kind: EffectKind.ClassInitialization, Type.Definition: { Name.Value: "Math" or "MathF" or "Mathf", Namespace.Value: "System" or "UnityEngine" } }
-				&& HasFunction(store.Arguments[1], []))
+				&& effects[i + 1] is { Kind: EffectKind.ClassInitialization, Type: { } type }
+				&& (type.Definition is { Name.Value: "Math" or "MathF" or "Mathf", Namespace.Value: "System" or "UnityEngine" } ? HasFunction(store.Arguments[1], []) : HasPart(store.Arguments[1], type)))
 			{
 				(effects[i], effects[i + 1]) = (effects[i + 1], effects[i]);
 				isChanged = true;
 			}
 		}
 		return isChanged ? new LiftedBlock(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, [.. effects], block.Exit, block.KnownConditions) { Exception = block.Exception, Handler = block.Handler } : block;
+	}
+
+	/// <summary>
+	/// Whether a value comes from inside of a structure with a type.
+	/// </summary>
+	private static bool HasPart(Term value, ManagedType type)
+	{
+		return type.Kind is ManagedTypeKind.Struct
+			&& TermLeaves.Exists(value, t => t.Kind is TermKind.Member && t.Arguments[0].Type == type || t is { Kind: TermKind.FieldAddress, Tag: ManagedField { IsStatic: false } field } && field.Owner == type);
 	}
 
 	/// <summary>

@@ -119,9 +119,10 @@ internal sealed class NativeBodyEngine
 		{
 			return generator.Generate(plan);
 		}
-		catch (StubException exception) when (exception.Reason is StubReason.NotExpressible)
+		catch (StubException exception) when (exception.Reason is StubReason.NotExpressible or StubReason.InaccessibleMember)
 		{
-			LiftedMethod? extended = AddFacts(lifted);
+			// Facts from earlier blocks do not help to name a member, but another order can.
+			LiftedMethod? extended = exception.Reason is StubReason.NotExpressible ? AddFacts(lifted) : null;
 			LiftedMethod changed = StoreSequence.Apply(extended is null ? lifted : KnownValues.Apply(extended));
 			if (changed == lifted)
 			{

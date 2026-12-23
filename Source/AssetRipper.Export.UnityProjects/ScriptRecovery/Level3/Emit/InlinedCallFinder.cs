@@ -192,19 +192,40 @@ internal sealed class InlinedCallFinder
 	}
 
 	/// <summary>
-	/// Whether another block reads what the code has left in a variable of the callee. Nobody has the variable after a call.
+	/// Whether one of the next blocks reads what the code has left in a variable of the callee. Nobody has the variable after a call.
 	/// </summary>
 	private static bool IsReadLater(LiftedMethod method, InlinedCode code)
 	{
-		HashSet<int> variables = [.. code.Frames.SelectMany(f => f.Variables)];
-		return variables.Count > 0 && method.Blocks.Any(b => b.Index != code.Block && IsReadFirst(b));
+		return code.Frames.SelectMany(f => f.Variables).Any(IsRead);
 
-		bool IsReadFirst(LiftedBlock block)
+		bool IsRead(int variable)
 		{
-			Term memory = method.Terms.Memory(block.Index, 0);
-			IEnumerable<Term> values = block.Effects.SelectMany(e => e.Arguments).Concat(block.Exit.Edges.SelectMany(e => e.Arguments));
-			return (block.Exit.Value is null ? values : values.Append(block.Exit.Value)).Any(v => v.Contains(TermContents.Load)
-				&& TermSearch.Exists(v, t => t.Kind is TermKind.Load && t.Arguments[0] == memory && VariableUse.FindVariable(t.Arguments[1]) is { } variable && variables.Contains(variable)));
+			HashSet<int> visited = [];
+			Stack<int> open = new(method.Blocks[code.Block].Exit.Edges.Select(e => e.Target));
+			while (open.TryPop(out int index))
+			{
+				if (index == code.Block || !visited.Add(index))
+				{
+					continue;
+				}
+				LiftedBlock block = method.Blocks[index];
+				Term memory = method.Terms.Memory(index, 0);
+				IEnumerable<Term> values = block.Effects.SelectMany(e => e.Arguments).Concat(block.Exit.Edges.SelectMany(e => e.Arguments));
+				Term[] mentions = [.. (block.Exit.Value is null ? values : values.Append(block.Exit.Value)).Where(v => TermSearch.Exists(v, t => t.Kind is TermKind.VariableAddress && (int)t.Value == variable))];
+				if (mentions.Any(v => TermSearch.Exists(v, t => t.Kind is TermKind.Load && t.Arguments[0] == memory && VariableUse.FindVariable(t.Arguments[1]) == variable)))
+				{
+					return true;
+				}
+				// A block that mentions the variable without reading it first gives it another value.
+				if (mentions.Length == 0)
+				{
+					foreach (BlockEdge edge in block.Exit.Edges)
+					{
+						open.Push(edge.Target);
+					}
+				}
+			}
+			return false;
 		}
 	}
 

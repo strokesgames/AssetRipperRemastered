@@ -1,4 +1,7 @@
+using AsmResolver.DotNet;
+using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
@@ -135,6 +138,37 @@ internal class StoreSequenceTests
 				return null;
 			});
 			return new LiftedMethod(run, lifted.Terms, [new FrameVariable(0, Game.Int32)], lifted.Blocks);
+		}
+	}
+
+	/// <summary>
+	/// <c>int number = purse.GetCoins(); AddTo(ref number);</c>, where the static constructor of the structure runs first.
+	/// </summary>
+	[Test]
+	public async Task AVariableCanGetAPartOfAStructure()
+	{
+		TypeDefinition definition = fixture.AddType("Purse", Game.Point.Definition!.BaseType!, TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout);
+		fixture.AddMethod(definition, ".cctor", MethodAttributes.Private | MethodAttributes.Static, null);
+		ManagedType purse = Game.Model.GetManagedType(definition);
+		ManagedField coins = fixture.AddField(definition, "coins", Game.Int32, FieldAttributes.Private);
+		SampleTypeLayout layout = new(Game.Model);
+		ManagedMethod getCoins = fixture.AddMethod(definition, "GetCoins", MethodAttributes.Public, Game.Int32);
+		fixture.Meanings[getCoins] = new CalleeMeaning(EmissionFixture.Lift(getCoins, (t, r) => r.Load(t.FieldAddress(t.Argument(0, getCoins.ArgumentTypes[0]), coins), Game.Int32), null, layout));
+		ManagedMethod run = fixture.AddMethod("Run", null, purse);
+		LiftedMethod lifted = EmissionFixture.Lift(run, (t, r) =>
+		{
+			Term variable = t.VariableAddress(0, Game.Int32);
+			r.InitializeClass(0, purse);
+			r.Store(0, variable, Game.Int32, t.Member(t.Argument(1, purse), 0, Game.Int32));
+			r.Call(0, Game.FindMethod("Unit", "AddTo"), [t.Argument(0, Game.Unit), variable]);
+			return null;
+		}, null, layout);
+		LiftedMethod method = new(run, lifted.Terms, [new FrameVariable(0, Game.Int32)], lifted.Blocks, layout);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.FindReason(method)).IsEqualTo(StubReason.InaccessibleMember);
+			await Assert.That(fixture.Print(method, StoreSequence.Apply(method))).IsEqualTo("int coins = P_0.GetCoins();\nAddTo(ref coins);");
 		}
 	}
 
