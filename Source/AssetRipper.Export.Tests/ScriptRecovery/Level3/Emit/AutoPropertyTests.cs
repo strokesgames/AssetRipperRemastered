@@ -161,6 +161,35 @@ internal class AutoPropertyTests
 	}
 
 	/// <summary>
+	/// <c>public int Rank { get; set; } = 7; public int Tier { get; } = 9; public Tower(int count) { Count = count; } public Tower() { }</c>.
+	/// With two constructors, nothing says that the values come from the declaration, so each constructor assigns them.
+	/// </summary>
+	[Test]
+	public async Task WithTwoConstructorsTheValueOfAPropertyIsAssigned()
+	{
+		TypeDefinition tower = fixture.AddType("Tower", Game.FindType("Entity").Definition!);
+		ManagedType type = Game.Model.GetManagedType(tower);
+		ManagedField rank = fixture.AddProperty(tower, "Rank", Game.Int32);
+		ManagedField tier = fixture.AddProperty(tower, "Tier", Game.Int32, hasSetter: false);
+		ManagedField count = fixture.AddProperty(tower, "Count", Game.Int32);
+		ManagedMethod constructor = fixture.AddMethod(tower, ".ctor", MethodAttributes.Public, null, Game.Int32);
+		fixture.AddMethod(tower, ".ctor", MethodAttributes.Public, null);
+		ManagedMethod entityConstructor = Game.FindMethod("Entity", ".ctor");
+		fixture.EmptyMethods.Add(entityConstructor);
+		string source = fixture.Print(constructor, "Tower", (t, r) =>
+		{
+			Term self = t.Argument(0, type);
+			r.Store(0, t.FieldAddress(self, rank), Game.Int32, t.Constant(7, 32));
+			r.Store(0, t.FieldAddress(self, tier), Game.Int32, t.Constant(9, 32));
+			r.Call(0, entityConstructor, [self]);
+			r.Store(0, t.FieldAddress(self, count), Game.Int32, t.Argument(1, Game.Int32));
+			return null;
+		});
+
+		await Assert.That(source).IsEqualTo("Rank = 7;\nTier = 9;\nCount = P_0;");
+	}
+
+	/// <summary>
 	/// The checker finds everything itself, whatever the witness says.
 	/// </summary>
 	[Test]

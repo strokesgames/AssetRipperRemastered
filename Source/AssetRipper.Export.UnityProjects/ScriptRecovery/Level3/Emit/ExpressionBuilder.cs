@@ -79,6 +79,12 @@ internal sealed class ExpressionBuilder
 	public BlockTimeline Timeline { get; }
 
 	/// <summary>
+	/// Whether the constructor of the base type has already been called. One that does nothing can come earlier than in the machine code, and
+	/// what is stored before it there is no initializer then.
+	/// </summary>
+	public bool IsConstructed { get; set; }
+
+	/// <summary>
 	/// The values that are in locals at the moment at which the next expression runs.
 	/// </summary>
 	public LocalValues Locals { get; set; } = new();

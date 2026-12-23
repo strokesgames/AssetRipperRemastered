@@ -87,7 +87,7 @@ internal sealed class MemoryExpressions
 			return new IlExpression(builder.GetVariable(address).Store(), [builder.Build(store.Value, store.Type)], null, null, null, effects);
 		}
 		ManagedField field = GetField(address, store.Type);
-		bool isInitializer = IsBeforeConstructorCall(effects[^1]);
+		bool isInitializer = !builder.IsConstructed && IsBeforeConstructorCall(effects[^1]);
 		if (!isInitializer && rules.FindAccessor(field, true) is { } setter)
 		{
 			return BuildAccessorCall(setter, field.IsStatic ? null : address.Arguments[0], [builder.Build(store.Value, field.Type)], [], effects);

@@ -132,6 +132,7 @@ internal sealed class BlockWriter
 				assembler.Add(CilOpCodes.Ldarg_0);
 				emptyCalls.Add(assembler.Count);
 				assembler.Add(new CilInstruction(CilOpCodes.Call, MemberReferences.GetOperand(constructor.Constructor)));
+				builder.IsConstructed = true;
 				break;
 		}
 	}
