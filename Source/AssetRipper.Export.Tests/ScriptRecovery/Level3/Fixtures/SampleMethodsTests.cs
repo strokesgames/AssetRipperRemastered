@@ -93,9 +93,9 @@ internal class SampleMethodsTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(Registers(windows)).IsEquivalentTo([Register.RCX, Register.RDX]);
+			await Assert.That(Registers(windows)).IsEquivalentTo((NativeRegister[])[Register.RCX, Register.RDX]);
 			await Assert.That(windows.MethodInfo.Register).IsEqualTo(Register.R8);
-			await Assert.That(Registers(systemV)).IsEquivalentTo([Register.RDI, Register.RSI]);
+			await Assert.That(Registers(systemV)).IsEquivalentTo((NativeRegister[])[Register.RDI, Register.RSI]);
 			await Assert.That(systemV.MethodInfo.Register).IsEqualTo(Register.RDX);
 			await Assert.That(new SampleCallingConvention(NativePlatform.SystemV).IsPreserved(Register.RDI)).IsFalse();
 			await Assert.That(new SampleCallingConvention(NativePlatform.SystemV).IsPreserved(Register.XMM6)).IsFalse();
@@ -115,7 +115,7 @@ internal class SampleMethodsTests
 		return -1;
 	}
 
-	private static ImmutableArray<Register> Registers(MethodPlacement placement)
+	private static ImmutableArray<NativeRegister> Registers(MethodPlacement placement)
 	{
 		return [.. placement.Arguments.Select(a => a.Pieces[0].Location.Register)];
 	}

@@ -338,7 +338,7 @@ internal sealed class TypeTestRegion : INativeMemory
 						return false;
 					}
 					services.Clobber(terms, state, 0);
-					state.Write(Register.RAX, result);
+					state.Write(state.Registers.Result, result);
 					break;
 				case FlowControl.ConditionalBranch or FlowControl.UnconditionalBranch when instruction.IP == block.Last.IP:
 					break;

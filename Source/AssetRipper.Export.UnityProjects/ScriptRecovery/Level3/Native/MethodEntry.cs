@@ -1,7 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
-using Iced.Intel;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
@@ -36,7 +35,8 @@ internal sealed class MethodEntry
 		returnType = method.ReturnType;
 		structures = new StructureValues(terms, types);
 		Placement = convention.GetPlacement(method);
-		initial = new NativeState(terms, new StackFrame(StackFrame.ReturnAddressSize + GetArgumentSize(convention, Placement)));
+		int returnAddressSize = convention.Registers.ReturnAddressSize;
+		initial = new NativeState(terms, new StackFrame(returnAddressSize + GetArgumentSize(convention, Placement), returnAddressSize), convention.Registers);
 		for (int i = 0; i < Placement.Arguments.Length; i++)
 		{
 			ArgumentPlacement argument = Placement.Arguments[i];
@@ -71,7 +71,7 @@ internal sealed class MethodEntry
 	{
 		if (ReturnBuffer is { } buffer)
 		{
-			return state.Read(Register.RAX) == GetStackAddress(buffer)
+			return state.Read(state.Registers.Result) == GetStackAddress(buffer)
 				? structures.Read(state.Frame, buffer, returnType)
 				: throw new StubException(StubReason.UndefinedValue, "address of the return value");
 		}
@@ -130,10 +130,9 @@ internal sealed class MethodEntry
 	/// <exception cref="StubException">A register is not what it was.</exception>
 	public void CheckRestored(NativeState state)
 	{
-		for (int i = 0; i < NativeState.RegisterCount; i++)
+		foreach (NativeRegister register in state.Registers.All)
 		{
-			CheckRestored(state, Register.RAX + i);
-			CheckRestored(state, Register.XMM0 + i);
+			CheckRestored(state, register);
 		}
 	}
 
@@ -142,7 +141,8 @@ internal sealed class MethodEntry
 	/// </summary>
 	public static int GetArgumentSize(ICallingConvention convention, MethodPlacement placement)
 	{
-		int end = StackFrame.ReturnAddressSize + convention.ShadowSpace;
+		int returnAddressSize = convention.Registers.ReturnAddressSize;
+		int end = returnAddressSize + convention.ShadowSpace;
 		foreach (ArgumentPlacement argument in placement.Arguments)
 		{
 			foreach (PlacedPiece piece in argument.Pieces.Where(p => p.Location.IsOnStack))
@@ -154,7 +154,7 @@ internal sealed class MethodEntry
 		{
 			end = int.Max(end, placement.MethodInfo.StackOffset + StackSlotSize);
 		}
-		return end - StackFrame.ReturnAddressSize;
+		return end - returnAddressSize;
 	}
 
 	/// <summary>
@@ -211,11 +211,11 @@ internal sealed class MethodEntry
 		}
 	}
 
-	private void CheckRestored(NativeState state, Register register)
+	private void CheckRestored(NativeState state, NativeRegister register)
 	{
-		if ((register is Register.RSP || convention.IsPreserved(register)) && state.Read(register) != initial.Read(register))
+		if ((register == state.Registers.StackPointer || convention.IsPreserved(register)) && state.Read(register) != initial.Read(register))
 		{
-			throw new StubException(StubReason.UndefinedValue, $"{register} is not restored");
+			throw new StubException(StubReason.UndefinedValue, $"{state.Registers.GetName(register)} is not restored");
 		}
 	}
 }

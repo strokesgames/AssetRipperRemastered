@@ -79,22 +79,21 @@ internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IR
 	/// <param name="argumentSize">The number of bytes of arguments on the stack.</param>
 	public void Clobber(TermFactory terms, NativeState state, int argumentSize)
 	{
-		for (int i = 0; i < NativeState.RegisterCount; i++)
+		foreach (NativeRegister register in state.Registers.All)
 		{
-			if (!Convention.IsPreserved(Register.RAX + i))
+			if (!Convention.IsPreserved(register))
 			{
-				state.Forget(Register.RAX + i);
-			}
-			if (!Convention.IsPreserved(Register.XMM0 + i))
-			{
-				state.Forget(Register.XMM0 + i);
+				state.Forget(register);
 			}
 		}
 		state.Flags = NativeFlags.CreateUndefined(terms);
 		state.Frame.Clobber(state.GetStackPointer(), int.Max(Convention.ShadowSpace, argumentSize));
 	}
 
-	public Register GetHelperRegister(int index)
+	/// <summary>
+	/// The register that passes an argument of a helper of the runtime.
+	/// </summary>
+	public NativeRegister GetHelperRegister(int index)
 	{
 		return (Image.Platform, index) switch
 		{

@@ -14,7 +14,12 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 /// </remarks>
 internal sealed class WindowsCallingConvention : CallingConventionBase
 {
-	private static readonly ImmutableArray<Register> GeneralRegisters = [Register.RCX, Register.RDX, Register.R8, Register.R9];
+	private static readonly ImmutableArray<NativeRegister> GeneralRegisters = [Register.RCX, Register.RDX, Register.R8, Register.R9];
+	private static readonly HashSet<NativeRegister> PreservedRegisters =
+	[
+		Register.RBX, Register.RBP, Register.RSP, Register.RSI, Register.RDI, Register.R12, Register.R13, Register.R14, Register.R15,
+		Register.XMM6, Register.XMM7, Register.XMM8, Register.XMM9, Register.XMM10, Register.XMM11, Register.XMM12, Register.XMM13, Register.XMM14, Register.XMM15,
+	];
 
 	/// <inheritdoc/>
 	public override int ShadowSpace => GeneralRegisters.Length * WordSize;
@@ -25,11 +30,9 @@ internal sealed class WindowsCallingConvention : CallingConventionBase
 	}
 
 	/// <inheritdoc/>
-	public override bool IsPreserved(Register register)
+	public override bool IsPreserved(NativeRegister register)
 	{
-		return register is Register.RBX or Register.RBP or Register.RSP or Register.RSI or Register.RDI
-			or (>= Register.R12 and <= Register.R15)
-			or (>= Register.XMM6 and <= Register.XMM15);
+		return PreservedRegisters.Contains(register);
 	}
 
 	/// <inheritdoc/>

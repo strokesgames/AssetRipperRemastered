@@ -1,5 +1,5 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
-using Iced.Intel;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
@@ -11,8 +11,12 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// <param name="Width">The number of bits.</param>
 internal readonly record struct StateLocation(StateLocationKind Kind, int Position, int Width) : IComparable<StateLocation>
 {
-	private const int FirstVector = NativeState.RegisterCount;
-	private const int FirstFlag = FirstVector + NativeState.RegisterCount;
+	/// <summary>
+	/// More than any processor has registers of one kind.
+	/// </summary>
+	private const int MaximumRegisterCount = 32;
+	private const int FirstVector = MaximumRegisterCount;
+	private const int FirstFlag = FirstVector + MaximumRegisterCount;
 	private const int FirstStack = FirstFlag + 2;
 
 	/// <summary>
@@ -27,11 +31,11 @@ internal readonly record struct StateLocation(StateLocationKind Kind, int Positi
 	};
 
 	/// <summary>
-	/// The whole register with a number.
+	/// A whole register.
 	/// </summary>
-	public static StateLocation ForRegister(StateLocationKind kind, int index)
+	public static StateLocation ForRegister(NativeRegister register)
 	{
-		return new StateLocation(kind, index, kind is StateLocationKind.General ? 64 : 128);
+		return register.IsVector ? new StateLocation(StateLocationKind.Vector, register.Index, 128) : new StateLocation(StateLocationKind.General, register.Index, 64);
 	}
 
 	/// <summary>
@@ -42,9 +46,9 @@ internal readonly record struct StateLocation(StateLocationKind Kind, int Positi
 		switch (Kind)
 		{
 			case StateLocationKind.General:
-				return state.Read(Register.RAX + Position);
+				return state.Read(NativeRegister.General(Position));
 			case StateLocationKind.Vector:
-				return state.Read(Register.XMM0 + Position);
+				return state.Read(NativeRegister.Vector(Position));
 			case StateLocationKind.Flag:
 				(Term left, Term right) = state.Flags.Comparison ?? state.Flags.FloatComparison ?? throw new InvalidOperationException("The flags are no comparison.");
 				return Position == 0 ? left : right;

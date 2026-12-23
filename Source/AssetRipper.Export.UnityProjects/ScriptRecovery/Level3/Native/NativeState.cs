@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
 
@@ -8,21 +9,21 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// The registers, flags and stack at one point of a method.
 /// </summary>
 /// <remarks>
-/// General registers are terms of width 64 and vector registers terms of width 128. The upper halves of the vector registers do not
-/// exist, because an instruction that uses them has no semantics here.
+/// General registers are terms of width 64 and vector registers terms of width 128. The upper halves of the vector registers of x86-64 do
+/// not exist, because an instruction that uses them has no semantics here.
 /// </remarks>
 internal sealed class NativeState
 {
-	/// <summary>
-	/// The number of general registers, and of vector registers.
-	/// </summary>
-	public const int RegisterCount = 16;
-
 	private const int GeneralWidth = 64;
 	private const int VectorWidth = 128;
 	private readonly TermFactory terms;
 	private readonly RegisterValue[] generalRegisters;
 	private readonly RegisterValue[] vectorRegisters;
+
+	/// <summary>
+	/// The registers that the processor has.
+	/// </summary>
+	public RegisterFile Registers { get; }
 
 	/// <summary>
 	/// The status flags.
@@ -37,20 +38,23 @@ internal sealed class NativeState
 	/// <summary>
 	/// Creates a state in which only the stack pointer is known.
 	/// </summary>
-	public NativeState(TermFactory terms, StackFrame frame)
-		: this(terms, frame, new RegisterValue[RegisterCount], new RegisterValue[RegisterCount], NativeFlags.CreateUndefined(terms))
+	/// <param name="terms">The factory of the method.</param>
+	/// <param name="frame">The stack.</param>
+	/// <param name="registers">The registers of the processor, or null for those of x86-64.</param>
+	public NativeState(TermFactory terms, StackFrame frame, RegisterFile? registers = null)
+		: this(terms, registers ?? RegisterFile.X64, frame, new RegisterValue[(registers ?? RegisterFile.X64).GeneralCount], new RegisterValue[(registers ?? RegisterFile.X64).VectorCount], NativeFlags.CreateUndefined(terms))
 	{
-		for (int i = 0; i < RegisterCount; i++)
+		foreach (NativeRegister register in Registers.All)
 		{
-			generalRegisters[i] = new RegisterValue(terms);
-			vectorRegisters[i] = new RegisterValue(terms);
+			Forget(register);
 		}
-		Write(Register.RSP, terms.StackPointer());
+		Write(Registers.StackPointer, terms.StackPointer());
 	}
 
-	private NativeState(TermFactory terms, StackFrame frame, RegisterValue[] generalRegisters, RegisterValue[] vectorRegisters, NativeFlags flags)
+	private NativeState(TermFactory terms, RegisterFile registers, StackFrame frame, RegisterValue[] generalRegisters, RegisterValue[] vectorRegisters, NativeFlags flags)
 	{
 		this.terms = terms;
+		Registers = registers;
 		this.generalRegisters = generalRegisters;
 		this.vectorRegisters = vectorRegisters;
 		Frame = frame;
@@ -58,7 +62,24 @@ internal sealed class NativeState
 	}
 
 	/// <summary>
-	/// The value of a general register or a part of one, or of an <c>xmm</c> register.
+	/// The value of a whole register.
+	/// </summary>
+	public Term Read(NativeRegister register)
+	{
+		return register.IsVector ? vectorRegisters[register.Index].Get(terms, VectorWidth) : generalRegisters[register.Index].Get(terms, GeneralWidth);
+	}
+
+	/// <summary>
+	/// Sets a whole register.
+	/// </summary>
+	public void Write(NativeRegister register, Term value)
+	{
+		CheckWidth(value, register.IsVector ? VectorWidth : GeneralWidth);
+		(register.IsVector ? vectorRegisters : generalRegisters)[register.Index] = new RegisterValue(value);
+	}
+
+	/// <summary>
+	/// The value of a general register of x86-64 or a part of one, or of an <c>xmm</c> register.
 	/// </summary>
 	public Term Read(Register register)
 	{
@@ -71,7 +92,7 @@ internal sealed class NativeState
 	}
 
 	/// <summary>
-	/// Sets a register. Writing 32 bits clears the upper half of a general register, and writing less keeps the other bits.
+	/// Sets a register of x86-64. Writing 32 bits clears the upper half of a general register, and writing less keeps the other bits.
 	/// </summary>
 	public void Write(Register register, Term value)
 	{
@@ -97,24 +118,17 @@ internal sealed class NativeState
 	/// <summary>
 	/// Makes a register undefined.
 	/// </summary>
-	public void Forget(Register register)
+	public void Forget(NativeRegister register)
 	{
-		if (IsVector(register))
-		{
-			vectorRegisters[register - Register.XMM0] = new RegisterValue(terms);
-		}
-		else
-		{
-			generalRegisters[GetIndex(register)] = new RegisterValue(terms);
-		}
+		(register.IsVector ? vectorRegisters : generalRegisters)[register.Index] = new RegisterValue(terms);
 	}
 
 	/// <summary>
 	/// Sets the lowest bits of a register. The others have no meaning afterwards.
 	/// </summary>
-	public void WriteLow(Register register, Term value)
+	public void WriteLow(NativeRegister register, Term value)
 	{
-		int width = IsVector(register) ? VectorWidth : GeneralWidth;
+		int width = register.IsVector ? VectorWidth : GeneralWidth;
 		Write(register, value.Width == width ? value : terms.Concat(terms.Undefined(width - value.Width), value));
 	}
 
@@ -141,7 +155,7 @@ internal sealed class NativeState
 	/// <exception cref="StubException">The method changes the stack pointer by a value that is not constant.</exception>
 	public int GetStackPointer()
 	{
-		return GetStackOffset(Read(Register.RSP)) ?? throw new StubException(StubReason.StackAddressEscapes, "variable stack pointer");
+		return GetStackOffset(Read(Registers.StackPointer)) ?? throw new StubException(StubReason.StackAddressEscapes, "variable stack pointer");
 	}
 
 	/// <summary>
@@ -149,13 +163,7 @@ internal sealed class NativeState
 	/// </summary>
 	public IEnumerable<Term> GetValues()
 	{
-		List<Term> values = [];
-		for (int i = 0; i < RegisterCount; i++)
-		{
-			values.Add(generalRegisters[i].Get(terms, GeneralWidth));
-			values.Add(vectorRegisters[i].Get(terms, VectorWidth));
-		}
-		return [.. values, .. Frame.GetValues()];
+		return [.. Registers.All.Select(Read), .. Frame.GetValues()];
 	}
 
 	/// <summary>
@@ -164,19 +172,18 @@ internal sealed class NativeState
 	/// <param name="getUndefined">The value for each register.</param>
 	public NativeState CreateEmpty(Func<StateLocation, Term> getUndefined)
 	{
-		RegisterValue[] general = new RegisterValue[RegisterCount];
-		RegisterValue[] vector = new RegisterValue[RegisterCount];
-		for (int i = 0; i < RegisterCount; i++)
+		RegisterValue[] general = new RegisterValue[generalRegisters.Length];
+		RegisterValue[] vector = new RegisterValue[vectorRegisters.Length];
+		foreach (NativeRegister register in Registers.All)
 		{
-			general[i] = new RegisterValue(getUndefined(StateLocation.ForRegister(StateLocationKind.General, i)));
-			vector[i] = new RegisterValue(getUndefined(StateLocation.ForRegister(StateLocationKind.Vector, i)));
+			(register.IsVector ? vector : general)[register.Index] = new RegisterValue(getUndefined(StateLocation.ForRegister(register)));
 		}
-		return new NativeState(terms, Frame.CreateEmpty(), general, vector, NativeFlags.CreateUndefined(terms));
+		return new NativeState(terms, Registers, Frame.CreateEmpty(), general, vector, NativeFlags.CreateUndefined(terms));
 	}
 
 	public NativeState Clone()
 	{
-		return new NativeState(terms, Frame.Clone(), [.. generalRegisters], [.. vectorRegisters], Flags);
+		return new NativeState(terms, Registers, Frame.Clone(), [.. generalRegisters], [.. vectorRegisters], Flags);
 	}
 
 	/// <summary>
@@ -185,7 +192,7 @@ internal sealed class NativeState
 	public static NativeState Merge(NativeState a, NativeState b)
 	{
 		TermFactory terms = a.terms;
-		return new NativeState(terms, StackFrame.Merge(terms, a.Frame, b.Frame),
+		return new NativeState(terms, a.Registers, StackFrame.Merge(terms, a.Frame, b.Frame),
 			Merge(terms, a.generalRegisters, b.generalRegisters, GeneralWidth),
 			Merge(terms, a.vectorRegisters, b.vectorRegisters, VectorWidth),
 			NativeFlags.CreateUndefined(terms));
@@ -197,7 +204,7 @@ internal sealed class NativeState
 	/// <param name="simplify">Gives the simpler value, or the same one.</param>
 	public void Simplify(Func<Term, Term> simplify)
 	{
-		for (int i = 0; i < RegisterCount; i++)
+		for (int i = 0; i < generalRegisters.Length; i++)
 		{
 			generalRegisters[i] = generalRegisters[i].Simplify(simplify);
 		}
@@ -215,13 +222,13 @@ internal sealed class NativeState
 	{
 		TermFactory terms = a.terms;
 		return Join(a.generalRegisters, b.generalRegisters, GeneralWidth) is { } general && Join(a.vectorRegisters, b.vectorRegisters, VectorWidth) is { } vectors
-			? new NativeState(terms, StackFrame.Merge(terms, a.Frame, b.Frame), general, vectors, NativeFlags.CreateUndefined(terms))
+			? new NativeState(terms, a.Registers, StackFrame.Merge(terms, a.Frame, b.Frame), general, vectors, NativeFlags.CreateUndefined(terms))
 			: null;
 
 		RegisterValue[]? Join(RegisterValue[] first, RegisterValue[] second, int width)
 		{
-			RegisterValue[] result = new RegisterValue[RegisterCount];
-			for (int i = 0; i < RegisterCount; i++)
+			RegisterValue[] result = new RegisterValue[first.Length];
+			for (int i = 0; i < result.Length; i++)
 			{
 				if (first[i].IsSameUnread(second[i]))
 				{
@@ -242,8 +249,8 @@ internal sealed class NativeState
 
 	private static RegisterValue[] Merge(TermFactory terms, RegisterValue[] a, RegisterValue[] b, int width)
 	{
-		RegisterValue[] result = new RegisterValue[RegisterCount];
-		for (int i = 0; i < RegisterCount; i++)
+		RegisterValue[] result = new RegisterValue[a.Length];
+		for (int i = 0; i < result.Length; i++)
 		{
 			result[i] = a[i].IsSameUnread(b[i]) ? a[i] : Merge(terms, a[i].Get(terms, width), b[i].Get(terms, width));
 		}
@@ -280,7 +287,7 @@ internal sealed class NativeState
 
 	private static bool IsVector(Register register)
 	{
-		return register is >= Register.XMM0 and < Register.XMM0 + RegisterCount;
+		return register is >= Register.XMM0 and <= Register.XMM15;
 	}
 
 	private static bool IsHighByte(Register register)

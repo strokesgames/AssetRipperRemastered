@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
@@ -62,13 +63,9 @@ internal sealed class BlockJoin
 		{
 			throw new StubException(StubReason.StackAddressEscapes, "the address of a variable is still in use");
 		}
-		for (int i = 0; i < NativeState.RegisterCount; i++)
+		foreach (NativeRegister register in context.Services.Convention.Registers.All.OrderBy(r => r.IsVector))
 		{
-			AddPlace(StateLocation.ForRegister(StateLocationKind.General, i));
-		}
-		for (int i = 0; i < NativeState.RegisterCount; i++)
-		{
-			AddPlace(StateLocation.ForRegister(StateLocationKind.Vector, i));
+			AddPlace(StateLocation.ForRegister(register));
 		}
 		ComparisonFlags flags = AddFlags();
 		foreach ((int offset, int size) in GetStackPieces())

@@ -417,8 +417,8 @@ internal sealed class NativeEvaluator
 		int stackPointer = inner.GetStackPointer();
 		if (!isTailCall)
 		{
-			stackPointer -= StackFrame.ReturnAddressSize;
-			inner.Write(Register.RSP, terms.Subtract(inner.Read(Register.RSP), terms.Constant(StackFrame.ReturnAddressSize, 64)));
+			stackPointer -= inner.Registers.ReturnAddressSize;
+			inner.Write(inner.Registers.StackPointer, terms.Subtract(inner.Read(inner.Registers.StackPointer), terms.Constant((UInt128)inner.Registers.ReturnAddressSize, 64)));
 			inner.Frame.Store(stackPointer, terms.Runtime(new RuntimeValue(RuntimeValueKind.ReturnAddress, null, (ulong)origin), 64));
 		}
 		InvokerRun run = new(services, terms, graph, memory, indirectCalls);
@@ -450,7 +450,7 @@ internal sealed class NativeEvaluator
 			// After a jump to the function, its return is the one of the method, which comes later.
 			if (!isInCaller)
 			{
-				state.Write(Register.RSP, terms.Add(state.Read(Register.RSP), terms.Constant(StackFrame.ReturnAddressSize, 64)));
+				state.Write(state.Registers.StackPointer, terms.Add(state.Read(state.Registers.StackPointer), terms.Constant((UInt128)state.Registers.ReturnAddressSize, 64)));
 			}
 		}
 	}
@@ -483,7 +483,7 @@ internal sealed class NativeEvaluator
 	/// </summary>
 	private CallArguments GetArguments(bool isTailCall)
 	{
-		return new CallArguments(terms, state, memory, state.GetStackPointer() - (isTailCall ? 0 : StackFrame.ReturnAddressSize));
+		return new CallArguments(terms, state, memory, state.GetStackPointer() - (isTailCall ? 0 : state.Registers.ReturnAddressSize));
 	}
 
 	/// <summary>
@@ -584,7 +584,7 @@ internal sealed class NativeEvaluator
 		if (returnBuffer is { } offset)
 		{
 			memory.WriteStructure(state, (ulong)origin, offset, result, type);
-			state.Write(Register.RAX, terms.Add(terms.StackPointer(), terms.SignedConstant(offset, 64)));
+			state.Write(state.Registers.Result, terms.Add(terms.StackPointer(), terms.SignedConstant(offset, 64)));
 			return;
 		}
 		foreach (PlacedPiece piece in placement.ReturnPieces)
@@ -616,13 +616,13 @@ internal sealed class NativeEvaluator
 	private void Compute(NativeNumberFunction function)
 	{
 		// Both conventions pass the first two floating-point numbers and return one in these registers.
-		ImmutableArray<Term> operands = [.. Enumerable.Range(0, function.OperandCount).Select(i => terms.Truncate(state.Read(Register.XMM0 + i), function.Width))];
+		ImmutableArray<Term> operands = [.. Enumerable.Range(0, function.OperandCount).Select(i => terms.Truncate(state.Read(NativeRegister.Vector(i)), function.Width))];
 		foreach (Term operand in operands)
 		{
 			ValueRules.CheckExpressible(operand);
 		}
 		services.Clobber(terms, state, 0);
-		state.WriteLow(Register.XMM0, terms.FloatFunction(function.Function, operands));
+		state.WriteLow(state.Registers.VectorResult, terms.FloatFunction(function.Function, operands));
 	}
 
 	/// <summary>
@@ -726,7 +726,7 @@ internal sealed class NativeEvaluator
 		services.Clobber(terms, state, 0);
 		if (result is not null)
 		{
-			state.Write(Register.RAX, result);
+			state.Write(state.Registers.Result, result);
 		}
 	}
 

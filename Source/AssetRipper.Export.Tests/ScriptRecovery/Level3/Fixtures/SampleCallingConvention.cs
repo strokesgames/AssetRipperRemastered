@@ -13,8 +13,10 @@ internal sealed class SampleCallingConvention : ICallingConvention
 {
 	private static readonly Register[] WindowsIntegers = [Register.RCX, Register.RDX, Register.R8, Register.R9];
 	private static readonly Register[] SystemVIntegers = [Register.RDI, Register.RSI, Register.RDX, Register.RCX, Register.R8, Register.R9];
-	private static readonly Register[] CommonPreserved = [Register.RBX, Register.RBP, Register.RSP, Register.R12, Register.R13, Register.R14, Register.R15];
+	private static readonly NativeRegister[] CommonPreserved = [Register.RBX, Register.RBP, Register.RSP, Register.R12, Register.R13, Register.R14, Register.R15];
 	private readonly bool isWindows;
+
+	public RegisterFile Registers => RegisterFile.X64;
 
 	public int ShadowSpace => isWindows ? 32 : 0;
 
@@ -64,11 +66,11 @@ internal sealed class SampleCallingConvention : ICallingConvention
 		}
 	}
 
-	public bool IsPreserved(Register register)
+	public bool IsPreserved(NativeRegister register)
 	{
 		return CommonPreserved.Contains(register)
-			|| (isWindows && register is Register.RSI or Register.RDI)
-			|| (isWindows && register is >= Register.XMM6 and <= Register.XMM15);
+			|| (isWindows && (register == Register.RSI || register == Register.RDI))
+			|| (isWindows && register is { IsVector: true, Index: >= 6 });
 	}
 
 	private static int GetSize(ManagedType type)

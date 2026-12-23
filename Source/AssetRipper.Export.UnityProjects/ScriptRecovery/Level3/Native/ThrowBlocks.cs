@@ -81,7 +81,7 @@ internal sealed class ThrowBlocks
 	private RuntimeHelper? GetThrown(RuntimeHelper helper, HashSet<Register> created)
 	{
 		return created.Count == 0 ? helper
-			: helper.Role is HelperRole.Throw && created.Contains(services.GetHelperRegister(0)) ? helper with { Role = HelperRole.ThrowArrayTypeMismatch }
+			: helper.Role is HelperRole.Throw && created.Any(r => r == services.GetHelperRegister(0)) ? helper with { Role = HelperRole.ThrowArrayTypeMismatch }
 			: null;
 	}
 

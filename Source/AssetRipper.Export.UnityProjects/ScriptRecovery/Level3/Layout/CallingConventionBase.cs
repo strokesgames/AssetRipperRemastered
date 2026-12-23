@@ -1,5 +1,4 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
-using Iced.Intel;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 
@@ -22,6 +21,9 @@ internal abstract class CallingConventionBase : ICallingConvention
 	private readonly ConcurrentDictionary<ManagedMethod, MethodPlacement> placements = new();
 	private readonly ITypeLayout layout;
 	private readonly Func<ManagedMethod, bool> usesFullySharedCode;
+
+	/// <inheritdoc/>
+	public virtual RegisterFile Registers => RegisterFile.X64;
 
 	/// <inheritdoc/>
 	public abstract int ShadowSpace { get; }
@@ -53,7 +55,7 @@ internal abstract class CallingConventionBase : ICallingConvention
 	}
 
 	/// <inheritdoc/>
-	public abstract bool IsPreserved(Register register);
+	public abstract bool IsPreserved(NativeRegister register);
 
 	/// <summary>
 	/// Places the arguments and the return value of a method.

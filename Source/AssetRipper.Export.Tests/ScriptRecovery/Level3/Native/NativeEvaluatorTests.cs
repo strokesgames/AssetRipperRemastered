@@ -380,6 +380,8 @@ internal class NativeEvaluatorTests
 	/// </summary>
 	private sealed class StackConvention(ICallingConvention convention) : ICallingConvention
 	{
+		public RegisterFile Registers => convention.Registers;
+
 		public int ShadowSpace => convention.ShadowSpace;
 
 		public MethodPlacement GetPlacement(ManagedMethod method)
@@ -390,7 +392,7 @@ internal class NativeEvaluatorTests
 			return new MethodPlacement([.. placement.Arguments[..^1], last with { Pieces = [piece] }], placement.MethodInfo, placement.ReturnPieces, null, false);
 		}
 
-		public bool IsPreserved(Register register)
+		public bool IsPreserved(NativeRegister register)
 		{
 			return convention.IsPreserved(register);
 		}

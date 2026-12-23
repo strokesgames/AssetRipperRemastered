@@ -187,6 +187,8 @@ internal class MethodEntryTests
 	/// </summary>
 	private sealed class FixedConvention(MethodPlacement placement) : ICallingConvention
 	{
+		public RegisterFile Registers => RegisterFile.X64;
+
 		public int ShadowSpace => 0;
 
 		public MethodPlacement GetPlacement(ManagedMethod method)
@@ -194,9 +196,9 @@ internal class MethodEntryTests
 			return placement;
 		}
 
-		public bool IsPreserved(Register register)
+		public bool IsPreserved(NativeRegister register)
 		{
-			return register is Register.RBX or Register.RBP or Register.RSP;
+			return register == Register.RBX || register == Register.RBP || register == Register.RSP;
 		}
 	}
 }

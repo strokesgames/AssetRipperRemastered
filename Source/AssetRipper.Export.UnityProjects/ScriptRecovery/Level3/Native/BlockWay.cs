@@ -1,6 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
-using Iced.Intel;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
@@ -78,7 +77,7 @@ internal sealed class BlockWay
 		Variables = edge.Variables;
 		AreVariablesExposed = state.Frame.AreVariablesExposed;
 		// What is below the stack pointer is lost.
-		int lowest = NativeState.GetStackOffset(state.Read(Register.RSP)) is { } stackPointer ? stackPointer - context.RedZone : int.MaxValue;
+		int lowest = NativeState.GetStackOffset(state.Read(state.Registers.StackPointer)) is { } stackPointer ? stackPointer - context.RedZone : int.MaxValue;
 		StackRuns = [.. state.Frame.GetRuns().Where(r => r.Start >= lowest)];
 		(Flags, FlagWidth) = state.Flags switch
 		{

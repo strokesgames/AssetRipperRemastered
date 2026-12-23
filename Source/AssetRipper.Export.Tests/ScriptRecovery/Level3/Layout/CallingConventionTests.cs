@@ -111,7 +111,7 @@ internal class CallingConventionTests
 
 	private static string DescribeLocation(NativeLocation location)
 	{
-		return location.IsOnStack ? $"[{location.StackOffset}]" : location.Register.ToString().ToLowerInvariant();
+		return location.IsOnStack ? $"[{location.StackOffset}]" : RegisterFile.X64.GetName(location.Register).ToLowerInvariant();
 	}
 
 	[Test]

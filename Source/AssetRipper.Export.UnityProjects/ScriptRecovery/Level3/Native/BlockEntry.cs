@@ -1,6 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
-using Iced.Intel;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
@@ -54,10 +54,10 @@ internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, Imm
 			switch (location.Kind)
 			{
 				case StateLocationKind.General:
-					state.Write(Register.RAX + location.Position, value);
+					state.Write(NativeRegister.General(location.Position), value);
 					break;
 				case StateLocationKind.Vector:
-					state.Write(Register.XMM0 + location.Position, value);
+					state.Write(NativeRegister.Vector(location.Position), value);
 					break;
 				case StateLocationKind.Stack:
 					state.Frame.Initialize(location.Position, value);

@@ -13,7 +13,7 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Native;
 /// </summary>
 internal sealed class InstructionModel : INativeMemory
 {
-	private const int MemoryStart = StackFrame.ReturnAddressSize;
+	private const int MemoryStart = 8;
 	private const int MemoryRegister = 14;
 	private const ulong CodeAddress = 0x1000;
 

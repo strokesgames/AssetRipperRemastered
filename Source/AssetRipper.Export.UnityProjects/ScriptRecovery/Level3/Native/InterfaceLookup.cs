@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
@@ -146,10 +147,9 @@ internal sealed class InterfaceLookup : INativeMemory
 		}
 		bool isChanged = joined.Add(address);
 		known.Flags = NativeFlags.CreateUndefined(terms);
-		for (int i = 0; i < NativeState.RegisterCount; i++)
+		foreach (NativeRegister register in state.Registers.All)
 		{
-			isChanged |= Join(address, known, state, Register.RAX + i, 64);
-			isChanged |= Join(address, known, state, Register.XMM0 + i, 128);
+			isChanged |= Join(address, known, state, register);
 		}
 		if (isChanged)
 		{
@@ -157,10 +157,10 @@ internal sealed class InterfaceLookup : INativeMemory
 		}
 	}
 
-	private bool Join(ulong address, NativeState known, NativeState state, Register register, int width)
+	private bool Join(ulong address, NativeState known, NativeState state, NativeRegister register)
 	{
 		Term value = known.Read(register);
-		Term unknown = terms.Runtime(new RuntimeValue(RuntimeValueKind.LoopValue, register, address), width);
+		Term unknown = terms.Runtime(new RuntimeValue(RuntimeValueKind.LoopValue, register, address), value.Width);
 		if (value == unknown || value == state.Read(register))
 		{
 			return false;
@@ -266,7 +266,7 @@ internal sealed class InterfaceLookup : INativeMemory
 		}
 		RuntimeValue entry = new(RuntimeValueKind.InterfaceEntry, new InterfaceTable(instance, @interface), (ulong)number.Value);
 		services.Clobber(terms, state, 0);
-		state.Write(Register.RAX, terms.Runtime(entry, 64));
+		state.Write(state.Registers.Result, terms.Runtime(entry, 64));
 		return entry;
 	}
 
@@ -359,9 +359,8 @@ internal sealed class InterfaceLookup : INativeMemory
 	private RuntimeValue? Simplify(NativeState state)
 	{
 		RuntimeValue? result = null;
-		for (int i = 0; i < NativeState.RegisterCount; i++)
+		foreach (NativeRegister register in state.Registers.All.Where(r => !r.IsVector))
 		{
-			Register register = Register.RAX + i;
 			Term value = state.Read(register);
 			if (TryGetEntry(value, out RuntimeValue? entry, out int offset) && offset == 0)
 			{

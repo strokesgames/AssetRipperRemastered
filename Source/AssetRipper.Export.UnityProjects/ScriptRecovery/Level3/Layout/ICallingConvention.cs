@@ -1,5 +1,4 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
-using Iced.Intel;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 
@@ -13,6 +12,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 internal interface ICallingConvention
 {
 	/// <summary>
+	/// The registers of the processor.
+	/// </summary>
+	RegisterFile Registers { get; }
+
+	/// <summary>
 	/// How a method takes its arguments and returns its value.
 	/// </summary>
 	/// <exception cref="StubException">
@@ -24,8 +28,7 @@ internal interface ICallingConvention
 	/// <summary>
 	/// Whether a callee leaves a register as it was. All others hold undefined values after a call.
 	/// </summary>
-	/// <param name="register">A 64-bit general register or an <c>xmm</c> register.</param>
-	bool IsPreserved(Register register);
+	bool IsPreserved(NativeRegister register);
 
 	/// <summary>
 	/// The number of bytes above the return address that a callee may overwrite even though it has no arguments there.

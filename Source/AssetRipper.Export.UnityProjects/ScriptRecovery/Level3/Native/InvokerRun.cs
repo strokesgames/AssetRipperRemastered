@@ -79,7 +79,7 @@ internal sealed class InvokerRun : INativeMemory
 				continue;
 			}
 			bool isJump = instruction.FlowControl is FlowControl.IndirectBranch;
-			int calleeStackPointer = way.State.GetStackPointer() - (isJump ? 0 : StackFrame.ReturnAddressSize);
+			int calleeStackPointer = way.State.GetStackPointer() - (isJump ? 0 : state.Registers.ReturnAddressSize);
 			Term target = new InstructionContext(terms, way.State, this, instruction).Read(0);
 			IndirectCallee? callee = indirectCalls.Find(target, new CallArguments(terms, way.State, memory, calleeStackPointer));
 			if (callee is null || (isJump && way.State.GetStackPointer() != stackPointer))

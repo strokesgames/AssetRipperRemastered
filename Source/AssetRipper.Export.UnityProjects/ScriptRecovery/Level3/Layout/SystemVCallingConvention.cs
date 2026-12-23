@@ -23,7 +23,8 @@ internal sealed class SystemVCallingConvention : CallingConventionBase
 {
 	private const int MaximumRegisterSize = 16;
 	private const int VectorRegisterCount = 8;
-	private static readonly ImmutableArray<Register> GeneralRegisters = [Register.RDI, Register.RSI, Register.RDX, Register.RCX, Register.R8, Register.R9];
+	private static readonly ImmutableArray<NativeRegister> GeneralRegisters = [Register.RDI, Register.RSI, Register.RDX, Register.RCX, Register.R8, Register.R9];
+	private static readonly HashSet<NativeRegister> PreservedRegisters = [Register.RBX, Register.RBP, Register.RSP, Register.R12, Register.R13, Register.R14, Register.R15];
 
 	private readonly ManagedModel model;
 
@@ -37,9 +38,9 @@ internal sealed class SystemVCallingConvention : CallingConventionBase
 	}
 
 	/// <inheritdoc/>
-	public override bool IsPreserved(Register register)
+	public override bool IsPreserved(NativeRegister register)
 	{
-		return register is Register.RBX or Register.RBP or Register.RSP or (>= Register.R12 and <= Register.R15);
+		return PreservedRegisters.Contains(register);
 	}
 
 	/// <inheritdoc/>

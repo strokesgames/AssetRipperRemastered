@@ -2,7 +2,6 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
-using Iced.Intel;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Calls;
@@ -13,7 +12,7 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Calls;
 internal sealed class RegisterArguments : ICallArguments
 {
 	private readonly TermFactory terms;
-	private readonly Dictionary<Register, Term> registers = [];
+	private readonly Dictionary<NativeRegister, Term> registers = [];
 	private readonly HashSet<ManagedType> unknownTypes = [];
 
 	public RegisterArguments(TermFactory terms)
@@ -24,7 +23,7 @@ internal sealed class RegisterArguments : ICallArguments
 	/// <summary>
 	/// Sets a register. The bits above a narrow value are undefined.
 	/// </summary>
-	public RegisterArguments Set(Register register, Term value)
+	public RegisterArguments Set(NativeRegister register, Term value)
 	{
 		registers[register] = value;
 		return this;
@@ -55,7 +54,7 @@ internal sealed class RegisterArguments : ICallArguments
 		return Read(placement.MethodInfo.Register, 64);
 	}
 
-	private Term Read(Register register, int width)
+	private Term Read(NativeRegister register, int width)
 	{
 		return registers.TryGetValue(register, out Term? value) && value.Width >= width ? terms.Truncate(value, width) : terms.Undefined(width);
 	}

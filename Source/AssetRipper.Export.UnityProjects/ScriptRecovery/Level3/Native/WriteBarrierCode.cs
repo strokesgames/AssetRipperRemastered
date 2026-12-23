@@ -51,7 +51,7 @@ internal sealed class WriteBarrierCode
 	/// <param name="address">The address of the reference.</param>
 	public WriteBarrierMarks GetMarks(LifterServices services, TermFactory terms, Term address)
 	{
-		NativeState state = new(terms, new StackFrame(StackFrame.ReturnAddressSize));
+		NativeState state = new(terms, new StackFrame(services.Convention.Registers.ReturnAddressSize, services.Convention.Registers.ReturnAddressSize), services.Convention.Registers);
 		services.SetHelperArgument(state, 0, address);
 		services.SetHelperArgument(state, 1, address);
 		WriteBarrierMarks marks = new(terms);

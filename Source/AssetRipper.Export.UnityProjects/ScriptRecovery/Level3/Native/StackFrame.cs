@@ -8,7 +8,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// The memory of a method on the stack, by offset from the stack pointer on entry.
 /// </summary>
 /// <remarks>
-/// The return address is at offset 0, arguments and the space for them are above it, and the method's own variables below. Nobody
+/// The return address of x86-64 is at offset 0, arguments and the space for them are above it, and the method's own variables below. Nobody
 /// else can see this memory as long as its address does not leave the method, which the lifter makes sure of. Each byte knows the
 /// value it is a part of, so a value can be read back in any size and at any position.
 /// <para>
@@ -23,17 +23,13 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// </remarks>
 internal sealed class StackFrame
 {
-	/// <summary>
-	/// The number of bytes of the return address.
-	/// </summary>
-	public const int ReturnAddressSize = 8;
-
 	private const int LentMemoryStart = 0x10000000;
 	private const int LentMemorySize = 0x100000;
 	private readonly Dictionary<int, (Term Value, int Index)> bytes;
 	private readonly Dictionary<int, int> lentSizes;
 	private readonly SortedDictionary<int, StackVariable> variables;
 	private readonly int argumentEnd;
+	private readonly int returnAddressSize;
 
 	/// <summary>
 	/// The variables that have a place now, from the lower end of the frame.
@@ -50,14 +46,16 @@ internal sealed class StackFrame
 	/// Creates the frame of a method that has just been called.
 	/// </summary>
 	/// <param name="argumentEnd">The offset after the last byte that belongs to the arguments of the method.</param>
-	public StackFrame(int argumentEnd)
-		: this(argumentEnd, [], [], [], false)
+	/// <param name="returnAddressSize">The number of bytes of the return address at the stack pointer, which a method must not change.</param>
+	public StackFrame(int argumentEnd, int returnAddressSize = 8)
+		: this(argumentEnd, returnAddressSize, [], [], [], false)
 	{
 	}
 
-	private StackFrame(int argumentEnd, Dictionary<int, (Term, int)> bytes, Dictionary<int, int> lentSizes, SortedDictionary<int, StackVariable> variables, bool areVariablesExposed)
+	private StackFrame(int argumentEnd, int returnAddressSize, Dictionary<int, (Term, int)> bytes, Dictionary<int, int> lentSizes, SortedDictionary<int, StackVariable> variables, bool areVariablesExposed)
 	{
 		this.argumentEnd = argumentEnd;
+		this.returnAddressSize = returnAddressSize;
 		this.bytes = bytes;
 		this.lentSizes = lentSizes;
 		this.variables = variables;
@@ -263,12 +261,12 @@ internal sealed class StackFrame
 	/// </summary>
 	public StackFrame CreateEmpty()
 	{
-		return new StackFrame(argumentEnd, [], lentSizes, [], false);
+		return new StackFrame(argumentEnd, returnAddressSize, [], lentSizes, [], false);
 	}
 
 	public StackFrame Clone()
 	{
-		return new StackFrame(argumentEnd, new Dictionary<int, (Term, int)>(bytes), lentSizes, new SortedDictionary<int, StackVariable>(variables), AreVariablesExposed);
+		return new StackFrame(argumentEnd, returnAddressSize, new Dictionary<int, (Term, int)>(bytes), lentSizes, new SortedDictionary<int, StackVariable>(variables), AreVariablesExposed);
 	}
 
 	/// <summary>
@@ -299,12 +297,12 @@ internal sealed class StackFrame
 				result.Add(offset, entry);
 			}
 		}
-		return new StackFrame(a.argumentEnd, result, a.lentSizes, variables, areExposed);
+		return new StackFrame(a.argumentEnd, a.returnAddressSize, result, a.lentSizes, variables, areExposed);
 	}
 
 	private void CheckOwnMemory(int offset, int size)
 	{
-		bool isOwn = offset + size <= 0 || (offset >= ReturnAddressSize && offset + size <= argumentEnd);
+		bool isOwn = offset + size <= 0 || (offset >= returnAddressSize && offset + size <= argumentEnd);
 		if (!isOwn && !IsLent(offset, size))
 		{
 			throw new StubException(StubReason.StackAddressEscapes, "write to the frame of the caller");
