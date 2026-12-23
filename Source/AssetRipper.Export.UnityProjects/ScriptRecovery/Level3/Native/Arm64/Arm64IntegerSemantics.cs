@@ -287,7 +287,9 @@ internal static class Arm64IntegerSemantics
 	/// A number with some bits of another one at a position.
 	/// </summary>
 	/// <remarks>
-	/// The source has two masks and a shift for that, <c>(value &amp; 0xFFFF) | (other &lt;&lt; 16)</c>, and so has the generated IL.
+	/// The source has two masks and a shift for that, <c>(value &amp; 0xFFFF) | (other &lt;&lt; 16)</c>, and so has the generated IL. But
+	/// Clang also puts the fields of a small structure into one register like this, nearly always one with 64 bits. There is nothing like
+	/// it in the source, and every field has to stay a value of its own.
 	/// </remarks>
 	/// <param name="terms">The factory of the method.</param>
 	/// <param name="value">The number that keeps its other bits.</param>
@@ -298,6 +300,20 @@ internal static class Arm64IntegerSemantics
 	private static Term Insert(TermFactory terms, Term value, Term source, Term bits, int position, int rotation)
 	{
 		int width = value.Width;
+		if (width > 32)
+		{
+			int end = position + bits.Width;
+			List<Term> parts = [bits];
+			if (end < width)
+			{
+				parts.Insert(0, terms.Extract(value, end, width - end));
+			}
+			if (position > 0)
+			{
+				parts.Add(terms.Truncate(value, position));
+			}
+			return terms.Concat([.. parts]);
+		}
 		// What is above the highest bit is shifted out, so nobody has to remove it.
 		bool isWhole = position + bits.Width == width || (position == 0 && rotation + bits.Width == width);
 		Term moved = !isWhole ? Shift(terms, terms.ZeroExtend(bits, width), position)

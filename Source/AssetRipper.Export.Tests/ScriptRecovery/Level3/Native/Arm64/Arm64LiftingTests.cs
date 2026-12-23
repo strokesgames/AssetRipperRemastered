@@ -1,4 +1,5 @@
 using AsmResolver.DotNet;
+using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Runtime;
@@ -393,6 +394,26 @@ internal class Arm64LiftingTests
 		else
 		{
 			await Assert.That(harness.FindArm64Reason(method, Assemble)).IsNotNull().Because("on one way it is the address of the next element");
+		}
+	}
+
+	/// <summary>
+	/// <c>return new Mask { a = a, b = b, e = c };</c>, where the five bytes go to one register, which has nothing to do with numbers.
+	/// </summary>
+	[Test]
+	public async Task TheFieldsOfASmallStructureStayApart()
+	{
+		TypeSignature single = Game.Scripts.CorLibTypeFactory.Byte;
+		ManagedType mask = Game.Model.GetManagedType(Game.Scripts.AddStructure("Mask", single, single, single, single, single));
+		ManagedType number = Game.Model.GetManagedType(single);
+		ManagedMethod create = harness.AddStaticMethod("Create", mask, number, number, number);
+		// and x0, x0, #0xFF, bfi x0, x1, #8, #8, and bfi x0, x2, #32, #8
+		Term value = harness.LiftArm64(create, c => c.Word(0x92401C00).Word(0xB3781C20).Word(0xB3601C40).Ret()).Blocks.Single().Exit.Value!;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(value.Kind).IsEqualTo(TermKind.Aggregate);
+			await Assert.That(value.Arguments.SequenceEqual([Terms.Argument(0, number), Terms.Argument(1, number), Terms.Constant(0, 8), Terms.Constant(0, 8), Terms.Argument(2, number)])).IsTrue();
 		}
 	}
 
