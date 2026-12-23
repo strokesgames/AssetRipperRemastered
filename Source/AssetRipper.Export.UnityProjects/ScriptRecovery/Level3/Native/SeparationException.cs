@@ -21,6 +21,11 @@ internal sealed class SeparationException : StubException
 	/// </summary>
 	public ImmutableArray<StackVariable> Variables { get; }
 
+	/// <summary>
+	/// Whether the block has to start behind the instruction at the address, and not with it.
+	/// </summary>
+	public bool IsBehind { get; init; }
+
 	public SeparationException(ulong address, ImmutableArray<StackVariable> variables = default)
 		: base(StubReason.ExceptionHandler, "block with different handlers")
 	{

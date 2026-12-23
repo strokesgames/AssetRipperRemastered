@@ -171,7 +171,7 @@ internal class Level3Validation
 			await Assert.That(withoutHandler.Except(SampleScripts.MethodsWithRemovedHandlers.Keys)).IsEmpty();
 			foreach (string method in methods.Select(Level3OutputFormat.Describe).Where(SampleScripts.MethodsWithRemovedHandlers.ContainsKey))
 			{
-				StubReason? expected = SampleScripts.MethodsWithRemovedHandlers[method] is { } removed ? (build.IsWindows ? StubReason.ExceptionHandler : removed) : null;
+				StubReason? expected = SampleScripts.MethodsWithRemovedHandlers[method];
 				await Assert.That(report.RejectedMethods.Where(r => r.Method == method).Select(r => r.Reason).ToArray()).IsEquivalentTo(expected is { } reason ? [StubReasons.GetText(reason)] : Array.Empty<string>()).Because(method);
 			}
 		}

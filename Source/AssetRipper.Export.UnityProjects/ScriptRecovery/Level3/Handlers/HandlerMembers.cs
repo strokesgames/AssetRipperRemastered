@@ -64,7 +64,8 @@ internal static class HandlerMembers
 		}
 		if (!members.Contains(first) || members.Any(b => b != first && graph.GetPredecessors(b).Any(p => !members.Contains(p))))
 		{
-			throw new StubException(StubReason.ExceptionHandler, "try block with several entries");
+			Effect? last = blocks[first].Exit.Kind is BlockExitKind.Branch or BlockExitKind.Switch ? blocks[first].Effects.LastOrDefault(e => e.CanThrow) : null;
+			throw new SeveralEntriesException(!members.Contains(first) && last is not null ? (ulong)last.Origin : null);
 		}
 		entry = first;
 		return members;

@@ -65,15 +65,20 @@ internal sealed class BlockExceptions
 	/// <param name="state">The state before it.</param>
 	public void Begin(NativeInstruction instruction, NativeState state)
 	{
-		if (isEndOpen)
+		// A call can be the last instruction of its block in the code. Then it comes here again when the block ends, and what it has done is
+		// not behind it yet.
+		if (instruction != current)
 		{
-			lastEnd = instruction.IP;
-			isEndOpen = false;
-		}
-		if (isThrowOpen)
-		{
-			lastThrow = instruction.IP;
-			isThrowOpen = false;
+			if (isEndOpen)
+			{
+				lastEnd = instruction.IP;
+				isEndOpen = false;
+			}
+			if (isThrowOpen)
+			{
+				lastThrow = instruction.IP;
+				isThrowOpen = false;
+			}
 		}
 		current = instruction;
 		if (instruction is FrameInstruction { IsCall: true })
@@ -112,7 +117,9 @@ internal sealed class BlockExceptions
 		{
 			if (before is null)
 			{
-				throw new StubException(StubReason.ExceptionHandler, "check without a call");
+				// No code of the runtime runs if a division fails. The program ends, and no handler gets anything.
+				bool isDivision = recorder.Effects[^1] is { Kind: EffectKind.ThrowIf, Exception: RuntimeException.DivideByZero or RuntimeException.Overflow };
+				throw new StubException(isDivision ? StubReason.UnprovenDivision : StubReason.ExceptionHandler, "check without a call");
 			}
 			if (instruction.FlowControl is FlowControl.Call or FlowControl.IndirectCall)
 			{
@@ -148,10 +155,52 @@ internal sealed class BlockExceptions
 	/// </summary>
 	public void Finish()
 	{
-		if (handler is not null && lastThrow is { } address && recorder.Effects.Count > 0 && !recorder.Effects[^1].CanThrow)
+		if (handler is null || lastThrow is not { } address || recorder.Effects.Count == 0 || recorder.Effects[^1].CanThrow)
 		{
-			throw new SeparationException(address);
+			return;
 		}
+		int last = recorder.Effects.Count - 1;
+		while (last > 0 && !recorder.Effects[last].CanThrow)
+		{
+			last--;
+		}
+		// A check has no statement of its own in the source. It is a part of the access behind it, which has to stay in the block, too.
+		if (FindChecked(recorder.Effects[last]) is { } reference)
+		{
+			for (int i = last + 1; i < recorder.Effects.Count; i++)
+			{
+				if (recorder.Effects[i].Arguments.Any(a => TermSearch.Mentions(a, reference)))
+				{
+					if (i == recorder.Effects.Count - 1)
+					{
+						return;
+					}
+					throw new SeparationException((ulong)recorder.Effects[i].Origin) { IsBehind = true };
+				}
+			}
+		}
+		throw new SeparationException(address);
+	}
+
+	/// <summary>
+	/// The object whose use needs a check, or null if the effect is something else.
+	/// </summary>
+	private static Term? FindChecked(Effect effect)
+	{
+		return effect.Kind switch
+		{
+			EffectKind.NullCheck => effect.Arguments[0],
+			EffectKind.ThrowIf => FindArray(effect.Arguments[0]),
+			_ => null,
+		};
+	}
+
+	/// <summary>
+	/// The first array whose length a condition compares, or null.
+	/// </summary>
+	private static Term? FindArray(Term condition)
+	{
+		return condition.Kind is TermKind.ArrayLength ? condition.Arguments[0] : condition.Arguments.Select(FindArray).FirstOrDefault(a => a is not null);
 	}
 
 	private int CountThrowing()

@@ -70,10 +70,11 @@ internal static class SampleScripts
 	};
 
 	/// <summary>
-	/// The methods whose exception handler is not in the machine code of Android, with the reason why they are stubs.
+	/// The methods whose exception handler does not help, with the reason why they are stubs.
 	/// </summary>
 	/// <remarks>
-	/// Clang assumes that divisions never fail and removes the handler, so there the division itself stops the method. Nothing can fail
+	/// Clang assumes that divisions never fail and removes the handler, and on Windows a division that fails ends the program without asking
+	/// the handler. So the division itself stops the method. Nothing can fail
 	/// in an empty block either. That method has no reason, because its body is recovered.
 	/// </remarks>
 	public static Dictionary<string, StubReason?> MethodsWithRemovedHandlers { get; } = new(StringComparer.Ordinal)

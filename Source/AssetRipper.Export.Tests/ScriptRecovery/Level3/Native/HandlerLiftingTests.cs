@@ -1,3 +1,4 @@
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using Iced.Intel;
@@ -157,6 +158,96 @@ internal class HandlerLiftingTests
 
 		await Assert.That(lifted.Blocks.Count(b => b.Exception is not null)).IsEqualTo(1);
 		await Assert.That(lifted.Blocks.Where(b => b.Handler is not null).Select(b => b.Handler!.Target).Distinct().Count()).IsEqualTo(1);
+	}
+
+	/// <summary>
+	/// <c>try { Step(5); unit.health = 5; count = 5; } catch { }</c>: the check for null can throw, and its only statement is the store behind it.
+	/// So this store is still in the <c>try</c> block, although the store itself never throws. The next one is not.
+	/// </summary>
+	[Test]
+	public async Task TheStoreOfACheckStaysInTheBlock()
+	{
+		ManagedMethod change = harness.AddStaticMethod("Change", null, harness.Game.Unit);
+		LiftedMethod lifted = harness.LiftWithHandlers(change, c =>
+		{
+			Label start = c.CreateLabel();
+			Label end = c.CreateLabel();
+			Label exit = c.CreateLabel();
+			Label isNull = c.CreateLabel();
+			Label handler = c.CreateLabel();
+			Label last = c.CreateLabel();
+			c.push(rbx);
+			c.mov(rbx, rdi);
+			c.mov(edi, 5);
+			c.Label(ref start);
+			c.call(Step);
+			c.test(rbx, rbx);
+			c.je(isNull);
+			c.mov(__dword_ptr[rbx + SampleMethods.HealthOffset], 5);
+			c.mov(__word_ptr[rbx + SampleMethods.HealthOffset + 6], 5);
+			c.Label(ref exit);
+			c.pop(rbx);
+			c.ret();
+			c.Label(ref isNull);
+			c.call(harness.Binary.GetHelper(HelperRole.ThrowNullReference));
+			c.Label(ref end);
+			c.ud2();
+			c.Label(ref handler);
+			c.mov(rdi, rax);
+			c.call(harness.Binary.GetHelper(HelperRole.BeginCatch));
+			c.call(harness.Binary.GetHelper(HelperRole.EndCatch));
+			c.jmp(exit);
+			c.Label(ref last);
+			c.ud2();
+			return [(start, end, handler), (handler, last, null)];
+		});
+
+		LiftedBlock store = lifted.Blocks.Single(b => b.Effects.Any(e => e.Kind is EffectKind.NullCheck));
+		using (Assert.Multiple())
+		{
+			await Assert.That(store.Handler).IsNotNull();
+			await Assert.That(store.Effects.Last().Kind).IsEqualTo(EffectKind.Store).Because("the check has no statement without it");
+			await Assert.That(store.Effects.Count(e => e.Kind is EffectKind.Store)).IsEqualTo(1);
+			await Assert.That(lifted.Blocks.Single(b => b.Handler is null && b.Effects.Any(e => e.Kind is EffectKind.Store)).Effects.Length).IsEqualTo(1);
+		}
+	}
+
+	/// <summary>
+	/// <c>Step(x); try { if (x != 0) { Step(x); } else { Step(5); } } finally { }</c>: the test is in the same block of the machine code as the call
+	/// before the <c>try</c> block, which then has two starts.
+	/// </summary>
+	[Test]
+	public async Task ABlockThatStartsWithATestGetsAStart()
+	{
+		LiftedMethod lifted = harness.LiftWithHandlers(method, c =>
+		{
+			Label before = c.CreateLabel();
+			(Label start, Label end, Label? handler) = Write(c, (_, _) =>
+			{
+				Label other = c.CreateLabel();
+				Label join = c.CreateLabel();
+				c.Label(ref before);
+				c.test(ebx, ebx);
+				c.je(other);
+				c.mov(edi, ebx);
+				c.call(Step);
+				c.jmp(join);
+				c.Label(ref other);
+				c.mov(edi, 5);
+				c.call(Step);
+				c.Label(ref join);
+				c.nop();
+			}, _ => c.mov(eax, 5))[0];
+			return [(start, before, null), (before, end, handler)];
+		});
+
+		LiftedBlock test = lifted.Blocks.Single(b => b.Exit.Kind is BlockExitKind.Branch);
+		using (Assert.Multiple())
+		{
+			await Assert.That(test.Effects.Length).IsEqualTo(0).Because("the call before belongs to another block");
+			await Assert.That(lifted.Blocks[0].Handler).IsNull();
+			await Assert.That(lifted.Blocks.Count(b => b.Handler is not null)).IsEqualTo(2);
+		}
 	}
 
 	/// <summary>
