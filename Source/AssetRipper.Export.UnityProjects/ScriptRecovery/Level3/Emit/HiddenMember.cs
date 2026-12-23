@@ -1,6 +1,7 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 
@@ -80,7 +81,7 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 	private static StoreGroup? FindCopy(LiftedMethod method, LiftedBlock block, int index)
 	{
 		return index < block.Effects.Length && block.Effects[index].Kind is EffectKind.Store
-			? StoreGroup.Find(method.Terms, method.Types, block.Effects, index).LastOrDefault(g => g.Count > 1 && (g.Value.Kind is not TermKind.Aggregate || FindLocation(method, g.Value) is not null))
+			? StoreGroup.Find(method.Terms, method.Types, block.Effects, index).LastOrDefault(g => g.Type.Kind is ManagedTypeKind.Struct && (g.Value.Kind is not TermKind.Aggregate || FindLocation(method, g.Value) is not null))
 			: null;
 	}
 
@@ -130,6 +131,11 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 			{
 				return FindField(location, false) is { } structure ? new HiddenMember(block.Index, index, structure.Owner, structure, TermLeaves.Unwrap(term.Arguments[0])) : null;
 			}
+			if (term is { Kind: TermKind.Aggregate, Type: { } type } && method.Types is { } types && StructureExpressions.FindPart(method.Terms, types, term, type) is { } part)
+			{
+				// The source only names the fields that lead to the inner structure.
+				return FindLoad(part.Structure) ?? (FindHidden(part.Path) is { } inner ? new HiddenMember(block.Index, index, inner.Owner, inner, TermLeaves.Unwrap(term.Arguments[0])) : null);
+			}
 			foreach (Term operand in TermLeaves.GetOperands(term))
 			{
 				if (FindLoad(operand) is { } inside)
@@ -137,9 +143,21 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 					return inside;
 				}
 			}
+			if (term.Kind is TermKind.Member)
+			{
+				return method.Types?.GetLeaves(term.Arguments[0].Type!) is { } leaves && FindHidden(leaves[(int)term.Value].Path) is { } leaf
+					? new HiddenMember(block.Index, index, leaf.Owner, leaf, term)
+					: null;
+			}
 			return term.Kind is TermKind.Load && FindField(term.Arguments[1], false) is { } field
 				? new HiddenMember(block.Index, index, field.Owner, field, term)
 				: null;
+		}
+
+		// The innermost field on the way to a part of a structure that the source cannot name.
+		ManagedField? FindHidden(ImmutableArray<ManagedField> path)
+		{
+			return path.LastOrDefault(f => !rules.CanUse(f, f.Owner, false, null));
 		}
 
 		// The first field on the way to a location that the source cannot name.

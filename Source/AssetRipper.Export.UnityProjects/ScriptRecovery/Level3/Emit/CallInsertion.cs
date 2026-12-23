@@ -44,10 +44,42 @@ internal sealed class CallInsertion
 	/// <summary>
 	/// Puts a call into a method.
 	/// </summary>
-	public static LiftedMethod Insert(LiftedMethod method, InlinedCode code)
+	/// <returns>The new method, or null if something would be used before it exists.</returns>
+	public static LiftedMethod? Insert(LiftedMethod method, InlinedCode code)
 	{
 		LiftedBlock block = new CallInsertion(method, code).Run();
+		if (!AreResultsInOrder(block))
+		{
+			return null;
+		}
 		return new LiftedMethod(method.Method, method.Terms, method.Variables, method.Blocks.SetItem(block.Index, block), method.Types);
+	}
+
+	/// <summary>
+	/// Whether every effect only uses the results of effects before it.
+	/// </summary>
+	private static bool AreResultsInOrder(LiftedBlock block)
+	{
+		HashSet<Term> open = [.. block.Effects.Select(e => e.Result).OfType<Term>().Select(TermLeaves.Unwrap)];
+		HashSet<Term> visited = [];
+		foreach (Effect effect in block.Effects)
+		{
+			if (effect.Arguments.Any(Uses))
+			{
+				return false;
+			}
+			if (effect.Result is not null)
+			{
+				open.Remove(TermLeaves.Unwrap(effect.Result));
+				visited.Clear();
+			}
+		}
+		return true;
+
+		bool Uses(Term term)
+		{
+			return visited.Add(term) && (open.Contains(term) || term.Arguments.Any(Uses));
+		}
 	}
 
 	private LiftedBlock Run()

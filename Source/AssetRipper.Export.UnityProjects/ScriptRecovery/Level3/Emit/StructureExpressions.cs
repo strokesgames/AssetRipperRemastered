@@ -159,6 +159,35 @@ internal sealed class StructureExpressions
 	}
 
 	/// <summary>
+	/// Loads the address of a structure of which the machine code only has the value. Whoever gets the address must not change it.
+	/// </summary>
+	/// <exception cref="StubException">It is not in an argument or a local.</exception>
+	public IlExpression BuildAddressOfValue(Term value)
+	{
+		if (value.Kind is TermKind.Argument)
+		{
+			return new IlExpression([], builder.LoadArgumentAddress((int)value.Value));
+		}
+		return builder.Locals.Find(value) is { } local ? new IlExpression([], LoadAddress(local)) : throw ExpressionBuilder.NotExpressible(value);
+	}
+
+	/// <summary>
+	/// Whether the address of a structure can be loaded now.
+	/// </summary>
+	public bool HasAddress(Term value)
+	{
+		return value.Kind is TermKind.Argument || builder.Locals.Find(value) is not null;
+	}
+
+	/// <summary>
+	/// Whether a term is a structure and not the address of one.
+	/// </summary>
+	public static bool IsValue(Term term)
+	{
+		return term is { Width: 0, Type.Kind: ManagedTypeKind.Struct };
+	}
+
+	/// <summary>
 	/// Puts a structure together in a local, where it stays: clears the local and stores everything that is not zero.
 	/// </summary>
 	public IlExpression Fill(Term value, ValueLocal local)
@@ -247,13 +276,21 @@ internal sealed class StructureExpressions
 	/// </summary>
 	private (Term Structure, ImmutableArray<ManagedField> Path)? FindPart(Term value, ManagedType type)
 	{
+		return types is null ? null : FindPart(builder.Terms, types, value, type);
+	}
+
+	/// <inheritdoc cref="FindPart(Term, ManagedType)"/>
+	public static (Term Structure, ImmutableArray<ManagedField> Path)? FindPart(TermFactory terms, ITypeLayout types, Term value, ManagedType type)
+	{
 		if (value.Arguments.IsEmpty || TermLeaves.Unwrap(value.Arguments[0]) is not { Kind: TermKind.Member } first)
 		{
 			return null;
 		}
 		Term structure = first.Arguments[0];
-		ImmutableArray<LayoutLeaf> outer = GetLeaves(structure.Type!);
-		ImmutableArray<LayoutLeaf> inner = GetLeaves(type);
+		if (types.GetLeaves(structure.Type!) is not { } outer || types.GetLeaves(type) is not { } inner)
+		{
+			return null;
+		}
 		int start = (int)first.Value;
 		int depth = outer[start].Path.Length - inner[0].Path.Length;
 		if (depth <= 0 || start + inner.Length > outer.Length || outer[start].Path[depth - 1].Type != type)
@@ -263,7 +300,7 @@ internal sealed class StructureExpressions
 		ImmutableArray<ManagedField> path = outer[start].Path[..depth];
 		for (int i = 0; i < inner.Length; i++)
 		{
-			if (builder.Terms.Member(structure, start + i, inner[i].Type) != value.Arguments[i] || !outer[start + i].Path.SequenceEqual([.. path, .. inner[i].Path]))
+			if (terms.Member(structure, start + i, inner[i].Type) != value.Arguments[i] || !outer[start + i].Path.SequenceEqual([.. path, .. inner[i].Path]))
 			{
 				return null;
 			}

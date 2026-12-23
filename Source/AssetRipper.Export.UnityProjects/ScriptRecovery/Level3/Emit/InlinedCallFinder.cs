@@ -52,7 +52,11 @@ internal sealed class InlinedCallFinder
 			{
 				break;
 			}
-			method = CallInsertion.Insert(current, call);
+			if (CallInsertion.Insert(current, call) is not { } changed)
+			{
+				break;
+			}
+			method = changed;
 		}
 		return method;
 	}
@@ -71,7 +75,9 @@ internal sealed class InlinedCallFinder
 		{
 			for (int i = 0; i < block.Effects.Length; i++)
 			{
-				if (block.Effects[i] is { Kind: EffectKind.ClassInitialization, Type: { } initialized } && initialized.ToString() == type)
+				// A call that was already put there has not helped.
+				bool isExplained = i + 1 < block.Effects.Length && block.Effects[i + 1].Evidence is CalleeEvidence.InlinedCode or CalleeEvidence.InlinedValue;
+				if (!isExplained && block.Effects[i] is { Kind: EffectKind.ClassInitialization, Type: { } initialized } && initialized.ToString() == type)
 				{
 					HiddenMember hidden = new(block.Index, i + 1, initialized, initialized);
 					return FindBest(method, calls, rules, hidden) is { } call ? CallInsertion.Insert(method, call) : null;

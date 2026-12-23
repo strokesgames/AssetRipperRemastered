@@ -303,7 +303,7 @@ internal sealed class BlockTimeline
 	/// <summary>
 	/// The memory at the start of the epoch that a memory belongs to.
 	/// </summary>
-	private static Term GetEpoch(Term memory)
+	public static Term GetEpoch(Term memory)
 	{
 		while (memory.Kind is TermKind.MemoryUpdate)
 		{

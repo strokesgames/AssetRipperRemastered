@@ -187,7 +187,7 @@ internal sealed class InlinedCodeMatcher
 		{
 			foreach (Term used in GetValues(end))
 			{
-				foreach (ValueForm form in ValueForm.GetAll(value).Where(f => ArgumentFinder.LooksLike(f.Form, used)))
+				foreach (ValueForm form in ValueForm.GetAll(value).Where(f => new ArgumentFinder(terms, callee).LooksLike(f.Form, used)))
 				{
 					ArgumentFinder more = finder.Clone();
 					more.Compare(form.Form, used);
@@ -239,10 +239,10 @@ internal sealed class InlinedCodeMatcher
 		{
 			return null;
 		}
-		// Anything could be a value that is only an argument or a constant.
-		foreach (Term used in GetValues(hidden.Effect).Where(t => hidden.Load is null ? !t.Arguments.IsEmpty : Contains(t, hidden.Load)))
+		// Any method could give a value that is only an argument, or that consists of constants.
+		foreach (Term used in GetValues(hidden.Effect).Where(t => hidden.Load is null ? !IsConstant(t) : Contains(t, hidden.Load)))
 		{
-			foreach (ValueForm form in ValueForm.GetAll(original).Where(f => !f.Form.Arguments.IsEmpty && ArgumentFinder.LooksLike(f.Form, used)))
+			foreach (ValueForm form in ValueForm.GetAll(original).Where(f => !f.Form.Arguments.IsEmpty && new ArgumentFinder(terms, callee).LooksLike(f.Form, used)))
 			{
 				ArgumentFinder finder = new(terms, callee);
 				finder.Compare(form.Form, used);
@@ -283,7 +283,17 @@ internal sealed class InlinedCodeMatcher
 	private BlockExitKind? Run(EffectRecorder recorder, ImmutableArray<Term> arguments, out Term? value)
 	{
 		CalleeReplay replay = new(summaries, calls, method.Types, terms, recorder, new PathConditions(terms), c => throw new StubException(StubReason.ControlFlow));
-		return replay.Run(callee, arguments, new Dictionary<int, StructurePlace>(), t => InitializationRules.GetInitializedClass(method.Method, callee.Method.Method) != t, out value);
+		Dictionary<int, StructurePlace> places = [];
+		for (int i = 0; i < arguments.Length; i++)
+		{
+			if (callee.Method.Method.ArgumentTypes[i].Kind is ManagedTypeKind.ByReference && StructureExpressions.IsValue(arguments[i]) && method.Types is { } types)
+			{
+				places.Add(i, StructurePlace.Create(terms, types, arguments[i].Type!, arguments[i]));
+			}
+		}
+		BlockExitKind? ending = replay.Run(callee, arguments, places, t => InitializationRules.GetInitializedClass(method.Method, callee.Method.Method) != t, out value);
+		// The machine code has no place in which the callee could change such a structure.
+		return places.All(p => p.Value.Value == arguments[p.Key]) ? ending : null;
 	}
 
 	/// <summary>
@@ -293,6 +303,10 @@ internal sealed class InlinedCodeMatcher
 	private bool CanCall(EffectRecorder recorder, ImmutableArray<Term> arguments)
 	{
 		ManagedMethod target = callee.Method.Method;
+		if (!Exist(arguments, recorder))
+		{
+			return false;
+		}
 		if (hidden is { Constructed.Kind: TermKind.Result, Member: null })
 		{
 			return rules.CanConstruct(target);
@@ -306,6 +320,27 @@ internal sealed class InlinedCodeMatcher
 			return false;
 		}
 		return rules.CanCall(target, target.HasThis ? arguments[0] : null);
+	}
+
+	/// <summary>
+	/// Whether values can be computed at the position of a recorder: every call that they need is behind, and so is the memory.
+	/// </summary>
+	private static bool Exist(ImmutableArray<Term> values, EffectRecorder recorder)
+	{
+		HashSet<Term> results = [.. recorder.Effects.Select(e => e.Result).OfType<Term>().Select(TermLeaves.Unwrap)];
+		HashSet<Term> visited = [];
+		UInt128 epoch = BlockTimeline.GetEpoch(recorder.Memory).Value;
+		return values.All(Exists);
+
+		bool Exists(Term term)
+		{
+			return !visited.Add(term) || term.Kind switch
+			{
+				TermKind.Result => results.Contains(term),
+				TermKind.Memory => term.Value <= epoch,
+				_ => term.Arguments.All(Exists),
+			};
+		}
 	}
 
 	/// <summary>
@@ -344,6 +379,11 @@ internal sealed class InlinedCodeMatcher
 	private static bool IsForm(Term term, Term value)
 	{
 		return ValueForm.GetAll(value).Any(f => f.Form == term);
+	}
+
+	private static bool IsConstant(Term term)
+	{
+		return term.Arguments.IsEmpty || term.Arguments.All(a => a.IsConstant || (a.Kind is TermKind.Aggregate && IsConstant(a)));
 	}
 
 	private static bool Contains(Term term, Term part)

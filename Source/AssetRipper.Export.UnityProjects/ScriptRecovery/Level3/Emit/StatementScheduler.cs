@@ -430,6 +430,10 @@ internal sealed class StatementScheduler
 		}
 		ManagedType type = value.Type!;
 		rules.CheckVariable(type);
+		if (!IsToFill(value, type))
+		{
+			return TryRead(value, type, out List<Term> before) || TryReadAny(before, []);
+		}
 		EffectMatcher matcher = new(timeline, position);
 		// The local only exists if the attempt succeeds.
 		if (!matcher.Match(builder.Structures.Fill(value, ValueLocal.Create(int.MaxValue, type))))
@@ -469,6 +473,10 @@ internal sealed class StatementScheduler
 		for (int i = 0; i < call.Arguments.Length; i++)
 		{
 			if (call.Method is not null && IsToFill(call.Arguments[i], call.Method.ArgumentTypes[i]))
+			{
+				return call.Arguments[i];
+			}
+			if (call.Method?.ArgumentTypes[i].Kind is ManagedTypeKind.ByReference && StructureExpressions.IsValue(call.Arguments[i]) && !builder.Structures.HasAddress(call.Arguments[i]))
 			{
 				return call.Arguments[i];
 			}

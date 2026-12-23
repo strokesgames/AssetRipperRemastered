@@ -464,6 +464,15 @@ internal sealed class ExpressionBuilder
 		};
 	}
 
+	/// <summary>
+	/// The instruction that puts the address of an argument on the stack.
+	/// </summary>
+	public CilInstruction LoadArgumentAddress(int index)
+	{
+		object operand = method.HasThis && index == 0 ? method.Definition.Parameters.ThisParameter! : method.Definition.Parameters[method.HasThis ? index - 1 : index];
+		return new CilInstruction(index <= byte.MaxValue ? CilOpCodes.Ldarga_S : CilOpCodes.Ldarga, operand);
+	}
+
 	private IlExpression BuildNativeInteger(Term value, ManagedType type)
 	{
 		if (value.IsConstant && TermFactory.ToSigned(value.Value, value.Width) is Int128 number && number >= int.MinValue && number <= int.MaxValue

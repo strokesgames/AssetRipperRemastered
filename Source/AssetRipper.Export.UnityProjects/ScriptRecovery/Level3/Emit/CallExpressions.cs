@@ -107,7 +107,9 @@ internal sealed class CallExpressions
 		for (int i = start; i < call.Arguments.Length; i++)
 		{
 			ManagedType type = call.Method!.ArgumentTypes[i];
-			arguments.Add(type.Kind is ManagedTypeKind.ByReference
+			arguments.Add(type.Kind is ManagedTypeKind.ByReference && StructureExpressions.IsValue(call.Arguments[i])
+				? builder.Structures.BuildAddressOfValue(call.Arguments[i])
+				: type.Kind is ManagedTypeKind.ByReference
 				? builder.BuildAddress(call.Arguments[i], type.ElementType!, !ReadOnlyLocations.IsReadOnly(call.Method, i))
 				: builder.Build(call.Arguments[i], type));
 		}

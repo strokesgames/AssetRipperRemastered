@@ -350,7 +350,9 @@ internal sealed class EffectRecorder
 		}
 		for (int i = 0; i < arguments.Length; i++)
 		{
-			if (arguments[i].Width != method.ArgumentTypes[i].Width)
+			// Code in place of a call can have a structure in registers whose address the method wants.
+			bool isStructure = evidence is CalleeEvidence.InlinedCode or CalleeEvidence.InlinedValue && arguments[i].Type == method.ArgumentTypes[i].ElementType;
+			if (arguments[i].Width != method.ArgumentTypes[i].Width && !isStructure)
 			{
 				throw new ArgumentException($"Argument {i} of {method} has {arguments[i].Width} bits.", nameof(arguments));
 			}

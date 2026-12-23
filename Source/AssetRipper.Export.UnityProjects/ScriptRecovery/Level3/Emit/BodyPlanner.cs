@@ -14,6 +14,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// </remarks>
 internal sealed class BodyPlanner : IBodyPlanner
 {
+	private const int MaximumInitializations = 16;
 	private readonly ManagedModel model;
 	private readonly IAccessRules access;
 	private readonly ConstructorRules constructors;
@@ -34,13 +35,13 @@ internal sealed class BodyPlanner : IBodyPlanner
 	{
 		IReadOnlySet<ManagedMethod> calls = CalleeReplay.FindCalls(method);
 		method = EdgeConditions.Apply(inlinedCalls.Restore(method, calls));
-		while (true)
+		for (int i = 0; ; i++)
 		{
 			try
 			{
 				return PlanStatements(method);
 			}
-			catch (StubException exception) when (exception.Reason is StubReason.ClassInitializationWithoutSource)
+			catch (StubException exception) when (exception.Reason is StubReason.ClassInitializationWithoutSource && i < MaximumInitializations)
 			{
 				if (inlinedCalls.RestoreInitialization(method, calls, exception.Detail) is not { } restored)
 				{

@@ -1,6 +1,7 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
@@ -83,6 +84,11 @@ internal sealed class ArgumentFinder
 			{
 				leaves.TryAdd(((int)original.Arguments[0].Value, (int)original.Value), value);
 			}
+			return;
+		}
+		if (FindReceiver(original, value) is { } receiver)
+		{
+			found[receiver.Index] ??= receiver.Structure;
 			return;
 		}
 		if (original.Kind is TermKind.FloatMultiply && value.IsConstant && original.Arguments is [Term first, Term second])
@@ -228,8 +234,12 @@ internal sealed class ArgumentFinder
 	/// <summary>
 	/// Whether two values do the same thing with some operands.
 	/// </summary>
-	public static bool LooksLike(Term original, Term value)
+	public bool LooksLike(Term original, Term value)
 	{
+		if (FindReceiver(original, value) is not null)
+		{
+			return true;
+		}
 		if (IsParameter(original))
 		{
 			return original.Width == value.Width;
@@ -263,6 +273,39 @@ internal sealed class ArgumentFinder
 			&& Equals(original.Tag, value.Tag)
 			&& original.Arguments.Length == value.Arguments.Length
 			&& (original.Value == value.Value || original.Kind is TermKind.Result or TermKind.Memory or TermKind.Symbol);
+	}
+
+	/// <summary>
+	/// The structure of the caller to which a managed pointer of the callee leads, if the caller has the structure in registers.
+	/// </summary>
+	/// <param name="original">What the callee reads through the pointer.</param>
+	/// <param name="value">The part of a structure that the caller has instead.</param>
+	private (int Index, Term Structure)? FindReceiver(Term original, Term value)
+	{
+		if (original.Kind is not TermKind.Load || value.Kind is not TermKind.Member || original.Width != value.Width || callee.Method.Types is not { } types)
+		{
+			return null;
+		}
+		Term root = original.Arguments[1];
+		while (root is { Kind: TermKind.FieldAddress, Arguments: [Term container] })
+		{
+			root = container;
+		}
+		if (root.Kind is not TermKind.Argument
+			|| callee.Method.Method.ArgumentTypes[(int)root.Value] is not { Kind: ManagedTypeKind.ByReference, ElementType: { Kind: ManagedTypeKind.Struct } type }
+			|| StructurePlace.FindPath(original.Arguments[1], root) is not { } path
+			|| types.GetLeaves(value.Arguments[0].Type!) is not { } outer
+			|| types.GetLeaves(type) is not { } inner)
+		{
+			return null;
+		}
+		Term structure = value.Arguments[0];
+		int first = (int)value.Value - Enumerable.Range(0, inner.Length).FirstOrDefault(i => inner[i].Path.SequenceEqual(path), outer.Length);
+		if (first < 0 || first + inner.Length > outer.Length || !outer[(int)value.Value].Path.AsSpan().EndsWith(path.AsSpan()))
+		{
+			return null;
+		}
+		return ((int)root.Value, terms.Aggregate(type, [.. inner.Select((l, i) => terms.Member(structure, first + i, l.Type))]));
 	}
 
 	/// <summary>

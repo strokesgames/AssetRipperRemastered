@@ -585,6 +585,151 @@ internal class InlinedCallTests
 	}
 
 	/// <summary>
+	/// Any method could have computed a constant, and doing it again and again does not explain the initialization either.
+	/// </summary>
+	[Test]
+	public async Task AConstantDoesNotExplainAnInitialization()
+	{
+		fixture.Define(Game.Registry, "Negate", PublicStatic, Game.Int32, [Game.Int32], (t, r) => t.Negate(t.Argument(0, Game.Int32)));
+		StubReason? constant = fixture.FindReason(fixture.AddMethod("Run", Game.Int32), (t, r) =>
+		{
+			r.InitializeClass(0, Game.Registry);
+			return t.Constant(7, 32);
+		});
+		StubReason? unrelated = fixture.FindReason(fixture.AddMethod("RunBefore", Game.Int32, Game.Int32), (t, r) =>
+		{
+			r.InitializeClass(0, Game.Registry);
+			return r.Call(0, Game.FindMethod("Unit", "GetHealth"), [t.Argument(0, Game.Unit)]);
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(constant).IsEqualTo(StubReason.ClassInitializationWithoutSource);
+			await Assert.That(unrelated).IsEqualTo(StubReason.ClassInitializationWithoutSource);
+		}
+	}
+
+	/// <summary>
+	/// <c>public int GetArea()</c> of a structure that the caller has as an argument or as a result, not in memory.
+	/// </summary>
+	[Test]
+	public async Task AMethodOfAStructureIsCalledOnALocal()
+	{
+		TypeDefinition definition = fixture.AddType("Size", Game.Point.Definition!.BaseType!, TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed);
+		ManagedType size = Game.Model.GetManagedType(definition);
+		ManagedField width = fixture.AddField(definition, "width", Game.Int32, FieldAttributes.Private);
+		ManagedField height = fixture.AddField(definition, "height", Game.Int32, FieldAttributes.Private);
+		SampleTypeLayout layout = new(Game.Model);
+		ManagedMethod getArea = fixture.AddMethod(definition, "GetArea", Public, Game.Int32);
+		fixture.Meanings[getArea] = new CalleeMeaning(EmissionFixture.Lift(getArea, (t, r) =>
+		{
+			Term self = t.Argument(0, getArea.ArgumentTypes[0]);
+			return t.Multiply(r.Load(t.FieldAddress(self, width), Game.Int32), r.Load(t.FieldAddress(self, height), Game.Int32));
+		}, null, layout));
+		ManagedMethod measure = fixture.AddMethod("Measure", size);
+		string argument = fixture.Print(EmissionFixture.Lift(fixture.AddMethod("RunArgument", Game.Int32, size), (t, r) => t.Add(GetArea(t, t.Argument(1, size)), t.Constant(1, 32)), null, layout));
+		string result = fixture.Print(EmissionFixture.Lift(fixture.AddMethod("RunResult", Game.Int32), (t, r) => GetArea(t, r.Call(0, measure, [t.Argument(0, Game.Unit)])!), null, layout));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(argument).IsEqualTo("return P_0.GetArea() + 1;");
+			await Assert.That(result).IsEqualTo("return Measure().GetArea();");
+		}
+
+		Term GetArea(TermFactory terms, Term value)
+		{
+			return terms.Multiply(terms.Member(value, 0, Game.Int32), terms.Member(value, 1, Game.Int32));
+		}
+	}
+
+	/// <summary>
+	/// A structure with one field looks like the field, but a copy of it does not name the field.
+	/// </summary>
+	[Test]
+	public async Task ACopyOfASmallStructureStaysACopy()
+	{
+		TypeDefinition definition = fixture.AddType("Mask", Game.Point.Definition!.BaseType!, TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed);
+		ManagedType mask = Game.Model.GetManagedType(definition);
+		ManagedField bits = fixture.AddField(definition, "bits", Game.Int32, FieldAttributes.Private);
+		ManagedField own = fixture.AddField(Game.Unit.Definition!, "mask", mask);
+		SampleTypeLayout layout = new(Game.Model);
+		ManagedMethod getBits = fixture.AddMethod(definition, "GetBits", Public, Game.Int32);
+		fixture.Meanings[getBits] = new CalleeMeaning(EmissionFixture.Lift(getBits, (t, r) => r.Load(t.FieldAddress(t.Argument(0, getBits.ArgumentTypes[0]), bits), Game.Int32), null, layout));
+		ManagedMethod create = fixture.AddMethod("CreateMask", mask);
+		string source = fixture.Print(EmissionFixture.Lift(fixture.AddMethod("Run", null), (t, r) =>
+		{
+			Term self = t.Argument(0, Game.Unit);
+			r.Store(0, t.FieldAddress(t.FieldAddress(self, own), bits), Game.Int32, t.Member(r.Call(0, create, [self])!, 0, Game.Int32));
+			return null;
+		}, null, layout));
+
+		await Assert.That(source).IsEqualTo("mask = CreateMask();");
+	}
+
+	/// <summary>
+	/// A method that changes the structure changes the local, which the machine code would have to show.
+	/// </summary>
+	[Test]
+	public async Task AMethodThatChangesItsStructureIsFollowed()
+	{
+		TypeDefinition definition = fixture.AddType("Size", Game.Point.Definition!.BaseType!, TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed);
+		ManagedType size = Game.Model.GetManagedType(definition);
+		ManagedField width = fixture.AddField(definition, "width", Game.Int32, FieldAttributes.Private);
+		SampleTypeLayout layout = new(Game.Model);
+		MethodDefinition grow = Define("Grow", (t, r, address) =>
+		{
+			Term value = t.Add(r.Load(address, Game.Int32), t.Constant(1, 32));
+			r.Store(0, address, Game.Int32, value);
+			return value;
+		}).Definition;
+		MethodDefinition get = Define("GetWidth", (t, r, address) => r.Load(address, Game.Int32)).Definition;
+		LiftedMethod once = EmissionFixture.Lift(fixture.AddMethod("Run", Game.Int32, size), (t, r) => t.Add(t.Member(t.Argument(1, size), 0, Game.Int32), t.Constant(1, 32)), null, layout);
+		LiftedMethod twice = EmissionFixture.Lift(fixture.AddMethod("RunTwice", Game.Int32, size), (t, r) => t.Add(t.Member(t.Argument(1, size), 0, Game.Int32), t.Constant(2, 32)), null, layout);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Check(once, [2, 5], [grow, get])).IsEqualTo("None");
+			await Assert.That(Check(twice, [2, 5], [grow, grow])).IsEqualTo("None");
+			await Assert.That(Check(twice, [2, 5], [grow, get])).IsEqualTo("SameResult");
+			await Assert.That(Check(once, [2, 5], [get, get])).IsEqualTo("SameResult");
+			await Assert.That(Check(once, [2, 5], [grow, grow])).IsEqualTo("SameResult").Because("the second call sees what the first one has done");
+			await Assert.That(Check(once, [5], [grow, get])).IsNotEqualTo("None").Because("the first call stays a call");
+			await Assert.That(Check(once, [2], [grow, get])).IsNotEqualTo("None").Because("the second call stays a call");
+		}
+
+		ManagedMethod Define(string name, Func<TermFactory, EffectRecorder, Term, Term?> lift)
+		{
+			ManagedMethod method = fixture.AddMethod(definition, name, Public, Game.Int32);
+			fixture.Meanings[method] = new CalleeMeaning(EmissionFixture.Lift(method, (t, r) => lift(t, r, t.FieldAddress(t.Argument(0, method.ArgumentTypes[0]), width)), null, layout));
+			return method;
+		}
+
+		// <c>Size local = P_0; local.First(); return local.Second();</c>
+		string Check(LiftedMethod method, int[] inlined, MethodDefinition[] callees)
+		{
+			CilMethodBody body = new();
+			CilLocalVariable local = new(size.Signature);
+			body.LocalVariables.Add(local);
+			body.Instructions.Add(CilOpCodes.Ldarg_1);
+			body.Instructions.Add(CilOpCodes.Stloc, local);
+			body.Instructions.Add(CilOpCodes.Ldloca, local);
+			body.Instructions.Add(CilOpCodes.Call, callees[0]);
+			body.Instructions.Add(CilOpCodes.Pop);
+			body.Instructions.Add(CilOpCodes.Ldloca, local);
+			body.Instructions.Add(CilOpCodes.Call, callees[1]);
+			body.Instructions.Add(CilOpCodes.Ret);
+			try
+			{
+				return fixture.Check(method, new GeneratedBody(body, new Witness([new CutPoint(0, 0, [])], [], [], [.. inlined.Select(i => i + 1)]))).Obligation.ToString();
+			}
+			catch (StubException exception)
+			{
+				return exception.Reason.ToString();
+			}
+		}
+	}
+
+	/// <summary>
 	/// <c>class Vault : Bank { private int size = 9; public Vault() : base(8) { } public Vault(int size) { } }</c>, where the constructor
 	/// of <c>Bank</c> is only its code.
 	/// </summary>
