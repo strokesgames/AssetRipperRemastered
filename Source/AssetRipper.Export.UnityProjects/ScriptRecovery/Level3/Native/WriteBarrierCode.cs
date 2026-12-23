@@ -2,6 +2,7 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
@@ -34,6 +35,7 @@ internal sealed class WriteBarrierCode
 	private const int MaximumInstructionLength = 15;
 	private readonly ImmutableArray<Instruction> instructions;
 	private readonly bool isStore;
+	private readonly ConcurrentDictionary<ulong, bool> functions = new();
 
 	/// <summary>
 	/// The address of the variable that says whether marks are needed at all.
@@ -88,6 +90,30 @@ internal sealed class WriteBarrierCode
 			}
 		}
 		return table.Expected is null ? marks : throw Refuse();
+	}
+
+	/// <summary>
+	/// Whether another function does the same with the address it gets, as those do that call a barrier which nothing else leads to.
+	/// </summary>
+	public bool IsSameFunction(LifterServices services, ulong address)
+	{
+		return functions.GetOrAdd(address, a =>
+		{
+			if (Read(services.Image, a, false) is not { } other || other.Flag != Flag)
+			{
+				return false;
+			}
+			TermFactory terms = new(EngineLimits.Default);
+			Term reference = terms.Runtime(new EntryRegister(services.GetHelperRegister(0)), 64);
+			try
+			{
+				return GetMarks(services, terms, reference).IsSameAs(other.GetMarks(services, terms, reference));
+			}
+			catch (StubException)
+			{
+				return false;
+			}
+		});
 	}
 
 	/// <summary>

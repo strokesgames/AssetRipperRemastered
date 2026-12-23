@@ -13,7 +13,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// </para>
 /// <para>
 /// The check of an object that is stored in an array has no helper that throws. The generated code calls a helper that creates the
-/// exception, and throws that.
+/// exception, and throws that. Unity 2019 does the same for an index.
 /// </para>
 /// </remarks>
 internal sealed class ThrowBlocks
@@ -34,6 +34,7 @@ internal sealed class ThrowBlocks
 	{
 		HashSet<ulong> visited = [];
 		HashSet<NativeRegister> created = [];
+		HelperRole? thrown = null;
 		while (visited.Add(address) && graph.FindBlock(address) is { } block)
 		{
 			NativeInstruction last = block.Last;
@@ -45,8 +46,9 @@ internal sealed class ThrowBlocks
 				{
 					break;
 				}
-				if (created.Count == 0 && IsCreation(instruction))
+				if (thrown is null && FindCreated(instruction) is { } role)
 				{
+					thrown = role;
 					created.Add(services.Convention.Registers.Result);
 				}
 				else if (instruction.FlowControl is not FlowControl.Next || instruction.HasEffect)
@@ -67,7 +69,7 @@ internal sealed class ThrowBlocks
 					address = target;
 					break;
 				case FlowControl.Call or FlowControl.UnconditionalBranch when last.HasTarget:
-					return services.Helpers.Find(last.NearBranchTarget) is { NeverReturns: true } helper && IsThrow(helper.Role) ? GetThrown(helper, created) : null;
+					return services.Helpers.Find(last.NearBranchTarget) is { NeverReturns: true } helper && IsThrow(helper.Role) ? GetThrown(helper, created, thrown) : null;
 				default:
 					return null;
 			}
@@ -78,20 +80,28 @@ internal sealed class ThrowBlocks
 	/// <summary>
 	/// What a call at the end throws: what its helper says, or the exception that was created before.
 	/// </summary>
-	private RuntimeHelper? GetThrown(RuntimeHelper helper, HashSet<NativeRegister> created)
+	private RuntimeHelper? GetThrown(RuntimeHelper helper, HashSet<NativeRegister> created, HelperRole? thrown)
 	{
-		return created.Count == 0 ? helper
-			: helper.Role is HelperRole.Throw && created.Contains(services.GetHelperRegister(0)) ? helper with { Role = HelperRole.ThrowArrayTypeMismatch }
+		return thrown is not { } role ? helper
+			: helper.Role is HelperRole.Throw && created.Contains(services.GetHelperRegister(0)) ? helper with { Role = role }
 			: null;
 	}
 
 	/// <summary>
-	/// Whether an instruction creates the exception for an object that does not fit into an array.
+	/// What is thrown if the code throws the exception that an instruction creates, or null if it creates none.
 	/// </summary>
-	private bool IsCreation(NativeInstruction instruction)
+	private HelperRole? FindCreated(NativeInstruction instruction)
 	{
-		return instruction.FlowControl is FlowControl.Call && instruction.HasTarget
-			&& services.Helpers.Find(instruction.NearBranchTarget) is { Role: HelperRole.CreateArrayTypeMismatch, NeverReturns: false };
+		if (instruction.FlowControl is not FlowControl.Call || !instruction.HasTarget || services.Helpers.Find(instruction.NearBranchTarget) is not { NeverReturns: false } helper)
+		{
+			return null;
+		}
+		return helper.Role switch
+		{
+			HelperRole.CreateArrayTypeMismatch => HelperRole.ThrowArrayTypeMismatch,
+			HelperRole.CreateIndexOutOfRange => HelperRole.ThrowIndexOutOfRange,
+			_ => null,
+		};
 	}
 
 	/// <summary>

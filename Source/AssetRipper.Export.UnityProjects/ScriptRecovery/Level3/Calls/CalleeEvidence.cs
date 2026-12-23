@@ -38,6 +38,8 @@ internal enum CalleeEvidence
 	InlinedValue,
 	/// <summary>The slot of the virtual table or the interface names the method.</summary>
 	VirtualSlot,
+	/// <summary>The caller calls the function of the runtime that does all the work of the method.</summary>
+	RuntimeFunction,
 	/// <summary>The caller has looked up the function of the engine that implements the method by its name.</summary>
 	EngineName,
 	/// <summary>The code comes from the fields of a delegate, which only its method <c>Invoke</c> calls in this way.</summary>

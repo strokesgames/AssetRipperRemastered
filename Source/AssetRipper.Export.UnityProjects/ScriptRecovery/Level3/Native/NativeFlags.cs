@@ -107,6 +107,14 @@ internal sealed class NativeFlags
 	}
 
 	/// <summary>
+	/// The flags where two ways meet. They are only known if both ways have compared the same numbers.
+	/// </summary>
+	public static NativeFlags Join(TermFactory terms, NativeFlags a, NativeFlags b)
+	{
+		return a.Comparison is { } comparison && a.IsCarryCompared && b.IsCarryCompared && b.Comparison == comparison ? a : CreateUndefined(terms);
+	}
+
+	/// <summary>
 	/// The flags of <c>left - right</c>.
 	/// </summary>
 	public static NativeFlags Compare(TermFactory terms, Term left, Term right)

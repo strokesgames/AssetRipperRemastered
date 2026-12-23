@@ -9,12 +9,18 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// </summary>
 internal sealed class MethodLifter : IMethodLifter
 {
+	/// <summary>
+	/// The number of functions without a name whose code a method can get.
+	/// </summary>
+	private const int MaximumInlinedFunctions = 8;
+
 	private readonly LifterServices services;
 	private readonly ImmutableArray<WriteBarrierCode> writeBarriers;
 	private readonly SilentDivisions silentDivisions;
 	private readonly Invokers invokers;
 	private readonly Outlines outlines;
 	private readonly CodeCopies copies;
+	private readonly InlinedFunctions inlinedFunctions;
 
 	/// <summary>
 	/// Creates the lifter of a game.
@@ -30,21 +36,26 @@ internal sealed class MethodLifter : IMethodLifter
 		invokers = new Invokers(services, unwindTable, limits);
 		outlines = new Outlines(services, unwindTable, limits);
 		copies = new CodeCopies(services, unwindTable, limits);
+		inlinedFunctions = new InlinedFunctions(services, unwindTable, limits);
 	}
 
 	/// <inheritdoc/>
 	/// <remarks>
 	/// After some guards the compiler makes two copies of the rest of a method, one for each way. Then every combination of ways is
 	/// lifted on its own, and all of them must mean the same.
+	/// <para>
+	/// If the method calls a function without a name, it is lifted again with the code of the function in the place of the call.
+	/// </para>
 	/// </remarks>
 	public LiftedMethod Lift(ManagedMethod method, MethodCode code, TermFactory terms)
 	{
 		ValueRules.CheckSupported(method.ReturnType);
 		Dictionary<ulong, ImmutableArray<ulong>> jumpTables = [];
+		HashSet<ulong> inlined = [];
 		while (true)
 		{
 			Dictionary<ulong, ImmutableArray<ulong>> newTables = [];
-			ControlFlowGraph graph = new(code, terms.Limits, services.IsFunction, services.NeverReturns, jumpTables);
+			ControlFlowGraph graph = new(code, terms.Limits, services.IsFunction, services.NeverReturns, jumpTables, a => inlined.Contains(a) ? inlinedFunctions.Find(a) : null);
 			try
 			{
 				return Lift(method, graph, terms, newTables);
@@ -56,6 +67,10 @@ internal sealed class MethodLifter : IMethodLifter
 				{
 					jumpTables.Add(jump, targets);
 				}
+			}
+			catch (UnknownFunctionException exception) when (inlined.Count < MaximumInlinedFunctions && inlinedFunctions.Find(exception.Address) is not null && inlined.Add(exception.Address))
+			{
+				// The next attempt knows more.
 			}
 		}
 	}

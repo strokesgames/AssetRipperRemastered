@@ -26,6 +26,8 @@ internal enum RuntimeFunction
 	RaiseException,
 	/// <summary>Finds the engine function with a name: <c>il2cpp_resolve_icall</c>.</summary>
 	ResolveInternalCall,
+	/// <summary>Returns the <see cref="Type"/> object of a type: <c>il2cpp_type_get_object</c>.</summary>
+	GetTypeObject,
 	/// <summary>
 	/// Tells the garbage collector about a reference that has just been stored at an address. It is the second half of
 	/// <c>il2cpp_gc_wbarrier_set_field</c>.

@@ -44,6 +44,9 @@ internal sealed class NativeEvaluator
 	/// </summary>
 	public IReadOnlyList<Effect> Effects => recorder.Effects;
 
+	/// <inheritdoc cref="IdiomPass.Decided"/>
+	public IReadOnlyList<Term> Decided => idioms.Decided;
+
 	/// <summary>
 	/// Whether the block can fail at a place where the compiler did not expect it.
 	/// </summary>
@@ -491,25 +494,28 @@ internal sealed class NativeEvaluator
 			state.Write(state.Registers.Result, instance);
 			return;
 		}
+		ImmutableArray<ulong> originals = [];
 		if (!services.Methods.HasOwner(target))
 		{
+			if (context.WriteBarriers.Any(b => b.IsSameFunction(services, target)))
+			{
+				CallHelper(origin, new RuntimeHelper(target, HelperRole.WriteBarrier, false));
+				return;
+			}
 			if (TryCallInvoker(origin, target, isTailCall))
 			{
 				return;
 			}
 			// The name can only come from one of the methods with this code.
-			if (context.Copies.Find(target) is [ulong original])
+			originals = context.Copies.Find(target);
+			if (originals.IsEmpty)
 			{
-				target = original;
-			}
-			else if (context.Outlines.Find(target) is { } outlined)
-			{
-				state = new OutlinedCode(context, outlined, memory, recorder, zeros).Run(state, target, isTailCall);
+				RunOutline(target, isTailCall);
 				return;
 			}
-			else
+			if (originals is [ulong original])
 			{
-				throw new StubException(StubReason.UnknownNativeFunction, $"0x{target:x}");
+				(target, originals) = (original, []);
 			}
 		}
 		bool isSilent = context.SilentDivisions.Contains(target);
@@ -519,9 +525,11 @@ internal sealed class NativeEvaluator
 			AddUnprovenDivision("in a called method");
 		}
 		FindBoxOnStack(origin);
-		CalleeResolution callee = services.Resolver.Resolve(new CallSite(method, origin, target, GetArguments(isTailCall))
+		CalleeResolution callee = Resolve(new CallSite(method, origin, target, GetArguments(isTailCall))
 		{
 			Boxed = recorder.FindBoxed(services.GetHelperArgument(state, 0)),
+			Originals = originals,
+			FitPlace = memory.CreateFit(state),
 			Unconstructed = GetUnconstructed(),
 			Initialized = recorder.InitializedClasses,
 			LastInitialized = recorder.Effects is [.., { Kind: EffectKind.ClassInitialization } last] ? last.Type : null,
@@ -529,6 +537,43 @@ internal sealed class NativeEvaluator
 		});
 		Call(origin, callee.Method, callee.Arguments, callee.Evidence, false, isTailCall);
 		silentCallCount += isSilent && NumberMethods.Find(callee.Method) is null ? 1 : 0;
+	}
+
+	/// <summary>
+	/// Executes a function without a name at its call.
+	/// </summary>
+	/// <exception cref="UnknownFunctionException">It is not that simple, so its code has to get into the method.</exception>
+	private void RunOutline(ulong target, bool isTailCall)
+	{
+		if (context.Outlines.Find(target) is not { } outlined)
+		{
+			throw new UnknownFunctionException(target);
+		}
+		try
+		{
+			state = new OutlinedCode(context, outlined, memory, recorder, zeros).Run(state, target, isTailCall);
+		}
+		catch (StubException exception) when (!StubReasons.IsLimit(exception.Reason))
+		{
+			// The method is lifted again from the start, so it does not matter how far this has come.
+			throw new UnknownFunctionException(target);
+		}
+	}
+
+	/// <summary>
+	/// Finds the method that a call means. If a function repeats the code of several methods and none of them fits, its own code says what
+	/// it does.
+	/// </summary>
+	private CalleeResolution Resolve(CallSite site)
+	{
+		try
+		{
+			return services.Resolver.Resolve(site);
+		}
+		catch (StubException exception) when (!site.Originals.IsEmpty && exception.Reason is StubReason.AmbiguousCallee or StubReason.NoMatchingCallee or StubReason.GenericCode)
+		{
+			throw new UnknownFunctionException(site.Target);
+		}
 	}
 
 	/// <summary>
@@ -835,6 +880,36 @@ internal sealed class NativeEvaluator
 	}
 
 	/// <summary>
+	/// Exchanges a reference in a field, which generated code does without a call of
+	/// <see cref="Interlocked.CompareExchange{T}(ref T, T, T)"/>. The type of the field decides about the type argument, because C# passes
+	/// the field by reference.
+	/// </summary>
+	private void CompareExchange(long origin, Term address)
+	{
+		if (memory.Addresses.FindReference(address) is not ({ } location, { } type) || services.Model.GetCompareExchange(type) is not { } exchange)
+		{
+			throw new StubException(StubReason.UnknownNativeFunction, "exchange of a reference in an unknown place");
+		}
+		if (exchange.Definition == method.Definition)
+		{
+			// This is the code of the method itself, and a call of it would never end.
+			throw new StubException(StubReason.UnknownNativeFunction, "exchange of a reference");
+		}
+		Call(origin, exchange, [location, services.GetHelperArgument(state, 1), services.GetHelperArgument(state, 2)], CalleeEvidence.RuntimeFunction, false, false);
+	}
+
+	/// <summary>
+	/// Calls the function of the runtime behind <c>typeof</c>, which is all that is left of <see cref="Type.GetTypeFromHandle"/> if the
+	/// native compiler has put it into the method. It only does something else for a handle that is null.
+	/// </summary>
+	private Term GetTypeObject(long origin, Term argument)
+	{
+		return argument.Kind is TermKind.TypeToken && services.Model.GetTypeFromHandle is { } method
+			? recorder.Call(origin, method, [terms.Aggregate(method.ArgumentTypes[0], [argument])], CalleeEvidence.RuntimeFunction)!
+			: throw new StubException(StubReason.UnknownNativeFunction, "object of a type that is not constant");
+	}
+
+	/// <summary>
 	/// Calls a function of the runtime.
 	/// </summary>
 	private void CallHelper(long origin, RuntimeHelper helper)
@@ -871,6 +946,12 @@ internal sealed class NativeEvaluator
 				break;
 			case HelperRole.Box:
 				result = Box(origin, GetClass(argument));
+				break;
+			case HelperRole.CompareExchange:
+				CompareExchange(origin, argument);
+				return;
+			case HelperRole.GetTypeObject:
+				result = GetTypeObject(origin, argument);
 				break;
 			case HelperRole.IsInstance:
 				result = services.TryTestInstance(terms, state) ?? throw new StubException(StubReason.TypeTest);

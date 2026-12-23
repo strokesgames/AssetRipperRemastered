@@ -262,6 +262,27 @@ internal class CalleeResolverTests
 	}
 
 	/// <summary>
+	/// The linker can make another copy of a function that several methods share. The call then goes to an address without an owner.
+	/// </summary>
+	[Test]
+	public async Task AFunctionThatRepeatsSeveralMethodsIsOneOfThem()
+	{
+		const ulong Copy = Address + 0x100;
+		ManagedMethod open = Game.FindMethod("Unit", "GetHealth");
+		ManagedMethod hidden = fixture.AddMethod(Game.Unit.Definition!, "GetArmor", MethodAttributes.Private, Game.Int32);
+		methods.Add(Address, hidden);
+		methods.Add(Address + 0x10, open);
+		arguments.Set(Register.RCX, terms.Argument(1, Game.Unit));
+		CallSite site = CreateSite(caller, arguments) with { Target = Copy };
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(CreateResolver(methods).Resolve(site with { Originals = [Address, Address + 0x10] }).Method).IsSameReferenceAs(open);
+			await Assert.That(() => CreateResolver(methods).Resolve(site)).Throws<StubException>().Because("nothing is known about the function");
+		}
+	}
+
+	/// <summary>
 	/// The constructor of the type of a new object was put into the caller if only one of a base type is at the address.
 	/// </summary>
 	[Test]

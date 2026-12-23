@@ -101,6 +101,80 @@ internal class RuntimeHelpersTests
 		await Assert.That(runtime.Helpers.Find(AddressOf(Functions.NewObjectHelper))).IsEqualTo(new RuntimeHelper(AddressOf(Functions.NewObjectHelper), HelperRole.AllocateObject, false));
 	}
 
+	/// <summary>
+	/// Older versions of the runtime look for the constructor of the exception and call it, with another address for a structure.
+	/// </summary>
+	[Test]
+	public async Task AnExceptionCanBeCreatedWithItsConstructor()
+	{
+		HelperRole? Find(Action<Assembler> before, bool returnsOther = false)
+		{
+			return new HandmadeLibrary(NativePlatform.Windows).Replace(Functions.Unknown, c =>
+			{
+				Label isClass = c.CreateLabel();
+				c.push(rbx);
+				c.sub(rsp, 32);
+				before(c);
+				c.call(AddressOf(Functions.GetIndexOutOfRange));
+				c.mov(rbx, rax);
+				c.mov(rdx, rax);
+				c.mov(rcx, __qword_ptr[rax]);
+				c.test(__byte_ptr[rcx + 0x12e], 2);
+				c.je(isClass);
+				c.lea(rdx, __[rbx + 16]);
+				c.Label(ref isClass);
+				c.call(AddressOf(Functions.SetupClass));
+				if (!returnsOther)
+				{
+					c.mov(rax, rbx);
+				}
+				c.add(rsp, 32);
+				c.pop(rbx);
+				c.ret();
+			}).Build().Helpers.Find(AddressOf(Functions.Unknown))?.Role;
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Find(c => c.nop())).IsEqualTo(HelperRole.CreateIndexOutOfRange);
+			await Assert.That(Find(c => c.nop(), true)).IsNull().Because("it returns something else");
+			await Assert.That(Find(c => c.mov(__dword_ptr[rcx + 16], 1))).IsNull().Because("it stores something");
+		}
+	}
+
+	[Test]
+	public async Task AReferenceIsExchangedByThreeInstructions()
+	{
+		static HelperRole? Find(Action<Assembler> body)
+		{
+			return new HandmadeLibrary(NativePlatform.Windows).Replace(Functions.Unknown, body).Build().Helpers.Find(AddressOf(Functions.Unknown))?.Role;
+		}
+
+		static Action<Assembler> Exchange(AssemblerRegister64 expected, AssemblerRegister64 value, int offset = 0, bool isAtomic = true)
+		{
+			return c =>
+			{
+				c.mov(rax, expected);
+				(isAtomic ? c.@lock : c).cmpxchg(__qword_ptr[rcx + offset], value);
+				c.ret();
+			};
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Find(Exchange(r8, rdx))).IsEqualTo(HelperRole.CompareExchange);
+			await Assert.That(Find(Exchange(rdx, r8))).IsNull().Because("the arguments have another order");
+			await Assert.That(Find(Exchange(r8, rdx, offset: 8))).IsNull().Because("it changes the place next to the address");
+			await Assert.That(Find(Exchange(r8, rdx, isAtomic: false))).IsNull().Because("another thread can come in between");
+			await Assert.That(Find(c =>
+			{
+				c.mov(eax, r8d);
+				c.@lock.cmpxchg(__dword_ptr[rcx], edx);
+				c.ret();
+			})).IsNull().Because("it exchanges a number");
+		}
+	}
+
 	[Test]
 	public async Task TheFunctionThatReadsTheListsOfTheMetadataLoadsThem()
 	{

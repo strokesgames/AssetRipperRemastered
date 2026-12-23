@@ -1,3 +1,4 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
@@ -317,6 +318,58 @@ internal sealed class ManagedMemory : INativeMemory
 			StoreStack(state, origin, offset + leaves[i].Offset, values[i]);
 		}
 		return address;
+	}
+
+	/// <summary>
+	/// Compares what is in the places on the stack with types, as they are now.
+	/// </summary>
+	/// <remarks>
+	/// Thousands of methods can share their code, and each has a type of its own. So nothing is read twice, and nothing here throws for a
+	/// type that is not understood.
+	/// </remarks>
+	public FitPlace CreateFit(NativeState state)
+	{
+		Dictionary<(int Offset, int Size), Term?> values = [];
+		return Fit;
+
+		PlaceFit Fit(Term place, ManagedType type)
+		{
+			if (NativeState.GetStackOffset(place) is not { } offset || services.Types.GetLeaves(type) is not { } leaves)
+			{
+				return PlaceFit.None;
+			}
+			PlaceFit result = PlaceFit.SameType;
+			foreach (LayoutLeaf leaf in leaves)
+			{
+				if (Read(offset + leaf.Offset, leaf.Size) is not { } value || (!value.IsZero && value.IsReference != leaf.Type.Kind is ManagedTypeKind.Reference))
+				{
+					return PlaceFit.None;
+				}
+				if (ValueTypes.Find(services.Model, value) is { } own && own != leaf.Type)
+				{
+					result = PlaceFit.Possible;
+				}
+			}
+			return result;
+		}
+
+		Term? Read(int offset, int size)
+		{
+			if (!values.TryGetValue((offset, size), out Term? value))
+			{
+				try
+				{
+					value = ReadStack(state, offset, size);
+				}
+				catch (StubException exception) when (!StubReasons.IsLimit(exception.Reason))
+				{
+					// The place belongs to the caller.
+				}
+				value = value is null || value.Contains(TermContents.Undefined) ? null : value;
+				values.Add((offset, size), value);
+			}
+			return value;
+		}
 	}
 
 	/// <summary>

@@ -23,6 +23,12 @@ internal sealed record BlockEntry(ImmutableArray<BlockParameter> Parameters, Imm
 	ImmutableArray<StackVariable> Variables, bool AreVariablesExposed)
 {
 	/// <summary>
+	/// The values that differ between the ways, but that the block only needs to know something about: that a reference is not null, for
+	/// example, so that asking again does nothing. They are no parameters of the finished block.
+	/// </summary>
+	public ImmutableArray<BlockParameter> Tested { get; init; } = [];
+
+	/// <summary>
 	/// Whether the same is known.
 	/// </summary>
 	public bool IsSameAs(BlockEntry other)

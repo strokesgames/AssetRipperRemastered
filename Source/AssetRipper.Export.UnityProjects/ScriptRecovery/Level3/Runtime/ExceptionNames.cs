@@ -18,6 +18,7 @@ internal sealed class ExceptionNames
 {
 	private const int MaximumDepth = 6;
 	private const int MaximumNameLength = 64;
+	private const int MaximumCreationPaths = 4;
 	private const string ExceptionNamespace = "System";
 	private const string ExceptionSuffix = "Exception";
 
@@ -59,22 +60,23 @@ internal sealed class ExceptionNames
 	/// </summary>
 	/// <remarks>
 	/// Nothing but the creation may happen. A function with other effects would lose them if a call of it were taken for a part of a
-	/// <c>throw</c>.
+	/// <c>throw</c>. Older versions of the runtime also look for the constructor and call it, and what they test for that makes no
+	/// difference to the object.
 	/// </remarks>
 	public string? FindCreated(ulong address)
 	{
-		NativeFunctionTrace trace = tracer.Trace(address, IsOtherFunction, CanCreate, 2);
-		return trace.Paths is [{ End: NativePathEnd.Returns } path] && path.Value is { } value ? FindName(path, value, MaximumDepth) : null;
+		NativeFunctionTrace trace = tracer.Trace(address, IsOtherFunction, CanCreate, MaximumCreationPaths + 1);
+		return trace.IsComplete ? FindCommon(trace.Paths.Select(p => p.Value is { } value ? FindName(p, value, MaximumDepth) : null)) : null;
 	}
 
 	/// <summary>
-	/// Whether a path does nothing but call native functions.
+	/// Whether a path does nothing but call native functions and test something.
 	/// </summary>
 	private bool CanCreate(ReadOnlySpan<NativeEvent> events, NativePathEnd? end)
 	{
 		foreach (NativeEvent action in events)
 		{
-			if (action is not NativeCall { Target: not 0 } call || isManaged(call.Target))
+			if (action is not (NativeCondition or NativeCall { Target: not 0 }) || (action is NativeCall call && isManaged(call.Target)))
 			{
 				return false;
 			}

@@ -1,4 +1,8 @@
+using AsmResolver.DotNet;
+using AsmResolver.DotNet.Signatures;
+using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
@@ -90,6 +94,54 @@ internal class RuntimeIdiomTests
 				c.nop();
 			})).IsEqualTo(StubReason.ControlFlow).Because("nobody has asked on the other way");
 			await Assert.That(Guard((c, end) => c.nop())).IsEqualTo(StubReason.ControlFlow).Because("nobody has asked");
+		}
+	}
+
+	/// <summary>
+	/// The value is not used for anything else, so the block does not know it any more, only that it is zero.
+	/// </summary>
+	[Test]
+	public async Task AClassInitializationCanCompareWithAFieldThatIsNull()
+	{
+		StubReason? Guard(bool isAsked)
+		{
+			return harness.FindReason("Unit", "Attack", c =>
+			{
+				Label ready = c.CreateLabel();
+				Label end = c.CreateLabel();
+				c.push(rdi);
+				c.push(rsi);
+				c.sub(rsp, 0x28);
+				c.mov(rsi, rdx);
+				harness.LoadMetadata(c, [Game.Registry]);
+				c.mov(rdi, __qword_ptr[rsi + 0x28]);
+				if (isAsked)
+				{
+					c.test(rdi, rdi);
+				}
+				else
+				{
+					c.cmp(__dword_ptr[rsi + 0x10], 3);
+				}
+				c.jne(end);
+				LifterHarness.LoadGlobal(c, rcx, harness.Binary.GetSlot(Game.Registry));
+				c.cmp(__dword_ptr[rcx + ConstructorFinished], edi);
+				c.jne(ready);
+				c.call(harness.Binary.GetHelper(HelperRole.InitializeClass));
+				c.Label(ref ready);
+				c.nop();
+				c.Label(ref end);
+				c.add(rsp, 0x28);
+				c.pop(rsi);
+				c.pop(rdi);
+				c.ret();
+			});
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Guard(true)).IsNull();
+			await Assert.That(Guard(false)).IsEqualTo(StubReason.ControlFlow).Because("the field can hold an object");
 		}
 	}
 
@@ -798,6 +850,142 @@ internal class RuntimeIdiomTests
 				c.ret();
 			})).IsEqualTo(StubReason.ControlFlow).Because("it marks nothing");
 		}	}
+
+	/// <summary>
+	/// The barrier that methods call has no name if the linker has put it into the exported function too.
+	/// </summary>
+	[Test]
+	public async Task AFunctionThatSetsTheSameMarksIsTheWriteBarrier()
+	{
+		const ulong Export = 0x180009000;
+		const ulong Function = 0x180009200;
+
+		StubReason? Call(Action<Assembler> before, bool isStored = true)
+		{
+			SyntheticImage image = new(NativePlatform.Windows, harness.Binary.BaseAddress);
+			Add(Export, c =>
+			{
+				c.mov(r9, rdx);
+				c.mov(__qword_ptr[rdx], r8);
+				WriteBarrier(c, r9, rcx, rdx, 0);
+				c.ret();
+			});
+			Add(Function, c =>
+			{
+				before(c);
+				WriteBarrier(c, rcx, r8, rdx, 0x40);
+				c.ret();
+			});
+			harness.Binary.StoreFunction = Export;
+			harness.Services = harness.Services with { Image = image };
+			return harness.FindReason("Unit", "Attack", c =>
+			{
+				c.sub(rsp, 0x28);
+				if (isStored)
+				{
+					c.mov(__qword_ptr[rcx + 0x28], rdx);
+				}
+				c.add(rcx, 0x28);
+				c.call(Function);
+				c.add(rsp, 0x28);
+				c.ret();
+			});
+
+			void Add(ulong address, Action<Assembler> assemble)
+			{
+				Assembler assembler = new(64);
+				assemble(assembler);
+				using MemoryStream stream = new();
+				assembler.Assemble(new StreamCodeWriter(stream), address);
+				image.Add(address, stream.ToArray(), true);
+			}
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Call(c => c.nop())).IsNull();
+			await Assert.That(Call(c => c.nop(), false)).IsEqualTo(StubReason.UnknownNativeFunction).Because("nothing is stored");
+			await Assert.That(Call(c => c.add(rcx, 0x1000))).IsEqualTo(StubReason.UnknownNativeFunction).Because("it marks another page");
+			await Assert.That(Call(c => c.mov(__qword_ptr[rcx], 0))).IsEqualTo(StubReason.UnknownNativeFunction).Because("it stores something");
+		}
+	}
+
+	[Test]
+	public async Task TheObjectOfATypeIsACallOfGetTypeFromHandle()
+	{
+		ModuleDefinition core = Game.GetCore();
+		TypeDefinition handle = core.AddType("System", "RuntimeTypeHandle", core.GetAllTypes().Single(t => t.Name == "ValueType"));
+		handle.AddField("value", core.CorLibTypeFactory.IntPtr);
+		TypeDefinition type = core.AddType("System", "Type");
+		MethodDefinition get = type.AddMethod("GetTypeFromHandle", MethodAttributes.Static | MethodAttributes.Public, type.ToTypeSignature(), handle.ToTypeSignature());
+		ulong token = harness.Binary.AddTypeSlot(Game.Unit);
+		harness.Binary.Lists.Add(1, [token, harness.Binary.GetSlot(Game.Unit)]);
+
+		void Assemble(Assembler c, ulong slot)
+		{
+			c.sub(rsp, 0x28);
+			c.mov(ecx, 1);
+			c.call(harness.Binary.GetHelper(HelperRole.InitializeMethodMetadata));
+			LifterHarness.LoadGlobal(c, rcx, slot);
+			c.call(harness.Binary.GetHelper(HelperRole.GetTypeObject));
+			c.add(rsp, 0x28);
+			c.ret();
+		}
+
+		ManagedMethod method = harness.AddStaticMethod("GetUnitType", Game.Model.GetManagedType(type));
+		LiftedMethod lifted = harness.Lift(method, c => Assemble(c, token));
+		Effect call = lifted.Blocks[0].Effects.Single();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(call.Kind).IsEqualTo(EffectKind.Call);
+			await Assert.That(call.Method!.Definition).IsEqualTo(get);
+			await Assert.That(call.Arguments.Single().Arguments.Single()).IsSameReferenceAs(Terms.TypeToken(Game.Unit));
+			await Assert.That(harness.FindReason(method, c => Assemble(c, harness.Binary.GetSlot(Game.Unit)))).IsEqualTo(StubReason.UnknownNativeFunction).Because("a class is no type");
+		}
+	}
+
+	[Test]
+	public async Task AnAtomicExchangeOfAFieldIsACallOfCompareExchange()
+	{
+		ModuleDefinition core = Game.GetCore();
+		TypeDefinition interlocked = core.AddType("System.Threading", "Interlocked");
+		GenericParameterSignature parameter = new(GenericParameterType.Method, 0);
+		MethodDefinition exchange = new("CompareExchange", MethodAttributes.Static | MethodAttributes.Public, MethodSignature.CreateStatic(parameter, 1, (IEnumerable<TypeSignature>)[parameter.MakeByReferenceType(), parameter, parameter]));
+		exchange.GenericParameters.Add(new AsmResolver.DotNet.GenericParameter("T"));
+		interlocked.Methods.Add(exchange);
+
+		void Assemble(Assembler c, int offset)
+		{
+			c.sub(rsp, 0x28);
+			c.add(rcx, offset);
+			c.xor(r8d, r8d);
+			c.call(harness.Binary.GetHelper(HelperRole.CompareExchange));
+			c.add(rsp, 0x28);
+			c.ret();
+		}
+
+		LiftedMethod lifted = harness.Lift("Unit", "Attack", c => Assemble(c, 0x28));
+		Effect call = lifted.Blocks[0].Effects.Single();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(call.Method!.Definition).IsEqualTo(exchange);
+			await Assert.That(call.Method!.GenericArguments.Single()).IsEqualTo(Game.Unit).Because("that is the type of the field");
+			await Assert.That(call.Arguments[0].Kind).IsEqualTo(TermKind.FieldAddress);
+			await Assert.That(call.Arguments[1]).IsSameReferenceAs(Terms.Argument(1, Game.Unit));
+			await Assert.That(call.Arguments[2].IsZero).IsTrue();
+			await Assert.That(harness.FindReason("Unit", "Attack", c => Assemble(c, 0x10))).IsEqualTo(StubReason.UnknownNativeFunction).Because("the field holds a number");
+			await Assert.That(harness.FindReason("Unit", "Attack", c => Assemble(c, 0))).IsEqualTo(StubReason.UnknownNativeFunction).Because("the object itself is no place");
+			await Assert.That(harness.FindReason(Game.Model.GetCompareExchange(Game.Unit)!, c =>
+			{
+				c.sub(rsp, 0x28);
+				c.call(harness.Binary.GetHelper(HelperRole.CompareExchange));
+				c.add(rsp, 0x28);
+				c.ret();
+			})).IsEqualTo(StubReason.UnknownNativeFunction).Because("the method would call itself without end");
+		}
+	}
 
 	[Test]
 	public async Task AMemoryBarrierIsKept()

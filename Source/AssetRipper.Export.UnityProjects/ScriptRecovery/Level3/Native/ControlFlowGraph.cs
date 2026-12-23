@@ -13,6 +13,13 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// </remarks>
 internal sealed class ControlFlowGraph
 {
+	/// <summary>
+	/// The address of the first copy of another function. No binary has code there.
+	/// </summary>
+	private const ulong FirstCopy = 0x4000_0000_0000_0000;
+	private const ulong CopyDistance = 0x1_0000_0000;
+	private const int MaximumDepth = 4;
+
 	private readonly SortedDictionary<ulong, NativeBlock> blocks = [];
 	private readonly Dictionary<ulong, StubReason> problems = [];
 	private readonly MethodCode code;
@@ -20,6 +27,9 @@ internal sealed class ControlFlowGraph
 	private readonly InstructionReader[] readers;
 	private readonly Func<ulong, bool> isFunction;
 	private readonly Func<ulong, bool> neverReturns;
+	private readonly Func<ulong, ControlFlowGraph?>? findInlined;
+	private readonly HashSet<ulong> copied = [];
+	private int copyCount;
 
 	/// <summary>
 	/// The address of the first instruction of the method.
@@ -41,15 +51,18 @@ internal sealed class ControlFlowGraph
 	/// </param>
 	/// <param name="neverReturns">Whether a called function certainly does not return, so that nothing after the call is reached.</param>
 	/// <param name="jumpTables">The targets of computed jumps, by the address of the jump.</param>
+	/// <param name="findInlined">The code that takes the place of a call of a function, or null if the call stays.</param>
 	/// <exception cref="StubException">
 	/// The method has too many instructions, or some of them overlap, or it has no unwind information although it needs some.
 	/// </exception>
-	public ControlFlowGraph(MethodCode code, EngineLimits limits, Func<ulong, bool> isFunction, Func<ulong, bool> neverReturns, IReadOnlyDictionary<ulong, ImmutableArray<ulong>>? jumpTables = null)
+	public ControlFlowGraph(MethodCode code, EngineLimits limits, Func<ulong, bool> isFunction, Func<ulong, bool> neverReturns,
+		IReadOnlyDictionary<ulong, ImmutableArray<ulong>>? jumpTables = null, Func<ulong, ControlFlowGraph?>? findInlined = null)
 	{
 		this.jumpTables = jumpTables ?? ImmutableDictionary<ulong, ImmutableArray<ulong>>.Empty;
 		this.code = code;
 		this.isFunction = isFunction;
 		this.neverReturns = neverReturns;
+		this.findInlined = findInlined;
 		readers = [.. code.Bytes.Select((b, i) => InstructionReader.Create(code.Processor, b, code.Ranges[i].Start))];
 		List<NativeInstruction> instructions = [];
 		HashSet<ulong> decoded = [];
@@ -68,9 +81,14 @@ internal sealed class ControlFlowGraph
 					// The information is missing, and with it perhaps a handler.
 					throw new StubException(StubReason.UnknownUnwindInformation, "not a leaf function");
 				}
-				instructions.Add(instruction);
 				decoded.Add(address);
 				address = instruction.NextIP;
+				if (TryInline(instruction, instructions, leaders, limits, 0))
+				{
+					pending.Push(address);
+					break;
+				}
+				instructions.Add(instruction);
 				if (TryGetInnerTarget(instruction, out ulong target))
 				{
 					leaders.Add(target);
@@ -128,7 +146,7 @@ internal sealed class ControlFlowGraph
 	/// </summary>
 	public bool Contains(ulong address)
 	{
-		return FindRange(address) >= 0;
+		return FindRange(address) >= 0 || copied.Contains(address);
 	}
 
 	/// <summary>
@@ -142,7 +160,36 @@ internal sealed class ControlFlowGraph
 			return false;
 		}
 		target = jump.NearBranchTarget;
-		return FindRange(target) >= 0 && (code.IsExact || target == code.Address || !isFunction(target));
+		return copied.Contains(target) || FindRange(target) >= 0 && (code.IsExact || target == code.Address || !isFunction(target));
+	}
+
+	/// <summary>
+	/// Puts the code of a function in the place of its call, or returns false if the call stays.
+	/// </summary>
+	private bool TryInline(NativeInstruction call, List<NativeInstruction> instructions, HashSet<ulong> leaders, EngineLimits limits, int depth)
+	{
+		if (depth == MaximumDepth || call.FlowControl is not FlowControl.Call || !call.HasTarget || findInlined?.Invoke(call.NearBranchTarget) is not { } function)
+		{
+			return false;
+		}
+		ulong start = FirstCopy + ((ulong)copyCount++ * CopyDistance);
+		instructions.AddRange(InlinedCode.Enter(call, function, start));
+		leaders.Add(call.NextIP);
+		leaders.UnionWith(InlinedCode.GetBlocks(function, start));
+		foreach (NativeInstruction instruction in InlinedCode.Copy(function, start, call.NextIP))
+		{
+			copied.Add(instruction.IP);
+			if (TryInline(instruction, instructions, leaders, limits, depth + 1))
+			{
+				continue;
+			}
+			instructions.Add(instruction);
+			if (instructions.Count >= limits.Instructions)
+			{
+				throw new StubException(StubReason.CodeSizeLimit);
+			}
+		}
+		return true;
 	}
 
 	private bool TryDecode(ulong address, [NotNullWhen(true)] out NativeInstruction? instruction)

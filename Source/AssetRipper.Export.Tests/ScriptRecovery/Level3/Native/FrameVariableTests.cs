@@ -99,6 +99,41 @@ internal class FrameVariableTests
 		}
 	}
 
+	/// <summary>
+	/// The linker gives the first field of a structure and a number the same method. Which one it is shows what the caller has on the stack.
+	/// </summary>
+	[Test]
+	public async Task AMethodThatNeedsMoreThanThePlaceHoldsIsNotTheCallee()
+	{
+		const int Place = 0x30;
+		MethodDefinition read = new("Read", MethodAttributes.Public | MethodAttributes.Static, MethodSignature.CreateStatic(Game.Int32.Signature, [Game.Int32.Signature.MakeByReferenceType()]));
+		Game.Registry.Definition!.Methods.Add(read);
+		ManagedMethod ofNumbers = Game.Model.GetManagedMethod(read);
+		FixedMethods methods = new();
+		methods.Add(getXAddress, GetX, ofNumbers);
+		harness.Services = harness.Services with { Methods = methods, Resolver = new CalleeResolver(Game.Model, methods, harness.Services.Convention, new AccessRules(Game.Model)) };
+
+		Effect Call(bool isComplete)
+		{
+			return Lift(c =>
+			{
+				c.mov(__dword_ptr[rsp + Place], 5);
+				if (isComplete)
+				{
+					c.mov(__dword_ptr[rsp + Place + 4], 6);
+				}
+				c.lea(rcx, __[rsp + Place]);
+				c.call(getXAddress);
+			}).Blocks[0].Effects[^1];
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Call(false).Method).IsSameReferenceAs(ofNumbers).Because("the second number of the structure has no value");
+			await Assert.That(Call(true).Method).IsSameReferenceAs(GetX).Because("both are possible, and it comes first");
+		}
+	}
+
 	[Test]
 	public async Task LaterStoresGoToTheVariable()
 	{

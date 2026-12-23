@@ -16,6 +16,7 @@ internal sealed class ParameterDemand
 	private readonly TermFactory terms;
 	private readonly ImmutableArray<FlowBlock> blocks;
 	private readonly Dictionary<Term, List<(int Low, int High)>> ranges = [];
+	private readonly HashSet<Term> tested = [];
 	private readonly HashSet<(int Block, Term Term)> visited = [];
 	private readonly Stack<(FlowBlock Block, Term Term)> pending = [];
 
@@ -41,6 +42,15 @@ internal sealed class ParameterDemand
 		{
 			Visit(next.Block, next.Term);
 		}
+		FindTested();
+	}
+
+	/// <summary>
+	/// Whether nobody needs the value of a parameter, but a block can only be followed with what is known about it.
+	/// </summary>
+	public bool IsOnlyTested(BlockParameter parameter)
+	{
+		return tested.Contains(parameter.Symbol);
 	}
 
 	/// <summary>
@@ -107,6 +117,38 @@ internal sealed class ParameterDemand
 		}
 	}
 
+	private void FindTested()
+	{
+		visited.Clear();
+		foreach (FlowBlock block in blocks)
+		{
+			foreach (Term term in block.Evaluator.Decided)
+			{
+				pending.Push((block, term));
+			}
+		}
+		while (pending.TryPop(out (FlowBlock Block, Term Term) next))
+		{
+			(FlowBlock block, Term term) = next;
+			if (!visited.Add((block.Number, term)))
+			{
+				continue;
+			}
+			if (term.Kind is TermKind.Symbol)
+			{
+				if (!ranges.ContainsKey(term) && tested.Add(term))
+				{
+					PushArguments(block, term, 0, term.Width);
+				}
+				continue;
+			}
+			foreach (Term argument in term.Arguments)
+			{
+				pending.Push((block, argument));
+			}
+		}
+	}
+
 	private void Need(FlowBlock block, Term symbol, int low, int width)
 	{
 		if (!ranges.TryGetValue(symbol, out List<(int Low, int High)>? known))
@@ -119,6 +161,14 @@ internal sealed class ParameterDemand
 			return;
 		}
 		known.Add((low, low + width));
+		PushArguments(block, symbol, low, width);
+	}
+
+	/// <summary>
+	/// Goes on with the values that some bits of a parameter have on all ways into its block.
+	/// </summary>
+	private void PushArguments(FlowBlock block, Term symbol, int low, int width)
+	{
 		BlockParameter parameter = block.Entry!.Parameters.First(p => p.Symbol == symbol);
 		foreach (FlowBlock source in blocks)
 		{

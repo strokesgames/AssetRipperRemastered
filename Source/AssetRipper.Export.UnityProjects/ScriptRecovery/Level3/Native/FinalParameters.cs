@@ -61,6 +61,13 @@ internal sealed class FinalParameters
 			}
 			divided.Add(parameter.Symbol, pieces);
 		}
+		List<BlockParameter> tested = [];
+		foreach (BlockParameter parameter in entry.Parameters.Where(demand.IsOnlyTested))
+		{
+			Term symbol = terms.Symbol(index, parameters.Count + tested.Count, parameter.Symbol.Width, parameter.Symbol.Type);
+			tested.Add(parameter with { Symbol = symbol });
+			whole.Add(parameter.Symbol, symbol);
+		}
 		Dictionary<Term, Term> replacements = new(whole);
 		replacements.Add(terms.Memory(blocks[index].Number, 0), terms.Memory(index, 0));
 		Dictionary<Term, bool> complete = [];
@@ -103,7 +110,7 @@ internal sealed class FinalParameters
 		ImmutableArray<Term> nonNull = [.. entry.NonNull.Where(IsComplete).Select(t => terms.Substitute(t, replacements)).Distinct().OrderBy(t => t.Id)];
 		ImmutableArray<Term> conditions = [.. entry.Conditions.Where(IsComplete).Select(t => terms.Substitute(t, replacements)).Where(t => !t.IsConstant).Distinct().OrderBy(t => t.Id)];
 		ImmutableArray<Term> zeros = [.. entry.Zeros.Where(IsComplete).Select(t => terms.Substitute(t, replacements)).Where(t => !t.IsConstant).Distinct().OrderBy(t => t.Id)];
-		return entry with { Parameters = [.. parameters], Parts = [.. parts], Flags = hasFlags ? entry.Flags : ComparisonFlags.None, NonNull = nonNull, Conditions = conditions, Zeros = zeros };
+		return entry with { Parameters = [.. parameters], Parts = [.. parts], Flags = hasFlags ? entry.Flags : ComparisonFlags.None, NonNull = nonNull, Conditions = conditions, Zeros = zeros, Tested = [.. tested] };
 
 		bool IsComplete(Term term)
 		{

@@ -20,6 +20,16 @@ internal sealed record CallSite(ManagedMethod Caller, long Origin, ulong Target,
 	public ImmutableArray<Term> Unconstructed { get; init; } = [];
 
 	/// <summary>
+	/// The addresses of the methods whose code the called function repeats, if it is no method itself.
+	/// </summary>
+	public ImmutableArray<ulong> Originals { get; init; } = [];
+
+	/// <summary>
+	/// Compares what the caller has on the stack with a type, or null if it cannot.
+	/// </summary>
+	public FitPlace? FitPlace { get; init; }
+
+	/// <summary>
 	/// The classes whose static constructor has certainly run before the call.
 	/// </summary>
 	public IReadOnlySet<ManagedType> Initialized { get; init; } = ImmutableHashSet<ManagedType>.Empty;

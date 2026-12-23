@@ -82,6 +82,29 @@ internal static class CalleeHabits
 	}
 
 	/// <summary>
+	/// Whether every place on the stack that is passed by reference has a value for the method, unless the method gives it one first.
+	/// </summary>
+	/// <param name="site">The call.</param>
+	/// <param name="method">The method that may be called.</param>
+	/// <param name="arguments">What the caller passes.</param>
+	/// <param name="least">How well the values have to fit.</param>
+	public static bool FitsPlaces(CallSite site, ManagedMethod method, ImmutableArray<Term> arguments, PlaceFit least)
+	{
+		for (int i = 0; i < arguments.Length; i++)
+		{
+			if (site.FitPlace is not null
+				&& method.ArgumentTypes[i] is { Kind: ManagedTypeKind.ByReference, ElementType: { } element }
+				&& arguments[i].Contains(TermContents.StackAddress)
+				&& !ParameterRules.IsAssignedFirst(method, i)
+				&& site.FitPlace(arguments[i], element) < least)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/// <summary>
 	/// Whether a method is the operator for what another method of the same type does under a name.
 	/// </summary>
 	/// <remarks>

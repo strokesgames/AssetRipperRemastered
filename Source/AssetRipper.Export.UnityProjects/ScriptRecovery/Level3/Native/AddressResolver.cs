@@ -19,6 +19,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// </remarks>
 internal sealed class AddressResolver
 {
+	private const int ReferenceSize = 8;
+
 	private readonly LifterServices services;
 	private readonly TermFactory terms;
 	private readonly EffectRecorder recorder;
@@ -110,6 +112,26 @@ internal sealed class AddressResolver
 				// An object is not a location inside itself.
 				return null;
 		}
+	}
+
+	/// <summary>
+	/// The field or element at an address that holds a reference, or null if nothing is known about the address.
+	/// </summary>
+	/// <exception cref="StubException">The address is not understood.</exception>
+	public (Term Location, ManagedType Type)? FindReference(Term address)
+	{
+		if (!IsPointer(address) || address.Contains(TermContents.StackAddress | TermContents.Undefined) || FindArray(address) is not null)
+		{
+			return null;
+		}
+		(Term target, int offset) = ManagedMemory.Split(address);
+		bool isStatic = target is { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.StaticFields } };
+		ImmutableArray<LayoutLeaf>? leaves = isStatic
+			? types.FindStaticLeaves((ManagedType)((RuntimeValue)target.Tag!).Subject!, offset, ReferenceSize)
+			: knownTypes.Find(target) is { Kind: ManagedTypeKind.Reference } type && offset > 0 ? types.FindInstanceLeaves(type, offset, ReferenceSize) : null;
+		return leaves is [LayoutLeaf { Type.Kind: ManagedTypeKind.Reference } leaf] && leaf.Offset == offset
+			? (GetAddress(isStatic ? null : target, leaf.Path.AsSpan()), leaf.Type)
+			: null;
 	}
 
 	/// <summary>

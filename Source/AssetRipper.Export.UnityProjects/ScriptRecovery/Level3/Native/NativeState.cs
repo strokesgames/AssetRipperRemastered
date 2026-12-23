@@ -234,7 +234,7 @@ internal sealed class NativeState
 	{
 		TermFactory terms = a.terms;
 		return Join(a.generalRegisters, b.generalRegisters, GeneralWidth) is { } general && Join(a.vectorRegisters, b.vectorRegisters, VectorWidth) is { } vectors
-			? new NativeState(terms, a.Registers, StackFrame.Merge(terms, a.Frame, b.Frame), general, vectors, NativeFlags.CreateUndefined(terms))
+			? new NativeState(terms, a.Registers, StackFrame.Merge(terms, a.Frame, b.Frame), general, vectors, NativeFlags.Join(terms, a.Flags, b.Flags))
 			: null;
 
 		RegisterValue[]? Join(RegisterValue[] first, RegisterValue[] second, int width)

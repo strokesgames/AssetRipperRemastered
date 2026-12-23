@@ -76,7 +76,7 @@ internal sealed class OutlinedCode
 				case FlowControl.ConditionalBranch when idioms.Resolve(state, last) is { Condition: null } resolution:
 					(address, state) = resolution.First;
 					break;
-				case FlowControl.Return when last.IsPlainReturn && state.GetStackPointer() == expected:
+				case FlowControl.Return when last.IsPlainReturn && state.GetStackPointer() == expected && ReturnsToCaller():
 					if (!isTailCall)
 					{
 						state.Write(state.Registers.StackPointer, terms.Add(state.Read(state.Registers.StackPointer), terms.Constant((UInt128)returnAddressSize, 64)));
@@ -87,6 +87,12 @@ internal sealed class OutlinedCode
 			}
 		}
 		throw Refuse(function);
+
+		bool ReturnsToCaller()
+		{
+			// Not all processors put the return address on the stack. The one that a jump leaves there is checked at the end of the method.
+			return isTailCall || returnAddressSize == 0 || state.Frame.Load(terms, expected, returnAddressSize).Contains(TermContents.Undefined);
+		}
 	}
 
 	private void Execute(NativeState state, NativeInstruction instruction, ulong function)

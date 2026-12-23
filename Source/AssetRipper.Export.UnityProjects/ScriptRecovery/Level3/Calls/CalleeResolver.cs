@@ -48,7 +48,7 @@ internal sealed class CalleeResolver : ICalleeResolver
 	/// <inheritdoc/>
 	public CalleeResolution Resolve(CallSite site)
 	{
-		ImmutableArray<ManagedMethod> owners = methods.GetOwners(site.Target);
+		ImmutableArray<ManagedMethod> owners = site.Originals.IsEmpty ? methods.GetOwners(site.Target) : [.. site.Originals.SelectMany(a => methods.GetOwners(a))];
 		CalleeResolution resolution = owners switch
 		{
 			[] => throw new StubException(StubReason.NoMatchingCallee),
@@ -226,6 +226,8 @@ internal sealed class CalleeResolver : ICalleeResolver
 			return Accept(accessible, accessibleArguments, CalleeEvidence.Accessibility);
 		}
 		Keep(named, p => HasNoMethodInfo(site, p.Method));
+		Keep(named, p => p.Arguments is not { } passed || CalleeHabits.FitsPlaces(site, p.Method, passed, PlaceFit.Possible));
+		Keep(named, p => p.Arguments is not { } passed || CalleeHabits.FitsPlaces(site, p.Method, passed, PlaceFit.SameType));
 		Keep(named, p => CanBeCalledDirectly(site, p.Method, p.Arguments));
 		Keep(named, p => IsInitialized(site, p.Method));
 		Keep(named, p => site.LastInitialized is { } type && p.Method.Owner == type);

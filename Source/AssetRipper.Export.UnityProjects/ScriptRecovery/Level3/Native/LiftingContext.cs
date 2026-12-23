@@ -172,7 +172,7 @@ internal sealed class LiftingContext
 	private bool IsPortable(RuntimeValue value)
 	{
 		return value.Kind is not (RuntimeValueKind.GlobalVariable or RuntimeValueKind.UnloadedSlot or RuntimeValueKind.ConstructorFinished
-				or RuntimeValueKind.LoopValue or RuntimeValueKind.ReturnAddress)
+				or RuntimeValueKind.LoopValue)
 			&& value.Subject switch
 			{
 				Term subject => IsPortable(subject),

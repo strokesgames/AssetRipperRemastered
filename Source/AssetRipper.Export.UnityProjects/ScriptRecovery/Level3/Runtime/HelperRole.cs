@@ -63,8 +63,17 @@ internal enum HelperRole
 	ThrowArrayTypeMismatch,
 	/// <summary>Creates an <see cref="ArrayTypeMismatchException"/> and returns it. Takes nothing.</summary>
 	CreateArrayTypeMismatch,
+	/// <summary>Creates an <see cref="IndexOutOfRangeException"/> and returns it. Takes nothing. Unity 2019 and older.</summary>
+	CreateIndexOutOfRange,
+	/// <summary>Returns the <see cref="Type"/> object of a type. Takes the type, not the class.</summary>
+	GetTypeObject,
 	/// <summary>Reports a damaged stack. The generated code does not show it.</summary>
 	StackCheckFailed,
+	/// <summary>
+	/// Exchanges a reference if it is the expected one and returns what was there. Takes the address, the new and the expected reference.
+	/// Unity 2019 and older.
+	/// </summary>
+	CompareExchange,
 	/// <summary>Allocates stack pages. Takes the size in <c>rax</c> and changes no other register. The generated code does not show it.</summary>
 	ProbeStack,
 	/// <summary>The C function <c>memset</c>.</summary>

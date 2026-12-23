@@ -356,9 +356,10 @@ internal sealed class InterfaceLookup : INativeMemory
 		{
 			return false;
 		}
-		// The start is a 32-bit number, and the number of the method is added to it before or after it is widened.
+		// The start is a 32-bit number, and the number of the method is added to it before or after it is widened. Neither is negative, so
+		// it does not matter how: Unity 2019 has no signs here.
 		Term number = address.Arguments[1 - first];
-		if (number is not { Kind: TermKind.SignExtend, Arguments: [Term sum] })
+		if (number is not { Kind: TermKind.SignExtend or TermKind.ZeroExtend, Arguments: [Term sum] })
 		{
 			return false;
 		}

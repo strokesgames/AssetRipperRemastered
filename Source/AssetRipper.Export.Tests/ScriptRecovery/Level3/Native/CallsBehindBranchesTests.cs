@@ -48,6 +48,50 @@ internal class CallsBehindBranchesTests
 			""".ReplaceLineEndings("\n"));
 	}
 
+	/// <summary>
+	/// The second check of the same object does nothing. The block that repeats it has to know the object for that, but it is no
+	/// parameter, because the source has no variable for it.
+	/// </summary>
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public async Task AnObjectThatIsCheckedAgainIsNoParameter(bool isSame)
+	{
+		// if (target.target != null) { target.target.health = 5; }
+		LiftedMethod lifted = harness.Lift("Unit", "Attack", c =>
+		{
+			Label end = c.CreateLabel();
+			Label isNull = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.mov(rax, __qword_ptr[rcx + 0x28]);
+			c.mov(r8, isSame ? rax : rdx);
+			c.test(rax, rax);
+			c.je(isNull);
+			c.mov(rcx, __qword_ptr[rax + 0x28]);
+			c.test(rcx, rcx);
+			c.je(end);
+			c.test(r8, r8);
+			c.je(isNull);
+			c.mov(__dword_ptr[rcx + 0x10], 5);
+			c.Label(ref end);
+			c.add(rsp, 0x28);
+			c.ret();
+			c.Label(ref isNull);
+			c.call(harness.Binary.GetHelper(HelperRole.ThrowNullReference));
+			c.int3();
+		});
+		LiftedBlock second = lifted.Blocks[1];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(LiftedMethodValidator.FindProblem(lifted)).IsNull();
+			await Assert.That(second.Parameters.Length).IsEqualTo(1).Because("only the second object is used");
+			await Assert.That(second.KnownNonNull.Contains(second.Parameters[0])).IsTrue();
+			await Assert.That(second.Effects.Select(e => e.Kind).SequenceEqual(isSame ? [EffectKind.Store] : [EffectKind.NullCheck, EffectKind.Store])).IsTrue();
+			await Assert.That(isSame || second.Effects[0].Arguments[0] == harness.Terms.Argument(1, Unit)).IsTrue().Because("nobody has checked that one");
+		}
+	}
+
 	[Test]
 	public async Task AVirtualCallCanBeTheLastInstructionBeforeTheWaysMeet()
 	{

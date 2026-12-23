@@ -167,9 +167,14 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 		{
 			return ExceptionRoles.TryGetValue(exception, out HelperRole thrown) ? thrown : null;
 		}
-		if (exceptions.FindCreated(address) == nameof(ArrayTypeMismatchException))
+		if (exceptions.FindCreated(address) is { } created)
 		{
-			return HelperRole.CreateArrayTypeMismatch;
+			return created switch
+			{
+				nameof(ArrayTypeMismatchException) => HelperRole.CreateArrayTypeMismatch,
+				nameof(IndexOutOfRangeException) => HelperRole.CreateIndexOutOfRange,
+				_ => null,
+			};
 		}
 		NativeFunctionTrace trace = tracer.Trace(address, a => functions.Contains(a) || exceptions.FindThrown(a) is not null, IsPossibleCheck, 2);
 		return IsConditionalClassInitialization(trace) ? HelperRole.InitializeClass
@@ -178,6 +183,7 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 			: IsClassPreparation(address) ? HelperRole.PrepareClass
 			: IsMethodPreparation(address) ? HelperRole.PrepareMethod
 			: StackProbe.IsMatch(code, address) ? HelperRole.ProbeStack
+			: AtomicExchange.IsMatch(code, address, tracer.ArgumentRegisters) ? HelperRole.CompareExchange
 			: MetadataInitialization.IsMatch(tracer, address) ? HelperRole.InitializeMetadata
 			: listPosition is { } position && MethodMetadataInitialization.IsMatch(tracer, address, position) ? HelperRole.InitializeMethodMetadata
 			: typeTests.Find(address, isManaged, exceptions.FindThrown);
@@ -207,6 +213,7 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 			HelperRole.InitializeMetadata => use.SlotAddresses > 0 && use.Classes == 0 && use.OtherMetadata == 0 && use.OtherConstants == 0,
 			HelperRole.InitializeClass or HelperRole.PrepareClass or HelperRole.AllocateObject or HelperRole.AllocateArray or HelperRole.Box
 				=> use.SlotAddresses == 0 && use.OtherMetadata == 0 && use.OtherConstants == 0,
+			HelperRole.GetTypeObject => use.SlotAddresses == 0 && use.Classes == 0 && use.OtherConstants == 0,
 			HelperRole.WriteBarrier => use.StoredAddresses > 0 && use.SlotAddresses == 0 && use.Classes == 0 && use.OtherMetadata == 0 && use.OtherConstants == 0,
 			_ => true,
 		};

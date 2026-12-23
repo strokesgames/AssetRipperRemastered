@@ -31,6 +31,15 @@ internal sealed class SyntheticImage : INativeImage
 	}
 
 	/// <summary>
+	/// Adds code, or replaces what was there.
+	/// </summary>
+	public void Replace(ulong address, byte[] bytes)
+	{
+		segments.RemoveAll(s => s.Address == address);
+		Add(address, bytes, true);
+	}
+
+	/// <summary>
 	/// Fills memory with zeros.
 	/// </summary>
 	public void Clear(ulong address, int length)

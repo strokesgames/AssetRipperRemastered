@@ -51,6 +51,21 @@ internal class InterfaceLookupTests
 	}
 
 	/// <summary>
+	/// The number of the first method has a sign since Unity 2020, and is never negative.
+	/// </summary>
+	[Test]
+	public async Task TheStartOfAnInterfaceCanBeWidenedWithoutASign()
+	{
+		LiftedMethod lifted = android.Lift("Unit", "Enlist", c => CallInline(c, new Search() { IsUnsigned = true }));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks[0].Effects.Single().Method!.ToString()).IsEqualTo(walk.ToString());
+			await Assert.That(android.FindReason("Unit", "Enlist", c => CallInline(c, new Search() { IsUnsigned = true, Table = 312 + 16 }))).IsNotNull().Because("the entry is another one");
+		}
+	}
+
+	/// <summary>
 	/// The entry must be the one of the interface that the element has, for the same object and the same method on both ways.
 	/// </summary>
 	[Test]
@@ -205,7 +220,14 @@ internal class InterfaceLookupTests
 		c.call(search.SlowPath);
 		c.jmp(end);
 		c.Label(ref found);
-		c.movsxd(rcx, __dword_ptr[rdx + rbx + search.StartOffset]);
+		if (search.IsUnsigned)
+		{
+			c.mov(ecx, __dword_ptr[rdx + rbx + search.StartOffset]);
+		}
+		else
+		{
+			c.movsxd(rcx, __dword_ptr[rdx + rbx + search.StartOffset]);
+		}
 		c.shl(rcx, search.EntryShift);
 		c.add(rax, rcx);
 		c.add(rax, search.Table + (Slot * 16));
@@ -317,6 +339,7 @@ internal class InterfaceLookupTests
 		public int Table { get; init; } = 312;
 		public byte EntryShift { get; init; } = 4;
 		public int StartOffset { get; init; } = 8;
+		public bool IsUnsigned { get; init; }
 		public bool UsesOtherObject { get; init; }
 		public bool SkipsComparison { get; init; }
 		public bool IsInverted { get; init; }

@@ -252,6 +252,80 @@ internal class TypeTestLiftingTests
 	}
 
 	/// <summary>
+	/// <c>return x as Unit;</c>, where the result of the test is a number in the register that had the depth of the class.
+	/// </summary>
+	[Test]
+	[Arguments(1, 0)]
+	[Arguments(0, 1)]
+	public async Task ATestCanGoThroughANumber(int whenRight, int whenWrong)
+	{
+		LiftedMethod lifted = Lift(Game.Unit, c =>
+		{
+			Label isDone = c.CreateLabel();
+			TestToNumber(c, whenRight, whenWrong, isDone);
+			c.xor(eax, eax);
+			c.test(r8b, r8b);
+			c.cmovne(rax, rcx);
+			c.add(rsp, 0x28);
+			c.ret();
+			c.Label(ref isDone);
+			c.xor(eax, eax);
+			c.add(rsp, 0x28);
+			c.ret();
+		});
+		Term isUnit = Terms.IsInstance(Self, Game.Unit);
+		LiftedBlock whenObject = lifted.Blocks[lifted.Blocks[0].Exit.Edges.Select(e => e.Target).Single(t => lifted.Blocks[t].KnownNonNull.Contains(Self))];
+
+		await Assert.That(whenObject.Exit.Value).IsSameReferenceAs(whenRight == 1 ? Terms.IfThenElse(isUnit, Self, Terms.Null()) : Terms.IfThenElse(isUnit, Terms.Null(), Self));
+	}
+
+	/// <summary>
+	/// <c>return x is Unit ? 5 : x == null ? 1 : 0;</c>, where the last comparison is before the branch that two ways take.
+	/// </summary>
+	[Test]
+	public async Task AComparisonIsKnownWhereTwoWaysMeetIfBothHaveMadeIt()
+	{
+		LiftedMethod Assemble(bool isSame)
+		{
+			return Lift(Game.Int32, c =>
+			{
+				Label isDone = c.CreateLabel();
+				Label isOther = c.CreateLabel();
+				TestToNumber(c, 1, 0, isDone);
+				c.test(r8b, r8b);
+				c.je(isOther);
+				c.mov(eax, 5);
+				c.add(rsp, 0x28);
+				c.ret();
+				c.Label(ref isOther);
+				if (isSame)
+				{
+					c.test(rcx, rcx);
+				}
+				else
+				{
+					c.cmp(rcx, 1);
+				}
+				c.Label(ref isDone);
+				c.mov(eax, 0);
+				c.sete(al);
+				c.add(rsp, 0x28);
+				c.ret();
+			});
+		}
+
+		LiftedMethod lifted = Assemble(true);
+		LiftedBlock last = lifted.Blocks.Single(b => b.Exit.Kind is BlockExitKind.Return && !b.Exit.Value!.IsConstant);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks[0].Exit.Value).IsSameReferenceAs(Terms.IsInstance(Self, Game.Unit));
+			await Assert.That(last.Exit.Value).IsSameReferenceAs(Terms.ZeroExtend(Terms.IsZero(Self), 32));
+			await Assert.That(() => Assemble(false)).Throws<StubException>().Because("the two ways have compared something else");
+		}
+	}
+
+	/// <summary>
 	/// <c>return x as Unit;</c>, where only the depths are compared with a branch.
 	/// </summary>
 	[Test]
@@ -479,6 +553,28 @@ internal class TypeTestLiftingTests
 		c.Label(ref isOther);
 		c.call(harness.Binary.GetHelper(exception));
 		c.int3();
+	}
+
+	/// <summary>
+	/// Sets the lowest byte of r8 to one number for an instance and to another one for other objects, and jumps to a label for null.
+	/// </summary>
+	private void TestToNumber(Assembler c, int whenRight, int whenWrong, Label isNull)
+	{
+		Label isOther = c.CreateLabel();
+		Label isTested = c.CreateLabel();
+		c.sub(rsp, 0x28);
+		c.mov(__qword_ptr[rsp + 0x30], rcx);
+		harness.LoadMetadata(c, [Game.Unit]);
+		c.mov(rcx, __qword_ptr[rsp + 0x30]);
+		LifterHarness.LoadGlobal(c, rdx, harness.Binary.GetSlot(Game.Unit));
+		c.test(rcx, rcx);
+		c.je(isNull);
+		CompareAncestors(c, isOther);
+		c.mov(r8b, (sbyte)whenRight);
+		c.jmp(isTested);
+		c.Label(ref isOther);
+		c.mov(r8b, (sbyte)whenWrong);
+		c.Label(ref isTested);
 	}
 
 	private static void CompareAncestors(Assembler c, Label isOther, int table = Hierarchy)

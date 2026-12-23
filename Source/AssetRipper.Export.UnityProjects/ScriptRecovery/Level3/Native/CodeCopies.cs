@@ -44,8 +44,8 @@ internal sealed class CodeCopies
 		this.services = services;
 		this.limits = limits with { Instructions = MaximumInstructions };
 		functions = new FunctionReader(services.Image, unwindTable, limits);
+		// All threads can wait for this at once, so it must not need any of them.
 		methodsByKey = new Lazy<ILookup<int, ulong>>(() => services.Methods.Addresses
-			.AsParallel().AsOrdered()
 			.Select(a => (Address: a, Key: GetKey(a)))
 			.Where(m => m.Key is not null)
 			.ToLookup(m => m.Key!.Value, m => m.Address));

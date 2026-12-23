@@ -198,6 +198,39 @@ internal class ArrayLiftingTests
 	}
 
 	/// <summary>
+	/// Unity 2019 creates the exception for an index first, too.
+	/// </summary>
+	[Test]
+	public async Task TheExceptionOfAnIndexCanBeCreatedFirst()
+	{
+		ManagedMethod method = AddMethod("ReadOne", Game.Int32, Game.Model.GetArrayType(Game.Int32), Game.Int32);
+
+		void Assemble(Assembler c, HelperRole create, bool isThrown)
+		{
+			ReadElement(c, () => c.movsxd(rax, edx), () => c.mov(eax, __dword_ptr[rcx + rax * 4 + 0x20]), () =>
+			{
+				c.call(harness.Binary.GetHelper(create));
+				if (isThrown)
+				{
+					c.mov(rcx, rax);
+				}
+				c.xor(edx, edx);
+				c.call(harness.Binary.GetHelper(HelperRole.Throw));
+			});
+		}
+
+		LiftedMethod lifted = Lift(method, c => Assemble(c, HelperRole.CreateIndexOutOfRange, true));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks.Length).IsEqualTo(1);
+			await Assert.That(lifted.Blocks[0].Effects[1].Exception).IsEqualTo(RuntimeException.IndexOutOfRange);
+			await Assert.That(FindReason(method, c => Assemble(c, HelperRole.CreateArrayTypeMismatch, true))).IsNotNull().Because("another exception is thrown");
+			await Assert.That(FindReason(method, c => Assemble(c, HelperRole.CreateIndexOutOfRange, false))).IsNotNull().Because("something else is thrown");
+		}
+	}
+
+	/// <summary>
 	/// The generated code has no helper that throws this exception. It creates the object and throws that.
 	/// </summary>
 	[Test]
@@ -283,7 +316,7 @@ internal class ArrayLiftingTests
 	/// </summary>
 	[Test]
 	[Arguments(0, null)]
-	[Arguments(1, StubReason.UnknownNativeFunction)]
+	[Arguments(1, null)]
 	[Arguments(2, StubReason.UnknownNativeFunction)]
 	public async Task AStoreCanBeInAFunctionOfItsOwn(int problem, StubReason? reason)
 	{
@@ -298,7 +331,7 @@ internal class ArrayLiftingTests
 			c.jae(isOutside);
 			if (problem == 1)
 			{
-				// A branch of the function is no idiom.
+				// A branch of the function is no idiom, so the code of the function gets into the method.
 				c.test(r8d, r8d);
 				c.je(isZero);
 				c.inc(r8d);
@@ -349,6 +382,13 @@ internal class ArrayLiftingTests
 		}
 		LiftedMethod lifted = Lift(method, Assemble);
 		Term array = Terms.Argument(0, numbers);
+		if (problem == 1)
+		{
+			await Assert.That(lifted.Blocks[0].Exit.Value).IsSameReferenceAs(Terms.IsZero(Terms.Argument(1, Game.Int32)));
+			await Assert.That(lifted.Blocks[0].Effects.Select(e => e.Kind).SequenceEqual([EffectKind.NullCheck, EffectKind.ThrowIf])).IsTrue();
+			await Assert.That(lifted.Blocks[^1].Effects.Single().Kind).IsEqualTo(EffectKind.Store);
+			return;
+		}
 		EffectRecorder expected = new(Terms, 0, [], []);
 		expected.CheckNotNull(0, array);
 		expected.CheckIndex(0, array, Terms.Argument(1, Game.Int32));
@@ -554,7 +594,7 @@ internal class ArrayLiftingTests
 		Throw(c, isNull, isOutside);
 	}
 
-	private void ReadElement(Assembler c, Action widen, Action read)
+	private void ReadElement(Assembler c, Action widen, Action read, Action? fail = null)
 	{
 		Label isNull = c.CreateLabel();
 		Label isOutside = c.CreateLabel();
@@ -567,16 +607,23 @@ internal class ArrayLiftingTests
 		read();
 		c.add(rsp, 0x28);
 		c.ret();
-		Throw(c, isNull, isOutside);
+		Throw(c, isNull, isOutside, fail);
 	}
 
-	private void Throw(Assembler c, Label isNull, Label isOutside)
+	private void Throw(Assembler c, Label isNull, Label isOutside, Action? fail = null)
 	{
 		c.Label(ref isNull);
 		c.call(harness.Binary.GetHelper(HelperRole.ThrowNullReference));
 		c.int3();
 		c.Label(ref isOutside);
-		c.call(harness.Binary.GetHelper(HelperRole.ThrowIndexOutOfRange));
+		if (fail is null)
+		{
+			c.call(harness.Binary.GetHelper(HelperRole.ThrowIndexOutOfRange));
+		}
+		else
+		{
+			fail();
+		}
 		c.int3();
 	}
 

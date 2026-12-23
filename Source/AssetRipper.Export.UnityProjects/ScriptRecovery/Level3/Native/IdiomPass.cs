@@ -27,7 +27,14 @@ internal sealed class IdiomPass
 	private readonly EffectRecorder recorder;
 	private readonly ThrowBlocks throwBlocks;
 	private readonly IReadOnlySet<Term> zeros;
+	private readonly List<Term> decided = [];
 	private int count;
+
+	/// <summary>
+	/// The conditions and references about which something was known that decided how the block goes on. Nothing else in the block shows
+	/// that it needs them.
+	/// </summary>
+	public IReadOnlyList<Term> Decided => decided;
 
 	/// <summary>
 	/// Prepares a block.
@@ -74,7 +81,12 @@ internal sealed class IdiomPass
 			throw new StubException(StubReason.PassLimit);
 		}
 		Term condition = branch.GetCondition(terms, state) ?? throw new StubException(StubReason.UnsupportedInstruction, branch.Name);
+		Term original = condition;
 		condition = KnownZeros.Simplify(terms, zeros, condition);
+		if (condition != original)
+		{
+			decided.Add(original);
+		}
 		ulong whenTrue = branch.NearBranchTarget;
 		ulong whenFalse = branch.NextIP;
 		if (whenTrue == whenFalse)
@@ -83,6 +95,7 @@ internal sealed class IdiomPass
 		}
 		if (TryDecide(condition, out bool isTrue))
 		{
+			decided.Add(condition);
 			state.Simplify(SimplifyCast);
 			return BranchResolution.Continue(isTrue ? whenTrue : whenFalse, state);
 		}
@@ -95,6 +108,7 @@ internal sealed class IdiomPass
 			// This is only the first half of a type test.
 			BranchResolution whole = TypeTestRegion.TryRun(services, terms, graph, memory, recorder, throwBlocks, state, condition, whenTrue, whenFalse, (long)branch.IP)
 				?? throw new StubException(StubReason.TypeTest, "comparison of the depths");
+			decided.Add(condition);
 			whole.First.State.Simplify(SimplifyCast);
 			return whole;
 		}
@@ -134,6 +148,7 @@ internal sealed class IdiomPass
 		}
 		if (TypeTestRegion.TryRun(services, terms, graph, memory, recorder, throwBlocks, state, condition, whenTrue, whenFalse, (long)branch.IP) is { } test)
 		{
+			decided.Add(condition);
 			test.First.State.Simplify(SimplifyCast);
 			return test;
 		}

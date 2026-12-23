@@ -94,8 +94,33 @@ internal sealed class BlockAssembly
 		};
 		ulong address = index == 0 ? context.Graph.Address : blocks[index].Address;
 		return entries[index] is { } entry
-			? new LiftedBlock(index, address, [.. entry.Parameters.Select(p => p.Symbol)], entry.NonNull, entry.InitializedClasses, [.. evaluators[index].Effects], exit, [.. entry.Conditions.Where(ImpliedFacts.IsAboutCheck)])
+			? new LiftedBlock(index, address, [.. entry.Parameters.Select(p => p.Symbol)], RemoveTested(entry, entry.NonNull), entry.InitializedClasses, [.. evaluators[index].Effects], exit,
+				RemoveTested(entry, entry.Conditions.Where(ImpliedFacts.IsAboutCheck)))
 			: new LiftedBlock(index, address, [], EntryFacts.GetNonNull(context.Method, terms), EntryFacts.GetInitializedClasses(context.Method), [.. evaluators[index].Effects], exit);
+	}
+
+	/// <summary>
+	/// Leaves out what is known about values that the finished block does not have.
+	/// </summary>
+	private static ImmutableArray<Term> RemoveTested(BlockEntry entry, IEnumerable<Term> facts)
+	{
+		// Terms share their parts, so the answer for each of them is kept.
+		Dictionary<Term, bool> known = [];
+		foreach (BlockParameter parameter in entry.Tested)
+		{
+			known.Add(parameter.Symbol, true);
+		}
+		return known.Count == 0 ? [.. facts] : [.. facts.Where(f => !IsTested(f))];
+
+		bool IsTested(Term term)
+		{
+			if (!known.TryGetValue(term, out bool result))
+			{
+				result = term.Arguments.Any(IsTested);
+				known.Add(term, result);
+			}
+			return result;
+		}
 	}
 
 	/// <summary>
@@ -113,6 +138,12 @@ internal sealed class BlockAssembly
 		{
 			ValueRules.CheckExpressible(arguments[i]);
 			values.Add(entry.Parameters[i].Symbol, arguments[i]);
+		}
+		foreach (BlockParameter tested in entry.Tested)
+		{
+			Term value = tested.GetArgument(terms, edge.State);
+			ValueRules.CheckExpressible(value);
+			values.Add(tested.Symbol, value);
 		}
 		bool holds = entry.Flags is ComparisonFlags.None || entry.Flags == way.Flags || (entry.Flags is ComparisonFlags.IntegersWithoutCarry && way.Flags is ComparisonFlags.Integers);
 		holds = holds

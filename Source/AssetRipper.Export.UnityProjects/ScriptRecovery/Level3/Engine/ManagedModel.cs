@@ -22,6 +22,8 @@ internal sealed class ManagedModel
 	private readonly ConcurrentDictionary<MethodKey, ManagedMethod> methods = new();
 	private readonly ConcurrentDictionary<GenericParameter, ManagedType> sharedParameters = new();
 	private readonly ConcurrentDictionary<GenericParameter, ManagedType> unknownParameters = new();
+	private readonly Lazy<ManagedMethod?> getTypeFromHandle;
+	private readonly Lazy<MethodDefinition?> compareExchange;
 
 	/// <summary>
 	/// The context that resolves references between the assemblies of the game.
@@ -44,6 +46,11 @@ internal sealed class ManagedModel
 	public ManagedType StringType => GetManagedType(Context.CorLibTypeFactory.String);
 
 	/// <summary>
+	/// The method <see cref="Type.GetTypeFromHandle"/>, or null if the core library has none.
+	/// </summary>
+	public ManagedMethod? GetTypeFromHandle => getTypeFromHandle.Value;
+
+	/// <summary>
 	/// The methods that compute with floating-point numbers.
 	/// </summary>
 	public NumberMethods NumberMethods { get; }
@@ -52,6 +59,26 @@ internal sealed class ManagedModel
 	{
 		Context = context;
 		NumberMethods = new NumberMethods(this);
+		getTypeFromHandle = new Lazy<ManagedMethod?>(() => FindStaticMethod("System", nameof(Type), nameof(Type.GetTypeFromHandle), 1, 0) is { } method ? GetManagedMethod(method) : null);
+		compareExchange = new Lazy<MethodDefinition?>(() => FindStaticMethod("System.Threading", nameof(Interlocked), nameof(Interlocked.CompareExchange), 3, 1));
+	}
+
+	/// <summary>
+	/// The method <see cref="Interlocked.CompareExchange{T}(ref T, T, T)"/> for a type, or null if the core library has none.
+	/// </summary>
+	public ManagedMethod? GetCompareExchange(ManagedType type)
+	{
+		return compareExchange.Value is { } method ? GetManagedMethod(GetManagedType(method.DeclaringType!), method, [type]) : null;
+	}
+
+	/// <summary>
+	/// The only static method of the core library with a name and a number of parameters and generic parameters, or null.
+	/// </summary>
+	private MethodDefinition? FindStaticMethod(string space, string type, string name, int parameters, int genericParameters)
+	{
+		TypeDefinition? owner = ObjectType.Definition!.DeclaringModule!.TopLevelTypes.FirstOrDefault(t => t.Namespace?.Value == space && t.Name?.Value == type);
+		MethodDefinition[] found = [.. (owner?.Methods ?? []).Where(m => m.Name == name && m.IsStatic && m.Parameters.Count == parameters && m.GenericParameters.Count == genericParameters)];
+		return found is [MethodDefinition only] ? only : null;
 	}
 
 	/// <summary>
