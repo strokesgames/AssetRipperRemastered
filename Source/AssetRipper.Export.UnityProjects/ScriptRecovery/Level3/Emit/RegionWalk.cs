@@ -19,8 +19,9 @@ internal sealed class RegionWalk
 	private readonly int start;
 	private readonly EffectRecorder recorder;
 	private EffectRecorder original;
-	private readonly HashSet<int> passed = [];
-	private Dictionary<Term, Term> values = [];
+	private readonly HashSet<int> passed;
+	private readonly List<RegionWalk> stops = [];
+	private Dictionary<Term, Term> values;
 
 	/// <summary>
 	/// The block in which the walk is.
@@ -37,11 +38,19 @@ internal sealed class RegionWalk
 	/// </summary>
 	public int BlockCount { get; private set; }
 
+	/// <summary>
+	/// Every place where the walk could have ended, the last one first. It was at each of them after the callee had done everything, but
+	/// the path knew how to go on.
+	/// </summary>
+	public IEnumerable<RegionWalk> Stops => Enumerable.Reverse(stops).Prepend(this);
+
 	/// <param name="method">The method.</param>
 	/// <param name="start">The number of the block where the walk begins.</param>
 	/// <param name="conditions">What is known on the path.</param>
 	public RegionWalk(LiftedMethod method, int start, PathConditions conditions)
 	{
+		passed = [];
+		values = [];
 		this.method = method;
 		this.start = start;
 		this.conditions = conditions;
@@ -49,6 +58,23 @@ internal sealed class RegionWalk
 		Block = method.Blocks[start];
 		recorder = CreateRecorder(Block);
 		original = CreateRecorder(Block);
+	}
+
+	/// <summary>
+	/// Remembers where another walk is.
+	/// </summary>
+	private RegionWalk(RegionWalk other)
+	{
+		method = other.method;
+		terms = other.terms;
+		conditions = other.conditions;
+		recorder = other.recorder;
+		original = other.original;
+		passed = [.. other.passed];
+		values = new Dictionary<Term, Term>(other.values);
+		Block = other.Block;
+		Effect = other.Effect;
+		BlockCount = other.BlockCount;
 	}
 
 	/// <summary>
@@ -91,6 +117,10 @@ internal sealed class RegionWalk
 				return false;
 			}
 			Enter(edge);
+			if (matched == effects.Count)
+			{
+				stops.Add(new RegionWalk(this));
+			}
 		}
 	}
 
@@ -116,6 +146,22 @@ internal sealed class RegionWalk
 	public Term Resolve(Term term)
 	{
 		return conditions.Apply(Substitute(term));
+	}
+
+	/// <summary>
+	/// Whether a value from the block where the walk began is null on the path.
+	/// </summary>
+	public bool IsNull(Term value)
+	{
+		return conditions.Apply(terms.IsZero(value)) is { IsConstant: true, IsZero: false };
+	}
+
+	/// <summary>
+	/// The reference that the next effect checks for null, in the terms of the block where the walk began. Null if it does something else.
+	/// </summary>
+	public Term? FindCheckedReference()
+	{
+		return Effect < Block.Effects.Length && Block.Effects[Effect] is { Kind: EffectKind.NullCheck } check ? Substitute(check.Arguments[0]) : null;
 	}
 
 	/// <summary>

@@ -11,7 +11,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 /// The order counts, with one exception: null checks that directly follow each other throw the same exception from the same state,
 /// so it does not matter which one comes first. A check that cannot fail on the path does not count at all, for example that of
 /// <c>(b ? x : y)</c> on a path where <c>b</c> holds and <c>x</c> has been checked. Once an object has passed a type test, whatever comes
-/// later knows its type.
+/// later knows its type. On a path where a reference is null, its check throws, and whatever comes later never happens.
 /// </remarks>
 internal static class EffectComparer
 {
@@ -31,11 +31,13 @@ internal static class EffectComparer
 	/// </summary>
 	/// <inheritdoc cref="FindDifference"/>
 	/// <param name="nonNull">The references that are not null before the first effect, or null if none are known.</param>
-	public static EffectComparison Compare(PathConditions conditions, IReadOnlyList<Effect> expected, IReadOnlyList<Effect> actual, IEnumerable<Term>? nonNull = null)
+	/// <param name="endsAtException">Whether an exception ends the method, so that nothing counts behind a null check that always fails on
+	/// the path. If a handler can catch it, what the code does there has to be compared as usual.</param>
+	public static EffectComparison Compare(PathConditions conditions, IReadOnlyList<Effect> expected, IReadOnlyList<Effect> actual, IEnumerable<Term>? nonNull = null, bool endsAtException = false)
 	{
 		ImmutableArray<Term> known = [.. nonNull ?? []];
-		List<KnownEffect> a = Simplify(conditions, expected, known);
-		List<KnownEffect> b = Simplify(conditions, actual, known);
+		List<KnownEffect> a = Simplify(conditions, expected, known, endsAtException, out bool hasThrownInA);
+		List<KnownEffect> b = Simplify(conditions, actual, known, endsAtException, out bool hasThrownInB);
 		HashSet<(ExceptionWay?, ExceptionWay?)> ways = [];
 		int i = 0;
 		int j = 0;
@@ -74,20 +76,26 @@ internal static class EffectComparer
 		}
 		return j < b.Count
 			? new EffectComparison($"{b[j]} is not in the machine code", true, a.Count)
-			: new EffectComparison(null, false, a.Count) { Ways = ways };
+			: new EffectComparison(null, false, a.Count, hasThrownInA && hasThrownInB) { Ways = ways };
 	}
 
 	/// <summary>
 	/// Applies the conditions and leaves out what does nothing then.
 	/// </summary>
-	private static List<KnownEffect> Simplify(PathConditions conditions, IReadOnlyList<Effect> effects, ImmutableArray<Term> nonNull)
+	/// <param name="hasThrown">Whether the last null checks have one that always fails on the path. What came later is left out.</param>
+	private static List<KnownEffect> Simplify(PathConditions conditions, IReadOnlyList<Effect> effects, ImmutableArray<Term> nonNull, bool endsAtException, out bool hasThrown)
 	{
+		hasThrown = false;
 		HashSet<Term> @checked = [.. nonNull];
 		List<KnownEffect> result = [];
 		PathConditions original = conditions;
 		List<Term> refuted = [];
 		foreach (Effect effect in effects)
 		{
+			if (hasThrown && effect.Kind is not EffectKind.NullCheck)
+			{
+				break;
+			}
 			ImmutableArray<Term> arguments = [.. effect.Arguments.Select(conditions.Apply)];
 			bool isNothing = effect.Kind switch
 			{
@@ -103,6 +111,8 @@ internal static class EffectComparer
 			if (!isNothing)
 			{
 				result.Add(new KnownEffect(effect, arguments));
+				// One side can have the constant null where the other one has a value that is only null on this path, so there is no difference.
+				hasThrown |= endsAtException && effect.Kind is EffectKind.NullCheck && arguments[0].IsZero;
 			}
 			conditions = Learn(original, conditions, effect);
 		}

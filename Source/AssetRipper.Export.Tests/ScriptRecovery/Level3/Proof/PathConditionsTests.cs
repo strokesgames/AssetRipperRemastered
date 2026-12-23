@@ -94,6 +94,33 @@ internal class PathConditionsTests
 		}
 	}
 
+	/// <summary>
+	/// The order in which a path learns things makes no difference.
+	/// </summary>
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public async Task AConstantIsPutIntoTheComparisonsBeforeIt(bool areEqual)
+	{
+		Term x = terms.Unknown(64);
+		Term y = terms.Unknown(64, 1);
+		Term z = terms.Unknown(64, 2);
+		PathConditions conditions = new(terms);
+		conditions.Add(terms.Equal(x, y), areEqual);
+		PathConditions before = conditions.Clone();
+		conditions.Add(terms.IsZero(x), true);
+		PathConditions other = before.Clone();
+		other.Add(terms.IsZero(x), false);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(conditions.Apply(terms.IsZero(y))).IsSameReferenceAs(areEqual ? terms.True : terms.False);
+			await Assert.That(conditions.Apply(terms.IsZero(z)).IsConstant).IsFalse();
+			await Assert.That(before.Apply(terms.IsZero(y)).IsConstant).IsFalse().Because("nothing is known about x");
+			await Assert.That(other.Apply(terms.IsZero(y))).IsNotSameReferenceAs(terms.True).Because("x is not zero, and y can be anything else");
+		}
+	}
+
 	[Test]
 	public async Task PartsOfAConjunctionAreKnownToo()
 	{

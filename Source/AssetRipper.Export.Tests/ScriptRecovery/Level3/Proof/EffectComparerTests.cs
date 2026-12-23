@@ -83,6 +83,50 @@ internal class EffectComparerTests
 		}
 	}
 
+	/// <summary>
+	/// If the first unit is null, its check is the end. Everything before it still counts, and so does which check it is.
+	/// </summary>
+	[Test]
+	public async Task NothingHappensBehindACheckThatAlwaysFails()
+	{
+		PathConditions isNull = new(terms);
+		isNull.Add(terms.IsZero(First), true);
+		Term tested = terms.IfThenElse(terms.IsInstance(First, game.Unit), First, terms.Null());
+		EffectRecorder expected = Record(r =>
+		{
+			Check(r, First);
+			Store(r, Second, 1);
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(CompareWith(isNull, r => { Check(r, First); Store(r, Second, 2); })).IsEqualTo((true, true));
+			await Assert.That(CompareWith(isNull, r => Check(r, First))).IsEqualTo((true, true));
+			await Assert.That(CompareWith(new PathConditions(terms), r => { Check(r, First); Store(r, Second, 2); })).IsEqualTo((false, false)).Because("it need not be null");
+			await Assert.That(CompareWith(isNull, r => { Store(r, Second, 1); Check(r, First); })).IsEqualTo((false, false)).Because("the store comes first");
+			await Assert.That(CompareWith(isNull, r => { Check(r, Second); Store(r, Second, 1); })).IsEqualTo((false, false)).Because("the other one need not be null");
+			await Assert.That(CompareWith(isNull, r => Store(r, Second, 1))).IsEqualTo((false, false)).Because("nothing throws");
+			await Assert.That(CompareWith(isNull, r => r.ThrowIf(0, terms.IsZero(First), RuntimeException.IndexOutOfRange))).IsEqualTo((false, false)).Because("it is another exception");
+			await Assert.That(CompareWith(isNull, r => { r.CheckNotNull(0, terms.Null()); Store(r, Second, 2); })).IsEqualTo((true, true)).Because("the compiler has put the null there");
+			await Assert.That(CompareWith(isNull, r => { r.CheckNotNull(0, tested); Store(r, Second, 2); })).IsEqualTo((true, true)).Because("a test of the type leaves null");
+			await Assert.That(CompareWith(new PathConditions(terms), r => { r.CheckNotNull(0, terms.Null()); Store(r, Second, 1); })).IsEqualTo((false, false)).Because("only one side always throws");
+			await Assert.That(CompareWith(isNull, r => { Check(r, First); Store(r, Second, 2); }, false)).IsEqualTo((false, false)).Because("a handler can go on");
+		}
+
+		(bool IsSame, bool HasThrown) CompareWith(PathConditions conditions, Action<EffectRecorder> actual, bool endsAtException = true)
+		{
+			EffectComparison comparison = EffectComparer.Compare(conditions, expected.Effects, Record(actual).Effects, null, endsAtException);
+			return (comparison.Difference is null, comparison.HasThrown);
+		}
+
+		EffectRecorder Record(Action<EffectRecorder> record)
+		{
+			EffectRecorder recorder = new(terms, 0, [], []);
+			record(recorder);
+			return recorder;
+		}
+	}
+
 	[Test]
 	public async Task AMissingOrAdditionalEffectIsNamed()
 	{

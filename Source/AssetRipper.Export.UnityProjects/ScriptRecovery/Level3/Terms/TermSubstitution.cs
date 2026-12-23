@@ -52,6 +52,14 @@ internal sealed class TermSubstitution
 	}
 
 	/// <summary>
+	/// Whether exactly this term is replaced.
+	/// </summary>
+	public bool Contains(Term term)
+	{
+		return replacements.ContainsKey(term);
+	}
+
+	/// <summary>
 	/// Replaces a term from now on, wherever it occurs.
 	/// </summary>
 	/// <param name="term">The term.</param>

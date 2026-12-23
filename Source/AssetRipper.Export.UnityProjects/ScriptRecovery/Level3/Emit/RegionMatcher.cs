@@ -124,6 +124,10 @@ internal sealed class RegionMatcher
 	/// Tries the arguments that the code shows. The compiler has left out everything that depends on a constant argument, and that is
 	/// mostly null, so one argument after the other is null in more attempts, the last one first.
 	/// </summary>
+	/// <remarks>
+	/// It has also left out the null check of an argument that is not null there. What looks like that check can then be about the other
+	/// argument of a comparison, so both ways to see it get an attempt.
+	/// </remarks>
 	private InlinedRegion? Find(int start, HiddenMember hidden)
 	{
 		for (int missing = Target.ArgumentTypes.Length; missing >= (Target.HasThis ? 1 : 0); missing--)
@@ -133,25 +137,50 @@ internal sealed class RegionMatcher
 			{
 				continue;
 			}
+			ArgumentFinder finder = CreateFinder(isNull ? missing : null);
+			finder.IsCautious = true;
+			Compare(finder, callee.Method.Blocks[0], block, start, [], []);
+			finder.IsCautious = false;
+			if (Try(finder) is { } found)
+			{
+				return found;
+			}
+			if (finder.Exchangeable is not { } pair)
+			{
+				continue;
+			}
+			foreach ((Term a, Term b) in ((Term, Term)[])[(pair.A, pair.B), (pair.B, pair.A)])
+			{
+				ArgumentFinder other = CreateFinder(isNull ? missing : null);
+				other.Set(pair.First, a);
+				other.Set(pair.Second, b);
+				if (Try(other) is { } exchanged)
+				{
+					return exchanged;
+				}
+			}
+		}
+		return null;
+
+		ArgumentFinder CreateFinder(int? nullArgument)
+		{
 			ArgumentFinder finder = new(terms, callee);
 			if (hidden.Constructed is not null)
 			{
 				finder.Set(0, hidden.Constructed);
 			}
-			if (isNull)
+			if (nullArgument is { } index)
 			{
-				finder.Set(missing, terms.Constant(UInt128.Zero, 64));
+				finder.Set(index, terms.Constant(UInt128.Zero, 64));
 			}
-			finder.IsCautious = true;
-			Compare(finder, callee.Method.Blocks[0], block, start, [], []);
-			finder.IsCautious = false;
-			Compare(finder, callee.Method.Blocks[0], block, start, [], []);
-			if (finder.IsComplete && Replace(finder.Arguments, finder.Variables, start, hidden) is { } found)
-			{
-				return found;
-			}
+			return finder;
 		}
-		return null;
+
+		InlinedRegion? Try(ArgumentFinder finder)
+		{
+			Compare(finder, callee.Method.Blocks[0], block, start, [], []);
+			return finder.IsComplete ? Replace(finder.Arguments, finder.Variables, start, hidden) : null;
+		}
 	}
 
 	/// <summary>
@@ -246,7 +275,7 @@ internal sealed class RegionMatcher
 		bool isQuiet = true;
 		bool isFound = false;
 		int blockCount = 0;
-		IlPaths paths = new(terms, block.KnownConditions, MaximumPathCount);
+		IlPaths paths = new(terms, PathConditions.CreateInitial(terms, block.KnownConditions, before.KnownNonNull), MaximumPathCount);
 		while (paths.MoveNext())
 		{
 			EffectRecorder recorder = Repeat(start);
@@ -278,13 +307,33 @@ internal sealed class RegionMatcher
 				return null;
 			}
 		}
-		if (ends.Count == 0 || !(isFound || hidden.Member is ManagedType || hidden.Constructed is not null))
+		bool isAnywhere = hidden.Member is ManagedType || hidden.Constructed is not null;
+		if (ends.Count == 0 || !(isFound || isAnywhere))
 		{
 			return null;
 		}
+		if (Join(ends, blockCount) is { } region)
+		{
+			return region;
+		}
+		return RegionEnd.FindMeetings(ends) is { } meetings && (isAnywhere || meetings.Exists(e => e.Walk.HasPassed(hidden)))
+			? Join(meetings, meetings.Max(e => e.Walk.BlockCount))
+			: null;
+
+		InlinedRegion? Join(List<(RegionWalk Walk, Term? Value)> paths, int count)
+		{
+			return PutCall(arguments, frames, start, before, isValue ? CalleeEvidence.InlinedValue : CalleeEvidence.InlinedCode, isQuiet, paths, count);
+		}
+	}
+
+	/// <summary>
+	/// Puts the call into the caller if all paths behind it come together again.
+	/// </summary>
+	private InlinedRegion? PutCall(ImmutableArray<Term> arguments, ImmutableArray<CalleeFrame> frames, int start, EffectRecorder before, CalleeEvidence evidence, bool isQuiet, List<(RegionWalk Walk, Term? Value)> ends, int blockCount)
+	{
 		EffectRecorder changed = Repeat(start);
 		long origin = start < block.Effects.Length ? block.Effects[start].Origin : (long)block.Address;
-		Term? result = changed.Call(origin, Target, arguments, isValue ? CalleeEvidence.InlinedValue : CalleeEvidence.InlinedCode, frames, isQuiet);
+		Term? result = changed.Call(origin, Target, arguments, evidence, frames, isQuiet);
 		RegionEnd region = new(method, block, before, changed, result);
 		if (region.Join(ends) is not { } joined)
 		{
@@ -292,7 +341,15 @@ internal sealed class RegionMatcher
 		}
 		LiftedBlock call = new(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, [.. changed.Effects], joined.Exit, block.KnownConditions) { Exception = block.Exception, Handler = block.Handler };
 		LiftedMethod restored = new(method.Method, terms, method.Variables, UnusedBlocks.Clear(method.Blocks.SetItem(block.Index, call)), method.Types);
-		return new InlinedRegion(restored, callee, blockCount, arguments.Length, joined.IsDirect);
+		return new InlinedRegion(restored, callee, blockCount, arguments.Length, joined.IsDirect, Target.HasThis && IsCheckedBefore(start, arguments[0]));
+	}
+
+	/// <summary>
+	/// Whether a reference is checked right before a position, at most with other null checks in between.
+	/// </summary>
+	private bool IsCheckedBefore(int position, Term reference)
+	{
+		return block.Effects.Take(position).Reverse().TakeWhile(e => e.Kind is EffectKind.NullCheck).Any(e => e.Arguments[0] == reference);
 	}
 
 	private bool CanCall(EffectRecorder recorder, ImmutableArray<Term> arguments)

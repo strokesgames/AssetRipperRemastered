@@ -101,7 +101,10 @@ internal sealed class BodyProof
 		}
 		foreach (CutPoint start in witness.CutPoints)
 		{
-			IlPaths paths = new(terms, method.Blocks[start.Block].KnownConditions);
+			// The code of a call that the machine code does not have can test a reference of which the machine code knows that it is not null.
+			// Whatever a block knows is shown wherever the machine code enters it.
+			LiftedBlock block = method.Blocks[start.Block];
+			IlPaths paths = new(terms, inlinedCalls.Count == 0 ? block.KnownConditions : PathConditions.CreateInitial(terms, block.KnownConditions, block.KnownNonNull));
 			while (paths.MoveNext())
 			{
 				if (CheckPath(start, paths, cutPoints) is { } problem)
@@ -154,6 +157,11 @@ internal sealed class BodyProof
 		if (FindWrongHandler(paths.Conditions, walk, exit) is { } handlerProblem)
 		{
 			return handlerProblem;
+		}
+		if (walk.HasThrown)
+		{
+			// There is no exception handler, so this is how the method ends on both sides.
+			return null;
 		}
 		// Both sides have done the same, so what one of them has learned holds for the other one, too.
 		PathConditions conditions = EffectComparer.Learn(paths.Conditions, recorder.Effects);

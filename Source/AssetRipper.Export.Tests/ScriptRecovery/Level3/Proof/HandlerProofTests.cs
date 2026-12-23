@@ -46,6 +46,39 @@ internal class HandlerProofTests
 	}
 
 	/// <summary>
+	/// On the path where the other unit is null, its check ends a method without handlers. If there is one, what comes behind the check
+	/// still has to be the same.
+	/// </summary>
+	[Test]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task ACertainExceptionIsOnlyTheEndWithoutAHandler(bool hasHandler)
+	{
+		ManagedMethod method = game.FindMethod("Unit", "Attack");
+		TermFactory terms = new(EngineLimits.Default);
+		Term self = terms.Argument(0, game.Unit);
+		Term other = terms.Argument(1, game.Unit);
+		LiftedBlock start = new(0, 0, [], [self], [], [.. Record(1)], BlockExit.Return(null));
+		LiftedBlock last = new(1, 0, [], [self], [], [], BlockExit.Return(null)) { Handler = hasHandler ? new BlockEdge(1, []) : null };
+		MachineWalk walk = new(new LiftedMethod(method, terms, [], [start, last]), 0, new CutPointMap([new CutPoint(0, 0, [])]), new IlPaths(terms, [terms.IsZero(other)]), e => false);
+		CheckResult? problem = walk.Run(Record(2), new IlExit(IlExitKind.Return, null, 0));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(walk.HasThrown).IsEqualTo(!hasHandler);
+			await Assert.That(problem?.Obligation).IsEqualTo(hasHandler ? ProofObligation.SameEffects : null);
+		}
+
+		IReadOnlyList<Effect> Record(int health)
+		{
+			EffectRecorder recorder = new(terms, 0, [self], []);
+			recorder.CheckNotNull(0, other);
+			recorder.Store(0, terms.FieldAddress(self, game.FindField("Unit", "health")), game.Int32, terms.Constant((UInt128)health, 32));
+			return recorder.Effects;
+		}
+	}
+
+	/// <summary>
 	/// The engine changes some methods before the checker sees them. A handler that got lost there would make a body without it look right.
 	/// </summary>
 	[Test]

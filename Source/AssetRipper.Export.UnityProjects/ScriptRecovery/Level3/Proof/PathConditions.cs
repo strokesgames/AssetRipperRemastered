@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 
@@ -15,16 +16,34 @@ internal sealed class PathConditions
 	private readonly TermFactory terms;
 	private readonly TermSubstitution replacements;
 
+	/// <summary>
+	/// The comparisons of two values that are not constant, and whether the values are equal.
+	/// </summary>
+	private readonly List<(Term Comparison, bool AreEqual)> comparisons;
+
 	public PathConditions(TermFactory terms)
 	{
 		this.terms = terms;
 		replacements = new TermSubstitution(terms);
+		comparisons = [];
 	}
 
 	private PathConditions(PathConditions other)
 	{
 		terms = other.terms;
 		replacements = other.replacements.Clone();
+		comparisons = [.. other.comparisons];
+	}
+
+	/// <summary>
+	/// The conditions that hold at the start of every path.
+	/// </summary>
+	/// <param name="terms">The factory of the method.</param>
+	/// <param name="conditions">What is known already.</param>
+	/// <param name="nonNull">The references that are not null there.</param>
+	public static ImmutableArray<Term> CreateInitial(TermFactory terms, ImmutableArray<Term> conditions, IEnumerable<Term> nonNull)
+	{
+		return [.. conditions, .. nonNull.OrderBy(r => r.Id).Select(r => terms.Not(terms.IsZero(r))).Where(c => !c.IsConstant)];
 	}
 
 	/// <summary>
@@ -89,7 +108,9 @@ internal sealed class PathConditions
 				break;
 			case TermKind.Equal when value && condition.Arguments[1].IsConstant:
 				replacements.Set(condition.Arguments[0], condition.Arguments[1]);
-				break;
+				replacements.Set(condition, terms.True);
+				ApplyToComparisons(condition.Arguments[0], condition.Arguments[1]);
+				return;
 			case TermKind.Equal when value && ConditionFacts.FindKnownLength(condition) is { } known:
 				Term length = Apply(known.Length);
 				if (!TermSearch.Mentions(length, known.Number))
@@ -110,7 +131,28 @@ internal sealed class PathConditions
 				}
 				break;
 		}
+		if (condition.Kind is TermKind.Equal && !condition.Arguments[1].IsConstant)
+		{
+			comparisons.Add((condition, value));
+		}
 		replacements.Set(condition, value ? terms.True : terms.False);
+	}
+
+	/// <summary>
+	/// Puts a value that is known now into the comparisons that were noted before. If a is not b and a turns out to be null, b is not null.
+	/// </summary>
+	private void ApplyToComparisons(Term value, Term constant)
+	{
+		Dictionary<Term, Term> known = new() { [value] = constant };
+		// What it learns here can be put into the others in turn. It ends because no comparison is noted twice.
+		foreach ((Term comparison, bool result) in comparisons.Where(c => c.Comparison.Arguments.Contains(value)).ToList())
+		{
+			Term changed = terms.Substitute(comparison, known);
+			if (!replacements.Contains(changed))
+			{
+				Add(changed, result);
+			}
+		}
 	}
 
 	/// <summary>

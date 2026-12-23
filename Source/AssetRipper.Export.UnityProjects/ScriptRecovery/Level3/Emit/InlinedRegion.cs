@@ -11,11 +11,13 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// <param name="BlockCount">The number of blocks that the longest way through the code enters.</param>
 /// <param name="ArgumentCount">The number of arguments.</param>
 /// <param name="IsDirect">Whether the caller uses the return value as it is, or goes on in the next block if it is true.</param>
-internal sealed record InlinedRegion(LiftedMethod Method, CalleeMeaning Callee, int BlockCount, int ArgumentCount, bool IsDirect) : IComparable<InlinedRegion>
+/// <param name="ExplainsCheck">Whether the null check right before the code is about the object on which the method is called.</param>
+internal sealed record InlinedRegion(LiftedMethod Method, CalleeMeaning Callee, int BlockCount, int ArgumentCount, bool IsDirect, bool ExplainsCheck) : IComparable<InlinedRegion>
 {
 	/// <summary>
 	/// Whether a call explains more than another one. A comparison is more common in source code than a conversion, and of two opposite
-	/// comparisons the one that needs no negation. An operator is more common than a method that does the same.
+	/// comparisons the one that needs no negation. An operator is more common than a method that does the same, but <c>a == b</c> does not
+	/// check whether a is null and <c>a.Equals(b)</c> does.
 	/// </summary>
 	/// <returns>Zero if nothing makes one of them more likely.</returns>
 	public int CompareTo(InlinedRegion? other)
@@ -25,6 +27,10 @@ internal sealed record InlinedRegion(LiftedMethod Method, CalleeMeaning Callee, 
 			return 1;
 		}
 		int result = BlockCount.CompareTo(other.BlockCount);
+		if (result == 0)
+		{
+			result = ExplainsCheck.CompareTo(other.ExplainsCheck);
+		}
 		if (result == 0)
 		{
 			result = other.IsConversion.CompareTo(IsConversion);

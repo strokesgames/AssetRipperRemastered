@@ -31,6 +31,11 @@ internal sealed class ArgumentFinder
 	public bool IsCautious { get; set; }
 
 	/// <summary>
+	/// The first comparison of two arguments from which it has learned nothing, and the values that the caller compares.
+	/// </summary>
+	public (int First, int Second, Term A, Term B)? Exchangeable { get; private set; }
+
+	/// <summary>
 	/// Whether every argument and every frame variable is known.
 	/// </summary>
 	public bool IsComplete => variables.All(v => v is not null) && Enumerable.Range(0, found.Length).All(i => Get(i) is not null);
@@ -184,6 +189,13 @@ internal sealed class ArgumentFinder
 		{
 			if (IsCautious && original.Arguments.Count(a => IsParameter(a) && GetKnown(a) is null) > 1)
 			{
+				if (original.Arguments is [{ Kind: TermKind.Argument } one, { Kind: TermKind.Argument } other]
+					&& value.Arguments is [Term a, Term b]
+					&& a.Width == one.Width
+					&& b.Width == other.Width)
+				{
+					Exchangeable ??= ((int)one.Value, (int)other.Value, a, b);
+				}
 				return;
 			}
 			List<Term> open = [.. value.Arguments];

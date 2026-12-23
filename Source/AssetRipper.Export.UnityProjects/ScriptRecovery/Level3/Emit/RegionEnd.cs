@@ -77,6 +77,52 @@ internal sealed class RegionEnd
 	}
 
 	/// <summary>
+	/// Finds the places where all paths with the same result meet, if some of them have ended somewhere else.
+	/// </summary>
+	/// <remarks>
+	/// There are two reasons for that. In <c>x == "a" || x == "b"</c>, the path on which x is null knows that both are false, so it goes past
+	/// the start of the second comparison. And if the source uses x behind a comparison, the compiler can merge the check of x into the
+	/// comparison. The path on which x is null then throws the exception before the others are there.
+	/// </remarks>
+	/// <param name="ends">Where each path has ended, and what the callee returns on it.</param>
+	/// <returns>The paths at these places without those that throw there, or null if there is nothing new to try.</returns>
+	public static List<(RegionWalk Walk, Term? Value)>? FindMeetings(List<(RegionWalk Walk, Term? Value)> ends)
+	{
+		List<(RegionWalk Walk, Term? Value)> result = [];
+		foreach (IGrouping<Term?, (RegionWalk Walk, Term? Value)> group in ends.GroupBy(e => e.Value is { IsConstant: true } constant ? constant : null))
+		{
+			ILookup<bool, (RegionWalk Walk, Term? Value)> paths = group.ToLookup(e => e.Walk.FindCheckedReference() is { } reference && e.Walk.IsNull(reference));
+			List<(RegionWalk Walk, Term? Value)> others = [.. paths[false]];
+			if (others.Count == 0 || FindMeeting([.. others.Select(e => e.Walk)], [.. paths[true].Select(e => e.Walk)]) is not { } meeting)
+			{
+				return null;
+			}
+			result.AddRange(meeting.Select((w, i) => (w, others[i].Value)));
+		}
+		return result.Select(e => e.Walk).SequenceEqual(ends.Select(e => e.Walk)) ? null : result;
+	}
+
+	/// <summary>
+	/// The last place where all walks were, at which some others throw because a reference is null.
+	/// </summary>
+	private static List<RegionWalk>? FindMeeting(List<RegionWalk> walks, List<RegionWalk> throwing)
+	{
+		foreach (RegionWalk stop in walks[0].Stops)
+		{
+			if (throwing.Count > 0 && !(stop.FindCheckedReference() is { } reference && throwing.TrueForAll(w => w.IsNull(reference))))
+			{
+				continue;
+			}
+			List<RegionWalk> meeting = [.. walks.Select(w => w.Stops.FirstOrDefault(s => GetPlace(s) == GetPlace(stop))).OfType<RegionWalk>()];
+			if (meeting.Count == walks.Count)
+			{
+				return meeting;
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
 	/// The place where the caller goes on. Compilers copy a return to all the places that lead to it, but it is still the same one.
 	/// </summary>
 	private static (int Block, int Effect, Term? Value) GetPlace(RegionWalk walk)
@@ -87,8 +133,8 @@ internal sealed class RegionEnd
 	}
 
 	/// <summary>
-	/// The return that all paths have directly behind the code, each one in a block of its own, if it returns what the callee returns or a
-	/// value from before the call.
+	/// The return that all paths have directly behind the code, each one in a block of its own, if it returns what the callee returns, the
+	/// opposite of that, or a value from before the call.
 	/// </summary>
 	private BlockExit? FindReturn(List<(RegionWalk Walk, Term? Value)> ends)
 	{
@@ -106,6 +152,14 @@ internal sealed class RegionEnd
 		{
 			isResultUsed = true;
 			return BlockExit.Return(result);
+		}
+		if (result is { Kind: TermKind.ZeroExtend, Arguments: [{ Width: 1 } bit] }
+			&& ends.TrueForAll(e => e.Value is not null)
+			&& ends.Select(e => terms.ZeroExtend(terms.Not(terms.Truncate(e.Value!, 1)), result.Width)).SequenceEqual(returned))
+		{
+			isResultUsed = true;
+			isOppositeUsed = true;
+			return BlockExit.Return(terms.ZeroExtend(terms.Not(bit), result.Width));
 		}
 		Term value = ends[0].Walk.Substitute(values[0]!);
 		bool isCommon = ends.Select((e, i) => e.Walk.Substitute(values[i]!)).All(v => v == value) && !IsForeign(value) && InlinedCodeMatcher.Exist([value], before);

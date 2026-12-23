@@ -35,6 +35,7 @@ internal sealed class MachineWalk
 	private readonly Predicate<Effect> isLeftOut;
 	private readonly EffectRecorder recorder;
 	private readonly ImmutableArray<Term> nonNull;
+	private readonly bool endsAtException;
 	private LiftedBlock block;
 	private TermSubstitution values;
 
@@ -64,6 +65,11 @@ internal sealed class MachineWalk
 	public IReadOnlyCollection<(ExceptionWay? Expected, ExceptionWay? Actual)> Ways { get; private set; } = [];
 
 	/// <summary>
+	/// Whether both sides have ended with the same null check, which always fails on this path.
+	/// </summary>
+	public bool HasThrown { get; private set; }
+
+	/// <summary>
 	/// Prepares a walk for one path.
 	/// </summary>
 	/// <param name="method">The machine code.</param>
@@ -82,6 +88,8 @@ internal sealed class MachineWalk
 		values = new TermSubstitution(terms);
 		block = method.Blocks[start];
 		nonNull = block.KnownNonNull;
+		// A handler can go on after an exception, and the code behind it would not be compared then.
+		endsAtException = !method.Blocks.Any(b => b.Handler is not null);
 		recorder = new EffectRecorder(terms, start, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
 	}
 
@@ -106,12 +114,17 @@ internal sealed class MachineWalk
 				return CheckResult.Rejected(ProofObligation.SameEffects, invalid);
 			}
 			BlockEdge? edge = ChooseEdge();
-			EffectComparison comparison = EffectComparer.Compare(paths.Conditions, recorder.Effects, effects, nonNull);
+			EffectComparison comparison = EffectComparer.Compare(paths.Conditions, recorder.Effects, effects, nonNull, endsAtException);
 			if (comparison.Difference is { } difference && (edge is null || !comparison.IsUnfinished))
 			{
 				return CheckResult.Rejected(ProofObligation.SameEffects, difference);
 			}
 			Ways = comparison.Ways;
+			if (comparison.HasThrown)
+			{
+				HasThrown = true;
+				return null;
+			}
 			if (edge is null)
 			{
 				Result = block.Exit.Value is null ? null : Resolve(block.Exit.Value);

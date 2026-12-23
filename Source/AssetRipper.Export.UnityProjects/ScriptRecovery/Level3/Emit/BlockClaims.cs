@@ -1,3 +1,4 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
@@ -11,6 +12,10 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// <para>
 /// Normally that is the start of every block. If a compiler has moved a null check to an earlier block, the IL still makes it where the
 /// object is used. Between these two places, one side has done more than the other, so nothing can be compared there.
+/// </para>
+/// <para>
+/// The same can happen behind a call that the machine code does not have: if the code of the callee compares a reference with null, the
+/// compiler puts the exception of a later check there.
 /// </para>
 /// <para>
 /// The start of a loop always has to be such a place. So a block that does nothing but checks before a loop is compared at the start of
@@ -71,7 +76,27 @@ internal static class BlockClaims
 				throw new UnusedCheckException(source.Index, first, StubReason.NullCheckWithoutSource, null);
 			}
 		}
+		foreach (LiftedBlock source in order.Select(i => blocks[i].Block))
+		{
+			if (source.Effects is [.., { Evidence: CalleeEvidence.InlinedCode or CalleeEvidence.InlinedValue } call])
+			{
+				foreach (BlockEdge edge in source.Exit.Edges.Where(e => !IsLoop(method, e.Target) && IsPassedToCheck(method, source, call, e)))
+				{
+					claims[edge.Target] = null;
+				}
+			}
+		}
 		return [.. claims.OfType<PlannedClaim>()];
+	}
+
+	/// <summary>
+	/// Whether the first thing that a block does is the null check of an argument of the call before it.
+	/// </summary>
+	private static bool IsPassedToCheck(LiftedMethod method, LiftedBlock source, Effect call, BlockEdge edge)
+	{
+		LiftedBlock target = method.Blocks[edge.Target];
+		return target.Effects is [{ Kind: EffectKind.NullCheck } check, ..]
+			&& call.Arguments.Any(a => FindNames(method.Terms, source, edge, target, a).Contains(check.Arguments[0]));
 	}
 
 	/// <summary>
