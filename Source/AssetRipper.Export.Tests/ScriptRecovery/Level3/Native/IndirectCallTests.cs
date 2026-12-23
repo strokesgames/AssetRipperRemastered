@@ -153,6 +153,7 @@ internal class IndirectCallTests
 			await Refuse(StubReason.VirtualCall, "the MethodInfo that the source names", c => { }, c => c.mov(r8, rdi));
 			await Refuse(StubReason.VirtualCall, "no MethodInfo", c => { }, c => c.xor(r8d, r8d));
 			await Refuse(StubReason.UnknownNativeFunction, "the entry of another method", c => c.mov(rcx, __qword_ptr[rax + Entry + 24]), c => { });
+			await Refuse(StubReason.UnknownNativeFunction, "the two arguments in the other order", c => c.xchg(rcx, rdx), c => { });
 			await Refuse(StubReason.UnknownNativeFunction, "the code instead of the MethodInfo", c => c.mov(rcx, __qword_ptr[rax + Entry]), c => { });
 			await Assert.That(harness.FindReason("Unit", "Enlist", c => CallExchange(c, exchange, false, c => c.mov(rdx, __qword_ptr[rdx]), c => { }))).IsNotNull().Because("it is no method");
 		}

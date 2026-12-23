@@ -96,6 +96,11 @@ internal sealed class CalleeReplay
 	private BlockExitKind? Run(CalleeMeaning callee, ImmutableArray<Term> arguments, IReadOnlyDictionary<int, StructurePlace> places, Predicate<ManagedType> isInitialized, int depth, out Term? value)
 	{
 		value = null;
+		if (callee.Method.Blocks.Any(b => b.Handler is not null || b.Exception is not null))
+		{
+			// Only the way without an exception is done again here.
+			return null;
+		}
 		if (callee.Variables.IsEmpty)
 		{
 			return RunBlocks(callee, arguments, places, isInitialized, [], depth, out value);
