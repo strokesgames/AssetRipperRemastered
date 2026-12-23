@@ -56,6 +56,8 @@ internal class BodyComparerTests
 
 	private MethodDefinition GetHealth => game.FindMethod("Unit", "GetHealth").Definition;
 
+	private MethodDefinition Tick => game.FindMethod("Unit", "Tick").Definition;
+
 	private FieldDefinition Health => game.FindField("Unit", "health").Definition;
 
 	private FieldDefinition Speed => game.FindField("Unit", "speed").Definition;
@@ -411,7 +413,36 @@ internal class BodyComparerTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(result).IsEqualTo(BodyComparison.Different);
-			await Assert.That(detail).IsEqualTo("the original does not call Arena::GetHealthOf(Unit)");
+			await Assert.That(detail).StartsWith("the original does not call Arena::GetHealthOf(Unit)");
+			await Assert.That(BodyComparer.IsSameWithOtherNames(result, detail)).IsTrue();
+		}
+	}
+
+	/// <summary>
+	/// Only the code of the methods can show that another name makes no difference.
+	/// </summary>
+	[Test]
+	public async Task AnotherMethodWithOtherCodeIsNotTheSame()
+	{
+		ManagedMethod other = samples.AddMethod("GetHealthOf", game.Int32, game.Unit);
+		ManagedMethod method = samples.AddMethod("ReadHealth", game.Int32, game.Unit);
+		SetBody(GetHealth, new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, Health), new(CilOpCodes.Ret));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(IsSame(new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, Health), new(CilOpCodes.Ret))).IsTrue();
+			await Assert.That(IsSame(new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, Health), new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Add), new(CilOpCodes.Ret))).IsFalse().Because("the result is another number");
+			await Assert.That(IsSame(new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, Health), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_0), new(CilOpCodes.Stfld, Health), new(CilOpCodes.Ret))).IsFalse().Because("it also changes the unit");
+			await Assert.That(IsSame(new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, Health), new(CilOpCodes.Conv_U1), new(CilOpCodes.Ret))).IsFalse().Because("large numbers lose something");
+		}
+
+		bool IsSame(params CilInstruction[] code)
+		{
+			SetBody(other.Definition, code);
+			(BodyComparison result, string? detail) = Compare(method, [],
+				[new(CilOpCodes.Ldarg_0), new(CilOpCodes.Call, other.Definition), new(CilOpCodes.Ret)],
+				[new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, GetHealth), new(CilOpCodes.Ret)]);
+			return BodyComparer.IsSameWithOtherNames(result, detail);
 		}
 	}
 
@@ -444,6 +475,69 @@ internal class BodyComparerTests
 			await Expect(BodyComparison.Undecided, method, [], store, [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Call, close.Definition), new(CilOpCodes.Ret)]);
 			await Expect(BodyComparison.Different, method, [], store, [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, GetHealth), new(CilOpCodes.Pop), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Call, close.Definition), new(CilOpCodes.Ret)]);
 			await Expect(BodyComparison.Different, method, [], [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Call, close.Definition), new(CilOpCodes.Ret)], store);
+		}
+	}
+
+	/// <summary>
+	/// <c>if (target is Unit unit) { try { unit.Tick(); } catch { throw; } }</c>. The second body casts the object once more, which can never
+	/// fail. So both pass on the same exception, although one of them has more places where one could come from.
+	/// </summary>
+	[Test]
+	public async Task AnExceptionIsTheSameWhateverElseCouldHaveThrown()
+	{
+		ManagedMethod method = samples.AddMethod("Rescue", GetVoid(), game.Model.ObjectType);
+		ITypeDefOrRef unit = game.Unit.Definition!;
+		CilMethodBody original = CreateBody([game.Unit], [(5, 8, 8, 10)],
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Isinst, unit), new(CilOpCodes.Stloc_0), new(CilOpCodes.Ldloc_0), new(CilOpCodes.Brfalse, 10),
+			new(CilOpCodes.Ldloc_0), new(CilOpCodes.Callvirt, Tick), new(CilOpCodes.Leave, 10),
+			new(CilOpCodes.Pop), new(CilOpCodes.Rethrow),
+			new(CilOpCodes.Ret));
+		CilMethodBody more = CreateBody([game.Unit], [(4, 8, 8, 10)],
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Isinst, unit), new(CilOpCodes.Brfalse, 10), new(CilOpCodes.Nop),
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Castclass, unit), new(CilOpCodes.Callvirt, Tick), new(CilOpCodes.Leave, 10),
+			new(CilOpCodes.Pop), new(CilOpCodes.Rethrow),
+			new(CilOpCodes.Ret));
+		CilMethodBody quiet = CreateBody([game.Unit], [(4, 8, 8, 10)],
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Isinst, unit), new(CilOpCodes.Brfalse, 10), new(CilOpCodes.Nop),
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Castclass, unit), new(CilOpCodes.Callvirt, Tick), new(CilOpCodes.Leave, 10),
+			new(CilOpCodes.Pop), new(CilOpCodes.Leave, 10),
+			new(CilOpCodes.Ret));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Compare(method, more, original).Result).IsNotEqualTo(BodyComparison.Different);
+			await Assert.That(Compare(method, quiet, original).Result).IsEqualTo(BodyComparison.Different).Because("it keeps the exception for itself");
+		}
+	}
+
+	/// <summary>
+	/// Two calls can throw, and the source throws the second exception. A body that throws the first one if there are both is wrong.
+	/// </summary>
+	[Test]
+	public async Task EveryExceptionIsAnotherObject()
+	{
+		ManagedMethod method = samples.AddMethod("Twice", GetVoid(), game.Unit);
+		CilInstruction[] start =
+		[
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, Tick), new(CilOpCodes.Leave, 5), new(CilOpCodes.Stloc_0), new(CilOpCodes.Leave, 5),
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, Tick), new(CilOpCodes.Leave, 15), new(CilOpCodes.Stloc_1), new(CilOpCodes.Ldloc_0),
+		];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Compare(method, Create(1), Create(1)).Result).IsNotEqualTo(BodyComparison.Different);
+			await Assert.That(Compare(method, Create(0), Create(1)).Result).IsEqualTo(BodyComparison.Different);
+		}
+
+		CilMethodBody Create(int whenBoth)
+		{
+			return CreateBody([game.Model.ObjectType, game.Model.ObjectType], [(0, 3, 3, 5), (5, 8, 8, 15)],
+			[
+				.. start.Select(i => new CilInstruction(i.OpCode, i.Operand)), new(CilOpCodes.Brtrue, 13),
+				new(CilOpCodes.Ldloc_1), new(CilOpCodes.Throw),
+				new(whenBoth == 1 ? CilOpCodes.Ldloc_1 : CilOpCodes.Ldloc_0), new(CilOpCodes.Throw),
+				new(CilOpCodes.Ret),
+			]);
 		}
 	}
 
@@ -664,6 +758,33 @@ internal class BodyComparerTests
 	{
 		(BodyComparison result, string? detail) = Compare(method, locals, recovered, original);
 		await Assert.That(result).IsEqualTo(expected).Because($"{method}: {detail}");
+	}
+
+	private (BodyComparison Result, string? Detail) Compare(ManagedMethod method, CilMethodBody recovered, CilMethodBody original)
+	{
+		BodyComparison result = new BodyComparer(game.Model, game.Model).Compare(method, recovered, original, out string? detail);
+		return (result, detail);
+	}
+
+	/// <param name="locals">The types of the locals.</param>
+	/// <param name="handlers">The blocks that catch every exception, as the numbers of their first instructions and of those behind them.</param>
+	/// <param name="code">The instructions. Jumps have the number of an instruction.</param>
+	private CilMethodBody CreateBody(IEnumerable<ManagedType> locals, (int Start, int End, int HandlerStart, int HandlerEnd)[] handlers, params CilInstruction[] code)
+	{
+		CilMethodBody body = ProofSample.CreateBody(code, locals);
+		body.Instructions.CalculateOffsets();
+		foreach ((int start, int end, int handlerStart, int handlerEnd) in handlers)
+		{
+			CilExceptionHandler handler = new();
+			handler.HandlerType = CilExceptionHandlerType.Exception;
+			handler.ExceptionType = game.Model.ObjectType.Signature.ToTypeDefOrRef();
+			handler.TryStart = body.Instructions[start].CreateLabel();
+			handler.TryEnd = body.Instructions[end].CreateLabel();
+			handler.HandlerStart = body.Instructions[handlerStart].CreateLabel();
+			handler.HandlerEnd = body.Instructions[handlerEnd].CreateLabel();
+			body.ExceptionHandlers.Add(handler);
+		}
+		return body;
 	}
 
 	private (BodyComparison Result, string? Detail) Compare(ManagedMethod method, IEnumerable<ManagedType> locals, CilInstruction[] recovered, CilInstruction[] original)

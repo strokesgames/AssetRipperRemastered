@@ -117,7 +117,8 @@ internal sealed class BodyRun
 			}
 			if (found >= 0)
 			{
-				Term exception = CaughtException.Create(part.Terms, part.Model, FirstThrow + throwing);
+				// It has the number of the exceptions before it. How many effects could have thrown one can be different in two bodies that do the same.
+				Term exception = CaughtException.Create(part.Terms, part.Model, FirstThrow + exceptions.Count);
 				exceptions.Add(exception);
 				Throw(effects[found], found, (IlExceptionWay?)effects[found].Way, exception);
 			}

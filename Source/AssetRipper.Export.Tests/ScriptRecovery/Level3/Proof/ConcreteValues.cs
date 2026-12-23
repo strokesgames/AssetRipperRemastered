@@ -145,6 +145,11 @@ internal sealed class ConcreteValues : IIlDecisions
 	/// </summary>
 	private UInt128 Read(string place, int epoch, ManagedType type)
 	{
+		if (epoch >= epochs.Count)
+		{
+			// Behind an exception the memory is counted again, and a value from before it can have a number that does not exist now.
+			throw IlEvaluationException.Unknown("a value that was read before an exception");
+		}
 		(int version, int start) = epochs[epoch];
 		for (int i = start - 1; i >= 0 && recorder.Effects[i].Kind is not (EffectKind.Call or EffectKind.VirtualCall); i--)
 		{

@@ -37,6 +37,7 @@ internal sealed class BodyComparer : IBodyComparer
 	private const int MaximumPathCountWithHandlers = 2000;
 	private const int SampledPathCount = 100;
 	private const int MaximumUnfinishedStates = 6;
+	private const string SameCode = ", but both certainly do the same if the code of each method takes the place of its calls";
 	private static readonly ImmutableArray<int> Rounds = [16, 8, 4, 2];
 	private readonly ManagedModel recovered;
 	private readonly ManagedModel original;
@@ -71,6 +72,17 @@ internal sealed class BodyComparer : IBodyComparer
 	public BodyComparison CompareMeaning(ManagedMethod method, CilMethodBody first, CilMethodBody second, out string? detail)
 	{
 		return Compare(method, first, second, false, out detail);
+	}
+
+	/// <summary>
+	/// Whether the only difference between two bodies is that they name other methods with the same meaning, such as <c>!(a == b)</c> and
+	/// <c>a != b</c>. In the scripts of a game that is a mistake, because the source gets the wrong name.
+	/// </summary>
+	/// <param name="result">The result of a comparison.</param>
+	/// <param name="detail">Its detail.</param>
+	public static bool IsSameWithOtherNames(BodyComparison result, string? detail)
+	{
+		return result is BodyComparison.Different && detail is not null && detail.EndsWith(SameCode, StringComparison.Ordinal);
 	}
 
 	private BodyComparison Compare(ManagedMethod method, CilMethodBody recovered, CilMethodBody original, bool isRecovered, out string? detail)
@@ -120,7 +132,7 @@ internal sealed class BodyComparer : IBodyComparer
 		HashSet<ManagedMethod> known = FindCallees(method, original.Body, MaximumDepth);
 		if (callees.FirstOrDefault(c => !known.Contains(c)) is { } unknown)
 		{
-			detail = $"the original does not call {unknown}";
+			detail = $"the original does not call {unknown}{(verdict.IsProof ? SameCode : "")}";
 			return BodyComparison.Different;
 		}
 		detail = verdict.Difference ?? verdict.Describe();
