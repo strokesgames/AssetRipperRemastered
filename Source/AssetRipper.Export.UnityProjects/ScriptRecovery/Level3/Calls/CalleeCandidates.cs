@@ -31,18 +31,23 @@ internal sealed class CalleeCandidates
 	/// <param name="caller">The method in which the code was found.</param>
 	/// <param name="type">The type that declares the member.</param>
 	/// <param name="member">The field, method or class, or null for all methods.</param>
-	public IEnumerable<CalleeMeaning> Find(ManagedMethod caller, ManagedType type, object? member)
+	/// <param name="isConstructor">Whether to look for constructors and not for other methods.</param>
+	public IEnumerable<CalleeMeaning> Find(ManagedMethod caller, ManagedType type, object? member, bool isConstructor)
 	{
-		return meanings.GetOrAdd(type, FindMeanings).Where(m => (member is null || m.Members.Contains(member)) && CanCall(caller, m.Method.Method));
+		return meanings.GetOrAdd(type, FindMeanings).Where(m => m.Method.Method.IsInstanceConstructor == isConstructor
+			&& (member is null || m.Members.Contains(member))
+			&& CanCall(caller, m.Method.Method));
 	}
 
 	/// <summary>
-	/// Whether the source of a method could contain a call of another one. The type of the object is not known yet.
+	/// Whether the source of a method could contain a call of another one. The type of the object is not known yet, but a protected method
+	/// can only be called on an object of the type of the caller.
 	/// </summary>
 	private bool CanCall(ManagedMethod caller, ManagedMethod callee)
 	{
+		ManagedType? receiver = callee.IsStatic ? null : model.IsAssignable(caller.Owner, callee.Owner) ? caller.Owner : callee.Owner;
 		return callee != caller
-			&& access.CanAccess(caller, callee, callee.IsStatic ? null : callee.Owner)
+			&& access.CanAccess(caller, callee, receiver)
 			&& !access.IsCompilerGenerated(caller, callee);
 	}
 
@@ -55,7 +60,10 @@ internal sealed class CalleeCandidates
 		ImmutableArray<CalleeMeaning>.Builder result = ImmutableArray.CreateBuilder<CalleeMeaning>();
 		foreach (MethodDefinition method in definition.Methods)
 		{
-			if (method.IsAbstract || method.GenericParameters.Count > 0 || !SourceNames.CanName(method))
+			bool isCandidate = !method.IsAbstract
+				&& method.GenericParameters.Count == 0
+				&& (method.IsConstructor ? !method.IsStatic : SourceNames.CanName(method));
+			if (!isCandidate)
 			{
 				continue;
 			}

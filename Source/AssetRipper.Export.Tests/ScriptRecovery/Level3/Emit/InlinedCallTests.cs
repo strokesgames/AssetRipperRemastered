@@ -3,6 +3,7 @@ using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
@@ -301,6 +302,210 @@ internal class InlinedCallTests
 			await Assert.That(fixture.Check(with, generated).Obligation).IsEqualTo(ProofObligation.None);
 			await Assert.That(fixture.Check(without, generated).Obligation).IsEqualTo(ProofObligation.SameEffects);
 		}
+	}
+
+	/// <summary>
+	/// <c>public Bank(int gold) { this.gold = gold; silver = 3; }</c>
+	/// </summary>
+	[Test]
+	public async Task ANewObjectGetsItsConstructorBack()
+	{
+		DefineConstructor();
+		string source = fixture.Print(fixture.AddMethod("Run", bank), (t, r) =>
+		{
+			Term created = r.Allocate(0, bank);
+			Construct(t, r, created, Load(r, t, t.Argument(0, Game.Unit), Game.FindField("Unit", "health")), true);
+			return created;
+		});
+
+		await Assert.That(source).IsEqualTo("return new Bank(health);");
+	}
+
+	/// <summary>
+	/// The native compiler has also removed the call of the constructor of <see cref="object"/>, which does nothing.
+	/// </summary>
+	[Test]
+	public async Task ACallInTheConstructorCanBeCopiedToo()
+	{
+		DefineConstructor();
+		fixture.Meanings[Game.ObjectConstructor] = new CalleeMeaning(EmissionFixture.Lift(Game.ObjectConstructor, (t, r) => null));
+		string source = fixture.Print(fixture.AddMethod("Run", bank), (t, r) =>
+		{
+			Term created = r.Allocate(0, bank);
+			Construct(t, r, created, t.Constant(7, 32), false);
+			return created;
+		});
+
+		await Assert.That(source).IsEqualTo("return new Bank(7);");
+	}
+
+	/// <summary>
+	/// <c>class Vault : Bank { public Vault(int size) : base(size + 1) { this.size = size; } }</c>
+	/// </summary>
+	[Test]
+	public async Task AConstructorCallsTheOneOfItsBaseTypeAgain()
+	{
+		DefineConstructor();
+		TypeDefinition vault = fixture.AddType("Vault", bank.Definition!);
+		ManagedType type = Game.Model.GetManagedType(vault);
+		ManagedField size = fixture.AddField(vault, "size", Game.Int32, FieldAttributes.Private);
+		ManagedMethod constructor = fixture.AddMethod(vault, ".ctor", Public, null, Game.Int32);
+		LiftedMethod method = EmissionFixture.Lift(constructor, (t, r) =>
+		{
+			Term self = t.Argument(0, type);
+			Construct(t, r, self, t.Add(t.Argument(1, Game.Int32), t.Constant(1, 32)), true);
+			r.Store(0, t.FieldAddress(self, size), Game.Int32, t.Argument(1, Game.Int32));
+			return null;
+		});
+		GeneratedBody body = fixture.Generate(method);
+		CheckResult result = fixture.Check(method, body);
+		new GeneratedBodyImporter().Attach(constructor.Definition, body);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.IsAccepted).IsTrue().Because($"{result.Obligation} {result.Detail}");
+			await Assert.That(fixture.PrintType(type)).Contains(": base(P_0 + 1)\n\t{\n\t\tsize = P_0;\n\t}");
+		}
+	}
+
+	/// <summary>
+	/// Without the constructor, the source could not create the object like this.
+	/// </summary>
+	[Test]
+	public async Task AnObjectWithAnotherContentHasNoConstructor()
+	{
+		DefineConstructor();
+		StubReason? reason = fixture.FindReason(fixture.AddMethod("Run", bank), (t, r) =>
+		{
+			Term created = r.Allocate(0, bank);
+			r.Call(0, Game.ObjectConstructor, [created]);
+			r.Store(0, t.FieldAddress(created, silver), Game.Int32, t.Constant(4, 32));
+			return created;
+		});
+
+		await Assert.That(reason).IsEqualTo(StubReason.NotExpressible);
+	}
+
+	[Test]
+	public async Task AWrongConstructorIsRefused()
+	{
+		MethodDefinition constructor = DefineConstructor().Definition;
+		MethodDefinition other = fixture.Define(bank, ".ctor", Public, null, [Game.Int32, Game.Int32], (t, r) =>
+		{
+			r.Call(0, Game.ObjectConstructor, [t.Argument(0, bank)]);
+			r.Store(0, t.FieldAddress(t.Argument(0, bank), gold), Game.Int32, t.Argument(2, Game.Int32));
+			r.Store(0, t.FieldAddress(t.Argument(0, bank), silver), Game.Int32, t.Constant(3, 32));
+			return null;
+		}).Definition;
+		MethodDefinition empty = fixture.Define(bank, ".ctor", Public, null, [], (t, r) =>
+		{
+			r.Call(0, Game.ObjectConstructor, [t.Argument(0, bank)]);
+			return null;
+		}).Definition;
+		LiftedMethod method = EmissionFixture.Lift(fixture.AddMethod("Run", bank, Game.Int32), (t, r) =>
+		{
+			Term created = r.Allocate(0, bank);
+			Construct(t, r, created, t.Argument(1, Game.Int32), true);
+			return created;
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Check([1], new(CilOpCodes.Ldarg_1), new(CilOpCodes.Newobj, constructor), new(CilOpCodes.Ret))).IsEqualTo(ProofObligation.None);
+			await Assert.That(Check([2], new(CilOpCodes.Ldc_I4_0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Newobj, other), new(CilOpCodes.Ret))).IsEqualTo(ProofObligation.None);
+			await Assert.That(Check([2], new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ldc_I4_0), new(CilOpCodes.Newobj, other), new(CilOpCodes.Ret))).IsEqualTo(ProofObligation.SameEffects).Because("the arguments are exchanged");
+			await Assert.That(Check([0], new(CilOpCodes.Newobj, empty), new(CilOpCodes.Ret))).IsNotEqualTo(ProofObligation.None).Because("nothing is written to the fields");
+			await Assert.That(Check([], new(CilOpCodes.Ldarg_1), new(CilOpCodes.Newobj, constructor), new(CilOpCodes.Ret))).IsEqualTo(ProofObligation.SameEffects).Because("the machine code has no such call");
+			await Assert.That(Check([1, 3], new(CilOpCodes.Ldarg_1), new(CilOpCodes.Newobj, constructor), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Newobj, constructor), new(CilOpCodes.Pop), new(CilOpCodes.Ret))).IsNotEqualTo(ProofObligation.None).Because("there is only one object");
+		}
+
+		ProofObligation Check(int[] inlined, params CilInstruction[] code)
+		{
+			CilMethodBody body = new();
+			body.Instructions.AddRange(code);
+			return fixture.Check(method, new GeneratedBody(body, new Witness([new CutPoint(0, 0, [])], [], [], [.. inlined]))).Obligation;
+		}
+	}
+
+	/// <summary>
+	/// <c>private static readonly Point origin; public static Point GetOrigin() => origin;</c>, of which the caller uses all or one part.
+	/// </summary>
+	[Test]
+	public async Task APartOfAStructureComesFromTheMethodThatReturnsIt()
+	{
+		ManagedField origin = fixture.AddField(bank.Definition!, "origin", Game.Point, PrivateStatic);
+		ManagedField x = Game.FindField("Point", "X");
+		ManagedField y = Game.FindField("Point", "Y");
+		ManagedField position = Game.FindField("Unit", "position");
+		SampleTypeLayout layout = new(Game.Model);
+		ManagedMethod get = fixture.AddMethod(bank.Definition!, "GetOrigin", PublicStatic, Game.Point);
+		fixture.Meanings[get] = new CalleeMeaning(EmissionFixture.Lift(get, (t, r) => t.Aggregate(Game.Point, [LoadOrigin(t, r, x), LoadOrigin(t, r, y)]), null, layout));
+		string whole = fixture.Print(EmissionFixture.Lift(fixture.AddMethod("Reset", null), (t, r) =>
+		{
+			Term target = t.FieldAddress(t.Argument(0, Game.Unit), position);
+			r.Store(0, t.FieldAddress(target, x), Game.Int32, LoadOrigin(t, r, x));
+			r.Store(0, t.FieldAddress(target, y), Game.Int32, LoadOrigin(t, r, y));
+			return null;
+		}, null, layout));
+		string part = fixture.Print(EmissionFixture.Lift(fixture.AddMethod("GetHeight", Game.Int32), (t, r) => t.Add(LoadOrigin(t, r, y), t.Constant(2, 32)), null, layout));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(whole).IsEqualTo("position = Bank.GetOrigin();");
+			await Assert.That(part).IsEqualTo("return Bank.GetOrigin().Y + 2;");
+		}
+
+		Term LoadOrigin(TermFactory terms, EffectRecorder recorder, ManagedField field)
+		{
+			return recorder.Load(terms.FieldAddress(terms.FieldAddress(null, origin), field), field.Type);
+		}
+	}
+
+	/// <summary>
+	/// The constructor of an abstract class is protected as a rule.
+	/// </summary>
+	[Test]
+	public async Task AProtectedConstructorIsCalledForTheOwnObject()
+	{
+		DefineConstructor().Definition.Attributes = MethodAttributes.Family | MethodAttributes.SpecialName | MethodAttributes.RuntimeSpecialName;
+		TypeDefinition vault = fixture.AddType("Vault", bank.Definition!);
+		ManagedType type = Game.Model.GetManagedType(vault);
+		StubReason? derived = fixture.FindReason(fixture.AddMethod(vault, ".ctor", Public, null), (t, r) =>
+		{
+			Construct(t, r, t.Argument(0, type), t.Constant(1, 32), true);
+			return null;
+		});
+		StubReason? other = fixture.FindReason(fixture.AddMethod("Run", bank), (t, r) =>
+		{
+			Term created = r.Allocate(0, bank);
+			Construct(t, r, created, t.Constant(1, 32), true);
+			return created;
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(derived).IsNull();
+			await Assert.That(other).IsEqualTo(StubReason.NotExpressible).Because("only derived types can use it");
+		}
+	}
+
+	private ManagedMethod DefineConstructor()
+	{
+		return fixture.Define(bank, ".ctor", Public, null, [Game.Int32], (t, r) =>
+		{
+			Construct(t, r, t.Argument(0, bank), t.Argument(1, Game.Int32), true);
+			return null;
+		});
+	}
+
+	private void Construct(TermFactory terms, EffectRecorder recorder, Term created, Term amount, bool callsBase)
+	{
+		if (callsBase)
+		{
+			recorder.Call(0, Game.ObjectConstructor, [created]);
+		}
+		recorder.Store(0, terms.FieldAddress(created, gold), Game.Int32, amount);
+		recorder.Store(0, terms.FieldAddress(created, silver), Game.Int32, terms.Constant(3, 32));
 	}
 
 	private ManagedMethod DefineGetGold()

@@ -1,17 +1,19 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 
 /// <summary>
-/// A place where a method uses a member that its source cannot name.
+/// A place where a method uses a member that its source cannot name, or where a constructor is missing.
 /// </summary>
 /// <param name="Block">The number of the block.</param>
 /// <param name="Effect">The number of the effect that uses it, or the number of effects if the exit does.</param>
 /// <param name="Owner">The type that declares it.</param>
-/// <param name="Member">The field, method or class.</param>
+/// <param name="Member">The field, method or class, or null if a new object has no constructor.</param>
 /// <param name="Load">The value that is read from the field, or null if the effect itself uses the member.</param>
-internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, object Member, Term? Load)
+/// <param name="Constructed">The object whose constructor is missing, or null.</param>
+internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, object? Member, Term? Load = null, Term? Constructed = null)
 {
 	/// <summary>
 	/// The first such place in a method, or null.
@@ -27,9 +29,41 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 				{
 					return found;
 				}
+				if (FindMissingConstructor(model, method, block, i) is { } missing)
+				{
+					return missing;
+				}
 			}
 		}
 		return null;
+	}
+
+	/// <summary>
+	/// Finds a new object that does not go to its constructor, or a constructor that calls none of its base type.
+	/// </summary>
+	private static HiddenMember? FindMissingConstructor(ManagedModel model, LiftedMethod method, LiftedBlock block, int index)
+	{
+		if (index == block.Effects.Length)
+		{
+			return null;
+		}
+		Effect effect = block.Effects[index];
+		if (effect is { Kind: EffectKind.Allocate, Type: { } type, Result: { } created })
+		{
+			bool isConstructed = index + 1 < block.Effects.Length
+				&& block.Effects[index + 1] is { Kind: EffectKind.Call, Method: { IsInstanceConstructor: true } constructor } call
+				&& constructor.Owner == type
+				&& call.Arguments[0] == created;
+			return isConstructed ? null : new HiddenMember(block.Index, index + 1, type, null, null, created);
+		}
+		bool isChain = method.Method.IsInstanceConstructor
+			&& effect is { Kind: EffectKind.Call, Method.IsInstanceConstructor: true }
+			&& VirtualMethods.IsThis(method.Method, effect.Arguments[0]);
+		if (!isChain || effect.Method!.Owner == method.Method.Owner || model.GetBaseType(method.Method.Owner) is not { } baseType || effect.Method.Owner == baseType)
+		{
+			return null;
+		}
+		return new HiddenMember(block.Index, index, baseType, effect.Method, null, effect.Arguments[0]);
 	}
 
 	private static HiddenMember? Find(ManagedModel model, EmissionRules rules, LiftedBlock block, int index, HashSet<Term> visited)
@@ -47,10 +81,10 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 		switch (effect.Kind)
 		{
 			case EffectKind.Store when FindField(effect.Arguments[0], true) is { } field:
-				return new HiddenMember(block.Index, index, field.Owner, field, null);
+				return new HiddenMember(block.Index, index, field.Owner, field);
 			case EffectKind.Call or EffectKind.VirtualCall when effect.Method is { } callee
 				&& !rules.CanUse(callee, callee.IsStatic ? null : StaticTypes.Find(model, effect.Arguments[0]) ?? callee.Owner):
-				return new HiddenMember(block.Index, index, callee.Owner, callee, null);
+				return new HiddenMember(block.Index, index, callee.Owner, callee);
 			default:
 				return null;
 		}

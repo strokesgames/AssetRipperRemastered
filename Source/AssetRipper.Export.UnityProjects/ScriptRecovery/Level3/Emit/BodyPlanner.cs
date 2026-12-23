@@ -1,5 +1,7 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
@@ -28,7 +30,8 @@ internal sealed class BodyPlanner : IBodyPlanner
 	/// <inheritdoc/>
 	public BodyPlan Plan(LiftedMethod method)
 	{
-		method = inlinedCalls.Restore(method);
+		IReadOnlySet<ManagedMethod> calls = CalleeReplay.FindCalls(method);
+		method = inlinedCalls.Restore(method, calls);
 		while (true)
 		{
 			try
@@ -37,7 +40,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 			}
 			catch (StubException exception) when (exception.Reason is StubReason.ClassInitializationWithoutSource)
 			{
-				if (inlinedCalls.RestoreInitialization(method, exception.Detail) is not { } restored)
+				if (inlinedCalls.RestoreInitialization(method, calls, exception.Detail) is not { } restored)
 				{
 					throw;
 				}

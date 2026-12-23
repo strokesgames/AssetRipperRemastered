@@ -25,25 +25,29 @@ internal sealed class InlinedCallFinder
 	private const int MaximumCalls = 32;
 	private readonly ManagedModel model;
 	private readonly IAccessRules access;
+	private readonly ICalleeSummaries summaries;
 	private readonly CalleeCandidates candidates;
 
 	public InlinedCallFinder(ManagedModel model, IAccessRules access, ICalleeSummaries summaries)
 	{
 		this.model = model;
 		this.access = access;
+		this.summaries = summaries;
 		candidates = new CalleeCandidates(model, access, summaries);
 	}
 
 	/// <summary>
 	/// Replaces all code that uses members that the source cannot name, as far as there are calls for it.
 	/// </summary>
+	/// <param name="method">The method.</param>
+	/// <param name="calls">The methods that its machine code calls.</param>
 	/// <returns>The method itself if nothing was found.</returns>
-	public LiftedMethod Restore(LiftedMethod method)
+	public LiftedMethod Restore(LiftedMethod method, IReadOnlySet<ManagedMethod> calls)
 	{
 		EmissionRules rules = new(model, access, method.Method);
 		for (int i = 0; i < MaximumCalls && HiddenMember.Find(model, rules, method) is { } hidden; i++)
 		{
-			if (FindBest(method, rules, hidden, hidden.Owner, hidden.Member) is not { } call)
+			if (FindBest(method, calls, rules, hidden) is not { } call)
 			{
 				break;
 			}
@@ -56,9 +60,10 @@ internal sealed class InlinedCallFinder
 	/// Replaces the code behind the initialization of a class by the call that has caused it.
 	/// </summary>
 	/// <param name="method">The method.</param>
+	/// <param name="calls">The methods that its machine code calls.</param>
 	/// <param name="type">The name of the class that is initialized for no visible reason.</param>
 	/// <returns>The new method, or null if there is no such call.</returns>
-	public LiftedMethod? RestoreInitialization(LiftedMethod method, string? type)
+	public LiftedMethod? RestoreInitialization(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, string? type)
 	{
 		EmissionRules rules = new(model, access, method.Method);
 		foreach (LiftedBlock block in method.Blocks)
@@ -67,8 +72,8 @@ internal sealed class InlinedCallFinder
 			{
 				if (block.Effects[i] is { Kind: EffectKind.ClassInitialization, Type: { } initialized } && initialized.ToString() == type)
 				{
-					HiddenMember hidden = new(block.Index, i + 1, initialized, initialized, null);
-					return FindBest(method, rules, hidden, initialized, null) is { } call ? CallInsertion.Insert(method, call) : null;
+					HiddenMember hidden = new(block.Index, i + 1, initialized, initialized);
+					return FindBest(method, calls, rules, hidden) is { } call ? CallInsertion.Insert(method, call) : null;
 				}
 			}
 		}
@@ -78,13 +83,13 @@ internal sealed class InlinedCallFinder
 	/// <summary>
 	/// The call that explains the most. If two are equally good, nothing tells what the source has.
 	/// </summary>
-	private InlinedCode? FindBest(LiftedMethod method, EmissionRules rules, HiddenMember hidden, ManagedType type, object? member)
+	private InlinedCode? FindBest(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, EmissionRules rules, HiddenMember hidden)
 	{
 		InlinedCode? best = null;
 		bool isAmbiguous = false;
-		foreach (CalleeMeaning callee in candidates.Find(method.Method, type, member))
+		foreach (CalleeMeaning callee in candidates.Find(method.Method, hidden.Owner, hidden.Member is ManagedType ? null : hidden.Member, hidden.Constructed is not null))
 		{
-			if (InlinedCodeMatcher.Find(method, rules, hidden, callee) is not { } found)
+			if (InlinedCodeMatcher.Find(method, rules, summaries, calls, hidden, callee) is not { } found)
 			{
 				continue;
 			}

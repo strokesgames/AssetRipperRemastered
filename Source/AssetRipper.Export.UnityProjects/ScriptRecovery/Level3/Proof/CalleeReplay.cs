@@ -17,28 +17,56 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 /// The lifter may have left out effects of the callee because of facts on entry to its blocks. They are shown here for each block, as
 /// for the blocks of the caller.
 /// </para>
+/// <para>
+/// The callee can call other methods, and the native compiler may have copied those too. A call that the machine code of the caller has
+/// nowhere is replaced as well. That is only a guess about where to look, because both ways mean the same.
+/// </para>
 /// </remarks>
 internal sealed class CalleeReplay
 {
 	private const int MaximumBlocks = 200;
+	private const int MaximumDepth = 8;
+	private readonly ICalleeSummaries summaries;
+	private readonly IReadOnlySet<ManagedMethod> calls;
 	private readonly EffectRecorder recorder;
 	private readonly TermFactory terms;
 	private readonly PathConditions conditions;
 	private readonly Func<Term, bool> decide;
+	private int blockCount;
 
 	/// <summary>
 	/// Prepares a replay at the place where a recorder is.
 	/// </summary>
+	/// <param name="summaries">What other methods do.</param>
+	/// <param name="calls">The methods that the machine code of the caller calls: see <see cref="FindCalls"/>.</param>
 	/// <param name="terms">The factory of the caller.</param>
 	/// <param name="recorder">What the caller has done so far.</param>
 	/// <param name="conditions">What is known on the path of the caller.</param>
 	/// <param name="decide">Chooses the way at a branch of the callee.</param>
-	public CalleeReplay(TermFactory terms, EffectRecorder recorder, PathConditions conditions, Func<Term, bool> decide)
+	public CalleeReplay(ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, TermFactory terms, EffectRecorder recorder, PathConditions conditions, Func<Term, bool> decide)
 	{
+		this.summaries = summaries;
+		this.calls = calls;
 		this.terms = terms;
 		this.recorder = recorder;
 		this.conditions = conditions;
 		this.decide = decide;
+	}
+
+	/// <summary>
+	/// The methods that the machine code of a method calls directly.
+	/// </summary>
+	public static IReadOnlySet<ManagedMethod> FindCalls(LiftedMethod method)
+	{
+		return method.Blocks.SelectMany(b => b.Effects).Where(e => e.Kind is EffectKind.Call).Select(e => e.Method!).ToHashSet();
+	}
+
+	/// <summary>
+	/// Whether a call in a callee has to be replaced, too.
+	/// </summary>
+	public static bool IsReplaced(IReadOnlySet<ManagedMethod> calls, Effect effect)
+	{
+		return effect.Kind is EffectKind.Call && !calls.Contains(effect.Method!);
 	}
 
 	/// <summary>
@@ -52,6 +80,11 @@ internal sealed class CalleeReplay
 	/// <exception cref="StubException">A limit is exceeded.</exception>
 	public BlockExitKind? Run(CalleeMeaning callee, ImmutableArray<Term> arguments, Predicate<ManagedType> isInitialized, out Term? value)
 	{
+		return Run(callee, arguments, isInitialized, 0, out value);
+	}
+
+	private BlockExitKind? Run(CalleeMeaning callee, ImmutableArray<Term> arguments, Predicate<ManagedType> isInitialized, int depth, out Term? value)
+	{
 		value = null;
 		LiftedMethod method = callee.Method;
 		if (!method.Variables.IsEmpty)
@@ -60,7 +93,7 @@ internal sealed class CalleeReplay
 		}
 		LiftedBlock block = method.Blocks[0];
 		ImmutableArray<Term> parameters = [];
-		for (int count = 0; count < MaximumBlocks; count++)
+		while (blockCount++ < MaximumBlocks)
 		{
 			TermTransfer transfer = new(terms);
 			for (int i = 0; i < arguments.Length; i++)
@@ -76,7 +109,10 @@ internal sealed class CalleeReplay
 			{
 				return null;
 			}
-			RepeatEffects(callee, block, transfer);
+			if (RepeatEffects(callee, block, transfer, depth, out value) is not BlockExitKind.Return and var ending)
+			{
+				return ending;
+			}
 			BlockExit exit = block.Exit;
 			if (ChooseEdge(exit, transfer) is not { } edge)
 			{
@@ -89,18 +125,40 @@ internal sealed class CalleeReplay
 		throw new StubException(StubReason.WorkLimit);
 	}
 
-	private void RepeatEffects(CalleeMeaning callee, LiftedBlock block, TermTransfer transfer)
+	/// <summary>
+	/// Records what a block does.
+	/// </summary>
+	/// <returns><see cref="BlockExitKind.Return"/> if the block goes on behind its last effect. If one of its calls throws, the exception
+	/// is <paramref name="exception"/>. Null if the code of a call cannot be used here.</returns>
+	private BlockExitKind? RepeatEffects(CalleeMeaning callee, LiftedBlock block, TermTransfer transfer, int depth, out Term? exception)
 	{
+		exception = null;
 		for (int i = 0; i < block.Effects.Length; i++)
 		{
 			Effect effect = block.Effects[i];
-			Term? result = EffectRepetition.Repeat(recorder, effect, [.. effect.Arguments.Select(transfer.Get)]);
+			ImmutableArray<Term> arguments = [.. effect.Arguments.Select(transfer.Get)];
+			Term? result;
+			if (depth < MaximumDepth && IsReplaced(calls, effect) && summaries.FindMeaning(effect.Method!) is { } inner)
+			{
+				ManagedMethod caller = callee.Method.Method;
+				BlockExitKind? ending = Run(inner, arguments, t => t == effect.Method!.Owner && EmissionRules.GetInitializedClass(caller, effect.Method) is null, depth + 1, out result);
+				if (ending is not BlockExitKind.Return)
+				{
+					exception = result;
+					return ending;
+				}
+			}
+			else
+			{
+				result = EffectRepetition.Repeat(recorder, effect, arguments);
+			}
 			if (effect.Result is not null)
 			{
 				transfer.Set(effect.Result, result!);
 			}
 			SetMemory(transfer, callee, block, i + 1);
 		}
+		return BlockExitKind.Return;
 	}
 
 	private void SetMemory(TermTransfer transfer, CalleeMeaning callee, LiftedBlock block, int position)

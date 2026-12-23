@@ -3,6 +3,7 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
+using InitializationRules = AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof.EmissionRules;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 
@@ -19,14 +20,18 @@ internal sealed class InlinedCodeMatcher
 	private readonly TermFactory terms;
 	private readonly LiftedBlock block;
 	private readonly EmissionRules rules;
+	private readonly ICalleeSummaries summaries;
+	private readonly IReadOnlySet<ManagedMethod> calls;
 	private readonly HiddenMember hidden;
 	private readonly CalleeMeaning callee;
 	private readonly LiftedBlock calleeBlock;
 
-	private InlinedCodeMatcher(LiftedMethod method, EmissionRules rules, HiddenMember hidden, CalleeMeaning callee)
+	private InlinedCodeMatcher(LiftedMethod method, EmissionRules rules, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, HiddenMember hidden, CalleeMeaning callee)
 	{
 		this.method = method;
 		this.rules = rules;
+		this.summaries = summaries;
+		this.calls = calls;
 		this.hidden = hidden;
 		this.callee = callee;
 		terms = method.Terms;
@@ -39,10 +44,12 @@ internal sealed class InlinedCodeMatcher
 	/// </summary>
 	/// <param name="method">The method to look in.</param>
 	/// <param name="rules">What its source can name.</param>
+	/// <param name="summaries">What methods do.</param>
+	/// <param name="calls">The methods that the machine code calls.</param>
 	/// <param name="hidden">The use, which has to be a part of the code.</param>
 	/// <param name="callee">The method to look for.</param>
 	/// <returns>The code, or null.</returns>
-	public static InlinedCode? Find(LiftedMethod method, EmissionRules rules, HiddenMember hidden, CalleeMeaning callee)
+	public static InlinedCode? Find(LiftedMethod method, EmissionRules rules, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, HiddenMember hidden, CalleeMeaning callee)
 	{
 		if (callee.Method.Blocks.Length != 1 || callee.Method.Blocks[0].Exit.Kind is not BlockExitKind.Return)
 		{
@@ -50,8 +57,12 @@ internal sealed class InlinedCodeMatcher
 		}
 		try
 		{
-			InlinedCodeMatcher matcher = new(method, rules, hidden, callee);
-			return matcher.calleeBlock.Effects.IsEmpty ? matcher.FindValue() : matcher.FindEffects();
+			if (ExpandCalls(callee, summaries, calls) is not { } expanded)
+			{
+				return null;
+			}
+			InlinedCodeMatcher matcher = new(method, rules, summaries, calls, hidden, expanded);
+			return matcher.calleeBlock.Effects.IsEmpty && hidden.Constructed is null ? matcher.FindValue() : matcher.FindEffects();
 		}
 		catch (StubException exception) when (!StubReasons.IsLimit(exception.Reason))
 		{
@@ -60,18 +71,46 @@ internal sealed class InlinedCodeMatcher
 	}
 
 	/// <summary>
+	/// The meaning of a method with the code of all calls in it that the caller has nowhere.
+	/// </summary>
+	private static CalleeMeaning? ExpandCalls(CalleeMeaning callee, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls)
+	{
+		LiftedMethod original = callee.Method;
+		if (!original.Blocks[0].Effects.Any(e => CalleeReplay.IsReplaced(calls, e) && summaries.FindMeaning(e.Method!) is not null))
+		{
+			return callee;
+		}
+		TermFactory terms = new(original.Terms.Limits);
+		LiftedBlock entry = new(0, original.Blocks[0].Address, [], EntryFacts.GetNonNull(original.Method, terms), EntryFacts.GetInitializedClasses(original.Method), [], BlockExit.Return(null));
+		EffectRecorder recorder = new(terms, 0, entry.KnownNonNull, entry.InitializedClasses);
+		CalleeReplay replay = new(summaries, calls, terms, recorder, new PathConditions(terms), c => throw new StubException(StubReason.ControlFlow));
+		ImmutableArray<Term> arguments = [.. original.Method.ArgumentTypes.Select((t, i) => terms.Argument(i, t))];
+		if (replay.Run(callee, arguments, t => false, out Term? value) is not BlockExitKind.Return)
+		{
+			return null;
+		}
+		LiftedBlock block = new(0, entry.Address, [], entry.KnownNonNull, entry.InitializedClasses, [.. recorder.Effects], BlockExit.Return(value));
+		return new CalleeMeaning(new LiftedMethod(original.Method, terms, [], [block], original.Types));
+	}
+
+	/// <summary>
 	/// Finds the code of a method that has effects.
 	/// </summary>
 	private InlinedCode? FindEffects()
 	{
 		// The code begins at or before the use of the member. The closest place explains the least, so the first one wins.
-		for (int start = hidden.Member is ManagedType ? hidden.Effect : 0; start <= int.Min(hidden.Effect, block.Effects.Length - 1); start++)
+		int last = calleeBlock.Effects.IsEmpty ? hidden.Effect : int.Min(hidden.Effect, block.Effects.Length - 1);
+		for (int start = IsHere ? hidden.Effect : 0; start <= last; start++)
 		{
-			if (!CouldBegin(start))
+			if (!calleeBlock.Effects.IsEmpty && !CouldBegin(start))
 			{
 				continue;
 			}
 			ArgumentFinder finder = new(terms, callee);
+			if (hidden.Constructed is not null)
+			{
+				finder.Set(0, hidden.Constructed);
+			}
 			int end = CompareEffects(finder, start);
 			foreach (ArgumentFinder complete in Complete(finder, end))
 			{
@@ -83,6 +122,11 @@ internal sealed class InlinedCodeMatcher
 		}
 		return null;
 	}
+
+	/// <summary>
+	/// Whether the code begins exactly where the search does and not somewhere before.
+	/// </summary>
+	private bool IsHere => hidden.Member is null or ManagedType;
 
 	/// <summary>
 	/// Whether an effect of the block is of the kind of one of the first effects of the callee. The checks before that can be missing.
@@ -141,10 +185,10 @@ internal sealed class InlinedCodeMatcher
 		{
 			foreach (Term used in GetValues(end))
 			{
-				foreach ((Term form, _) in InlinedCode.GetForms(value).Where(f => ArgumentFinder.LooksLike(f.Form, used)))
+				foreach (ValueForm form in ValueForm.GetAll(value).Where(f => ArgumentFinder.LooksLike(f.Form, used)))
 				{
 					ArgumentFinder more = finder.Clone();
-					more.Compare(form, used);
+					more.Compare(form.Form, used);
 					if (more.IsComplete)
 					{
 						yield return more;
@@ -165,7 +209,7 @@ internal sealed class InlinedCodeMatcher
 			return null;
 		}
 		int end = recorder.Effects.Count;
-		if (end > block.Effects.Length || end <= hidden.Effect && hidden is { Load: null, Member: not ManagedType })
+		if (end > block.Effects.Length || end <= hidden.Effect && !IsHere && hidden.Load is null)
 		{
 			return null;
 		}
@@ -176,7 +220,7 @@ internal sealed class InlinedCodeMatcher
 				return null;
 			}
 		}
-		bool isValueUsed = value is not null && IsComputed(value) && GetValues(end).Any(t => IsForm(t, value));
+		bool isValueUsed = value is not null && ValueForm.IsComputed(value) && GetValues(end).Any(t => IsForm(t, value));
 		if (hidden.Load is not null && hidden.Effect >= end && !(isValueUsed && Contains(value!, hidden.Load)) && !arguments.Any(a => Contains(a, hidden.Load)))
 		{
 			return null;
@@ -195,10 +239,10 @@ internal sealed class InlinedCodeMatcher
 		}
 		foreach (Term used in GetValues(hidden.Effect).Where(t => Contains(t, hidden.Load)))
 		{
-			foreach ((Term form, _) in InlinedCode.GetForms(original).Where(f => ArgumentFinder.LooksLike(f.Form, used)))
+			foreach (ValueForm form in ValueForm.GetAll(original).Where(f => ArgumentFinder.LooksLike(f.Form, used)))
 			{
 				ArgumentFinder finder = new(terms, callee);
-				finder.Compare(form, used);
+				finder.Compare(form.Form, used);
 				if (finder.IsComplete && FindPlace(finder.Arguments, used) is { } found)
 				{
 					return found;
@@ -235,8 +279,8 @@ internal sealed class InlinedCodeMatcher
 
 	private BlockExitKind? Run(EffectRecorder recorder, ImmutableArray<Term> arguments, out Term? value)
 	{
-		CalleeReplay replay = new(terms, recorder, new PathConditions(terms), c => throw new StubException(StubReason.ControlFlow));
-		return replay.Run(callee, arguments, t => rules.GetInitializedClass(callee.Method.Method) != t, out value);
+		CalleeReplay replay = new(summaries, calls, terms, recorder, new PathConditions(terms), c => throw new StubException(StubReason.ControlFlow));
+		return replay.Run(callee, arguments, t => InitializationRules.GetInitializedClass(method.Method, callee.Method.Method) != t, out value);
 	}
 
 	/// <summary>
@@ -246,7 +290,11 @@ internal sealed class InlinedCodeMatcher
 	private bool CanCall(EffectRecorder recorder, ImmutableArray<Term> arguments)
 	{
 		ManagedMethod target = callee.Method.Method;
-		if (rules.GetInitializedClass(target) is { } type && !recorder.InitializedClasses.Contains(type))
+		if (hidden is { Constructed: not null, Member: null })
+		{
+			return rules.CanConstruct(target);
+		}
+		if (InitializationRules.GetInitializedClass(method.Method, target) is { } type && !recorder.InitializedClasses.Contains(type))
 		{
 			return false;
 		}
@@ -292,15 +340,7 @@ internal sealed class InlinedCodeMatcher
 
 	private static bool IsForm(Term term, Term value)
 	{
-		return InlinedCode.GetForms(value).Any(f => f.Form == term);
-	}
-
-	/// <summary>
-	/// Whether a value comes from memory or from a call. Everything else would be the same without the method.
-	/// </summary>
-	private static bool IsComputed(Term value)
-	{
-		return value.Kind is TermKind.Load or TermKind.Result || TermLeaves.GetOperands(value).ToArray().Any(IsComputed);
+		return ValueForm.GetAll(value).Any(f => f.Form == term);
 	}
 
 	private static bool Contains(Term term, Term part)

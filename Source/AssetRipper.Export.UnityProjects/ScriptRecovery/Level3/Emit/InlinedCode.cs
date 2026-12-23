@@ -42,23 +42,6 @@ internal sealed record InlinedCode(CalleeMeaning Callee, ImmutableArray<Term> Ar
 	}
 
 	/// <summary>
-	/// The forms in which other code can use a return value: the value itself or, for a <see cref="bool"/>, its bit and the opposite.
-	/// </summary>
-	public static IEnumerable<(Term Form, bool IsOpposite)> GetForms(Term value)
-	{
-		if (value is not { Kind: TermKind.ZeroExtend, Arguments: [{ Width: 1 } bit] })
-		{
-			yield return (value, false);
-			yield break;
-		}
-		yield return (bit, false);
-		if (bit.Kind is TermKind.Not)
-		{
-			yield return (bit.Arguments[0], true);
-		}
-	}
-
-	/// <summary>
 	/// Whether the method belongs to a property or is an operator, which the source has no other name for.
 	/// </summary>
 	private bool IsAccessor => Callee.Method.Method.Definition.IsSpecialName;

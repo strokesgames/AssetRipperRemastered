@@ -19,14 +19,17 @@ internal sealed class WitnessedExpansion : IIlExpansion
 	private readonly IlPaths paths;
 	private readonly ICalleeSummaries summaries;
 	private readonly IReadOnlySet<int> calls;
+	private readonly IReadOnlySet<ManagedMethod> machineCalls;
 	private readonly AccessorExpansion accessors;
 
 	/// <param name="context">What the path is evaluated with.</param>
 	/// <param name="paths">The path.</param>
 	/// <param name="summaries">What methods do.</param>
 	/// <param name="calls">The indices of the calls to replace.</param>
-	public WitnessedExpansion(IlContext context, IlPaths paths, ICalleeSummaries summaries, IReadOnlySet<int> calls)
+	/// <param name="machineCalls">The methods that the machine code calls.</param>
+	public WitnessedExpansion(IlContext context, IlPaths paths, ICalleeSummaries summaries, IReadOnlySet<int> calls, IReadOnlySet<ManagedMethod> machineCalls)
 	{
+		this.machineCalls = machineCalls;
 		this.context = context;
 		this.paths = paths;
 		this.summaries = summaries;
@@ -49,7 +52,7 @@ internal sealed class WitnessedExpansion : IIlExpansion
 		{
 			return null;
 		}
-		CalleeReplay replay = new(context.Terms, context.Recorder, paths.Conditions, paths.Decide);
+		CalleeReplay replay = new(summaries, machineCalls, context.Terms, context.Recorder, paths.Conditions, paths.Decide);
 		// The instruction has initialized the class of the method, unless Unity does that before all other code.
 		BlockExitKind ending = replay.Run(meaning, arguments, t => t == method.Owner && EmissionRules.GetInitializedClass(caller.Method, method) is null, out Term? value)
 			?? throw IlEvaluationException.Unknown($"the code of {method} at this place");

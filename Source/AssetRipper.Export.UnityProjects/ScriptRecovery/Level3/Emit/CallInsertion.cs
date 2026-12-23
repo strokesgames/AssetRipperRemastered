@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
@@ -16,6 +17,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal sealed class CallInsertion
 {
 	private readonly TermFactory terms;
+	private readonly ITypeLayout? types;
 	private readonly LiftedBlock block;
 	private readonly InlinedCode code;
 	private readonly EffectRecorder original;
@@ -27,6 +29,7 @@ internal sealed class CallInsertion
 	private CallInsertion(LiftedMethod method, InlinedCode code)
 	{
 		terms = method.Terms;
+		types = method.Types;
 		block = method.Blocks[code.Block];
 		this.code = code;
 		original = new EffectRecorder(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
@@ -104,11 +107,10 @@ internal sealed class CallInsertion
 		{
 			return;
 		}
-		foreach ((Term form, bool isOpposite) in InlinedCode.GetForms(code.Value))
+		foreach (ValueForm form in ValueForm.GetAll(code.Value))
 		{
-			Term value = form.Width == result!.Width ? result : terms.Truncate(result, form.Width);
-			values[form] = isOpposite ? terms.Not(value) : value;
-			loads.Remove(form);
+			values[form.Form] = form.Apply(terms, types, result!, code.Callee.Method.Method.ReturnType);
+			loads.Remove(form.Form);
 		}
 		ReadLoads();
 	}

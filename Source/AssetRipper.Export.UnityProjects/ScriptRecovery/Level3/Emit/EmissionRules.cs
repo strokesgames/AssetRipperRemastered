@@ -121,6 +121,14 @@ internal sealed class EmissionRules
 	}
 
 	/// <summary>
+	/// Whether the source can create an object with a constructor.
+	/// </summary>
+	public bool CanConstruct(ManagedMethod constructor)
+	{
+		return CanUse(constructor, constructor.Owner);
+	}
+
+	/// <summary>
 	/// The accessor of an auto-property that the source has to use in place of its field, or null if the method uses the field itself.
 	/// </summary>
 	/// <param name="field">The field.</param>
@@ -246,7 +254,6 @@ internal sealed class EmissionRules
 
 	private ManagedType? GetInitializedClass(ManagedType type)
 	{
-		bool isRunning = method.Owner == type && method is { IsStatic: true, Definition.IsConstructor: true };
-		return type.HasStaticConstructor && !isRunning ? type : null;
+		return Proof.EmissionRules.GetInitializedClass(method, type);
 	}
 }

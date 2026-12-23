@@ -27,7 +27,7 @@ internal static class EmissionRules
 	/// <param name="field">The static field.</param>
 	public static ManagedType? GetInitializedClass(ManagedMethod caller, ManagedField field)
 	{
-		return Find(caller, field.Owner);
+		return GetInitializedClass(caller, field.Owner);
 	}
 
 	/// <summary>
@@ -42,7 +42,7 @@ internal static class EmissionRules
 	public static ManagedType? GetInitializedClass(ManagedMethod caller, ManagedMethod method)
 	{
 		return method.IsStatic || method.IsInstanceConstructor || method.Owner.Kind is not ManagedTypeKind.Reference
-			? Find(caller, method.Owner)
+			? GetInitializedClass(caller, method.Owner)
 			: null;
 	}
 
@@ -54,7 +54,10 @@ internal static class EmissionRules
 		return method.Definition is { IsVirtual: true, IsFinal: false } && method.Owner.Definition is { IsSealed: false };
 	}
 
-	private static ManagedType? Find(ManagedMethod caller, ManagedType type)
+	/// <summary>
+	/// The type if a method has to run its static constructor before it uses a static member, or null.
+	/// </summary>
+	public static ManagedType? GetInitializedClass(ManagedMethod caller, ManagedType type)
 	{
 		if (!type.HasStaticConstructor)
 		{
