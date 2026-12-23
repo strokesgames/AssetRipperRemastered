@@ -269,20 +269,36 @@ internal sealed class RegionMatcher
 	/// <summary>
 	/// Does the callee again on all paths and puts the call into the caller if it does the same.
 	/// </summary>
+	/// <remarks>
+	/// A caller that knows that an argument is not null has no code for the way on which it is null. That only gets an attempt of its own if
+	/// there is no other way to see it, because the paths know more then and can go past the null check of the next call.
+	/// </remarks>
 	private InlinedRegion? Replace(ImmutableArray<Term> arguments, ImmutableArray<int> variables, int start, HiddenMember hidden)
 	{
-		ImmutableArray<CalleeFrame> frames = variables.IsEmpty ? [] : [new CalleeFrame(Target, variables)];
 		EffectRecorder before = Repeat(start);
 		if (!InlinedCodeMatcher.Exist(arguments, before) || !CanCall(before, arguments))
 		{
 			return null;
 		}
+		if (Replace(arguments, variables, start, hidden, before, block.KnownConditions) is { } found)
+		{
+			return found;
+		}
+		// The callee never asks whether the object is null on which it is called.
+		Term[] nonNull = [.. arguments.Skip(Target.HasThis ? 1 : 0).Where(before.KnownNonNull.Contains)];
+		return nonNull.Length > 0 ? Replace(arguments, variables, start, hidden, before, PathConditions.CreateInitial(terms, block.KnownConditions, nonNull)) : null;
+	}
+
+	/// <param name="conditions">What is known on every path.</param>
+	private InlinedRegion? Replace(ImmutableArray<Term> arguments, ImmutableArray<int> variables, int start, HiddenMember hidden, EffectRecorder before, ImmutableArray<Term> conditions)
+	{
+		ImmutableArray<CalleeFrame> frames = variables.IsEmpty ? [] : [new CalleeFrame(Target, variables)];
 		List<(RegionWalk Walk, Term? Value)> ends = [];
 		bool isValue = true;
 		bool isQuiet = true;
 		bool isFound = false;
 		int blockCount = 0;
-		IlPaths paths = new(terms, PathConditions.CreateInitial(terms, block.KnownConditions, before.KnownNonNull), MaximumPathCount);
+		IlPaths paths = new(terms, conditions, MaximumPathCount);
 		while (paths.MoveNext())
 		{
 			EffectRecorder recorder = before.Clone();

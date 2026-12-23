@@ -62,6 +62,40 @@ internal class InlinedRegionTests
 	}
 
 	/// <summary>
+	/// The first handle is not null behind the start, and it is what the last blocks look at if the method comes from there. That must not
+	/// let the call for the second handle go past the null check of the last blocks, because they need it for their own call.
+	/// </summary>
+	[Test]
+	public async Task ACallEndsBeforeTheNextOne()
+	{
+		DefineIsAlive();
+		ManagedMethod method = fixture.AddMethod("Run", Game.Int32, handle, handle, handle);
+		TermFactory terms = new(EngineLimits.Default);
+		Term first = terms.Argument(1, handle);
+		Term second = terms.Argument(2, handle);
+		Term last = terms.Symbol(5, 0, 64, handle);
+		LiftedBlock start = Block(method, terms, 1, [], r => BlockExit.Branch(terms.IsZero(second), new BlockEdge(5, [first]), new BlockEdge(2, [])));
+		LiftedMethod lifted = Create(method, terms,
+			Block(method, terms, 0, [], r => BlockExit.Branch(terms.IsZero(first), new BlockEdge(4, []), new BlockEdge(1, []))),
+			new LiftedBlock(1, 1, [], [.. start.KnownNonNull, first], [], start.Effects, start.Exit),
+			Block(method, terms, 2, [], r => BlockExit.Branch(terms.Truncate(IsPointerSet(terms, r, second), 1), new BlockEdge(3, []), new BlockEdge(5, [first]))),
+			Block(method, terms, 3, [], r => Tick(r, first)),
+			Block(method, terms, 4, [], r => Tick(r, terms.Argument(3, handle))),
+			Block(method, terms, 5, [last], r => BlockExit.Branch(terms.IsZero(last), new BlockEdge(7, []), new BlockEdge(6, [last]))),
+			Block(method, terms, 6, [terms.Symbol(6, 0, 64, handle)], r => BlockExit.Branch(terms.Truncate(IsPointerSet(terms, r, terms.Symbol(6, 0, 64, handle)), 1), new BlockEdge(8, []), new BlockEdge(7, []))),
+			Block(method, terms, 7, [], r => BlockExit.Return(terms.Constant(3, 32))),
+			Block(method, terms, 8, [], r => BlockExit.Return(terms.Constant(5, 32))));
+
+		await Assert.That(fixture.Print(lifted)).Contains("Handle.IsAlive(P_1)");
+
+		BlockExit Tick(EffectRecorder recorder, Term next)
+		{
+			recorder.VirtualCall(0, Game.FindMethod("Unit", "Tick"), [terms.Argument(0, Game.Unit)]);
+			return BlockExit.Jump(new BlockEdge(5, [next]));
+		}
+	}
+
+	/// <summary>
 	/// <c>return handle is alive;</c>, where both ways meet again and the result is a parameter of the last block.
 	/// </summary>
 	[Test]
