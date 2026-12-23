@@ -23,7 +23,8 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 	private static readonly HelperRole[] Roles =
 	[
 		HelperRole.InitializeMetadata, HelperRole.InitializeClass, HelperRole.AllocateObject, HelperRole.WriteBarrier, HelperRole.ThrowNullReference,
-		HelperRole.CheckNull, HelperRole.MemoryBarrier, HelperRole.Throw, HelperRole.ComputeNumber,
+		HelperRole.CheckNull, HelperRole.MemoryBarrier, HelperRole.AllocateArray, HelperRole.Box, HelperRole.Unbox, HelperRole.IsInstance, HelperRole.CastClass, HelperRole.Throw,
+		HelperRole.ThrowIndexOutOfRange, HelperRole.ThrowInvalidCast, HelperRole.ThrowArrayTypeMismatch, HelperRole.ComputeNumber,
 	];
 
 	/// <summary>
@@ -56,6 +57,10 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 		AddSlot(game.Unit, MetadataSlot.ForClass(game.Unit));
 		AddSlot(game.Registry, MetadataSlot.ForClass(game.Registry));
 		AddSlot("unit", MetadataSlot.ForString("unit"));
+		AddSlot(game.Point, MetadataSlot.ForClass(game.Point));
+		AddSlot(game.Int32, MetadataSlot.ForClass(game.Int32));
+		AddSlot(game.Model.GetArrayType(game.Int32), MetadataSlot.ForClass(game.Model.GetArrayType(game.Int32)));
+		AddSlot(game.Model.GetArrayType(game.Unit), MetadataSlot.ForClass(game.Model.GetArrayType(game.Unit)));
 		// Every method gets its address first, because methods call each other.
 		foreach (SampleMethod sample in SampleMethods.GetAll(game))
 		{
@@ -140,6 +145,11 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 			RuntimeOffset.ClassVirtualTable => 312,
 			RuntimeOffset.VirtualEntryMethod => 8,
 			RuntimeOffset.VirtualEntrySize => 16,
+			RuntimeOffset.ClassElementClass => 64,
+			RuntimeOffset.ClassTypeHierarchy => 200,
+			RuntimeOffset.ClassTypeHierarchyDepth => 304,
+			RuntimeOffset.ArrayLength => 24,
+			RuntimeOffset.ArrayFirstElement => 32,
 			_ => 0,
 		};
 		return value != 0 || offset is RuntimeOffset.ObjectClass or RuntimeOffset.VirtualEntryPointer;
@@ -148,7 +158,7 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 	RuntimeHelper? IRuntimeHelpers.Find(ulong address)
 	{
 		return Roles.Where(r => GetHelper(r) == address)
-			.Select(r => new RuntimeHelper(address, r, r is HelperRole.ThrowNullReference or HelperRole.Throw, r is HelperRole.ComputeNumber ? new NativeNumberFunction(NumberFunction.Power, 32) : null))
+			.Select(r => new RuntimeHelper(address, r, ThrowBlocks.IsThrow(r), r is HelperRole.ComputeNumber ? new NativeNumberFunction(NumberFunction.Power, 32) : null))
 			.FirstOrDefault();
 	}
 

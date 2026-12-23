@@ -26,10 +26,6 @@ internal sealed class IlTypeOperations
 			state.Push(new IlValue(context.ToLocation(value, type), IlStackKind.Reference, type));
 			return;
 		}
-		if (IsNullable(type))
-		{
-			throw IlEvaluationException.Unknown("boxing a nullable value");
-		}
 		Term result = context.Recorder.Box(index, type, context.ToLocation(value, type), context.Model.ObjectType);
 		state.Push(new IlValue(result, IlStackKind.Reference, type));
 	}
@@ -41,10 +37,41 @@ internal sealed class IlTypeOperations
 	{
 		IlValue value = PopReference(state);
 		CheckReferenceType(type);
-		TermFactory terms = context.Terms;
-		Term isWrong = terms.And(terms.Not(terms.IsZero(value.Term)), terms.Not(terms.IsInstance(value.Term, type)));
-		context.Recorder.ThrowIf(index, isWrong, RuntimeException.InvalidCast);
+		context.Recorder.CheckCast(index, value.Term, type);
 		state.Push(new IlValue(value.Term, IlStackKind.Reference, type));
+	}
+
+	/// <summary>
+	/// <c>unbox</c>: the address of the value in a box of the right type.
+	/// </summary>
+	public void Unbox(IlState state, int index, ManagedType type)
+	{
+		state.Push(new IlValue(GetBoxedValue(state, index, type), IlStackKind.ByReference, context.Model.GetByReferenceType(type)));
+	}
+
+	/// <summary>
+	/// <c>unbox.any</c>: the value in a box, or a cast if the type is one of references.
+	/// </summary>
+	public void UnboxAny(IlState state, int index, ManagedType type)
+	{
+		if (type.Kind is ManagedTypeKind.Reference)
+		{
+			Cast(state, index, type);
+			return;
+		}
+		state.Push(context.FromLocation(context.Memory.Load(GetBoxedValue(state, index, type), type), type));
+	}
+
+	private Term GetBoxedValue(IlState state, int index, ManagedType type)
+	{
+		IlValue value = PopReference(state);
+		if (type.IsNullable || type.Kind is not (ManagedTypeKind.Integer or ManagedTypeKind.Float or ManagedTypeKind.Struct))
+		{
+			throw IlEvaluationException.Unknown($"unboxing {type}");
+		}
+		context.Recorder.CheckNotNull(index, value.Term);
+		context.Recorder.ThrowIf(index, context.Terms.Not(context.Terms.IsBoxed(value.Term, type)), RuntimeException.InvalidCast);
+		return context.Terms.BoxedValueAddress(value.Term, type);
 	}
 
 	/// <summary>
@@ -53,7 +80,7 @@ internal sealed class IlTypeOperations
 	public void Test(IlState state, ManagedType type)
 	{
 		IlValue value = PopReference(state);
-		if (IsNullable(type) || type.Kind is ManagedTypeKind.GenericParameter)
+		if (type.IsNullable || type.Kind is ManagedTypeKind.GenericParameter)
 		{
 			throw IlEvaluationException.Unknown($"isinst of {type}");
 		}
@@ -71,13 +98,7 @@ internal sealed class IlTypeOperations
 	{
 		if (type.Kind is not ManagedTypeKind.Reference)
 		{
-			// The value inside a box has no address term.
-			throw IlEvaluationException.Unknown($"unboxing {type}");
+			throw IlEvaluationException.Invalid($"castclass to {type}");
 		}
-	}
-
-	private static bool IsNullable(ManagedType type)
-	{
-		return type.Definition is { Name.Value: "Nullable`1", Namespace.Value: "System" };
 	}
 }

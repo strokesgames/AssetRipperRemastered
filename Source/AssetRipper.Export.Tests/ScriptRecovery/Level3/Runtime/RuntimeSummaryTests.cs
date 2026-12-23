@@ -36,7 +36,7 @@ internal class RuntimeSummaryTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(summary).Contains(("AllocateObject", 1));
-			await Assert.That(summary.Any(s => s.Role == "Box")).IsFalse();
+			await Assert.That(summary.Any(s => s.Role == "ProbeStack")).IsFalse();
 		}
 	}
 }

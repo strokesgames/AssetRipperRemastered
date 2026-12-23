@@ -92,6 +92,9 @@ internal static class MemoryRules
 			case TermKind.ElementAddress:
 				// With different indices it does not matter whether the arrays are the same.
 				return !factory.Equal(rootA.Arguments[1], rootB.Arguments[1]).IsZero && MayOverlap(pathA, pathB);
+			case TermKind.BoxedValueAddress:
+				// Two references can be the same box.
+				return true;
 			default:
 				return rootA.Value == rootB.Value && MayOverlap(pathA, pathB);
 		}
@@ -119,7 +122,7 @@ internal static class MemoryRules
 	/// </summary>
 	private static bool IsIndirect(Term root)
 	{
-		return root.Kind is not (TermKind.FieldAddress or TermKind.ElementAddress or TermKind.VariableAddress);
+		return root.Kind is not (TermKind.FieldAddress or TermKind.ElementAddress or TermKind.VariableAddress or TermKind.BoxedValueAddress);
 	}
 
 	/// <summary>

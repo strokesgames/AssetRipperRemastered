@@ -1,5 +1,6 @@
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
+using AsmResolver.PE.DotNet.Metadata.Tables;
 using System.Collections.Immutable;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
@@ -86,6 +87,24 @@ internal sealed class ManagedType
 	/// only certain if there is one. Otherwise the call of the base constructor would become a statement, which C# does not have.
 	/// </remarks>
 	public bool HasSingleConstructor => Definition is { } definition && definition.Methods.Count(m => m.IsConstructor && !m.IsStatic) == 1;
+
+	/// <summary>
+	/// Whether an object with this static type can only be of exactly this type: a sealed class, a value type, or an array of these.
+	/// Delegates with <c>in</c> and <c>out</c> parameters are sealed, but one can stand for another.
+	/// </summary>
+	public bool IsExact => Definition is { } definition
+		? definition.IsSealed && !definition.IsInterface && definition.GenericParameters.All(p => (p.Attributes & GenericParameterAttributes.VarianceMask) == 0)
+		: IsArray && ElementType is { IsExact: true };
+
+	/// <summary>
+	/// Whether the type is one of values and not of references or addresses.
+	/// </summary>
+	public bool IsValueType => Kind is ManagedTypeKind.Integer or ManagedTypeKind.Float or ManagedTypeKind.Struct;
+
+	/// <summary>
+	/// Whether the type is <c>System.Nullable</c> of some type.
+	/// </summary>
+	public bool IsNullable => Definition is { Name.Value: "Nullable`1", Namespace.Value: "System" };
 
 	/// <summary>
 	/// Whether a value is a reference to an object or to a location inside one, which must never be used as an integer.

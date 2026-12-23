@@ -52,6 +52,7 @@ internal sealed class ForwardedRoles
 			RuntimeFunction.NewObject when isOnlyCall && returnsResult => HelperRole.AllocateObject,
 			RuntimeFunction.NewArray when isOnlyCall && returnsResult && IsLength(trace.Terms, call.Arguments[1]) => HelperRole.AllocateArray,
 			RuntimeFunction.BoxValue when isOnlyCall && returnsResult && NativeFunctionTrace.IsEntry(call.Arguments[1], second) => HelperRole.Box,
+			RuntimeFunction.UnboxObject when isOnlyCall && returnsResult => HelperRole.Unbox,
 			RuntimeFunction.InitializeClass when isOnlyCall && NativeFunctionTrace.IsWithoutResult(path) => HelperRole.InitializeClass,
 			RuntimeFunction.WriteBarrier when isOnlyCall && NativeFunctionTrace.IsWithoutResult(path) => HelperRole.WriteBarrier,
 			RuntimeFunction.ResolveInternalCall when returnsResult && IsCheckedResult(trace, path, call) => HelperRole.ResolveInternalCall,
@@ -79,7 +80,7 @@ internal sealed class ForwardedRoles
 			&& (events.Length == 1 || target is RuntimeFunction.ResolveInternalCall);
 	}
 
-	private static HelperRole GetRole(RuntimeFunction function)
+	private static HelperRole? GetRole(RuntimeFunction function)
 	{
 		return function switch
 		{
@@ -87,6 +88,9 @@ internal sealed class ForwardedRoles
 			RuntimeFunction.NewArray => HelperRole.AllocateArray,
 			RuntimeFunction.BoxValue => HelperRole.Box,
 			RuntimeFunction.InitializeClass => HelperRole.InitializeClass,
+			RuntimeFunction.UnboxObject => HelperRole.Unbox,
+			// Generated code only calls the functions around it.
+			RuntimeFunction.IsAssignableFrom => null,
 			RuntimeFunction.RaiseException => HelperRole.Throw,
 			RuntimeFunction.ResolveInternalCall => HelperRole.ResolveInternalCall,
 			RuntimeFunction.WriteBarrier => HelperRole.WriteBarrier,

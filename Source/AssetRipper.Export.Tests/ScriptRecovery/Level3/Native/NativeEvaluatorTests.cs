@@ -175,7 +175,7 @@ internal class NativeEvaluatorTests
 			await Assert.That(FindReasonOfCall(attack, c => c.lea(rdx, __[rsp + 0x20]))).IsEqualTo(StubReason.StackAddressEscapes);
 			await Assert.That(FindReasonOfCall(attack, c => c.lea(rdx, __[rcx + 0x20]))).IsEqualTo(StubReason.ReferenceUsedAsInteger);
 			await Assert.That(FindReasonOfCall(attack, c => c.xor(edx, edx))).IsNull();
-			await Assert.That(FindReasonOfCall(0x180006000, c => { })).IsEqualTo(StubReason.UnknownNativeFunction);
+			await Assert.That(FindReasonOfCall(0x180008000, c => { })).IsEqualTo(StubReason.UnknownNativeFunction);
 		}
 	}
 

@@ -70,20 +70,29 @@ internal sealed class IdiomPass
 		}
 		if (TryDecide(condition, out bool isTrue))
 		{
+			state.Simplify(SimplifyCast);
 			return BranchResolution.Continue(isTrue ? whenTrue : whenFalse, state);
 		}
 		if (InterfaceLookup.IsStart(condition))
 		{
 			return Choose(branch.IP, new InterfaceLookup(services, terms, graph, memory).Run(state, branch));
 		}
+		Term positive = condition.Kind is TermKind.Not ? condition.Arguments[0] : condition;
+		if (ClassStructures.IsTooShallow(positive, out _, out _))
+		{
+			// This is only the first half of a type test.
+			return TypeTestRegion.TryRun(services, terms, graph, memory, recorder, throwBlocks, state, condition, whenTrue, whenFalse, (long)branch.IP) ?? throw new StubException(StubReason.TypeTest, "comparison of the depths");
+		}
 		if (throwBlocks.Find(whenTrue) is { Role: not HelperRole.Throw } helper)
 		{
 			AddCheck((long)branch.IP, helper.Role, condition);
+			state.Simplify(SimplifyCast);
 			return BranchResolution.Continue(whenFalse, state);
 		}
 		if (throwBlocks.Find(whenFalse) is { Role: not HelperRole.Throw } otherHelper)
 		{
 			AddCheck((long)branch.IP, otherHelper.Role, terms.Not(condition));
+			state.Simplify(SimplifyCast);
 			return BranchResolution.Continue(whenTrue, state);
 		}
 		if (ValueRules.TryGetZeroTest(condition, out Term? tested, out bool isZeroIfTrue) && tested is { Kind: TermKind.Runtime, Tag: RuntimeValue value })
@@ -98,6 +107,10 @@ internal sealed class IdiomPass
 				case { Kind: RuntimeValueKind.ConstructorFinished, Subject: ManagedType type }:
 					return Enter(state, branch.IP, new ClassInitialization(services, terms, graph, memory, recorder, type, (long)branch.IP), whenZero, whenSet);
 			}
+		}
+		if (TypeTestRegion.TryRun(services, terms, graph, memory, recorder, throwBlocks, state, condition, whenTrue, whenFalse, (long)branch.IP) is { } test)
+		{
+			return test;
 		}
 		CheckExpressible(condition);
 		return BranchResolution.Choose(condition, (whenTrue, state), (whenFalse, state));
@@ -149,6 +162,18 @@ internal sealed class IdiomPass
 	}
 
 	/// <summary>
+	/// The object itself for "the object if it is an instance of the type, otherwise null", if the method has already cast it.
+	/// </summary>
+	private Term SimplifyCast(Term value)
+	{
+		return value is { Kind: TermKind.IfThenElse, Arguments: [{ Kind: TermKind.IsInstance } isInstance, Term reference, { IsZero: true }] }
+			&& isInstance.Arguments[0] == reference
+			&& recorder.IsRefuted(ConditionFacts.GetMismatch(terms, reference, isInstance, false))
+			? reference
+			: value;
+	}
+
+	/// <summary>
 	/// Decides a condition from what the method has already checked.
 	/// </summary>
 	private bool TryDecide(Term condition, out bool isTrue)
@@ -158,7 +183,7 @@ internal sealed class IdiomPass
 			isTrue = !condition.IsZero;
 			return true;
 		}
-		if (recorder.RefutedConditions.Contains(condition))
+		if (recorder.IsRefuted(condition))
 		{
 			isTrue = false;
 			return true;
@@ -169,7 +194,7 @@ internal sealed class IdiomPass
 			return true;
 		}
 		isTrue = true;
-		return recorder.RefutedConditions.Contains(terms.Not(condition));
+		return recorder.IsRefuted(terms.Not(condition));
 	}
 
 	/// <summary>
@@ -189,7 +214,19 @@ internal sealed class IdiomPass
 			case HelperRole.ThrowOverflow:
 				recorder.ThrowIf(origin, condition, RuntimeException.Overflow);
 				break;
-			case HelperRole.ThrowIndexOutOfRange or HelperRole.ThrowArrayTypeMismatch:
+			case HelperRole.ThrowIndexOutOfRange:
+				recorder.ThrowIf(origin, condition, RuntimeException.IndexOutOfRange);
+				break;
+			case HelperRole.ThrowInvalidCast when condition is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsInstance, Tag: ManagedType type } isInstance] }:
+				recorder.CheckCast(origin, isInstance.Arguments[0], type);
+				break;
+			case HelperRole.ThrowInvalidCast when condition is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsBoxed }] }:
+				recorder.ThrowIf(origin, condition, RuntimeException.InvalidCast);
+				break;
+			case HelperRole.ThrowArrayTypeMismatch when condition is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.FitsArray } fits] }:
+				recorder.CheckElement(origin, fits.Arguments[1], StaticTypes.Find(services.Model, fits.Arguments[1])?.ElementType ?? services.Model.ObjectType, fits.Arguments[0]);
+				break;
+			case HelperRole.ThrowArrayTypeMismatch:
 				throw new StubException(StubReason.ArrayAccess);
 			case HelperRole.ThrowInvalidCast:
 				throw new StubException(StubReason.TypeTest);

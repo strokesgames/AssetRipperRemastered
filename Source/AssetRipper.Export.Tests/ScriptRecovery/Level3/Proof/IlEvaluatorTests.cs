@@ -434,9 +434,9 @@ internal class IlEvaluatorTests
 
 		using (Assert.Multiple())
 		{
-			await Refuse(ProofObligation.KnownInstructions, method, new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Stelem_Ref), new(CilOpCodes.Ret));
+			await Refuse(ProofObligation.KnownInstructions, method, new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_0), new(CilOpCodes.Ldelema, game.Unit.Definition), new(CilOpCodes.Pop), new(CilOpCodes.Ret));
 			await Refuse(ProofObligation.KnownInstructions, method, new(CilOpCodes.Ldtoken, point.Definition), new(CilOpCodes.Pop), new(CilOpCodes.Ret));
-			await Refuse(ProofObligation.KnownInstructions, method, new(CilOpCodes.Ldstr, "a"), new(CilOpCodes.Unbox_Any, game.Int32.Definition), new(CilOpCodes.Pop), new(CilOpCodes.Ret));
+			await Refuse(ProofObligation.KnownInstructions, method, new(CilOpCodes.Arglist), new(CilOpCodes.Pop), new(CilOpCodes.Ret));
 			await Refuse(ProofObligation.ValidBody, method, new(CilOpCodes.Volatile), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Pop), new(CilOpCodes.Ret));
 			await Refuse(ProofObligation.ValidBody, method, new(CilOpCodes.Ldarg_1), new(CilOpCodes.Callvirt, point.Definition), new(CilOpCodes.Pop), new(CilOpCodes.Ret));
 			await Refuse(ProofObligation.ValidBody, method, new(CilOpCodes.Ldarg_S, (byte)9), new(CilOpCodes.Pop), new(CilOpCodes.Ret));

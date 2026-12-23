@@ -32,6 +32,11 @@ internal sealed class ManagedModel
 	public ManagedType ObjectType => GetManagedType(Context.CorLibTypeFactory.Object);
 
 	/// <summary>
+	/// The type <see cref="int"/>.
+	/// </summary>
+	public ManagedType IntegerType => GetManagedType(Context.CorLibTypeFactory.Int32);
+
+	/// <summary>
 	/// The type <see cref="string"/>.
 	/// </summary>
 	public ManagedType StringType => GetManagedType(Context.CorLibTypeFactory.String);

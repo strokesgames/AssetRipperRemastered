@@ -101,7 +101,7 @@ internal sealed class Term
 		IsReference = kind switch
 		{
 			TermKind.StringLiteral or TermKind.TypeHandle or TermKind.TypeToken or TermKind.MethodHandle or TermKind.FieldHandle
-				or TermKind.VariableAddress or TermKind.FieldAddress or TermKind.ElementAddress => true,
+				or TermKind.VariableAddress or TermKind.FieldAddress or TermKind.ElementAddress or TermKind.BoxedValueAddress => true,
 			TermKind.IfThenElse => arguments[1].IsReference || arguments[2].IsReference,
 			_ => Type is { IsReference: true },
 		};

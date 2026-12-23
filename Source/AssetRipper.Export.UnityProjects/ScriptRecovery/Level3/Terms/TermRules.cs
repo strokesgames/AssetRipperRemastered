@@ -112,6 +112,12 @@ internal static class TermRules
 				return factory.ConvertFloat(arguments[0], width);
 			case TermKind.IsInstance:
 				return factory.IsInstance(arguments[0], (ManagedType)term.Tag!);
+			case TermKind.FitsArray:
+				return factory.FitsArray(arguments[0], arguments[1]);
+			case TermKind.IsBoxed:
+				return factory.IsBoxed(arguments[0], (ManagedType)term.Tag!);
+			case TermKind.BoxedValueAddress:
+				return factory.BoxedValueAddress(arguments[0], (ManagedType)term.Tag!);
 			default:
 				return term;
 		}

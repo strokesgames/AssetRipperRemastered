@@ -62,7 +62,7 @@ internal sealed class StatementScheduler
 		while (position <= timeline.End)
 		{
 			List<StatementRoot> roots = FindRoots();
-			if (!TryShareValue(roots[0].Last) && !TryFill(roots[^1]) && !TryStatement(roots, out List<Term> endangered) && !TryReadAny(endangered, []) && !TryReadAny(FindLoadsBehindCheck(), []))
+			if (!TryCast() && !TryShareValue(roots[0].Last) && !TryFill(roots[^1]) && !TryStatement(roots, out List<Term> endangered) && !TryReadAny(endangered, []) && !TryReadAny(FindLoadsBehindCheck(), []))
 			{
 				throw CreateException(roots[0]);
 			}
@@ -77,7 +77,7 @@ internal sealed class StatementScheduler
 	private List<StatementRoot> FindRoots()
 	{
 		int effect = position;
-		while (effect < timeline.End && timeline.Effects[effect].Kind is EffectKind.NullCheck or EffectKind.ClassInitialization)
+		while (effect < timeline.End && timeline.Effects[effect].Kind is EffectKind.NullCheck or EffectKind.ClassInitialization or EffectKind.ThrowIf)
 		{
 			effect++;
 		}
@@ -155,7 +155,7 @@ internal sealed class StatementScheduler
 	{
 		if (root.Last == timeline.End)
 		{
-			return (block.Exit.Value is null || matcher.Match(builder.BuildValue(block.Exit.Value, returnType))) && matcher.Position == timeline.End;
+			return (block.Exit.Value is null || matcher.Match(builder.BuildExit(block.Exit, returnType))) && matcher.Position == timeline.End;
 		}
 		return matcher.Match(builder.BuildEffect(root)) && matcher.Position == root.Last + 1;
 	}
@@ -296,7 +296,7 @@ internal sealed class StatementScheduler
 	/// <param name="attempted">The loads that cannot be read now.</param>
 	private bool TryReadAny(IEnumerable<Term> loads, HashSet<Term> attempted)
 	{
-		return loads.Any(l => attempted.Add(l) && (TryReadAround(l) || TryRead(l, l.Type!, out List<Term> endangered) || TryReadAny(endangered, attempted)));
+		return loads.Any(l => attempted.Add(l) && (TryReadAround(l) || TryRead(l, l.Type ?? model.IntegerType, out List<Term> endangered) || TryReadAny(endangered, attempted)));
 	}
 
 	/// <summary>
@@ -331,6 +331,41 @@ internal sealed class StatementScheduler
 		statements.Add(new EvaluateStatement(AddLocal(value, type), value));
 		position = matcher.Position;
 		return true;
+	}
+
+	/// <summary>
+	/// Puts an object into a local of its new type, if the next effect is a cast and more than one statement uses the object.
+	/// </summary>
+	private bool TryCast()
+	{
+		if (position == timeline.End || timeline.Effects[position] is not { Kind: EffectKind.ThrowIf, Exception: RuntimeException.InvalidCast } check
+			|| ConditionFacts.FindCastReference(check.Arguments[0]) is not { } reference
+			|| ConditionFacts.FindCast(check.Arguments[0], reference) is not { Kind: ManagedTypeKind.Reference } type
+			|| locals.Find(reference) is not null
+			|| (StaticTypes.Find(model, reference) is { } current && !model.IsAssignable(type, current)))
+		{
+			return false;
+		}
+		int uses = Enumerable.Range(position, timeline.End - position + 1)
+			.Where(root => root == timeline.End || timeline.Effects[root].Kind is not EffectKind.ThrowIf)
+			.Count(root => SharedValues.GetValues(block, root).Any(v => Mentions(v, reference)));
+		return uses > 1 && TryRead(reference, type, out _);
+	}
+
+	private static bool Mentions(Term term, Term wanted)
+	{
+		if (term == wanted)
+		{
+			return true;
+		}
+		foreach (Term operand in TermLeaves.GetOperands(term))
+		{
+			if (Mentions(operand, wanted))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/// <summary>
@@ -369,24 +404,24 @@ internal sealed class StatementScheduler
 	}
 
 	/// <summary>
-	/// The loads that are still needed and read something behind the reference that the next effect checks, or in the class that it
-	/// initializes, the outer ones first.
+	/// The loads and array lengths that are still needed and read something behind the reference or index that the next effect checks,
+	/// or in the class that it initializes, the outer ones first.
 	/// </summary>
 	private IEnumerable<Term> FindLoadsBehindCheck()
 	{
 		return values.Leaves
-			.Where(l => l.Kind is TermKind.Load && !locals.Holds(l) && IsBehindCheck(l) && values.GetUsers(l)[^1] > position)
+			.Where(l => l.Kind is TermKind.Load or TermKind.ArrayLength && !locals.Holds(l) && IsBehindCheck(l) && values.GetUsers(l)[^1] > position)
 			.Reverse();
 	}
 
 	/// <summary>
-	/// Whether computing a load does the check or the initialization that comes next, for itself or for a load inside.
+	/// Whether computing a load or a length does the check or the initialization that comes next, for itself or for a load inside.
 	/// </summary>
 	private bool IsBehindCheck(Term load)
 	{
-		for (Term? current = load; current is { Kind: TermKind.Load }; current = TermLeaves.GetObject(current))
+		for (Term? current = load; current is { Kind: TermKind.Load or TermKind.ArrayLength }; current = TermLeaves.GetObject(current))
 		{
-			if (timeline.GetCheck(current) == position)
+			if (timeline.GetChecks(current).Contains(position))
 			{
 				return true;
 			}
@@ -407,6 +442,8 @@ internal sealed class StatementScheduler
 			EffectKind.NullCheck => new StubException(StubReason.NullCheckWithoutSource),
 			EffectKind.ClassInitialization => new StubException(StubReason.ClassInitializationWithoutSource, timeline.Effects[mismatch.Position].Type!.ToString()),
 			_ when mismatch.ExtraCheck is not null => new StubException(StubReason.NotExpressible, "access without a null check"),
+			_ when mismatch.ExtraGuard is { } guard => new StubException(StubReason.NotExpressible, $"no check for {guard.Exception}"),
+			EffectKind.ThrowIf => new StubException(StubReason.NotExpressible, $"{timeline.Effects[mismatch.Position].Exception} without a source"),
 			_ => new StubException(StubReason.NotExpressible, "order of evaluation"),
 		};
 	}

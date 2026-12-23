@@ -80,11 +80,14 @@ internal sealed class IlWriter : IBodyWriter
 					break;
 			}
 		}
-		if (block.Block.Exit.Value is { } value)
+		if (block.Block.Exit.Value is not null)
 		{
-			builder.BuildValue(value, method.Method.ReturnType).WriteTo(instructions);
+			builder.BuildExit(block.Block.Exit, method.Method.ReturnType).WriteTo(instructions);
 		}
-		instructions.Add(new CilInstruction(CilOpCodes.Ret));
+		if (block.Block.Exit.Kind is BlockExitKind.Return)
+		{
+			instructions.Add(new CilInstruction(CilOpCodes.Ret));
+		}
 		body.Instructions.AddRange(instructions);
 		return new GeneratedBody(body, new Witness([new CutPoint(0, 0, [])], plan.Variables, [.. emptyCalls], [.. Enumerable.Range(0, instructions.Count).Where(i => instructions[i] is InlinedCall)]));
 	}

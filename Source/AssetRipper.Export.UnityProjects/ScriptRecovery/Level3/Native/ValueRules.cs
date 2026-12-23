@@ -38,6 +38,11 @@ internal static class ValueRules
 	/// </remarks>
 	public static void Check(Term value, ManagedType type)
 	{
+		if (value is { Kind: TermKind.Aggregate, Arguments: [{ Kind: TermKind.TypeToken or TermKind.FieldHandle }] } && value.Type == type)
+		{
+			// The handle of a type or field is a structure, but IL puts it on the stack with a single instruction.
+			return;
+		}
 		CheckSupported(type);
 		CheckExpressible(value);
 		if (type.Kind is ManagedTypeKind.Reference)

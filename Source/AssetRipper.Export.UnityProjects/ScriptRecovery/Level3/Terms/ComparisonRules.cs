@@ -168,6 +168,9 @@ internal static class ComparisonRules
 				return factory.False;
 			case TermKind.SignExtend when TermFacts.GetSignedWidth(constant) > a.Arguments[0].Width:
 				return factory.False;
+			case TermKind.IfThenElse when constant.IsZero && a.Arguments[2].IsZero && a.Arguments[0] is { Kind: TermKind.IsInstance or TermKind.FitsArray } test && test.Arguments[0] == a.Arguments[1]:
+				// An instance of a type is not null.
+				return factory.Not(test);
 			case TermKind.IfThenElse when a.Arguments[1].IsConstant || a.Arguments[2].IsConstant:
 				return factory.IfThenElse(a.Arguments[0], factory.Equal(a.Arguments[1], constant), factory.Equal(a.Arguments[2], constant));
 			case TermKind.And when TermFacts.TryGetSingleBit(a.Value, out int bit):
@@ -182,7 +185,7 @@ internal static class ComparisonRules
 			case TermKind.Or when constant.IsZero:
 				// Compilers compare the fields of two structures at once: (a.x ^ b.x) | (a.y ^ b.y).
 				return BitwiseRules.And(factory, 1, a.Arguments.Select(t => factory.Equal(t, constant)).ToArray(), UInt128.One);
-			case TermKind.StringLiteral or TermKind.TypeHandle or TermKind.TypeToken or TermKind.MethodHandle or TermKind.FieldHandle or TermKind.VariableAddress when constant.IsZero:
+			case TermKind.StringLiteral or TermKind.TypeHandle or TermKind.TypeToken or TermKind.MethodHandle or TermKind.FieldHandle or TermKind.VariableAddress or TermKind.BoxedValueAddress when constant.IsZero:
 				return factory.False;
 			default:
 				return null;

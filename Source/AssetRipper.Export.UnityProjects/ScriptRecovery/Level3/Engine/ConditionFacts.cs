@@ -1,0 +1,132 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+
+/// <summary>
+/// Draws conclusions from the conditions that certainly do not hold.
+/// </summary>
+/// <remarks>
+/// The length of an array never changes. Once an index is known to be in range, every smaller constant index is too, and compilers
+/// leave out the check for it. The class of an object never changes either. Machine code and IL both ask here, so one of them can
+/// have a check that the other one does not need.
+/// </remarks>
+internal static class ConditionFacts
+{
+	/// <summary>
+	/// Whether a condition certainly does not hold.
+	/// </summary>
+	/// <param name="refuted">The conditions that do not hold.</param>
+	/// <param name="isNonNull">Whether a reference is certainly not null.</param>
+	/// <param name="condition">The condition.</param>
+	public static bool IsRefuted(IEnumerable<Term> refuted, Predicate<Term> isNonNull, Term condition)
+	{
+		if (condition.IsZero)
+		{
+			return true;
+		}
+		bool isAboutLength = TryGetMissingLength(condition, out Term? array, out UInt128 length);
+		foreach (Term known in refuted)
+		{
+			if (known == condition || IsMismatchOf(condition, known) || (IsMismatchOf(known, condition) && isNonNull(condition.Arguments[0].Arguments[0])) || (isAboutLength && TryGetMissingLength(known, out Term? other, out UInt128 otherLength) && other == array && otherLength >= length))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/// <summary>
+	/// The condition under which an object has the wrong type.
+	/// </summary>
+	/// <param name="terms">The factory of the method.</param>
+	/// <param name="reference">The object.</param>
+	/// <param name="isRight">Whether it is not null and has the right type.</param>
+	/// <param name="isNonNull">Whether it is certainly not null. If it can be null, null is not wrong.</param>
+	public static Term GetMismatch(TermFactory terms, Term reference, Term isRight, bool isNonNull)
+	{
+		Term isWrong = terms.Not(isRight);
+		return isNonNull ? isWrong : terms.And(terms.Not(terms.IsZero(reference)), isWrong);
+	}
+
+	/// <summary>
+	/// The type that an object has, or that it has unless it is null, because a condition does not hold. Null if the condition says
+	/// something else.
+	/// </summary>
+	public static ManagedType? FindCast(Term refuted, Term reference)
+	{
+		if (refuted.Kind is TermKind.And)
+		{
+			foreach (Term part in refuted.Arguments)
+			{
+				if (IsMismatchOf(refuted, part))
+				{
+					refuted = part;
+					break;
+				}
+			}
+		}
+		return refuted is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsInstance, Tag: ManagedType type } isInstance] } && isInstance.Arguments[0] == reference ? type : null;
+	}
+
+	/// <summary>
+	/// The object that a refuted condition gives a type, or null if the condition says something else.
+	/// </summary>
+	public static Term? FindCastReference(Term refuted)
+	{
+		if (refuted.Kind is TermKind.And)
+		{
+			return refuted.Arguments.Where(a => IsMismatchOf(refuted, a)).Select(FindCastReference).FirstOrDefault();
+		}
+		return refuted is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsInstance } isInstance] } ? isInstance.Arguments[0] : null;
+	}
+
+	/// <summary>
+	/// The type to which an object can be unboxed because a condition does not hold, or null if the condition says something else.
+	/// </summary>
+	public static ManagedType? FindUnboxing(Term refuted, Term reference)
+	{
+		return refuted is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsBoxed, Tag: ManagedType type } isBoxed] } && isBoxed.Arguments[0] == reference ? type : null;
+	}
+
+	/// <summary>
+	/// Whether one condition is that an object is neither null nor of the right type, and another one that it is not of the right type.
+	/// If the second one does not hold, neither does the first. It is the other way round only for an object that is not null.
+	/// </summary>
+	private static bool IsMismatchOf(Term known, Term condition)
+	{
+		return condition is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsInstance or TermKind.FitsArray } isRight] }
+			&& known is { Kind: TermKind.And, Arguments: [Term a, Term b] }
+			&& (a == condition || b == condition)
+			&& (a == condition ? b : a) is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.Equal, Arguments: [Term reference, { IsZero: true }] }] }
+			&& reference == isRight.Arguments[0];
+	}
+
+	/// <summary>
+	/// Recognizes the condition that an array is shorter than a constant.
+	/// </summary>
+	private static bool TryGetMissingLength(Term condition, [NotNullWhen(true)] out Term? array, out UInt128 length)
+	{
+		array = null;
+		length = UInt128.Zero;
+		if (condition.Kind is not (TermKind.Equal or TermKind.LessUnsigned)
+			|| condition.Arguments is not [{ Kind: TermKind.ArrayLength } arrayLength, { IsConstant: true } constant])
+		{
+			return false;
+		}
+		if (condition.Kind is TermKind.Equal)
+		{
+			// Being shorter than 1 is written as being 0.
+			if (!constant.IsZero)
+			{
+				return false;
+			}
+			length = UInt128.One;
+		}
+		else
+		{
+			length = constant.Value;
+		}
+		array = arrayLength.Arguments[0];
+		return true;
+	}
+}

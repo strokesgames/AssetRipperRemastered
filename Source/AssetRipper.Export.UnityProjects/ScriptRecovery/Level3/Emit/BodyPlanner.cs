@@ -35,10 +35,6 @@ internal sealed class BodyPlanner : IBodyPlanner
 		{
 			throw new StubException(StubReason.ByReference, "address of a local variable");
 		}
-		if (block.Exit.Kind is BlockExitKind.Throw)
-		{
-			throw new StubException(StubReason.Throw);
-		}
 		foreach (Effect effect in block.Effects)
 		{
 			CheckEffect(effect);
@@ -53,20 +49,12 @@ internal sealed class BodyPlanner : IBodyPlanner
 	{
 		StubReason? reason = effect.Kind switch
 		{
-			EffectKind.AllocateArray => StubReason.ArrayAccess,
-			EffectKind.Box => StubReason.Boxing,
 			EffectKind.MemoryBarrier => StubReason.MemoryBarrier,
-			EffectKind.ThrowIf => effect.Exception switch
-			{
-				RuntimeException.IndexOutOfRange or RuntimeException.ArrayTypeMismatch => StubReason.ArrayAccess,
-				RuntimeException.InvalidCast => StubReason.TypeTest,
-				_ => StubReason.NotExpressible,
-			},
 			_ => null,
 		};
 		if (reason is { } found)
 		{
-			throw new StubException(found, effect.Kind is EffectKind.ThrowIf ? effect.Exception.ToString() : null);
+			throw new StubException(found);
 		}
 	}
 }

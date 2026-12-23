@@ -26,6 +26,11 @@ internal static class StaticTypes
 				return model.GetByReferenceType(((ManagedField)term.Tag!).Type);
 			case TermKind.ElementAddress or TermKind.VariableAddress:
 				return model.GetByReferenceType((ManagedType)term.Tag!);
+			case TermKind.BoxedValueAddress:
+				return model.GetByReferenceType((ManagedType)term.Tag!);
+			case TermKind.IfThenElse when term.Arguments[2].IsZero && term.Arguments[0] is { Kind: TermKind.IsInstance, Tag: ManagedType tested } test && test.Arguments[0] == term.Arguments[1]:
+				// The object as an instance of the type, or null.
+				return tested.Kind is ManagedTypeKind.Reference ? tested : Find(model, term.Arguments[1]);
 			case TermKind.IfThenElse:
 				return FindCommonType(model, term.Arguments[1], term.Arguments[2]);
 			default:

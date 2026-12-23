@@ -13,9 +13,11 @@ internal sealed class CallExpressions
 {
 	private readonly ExpressionBuilder builder;
 	private readonly EmissionRules rules;
+	private readonly ObjectExpressions objects;
 
-	public CallExpressions(ExpressionBuilder builder, EmissionRules rules)
+	public CallExpressions(ExpressionBuilder builder, EmissionRules rules, ObjectExpressions objects)
 	{
+		this.objects = objects;
 		this.builder = builder;
 		this.rules = rules;
 	}
@@ -39,11 +41,11 @@ internal sealed class CallExpressions
 			return new IlExpression(creation, arguments, null, null, null, allocation, call);
 		}
 		Term? receiver = callee.IsStatic ? null : call.Arguments[0];
-		rules.CheckCall(callee, receiver is null ? null : builder.GetStaticType(receiver) ?? callee.Owner);
+		rules.CheckCall(callee, receiver is null ? null : builder.GetStaticType(receiver, callee.ArgumentTypes[0]) ?? callee.Owner);
 		CilOpCode opCode = call.Kind is EffectKind.VirtualCall ? CilOpCodes.Callvirt : rules.GetCallInstruction(callee, receiver);
 		CilInstruction instruction = new(opCode, MemberReferences.GetOperand(callee));
 		Term? @checked = opCode == CilOpCodes.Callvirt ? receiver : null;
-		return new IlExpression(instruction, BuildArguments(call, 0), @checked, rules.GetInitializedClass(callee), null, call);
+		return new IlExpression(instruction, objects.TryBuildInitialization(effect) ?? BuildArguments(call, 0), @checked, rules.GetInitializedClass(callee), null, call);
 	}
 
 	/// <summary>

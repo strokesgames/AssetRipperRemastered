@@ -15,14 +15,19 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// </remarks>
 internal sealed class BlockTimeline
 {
-	private readonly TermFactory terms;
 	private readonly LiftedBlock block;
 	private readonly List<Term> memories = [];
 	private readonly Dictionary<Term, int> nonNull = [];
 	private readonly Dictionary<ManagedType, int> initialized = [];
+	private readonly Dictionary<Term, int> refuted = [];
 	private readonly Dictionary<Term, int> results = [];
 	private readonly Dictionary<Term, List<(int Start, int End)>> lifetimes = [];
 	private readonly Dictionary<Term, int> deadlines = [];
+
+	/// <summary>
+	/// The factory of the method.
+	/// </summary>
+	public TermFactory Terms { get; }
 
 	/// <summary>
 	/// The effects of the block.
@@ -42,7 +47,7 @@ internal sealed class BlockTimeline
 	/// <param name="loads">The loads whose lifetimes are wanted.</param>
 	public BlockTimeline(TermFactory terms, LiftedBlock block, IEnumerable<Term> loads)
 	{
-		this.terms = terms;
+		Terms = terms;
 		this.block = block;
 		foreach (Term reference in block.KnownNonNull)
 		{
@@ -53,7 +58,7 @@ internal sealed class BlockTimeline
 			initialized.TryAdd(type, 0);
 		}
 		ILookup<Term, Term> loadsByEpoch = loads.ToLookup(l => GetEpoch(l.Arguments[0]));
-		EffectRecorder recorder = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses);
+		EffectRecorder recorder = new(Terms, block.Index, block.KnownNonNull, block.InitializedClasses);
 		Term? lastMemory = null;
 		for (int position = 0; position <= End; position++)
 		{
@@ -89,6 +94,10 @@ internal sealed class BlockTimeline
 				{
 					nonNull.TryAdd(reference, position + 1);
 				}
+				if (effect.Kind is EffectKind.ThrowIf)
+				{
+					refuted.TryAdd(effect.Arguments[0], position + 1);
+				}
 				if (effect.Type is not null && recorder.InitializedClasses.Contains(effect.Type))
 				{
 					initialized.TryAdd(effect.Type, position + 1);
@@ -106,6 +115,14 @@ internal sealed class BlockTimeline
 	}
 
 	/// <summary>
+	/// Whether a condition certainly does not hold at a position.
+	/// </summary>
+	public bool IsRefuted(Term condition, int position)
+	{
+		return ConditionFacts.IsRefuted(refuted.Where(p => p.Value <= position).Select(p => p.Key), r => IsNonNull(r, position), condition);
+	}
+
+	/// <summary>
 	/// The position from which the static constructor of a class has run, or null if the block never says so.
 	/// </summary>
 	public int? GetInitialization(ManagedType type)
@@ -118,7 +135,7 @@ internal sealed class BlockTimeline
 	/// </summary>
 	public Term Read(Term address, ManagedType type, int position)
 	{
-		return terms.Load(memories[position], address, type);
+		return Terms.Load(memories[position], address, type);
 	}
 
 	/// <summary>
@@ -161,7 +178,8 @@ internal sealed class BlockTimeline
 			deadline = term.Kind switch
 			{
 				TermKind.Result => (2 * GetEffect(term)) + 1,
-				TermKind.Load => int.Min(GetCheck(term) is int check ? (2 * check) + 1 : int.MaxValue, GetLifetime(term) is [.., (int _, int end)] && end <= End ? 2 * (end - 1) : int.MaxValue),
+				TermKind.ArrayLength => GetChecks(term) is [int check, ..] ? (2 * check) + 1 : int.MaxValue,
+				TermKind.Load => int.Min(GetChecks(term) is [int check, ..] ? (2 * check) + 1 : int.MaxValue, GetLifetime(term) is [.., (int _, int end)] && end <= End ? 2 * (end - 1) : int.MaxValue),
 				_ => int.MaxValue,
 			};
 			foreach (Term operand in TermLeaves.GetOperands(term))
@@ -174,14 +192,38 @@ internal sealed class BlockTimeline
 	}
 
 	/// <summary>
-	/// The number of the null check or class initialization that comes with a load, or null.
+	/// The numbers of the effects that come with a load or the length of an array, in order: a null check and the check of the index or
+	/// of the type of a box, or a class initialization.
 	/// </summary>
-	public int? GetCheck(Term load)
+	public ImmutableArray<int> GetChecks(Term load)
 	{
 		int since = TermLeaves.GetObject(load) is { } reference
 			? nonNull.GetValueOrDefault(reference)
 			: TermLeaves.GetStaticOwner(load) is { } type ? initialized.GetValueOrDefault(type) : 0;
-		return since > 0 && Effects[since - 1].Kind is EffectKind.NullCheck or EffectKind.ClassInitialization ? since - 1 : null;
+		int guardedSince = TermLeaves.GetRoot(load) switch
+		{
+			{ Kind: TermKind.ElementAddress } element => refuted.GetValueOrDefault(Terms.IsOutOfRange(element.Arguments[0], element.Arguments[1])),
+			{ Kind: TermKind.BoxedValueAddress, Tag: ManagedType boxed } value => refuted.GetValueOrDefault(Terms.Not(Terms.IsBoxed(value.Arguments[0], boxed))),
+			_ => 0,
+		};
+		ImmutableArray<int>.Builder checks = ImmutableArray.CreateBuilder<int>();
+		if (since > 0 && Effects[since - 1].Kind is EffectKind.NullCheck or EffectKind.ClassInitialization)
+		{
+			checks.Add(since - 1);
+		}
+		if (guardedSince > 0)
+		{
+			checks.Add(guardedSince - 1);
+		}
+		return checks.ToImmutable();
+	}
+
+	/// <summary>
+	/// The types that the block casts an object to, in the order of the checks.
+	/// </summary>
+	public IEnumerable<ManagedType> GetCasts(Term reference)
+	{
+		return refuted.OrderBy(p => p.Value).ThenBy(p => p.Key.Id).Select(p => ConditionFacts.FindCast(p.Key, reference)).OfType<ManagedType>();
 	}
 
 	/// <summary>
@@ -217,8 +259,17 @@ internal sealed class BlockTimeline
 			case EffectKind.NullCheck:
 				recorder.CheckNotNull(effect.Origin, effect.Arguments[0]);
 				break;
+			case EffectKind.ThrowIf:
+				recorder.ThrowIf(effect.Origin, effect.Arguments[0], effect.Exception);
+				break;
 			case EffectKind.Allocate:
 				recorder.Allocate(effect.Origin, effect.Type!);
+				break;
+			case EffectKind.AllocateArray:
+				recorder.AllocateArray(effect.Origin, effect.Result!.Type!, effect.Arguments[0]);
+				break;
+			case EffectKind.Box:
+				recorder.Box(effect.Origin, effect.Type!, effect.Arguments[0], effect.Result!.Type!);
 				break;
 			default:
 				throw new StubException(StubReason.NotExpressible, effect.Kind.ToString());

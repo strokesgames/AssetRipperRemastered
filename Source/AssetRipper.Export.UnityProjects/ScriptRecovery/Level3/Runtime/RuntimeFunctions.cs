@@ -23,6 +23,8 @@ internal sealed class RuntimeFunctions
 		(RuntimeFunction.NewArray, "il2cpp_array_new_specific", 2),
 		(RuntimeFunction.BoxValue, "il2cpp_value_box", 2),
 		(RuntimeFunction.InitializeClass, "il2cpp_runtime_class_init", 1),
+		(RuntimeFunction.IsAssignableFrom, "il2cpp_class_is_assignable_from", 2),
+		(RuntimeFunction.UnboxObject, "il2cpp_object_unbox", 1),
 		(RuntimeFunction.RaiseException, "il2cpp_raise_exception", 1),
 		(RuntimeFunction.ResolveInternalCall, "il2cpp_resolve_icall", 1),
 	];

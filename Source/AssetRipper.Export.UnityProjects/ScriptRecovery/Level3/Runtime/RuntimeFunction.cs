@@ -13,6 +13,10 @@ internal enum RuntimeFunction
 	BoxValue,
 	/// <summary>Runs the static constructor of a class once: <c>il2cpp_runtime_class_init</c>.</summary>
 	InitializeClass,
+	/// <summary>Finds out whether an object of a class can be stored where another class is declared: <c>il2cpp_class_is_assignable_from</c>.</summary>
+	IsAssignableFrom,
+	/// <summary>Returns the address of the value in an object: <c>il2cpp_object_unbox</c>.</summary>
+	UnboxObject,
 	/// <summary>Throws an exception object: <c>il2cpp_raise_exception</c>.</summary>
 	RaiseException,
 	/// <summary>Finds the engine function with a name: <c>il2cpp_resolve_icall</c>.</summary>

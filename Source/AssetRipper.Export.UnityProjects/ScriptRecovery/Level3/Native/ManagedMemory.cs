@@ -7,12 +7,12 @@ using System.Collections.Immutable;
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 
 /// <summary>
-/// Turns the addresses of a method into stack slots, metadata, constants and fields.
+/// Turns the addresses of a method into stack slots, metadata, constants, fields and array elements.
 /// </summary>
 /// <remarks>
 /// <para>
 /// An address is a sum. One part of it says what it points into: the stack pointer, an object, or a structure of the runtime. The
-/// rest must be a constant, which is the offset. Whatever does not have this form is refused.
+/// rest must be a constant, which is the offset, or an array index. Whatever does not have this form is refused.
 /// </para>
 /// <para>
 /// A metadata slot only holds its handle after the method has loaded it, so the slots that the guards of the method load are
@@ -23,9 +23,16 @@ internal sealed class ManagedMemory : INativeMemory
 {
 	private const int MaximumOffset = int.MaxValue / 2;
 	private const int MaximumLeafSize = 8;
+
+	/// <summary>
+	/// The size of the header of every object, behind which the value in a box starts.
+	/// </summary>
+	public const int BoxHeaderSize = 16;
+
 	private readonly LifterServices services;
 	private readonly TermFactory terms;
 	private readonly EffectRecorder recorder;
+	private readonly KnownTypes types;
 	private readonly HashSet<ulong> loadedSlots = [];
 	private readonly List<Term> storedReferences = [];
 	private bool isEverythingLoaded;
@@ -40,6 +47,7 @@ internal sealed class ManagedMemory : INativeMemory
 		this.services = services;
 		this.terms = terms;
 		this.recorder = recorder;
+		types = new KnownTypes(services.Model, recorder);
 	}
 
 	/// <summary>
@@ -103,7 +111,19 @@ internal sealed class ManagedMemory : INativeMemory
 		{
 			return LoadGlobal(origin, imageAddress, width);
 		}
+		if (FindArray(address) is { } array)
+		{
+			return LoadFromArray(array, terms.Subtract(address, array), width);
+		}
+		if (ClassStructures.TryLoadAncestor(terms, address, width) is { } ancestor)
+		{
+			return ancestor;
+		}
 		(Term target, int offset) = Split(address);
+		if (ClassStructures.TryLoad(services.Layout, terms, target, offset, width) is { } part)
+		{
+			return part;
+		}
 		if (target.Kind is TermKind.TypeHandle)
 		{
 			return LoadClass((ManagedType)target.Tag!, offset, width);
@@ -116,7 +136,7 @@ internal sealed class ManagedMemory : INativeMemory
 		{
 			return terms.Runtime(found, width);
 		}
-		return LoadLeaves(target, offset, width / 8);
+		return LoadLeaves(FindLeaves(target, offset, width / 8), offset, width / 8);
 	}
 
 	public void Store(NativeState state, ulong origin, Term address, Term value)
@@ -130,8 +150,77 @@ internal sealed class ManagedMemory : INativeMemory
 		{
 			throw new StubException(StubReason.UntypedMemory, "store to a global variable");
 		}
+		if (FindArray(address) is { } array)
+		{
+			(Term element, int elementOffset) = ElementAccess.Find(services, terms, recorder, array, GetElementType(array), terms.Subtract(address, array));
+			StoreLeaves(origin, address, FindElementLeaves(element, elementOffset, value.Width / 8), elementOffset, value);
+			return;
+		}
 		(Term target, int offset) = Split(address);
-		StoreLeaves(origin, address, target, offset, value);
+		StoreLeaves(origin, address, FindLeaves(target, offset, value.Width / 8), offset, value);
+	}
+
+	/// <summary>
+	/// The array that an address points into, or null.
+	/// </summary>
+	private Term? FindArray(Term address)
+	{
+		if (address.Kind is not TermKind.Linear)
+		{
+			return IsArray(address) ? address : null;
+		}
+		for (int i = 0; i < address.Arguments.Length; i++)
+		{
+			if (address.Factors[i] == UInt128.One && IsArray(address.Arguments[i]))
+			{
+				return address.Arguments[i];
+			}
+		}
+		return null;
+	}
+
+	private bool IsArray(Term value)
+	{
+		return types.Find(value) is { IsArray: true };
+	}
+
+	private ManagedType GetElementType(Term array)
+	{
+		return types.Find(array)!.ElementType!;
+	}
+
+	/// <summary>
+	/// Reads the class, the length or an element of an array.
+	/// </summary>
+	private Term LoadFromArray(Term array, Term distance, int width)
+	{
+		if (distance.IsConstant)
+		{
+			if (width == 64 && services.Layout.TryGet(RuntimeOffset.ObjectClass, out int classOffset) && distance.Value == (UInt128)classOffset)
+			{
+				return terms.Runtime(new RuntimeValue(RuntimeValueKind.ObjectClass, array), 64);
+			}
+			if (width is 32 or 64 && services.Layout.TryGet(RuntimeOffset.ArrayLength, out int lengthOffset) && distance.Value == (UInt128)lengthOffset)
+			{
+				return terms.ZeroExtend(terms.ArrayLength(array), width);
+			}
+		}
+		(Term element, int offset) = ElementAccess.Find(services, terms, recorder, array, GetElementType(array), distance);
+		return LoadLeaves(FindElementLeaves(element, offset, width / 8), offset, width / 8);
+	}
+
+	/// <summary>
+	/// The leaves in a range of bytes of an array element, by offset.
+	/// </summary>
+	private (Term? Container, ImmutableArray<LayoutLeaf> Leaves) FindElementLeaves(Term element, int offset, int size)
+	{
+		ManagedType type = (ManagedType)element.Tag!;
+		if (offset + size > services.Types.GetSize(type))
+		{
+			throw new StubException(StubReason.ArrayAccess, "several elements at once");
+		}
+		ImmutableArray<LayoutLeaf>? leaves = services.Types.GetLeaves(type);
+		return (element, Order(leaves?.RemoveAll(l => l.Offset + l.Size <= offset || l.Offset >= offset + size), type, offset));
 	}
 
 	/// <summary>
@@ -170,9 +259,10 @@ internal sealed class ManagedMemory : INativeMemory
 	/// The number of bytes at an address that can be accessed at once without cutting a value in two. Every value is at a multiple of
 	/// its size, counted from the start of the object, and none has more than eight bytes.
 	/// </summary>
-	private static int GetStep(Term address, int offset, int size)
+	private int GetStep(Term address, int offset, int size)
 	{
-		int start = (NativeState.GetStackOffset(address) ?? Split(address).Offset) + offset;
+		// The size of an array element is a multiple of the largest value in it, so the index makes no difference.
+		int start = (NativeState.GetStackOffset(address) ?? (FindArray(address) is null ? Split(address).Offset : (int)(address.Value % (UInt128)MaximumLeafSize))) + offset;
 		int step = MaximumLeafSize;
 		while (start % step != 0 || step > size - offset)
 		{
@@ -285,9 +375,9 @@ internal sealed class ManagedMemory : INativeMemory
 		throw new StubException(StubReason.RuntimeLayout, $"class offset 0x{offset:x}");
 	}
 
-	private Term LoadLeaves(Term target, int offset, int size)
+	private Term LoadLeaves((Term? Container, ImmutableArray<LayoutLeaf> Leaves) found, int offset, int size)
 	{
-		(Term? container, ImmutableArray<LayoutLeaf> leaves) = FindLeaves(target, offset, size);
+		(Term? container, ImmutableArray<LayoutLeaf> leaves) = found;
 		// The parts from the most significant to the least, with undefined padding between them.
 		List<Term> parts = [];
 		int end = offset + size;
@@ -316,10 +406,10 @@ internal sealed class ManagedMemory : INativeMemory
 		}
 	}
 
-	private void StoreLeaves(ulong origin, Term address, Term target, int offset, Term value)
+	private void StoreLeaves(ulong origin, Term address, (Term? Container, ImmutableArray<LayoutLeaf> Leaves) found, int offset, Term value)
 	{
 		int size = value.Width / 8;
-		(Term? container, ImmutableArray<LayoutLeaf> leaves) = FindLeaves(target, offset, size);
+		(Term? container, ImmutableArray<LayoutLeaf> leaves) = found;
 		if (leaves.Any(l => l.Offset < offset || l.Offset + l.Size > offset + size))
 		{
 			throw new StubException(StubReason.PartialFieldStore);
@@ -359,7 +449,14 @@ internal sealed class ManagedMemory : INativeMemory
 		{
 			ValueRules.CheckExpressible(target);
 		}
-		if (StaticTypes.Find(services.Model, target) is not { } type)
+		if (offset >= BoxHeaderSize && types.FindBoxed(target) is { } boxed)
+		{
+			ImmutableArray<LayoutLeaf>? values = services.Types.GetLeaves(boxed);
+			int start = offset - BoxHeaderSize;
+			ImmutableArray<LayoutLeaf>? read = values?.RemoveAll(l => l.Offset + l.Size <= start || l.Offset >= start + size);
+			return (terms.BoxedValueAddress(target, boxed), Order(read is { } found ? [.. found.Select(l => l with { Offset = l.Offset + BoxHeaderSize })] : null, boxed, offset));
+		}
+		if (types.Find(target) is not { } type)
 		{
 			throw new StubException(StubReason.UntypedMemory, target.Kind.ToString());
 		}
@@ -407,6 +504,6 @@ internal sealed class ManagedMemory : INativeMemory
 	/// </summary>
 	private bool IsObject(Term value)
 	{
-		return StaticTypes.Find(services.Model, value) is { Kind: ManagedTypeKind.Reference };
+		return types.Find(value) is { Kind: ManagedTypeKind.Reference };
 	}
 }

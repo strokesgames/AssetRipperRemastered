@@ -191,6 +191,55 @@ internal sealed class NativeState
 			NativeFlags.CreateUndefined(terms));
 	}
 
+	/// <summary>
+	/// Replaces values that are certainly the same as simpler ones.
+	/// </summary>
+	/// <param name="simplify">Gives the simpler value, or the same one.</param>
+	public void Simplify(Func<Term, Term> simplify)
+	{
+		for (int i = 0; i < RegisterCount; i++)
+		{
+			generalRegisters[i] = generalRegisters[i].Simplify(simplify);
+		}
+		Frame.Simplify(simplify);
+	}
+
+	/// <summary>
+	/// The state where two ways through the method meet, if every register that differs has a value there.
+	/// </summary>
+	/// <param name="a">The state on one way.</param>
+	/// <param name="b">The state on the other way.</param>
+	/// <param name="choose">Finds the value for two different ones, or null if there is none.</param>
+	/// <returns>The state, or null if there is a register without a value.</returns>
+	public static NativeState? TryJoin(NativeState a, NativeState b, Func<Term, Term, Term?> choose)
+	{
+		TermFactory terms = a.terms;
+		return Join(a.generalRegisters, b.generalRegisters, GeneralWidth) is { } general && Join(a.vectorRegisters, b.vectorRegisters, VectorWidth) is { } vectors
+			? new NativeState(terms, StackFrame.Merge(terms, a.Frame, b.Frame), general, vectors, NativeFlags.CreateUndefined(terms))
+			: null;
+
+		RegisterValue[]? Join(RegisterValue[] first, RegisterValue[] second, int width)
+		{
+			RegisterValue[] result = new RegisterValue[RegisterCount];
+			for (int i = 0; i < RegisterCount; i++)
+			{
+				if (first[i].IsSameUnread(second[i]))
+				{
+					result[i] = first[i];
+				}
+				else if (choose(first[i].Get(terms, width), second[i].Get(terms, width)) is { } value)
+				{
+					result[i] = new RegisterValue(value);
+				}
+				else
+				{
+					return null;
+				}
+			}
+			return result;
+		}
+	}
+
 	private static RegisterValue[] Merge(TermFactory terms, RegisterValue[] a, RegisterValue[] b, int width)
 	{
 		RegisterValue[] result = new RegisterValue[RegisterCount];

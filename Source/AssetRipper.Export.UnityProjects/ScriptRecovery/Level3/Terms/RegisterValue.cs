@@ -36,6 +36,14 @@ internal struct RegisterValue
 	}
 
 	/// <summary>
+	/// The value after its term has been replaced. One that nobody has read stays as it is.
+	/// </summary>
+	public readonly RegisterValue Simplify(Func<Term, Term> simplify)
+	{
+		return value is null ? this : new RegisterValue(simplify(value));
+	}
+
+	/// <summary>
 	/// Whether two values are the same undefined one, which nobody has read.
 	/// </summary>
 	public readonly bool IsSameUnread(RegisterValue other)

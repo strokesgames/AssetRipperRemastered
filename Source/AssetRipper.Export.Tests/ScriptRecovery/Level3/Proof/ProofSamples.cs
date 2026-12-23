@@ -29,6 +29,9 @@ internal sealed class ProofSamples
 	/// </summary>
 	private ManagedType Int16 => game.Model.GetManagedType(game.Scripts.CorLibTypeFactory.Int16);
 
+	/// <inheritdoc cref="Void"/>
+	public ManagedType VoidType => Void;
+
 	/// <summary>
 	/// The type <see cref="void"/>.
 	/// </summary>

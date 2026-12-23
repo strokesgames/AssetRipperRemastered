@@ -717,11 +717,43 @@ internal sealed class TermFactory
 
 	// Objects
 
+	/// <summary>
+	/// Whether an index is not one of an array. A negative one is a great number then, so one comparison is enough.
+	/// </summary>
+	/// <param name="array">The array.</param>
+	/// <param name="index">The index, with width 32.</param>
+	public Term IsOutOfRange(Term array, Term index)
+	{
+		return Not(Less(false, index, ArrayLength(array)));
+	}
+
 	/// <inheritdoc cref="TermKind.IsInstance"/>
 	public Term IsInstance(Term reference, ManagedType type)
 	{
 		CheckWidth(reference, 64);
 		return reference.IsZero ? False : Intern(TermKind.IsInstance, 1, UInt128.Zero, type, [reference], []);
+	}
+
+	/// <inheritdoc cref="TermKind.FitsArray"/>
+	public Term FitsArray(Term reference, Term array)
+	{
+		CheckWidth(reference, 64);
+		CheckWidth(array, 64);
+		return reference.IsZero ? False : Intern(TermKind.FitsArray, 1, [reference, array]);
+	}
+
+	/// <inheritdoc cref="TermKind.IsBoxed"/>
+	public Term IsBoxed(Term reference, ManagedType type)
+	{
+		CheckWidth(reference, 64);
+		return Intern(TermKind.IsBoxed, 1, UInt128.Zero, type, [reference], []);
+	}
+
+	/// <inheritdoc cref="TermKind.BoxedValueAddress"/>
+	public Term BoxedValueAddress(Term reference, ManagedType type)
+	{
+		CheckWidth(reference, 64);
+		return Intern(TermKind.BoxedValueAddress, 64, UInt128.Zero, type, [reference], []);
 	}
 
 	/// <summary>

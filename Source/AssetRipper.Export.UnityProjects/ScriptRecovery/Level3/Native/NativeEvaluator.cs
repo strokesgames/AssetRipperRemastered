@@ -192,7 +192,7 @@ internal sealed class NativeEvaluator
 			case FlowControl.IndirectBranch:
 				throw RefuseIndirect(last, StubReason.JumpTable);
 			case FlowControl.Call when last.Op0Kind is OpKind.NearBranch64 && IsThrow(last.NearBranchTarget):
-				flow = Throw();
+				flow = Throw((long)last.IP);
 				return 0;
 			case FlowControl.Next or FlowControl.Call or FlowControl.IndirectCall:
 				return block.End;
@@ -226,7 +226,7 @@ internal sealed class NativeEvaluator
 	{
 		if (IsThrow(target))
 		{
-			return Throw();
+			return Throw(origin);
 		}
 		entry.CheckRestored(state);
 		Call(target, origin, true);
@@ -243,11 +243,23 @@ internal sealed class NativeEvaluator
 		return services.Helpers.Find(target) is { Role: HelperRole.Throw, NeverReturns: true };
 	}
 
-	private BlockFlow Throw()
+	/// <summary>
+	/// Throws an exception object.
+	/// </summary>
+	/// <remarks>
+	/// The function of the runtime expects an object. IL throws a <see cref="NullReferenceException"/> for null, so that is recorded
+	/// too.
+	/// </remarks>
+	private BlockFlow Throw(long origin)
 	{
 		Term exception = services.GetHelperArgument(state, 0);
 		ValueRules.CheckExpressible(exception);
-		return exception.IsReference ? new BlockFlow(BlockExitKind.Throw, exception, []) : throw new StubException(StubReason.Throw, "not an object");
+		if (!exception.IsReference)
+		{
+			throw new StubException(StubReason.Throw, "not an object");
+		}
+		recorder.CheckNotNull(origin, exception);
+		return new BlockFlow(BlockExitKind.Throw, exception, []);
 	}
 
 	/// <summary>
@@ -521,6 +533,34 @@ internal sealed class NativeEvaluator
 	}
 
 	/// <summary>
+	/// Creates an array.
+	/// </summary>
+	private Term AllocateArray(long origin, ManagedType type)
+	{
+		Term length = terms.Truncate(services.GetHelperArgument(state, 1), 32);
+		ValueRules.CheckExpressible(length);
+		return type.IsArray ? recorder.AllocateArray(origin, type, length) : throw new StubException(StubReason.ArrayAccess, type.ToString());
+	}
+
+	/// <summary>
+	/// Creates an object from a value, which the generated code always puts on its own stack first.
+	/// </summary>
+	private Term Box(long origin, ManagedType type)
+	{
+		if (type.Kind is ManagedTypeKind.Reference || services.Types.GetLeaves(type) is not { } leaves
+			|| NativeState.GetStackOffset(services.GetHelperArgument(state, 1)) is not { } offset)
+		{
+			throw new StubException(StubReason.Boxing, type.ToString());
+		}
+		ImmutableArray<Term> values = [.. leaves.Select(l => state.Frame.Load(terms, offset + l.Offset, l.Size))];
+		foreach ((Term value, LayoutLeaf leaf) in values.Zip(leaves))
+		{
+			ValueRules.Check(value, leaf.Type);
+		}
+		return recorder.Box(origin, type, type.Kind is ManagedTypeKind.Struct ? terms.Aggregate(type, values) : values[0], services.Model.ObjectType);
+	}
+
+	/// <summary>
 	/// Calls a function of the runtime.
 	/// </summary>
 	private void CallHelper(long origin, RuntimeHelper helper)
@@ -542,6 +582,23 @@ internal sealed class NativeEvaluator
 			case HelperRole.AllocateObject:
 				ManagedType type = GetClass(argument);
 				result = type.Kind is ManagedTypeKind.Reference ? recorder.Allocate(origin, type) : throw new StubException(StubReason.Boxing);
+				break;
+			case HelperRole.AllocateArray:
+				result = AllocateArray(origin, GetClass(argument));
+				break;
+			case HelperRole.Box:
+				result = Box(origin, GetClass(argument));
+				break;
+			case HelperRole.IsInstance:
+				result = services.TryTestInstance(terms, state) ?? throw new StubException(StubReason.TypeTest);
+				break;
+			case HelperRole.CastClass:
+				ValueRules.Check(argument, services.Model.ObjectType);
+				recorder.CheckCast(origin, argument, GetClass(services.GetHelperArgument(state, 1)));
+				result = argument;
+				break;
+			case HelperRole.Unbox:
+				result = terms.Add(argument, terms.Constant(ManagedMemory.BoxHeaderSize, 64));
 				break;
 			case HelperRole.CheckNull:
 				ValueRules.CheckExpressible(argument);
@@ -597,9 +654,6 @@ internal sealed class NativeEvaluator
 	{
 		return role switch
 		{
-			HelperRole.AllocateArray => new StubException(StubReason.ArrayAccess),
-			HelperRole.Box or HelperRole.Unbox => new StubException(StubReason.Boxing),
-			HelperRole.IsInstance or HelperRole.CastClass => new StubException(StubReason.TypeTest),
 			HelperRole.FindInterfaceMethod => new StubException(StubReason.VirtualCall),
 			_ when ThrowBlocks.IsThrow(role) => new StubException(StubReason.Throw),
 			_ => new StubException(StubReason.UnknownNativeFunction, role.ToString()),

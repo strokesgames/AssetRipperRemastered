@@ -14,7 +14,7 @@ internal sealed class SharedValues
 	private readonly List<Term> leaves = [];
 
 	/// <summary>
-	/// All loads and results that the block uses, each once and the inner ones first.
+	/// All loads, results and array lengths that the block uses, each once and the inner ones first.
 	/// </summary>
 	public IReadOnlyList<Term> Leaves => leaves;
 

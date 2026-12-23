@@ -55,6 +55,23 @@ internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IR
 	}
 
 	/// <summary>
+	/// What the helper with the role <see cref="HelperRole.IsInstance"/> returns: the object if it is an instance of the class, otherwise
+	/// null.
+	/// </summary>
+	/// <returns>The value, or null if the class is neither constant nor that of the elements of an array.</returns>
+	public Term? TryTestInstance(TermFactory terms, NativeState state)
+	{
+		Term reference = GetHelperArgument(state, 0);
+		Term? isInstance = GetHelperArgument(state, 1) switch
+		{
+			{ Kind: TermKind.TypeHandle, Tag: ManagedType type } => terms.IsInstance(reference, type),
+			{ Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.ObjectElementClass, Subject: Term array } } => terms.FitsArray(reference, array),
+			_ => null,
+		};
+		return isInstance is null || !(reference.IsReference || reference.IsZero) ? null : terms.IfThenElse(isInstance, reference, terms.Null());
+	}
+
+	/// <summary>
 	/// Forgets what a callee may change: registers, flags and the lower end of the stack.
 	/// </summary>
 	/// <param name="terms">The factory of the method.</param>

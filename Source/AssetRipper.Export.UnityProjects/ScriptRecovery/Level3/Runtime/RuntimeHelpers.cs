@@ -50,6 +50,7 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 	private readonly NoReturnAnalysis returns;
 	private readonly RuntimeFunctions functions;
 	private readonly ForwardedRoles forwarded;
+	private readonly TypeTestFunctions typeTests;
 	private readonly ExceptionNames exceptions;
 	private readonly GeneratedCodeCensus census;
 	private readonly IRuntimeLayout layout;
@@ -78,6 +79,7 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 		this.layout = layout;
 		this.isManaged = isManaged;
 		forwarded = new ForwardedRoles(tracer, functions);
+		typeTests = new TypeTestFunctions(tracer, functions, layout);
 		first = tracer.ArgumentRegisters[0];
 		helpersByRole = new Lazy<ILookup<HelperRole, RuntimeHelper>>(() => census.Calls.Keys.Order().AsParallel().AsOrdered().Select(Find).OfType<RuntimeHelper>().ToLookup(h => h.Role));
 	}
@@ -148,7 +150,7 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 			: IsMemoryBarrier(trace) ? HelperRole.MemoryBarrier
 			: StackProbe.IsMatch(code, address) ? HelperRole.ProbeStack
 			: MetadataInitialization.IsMatch(tracer, address) ? HelperRole.InitializeMetadata
-			: null;
+			: typeTests.Find(address, isManaged, exceptions.FindThrown);
 	}
 
 	/// <summary>

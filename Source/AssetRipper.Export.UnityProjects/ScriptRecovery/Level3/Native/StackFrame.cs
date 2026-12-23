@@ -128,6 +128,17 @@ internal sealed class StackFrame
 	}
 
 	/// <summary>
+	/// Replaces values that are certainly the same as simpler ones with the same width.
+	/// </summary>
+	public void Simplify(Func<Term, Term> simplify)
+	{
+		foreach ((int offset, (Term Value, int Index) entry) in bytes.Where(p => p.Value.Value.Kind is TermKind.IfThenElse).ToArray())
+		{
+			bytes[offset] = (simplify(entry.Value), entry.Index);
+		}
+	}
+
+	/// <summary>
 	/// Forgets what a callee may have overwritten: everything below the stack pointer, and its arguments and the space for them
 	/// above it.
 	/// </summary>

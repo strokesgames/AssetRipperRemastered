@@ -79,7 +79,7 @@ internal class TermRulesTests
 			factory.Load(factory.MemoryUpdate(memory, factory.Result(0, 1, game.Model.GetByReferenceType(game.Int32)), game.Int32, y), variable, game.Int32),
 			factory.Load(memory, factory.FieldAddress(unit, game.FindField("Unit", "health")), game.Int32),
 			factory.Load(memory, factory.FieldAddress(null, game.FindField("Unit", "count")), game.Int32),
-			factory.ArrayLength(array),
+			factory.ArrayLength(array), factory.FitsArray(array, array), factory.IsBoxed(array, game.Int32), factory.BoxedValueAddress(array, game.Int32),
 			factory.Aggregate(game.Point, [x, y]),
 			factory.Member(point, 1, game.Int32),
 			factory.Member(point, 0, game.Boolean),

@@ -202,7 +202,7 @@ internal sealed class ConcreteValues : IIlDecisions
 				return Read(place, (int)(memory.Value & uint.MaxValue), (ManagedType)term.Tag!);
 			case TermKind.Member:
 				return GetMember(term.Arguments[0], (int)term.Value, (ManagedType)term.Tag!);
-			case TermKind.FieldAddress or TermKind.ElementAddress or TermKind.VariableAddress:
+			case TermKind.FieldAddress or TermKind.ElementAddress or TermKind.VariableAddress or TermKind.BoxedValueAddress:
 				return Hash(Locate(term)) | 0x100000000;
 			case TermKind.StringLiteral or TermKind.TypeHandle or TermKind.TypeToken or TermKind.MethodHandle or TermKind.FieldHandle:
 				return Hash($"{term.Kind} {term.Tag}") | 0x100000000;
@@ -221,6 +221,13 @@ internal sealed class ConcreteValues : IIlDecisions
 				return created.TryGetValue(reference, out (ManagedType Type, Term? Length) exact)
 					? model.IsAssignable(exact.Type, type) ? 1u : 0u
 					: Hash($"instance {reference:x} {type}") % 2;
+			case TermKind.FitsArray:
+				return Evaluate(term.Arguments[0]) == UInt128.Zero ? 0 : Hash($"fits {Evaluate(term.Arguments[0]):x} {Evaluate(term.Arguments[1]):x}") % 2;
+			case TermKind.IsBoxed:
+				ulong box = (ulong)Evaluate(term.Arguments[0]);
+				return created.TryGetValue(box, out (ManagedType Type, Term? Length) content)
+					? content.Type == term.Tag ? 1u : 0u
+					: Hash($"box {box:x} {term.Tag}") % 2;
 			default:
 				return null;
 		}

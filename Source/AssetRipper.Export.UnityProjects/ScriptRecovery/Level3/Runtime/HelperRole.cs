@@ -22,7 +22,7 @@ internal enum HelperRole
 	AllocateArray,
 	/// <summary>Creates an object from a value. Takes the class and the address of the value.</summary>
 	Box,
-	/// <summary>Returns the address of the value in an object. Takes the object and the class, and throws if they do not match.</summary>
+	/// <summary>Returns the address of the value in an object, whatever its type is. Takes the object.</summary>
 	Unbox,
 	/// <summary>Returns the object if it is an instance of the class, otherwise null. Takes the object and the class.</summary>
 	IsInstance,

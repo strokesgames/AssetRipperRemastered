@@ -1,0 +1,163 @@
+using AsmResolver.DotNet;
+using AsmResolver.PE.DotNet.Cil;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
+
+/// <summary>
+/// Methods for the checker that work with arrays, casts, boxes and exceptions.
+/// </summary>
+internal sealed class ProofSamplesWithObjects
+{
+	private readonly SampleGame game;
+	private readonly ProofSamples samples;
+	private readonly ManagedType numbers;
+	private readonly ManagedType units;
+
+	public ProofSamplesWithObjects(SampleGame game)
+	{
+		this.game = game;
+		samples = new ProofSamples(game);
+		numbers = game.Model.GetArrayType(game.Int32);
+		units = game.Model.GetArrayType(game.Unit);
+	}
+
+	/// <summary>
+	/// All samples.
+	/// </summary>
+	public ImmutableArray<ProofSample> GetAll()
+	{
+		return [Pick(), Place(), Assign(), Count(), Create(), Convert(), Test(), Promote(), Wrap(), Unwrap(), Fail()];
+	}
+
+	/// <summary><c>static int Pick(int[] numbers, int index) { return numbers[index]; }</c></summary>
+	public ProofSample Pick()
+	{
+		return ProofSamples.OneBlock(samples.AddMethod("Pick", game.Int32, numbers, game.Int32), (t, r) =>
+			{
+				Term array = t.Argument(0, numbers);
+				r.CheckNotNull(0, array);
+				r.CheckIndex(0, array, t.Argument(1, game.Int32));
+				return r.Load(t.ElementAddress(array, t.Argument(1, game.Int32), game.Int32), game.Int32);
+			},
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ldelem_I4), new(CilOpCodes.Ret));
+	}
+
+	/// <summary><c>static void Place(int[] numbers, int index) { numbers[index] = 5; numbers[0] = index; }</c></summary>
+	public ProofSample Place()
+	{
+		return ProofSamples.OneBlock(samples.AddMethod("Place", samples.VoidType, numbers, game.Int32), (t, r) =>
+			{
+				Term array = t.Argument(0, numbers);
+				Term index = t.Argument(1, game.Int32);
+				r.CheckNotNull(0, array);
+				r.CheckIndex(0, array, index);
+				r.Store(0, t.ElementAddress(array, index, game.Int32), game.Int32, t.Constant(5, 32));
+				r.CheckIndex(0, array, t.Constant(0, 32));
+				r.Store(0, t.ElementAddress(array, t.Constant(0, 32), game.Int32), game.Int32, index);
+				return null;
+			},
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Ldc_I4_5), new(CilOpCodes.Stelem_I4),
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Stelem_I4), new(CilOpCodes.Ret));
+	}
+
+	/// <summary><c>static void Assign(Unit[] units, Unit unit) { units[1] = unit; }</c></summary>
+	public ProofSample Assign()
+	{
+		return ProofSamples.OneBlock(samples.AddMethod("Assign", samples.VoidType, units, game.Unit), (t, r) =>
+			{
+				Term array = t.Argument(0, units);
+				Term unit = t.Argument(1, game.Unit);
+				r.CheckNotNull(0, array);
+				r.CheckElement(0, array, game.Unit, unit);
+				r.CheckIndex(0, array, t.Constant(1, 32));
+				r.Store(0, t.ElementAddress(array, t.Constant(1, 32), game.Unit), game.Unit, unit);
+				return null;
+			},
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Stelem_Ref), new(CilOpCodes.Ret));
+	}
+
+	/// <summary><c>static int Count(Unit[] units) { return units.Length; }</c></summary>
+	public ProofSample Count()
+	{
+		return ProofSamples.OneBlock(samples.AddMethod("Count", game.Int32, units), (t, r) =>
+			{
+				r.CheckNotNull(0, t.Argument(0, units));
+				return t.ArrayLength(t.Argument(0, units));
+			},
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldlen), new(CilOpCodes.Conv_I4), new(CilOpCodes.Ret));
+	}
+
+	/// <summary><c>static int[] Create(int length) { return new int[length]; }</c></summary>
+	public ProofSample Create()
+	{
+		return ProofSamples.OneBlock(samples.AddMethod("Create", numbers, game.Int32), (t, r) => r.AllocateArray(0, numbers, t.Argument(0, game.Int32)),
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Newarr, game.Int32.Definition), new(CilOpCodes.Ret));
+	}
+
+	/// <summary><c>static Unit Convert(object value) { return (Unit)value; }</c></summary>
+	public ProofSample Convert()
+	{
+		return ProofSamples.OneBlock(samples.AddMethod("Convert", game.Unit, game.Model.ObjectType), (t, r) =>
+			{
+				r.CheckCast(0, t.Argument(0, game.Model.ObjectType), game.Unit);
+				return t.Argument(0, game.Model.ObjectType);
+			},
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Castclass, game.Unit.Definition), new(CilOpCodes.Ret));
+	}
+
+	/// <summary><c>static bool Test(object value) { return value is Unit; }</c></summary>
+	public ProofSample Test()
+	{
+		return ProofSamples.OneBlock(samples.AddMethod("Test", game.Boolean, game.Model.ObjectType), (t, r) => t.ZeroExtend(t.IsInstance(t.Argument(0, game.Model.ObjectType), game.Unit), 8),
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Isinst, game.Unit.Definition), new(CilOpCodes.Ldnull), new(CilOpCodes.Cgt_Un), new(CilOpCodes.Ret));
+	}
+
+	/// <summary><c>static Unit Promote(object value) { return value as Unit; }</c></summary>
+	public ProofSample Promote()
+	{
+		return ProofSamples.OneBlock(samples.AddMethod("Promote", game.Unit, game.Model.ObjectType), (t, r) =>
+			{
+				Term value = t.Argument(0, game.Model.ObjectType);
+				return t.IfThenElse(t.IsInstance(value, game.Unit), value, t.Null());
+			},
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Isinst, game.Unit.Definition), new(CilOpCodes.Ret));
+	}
+
+	/// <summary><c>static object Wrap(int value) { return value; }</c></summary>
+	public ProofSample Wrap()
+	{
+		return ProofSamples.OneBlock(samples.AddMethod("Wrap", game.Model.ObjectType, game.Int32), (t, r) => r.Box(0, game.Int32, t.Argument(0, game.Int32), game.Model.ObjectType),
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Box, game.Int32.Definition), new(CilOpCodes.Ret));
+	}
+
+	/// <summary><c>static int Unwrap(object value) { return (int)value; }</c></summary>
+	public ProofSample Unwrap()
+	{
+		return ProofSamples.OneBlock(samples.AddMethod("Unwrap", game.Int32, game.Model.ObjectType), (t, r) =>
+			{
+				Term value = t.Argument(0, game.Model.ObjectType);
+				r.CheckNotNull(0, value);
+				r.ThrowIf(0, t.Not(t.IsBoxed(value, game.Int32)), RuntimeException.InvalidCast);
+				return r.Load(t.BoxedValueAddress(value, game.Int32), game.Int32);
+			},
+			new(CilOpCodes.Ldarg_0), new(CilOpCodes.Unbox_Any, game.Int32.Definition), new(CilOpCodes.Ret));
+	}
+
+	/// <summary><c>static void Fail(object value, object other) { throw value; }</c>, as if every object were an exception.</summary>
+	public ProofSample Fail()
+	{
+		ManagedMethod method = samples.AddMethod("Fail", samples.VoidType, game.Model.ObjectType, game.Model.ObjectType);
+		return new ProofSample(method,
+			t =>
+			{
+				EffectRecorder recorder = new(t, 0, [], []);
+				recorder.CheckNotNull(0, t.Argument(0, game.Model.ObjectType));
+				return new LiftedMethod(method, t, [], [new LiftedBlock(0, 0, [], [], [], [.. recorder.Effects], BlockExit.Throw(t.Argument(0, game.Model.ObjectType)))]);
+			},
+			[new(CilOpCodes.Ldarg_0), new(CilOpCodes.Throw)], [], _ => [new CutPoint(0, 0, [])], []);
+	}
+}

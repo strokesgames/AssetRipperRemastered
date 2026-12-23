@@ -12,9 +12,11 @@ internal sealed class MemoryExpressions
 {
 	private readonly ExpressionBuilder builder;
 	private readonly EmissionRules rules;
+	private readonly ElementExpressions elements;
 
-	public MemoryExpressions(ExpressionBuilder builder, EmissionRules rules)
+	public MemoryExpressions(ExpressionBuilder builder, EmissionRules rules, ElementExpressions elements)
 	{
+		this.elements = elements;
 		this.builder = builder;
 		this.rules = rules;
 	}
@@ -28,13 +30,17 @@ internal sealed class MemoryExpressions
 	}
 
 	/// <summary>
-	/// Reads a field, which can be a structure.
+	/// Reads a field, an array element or the value in a box, which can be a structure.
 	/// </summary>
-	/// <param name="address">The address of the field.</param>
-	/// <param name="type">The type of the field.</param>
+	/// <param name="address">The address of the location.</param>
+	/// <param name="type">The type of the location.</param>
 	/// <param name="loads">The loads of its parts.</param>
 	public IlExpression BuildLoad(Term address, ManagedType type, ImmutableArray<Term> loads)
 	{
+		if (elements.TryBuildLoad(address, type, loads) is { } element)
+		{
+			return element;
+		}
 		ManagedField field = GetField(address, type);
 		if (rules.FindAccessor(field, false) is { } getter)
 		{
@@ -60,6 +66,10 @@ internal sealed class MemoryExpressions
 	{
 		Term address = store.Address;
 		ImmutableArray<Effect> effects = builder.Timeline.Effects[store.First..(store.Last + 1)];
+		if (elements.TryBuildStore(store, effects) is { } element)
+		{
+			return element;
+		}
 		ManagedField field = GetField(address, store.Type);
 		bool isInitializer = IsBeforeConstructorCall(effects[^1]);
 		if (!isInitializer && rules.FindAccessor(field, true) is { } setter)
@@ -91,7 +101,7 @@ internal sealed class MemoryExpressions
 	private IlExpression BuildAccessorCall(ManagedMethod accessor, Term? container, ImmutableArray<IlExpression> arguments, ImmutableArray<Term> loads, params ImmutableArray<Effect> effects)
 	{
 		bool isInObject = container is not null && accessor.Owner.Kind is ManagedTypeKind.Reference;
-		rules.CheckCall(accessor, container is null ? null : isInObject ? builder.GetStaticType(container) ?? accessor.Owner : accessor.Owner);
+		rules.CheckCall(accessor, container is null ? null : isInObject ? builder.GetStaticType(container, accessor.Owner) ?? accessor.Owner : accessor.Owner);
 		CilOpCode opCode = isInObject ? rules.GetCallInstruction(accessor, container) : CilOpCodes.Call;
 		if (container is not null)
 		{
@@ -147,6 +157,10 @@ internal sealed class MemoryExpressions
 	/// </summary>
 	private IlExpression BuildAddress(Term address, bool isWritten)
 	{
+		if (elements.TryBuildAddress(address, isWritten) is { } element)
+		{
+			return element;
+		}
 		if (address.Kind is not TermKind.FieldAddress)
 		{
 			throw new StubException(address.Kind is TermKind.ElementAddress ? StubReason.ArrayAccess : StubReason.ByReference, address.Kind.ToString());
@@ -174,7 +188,7 @@ internal sealed class MemoryExpressions
 
 	private ManagedType GetReceiverType(ManagedField field, Term container)
 	{
-		return field.Owner.Kind is ManagedTypeKind.Reference ? builder.GetStaticType(container) ?? field.Owner : field.Owner;
+		return field.Owner.Kind is ManagedTypeKind.Reference ? builder.GetStaticType(container, field.Owner) ?? field.Owner : field.Owner;
 	}
 
 	/// <summary>

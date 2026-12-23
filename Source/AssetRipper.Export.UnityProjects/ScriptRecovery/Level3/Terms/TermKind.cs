@@ -165,4 +165,16 @@ internal enum TermKind
 
 	/// <summary>Whether the reference in the argument is not null and is an instance of the <see cref="ManagedType"/> in the tag.</summary>
 	IsInstance,
+	/// <summary>
+	/// Whether the reference in the first argument is not null and is an instance of the element type that the array in the second
+	/// argument really has, which can be derived from the one of its static type.
+	/// </summary>
+	FitsArray,
+	/// <summary>
+	/// Whether the object in the argument, which is not null, can be unboxed to the <see cref="ManagedType"/> in the tag: it is a value of
+	/// that type or, as far as enums are concerned, of one with the same underlying type.
+	/// </summary>
+	IsBoxed,
+	/// <summary>The address of the value in the boxed object in the argument. The tag is the <see cref="ManagedType"/> of the value.</summary>
+	BoxedValueAddress,
 }

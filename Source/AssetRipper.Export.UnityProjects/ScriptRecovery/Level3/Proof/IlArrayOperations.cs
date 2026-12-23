@@ -7,8 +7,8 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 /// The meaning of the array instructions.
 /// </summary>
 /// <remarks>
-/// Storing a reference in an array also compares its type with the element type that the array really has. There is no term for
-/// that yet, so <c>stelem.ref</c> and the address of an element that is a reference are unknown.
+/// Storing a reference in an array also compares its type with the element type that the array really has. IL2CPP does that before it
+/// checks the index. The address of an element that is a reference needs another check, for which there is no term.
 /// </remarks>
 internal sealed class IlArrayOperations
 {
@@ -57,17 +57,13 @@ internal sealed class IlArrayOperations
 	}
 
 	/// <summary>
-	/// <c>stelem</c> of anything but a reference.
+	/// <c>stelem</c>
 	/// </summary>
 	/// <inheritdoc cref="Load"/>
 	public void Store(IlState state, int index, IlAccess access)
 	{
 		IlValue value = state.Pop();
-		(Term address, ManagedType elementType) = GetAddress(state, index, access);
-		if (elementType.Kind is ManagedTypeKind.Reference)
-		{
-			throw IlEvaluationException.Unknown("storing a reference in an array");
-		}
+		(Term address, ManagedType elementType) = GetAddress(state, index, access, value);
 		context.Memory.Store(index, address, elementType, context.ToLocation(value, elementType));
 	}
 
@@ -85,9 +81,9 @@ internal sealed class IlArrayOperations
 	}
 
 	/// <summary>
-	/// Checks the array for null and the index against the length.
+	/// Checks the array for null, the type of a reference that is to be stored, and the index against the length.
 	/// </summary>
-	private (Term Address, ManagedType ElementType) GetAddress(IlState state, int index, IlAccess access)
+	private (Term Address, ManagedType ElementType) GetAddress(IlState state, int index, IlAccess access, IlValue? stored = null)
 	{
 		IlValue position = state.Pop();
 		IlValue array = state.Pop();
@@ -102,7 +98,11 @@ internal sealed class IlArrayOperations
 		}
 		TermFactory terms = context.Terms;
 		context.Recorder.CheckNotNull(index, array.Term);
-		context.Recorder.ThrowIf(index, terms.Not(terms.Less(false, position.Term, terms.ArrayLength(array.Term))), RuntimeException.IndexOutOfRange);
+		if (stored is not null && elementType.Kind is ManagedTypeKind.Reference)
+		{
+			context.Recorder.CheckElement(index, array.Term, elementType, stored.Term);
+		}
+		context.Recorder.CheckIndex(index, array.Term, position.Term);
 		return (terms.ElementAddress(array.Term, position.Term, elementType), elementType);
 	}
 

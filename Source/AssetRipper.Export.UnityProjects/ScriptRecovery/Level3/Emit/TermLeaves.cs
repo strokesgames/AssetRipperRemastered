@@ -25,7 +25,7 @@ internal static class TermLeaves
 	}
 
 	/// <summary>
-	/// Adds the loads and results that are needed to compute a value, each once and the inner ones first.
+	/// Adds the loads, results and array lengths that are needed to compute a value, each once and the inner ones first.
 	/// </summary>
 	/// <param name="term">The value.</param>
 	/// <param name="locals">The locals, whose values need nothing.</param>
@@ -41,18 +41,26 @@ internal static class TermLeaves
 		{
 			Collect(operand, locals, visited, found);
 		}
-		if (term.Kind is TermKind.Load or TermKind.Result)
+		if (term.Kind is TermKind.Load or TermKind.Result or TermKind.ArrayLength)
 		{
 			found.Add(term);
 		}
 	}
 
 	/// <summary>
-	/// The object through which a load reads: the container of the field of a class on the way to the value. Null if it reads a static
-	/// field or something that is not a field.
+	/// The object through which a load or the length of an array reads: the array, the box, or the container of the field of a class on
+	/// the way to the value. Null if it reads a static field or something else.
 	/// </summary>
 	public static Term? GetObject(Term load)
 	{
+		if (load.Kind is TermKind.ArrayLength)
+		{
+			return load.Arguments[0];
+		}
+		if (GetRoot(load) is { Kind: TermKind.ElementAddress or TermKind.BoxedValueAddress } root)
+		{
+			return root.Arguments[0];
+		}
 		Term address = load.Arguments[1];
 		while (address.Kind is TermKind.FieldAddress && address.Tag is ManagedField { IsStatic: false } field)
 		{
@@ -66,10 +74,32 @@ internal static class TermLeaves
 	}
 
 	/// <summary>
+	/// The address of the outermost structure in which a load reads, or its own address if it does not read in a structure. Null if the
+	/// term is not a load.
+	/// </summary>
+	public static Term? GetRoot(Term load)
+	{
+		if (load.Kind is not TermKind.Load)
+		{
+			return null;
+		}
+		Term address = load.Arguments[1];
+		while (address.Kind is TermKind.FieldAddress && address.Tag is ManagedField { IsStatic: false } field && field.Owner.Kind is not ManagedTypeKind.Reference)
+		{
+			address = address.Arguments[0];
+		}
+		return address;
+	}
+
+	/// <summary>
 	/// The class whose static field a load reads, or null.
 	/// </summary>
 	public static ManagedType? GetStaticOwner(Term load)
 	{
+		if (load.Kind is not TermKind.Load)
+		{
+			return null;
+		}
 		Term address = load.Arguments[1];
 		while (address.Kind is TermKind.FieldAddress)
 		{

@@ -61,6 +61,8 @@ internal sealed class ConditionExpressions
 				return BuildChain(term.Arguments, CilOpCodes.Xor);
 			case TermKind.Extract:
 				return BuildBitTest(term.Arguments[0], (int)term.Value);
+			case TermKind.IsInstance:
+				return builder.Objects.BuildTypeTest(term.Arguments[0], (ManagedType)term.Tag!).Then(new CilInstruction(CilOpCodes.Ldnull), new CilInstruction(CilOpCodes.Cgt_Un));
 			case >= TermKind.FloatEqual and <= TermKind.FloatUnordered:
 				return builder.Floats.BuildComparison(term);
 			default:

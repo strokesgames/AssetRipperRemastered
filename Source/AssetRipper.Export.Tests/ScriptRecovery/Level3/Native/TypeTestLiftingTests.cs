@@ -1,0 +1,293 @@
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using Iced.Intel;
+using static Iced.Intel.AssemblerRegisters;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Native;
+
+/// <summary>
+/// How comparisons of classes become casts and type tests, and how values get into boxes and out of them.
+/// </summary>
+internal class TypeTestLiftingTests
+{
+	private const int Hierarchy = 200;
+	private const int Depth = 304;
+	private readonly LifterHarness harness = new(NativePlatform.Windows);
+
+	private TermFactory Terms => harness.Terms;
+
+	private SampleGame Game => harness.Game;
+
+	private ManagedType ObjectType => Game.Model.ObjectType;
+
+	private Term Self => Terms.Argument(0, ObjectType);
+
+	/// <summary>
+	/// <c>return ((Unit)x).health;</c>
+	/// </summary>
+	[Test]
+	public async Task ACastLooksAtTheAncestors()
+	{
+		LiftedMethod lifted = Lift(Game.Int32, c => Cast(c, HelperRole.ThrowInvalidCast, Hierarchy));
+		EffectRecorder expected = new(Terms, 0, [], []);
+		expected.CheckCast(0, Self, Game.Unit);
+		expected.CheckNotNull(0, Self);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks[0].Effects.Length).IsEqualTo(2);
+			await Assert.That(lifted.Blocks[0].Effects.Zip(expected.Effects, (a, b) => a.IsSameAs(b)).All(s => s)).IsTrue();
+			await Assert.That(lifted.Blocks[0].Exit.Value).IsSameReferenceAs(new EffectRecorder(Terms, 0, [], []).Load(Terms.FieldAddress(Self, Game.FindField("Unit", "health")), Game.Int32));
+			await Assert.That(FindReason(Game.Int32, c => Cast(c, HelperRole.ThrowArrayTypeMismatch, Hierarchy))).IsNotNull().Because("it throws something else");
+			await Assert.That(FindReason(Game.Int32, c => Cast(c, HelperRole.ThrowInvalidCast, Hierarchy + 8))).IsNotNull().Because("that is not the table");
+		}
+	}
+
+	/// <summary>
+	/// <c>return x as Unit;</c>
+	/// </summary>
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public async Task ATestGivesTheObjectOrNull(bool isNullTestedFirst)
+	{
+		LiftedMethod lifted = Lift(Game.Unit, c =>
+		{
+			Label isOther = c.CreateLabel();
+			Label isDone = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.mov(__qword_ptr[rsp + 0x30], rcx);
+			harness.LoadMetadata(c, [Game.Unit]);
+			c.mov(rcx, __qword_ptr[rsp + 0x30]);
+			if (isNullTestedFirst)
+			{
+				c.test(rcx, rcx);
+				c.je(isOther);
+				LifterHarness.LoadGlobal(c, rdx, harness.Binary.GetSlot(Game.Unit));
+			}
+			else
+			{
+				LifterHarness.LoadGlobal(c, rdx, harness.Binary.GetSlot(Game.Unit));
+				c.test(rcx, rcx);
+				c.je(isOther);
+			}
+			CompareAncestors(c, isOther);
+			c.mov(rax, rcx);
+			c.jmp(isDone);
+			c.Label(ref isOther);
+			c.mov(eax, 0);
+			c.Label(ref isDone);
+			c.add(rsp, 0x28);
+			c.ret();
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks[0].Effects).IsEmpty();
+			await Assert.That(lifted.Blocks[0].Exit.Value).IsSameReferenceAs(Terms.IfThenElse(Terms.IsInstance(Self, Game.Unit), Self, Terms.Null()));
+		}
+	}
+
+	/// <summary>
+	/// <c>return x as Unit;</c>, where the class is sealed.
+	/// </summary>
+	[Test]
+	public async Task ASealedClassIsComparedDirectly()
+	{
+		Game.Unit.Definition!.IsSealed = true;
+		LiftedMethod lifted = Lift(Game.Unit, c => CompareDirectly(c));
+		Game.Unit.Definition!.IsSealed = false;
+		StubReason? open = FindReason(Game.Unit, c => CompareDirectly(c));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks[0].Effects).IsEmpty();
+			await Assert.That(lifted.Blocks[0].Exit.Value).IsSameReferenceAs(Terms.IfThenElse(Terms.IsInstance(Self, Game.Unit), Self, Terms.Null()));
+			await Assert.That(open).IsNotNull().Because("an object of a derived class is an instance, too");
+		}
+	}
+
+	[Test]
+	public async Task TheFunctionOfTheRuntimeTestsAnyType()
+	{
+		LiftedMethod lifted = Lift(Game.Boolean, c =>
+		{
+			c.sub(rsp, 0x28);
+			c.mov(__qword_ptr[rsp + 0x30], rcx);
+			harness.LoadMetadata(c, [Game.Unit]);
+			LifterHarness.LoadGlobal(c, rdx, harness.Binary.GetSlot(Game.Unit));
+			c.mov(rcx, __qword_ptr[rsp + 0x30]);
+			c.call(harness.Binary.GetHelper(HelperRole.IsInstance));
+			c.test(rax, rax);
+			c.setne(al);
+			c.add(rsp, 0x28);
+			c.ret();
+		});
+
+		await Assert.That(lifted.Blocks[0].Exit.Value).IsSameReferenceAs(Terms.ZeroExtend(Terms.IsInstance(Self, Game.Unit), 8));
+	}
+
+	/// <summary>
+	/// <c>return ((Point)x).Y;</c>
+	/// </summary>
+	[Test]
+	public async Task AValueComesOutOfItsBox()
+	{
+		LiftedMethod lifted = Lift(Game.Int32, c => Unbox(c, Game.Point, true));
+		Term isBoxed = Terms.IsBoxed(Self, Game.Point);
+		Term address = Terms.FieldAddress(Terms.BoxedValueAddress(Self, Game.Point), Game.FindField("Point", "Y"));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks[0].Effects.Select(e => e.Kind).SequenceEqual([EffectKind.NullCheck, EffectKind.ThrowIf])).IsTrue();
+			await Assert.That(lifted.Blocks[0].Effects[1].Arguments[0]).IsSameReferenceAs(Terms.Not(isBoxed));
+			await Assert.That(lifted.Blocks[0].Exit.Value).IsSameReferenceAs(new EffectRecorder(Terms, 0, [], []).Load(address, Game.Int32));
+			await Assert.That(FindReason(Game.Int32, c => Unbox(c, Game.Point, false))).IsNotNull().Because("the type of the box is not known");
+		}
+	}
+
+	[Test]
+	public async Task AValueGetsIntoABox()
+	{
+		LiftedMethod lifted = Lift(ObjectType, c => Box(c, Game.Point, true));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks[0].Effects.Single().Kind).IsEqualTo(EffectKind.Box);
+			await Assert.That(lifted.Blocks[0].Effects[0].Arguments[0]).IsSameReferenceAs(Terms.Aggregate(Game.Point, [Terms.Constant(3, 32), Terms.Constant(4, 32)]));
+			await Assert.That(lifted.Blocks[0].Exit.Value).IsSameReferenceAs(lifted.Blocks[0].Effects[0].Result);
+			await Assert.That(FindReason(ObjectType, c => Box(c, Game.Point, false))).IsEqualTo(StubReason.UndefinedValue).Because("one half of the value is missing");
+			await Assert.That(FindReason(ObjectType, c => Box(c, Game.Unit, true))).IsEqualTo(StubReason.Boxing);
+		}
+	}
+
+	[Test]
+	public async Task AThrownObjectEndsTheMethod()
+	{
+		LiftedMethod lifted = Lift(Game.Int32, c =>
+		{
+			c.sub(rsp, 0x28);
+			c.xor(edx, edx);
+			c.call(harness.Binary.GetHelper(HelperRole.Throw));
+			c.int3();
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks[0].Exit.Kind).IsEqualTo(BlockExitKind.Throw);
+			await Assert.That(lifted.Blocks[0].Exit.Value).IsSameReferenceAs(Self);
+			await Assert.That(lifted.Blocks[0].Effects.Single().Kind).IsEqualTo(EffectKind.NullCheck);
+		}
+	}
+
+	private void Cast(Assembler c, HelperRole exception, int table)
+	{
+		Label isOther = c.CreateLabel();
+		Label isNull = c.CreateLabel();
+		c.sub(rsp, 0x28);
+		c.mov(__qword_ptr[rsp + 0x30], rcx);
+		harness.LoadMetadata(c, [Game.Unit]);
+		c.mov(rcx, __qword_ptr[rsp + 0x30]);
+		c.test(rcx, rcx);
+		c.je(isNull);
+		LifterHarness.LoadGlobal(c, rdx, harness.Binary.GetSlot(Game.Unit));
+		CompareAncestors(c, isOther, table);
+		c.mov(eax, __dword_ptr[rcx + 0x10]);
+		c.add(rsp, 0x28);
+		c.ret();
+		c.Label(ref isNull);
+		c.call(harness.Binary.GetHelper(HelperRole.ThrowNullReference));
+		c.int3();
+		c.Label(ref isOther);
+		c.call(harness.Binary.GetHelper(exception));
+		c.int3();
+	}
+
+	private static void CompareAncestors(Assembler c, Label isOther, int table = Hierarchy)
+	{
+		c.mov(r9, __qword_ptr[rcx]);
+		c.movzx(eax, __byte_ptr[rdx + Depth]);
+		c.cmp(__byte_ptr[r9 + Depth], al);
+		c.jb(isOther);
+		c.movzx(r8d, al);
+		c.mov(rax, __qword_ptr[r9 + table]);
+		c.cmp(__qword_ptr[rax + r8 * 8 - 8], rdx);
+		c.jne(isOther);
+	}
+
+	private void CompareDirectly(Assembler c)
+	{
+		Label isNull = c.CreateLabel();
+		c.sub(rsp, 0x28);
+		c.mov(__qword_ptr[rsp + 0x30], rcx);
+		harness.LoadMetadata(c, [Game.Unit]);
+		c.mov(rcx, __qword_ptr[rsp + 0x30]);
+		LifterHarness.LoadGlobal(c, rdx, harness.Binary.GetSlot(Game.Unit));
+		c.xor(eax, eax);
+		c.test(rcx, rcx);
+		c.je(isNull);
+		c.cmp(__qword_ptr[rcx], rdx);
+		c.cmove(rax, rcx);
+		c.Label(ref isNull);
+		c.add(rsp, 0x28);
+		c.ret();
+	}
+
+	private void Unbox(Assembler c, ManagedType type, bool isChecked)
+	{
+		Label isOther = c.CreateLabel();
+		Label isNull = c.CreateLabel();
+		c.sub(rsp, 0x28);
+		c.mov(__qword_ptr[rsp + 0x30], rcx);
+		harness.LoadMetadata(c, [type]);
+		c.mov(rcx, __qword_ptr[rsp + 0x30]);
+		c.test(rcx, rcx);
+		c.je(isNull);
+		if (isChecked)
+		{
+			LifterHarness.LoadGlobal(c, rdx, harness.Binary.GetSlot(type));
+			c.mov(rax, __qword_ptr[rcx]);
+			c.mov(r8, __qword_ptr[rdx + 0x40]);
+			c.cmp(__qword_ptr[rax + 0x40], r8);
+			c.jne(isOther);
+		}
+		c.call(harness.Binary.GetHelper(HelperRole.Unbox));
+		c.mov(eax, __dword_ptr[rax + 4]);
+		c.add(rsp, 0x28);
+		c.ret();
+		c.Label(ref isNull);
+		c.call(harness.Binary.GetHelper(HelperRole.ThrowNullReference));
+		c.int3();
+		c.Label(ref isOther);
+		c.call(harness.Binary.GetHelper(HelperRole.ThrowInvalidCast));
+		c.int3();
+	}
+
+	private void Box(Assembler c, ManagedType type, bool isComplete)
+	{
+		c.sub(rsp, 0x38);
+		harness.LoadMetadata(c, [type]);
+		c.mov(__dword_ptr[rsp + 0x20], 3);
+		if (isComplete)
+		{
+			c.mov(__dword_ptr[rsp + 0x24], 4);
+		}
+		c.lea(rdx, __[rsp + 0x20]);
+		LifterHarness.LoadGlobal(c, rcx, harness.Binary.GetSlot(type));
+		c.call(harness.Binary.GetHelper(HelperRole.Box));
+		c.add(rsp, 0x38);
+		c.ret();
+	}
+
+	private LiftedMethod Lift(ManagedType returnType, Action<Assembler> assemble)
+	{
+		return harness.Lift(harness.AddStaticMethod("Run", returnType, ObjectType), assemble);
+	}
+
+	private StubReason? FindReason(ManagedType returnType, Action<Assembler> assemble)
+	{
+		return harness.FindReason(harness.AddStaticMethod("Run", returnType, ObjectType), assemble);
+	}
+}

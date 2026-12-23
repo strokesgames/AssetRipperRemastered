@@ -54,6 +54,8 @@ internal sealed class HandmadeLibrary
 		public const int GetIndexOutOfRange = 12;
 		public const int GetInvalidCast = 13;
 		public const int SetupClass = 14;
+		public const int IsAssignableFrom = 15;
+		public const int UnboxObject = 16;
 		public const int FirstExport = 20;
 
 		public const int InitializeMetadataAndWait = 60;
@@ -72,6 +74,9 @@ internal sealed class HandmadeLibrary
 		public const int ThrowIndexOutOfRange = 73;
 		public const int ThrowInvalidCast = 74;
 		public const int Unknown = 75;
+		public const int IsInstance = 76;
+		public const int CastClass = 77;
+		public const int UnboxHelper = 78;
 
 		public const int FirstMethod = 100;
 	}
@@ -130,7 +135,7 @@ internal sealed class HandmadeLibrary
 		ulong throwPointer = Image.AddImport(Platform is NativePlatform.Windows ? "_CxxThrowException" : "__cxa_throw");
 		ulong systemName = Image.AddText("System");
 
-		foreach (int number in (int[])[Functions.NewObject, Functions.NewArray, Functions.BoxValue, Functions.InitializeClass, Functions.ResolveInternalCall, Functions.CreateException, Functions.SetupClass])
+		foreach (int number in (int[])[Functions.NewObject, Functions.NewArray, Functions.BoxValue, Functions.InitializeClass, Functions.ResolveInternalCall, Functions.CreateException, Functions.SetupClass, Functions.IsAssignableFrom])
 		{
 			// What they do does not matter, only that they are the end of the line.
 			Add(number, c =>
@@ -140,6 +145,11 @@ internal sealed class HandmadeLibrary
 				c.ret();
 			});
 		}
+		Add(Functions.UnboxObject, c =>
+		{
+			c.lea(rax, __[first + 16]);
+			c.ret();
+		});
 		Add(Functions.WriteBarrier, c =>
 		{
 			c.shr(first, 12);
@@ -187,6 +197,8 @@ internal sealed class HandmadeLibrary
 		});
 		AddExport("il2cpp_array_new_specific", c => c.jmp(AddressOf(Functions.NewArray)));
 		AddExport("il2cpp_value_box", c => c.jmp(AddressOf(Functions.BoxValue)));
+		AddExport("il2cpp_class_is_assignable_from", c => c.jmp(AddressOf(Functions.IsAssignableFrom)));
+		AddExport("il2cpp_object_unbox", c => c.jmp(AddressOf(Functions.UnboxObject)));
 		AddExport("il2cpp_runtime_class_init", c => c.jmp(AddressOf(Functions.InitializeClass)));
 		AddExport("il2cpp_resolve_icall", c => c.jmp(AddressOf(Functions.ResolveInternalCall)));
 		AddExport("il2cpp_raise_exception", c =>
@@ -330,6 +342,66 @@ internal sealed class HandmadeLibrary
 			c.jmp(AddressOf(Functions.NewArray));
 		});
 		Add(Functions.BoxHelper, c => c.jmp(AddressOf(Functions.BoxValue)));
+		Add(Functions.UnboxHelper, c => c.jmp(AddressOf(Functions.UnboxObject)));
+		Add(Functions.IsInstance, c =>
+		{
+			Label isNothing = c.CreateLabel();
+			Label isDone = c.CreateLabel();
+			Label isForeign = c.CreateLabel();
+			c.push(rbx);
+			c.push(rbp);
+			c.sub(rsp, 40);
+			c.mov(rbx, first);
+			c.test(first, first);
+			c.je(isNothing);
+			c.mov(rbp, __[first + offsets[RuntimeOffset.ObjectClass]]);
+			c.mov(first, second);
+			c.mov(second, rbp);
+			c.call(AddressOf(Functions.IsAssignableFrom));
+			c.test(al, al);
+			c.jne(isDone);
+			c.test(__byte_ptr[rbp + 310], 16);
+			c.jne(isForeign);
+			c.Label(ref isNothing);
+			c.xor(ebx, ebx);
+			c.Label(ref isDone);
+			c.mov(rax, rbx);
+			c.add(rsp, 40);
+			c.pop(rbp);
+			c.pop(rbx);
+			c.ret();
+			c.Label(ref isForeign);
+			c.mov(first, rbx);
+			c.call(AddressOf(Functions.SetupClass));
+			c.mov(rbx, rax);
+			c.jmp(isDone);
+		});
+		Add(Functions.CastClass, c =>
+		{
+			Label isDone = c.CreateLabel();
+			Label isObject = c.CreateLabel();
+			c.push(rbx);
+			c.push(rbp);
+			c.sub(rsp, 40);
+			c.mov(rbp, second);
+			c.mov(rbx, first);
+			c.test(first, first);
+			c.jne(isObject);
+			c.xor(eax, eax);
+			c.Label(ref isDone);
+			c.add(rsp, 40);
+			c.pop(rbp);
+			c.pop(rbx);
+			c.ret();
+			c.Label(ref isObject);
+			c.call(AddressOf(Functions.IsInstance));
+			c.test(rax, rax);
+			c.jne(isDone);
+			c.mov(second, rbp);
+			c.mov(first, rbx);
+			c.call(AddressOf(Functions.ThrowInvalidCast));
+			c.int3();
+		});
 		Add(Functions.WriteBarrierHelper, c => c.jmp(AddressOf(Functions.WriteBarrier)));
 		Add(Functions.ThrowNullReference, c =>
 		{
@@ -425,7 +497,7 @@ internal sealed class HandmadeLibrary
 				c.jmp(__qword_ptr[rax + entry + offsets[RuntimeOffset.VirtualEntryPointer]]);
 			});
 		}
-		foreach (int helper in (int[])[Functions.InitializeClassInline, Functions.NewObjectHelper, Functions.NewArrayHelper, Functions.BoxHelper])
+		foreach (int helper in (int[])[Functions.InitializeClassInline, Functions.NewObjectHelper, Functions.NewArrayHelper, Functions.BoxHelper, Functions.IsInstance, Functions.CastClass, Functions.UnboxHelper])
 		{
 			AddMethod(c =>
 			{

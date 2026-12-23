@@ -1,3 +1,6 @@
+using AsmResolver.DotNet;
+using AsmResolver.DotNet.Signatures;
+using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
@@ -77,6 +80,13 @@ internal sealed class LifterHarness
 	/// <param name="isReadable">Whether the code can also be read as data.</param>
 	public LiftedMethod Lift(string type, string name, Action<Assembler> assemble, bool isReadable = false)
 	{
+		return Lift(Game.FindMethod(type, name), assemble, isReadable);
+	}
+
+	/// <inheritdoc cref="Lift(string, string, Action{Assembler}, bool)"/>
+	/// <param name="method">The method.</param>
+	public LiftedMethod Lift(ManagedMethod method, Action<Assembler> assemble, bool isReadable = false)
+	{
 		Assembler assembler = new(64);
 		assemble(assembler);
 		using MemoryStream stream = new();
@@ -89,7 +99,7 @@ internal sealed class LifterHarness
 			image.Add(CodeAddress, stream.ToArray(), true);
 			services = services with { Image = image };
 		}
-		LiftedMethod lifted = new MethodLifter(services, UnwindTable ?? new SampleUnwindTable(Binary), EngineLimits.Default).Lift(Game.FindMethod(type, name), code, Terms);
+		LiftedMethod lifted = new MethodLifter(services, UnwindTable ?? new SampleUnwindTable(Binary), EngineLimits.Default).Lift(method, code, Terms);
 		return LiftedMethodValidator.FindProblem(lifted) is { } problem ? throw new InvalidOperationException(problem) : lifted;
 	}
 
@@ -108,13 +118,30 @@ internal sealed class LifterHarness
 	}
 
 	/// <summary>
+	/// Adds a static method to the class <c>Unit</c>.
+	/// </summary>
+	public ManagedMethod AddStaticMethod(string name, ManagedType? returnType, params ManagedType[] parameters)
+	{
+		MethodSignature signature = MethodSignature.CreateStatic(returnType?.Signature ?? Game.Scripts.CorLibTypeFactory.Void, parameters.Select(p => p.Signature));
+		MethodDefinition method = new(name, MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig, signature);
+		Game.Unit.Definition!.Methods.Add(method);
+		return Game.Model.GetManagedMethod(method);
+	}
+
+	/// <summary>
 	/// The reason why code is refused, or null if it is lifted.
 	/// </summary>
 	public StubReason? FindReason(string type, string name, Action<Assembler> assemble)
 	{
+		return FindReason(Game.FindMethod(type, name), assemble);
+	}
+
+	/// <inheritdoc cref="FindReason(string, string, Action{Assembler})"/>
+	public StubReason? FindReason(ManagedMethod method, Action<Assembler> assemble)
+	{
 		try
 		{
-			Lift(type, name, assemble);
+			Lift(method, assemble);
 			return null;
 		}
 		catch (StubException exception)

@@ -123,6 +123,10 @@ internal sealed class StructureExpressions
 	/// <param name="isNeeded">Whether a value is needed later.</param>
 	public Term? FindStructureAround(Term load, int position, Predicate<Term> isNeeded)
 	{
+		if (load.Kind is not TermKind.Load)
+		{
+			return null;
+		}
 		for (Term address = load.Arguments[1]; address is { Kind: TermKind.FieldAddress, Tag: ManagedField { IsStatic: false, Owner: { Kind: ManagedTypeKind.Struct } structure } field };)
 		{
 			address = address.Arguments[0];

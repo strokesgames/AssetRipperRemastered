@@ -215,10 +215,81 @@ internal sealed class EffectRecorder
 	/// </summary>
 	public void ThrowIf(long origin, Term condition, RuntimeException exception)
 	{
-		if (!condition.IsZero && refuted.Add(condition))
+		if (!IsRefuted(condition))
 		{
+			refuted.Add(condition);
 			effects.Add(new Effect(EffectKind.ThrowIf, origin, [condition], exception: exception));
 		}
+	}
+
+	/// <summary>
+	/// Throws an exception if an index is not in an array, unless it certainly is. The caller has already recorded the null check.
+	/// </summary>
+	/// <param name="origin">The address or index of the instruction.</param>
+	/// <param name="array">The array.</param>
+	/// <param name="index">The index, with width 32.</param>
+	public void CheckIndex(long origin, Term array, Term index)
+	{
+		ThrowIf(origin, terms.IsOutOfRange(array, index), RuntimeException.IndexOutOfRange);
+	}
+
+	/// <summary>
+	/// Throws an <see cref="InvalidCastException"/> if an object is not an instance of a type. Null passes.
+	/// </summary>
+	/// <remarks>
+	/// Which of the two is tested first does not matter, because only one of them can fail. If the check for null comes right before,
+	/// it is therefore put behind, where the source has it.
+	/// </remarks>
+	/// <param name="origin">The address or index of the instruction.</param>
+	/// <param name="reference">The object.</param>
+	/// <param name="type">The type.</param>
+	public void CheckCast(long origin, Term reference, ManagedType type)
+	{
+		CheckUnlessNull(origin, reference, terms.IsInstance(reference, type), RuntimeException.InvalidCast);
+	}
+
+	/// <summary>
+	/// Throws an <see cref="ArrayTypeMismatchException"/> if an object does not have the type of the elements of an array. Null passes,
+	/// and so does everything if the static type of the elements says enough.
+	/// </summary>
+	/// <param name="origin">The address or index of the instruction.</param>
+	/// <param name="array">The array.</param>
+	/// <param name="elementType">The static type of its elements.</param>
+	/// <param name="reference">The object that is to be stored.</param>
+	public void CheckElement(long origin, Term array, ManagedType elementType, Term reference)
+	{
+		if (!elementType.IsExact)
+		{
+			CheckUnlessNull(origin, reference, terms.FitsArray(reference, array), RuntimeException.ArrayTypeMismatch);
+		}
+	}
+
+	private void CheckUnlessNull(long origin, Term reference, Term isRight, RuntimeException exception)
+	{
+		bool wasChecked = effects is [.., { Kind: EffectKind.NullCheck } last] && last.Arguments[0] == reference;
+		if (IsRefuted(ConditionFacts.GetMismatch(terms, reference, isRight, nonNull.Contains(reference))))
+		{
+			return;
+		}
+		if (wasChecked)
+		{
+			Effect check = effects[^1];
+			effects.RemoveAt(effects.Count - 1);
+			ThrowIf(origin, ConditionFacts.GetMismatch(terms, reference, isRight, false), exception);
+			effects.Add(check);
+		}
+		else
+		{
+			ThrowIf(origin, ConditionFacts.GetMismatch(terms, reference, isRight, nonNull.Contains(reference)), exception);
+		}
+	}
+
+	/// <summary>
+	/// Whether a condition certainly does not hold at this point.
+	/// </summary>
+	public bool IsRefuted(Term condition)
+	{
+		return refuted.Contains(condition) || ConditionFacts.IsRefuted(refuted, nonNull.Contains, condition);
 	}
 
 	/// <summary>
@@ -253,7 +324,11 @@ internal sealed class EffectRecorder
 	{
 		Term result = terms.Result(block, resultCount++, resultType);
 		effects.Add(new Effect(kind, origin, arguments, type, null, RuntimeException.None, result));
-		nonNull.Add(result);
+		if (kind is not EffectKind.Box || !type.IsNullable)
+		{
+			// A nullable value that is empty becomes null.
+			nonNull.Add(result);
+		}
 		if (kind is not EffectKind.AllocateArray && type.HasStaticConstructor && initialized.Add(type))
 		{
 			StartEpoch();

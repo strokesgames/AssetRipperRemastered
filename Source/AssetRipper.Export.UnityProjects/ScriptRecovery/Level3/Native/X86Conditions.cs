@@ -13,6 +13,11 @@ internal static class X86Conditions
 	/// </summary>
 	public static Term Get(TermFactory terms, NativeFlags flags, ConditionCode code)
 	{
+		return ClassStructures.Interpret(terms, Compute(terms, flags, code));
+	}
+
+	private static Term Compute(TermFactory terms, NativeFlags flags, ConditionCode code)
+	{
 		return code switch
 		{
 			ConditionCode.o => flags.Overflow,

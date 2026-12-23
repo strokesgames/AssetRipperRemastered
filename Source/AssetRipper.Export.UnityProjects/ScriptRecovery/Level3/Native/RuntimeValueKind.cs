@@ -11,6 +11,23 @@ internal enum RuntimeValueKind
 	ConstructorFinished,
 	/// <summary>The class of the object in <see cref="RuntimeValue.Subject"/>.</summary>
 	ObjectClass,
+	/// <summary>
+	/// What boxes are compared by: the class of the object in <see cref="RuntimeValue.Subject"/> or, for an enum, its underlying type. For
+	/// an array it is the class of the elements.
+	/// </summary>
+	ObjectElementClass,
+	/// <summary>The same for the class in <see cref="RuntimeValue.Subject"/>.</summary>
+	ElementClass,
+	/// <summary>The number of classes from <see cref="object"/> to that of the object in <see cref="RuntimeValue.Subject"/>.</summary>
+	ObjectClassDepth,
+	/// <summary>The same for the class in <see cref="RuntimeValue.Subject"/>.</summary>
+	ClassDepth,
+	/// <summary>The table of the classes from <see cref="object"/> to that of the object in <see cref="RuntimeValue.Subject"/>.</summary>
+	ObjectHierarchy,
+	/// <summary>
+	/// The entry of such a table at the depth of another class. <see cref="RuntimeValue.Subject"/> holds the object and that class.
+	/// </summary>
+	ObjectAncestor,
 	/// <summary>The <c>MethodInfo*</c> that the caller passed.</summary>
 	MethodInfo,
 	/// <summary>

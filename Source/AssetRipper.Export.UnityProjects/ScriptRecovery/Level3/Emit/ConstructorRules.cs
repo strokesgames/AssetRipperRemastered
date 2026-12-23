@@ -108,7 +108,28 @@ internal sealed class ConstructorRules
 	{
 		return ((EffectStatement)statements[call]).Effects[^1].Method!.Owner != method.Owner
 			&& method.Owner.HasSingleConstructor
-			&& statements.Take(call).All(s => IsInitializer(method, s));
+			&& AreInitializers(method, statements.Take(call));
+	}
+
+	/// <summary>
+	/// Whether statements only give values to fields, or fill new arrays for them.
+	/// </summary>
+	private static bool AreInitializers(ManagedMethod method, IEnumerable<PlannedStatement> statements)
+	{
+		NewArrays arrays = new();
+		foreach (PlannedStatement statement in statements)
+		{
+			if (statement is not EffectStatement { Effects: [.., { } last] effects } || !effects.All(arrays.TryFollow))
+			{
+				return false;
+			}
+			bool isPartOfArray = arrays.IsPartOfOne(last) && !effects.Any(e => e.Arguments.Any(UsesArguments));
+			if (!isPartOfArray && !(IsInitializer(method, statement) && arrays.AreUsed))
+			{
+				return false;
+			}
+		}
+		return arrays.AreUsed;
 	}
 
 	private static bool IsInitializer(ManagedMethod method, PlannedStatement statement)

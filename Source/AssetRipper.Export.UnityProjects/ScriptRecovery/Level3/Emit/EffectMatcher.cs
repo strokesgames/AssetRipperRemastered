@@ -26,6 +26,11 @@ internal sealed class EffectMatcher
 	public Term? ExtraCheck { get; private set; }
 
 	/// <summary>
+	/// An exception that the expression can throw although the block cannot, or null.
+	/// </summary>
+	public Guard? ExtraGuard { get; private set; }
+
+	/// <summary>
 	/// Starts behind a statement.
 	/// </summary>
 	/// <param name="timeline">The effects.</param>
@@ -50,6 +55,7 @@ internal sealed class EffectMatcher
 			}
 		}
 		return MatchCheck(expression.Checked)
+			&& expression.Guards.All(MatchGuard)
 			&& MatchInitialization(expression.Initialized)
 			&& expression.Loads.All(MatchLoad)
 			&& expression.Effects.All(MatchEffect);
@@ -67,6 +73,22 @@ internal sealed class EffectMatcher
 			return true;
 		}
 		ExtraCheck = reference;
+		return false;
+	}
+
+	private bool MatchGuard(Guard guard)
+	{
+		Term failure = guard.GetFailure(timeline.Terms, timeline, Position);
+		if (timeline.IsRefuted(failure, Position))
+		{
+			return true;
+		}
+		if (Next is { Kind: EffectKind.ThrowIf } effect && effect.Arguments[0] == failure && effect.Exception == guard.Exception)
+		{
+			Position++;
+			return true;
+		}
+		ExtraGuard = guard;
 		return false;
 	}
 

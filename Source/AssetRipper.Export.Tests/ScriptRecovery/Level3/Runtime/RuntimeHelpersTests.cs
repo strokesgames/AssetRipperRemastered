@@ -24,6 +24,9 @@ internal class RuntimeHelpersTests
 		(Functions.Throw, HelperRole.Throw, true),
 		(Functions.ThrowIndexOutOfRange, HelperRole.ThrowIndexOutOfRange, true),
 		(Functions.ThrowInvalidCast, HelperRole.ThrowInvalidCast, true),
+		(Functions.IsInstance, HelperRole.IsInstance, false),
+		(Functions.CastClass, HelperRole.CastClass, false),
+		(Functions.UnboxHelper, HelperRole.Unbox, false),
 	];
 
 	[Test]
@@ -276,6 +279,11 @@ internal class RuntimeHelpersTests
 			c.add(rcx, 8);
 			c.jmp(AddressOf(Functions.WriteBarrier));
 		});
+		yield return ("type test that asks the other way round", Functions.IsInstance, c => WriteTypeTest(c, true, false, false));
+		yield return ("type test with the opposite answer", Functions.IsInstance, c => WriteTypeTest(c, false, true, false));
+		yield return ("type test with a store", Functions.IsInstance, c => WriteTypeTest(c, false, false, true));
+		yield return ("cast that throws something else", Functions.CastClass, c => WriteCast(c, Functions.IsInstance, Functions.ThrowIndexOutOfRange));
+		yield return ("cast that asks another function", Functions.CastClass, c => WriteCast(c, Functions.NewObject, Functions.ThrowInvalidCast));
 		yield return ("lookup that returns nothing", Functions.ResolveInternalCallHelper, c =>
 		{
 			c.sub(rsp, 40);
@@ -284,6 +292,78 @@ internal class RuntimeHelpersTests
 			c.add(rsp, 40);
 			c.ret();
 		});
+	}
+
+	[Test]
+	public async Task TheSimplestTypeTestIsRecognizedToo()
+	{
+		HandmadeRuntime runtime = new HandmadeLibrary(NativePlatform.Windows).Replace(Functions.IsInstance, c => WriteTypeTest(c, false, false, false)).Build();
+
+		await Assert.That(runtime.Helpers.Find(AddressOf(Functions.IsInstance))?.Role).IsEqualTo(HelperRole.IsInstance);
+	}
+
+	private static void WriteTypeTest(Assembler c, bool isReversed, bool isInverted, bool hasStore)
+	{
+		Label isNothing = c.CreateLabel();
+		c.push(rbx);
+		c.sub(rsp, 32);
+		c.mov(rbx, rcx);
+		c.test(rcx, rcx);
+		c.je(isNothing);
+		c.mov(rax, __[rcx]);
+		if (hasStore)
+		{
+			c.mov(__qword_ptr[rcx + 8], 0);
+		}
+		if (isReversed)
+		{
+			c.mov(rcx, rax);
+		}
+		else
+		{
+			c.mov(rcx, rdx);
+			c.mov(rdx, rax);
+		}
+		c.call(AddressOf(Functions.IsAssignableFrom));
+		c.test(al, al);
+		if (isInverted)
+		{
+			c.jne(isNothing);
+		}
+		else
+		{
+			c.je(isNothing);
+		}
+		c.mov(rax, rbx);
+		c.add(rsp, 32);
+		c.pop(rbx);
+		c.ret();
+		c.Label(ref isNothing);
+		c.xor(eax, eax);
+		c.add(rsp, 32);
+		c.pop(rbx);
+		c.ret();
+	}
+
+	private static void WriteCast(Assembler c, int test, int exception)
+	{
+		Label isNull = c.CreateLabel();
+		Label isWrong = c.CreateLabel();
+		c.sub(rsp, 40);
+		c.test(rcx, rcx);
+		c.je(isNull);
+		c.call(AddressOf(test));
+		c.test(rax, rax);
+		c.je(isWrong);
+		c.add(rsp, 40);
+		c.ret();
+		c.Label(ref isNull);
+		c.xor(eax, eax);
+		c.add(rsp, 40);
+		c.ret();
+		c.Label(ref isWrong);
+		c.call(AddressOf(exception));
+		c.int3();
 	}
 
 	[Test]

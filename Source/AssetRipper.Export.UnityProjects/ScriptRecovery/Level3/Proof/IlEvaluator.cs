@@ -282,8 +282,14 @@ internal sealed class IlEvaluator
 			case CilCode.Box:
 				types.Box(state, index, GetType(state, index));
 				return null;
-			case CilCode.Castclass or CilCode.Unbox_Any:
+			case CilCode.Castclass:
 				types.Cast(state, index, GetType(state, index));
+				return null;
+			case CilCode.Unbox:
+				types.Unbox(state, index, GetType(state, index));
+				return null;
+			case CilCode.Unbox_Any:
+				types.UnboxAny(state, index, GetType(state, index));
 				return null;
 			case CilCode.Isinst:
 				types.Test(state, GetType(state, index));

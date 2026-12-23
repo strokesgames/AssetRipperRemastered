@@ -26,6 +26,7 @@ internal sealed class ExpressionBuilder
 	private readonly ITypeLayout? types;
 	private readonly EngineLimits limits;
 	private readonly MemoryExpressions memory;
+	private readonly ElementExpressions elements;
 	private readonly CallExpressions calls;
 	private int size;
 
@@ -50,6 +51,11 @@ internal sealed class ExpressionBuilder
 	public StructureExpressions Structures { get; }
 
 	/// <summary>
+	/// Creates, tests and casts objects.
+	/// </summary>
+	public ObjectExpressions Objects { get; }
+
+	/// <summary>
 	/// The factory of the method.
 	/// </summary>
 	public TermFactory Terms { get; }
@@ -69,9 +75,11 @@ internal sealed class ExpressionBuilder
 		limits = terms.Limits;
 		Terms = terms;
 		Timeline = timeline;
-		memory = new MemoryExpressions(this, rules);
+		elements = new ElementExpressions(model, this, rules);
+		memory = new MemoryExpressions(this, rules, elements);
 		Structures = new StructureExpressions(this, rules, memory, locals, types);
-		calls = new CallExpressions(this, rules);
+		Objects = new ObjectExpressions(model, this, rules);
+		calls = new CallExpressions(this, rules, Objects);
 		Integers = new IntegerExpressions(this);
 		Conditions = new ConditionExpressions(this);
 		Floats = new FloatExpressions(this, model.NumberMethods, rules);
@@ -88,14 +96,26 @@ internal sealed class ExpressionBuilder
 	}
 
 	/// <summary>
-	/// Causes an effect, which is a store, a call or the call of the constructor of a new object.
+	/// Computes the value with which a method ends, and throws it if the method ends that way.
+	/// </summary>
+	/// <param name="exit">The end, which has a value.</param>
+	/// <param name="returnType">The return type of the method.</param>
+	/// <exception cref="StubException">C# has no such expression.</exception>
+	public IlExpression BuildExit(BlockExit exit, ManagedType returnType)
+	{
+		size = 0;
+		return exit.Kind is BlockExitKind.Throw ? Objects.BuildThrow(exit.Value!) : Build(exit.Value!, returnType);
+	}
+
+	/// <summary>
+	/// Causes an effect, which is a store, a call, the call of the constructor of a new object, or the creation of an array or box.
 	/// </summary>
 	/// <param name="root">The effect, or the stores to all parts of a structure.</param>
 	/// <exception cref="StubException">C# has no such statement.</exception>
 	public IlExpression BuildEffect(StatementRoot root)
 	{
 		size = 0;
-		return FindStore(root) is { } store ? memory.BuildStore(store) : calls.Build(root.Last);
+		return FindStore(root) is { } store ? memory.BuildStore(store) : BuildStep(root.Last);
 	}
 
 	/// <summary>
@@ -121,12 +141,12 @@ internal sealed class ExpressionBuilder
 	/// <summary>
 	/// Computes a value for a local.
 	/// </summary>
-	/// <param name="value">The value. For a <see cref="bool"/> it is the single bit.</param>
+	/// <param name="value">The value. For a <see cref="bool"/> it is the single bit, and for the length of an array the lower 31 bits.</param>
 	/// <param name="type">The type of the local.</param>
 	/// <exception cref="StubException">C# has no such expression.</exception>
 	public IlExpression BuildLocal(Term value, ManagedType type)
 	{
-		return BuildValue(value.Width == 1 ? Terms.ZeroExtend(value, type.Width) : value, type);
+		return BuildValue(value.Width < type.Width ? Terms.ZeroExtend(value, type.Width) : value, type);
 	}
 
 	/// <summary>
@@ -154,7 +174,7 @@ internal sealed class ExpressionBuilder
 	}
 
 	/// <summary>
-	/// The value that the statement for an effect yields, or null: the result of a call or the new object.
+	/// The value that the statement for an effect yields, or null: the result of a call or the new object or array.
 	/// </summary>
 	public Term? GetResult(int root)
 	{
@@ -178,7 +198,7 @@ internal sealed class ExpressionBuilder
 			case ManagedTypeKind.Reference:
 				return BuildReference(value, type);
 			case ManagedTypeKind.Struct:
-				return Structures.Build(value, type);
+				return Objects.TryBuildTypeToken(value) ?? Structures.Build(value, type);
 			case ManagedTypeKind.ByReference:
 				throw new StubException(StubReason.ByReference, type.ToString());
 			case ManagedTypeKind.Pointer:
@@ -201,7 +221,12 @@ internal sealed class ExpressionBuilder
 		}
 		if (!TryBuildLeaf(value, out IlExpression? leaf, out ManagedType? actual))
 		{
-			throw NotExpressible(value);
+			if (value is not { Kind: TermKind.IfThenElse, Arguments: [{ Kind: TermKind.IsInstance, Tag: ManagedType { Kind: ManagedTypeKind.Reference } tested } test, _, { IsZero: true }] } || test.Arguments[0] != value.Arguments[1])
+			{
+				throw NotExpressible(value);
+			}
+			leaf = Objects.BuildTypeTest(test.Arguments[0], tested);
+			actual = tested;
 		}
 		if (actual.Kind is not ManagedTypeKind.Reference)
 		{
@@ -209,7 +234,7 @@ internal sealed class ExpressionBuilder
 		}
 		return type is null || model.IsAssignable(actual, type)
 			? leaf
-			: throw new StubException(StubReason.NotExpressible, $"{actual} as {type}");
+			: Objects.TryBuildCast(value, leaf, type) ?? throw new StubException(StubReason.NotExpressible, $"{actual} as {type}");
 	}
 
 	/// <summary>
@@ -244,8 +269,12 @@ internal sealed class ExpressionBuilder
 			case TermKind.Member when type is not null:
 				expression = Structures.BuildMember(term);
 				return true;
+			case TermKind.ArrayLength:
+				expression = elements.BuildLength(term);
+				type = model.IntegerType;
+				return true;
 			case TermKind.Result when type is not null:
-				expression = calls.Build(GetRoot(Timeline.GetEffect(term)));
+				expression = BuildStep(GetRoot(Timeline.GetEffect(term)));
 				return true;
 			case TermKind.StringLiteral:
 				expression = new IlExpression([], new CilInstruction(CilOpCodes.Ldstr, (string)term.Tag!));
@@ -256,6 +285,17 @@ internal sealed class ExpressionBuilder
 				type = null;
 				return false;
 		}
+	}
+
+	private IlExpression BuildStep(int effect)
+	{
+		Effect step = Timeline.Effects[effect];
+		return step.Kind switch
+		{
+			EffectKind.AllocateArray => Objects.BuildArray(step),
+			EffectKind.Box => Objects.BuildBox(step),
+			_ => calls.Build(effect),
+		};
 	}
 
 	/// <summary>
@@ -269,9 +309,12 @@ internal sealed class ExpressionBuilder
 	/// <summary>
 	/// The static type of a reference as the IL sees it.
 	/// </summary>
-	internal ManagedType? GetStaticType(Term reference)
+	/// <param name="reference">The reference.</param>
+	/// <param name="needed">The type that the reference is cast to if its own type is not good enough, or null.</param>
+	internal ManagedType? GetStaticType(Term reference, ManagedType? needed = null)
 	{
-		return locals.Find(reference)?.Type ?? StaticTypes.Find(model, reference);
+		ManagedType? type = locals.Find(reference)?.Type ?? StaticTypes.Find(model, reference);
+		return type is null || needed is null || model.IsAssignable(type, needed) ? type : Objects.FindCast(reference, needed) ?? type;
 	}
 
 	/// <summary>
@@ -284,7 +327,7 @@ internal sealed class ExpressionBuilder
 			TermKind.Undefined => StubReason.UndefinedValue,
 			TermKind.StackPointer => StubReason.StackAddressEscapes,
 			TermKind.IfThenElse or TermKind.Symbol => StubReason.ControlFlow,
-			TermKind.ArrayLength or TermKind.ElementAddress => StubReason.ArrayAccess,
+			TermKind.ArrayLength or TermKind.ElementAddress or TermKind.FitsArray => StubReason.ArrayAccess,
 			TermKind.IsInstance => StubReason.TypeTest,
 			TermKind.Aggregate or TermKind.Member => StubReason.StructValue,
 			TermKind.FieldAddress or TermKind.VariableAddress => StubReason.ByReference,

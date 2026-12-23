@@ -25,15 +25,11 @@ internal class StubReasonTests
 	[Test]
 	public async Task EffectsThatAreNotEnabled()
 	{
-		ManagedType numbers = Game.Model.GetArrayType(Game.Int32);
-
 		using (Assert.Multiple())
 		{
-			await Assert.That(Find((t, r) => Ignore(r.AllocateArray(0, numbers, t.Constant(1, 32))))).IsEqualTo(StubReason.ArrayAccess);
-			await Assert.That(Find((t, r) => Ignore(r.Box(0, Game.Int32, t.Constant(1, 32), Game.Model.ObjectType)))).IsEqualTo(StubReason.Boxing);
 			await Assert.That(Find((t, r) => Run(() => r.MemoryBarrier(0)))).IsEqualTo(StubReason.MemoryBarrier);
-			await Assert.That(Find((t, r) => Run(() => r.ThrowIf(0, t.IsZero(Other(t)), RuntimeException.IndexOutOfRange)))).IsEqualTo(StubReason.ArrayAccess);
-			await Assert.That(Find((t, r) => Run(() => r.ThrowIf(0, t.IsZero(Other(t)), RuntimeException.InvalidCast)))).IsEqualTo(StubReason.TypeTest);
+			await Assert.That(Find((t, r) => Run(() => r.ThrowIf(0, t.IsZero(Other(t)), RuntimeException.IndexOutOfRange)))).IsEqualTo(StubReason.NotExpressible);
+			await Assert.That(Find((t, r) => Run(() => r.ThrowIf(0, t.IsZero(Other(t)), RuntimeException.InvalidCast)))).IsEqualTo(StubReason.NotExpressible);
 			await Assert.That(Find((t, r) => Run(() => r.ThrowIf(0, t.IsZero(Other(t)), RuntimeException.DivideByZero)))).IsEqualTo(StubReason.NotExpressible);
 		}
 	}
@@ -49,7 +45,7 @@ internal class StubReasonTests
 		{
 			await Assert.That(Find(terms, CreateBlock(0, BlockExit.Branch(condition, new BlockEdge(1, []), new BlockEdge(2, []))), end, CreateBlock(2, BlockExit.Return(null)))).IsEqualTo(StubReason.ControlFlow);
 			await Assert.That(Find(terms, CreateBlock(0, BlockExit.Jump(new BlockEdge(1, []))), CreateBlock(1, BlockExit.Branch(condition, new BlockEdge(1, []), new BlockEdge(2, []))), CreateBlock(2, BlockExit.Return(null)))).IsEqualTo(StubReason.Loop);
-			await Assert.That(Find(terms, CreateBlock(0, BlockExit.Throw(terms.Argument(1, Game.Unit))))).IsEqualTo(StubReason.Throw);
+			await Assert.That(Find(terms, CreateBlock(0, BlockExit.Throw(terms.Argument(1, Game.Unit))))).IsEqualTo(StubReason.NotExpressible).Because("throwing null throws something else");
 			await Assert.That(fixture.FindReason(new LiftedMethod(method, terms, [new FrameVariable(0, Game.Int32)], [CreateBlock(0, BlockExit.Return(null))]))).IsEqualTo(StubReason.ByReference);
 		}
 	}
@@ -64,9 +60,8 @@ internal class StubReasonTests
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(Find(Game.Int32, [numbers], (t, r) => t.ArrayLength(t.Argument(1, numbers)))).IsEqualTo(StubReason.ArrayAccess);
-			await Assert.That(Find(Game.Int32, [numbers], (t, r) => r.Load(t.ElementAddress(t.Argument(1, numbers), t.Constant(0, 32), Game.Int32), Game.Int32))).IsEqualTo(StubReason.ArrayAccess);
-			await Assert.That(Find(Game.Boolean, [Game.Unit], (t, r) => t.ZeroExtend(t.IsInstance(Other(t), Game.Unit), 8))).IsEqualTo(StubReason.TypeTest);
+			await Assert.That(Find(Game.Int32, [numbers], (t, r) => t.ArrayLength(t.Argument(1, numbers)))).IsEqualTo(StubReason.NotExpressible).Because("nothing checks the array for null");
+			await Assert.That(Find(Game.Int32, [numbers], (t, r) => r.Load(t.ElementAddress(t.Argument(1, numbers), t.Constant(0, 32), Game.Int32), Game.Int32))).IsEqualTo(StubReason.NotExpressible).Because("nothing checks the array and the index");
 			await Assert.That(Find(Game.Int32, [Game.Int32], (t, r) => t.IfThenElse(t.IsZero(t.Argument(1, Game.Int32)), t.Constant(5, 32), t.Argument(1, Game.Int32)))).IsEqualTo(StubReason.ControlFlow);
 			await Assert.That(Find(Game.Int32, [reference], (t, r) => r.Load(t.Argument(1, reference), Game.Int32))).IsEqualTo(StubReason.ByReference);
 			await Assert.That(Find((t, r) => r.Call(0, useReference, [Self(t), t.FieldAddress(Self(t), Game.FindField("Unit", "health"))]))).IsEqualTo(StubReason.ByReference);
