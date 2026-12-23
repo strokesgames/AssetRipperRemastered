@@ -496,6 +496,10 @@ internal sealed class StatementScheduler
 	/// </summary>
 	private Term? FindStructureToFill(StatementRoot root)
 	{
+		if (FindObjectInside(root) is { } inside)
+		{
+			return inside;
+		}
 		if (root.Last > values.Edges)
 		{
 			(ValueLocal local, Term passed) = moves[0][root.Last - values.Edges - 1];
@@ -519,6 +523,23 @@ internal sealed class StatementScheduler
 			if (call.Method?.ArgumentTypes[i].Kind is ManagedTypeKind.ByReference && StructureExpressions.IsValue(call.Arguments[i]) && !builder.Structures.HasAddress(call.Arguments[i]))
 			{
 				return call.Arguments[i];
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// A structure on which one of the calls inside a statement is made, as in <c>Resize(image.rect.width)</c>. IL calls a method of a
+	/// structure on its address, so <c>image.rect</c> needs a local first.
+	/// </summary>
+	private Term? FindObjectInside(StatementRoot root)
+	{
+		for (int i = position; i < root.First && i < timeline.End; i++)
+		{
+			if (timeline.Effects[i] is { Method: { HasThis: true, Owner.Kind: not ManagedTypeKind.Reference } } inner
+				&& StructureExpressions.IsValue(inner.Arguments[0]) && !builder.Structures.HasAddress(inner.Arguments[0]))
+			{
+				return inner.Arguments[0];
 			}
 		}
 		return null;

@@ -227,6 +227,32 @@ internal class InlinedCallTests
 	}
 
 	/// <summary>
+	/// <c>Spend(GetPurse().GetCoins());</c>, where IL needs a local for the purse to call its method.
+	/// </summary>
+	[Test]
+	public async Task AMethodOfAReturnedStructureIsCalledInsideOfAStatement()
+	{
+		TypeDefinition definition = fixture.AddType("Purse", Game.Point.Definition!.BaseType!, TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout);
+		ManagedType purse = Game.Model.GetManagedType(definition);
+		ManagedField coins = fixture.AddField(definition, "coins", Game.Int32, FieldAttributes.Private);
+		fixture.AddField(definition, "notes", Game.Int32, FieldAttributes.Private);
+		SampleTypeLayout layout = new(Game.Model);
+		ManagedMethod getCoins = fixture.AddMethod(definition, "GetCoins", Public, Game.Int32);
+		fixture.Meanings[getCoins] = new CalleeMeaning(EmissionFixture.Lift(getCoins, (t, r) => r.Load(t.FieldAddress(t.Argument(0, getCoins.ArgumentTypes[0]), coins), Game.Int32), null, layout));
+		ManagedMethod getPurse = fixture.AddMethod("GetPurse", purse);
+		ManagedMethod spend = fixture.AddMethod("Spend", null, Game.Int32);
+		LiftedMethod lifted = EmissionFixture.Lift(fixture.AddMethod("Run", null), (t, r) =>
+		{
+			Term self = t.Argument(0, Game.Unit);
+			Term own = r.Call(0, getPurse, [self])!;
+			r.Call(0, spend, [self, t.Add(t.Member(own, 0, Game.Int32), t.Constant(1, 32))]);
+			return null;
+		}, null, layout);
+
+		await Assert.That(fixture.Print(lifted)).IsEqualTo("Spend(GetPurse().GetCoins() + 1);");
+	}
+
+	/// <summary>
 	/// <c>bool IsEmpty() => gold == 0;</c> and <c>bool HasGold() => gold != 0;</c>, of which the source uses the one without a negation.
 	/// </summary>
 	[Test]
