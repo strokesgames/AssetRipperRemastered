@@ -56,6 +56,7 @@ internal partial class RuntimeValidation
 		[HelperRole.CheckNull] = ["_Z9NullCheckPv", "NullCheck"],
 		[HelperRole.MemoryBarrier] = ["il2cpp_codegen_memory_barrier", "FullMemoryBarrier", "Thread13MemoryBarrier", "Thread::MemoryBarrier"],
 		[HelperRole.Throw] = ["il2cpp_codegen_raise_exception"],
+		[HelperRole.Rethrow] = ["il2cpp_codegen_rethrow_exception"],
 		[HelperRole.ThrowNullReference] = ["il2cpp_codegen_raise_null_reference_exception"],
 		[HelperRole.ThrowIndexOutOfRange] = ["il2cpp_codegen_raise_index_out_of_range_exception"],
 		[HelperRole.ThrowDivideByZero] = ["il2cpp_codegen_raise_divide_by_zero_exception"],
