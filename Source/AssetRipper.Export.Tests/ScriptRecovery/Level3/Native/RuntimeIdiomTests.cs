@@ -686,8 +686,11 @@ internal class RuntimeIdiomTests
 	/// <summary>
 	/// <c>if (target != null) { this.target = this; } else { this.target = target; }</c>, with one barrier for both stores behind them.
 	/// </summary>
+	/// <param name="isLoaded">Whether the object is <c>this.target</c> and not <c>this</c>, so that only a register has its address.</param>
 	[Test]
-	public async Task TwoWaysCanShareACopyOfTheWriteBarrier()
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task TwoWaysCanShareACopyOfTheWriteBarrier(bool isLoaded)
 	{
 		harness.SetImageCode(harness.Binary.GetHelper(HelperRole.WriteBarrier), c =>
 		{
@@ -699,7 +702,19 @@ internal class RuntimeIdiomTests
 		{
 			Label isNull = c.CreateLabel();
 			Label isStored = c.CreateLabel();
-			c.lea(r9, __[rcx + 0x28]);
+			Label isMissing = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			if (isLoaded)
+			{
+				c.mov(r9, __qword_ptr[rcx + 0x28]);
+				c.test(r9, r9);
+				c.je(isMissing);
+				c.add(r9, 0x28);
+			}
+			else
+			{
+				c.lea(r9, __[rcx + 0x28]);
+			}
 			c.test(rdx, rdx);
 			c.je(isNull);
 			c.mov(__qword_ptr[r9], rcx);
@@ -709,14 +724,19 @@ internal class RuntimeIdiomTests
 			c.Label(ref isStored);
 			beforeBarrier(c);
 			WriteBarrier(c, r9, r8, r10, 0, inside);
+			c.add(rsp, 0x28);
 			c.ret();
+			c.Label(ref isMissing);
+			c.call(harness.Binary.GetHelper(HelperRole.ThrowNullReference));
+			c.int3();
 		}
 
 		LiftedMethod lifted = harness.Lift("Unit", "Attack", c => Assemble(c, c => c.nop(), null));
 
 		using (Assert.Multiple())
 		{
-			await Assert.That(lifted.Blocks.SelectMany(b => b.Effects).Select(e => e.Kind).SequenceEqual([EffectKind.Store, EffectKind.Store])).IsTrue();
+			await Assert.That(lifted.Blocks.SelectMany(b => b.Effects).Where(e => e.Kind is not EffectKind.NullCheck).Select(e => e.Kind).SequenceEqual([EffectKind.Store, EffectKind.Store])).IsTrue();
+			await Assert.That(lifted.Blocks[^1].Parameters.IsEmpty).IsTrue().Because("nobody needs the address");
 			await Assert.That(harness.FindReason("Unit", "Attack", c => Assemble(c, c => c.mov(r9, rcx), null))).IsEqualTo(StubReason.ControlFlow).Because("it marks the object itself");
 			await Assert.That(harness.FindReason("Unit", "Attack", c => Assemble(c, c => c.nop(), c => c.shr(r9, 1)))).IsEqualTo(StubReason.ControlFlow).Because("it marks something else");
 			await Assert.That(harness.FindReason("Unit", "Attack", c => Assemble(c, c => c.nop(), c => c.mov(__dword_ptr[rcx + 0x10], 1)))).IsEqualTo(StubReason.ControlFlow).Because("it stores to a field");

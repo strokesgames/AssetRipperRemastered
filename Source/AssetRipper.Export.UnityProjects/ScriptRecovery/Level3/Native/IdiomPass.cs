@@ -137,7 +137,14 @@ internal sealed class IdiomPass
 			switch (value)
 			{
 				case { Kind: RuntimeValueKind.BarrierNeeded, Subject: ulong flag }:
-					return Enter(state, branch.IP, new WriteBarrierCopy(services, terms, graph, memory, context.WriteBarriers.First(b => b.Flag == flag), IsBehindOthers ? state.GetValues().Where(BlockParameter.IsFieldAddress).Distinct() : []), whenSet, whenZero);
+					WriteBarrierCopy barrier = new(services, terms, graph, memory, context.WriteBarriers.First(b => b.Flag == flag), IsBehindOthers ? [.. state.GetValues().Where(BlockParameter.IsFieldAddress).Distinct()] : []);
+					BranchResolution behind = Enter(state, branch.IP, barrier, whenSet, whenZero);
+					if (barrier.Marked is { } marked)
+					{
+						// Nothing that stays of the block needs the address.
+						decided.Add(marked);
+					}
+					return behind;
 				case { Kind: RuntimeValueKind.GlobalVariable, Subject: ulong flag } when tested.Width == MetadataFlagWidth:
 					return Enter(state, branch.IP, new MetadataGuard(services, terms, graph, memory, flag), whenZero, whenSet);
 				case { Kind: RuntimeValueKind.GlobalVariable, Subject: ulong variable } when tested.Width == PointerWidth && context.LibraryCalls.IsKnown(variable):

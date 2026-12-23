@@ -25,9 +25,15 @@ internal sealed class WriteBarrierCopy : RuntimeRegion
 	private readonly WriteBarrierMarks marks;
 	private readonly IEnumerable<Term> earlier;
 
+	/// <summary>
+	/// The address of the field that the marks are for, if other blocks have stored something there, or null.
+	/// </summary>
+	public Term? Marked { get; private set; }
+
 	protected override string Name => "write barrier";
 
-	protected override bool IsComplete => Memory.StoredReferences.TakeLast(MaximumCandidates).Reverse().Concat(marks.StackAddresses).Concat(earlier).Any(r => original.GetMarks(Services, Terms, r).IsSameAs(marks));
+	protected override bool IsComplete => Memory.StoredReferences.TakeLast(MaximumCandidates).Reverse().Concat(marks.StackAddresses).Any(HasMarks)
+		|| (Marked = earlier.FirstOrDefault(HasMarks)) is not null;
 
 	/// <summary>
 	/// Creates a copy.
@@ -44,6 +50,11 @@ internal sealed class WriteBarrierCopy : RuntimeRegion
 		this.earlier = earlier;
 		this.original = original;
 		marks = new WriteBarrierMarks(terms);
+	}
+
+	private bool HasMarks(Term address)
+	{
+		return original.GetMarks(Services, Terms, address).IsSameAs(marks);
 	}
 
 	public override Term Load(NativeState state, ulong origin, Term address, int width)
