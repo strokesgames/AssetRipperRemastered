@@ -880,6 +880,56 @@ internal class InlinedCallTests
 		recorder.Store(0, terms.FieldAddress(created, silver), Game.Int32, terms.Constant(3, 32));
 	}
 
+	/// <summary>
+	/// <c>class A { static int Count(Unit u) => B.Number(u); }</c> and <c>class B { static int Number(Unit u) => A.Count(u); }</c>: each one has
+	/// exactly the code of the other. Only one of them can be a call.
+	/// </summary>
+	[Test]
+	public async Task TwoMethodsWithTheSameCodeDoNotCallEachOther()
+	{
+		ManagedMethod first = AddCounter("First");
+		ManagedMethod second = AddCounter("Second");
+		fixture.Meanings[first] = new CalleeMeaning(EmissionFixture.Lift(first, (t, r) => Count(t, r, second.Owner, t.Argument(0, Game.Unit))));
+		fixture.Meanings[second] = new CalleeMeaning(EmissionFixture.Lift(second, (t, r) => Count(t, r, first.Owner, t.Argument(0, Game.Unit))));
+		string source = fixture.Print(fixture.AddMethod("Run", Game.Int32, Game.Unit), (t, r) =>
+		{
+			r.InitializeClass(0, second.Owner);
+			return t.Add(Count(t, r, first.Owner, t.Argument(1, Game.Unit)), t.Constant(1, 32));
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Check(first, second)).Contains("could call the method again");
+			await Assert.That(Check(second, first)).Contains("could call the method again");
+			await Assert.That(source).IsEqualTo("return Second.Count(P_0) + 1;");
+		}
+
+		ManagedMethod AddCounter(string name)
+		{
+			TypeDefinition type = fixture.AddType(name, Game.Scripts.CorLibTypeFactory.Object.Type);
+			fixture.AddMethod(type, ".cctor", MethodAttributes.Private | MethodAttributes.Static, null);
+			return fixture.AddMethod(type, "Count", PublicStatic, Game.Int32, Game.Unit);
+		}
+
+		Term Count(TermFactory terms, EffectRecorder recorder, ManagedType type, Term unit)
+		{
+			recorder.InitializeClass(0, type);
+			recorder.CheckNotNull(0, unit);
+			return Load(recorder, terms, unit, Game.FindField("Unit", "health"));
+		}
+
+		string Check(ManagedMethod caller, ManagedMethod callee)
+		{
+			LiftedMethod lifted = EmissionFixture.Lift(caller, (t, r) => Count(t, r, callee.Owner, t.Argument(0, Game.Unit)));
+			CilMethodBody body = new();
+			body.Instructions.Add(CilOpCodes.Ldarg_0);
+			body.Instructions.Add(CilOpCodes.Call, callee.Definition);
+			body.Instructions.Add(CilOpCodes.Ret);
+			CheckResult result = fixture.Check(lifted, new GeneratedBody(body, new Witness([new CutPoint(0, 0, [])], [], [], [1])));
+			return result.IsAccepted ? "None" : result.Detail ?? result.Obligation.ToString();
+		}
+	}
+
 	private ManagedMethod DefineGetGold()
 	{
 		return fixture.Define(bank, "GetGold", Public, Game.Int32, [], (t, r) => Load(r, t, t.Argument(0, bank), gold));

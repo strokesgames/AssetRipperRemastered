@@ -40,6 +40,14 @@ internal static class AutoProperties
 	}
 
 	/// <summary>
+	/// Whether a method is an accessor for which the compiler has made the field.
+	/// </summary>
+	public static bool IsAccessor(MethodDefinition method)
+	{
+		return method.DeclaringType is { } type && type.Fields.Any(f => FindAccessor(f, false) == method || FindAccessor(f, true) == method);
+	}
+
+	/// <summary>
 	/// Whether giving a value to a property in a method stores to the field, which is only possible in a constructor of the same type.
 	/// </summary>
 	/// <param name="method">The method.</param>

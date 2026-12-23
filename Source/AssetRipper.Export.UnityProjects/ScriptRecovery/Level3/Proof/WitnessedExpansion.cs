@@ -19,20 +19,26 @@ internal sealed class WitnessedExpansion : IIlExpansion
 	private readonly IlContext context;
 	private readonly IlPaths paths;
 	private readonly ICalleeSummaries summaries;
+	private readonly ManagedMethod method;
+	private readonly InliningOrder order;
 	private readonly ITypeLayout layout;
 	private readonly IReadOnlySet<int> calls;
 	private readonly IReadOnlySet<ManagedMethod> machineCalls;
 	private readonly AccessorExpansion accessors;
 
+	/// <param name="method">The method whose body it is.</param>
 	/// <param name="context">What the path is evaluated with.</param>
 	/// <param name="paths">The path.</param>
 	/// <param name="summaries">What methods do.</param>
+	/// <param name="order">Which methods may be called.</param>
 	/// <param name="layout">The parts of structures.</param>
 	/// <param name="calls">The indices of the calls to replace.</param>
 	/// <param name="machineCalls">The methods that the machine code calls.</param>
-	public WitnessedExpansion(IlContext context, IlPaths paths, ICalleeSummaries summaries, ITypeLayout layout, IReadOnlySet<int> calls, IReadOnlySet<ManagedMethod> machineCalls)
+	public WitnessedExpansion(ManagedMethod method, IlContext context, IlPaths paths, ICalleeSummaries summaries, InliningOrder order, ITypeLayout layout, IReadOnlySet<int> calls, IReadOnlySet<ManagedMethod> machineCalls)
 	{
 		this.layout = layout;
+		this.order = order;
+		this.method = method;
 		this.machineCalls = machineCalls;
 		this.context = context;
 		this.paths = paths;
@@ -57,6 +63,7 @@ internal sealed class WitnessedExpansion : IIlExpansion
 		{
 			return null;
 		}
+		CheckOrder(meaning);
 		Dictionary<IlSlot, StructurePlace> slots = [];
 		Dictionary<int, StructurePlace> places = FindPlaces(caller, method, arguments, slots);
 		CalleeReplay replay = new(summaries, machineCalls, layout, context.Terms, context.Recorder, paths.Conditions, paths.Decide);
@@ -77,6 +84,7 @@ internal sealed class WitnessedExpansion : IIlExpansion
 		{
 			return null;
 		}
+		CheckOrder(meaning);
 		StructurePlace place = StructurePlace.Create(context.Terms, layout, constructor.Owner, null);
 		CalleeReplay replay = new(summaries, machineCalls, layout, context.Terms, context.Recorder, paths.Conditions, paths.Decide);
 		// Creating a structure does not run its static constructor, so nothing has initialized its class here.
@@ -89,6 +97,17 @@ internal sealed class WitnessedExpansion : IIlExpansion
 	public Term? CreateVariable(ManagedType type)
 	{
 		return accessors.CreateVariable(type);
+	}
+
+	/// <summary>
+	/// Makes sure that methods with the same code do not become calls of each other.
+	/// </summary>
+	private void CheckOrder(CalleeMeaning callee)
+	{
+		if (!order.IsAllowed(method, callee))
+		{
+			throw IlEvaluationException.Unknown($"{callee.Method.Method} could call the method again");
+		}
 	}
 
 	/// <summary>

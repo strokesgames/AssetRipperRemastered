@@ -1,0 +1,108 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Concurrent;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+
+/// <summary>
+/// Decides which method can be called in place of code that is the same as its own.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Two methods can have the same code. If each of them became a call of the other one, both would do the right thing as long as the other
+/// one is the original, and together they would never end. So every such call has to lead to a method that comes earlier in an order.
+/// </para>
+/// <para>
+/// Methods that can name everything they use come first, because their source needs no such call. Among the others a smaller method comes
+/// before a larger one, as it is when a compiler puts one into the other. A constructor of a structure only fills the structure, so it
+/// cannot lead back to its caller unless that is a constructor of the same type.
+/// </para>
+/// </remarks>
+internal sealed class InliningOrder
+{
+	private readonly IAccessRules access;
+	private readonly ICalleeSummaries summaries;
+	private readonly ConcurrentDictionary<ManagedMethod, (bool IsDirect, int Size)> ranks = new();
+
+	public InliningOrder(IAccessRules access, ICalleeSummaries summaries)
+	{
+		this.access = access;
+		this.summaries = summaries;
+	}
+
+	/// <summary>
+	/// Whether the body of a method may call another one that the machine code does not call.
+	/// </summary>
+	/// <param name="caller">The method.</param>
+	/// <param name="callee">What the other one does.</param>
+	public bool IsAllowed(ManagedMethod caller, CalleeMeaning callee)
+	{
+		ManagedMethod target = callee.Method.Method;
+		if (target.Definition.DeclaringModule?.Assembly?.Name is { } assembly && !Level3OutputFormat.IsGameAssembly(assembly))
+		{
+			// The class library and the engine are never written again.
+			return true;
+		}
+		if (AutoProperties.IsAccessor(target.Definition))
+		{
+			// It only uses its own field, whatever else has the same code.
+			return true;
+		}
+		if (target.IsInstanceConstructor && target.Owner.Kind is ManagedTypeKind.Struct)
+		{
+			return !(caller.IsInstanceConstructor && caller.Owner == target.Owner);
+		}
+		if (summaries.FindMeaning(caller) is not { } own)
+		{
+			// Nobody knows what the caller does, so no other method can become a call of it.
+			return true;
+		}
+		(bool isDirect, int size) = ranks.GetOrAdd(target, _ => GetRank(callee));
+		(bool isCallerDirect, int callerSize) = ranks.GetOrAdd(caller, _ => GetRank(own));
+		return isDirect == isCallerDirect ? size < callerSize : isDirect;
+	}
+
+	private (bool IsDirect, int Size) GetRank(CalleeMeaning meaning)
+	{
+		ManagedMethod method = meaning.Method.Method;
+		HashSet<Term> visited = [];
+		int size = 0;
+		foreach (LiftedBlock block in meaning.Method.Blocks)
+		{
+			size += block.Effects.Length + 1;
+			foreach (Term value in block.Effects.SelectMany(e => e.Arguments).Concat(block.Exit.Edges.SelectMany(e => e.Arguments)))
+			{
+				Visit(value);
+			}
+			if (block.Exit.Value is not null)
+			{
+				Visit(block.Exit.Value);
+			}
+		}
+		return (meaning.Members.All(m => CanName(method, m)), size + visited.Count);
+
+		void Visit(Term term)
+		{
+			if (visited.Add(term))
+			{
+				foreach (Term argument in term.Arguments)
+				{
+					Visit(argument);
+				}
+			}
+		}
+	}
+
+	/// <summary>
+	/// Whether a method can use a member without the help of another method. A class that is initialized can always need one.
+	/// </summary>
+	private bool CanName(ManagedMethod method, object member)
+	{
+		return member switch
+		{
+			ManagedField field => access.CanAccess(method, field, field.IsStatic ? null : field.Owner) && !access.IsCompilerGenerated(method, field),
+			ManagedMethod callee => access.CanAccess(method, callee, callee.IsStatic ? null : callee.Owner) && !access.IsCompilerGenerated(method, callee),
+			_ => false,
+		};
+	}
+}

@@ -29,6 +29,7 @@ internal sealed class BodyProof
 	private readonly ITypeLayout layout;
 	private readonly IAccessRules accessRules;
 	private readonly ICalleeSummaries summaries;
+	private readonly InliningOrder order;
 	private readonly LiftedMethod method;
 	private readonly TermFactory terms;
 	private readonly IlCode code;
@@ -49,17 +50,19 @@ internal sealed class BodyProof
 	/// <param name="layout">The leaves of structures.</param>
 	/// <param name="accessRules">Which members C# code may name.</param>
 	/// <param name="summaries">Which methods do nothing.</param>
+	/// <param name="order">Which methods the body may call although the machine code does not.</param>
 	/// <param name="method">The machine code.</param>
 	/// <param name="body">The IL.</param>
 	/// <param name="expandsAccessors">Whether the code of auto-property accessors takes the place of all their calls in the IL.</param>
 	/// <exception cref="IlEvaluationException">The IL is not valid.</exception>
-	public BodyProof(ManagedModel model, ITypeLayout layout, IAccessRules accessRules, ICalleeSummaries summaries, LiftedMethod method, GeneratedBody body, bool expandsAccessors)
+	public BodyProof(ManagedModel model, ITypeLayout layout, IAccessRules accessRules, ICalleeSummaries summaries, InliningOrder order, LiftedMethod method, GeneratedBody body, bool expandsAccessors)
 	{
 		this.expandsAccessors = expandsAccessors;
 		this.model = model;
 		this.layout = layout;
 		this.accessRules = accessRules;
 		this.summaries = summaries;
+		this.order = order;
 		this.method = method;
 		terms = method.Terms;
 		code = new IlCode(body.Body);
@@ -129,7 +132,7 @@ internal sealed class BodyProof
 		EffectRecorder recorder = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
 		IlContext context = new(model, members, layout, terms, recorder);
 		IlState state = CreateState(start, context);
-		IIlExpansion? expansion = expandsAccessors ? new AccessorExpansion(context) : inlinedCalls.Count > 0 ? new WitnessedExpansion(context, paths, summaries, layout, inlinedCalls, machineCalls) : null;
+		IIlExpansion? expansion = expandsAccessors ? new AccessorExpansion(context) : inlinedCalls.Count > 0 ? new WitnessedExpansion(method.Method, context, paths, summaries, order, layout, inlinedCalls, machineCalls) : null;
 		IlExit exit = new IlEvaluator(context, paths, emptyCalls, expansion).Run(state, cutPoints.Instructions, visited);
 		// This can add conditions to the path, so it comes before everything that uses them.
 		MachineWalk walk = new(method, block.Index, cutPoints, paths, IsEmptyConstructor);

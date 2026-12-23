@@ -20,6 +20,7 @@ internal sealed class StructureConstructors
 	private readonly ManagedModel model;
 	private readonly IAccessRules access;
 	private readonly ICalleeSummaries summaries;
+	private readonly InliningOrder order;
 	private readonly ConcurrentDictionary<ManagedType, ImmutableArray<ConstructorRecipe>> recipes = new();
 
 	public StructureConstructors(ManagedModel model, IAccessRules access, ICalleeSummaries summaries)
@@ -27,6 +28,7 @@ internal sealed class StructureConstructors
 		this.model = model;
 		this.access = access;
 		this.summaries = summaries;
+		order = new InliningOrder(access, summaries);
 	}
 
 	/// <summary>
@@ -42,7 +44,7 @@ internal sealed class StructureConstructors
 		foreach (ConstructorRecipe recipe in recipes.GetOrAdd(type, FindRecipes))
 		{
 			ManagedMethod constructor = recipe.Constructor;
-			if (constructor != caller
+			if (order.IsAllowed(caller, recipe.Callee)
 				&& access.CanAccess(caller, constructor, type)
 				&& !access.IsCompilerGenerated(caller, constructor)
 				&& recipe.FindArguments(terms, structure, types) is { } arguments)

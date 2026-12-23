@@ -106,6 +106,10 @@ internal sealed class CalleeMeaning
 		{
 			members.Add(field);
 		}
+		if (term.Kind is TermKind.Member && Method.Types?.GetLeaves(term.Arguments[0].Type!) is { } leaves)
+		{
+			members.UnionWith(leaves[(int)term.Value].Path);
+		}
 		foreach (Term argument in term.Arguments)
 		{
 			FindMembers(argument, visited);

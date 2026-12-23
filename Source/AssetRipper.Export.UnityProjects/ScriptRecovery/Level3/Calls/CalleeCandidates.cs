@@ -16,6 +16,7 @@ internal sealed class CalleeCandidates
 	private readonly ManagedModel model;
 	private readonly IAccessRules access;
 	private readonly ICalleeSummaries summaries;
+	private readonly InliningOrder order;
 	private readonly ConcurrentDictionary<ManagedType, ImmutableArray<CalleeMeaning>> meanings = new();
 
 	public CalleeCandidates(ManagedModel model, IAccessRules access, ICalleeSummaries summaries)
@@ -23,6 +24,7 @@ internal sealed class CalleeCandidates
 		this.model = model;
 		this.access = access;
 		this.summaries = summaries;
+		order = new InliningOrder(access, summaries);
 	}
 
 	/// <summary>
@@ -36,7 +38,8 @@ internal sealed class CalleeCandidates
 	{
 		return meanings.GetOrAdd(type, FindMeanings).Where(m => m.Method.Method.IsInstanceConstructor == isConstructor
 			&& (member is null || m.Members.Contains(member))
-			&& CanCall(caller, m.Method.Method));
+			&& CanCall(caller, m.Method.Method)
+			&& order.IsAllowed(caller, m));
 	}
 
 	/// <summary>

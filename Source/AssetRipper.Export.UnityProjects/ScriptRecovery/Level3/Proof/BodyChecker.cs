@@ -18,6 +18,7 @@ internal sealed class BodyChecker : IBodyChecker
 	private readonly ITypeLayout layout;
 	private readonly IAccessRules accessRules;
 	private readonly ICalleeSummaries summaries;
+	private readonly InliningOrder order;
 
 	/// <param name="model">The types and members of the game.</param>
 	/// <param name="layout">The leaves of structures.</param>
@@ -29,6 +30,7 @@ internal sealed class BodyChecker : IBodyChecker
 		this.layout = layout;
 		this.accessRules = accessRules;
 		this.summaries = summaries;
+		order = new InliningOrder(accessRules, summaries);
 	}
 
 	/// <inheritdoc/>
@@ -57,7 +59,7 @@ internal sealed class BodyChecker : IBodyChecker
 	{
 		try
 		{
-			return new BodyProof(model, layout, accessRules, summaries, method, body, expandsAccessors).Run();
+			return new BodyProof(model, layout, accessRules, summaries, order, method, body, expandsAccessors).Run();
 		}
 		catch (IlEvaluationException exception)
 		{
