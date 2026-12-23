@@ -71,9 +71,9 @@ internal class Level3Validation
 	private static readonly Dictionary<string, int> ExpectedArm64Counts = new()
 	{
 		["2021.3.58f1"] = 450,
-		["2022.3.62f3"] = 461,
-		["6000.0.79f1"] = 449,
-		["6000.3.1f1"] = 396,
+		["2022.3.62f3"] = 462,
+		["6000.0.79f1"] = 451,
+		["6000.3.1f1"] = 398,
 	};
 
 	[Test]

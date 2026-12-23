@@ -104,12 +104,14 @@ The engine reads ARM64 code of Android games too. The corpus project is also bui
 
 | Unity | Methods | Recovered | Different |
 |---|---|---|---|
-| 2021.3.58f1 | 519 | 424 (81.7 %) | 0 |
-| 2022.3.62f3 | 523 | 434 (83.0 %) | 0 |
-| 6000.0.79f1 | 523 | 419 (80.1 %) | 0 |
-| 6000.3.1f1 | 472 | 366 (77.5 %) | 0 |
+| 2021.3.58f1 | 519 | 450 (86.7 %) | 0 |
+| 2022.3.62f3 | 523 | 462 (88.3 %) | 0 |
+| 6000.0.79f1 | 523 | 451 (86.2 %) | 0 |
+| 6000.3.1f1 | 472 | 398 (84.3 %) | 0 |
 
-That is as much as in the x86-64 builds of the same versions, within one point. The same comparison for all libraries of the Unity 2022.3 build, 57,513 methods, recovers 40,165 (69.8 %). 95 of these are called different. All were read: 92 are the same on x86-64, and three ask `String.IsNullOrEmpty` where the source has the two tests written out.
+That is as much as in the x86-64 builds of the same versions, within one point. The same comparison for all libraries of the Unity 2022.3 build, 57,513 methods, recovers 41,667 (72.4 %), and the x86-64 build has 41,627. 114 of the ARM64 bodies are called different. All were read, and none does anything else than the original: most have the same body on x86-64, and in the others the comparison numbers an exception differently or does not know that two methods of the library mean the same.
+
+A game for ARM64 with 87,391 methods, made with Unity 2022.3, gets 67,842 of them back (77.6 %). Nobody can compare these with a source, so they rest on the proof alone.
 
 What the ARM64 part rests on was checked on its own:
 - **Decoder.** All 28,285,753 instructions of the four builds were compared with `llvm-objdump`. No field was different. The decoder does not know 612 of them (`clrex`, `tbl`, and loads and stores of single lanes and whole structures), and a method with one of these stays a stub. The text of another 9,784 was not compared.
@@ -118,6 +120,8 @@ What the ARM64 part rests on was checked on its own:
 - **Runtime.** Every function with a role was compared with the symbols of the Unity 6000.0 build.
 
 Two things follow the native code and not the source. Clang replaces `Mathf.Max(0, x)` by an instruction that turns -0 into 0, and the recovered body does the same. One method of the corpus has this, `InventoryEntry.set_Weight`, and `ExecutionValidation` lists it as a known difference. And a division whose divisor may be zero stays a stub, because the processor gives zero there and C# an exception.
+
+Unity 2020 and older write three things in another way. The table of addresses is not marked as read-only, so it only counts if the sections of the file say where it is. Generic code calls a function that returns `true` for a class that is ready. Both are covered, and a Unity 2020 game with 16,023 methods gets 13,374 of them back (83.5 %). The third is not: a `finally` block is one piece of code for all ways through it, with a list of jump targets on the stack, and such a method stays a stub.
 
 Games for iOS and Apple silicon have the same code in Mach-O files, which the engine does not read, and 32-bit ARM is not covered. They get the compiler-generated members only.
 
