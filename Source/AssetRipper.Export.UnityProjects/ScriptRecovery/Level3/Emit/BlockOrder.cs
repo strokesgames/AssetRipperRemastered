@@ -20,7 +20,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 internal static class BlockOrder
 {
 	/// <summary>
-	/// The numbers of all blocks, the entry first.
+	/// The numbers of all blocks that can be reached, the entry first.
 	/// </summary>
 	public static ImmutableArray<int> Find(LiftedMethod method)
 	{
@@ -36,7 +36,7 @@ internal static class BlockOrder
 		HashSet<int>[] loops = [.. Enumerable.Range(0, count).Select(_ => new HashSet<int>())];
 		ImmutableArray<int> order = Search(method, loops);
 		int[] positions = new int[count];
-		for (int i = 0; i < count; i++)
+		for (int i = 0; i < order.Length; i++)
 		{
 			positions[order[i]] = i;
 		}
@@ -76,7 +76,7 @@ internal static class BlockOrder
 	/// </summary>
 	private static int[] FindDominators(ImmutableArray<int> order, int[] positions, List<int>[] predecessors)
 	{
-		int[] dominators = new int[order.Length];
+		int[] dominators = new int[positions.Length];
 		Array.Fill(dominators, -1);
 		dominators[0] = 0;
 		bool isChanged = true;

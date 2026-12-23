@@ -63,6 +63,32 @@ internal sealed class ArgumentFinder
 	}
 
 	/// <summary>
+	/// A value of the callee, simplified with the arguments that are known to be constants. The others keep their place.
+	/// </summary>
+	public Term Simplify(Term original)
+	{
+		TermTransfer transfer = new(terms);
+		for (int i = 0; i < found.Length; i++)
+		{
+			transfer.Set(callee.Arguments[i], found[i] is { IsConstant: true } constant ? constant : terms.Argument(i, callee.Method.Method.ArgumentTypes[i]));
+		}
+		foreach (Term memory in callee.Memories.SelectMany(m => m).OfType<Term>())
+		{
+			// Which memory it is makes no difference for the arguments.
+			transfer.Set(memory, terms.Memory(0, 0));
+		}
+		try
+		{
+			return transfer.Get(original);
+		}
+		catch (StubException exception) when (exception.Reason is StubReason.UndefinedValue)
+		{
+			// It has the result of a call.
+			return original;
+		}
+	}
+
+	/// <summary>
 	/// Compares a value of the callee with one of the caller that should be the same.
 	/// </summary>
 	public void Compare(Term original, Term value)

@@ -48,11 +48,7 @@ internal sealed class InlinedCallFinder
 		for (int i = 0; i < MaximumCalls; i++)
 		{
 			LiftedMethod current = method;
-			if (HiddenMember.FindAll(model, rules, current).Select(h => FindBest(current, calls, rules, h)).FirstOrDefault(c => c is not null) is not { } call)
-			{
-				break;
-			}
-			if (CallInsertion.Insert(current, call) is not { } changed)
+			if (HiddenMember.FindAll(model, rules, current).Select(h => Replace(current, calls, rules, h)).FirstOrDefault(m => m is not null) is not { } changed)
 			{
 				break;
 			}
@@ -85,11 +81,44 @@ internal sealed class InlinedCallFinder
 				if (!isExplained && block.Effects[i] is { Kind: EffectKind.ClassInitialization, Type: { } initialized } && initialized.ToString() == type)
 				{
 					HiddenMember hidden = new(block.Index, i + 1, initialized, initialized);
-					return FindBest(method, calls, rules, hidden) is { } call ? CallInsertion.Insert(method, call) : null;
+					return Replace(method, calls, rules, hidden);
 				}
 			}
 		}
 		return null;
+	}
+
+	/// <summary>
+	/// Puts the call into a method that explains the use of a hidden member, or returns null.
+	/// </summary>
+	private LiftedMethod? Replace(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, EmissionRules rules, HiddenMember hidden)
+	{
+		return FindBest(method, calls, rules, hidden) is { } code ? CallInsertion.Insert(method, code) : FindBestRegion(method, calls, rules, hidden)?.Method;
+	}
+
+	/// <summary>
+	/// The call of a method with branches that explains the most.
+	/// </summary>
+	private InlinedRegion? FindBestRegion(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, EmissionRules rules, HiddenMember hidden)
+	{
+		InlinedRegion? best = null;
+		bool isAmbiguous = false;
+		foreach (CalleeMeaning callee in FindCandidates(method, hidden))
+		{
+			if (RegionMatcher.Find(method, rules, summaries, calls, hidden, callee) is not { } found)
+			{
+				continue;
+			}
+			int order = found.CompareTo(best);
+			best = order > 0 ? found : best;
+			isAmbiguous = order == 0 || (order < 0 && isAmbiguous);
+		}
+		return isAmbiguous ? null : best;
+	}
+
+	private IEnumerable<CalleeMeaning> FindCandidates(LiftedMethod method, HiddenMember hidden)
+	{
+		return candidates.Find(method.Method, hidden.Owner, hidden.Member is ManagedType ? null : hidden.Member, hidden.Constructed is not null);
 	}
 
 	/// <summary>
@@ -99,7 +128,7 @@ internal sealed class InlinedCallFinder
 	{
 		InlinedCode? best = null;
 		bool isAmbiguous = false;
-		foreach (CalleeMeaning callee in candidates.Find(method.Method, hidden.Owner, hidden.Member is ManagedType ? null : hidden.Member, hidden.Constructed is not null))
+		foreach (CalleeMeaning callee in FindCandidates(method, hidden))
 		{
 			if (InlinedCodeMatcher.Find(method, rules, summaries, calls, hidden, callee) is not { } found)
 			{

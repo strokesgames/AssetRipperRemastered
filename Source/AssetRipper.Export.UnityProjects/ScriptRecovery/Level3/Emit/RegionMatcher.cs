@@ -1,0 +1,320 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
+using InitializationRules = AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof.EmissionRules;
+
+namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+
+/// <summary>
+/// Finds the code of a method with branches in another method.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The blocks of both methods are laid next to each other to guess the arguments. Then the callee is done again with them on every path,
+/// and the caller has to do the same and nothing else. Behind that, all paths have to come together in one place, or in two if the callee
+/// returns a <see cref="bool"/> that the caller tests.
+/// </para>
+/// <para>
+/// The block in which the code begins gets the call and everything that follows it. Blocks that nothing leads to anymore stay in the list,
+/// because the checker knows the others by their numbers.
+/// </para>
+/// </remarks>
+internal sealed class RegionMatcher
+{
+	private const int MaximumPathCount = 32;
+	private readonly LiftedMethod method;
+	private readonly TermFactory terms;
+	private readonly EmissionRules rules;
+	private readonly ICalleeSummaries summaries;
+	private readonly IReadOnlySet<ManagedMethod> calls;
+	private readonly CalleeMeaning callee;
+	private readonly LiftedBlock block;
+
+	private ManagedMethod Target => callee.Method.Method;
+
+	private RegionMatcher(LiftedMethod method, EmissionRules rules, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, CalleeMeaning callee, LiftedBlock block)
+	{
+		this.method = method;
+		this.rules = rules;
+		this.summaries = summaries;
+		this.calls = calls;
+		this.callee = callee;
+		this.block = block;
+		terms = method.Terms;
+	}
+
+	/// <summary>
+	/// Finds the code around the use of a hidden member.
+	/// </summary>
+	/// <param name="method">The method to look in.</param>
+	/// <param name="rules">What its source can name.</param>
+	/// <param name="summaries">What methods do.</param>
+	/// <param name="calls">The methods that the machine code calls.</param>
+	/// <param name="hidden">The use, which has to be a part of the code.</param>
+	/// <param name="callee">The method to look for.</param>
+	/// <returns>The caller with a call in place of the code, or null.</returns>
+	public static InlinedRegion? Find(LiftedMethod method, EmissionRules rules, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, HiddenMember hidden, CalleeMeaning callee)
+	{
+		if (callee.Method.Blocks.Length < 2)
+		{
+			return null;
+		}
+		InlinedRegion? best = null;
+		bool isHere = hidden.Member is ManagedType || hidden.Constructed is not null;
+		foreach (int index in isHere ? [hidden.Block] : FindBlocksBefore(method, hidden.Block, callee.Method.Blocks.Length))
+		{
+			RegionMatcher matcher = new(method, rules, summaries, calls, callee, method.Blocks[index]);
+			int end = method.Blocks[index].Effects.Length;
+			for (int start = isHere ? hidden.Effect : 0; start <= (isHere ? hidden.Effect : end); start++)
+			{
+				try
+				{
+					if (matcher.CouldBegin(start) && matcher.Find(start, hidden) is { } found && found.CompareTo(best) > 0)
+					{
+						best = found;
+					}
+				}
+				catch (StubException exception) when (!StubReasons.IsLimit(exception.Reason) || exception.Reason is StubReason.WorkLimit)
+				{
+					// The callee has something that is not possible in this place.
+				}
+			}
+		}
+		return best;
+	}
+
+	/// <summary>
+	/// A block and all blocks that lead to it within some steps, the closest ones first.
+	/// </summary>
+	private static List<int> FindBlocksBefore(LiftedMethod method, int start, int steps)
+	{
+		List<int> result = [start];
+		int first = 0;
+		for (int i = 0; i < steps; i++)
+		{
+			int end = result.Count;
+			result.AddRange(method.Blocks.Where(b => b.Exit.Edges.Any(e => result.IndexOf(e.Target, first, end - first) >= 0)).Select(b => b.Index).Except(result).ToList());
+			first = end;
+		}
+		return result;
+	}
+
+	/// <summary>
+	/// Whether the code of the callee can begin at a position. The checks before its first effect can be missing.
+	/// </summary>
+	private bool CouldBegin(int start)
+	{
+		foreach (Effect effect in callee.Method.Blocks[0].Effects)
+		{
+			if (start < block.Effects.Length && AreAlike(effect, block.Effects[start]))
+			{
+				return true;
+			}
+			if (effect.Kind is not (EffectKind.NullCheck or EffectKind.ClassInitialization or EffectKind.ThrowIf))
+			{
+				return false;
+			}
+		}
+		return start == block.Effects.Length;
+	}
+
+	/// <summary>
+	/// Tries the arguments that the code shows. The compiler has left out everything that depends on a constant argument, and that is
+	/// mostly null, so one argument after the other is null in more attempts, the last one first.
+	/// </summary>
+	private InlinedRegion? Find(int start, HiddenMember hidden)
+	{
+		for (int missing = Target.ArgumentTypes.Length; missing >= (Target.HasThis ? 1 : 0); missing--)
+		{
+			bool isNull = missing < Target.ArgumentTypes.Length;
+			if (isNull && Target.ArgumentTypes[missing].Kind is not ManagedTypeKind.Reference)
+			{
+				continue;
+			}
+			ArgumentFinder finder = new(terms, callee);
+			if (hidden.Constructed is not null)
+			{
+				finder.Set(0, hidden.Constructed);
+			}
+			if (isNull)
+			{
+				finder.Set(missing, terms.Constant(UInt128.Zero, 64));
+			}
+			Compare(finder, callee.Method.Blocks[0], block, start, [], []);
+			if (finder.IsComplete && Replace(finder.Arguments, start, hidden) is { } found)
+			{
+				return found;
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// Learns the arguments from a block of the callee and the place in the caller where its code should be, and from everything behind.
+	/// </summary>
+	private void Compare(ArgumentFinder finder, LiftedBlock original, LiftedBlock place, int position, Dictionary<Term, Term> values, HashSet<(int, int, int)> visited)
+	{
+		if (!visited.Add((original.Index, place.Index, position)))
+		{
+			return;
+		}
+		foreach (Effect effect in original.Effects)
+		{
+			if (position < place.Effects.Length && AreAlike(effect, place.Effects[position]))
+			{
+				for (int i = 0; i < effect.Arguments.Length; i++)
+				{
+					finder.Compare(effect.Arguments[i], Resolve(place.Effects[position].Arguments[i]));
+				}
+				position++;
+			}
+		}
+		if (original.Exit.Kind is BlockExitKind.Jump)
+		{
+			Compare(finder, callee.Method.Blocks[original.Exit.Edges[0].Target], place, position, values, visited);
+			return;
+		}
+		Term? expected = original.Exit.Kind is BlockExitKind.Branch ? finder.Simplify(original.Exit.Value!) : null;
+		if (expected is { IsConstant: true })
+		{
+			Compare(finder, callee.Method.Blocks[original.Exit.Edges[expected.IsZero ? 1 : 0].Target], place, position, values, visited);
+			return;
+		}
+		if (expected is null || position < place.Effects.Length)
+		{
+			return;
+		}
+		if (place.Exit.Kind is BlockExitKind.Jump)
+		{
+			CompareNext(original.Index, place.Exit.Edges[0], true);
+			return;
+		}
+		if (place.Exit.Kind is not BlockExitKind.Branch)
+		{
+			return;
+		}
+		Term condition = Resolve(place.Exit.Value!);
+		bool isSame = finder.LooksLike(expected, condition);
+		if (!isSame && !finder.LooksLike(expected, terms.Not(condition)))
+		{
+			// The caller has no such branch if the condition is known there.
+			Compare(finder, callee.Method.Blocks[original.Exit.Edges[0].Target], place, position, values, visited);
+			Compare(finder, callee.Method.Blocks[original.Exit.Edges[1].Target], place, position, values, visited);
+			return;
+		}
+		finder.Compare(expected, isSame ? condition : terms.Not(condition));
+		CompareNext(original.Exit.Edges[0].Target, place.Exit.Edges[isSame ? 0 : 1], false);
+		CompareNext(original.Exit.Edges[1].Target, place.Exit.Edges[isSame ? 1 : 0], false);
+
+		Term Resolve(Term term)
+		{
+			return terms.Substitute(term, values);
+		}
+
+		void CompareNext(int index, BlockEdge edge, bool isRepeated)
+		{
+			LiftedBlock next = method.Blocks[edge.Target];
+			Dictionary<Term, Term> parameters = [];
+			for (int i = 0; i < next.Parameters.Length; i++)
+			{
+				parameters.Add(next.Parameters[i], Resolve(edge.Arguments[i]));
+			}
+			LiftedBlock current = callee.Method.Blocks[index];
+			// The effects of a block whose branch comes later in the caller were already compared.
+			Compare(finder, isRepeated ? new LiftedBlock(current.Index, current.Address, [], [], [], [], current.Exit) : current, next, 0, parameters, visited);
+		}
+	}
+
+	/// <summary>
+	/// Does the callee again on all paths and puts the call into the caller if it does the same.
+	/// </summary>
+	private InlinedRegion? Replace(ImmutableArray<Term> arguments, int start, HiddenMember hidden)
+	{
+		EffectRecorder before = Repeat(start);
+		if (!InlinedCodeMatcher.Exist(arguments, before) || !CanCall(before, arguments))
+		{
+			return null;
+		}
+		List<(RegionWalk Walk, Term? Value)> ends = [];
+		bool isValue = true;
+		bool isFound = false;
+		int blockCount = 0;
+		IlPaths paths = new(terms, block.KnownConditions, MaximumPathCount);
+		while (paths.MoveNext())
+		{
+			EffectRecorder recorder = Repeat(start);
+			CalleeReplay replay = new(summaries, calls, method.Types, terms, recorder, paths.Conditions, paths.Decide);
+			BlockExitKind? ending = replay.Run(callee, arguments, new Dictionary<int, StructurePlace>(), t => InitializationRules.GetInitializedClass(method.Method, Target) != t, out Term? value);
+			if (ending is BlockExitKind.Return && Target.ReturnType.IsBoolean)
+			{
+				// The caller can go on in different ways for true and false.
+				paths.Decide(terms.Truncate(value!, 1));
+			}
+			RegionWalk walk = new(method, block.Index, paths.Conditions);
+			List<Effect> effects = [.. recorder.Effects.Where(e => !RegionWalk.DoesNothing(paths.Conditions, e))];
+			if (ending is null || !walk.Follow(effects))
+			{
+				return null;
+			}
+			isValue &= recorder.Effects.Skip(before.Effects.Count).All(e => RegionWalk.DoesNothing(paths.Conditions, e));
+			blockCount = int.Max(blockCount, walk.BlockCount);
+			isFound |= walk.HasPassed(hidden);
+			if (ending is BlockExitKind.Return)
+			{
+				ends.Add((walk, value is null ? null : paths.Conditions.Apply(value)));
+			}
+			else if (walk.Block.Exit.Kind is not BlockExitKind.Throw || walk.Resolve(walk.Block.Exit.Value!) != paths.Conditions.Apply(value!))
+			{
+				return null;
+			}
+		}
+		if (ends.Count == 0 || !(isFound || hidden.Member is ManagedType || hidden.Constructed is not null))
+		{
+			return null;
+		}
+		EffectRecorder changed = Repeat(start);
+		long origin = start < block.Effects.Length ? block.Effects[start].Origin : (long)block.Address;
+		Term? result = changed.Call(origin, Target, arguments, isValue ? CalleeEvidence.InlinedValue : CalleeEvidence.InlinedCode);
+		RegionEnd region = new(method, block, before, changed, result);
+		if (region.Join(ends) is not { } joined)
+		{
+			return null;
+		}
+		LiftedBlock call = new(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, [.. changed.Effects], joined.Exit, block.KnownConditions);
+		LiftedMethod restored = new(method.Method, terms, method.Variables, UnusedBlocks.Clear(method.Blocks.SetItem(block.Index, call)), method.Types);
+		return new InlinedRegion(restored, callee, blockCount, arguments.Length, joined.IsDirect);
+	}
+
+	private bool CanCall(EffectRecorder recorder, ImmutableArray<Term> arguments)
+	{
+		if (InitializationRules.GetInitializedClass(method.Method, Target) is { } type && !recorder.InitializedClasses.Contains(type))
+		{
+			return false;
+		}
+		if (Target.HasThis && Target.ArgumentTypes[0].Kind is ManagedTypeKind.Reference && !recorder.KnownNonNull.Contains(arguments[0]))
+		{
+			return false;
+		}
+		return rules.CanPass(Target, arguments) && rules.CanCall(Target, Target.HasThis ? arguments[0] : null);
+	}
+
+	/// <summary>
+	/// The state of the first block at a position.
+	/// </summary>
+	private EffectRecorder Repeat(int end)
+	{
+		EffectRecorder recorder = new(terms, block.Index, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
+		foreach (Effect effect in block.Effects.Take(end))
+		{
+			EffectRepetition.Repeat(recorder, effect, effect.Arguments);
+		}
+		return recorder;
+	}
+
+	private static bool AreAlike(Effect a, Effect b)
+	{
+		return a.Kind == b.Kind && a.Type == b.Type && a.Method == b.Method && a.Exception == b.Exception;
+	}
+}

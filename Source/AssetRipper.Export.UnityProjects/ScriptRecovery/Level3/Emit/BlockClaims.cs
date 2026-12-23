@@ -27,7 +27,8 @@ internal static class BlockClaims
 	/// <exception cref="UnusedCheckException">A check has no place in the source yet.</exception>
 	public static ImmutableArray<PlannedClaim> Find(LiftedMethod method, IReadOnlyList<PlannedBlock> blocks)
 	{
-		PlannedClaim?[] claims = [.. blocks.Select(b => new PlannedClaim(b.Block.Index, b.Block.Index, b.Locals))];
+		HashSet<int> used = UnusedBlocks.FindUsed(method.Blocks);
+		PlannedClaim?[] claims = [.. blocks.Select(b => used.Contains(b.Block.Index) ? new PlannedClaim(b.Block.Index, b.Block.Index, b.Locals) : null)];
 		foreach (PlannedBlock block in blocks.Where(b => !b.DeferredChecks.IsEmpty))
 		{
 			LiftedBlock source = block.Block;

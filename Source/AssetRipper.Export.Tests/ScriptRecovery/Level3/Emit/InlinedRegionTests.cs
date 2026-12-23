@@ -1,0 +1,265 @@
+using AsmResolver.DotNet;
+using AsmResolver.DotNet.Code.Cil;
+using AsmResolver.PE.DotNet.Cil;
+using AsmResolver.PE.DotNet.Metadata.Tables;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
+using System.Collections.Immutable;
+
+namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Emit;
+
+/// <summary>
+/// Calls of methods with branches whose code is in several blocks of the caller.
+/// </summary>
+internal class InlinedRegionTests
+{
+	private const MethodAttributes PublicStatic = MethodAttributes.Public | MethodAttributes.Static;
+
+	private readonly EmissionFixture fixture = new();
+	private readonly ManagedType handle;
+	private readonly ManagedField pointer;
+
+	/// <summary>
+	/// <c>public class Handle { private long pointer; }</c>, a small copy of <c>UnityEngine.Object</c>.
+	/// </summary>
+	public InlinedRegionTests()
+	{
+		TypeDefinition definition = fixture.AddType("Handle", Game.Scripts.CorLibTypeFactory.Object.Type);
+		handle = Game.Model.GetManagedType(definition);
+		pointer = fixture.AddField(definition, "pointer", Game.Int64, FieldAttributes.Private);
+	}
+
+	private SampleGame Game => fixture.Game;
+
+	/// <summary>
+	/// <c>if (handle is alive) { Tick(); }</c>, where the two tests of the callee jump to the end of the caller.
+	/// </summary>
+	[Test]
+	public async Task ACallDecidesABranch()
+	{
+		DefineIsAlive();
+		string source = fixture.Print(CreateTick(fixture.AddMethod("Run", null, handle)));
+
+		await Assert.That(source).IsEqualTo("if (Handle.IsAlive(P_0))\n{\nTick();\n}");
+	}
+
+	/// <summary>
+	/// The operators of <c>UnityEngine.Object</c> all have the same code if one side is null. The comparison is taken that fits the branch.
+	/// </summary>
+	[Test]
+	public async Task AComparisonIsPreferredToAConversion()
+	{
+		DefineIsAlive("op_Implicit");
+		DefineOperator("op_Equality", true);
+		DefineOperator("op_Inequality", false);
+		string source = fixture.Print(CreateTick(fixture.AddMethod("Run", null, handle)));
+
+		await Assert.That(source).IsEqualTo("if (P_0 != null)\n{\nTick();\n}");
+	}
+
+	/// <summary>
+	/// <c>return handle is alive;</c>, where both ways meet again and the result is a parameter of the last block.
+	/// </summary>
+	[Test]
+	public async Task ACallGivesAValue()
+	{
+		DefineIsAlive();
+		ManagedMethod method = fixture.AddMethod("Run", Game.Int32, handle);
+		TermFactory terms = new(EngineLimits.Default);
+		Term value = terms.Symbol(3, 0, 8, Game.Boolean);
+		Term self = terms.Argument(1, handle);
+		LiftedMethod lifted = Create(method, terms,
+			Block(method, terms, 0, [], r => BlockExit.Branch(terms.Equal(self, terms.Constant(0, 64)), new BlockEdge(2, []), new BlockEdge(1, []))),
+			Block(method, terms, 1, [], r => BlockExit.Jump(new BlockEdge(3, [IsPointerSet(terms, r, self)]))),
+			Block(method, terms, 2, [], r => BlockExit.Jump(new BlockEdge(3, [terms.Constant(0, 8)]))),
+			Block(method, terms, 3, [value], r => BlockExit.Return(terms.Add(terms.ZeroExtend(value, 32), terms.Constant(2, 32)))));
+
+		await Assert.That(fixture.Print(lifted)).IsEqualTo("return (Handle.IsAlive(P_0) ? 1 : 0) + 2;");
+	}
+
+	/// <summary>
+	/// <c>private static int count; public static int GetCount() { if (count == 0) { count = 5; } return count; }</c>
+	/// </summary>
+	[Test]
+	public async Task ACalleeWithEffectsIsReplaced()
+	{
+		ManagedField count = fixture.AddField(handle.Definition!, "count", Game.Int32, FieldAttributes.Private | FieldAttributes.Static);
+		ManagedMethod getCount = fixture.AddMethod(handle.Definition!, "GetCount", PublicStatic, Game.Int32);
+		fixture.Meanings[getCount] = new CalleeMeaning(CreateCounter(getCount, count, 0));
+
+		await Assert.That(fixture.Print(CreateCounter(fixture.AddMethod("Run", Game.Int32), count, 1))).IsEqualTo("return Handle.GetCount() + 1;");
+	}
+
+	/// <summary>
+	/// The caller does something else on one of the ways, so there is no such call.
+	/// </summary>
+	[Test]
+	public async Task OtherCodeIsNoCall()
+	{
+		DefineIsAlive();
+		ManagedMethod method = fixture.AddMethod("Run", null, handle);
+		TermFactory terms = new(EngineLimits.Default);
+		Term self = terms.Argument(1, handle);
+		LiftedMethod lifted = Create(method, terms,
+			Block(method, terms, 0, [], r => BlockExit.Branch(terms.Equal(self, terms.Constant(0, 64)), new BlockEdge(2, []), new BlockEdge(1, []))),
+			Block(method, terms, 1, [], r => BlockExit.Branch(terms.Truncate(IsPointerSet(terms, r, self), 1), new BlockEdge(2, []), new BlockEdge(3, []))),
+			Block(method, terms, 2, [], r =>
+			{
+				r.Call(0, Game.FindMethod("Unit", "Tick"), [terms.Argument(0, Game.Unit)]);
+				return BlockExit.Return(null);
+			}),
+			Block(method, terms, 3, [], r => BlockExit.Return(null)));
+
+		await Assert.That(fixture.FindReason(lifted)).IsEqualTo(StubReason.InaccessibleMember).Because("null and a handle that is alive go the same way");
+	}
+
+	/// <summary>
+	/// The checker walks through both methods on every path.
+	/// </summary>
+	[Test]
+	public async Task AWrongCallIsRefused()
+	{
+		MethodDefinition isAlive = DefineIsAlive().Definition;
+		MethodDefinition isEqual = DefineOperator("op_Equality", true).Definition;
+		MethodDefinition isNull = fixture.Define(handle, "IsNull", PublicStatic, Game.Boolean, [handle], (t, r) => t.ZeroExtend(t.Equal(t.Argument(0, handle), t.Constant(0, 64)), 8)).Definition;
+		MethodDefinition tick = Game.FindMethod("Unit", "Tick").Definition;
+		LiftedMethod method = CreateTick(fixture.AddMethod("Run", null, handle));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Check([1], CilOpCodes.Brfalse, Argument(), new(CilOpCodes.Call, isAlive))).IsEqualTo("None");
+			await Assert.That(Check([2], CilOpCodes.Brtrue, Argument(), new(CilOpCodes.Ldnull), new(CilOpCodes.Call, isEqual))).IsEqualTo("None");
+			await Assert.That(Check([1], CilOpCodes.Brtrue, Argument(), new(CilOpCodes.Call, isAlive))).IsNotEqualTo("None").Because("the ways are exchanged");
+			await Assert.That(Check([2], CilOpCodes.Brfalse, Argument(), new(CilOpCodes.Ldnull), new(CilOpCodes.Call, isEqual))).IsNotEqualTo("None").Because("it is the opposite");
+			await Assert.That(Check([1], CilOpCodes.Brtrue, Argument(), new(CilOpCodes.Call, isNull))).IsNotEqualTo("None").Because("it does not look at the pointer");
+			await Assert.That(Check([], CilOpCodes.Brfalse, Argument(), new(CilOpCodes.Call, isAlive))).IsNotEqualTo("None").Because("the machine code has no call");
+			await Assert.That(Check([1], CilOpCodes.Brfalse, new(CilOpCodes.Ldnull), new(CilOpCodes.Call, isAlive))).IsNotEqualTo("None").Because("it is another handle");
+			await Assert.That(Check([2], CilOpCodes.Brtrue, Argument(), Argument(), new(CilOpCodes.Call, isEqual))).IsNotEqualTo("None").Because("a handle is equal to itself");
+		}
+
+		static CilInstruction Argument()
+		{
+			return new CilInstruction(CilOpCodes.Ldarg_1);
+		}
+
+		// <c>if (condition) { Tick(); }</c>
+		string Check(int[] inlined, CilOpCode branch, params CilInstruction[] condition)
+		{
+			CilMethodBody body = new();
+			CilInstructionLabel end = new();
+			body.Instructions.AddRange(condition);
+			body.Instructions.Add(branch, end);
+			body.Instructions.Add(CilOpCodes.Ldarg_0);
+			body.Instructions.Add(CilOpCodes.Callvirt, tick);
+			end.Instruction = body.Instructions.Add(CilOpCodes.Ret);
+			int count = condition.Length;
+			try
+			{
+				return fixture.Check(method, new GeneratedBody(body, new Witness([new CutPoint(0, 0, []), new CutPoint(2, count + 1, []), new CutPoint(3, count + 3, [])], [], [], [.. inlined]))).Obligation.ToString();
+			}
+			catch (StubException exception)
+			{
+				return exception.Reason.ToString();
+			}
+		}
+	}
+
+	/// <summary>
+	/// <c>public static bool IsAlive(Handle handle) { return handle != null &amp;&amp; handle.pointer != 0; }</c>
+	/// </summary>
+	private ManagedMethod DefineIsAlive(string name = "IsAlive")
+	{
+		ManagedMethod method = AddOperator(name, handle);
+		TermFactory terms = new(EngineLimits.Default);
+		Term argument = terms.Argument(0, handle);
+		fixture.Meanings[method] = new CalleeMeaning(Create(method, terms,
+			Block(method, terms, 0, [], r => BlockExit.Branch(terms.Equal(argument, terms.Constant(0, 64)), new BlockEdge(1, []), new BlockEdge(2, []))),
+			Block(method, terms, 1, [], r => BlockExit.Return(terms.Constant(0, 8))),
+			Block(method, terms, 2, [], r => BlockExit.Return(IsPointerSet(terms, r, argument)))));
+		return method;
+	}
+
+	/// <summary>
+	/// Compares two handles. One without a pointer is equal to null.
+	/// </summary>
+	private ManagedMethod DefineOperator(string name, bool isEquality)
+	{
+		ManagedMethod method = AddOperator(name, handle, handle);
+		TermFactory terms = new(EngineLimits.Default);
+		Term a = terms.Argument(0, handle);
+		Term b = terms.Argument(1, handle);
+		Term yes = terms.Constant(isEquality ? 1u : 0u, 8);
+		Term no = terms.Constant(isEquality ? 0u : 1u, 8);
+		fixture.Meanings[method] = new CalleeMeaning(Create(method, terms,
+			Block(method, terms, 0, [], r => BlockExit.Branch(terms.Equal(b, terms.Constant(0, 64)), new BlockEdge(1, []), new BlockEdge(4, []))),
+			Block(method, terms, 1, [], r => BlockExit.Branch(terms.Equal(a, terms.Constant(0, 64)), new BlockEdge(2, []), new BlockEdge(3, []))),
+			Block(method, terms, 2, [], r => BlockExit.Return(yes)),
+			Block(method, terms, 3, [], r => BlockExit.Branch(terms.Truncate(IsPointerSet(terms, r, a), 1), new BlockEdge(5, []), new BlockEdge(2, []))),
+			Block(method, terms, 4, [], r => BlockExit.Branch(terms.Equal(a, b), new BlockEdge(2, []), new BlockEdge(5, []))),
+			Block(method, terms, 5, [], r => BlockExit.Return(no))));
+		return method;
+	}
+
+	private ManagedMethod AddOperator(string name, params ManagedType[] parameters)
+	{
+		MethodAttributes special = name.StartsWith("op_", StringComparison.Ordinal) ? MethodAttributes.SpecialName : 0;
+		return fixture.AddMethod(handle.Definition!, name, PublicStatic | special, Game.Boolean, parameters);
+	}
+
+	private LiftedMethod CreateTick(ManagedMethod method)
+	{
+		TermFactory terms = new(EngineLimits.Default);
+		Term self = terms.Argument(1, handle);
+		return Create(method, terms,
+			Block(method, terms, 0, [], r => BlockExit.Branch(terms.Equal(self, terms.Constant(0, 64)), new BlockEdge(3, []), new BlockEdge(1, []))),
+			Block(method, terms, 1, [], r => BlockExit.Branch(terms.Truncate(IsPointerSet(terms, r, self), 1), new BlockEdge(2, []), new BlockEdge(3, []))),
+			Block(method, terms, 2, [], r =>
+			{
+				r.VirtualCall(0, Game.FindMethod("Unit", "Tick"), [terms.Argument(0, Game.Unit)]);
+				return BlockExit.Jump(new BlockEdge(3, []));
+			}),
+			Block(method, terms, 3, [], r => BlockExit.Return(null)));
+	}
+
+	private LiftedMethod CreateCounter(ManagedMethod method, ManagedField count, int added)
+	{
+		TermFactory terms = new(EngineLimits.Default);
+		Term address = terms.FieldAddress(null, count);
+		Term value = terms.Symbol(2, 0, 32, Game.Int32);
+		Term? current = null;
+		return Create(method, terms,
+			Block(method, terms, 0, [], r =>
+			{
+				current = r.Load(address, Game.Int32);
+				return BlockExit.Branch(terms.Equal(current, terms.Constant(0, 32)), new BlockEdge(1, []), new BlockEdge(2, [current]));
+			}),
+			Block(method, terms, 1, [], r =>
+			{
+				r.Store(0, address, Game.Int32, terms.Constant(5, 32));
+				return BlockExit.Jump(new BlockEdge(2, [terms.Constant(5, 32)]));
+			}),
+			Block(method, terms, 2, [value], r => BlockExit.Return(terms.Add(value, terms.Constant((UInt128)added, 32)))));
+	}
+
+	private Term IsPointerSet(TermFactory terms, EffectRecorder recorder, Term reference)
+	{
+		return terms.ZeroExtend(terms.Not(terms.Equal(recorder.Load(terms.FieldAddress(reference, pointer), Game.Int64), terms.Constant(0, 64))), 8);
+	}
+
+	private static LiftedMethod Create(ManagedMethod method, TermFactory terms, params LiftedBlock[] blocks)
+	{
+		return new LiftedMethod(method, terms, [], [.. blocks]);
+	}
+
+	private static LiftedBlock Block(ManagedMethod method, TermFactory terms, int index, ImmutableArray<Term> parameters, Func<EffectRecorder, BlockExit> lift)
+	{
+		ImmutableArray<Term> nonNull = EntryFacts.GetNonNull(method, terms);
+		EffectRecorder recorder = new(terms, index, nonNull, []);
+		BlockExit exit = lift(recorder);
+		return new LiftedBlock(index, (ulong)index, parameters, nonNull, [], [.. recorder.Effects], exit);
+	}
+}

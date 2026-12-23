@@ -126,6 +126,22 @@ internal sealed class EmissionRules
 	}
 
 	/// <summary>
+	/// Whether the arguments of a call can be objects where the method wants objects. A number that looks like one cannot.
+	/// </summary>
+	public bool CanPass(ManagedMethod callee, ImmutableArray<Term> arguments)
+	{
+		for (int i = 0; i < arguments.Length; i++)
+		{
+			bool isObject = callee.ArgumentTypes[i].Kind is ManagedTypeKind.Reference;
+			if (isObject && !arguments[i].IsZero && arguments[i].Kind is not TermKind.StringLiteral && StaticTypes.Find(model, arguments[i]) is { Kind: not ManagedTypeKind.Reference })
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/// <summary>
 	/// The constructor calls that the source could have for a structure, the best one first.
 	/// </summary>
 	public IEnumerable<(ManagedMethod Constructor, ImmutableArray<Term> Arguments)> FindConstructors(TermFactory terms, ITypeLayout types, Term structure, ManagedType type)

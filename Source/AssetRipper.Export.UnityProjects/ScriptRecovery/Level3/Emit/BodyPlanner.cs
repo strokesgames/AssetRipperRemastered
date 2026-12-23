@@ -91,7 +91,8 @@ internal sealed class BodyPlanner : IBodyPlanner
 		}
 		ImmutableArray<ValueLocal> variables = [.. method.Variables.Select(v => locals.Add(v.Type))];
 		ParameterLocals parameters = new(model, method, locals);
-		PlannedBlock[] blocks = [.. method.Blocks.Select(b => new StatementScheduler(model, method, b, rules, locals, variables, parameters).Run())];
+		HashSet<int> used = UnusedBlocks.FindUsed(method.Blocks);
+		PlannedBlock[] blocks = [.. method.Blocks.Select(b => used.Contains(b.Index) ? new StatementScheduler(model, method, b, rules, locals, variables, parameters).Run() : new PlannedBlock(b, [], [], [], new BlockTimeline(method.Terms, b, []), [], []))];
 		blocks[0] = blocks[0] with { Statements = constructors.Apply(method.Method, blocks[0].Statements) };
 		foreach (PlannedBlock block in blocks.Skip(1))
 		{

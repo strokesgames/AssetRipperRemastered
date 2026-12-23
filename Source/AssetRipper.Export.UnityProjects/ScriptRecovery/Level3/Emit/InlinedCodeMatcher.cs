@@ -314,7 +314,7 @@ internal sealed class InlinedCodeMatcher
 	private bool CanCall(EffectRecorder recorder, ImmutableArray<Term> arguments)
 	{
 		ManagedMethod target = callee.Method.Method;
-		if (!Exist(arguments, recorder))
+		if (!Exist(arguments, recorder) || !rules.CanPass(target, arguments))
 		{
 			return false;
 		}
@@ -336,7 +336,7 @@ internal sealed class InlinedCodeMatcher
 	/// <summary>
 	/// Whether values can be computed at the position of a recorder: every call that they need is behind, and so is the memory.
 	/// </summary>
-	private static bool Exist(ImmutableArray<Term> values, EffectRecorder recorder)
+	public static bool Exist(ImmutableArray<Term> values, EffectRecorder recorder)
 	{
 		HashSet<Term> results = [.. recorder.Effects.Select(e => e.Result).OfType<Term>().Select(TermLeaves.Unwrap)];
 		HashSet<Term> visited = [];
