@@ -18,6 +18,7 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 internal sealed class GameEngine
 {
 	private readonly NativeBodyEngine bodies;
+	private readonly MethodLifter lifter;
 	private readonly GeneratedBodyImporter importer = new();
 
 	/// <summary>
@@ -35,7 +36,7 @@ internal sealed class GameEngine
 		ConstantFunctions constants = new(runtime.Methods, codeReader, runtime.CallingConvention, runtime.TypeLayout, limits);
 		CalleeResolver resolver = new(runtime.Model, runtime.Methods, runtime.CallingConvention, access, constants);
 		LifterServices services = new(runtime.Model, runtime.Image, runtime.Layout, runtime.Helpers, runtime.MetadataSlots, runtime.Methods, runtime.TypeLayout, runtime.CallingConvention, resolver, runtime.GenericContexts, runtime.EngineCalls);
-		MethodLifter lifter = new(services, unwindTable, limits);
+		lifter = new MethodLifter(services, unwindTable, limits);
 		CalleeSummaries summaries = new(runtime.Methods, codeReader, lifter, limits);
 		BodyGenerator generator = new(new BodyPlanner(runtime.Model, access, summaries), new IlWriter(runtime.Model, access));
 		BodyChecker checker = new(runtime.Model, runtime.TypeLayout, access, summaries);
@@ -51,6 +52,15 @@ internal sealed class GameEngine
 	public static GameEngine? Create(ApplicationAnalysisContext context)
 	{
 		return GameRuntime.Create(context) is { } runtime ? new GameEngine(runtime) : null;
+	}
+
+	/// <summary>
+	/// Gives <c>extern</c> methods back which function of a native library they call.
+	/// </summary>
+	/// <returns>The number of methods for which that is known.</returns>
+	public int RestoreImports()
+	{
+		return LibraryImports.Restore(Runtime.Image, lifter.LibraryFunctions);
 	}
 
 	/// <summary>

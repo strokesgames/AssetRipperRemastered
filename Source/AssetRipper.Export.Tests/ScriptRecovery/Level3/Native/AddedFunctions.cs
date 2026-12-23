@@ -38,6 +38,14 @@ internal sealed class AddedFunctions : IUnwindTable
 		entries[address] = new UnwindEntry([new CodeRange(address, FunctionSize)], hasHandler);
 	}
 
+	/// <summary>
+	/// Adds constant data.
+	/// </summary>
+	public void AddData(ulong address, byte[] bytes)
+	{
+		image.Add(address, bytes);
+	}
+
 	/// <inheritdoc/>
 	public UnwindLookup Find(ulong address, out UnwindEntry? entry)
 	{

@@ -24,6 +24,11 @@ internal sealed class MethodLifter : IMethodLifter
 	private readonly LibraryCalls libraryCalls;
 
 	/// <summary>
+	/// What the <c>extern</c> methods of the game look up.
+	/// </summary>
+	public ImmutableArray<LibraryFunction> LibraryFunctions => libraryCalls.Lookups;
+
+	/// <summary>
 	/// Creates the lifter of a game.
 	/// </summary>
 	/// <param name="services">What is known about the game.</param>

@@ -15,8 +15,14 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// </remarks>
 internal sealed class LibraryCalls
 {
-	private readonly Lazy<FrozenDictionary<ulong, LibraryFunction>>? functions;
+	private readonly Lazy<Index>? functions;
 	private readonly ManagedMethod? probed;
+
+	/// <summary>
+	/// What all <c>extern</c> methods look up as far as it is known, also those that convert something and are never found by
+	/// <see cref="Find"/>.
+	/// </summary>
+	public ImmutableArray<LibraryFunction> Lookups => functions?.Value.Lookups ?? [];
 
 	/// <summary>
 	/// What the code of the probed method looks up, or null.
@@ -32,7 +38,7 @@ internal sealed class LibraryCalls
 	/// <param name="limits">The limits for each of the methods.</param>
 	public LibraryCalls(LifterServices services, IMethodCodeReader reader, Func<ManagedMethod, MethodCode, TermFactory, LibraryCalls, LiftedMethod> lift, EngineLimits limits)
 	{
-		functions = new Lazy<FrozenDictionary<ulong, LibraryFunction>>(() => FindAll(services, reader, lift, limits));
+		functions = new Lazy<Index>(() => FindAll(services, reader, lift, limits));
 	}
 
 	/// <summary>
@@ -48,7 +54,7 @@ internal sealed class LibraryCalls
 	/// </summary>
 	public bool IsKnown(ulong variable)
 	{
-		return functions is null || functions.Value.ContainsKey(variable);
+		return functions is null || functions.Value.Plain.ContainsKey(variable);
 	}
 
 	/// <summary>
@@ -65,27 +71,34 @@ internal sealed class LibraryCalls
 			Found ??= function;
 			return Found.IsSameAs(function) ? probed : null;
 		}
-		return functions!.Value.TryGetValue(variable, out LibraryFunction? known) && known.IsSameAs(new LibraryFunction(known.Method, variable, resolver, request)) ? known.Method : null;
+		return functions!.Value.Plain.TryGetValue(variable, out LibraryFunction? known) && known.IsSameAs(new LibraryFunction(known.Method, variable, resolver, request)) ? known.Method : null;
 	}
 
-	private static FrozenDictionary<ulong, LibraryFunction> FindAll(LifterServices services, IMethodCodeReader reader, Func<ManagedMethod, MethodCode, TermFactory, LibraryCalls, LiftedMethod> lift, EngineLimits limits)
+	private static Index FindAll(LifterServices services, IMethodCodeReader reader, Func<ManagedMethod, MethodCode, TermFactory, LibraryCalls, LiftedMethod> lift, EngineLimits limits)
 	{
 		Dictionary<ulong, LibraryFunction> result = [];
 		HashSet<ulong> shared = [];
+		ImmutableArray<LibraryFunction>.Builder lookups = ImmutableArray.CreateBuilder<LibraryFunction>();
 		foreach (MethodDefinition definition in services.Model.Context.GetLoadedAssemblies().SelectMany(a => a.Modules).SelectMany(m => m.GetAllTypes()).SelectMany(t => t.Methods))
 		{
-			if (definition.IsPInvokeImpl && FindFunction(services, reader, lift, limits, definition) is { } function && !result.TryAdd(function.Variable, function))
+			if (!definition.IsPInvokeImpl || FindFunction(services, reader, lift, limits, definition, out bool isPlain) is not { } function)
+			{
+				continue;
+			}
+			lookups.Add(function);
+			if (isPlain && !result.TryAdd(function.Variable, function))
 			{
 				// The variable of a method belongs to it alone, so this is something else.
 				shared.Add(function.Variable);
 			}
 		}
-		return result.Where(p => !shared.Contains(p.Key)).ToFrozenDictionary();
+		return new Index(result.Where(p => !shared.Contains(p.Key)).ToFrozenDictionary(), lookups.ToImmutable());
 	}
 
 	private static LibraryFunction? FindFunction(LifterServices services, IMethodCodeReader reader, Func<ManagedMethod, MethodCode, TermFactory, LibraryCalls, LiftedMethod> lift, EngineLimits limits,
-		MethodDefinition definition)
+		MethodDefinition definition, out bool isPlain)
 	{
+		isPlain = false;
 		if (definition.GenericParameters.Count > 0 || definition.DeclaringType!.GenericParameters.Count > 0)
 		{
 			return null;
@@ -99,11 +112,19 @@ internal sealed class LibraryCalls
 			}
 			LibraryCalls probe = new(method);
 			TermFactory terms = new(limits);
-			return IsPlain(lift(method, reader.Read(address), terms, probe), terms) ? probe.Found : null;
+			try
+			{
+				isPlain = IsPlain(lift(method, reader.Read(address), terms, probe), terms);
+			}
+			catch (StubException)
+			{
+				// The method converts something, or it is not understood. The lookup comes first, so it can still be known.
+			}
+			return probe.Found;
 		}
 		catch (StubException)
 		{
-			// The method converts something, or it is not understood.
+			// The signature has something that the model does not know.
 			return null;
 		}
 	}
@@ -122,4 +143,11 @@ internal sealed class LibraryCalls
 		Term? result = expected.Call(0, method, [.. method.ArgumentTypes.Select((t, i) => terms.Argument(i, t))]);
 		return call.IsSameAs(expected.Effects[0]) && exit.Value == result;
 	}
+
+	/// <summary>
+	/// What is known about the <c>extern</c> methods of a game.
+	/// </summary>
+	/// <param name="Plain">The methods that do nothing but call their function, by their variable.</param>
+	/// <param name="Lookups">What all of them look up.</param>
+	private sealed record Index(FrozenDictionary<ulong, LibraryFunction> Plain, ImmutableArray<LibraryFunction> Lookups);
 }

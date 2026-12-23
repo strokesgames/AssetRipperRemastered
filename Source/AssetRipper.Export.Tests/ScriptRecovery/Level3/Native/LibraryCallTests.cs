@@ -4,9 +4,11 @@ using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
+using System.Text;
 using static Iced.Intel.AssemblerRegisters;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Native;
@@ -113,6 +115,40 @@ internal class LibraryCallTests
 			await Assert.That(own).IsNull();
 			await Assert.That(shared).IsEqualTo(StubReason.ControlFlow).Because("nothing says which method it is");
 			await Assert.That(ofOrdinary).IsEqualTo(StubReason.ControlFlow).Because("only the code of an extern method is nothing but the call");
+		}
+	}
+
+	/// <summary>
+	/// <c>[DllImport("EOSSDK-Win64-Shipping", CallingConvention = CallingConvention.StdCall)]</c>
+	/// </summary>
+	[Test]
+	public async Task ThatALibraryHasTheFunctionIsKnownEvenIfSomethingIsConverted()
+	{
+		functions.AddData(LibraryName, Encoding.Unicode.GetBytes("EOSSDK-Win64-Shipping"));
+		functions.AddData(FunctionName, Encoding.UTF8.GetBytes("Shift\u0007Down"));
+		ManagedMethod converting = AddMethod("Release", MethodAttributes.PInvokeImpl);
+		AddCode(converting, new Lookup { Read = Pointer + 8, Written = Pointer + 8, Convention = 1, Exact = 1, Before = c => c.inc(edx) });
+		ManagedMethod unreadable = AddMethod("Brake", MethodAttributes.PInvokeImpl);
+		AddCode(unreadable, new Lookup { Read = Pointer + 16, Written = Pointer + 16, FunctionLength = 7 });
+		ManagedMethod unknown = AddMethod("Steer", MethodAttributes.PInvokeImpl);
+		AddCode(unknown, new Lookup { Read = Pointer + 24, Written = Pointer + 24, Convention = 9 });
+		MethodLifter lifter = new(harness.Services, functions, EngineLimits.Default);
+
+		int count = LibraryImports.Restore(harness.Services.Image, lifter.LibraryFunctions);
+		ImplementationMap? own = shift.Definition.ImplementationMap;
+		ImplementationMap? other = converting.Definition.ImplementationMap;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifter.LibraryFunctions.Length).IsEqualTo(4);
+			await Assert.That(count).IsEqualTo(2);
+			await Assert.That(own?.Scope?.Name?.Value).IsEqualTo("EOSSDK-Win64-Shipping");
+			await Assert.That(own?.Name?.Value).IsEqualTo("Shift");
+			await Assert.That(own?.Attributes).IsEqualTo(ImplementationMapAttributes.CallConvStdcall);
+			await Assert.That(other?.Scope).IsSameReferenceAs(own?.Scope).Because("both are in the same library");
+			await Assert.That(other?.Attributes).IsEqualTo(ImplementationMapAttributes.CallConvCdecl | ImplementationMapAttributes.NoMangle);
+			await Assert.That(unreadable.Definition.ImplementationMap).IsNull().Because("that is no name");
+			await Assert.That(unknown.Definition.ImplementationMap).IsNull().Because("nothing is known about such a convention");
 		}
 	}
 

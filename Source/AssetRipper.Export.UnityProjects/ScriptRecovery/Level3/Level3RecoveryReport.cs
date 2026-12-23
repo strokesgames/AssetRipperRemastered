@@ -84,6 +84,11 @@ public sealed class Level3RecoveryReport
 	public string? EngineNote { get; set; }
 
 	/// <summary>
+	/// The number of <c>extern</c> methods that have their <c>[DllImport]</c> back.
+	/// </summary>
+	public int LibraryImports { get; set; }
+
+	/// <summary>
 	/// The offsets in the structures of the IL2CPP runtime, and whether the code of the game proves them.
 	/// </summary>
 	public List<(string Offset, string Status)> RuntimeOffsets { get; } = [];
