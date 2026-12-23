@@ -25,8 +25,8 @@ internal sealed class ArgumentFinder
 	private int simplifiedConstants;
 
 	/// <summary>
-	/// Whether to learn nothing from a comparison like <c>a == b</c> as long as both arguments are open, because it looks the same with
-	/// the two exchanged. Something else mostly says which one is which.
+	/// Whether to learn nothing from a comparison like <c>a == b</c> or <c>a == null &amp;&amp; b == null</c> as long as both arguments are
+	/// open, because it looks the same with the two exchanged. Something else mostly says which one is which.
 	/// </summary>
 	public bool IsCautious { get; set; }
 
@@ -220,10 +220,11 @@ internal sealed class ArgumentFinder
 		}
 		if (IsCommutative(original.Kind))
 		{
-			if (IsCautious && original.Arguments.Count(a => IsParameter(a) && GetKnown(a) is null) > 1)
+			if (IsCautious && original.Arguments.Count(a => IsOpen(a) || (FindTested(a) is { } tested && IsOpen(tested))) > 1)
 			{
-				if (original.Arguments is [{ Kind: TermKind.Argument } one, { Kind: TermKind.Argument } other]
-					&& value.Arguments is [Term a, Term b]
+				bool isNullTest = Array.TrueForAll([.. original.Arguments, .. value.Arguments], a => FindTested(a) is not null);
+				if ((isNullTest ? [.. original.Arguments.Select(a => FindTested(a)!)] : original.Arguments) is [{ Kind: TermKind.Argument } one, { Kind: TermKind.Argument } other]
+					&& (isNullTest ? [.. value.Arguments.Select(a => FindTested(a)!)] : value.Arguments) is [Term a, Term b]
 					&& a.Width == one.Width
 					&& b.Width == other.Width)
 				{
@@ -492,6 +493,22 @@ internal sealed class ArgumentFinder
 		return parameter.Kind is TermKind.Argument
 			? found[(int)parameter.Value]
 			: leaves.GetValueOrDefault(((int)parameter.Arguments[0].Value, (int)parameter.Value));
+	}
+
+	private bool IsOpen(Term term)
+	{
+		return IsParameter(term) && GetKnown(term) is null;
+	}
+
+	/// <summary>
+	/// The value that a condition compares with null or zero, or null if it is something else.
+	/// </summary>
+	private static Term? FindTested(Term condition)
+	{
+		return condition is not { Kind: TermKind.Equal, Arguments: [Term a, Term b] } ? null
+			: b.IsZero ? a
+			: a.IsZero ? b
+			: null;
 	}
 
 	/// <summary>

@@ -549,6 +549,69 @@ internal class InlinedRegionTests
 	}
 
 	/// <summary>
+	/// <c>if (Handle.AreSame(b, a)) { return 2; } return 5;</c> with the code of <c>UnityEngine.Object.CompareBaseObjects</c>. It begins
+	/// with <c>a == null &amp;&amp; b == null</c>, whose halves have no order.
+	/// </summary>
+	/// <param name="isInOrder">Whether the caller has the half for the first argument first.</param>
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public async Task TwoNullTestsDoNotSayWhichArgumentIsWhich(bool isInOrder)
+	{
+		ManagedMethod areSame = fixture.AddMethod(handle.Definition!, "AreSame", PublicStatic, Game.Boolean, handle, handle);
+		fixture.Meanings[areSame] = new CalleeMeaning(CreateComparison(areSame, 0, 1, true, false));
+		LiftedMethod caller = CreateComparison(fixture.AddMethod("Run", Game.Int32, handle, handle), 2, 1, isInOrder, true);
+
+		await Assert.That(fixture.Print(caller)).IsEqualTo("if (Handle.AreSame(P_1, P_0))\n{\nreturn 2;\n}\nreturn 5;");
+	}
+
+	/// <param name="method">The method that has the code.</param>
+	/// <param name="first">The number of the argument that is compared first.</param>
+	/// <param name="second">The number of the other one.</param>
+	/// <param name="isInOrder">Whether the test of the first one is made first.</param>
+	/// <param name="isUsed">Whether the ways meet and choose a number, or each one returns the answer.</param>
+	private LiftedMethod CreateComparison(ManagedMethod method, int first, int second, bool isInOrder, bool isUsed)
+	{
+		TermFactory terms = new(EngineLimits.Default);
+		Term none = terms.Constant(0, 64);
+		foreach (int argument in isInOrder ? [first, second] : (int[])[second, first])
+		{
+			terms.Equal(terms.Argument(argument, handle), none);
+		}
+		Term a = terms.Argument(first, handle);
+		Term b = terms.Argument(second, handle);
+		Term answer = terms.Symbol(7, 0, 1, Game.Boolean);
+		LiftedBlock[] rest = !isUsed ? [] :
+		[
+			Block(method, terms, 7, [answer], r => BlockExit.Branch(answer, new BlockEdge(8, []), new BlockEdge(9, []))),
+			Block(method, terms, 8, [], r => BlockExit.Return(terms.Constant(2, 32))),
+			Block(method, terms, 9, [], r => BlockExit.Return(terms.Constant(5, 32))),
+		];
+		return Create(method, terms,
+		[
+			Block(method, terms, 0, [], r => BlockExit.Branch(terms.And(terms.Equal(a, none), terms.Equal(b, none)), new BlockEdge(6, []), new BlockEdge(1, []))),
+			Block(method, terms, 1, [], r => BlockExit.Branch(terms.Equal(b, none), new BlockEdge(5, []), new BlockEdge(2, []))),
+			Block(method, terms, 2, [], r => BlockExit.Branch(terms.Equal(a, none), new BlockEdge(4, []), new BlockEdge(3, []))),
+			Block(method, terms, 3, [], r => End(terms.Equal(a, b))),
+			Block(method, terms, 4, [], r => End(IsUnset(r, b))),
+			Block(method, terms, 5, [], r => End(IsUnset(r, a))),
+			Block(method, terms, 6, [], r => End(terms.True)),
+			.. rest,
+		]);
+
+		BlockExit End(Term condition)
+		{
+			return isUsed ? BlockExit.Jump(new BlockEdge(7, [condition])) : BlockExit.Return(terms.ZeroExtend(condition, 8));
+		}
+
+		Term IsUnset(EffectRecorder recorder, Term reference)
+		{
+			recorder.CheckNotNull(0, reference);
+			return terms.Equal(recorder.Load(terms.FieldAddress(reference, pointer), Game.Int64), none);
+		}
+	}
+
+	/// <summary>
 	/// No source code says that a call never returns, so nothing is written for a trap that belongs to no known method.
 	/// </summary>
 	[Test]
