@@ -189,7 +189,7 @@ internal sealed class EffectRecorder
 		Term value = terms.Load(memory, address, type);
 		if (VariableUse.FindVariable(address) is { } variable)
 		{
-			for (int i = GetEpoch(memory) - 1; i >= 0 && IsFromStart(value, address) && !epochs[i].Use.CanChange(variable); i--)
+			for (int i = CountEpochsBefore(memory) - 1; i >= 0 && IsFromStart(value, address) && !epochs[i].Use.CanChange(variable); i--)
 			{
 				value = terms.Load(epochs[i].End, address, type);
 			}
@@ -612,15 +612,16 @@ internal sealed class EffectRecorder
 	}
 
 	/// <summary>
-	/// The number of the epoch that a memory belongs to.
+	/// The number of epochs before a memory. Zero if it is from another block, because nobody knows here what has happened there.
 	/// </summary>
-	private static int GetEpoch(Term memory)
+	private int CountEpochsBefore(Term memory)
 	{
 		while (memory.Kind is TermKind.MemoryUpdate)
 		{
 			memory = memory.Arguments[0];
 		}
-		return (int)(memory.Value & uint.MaxValue);
+		int epoch = (int)(memory.Value & uint.MaxValue);
+		return (int)(memory.Value >> 32) == block && epoch <= epochs.Count ? epoch : 0;
 	}
 
 	/// <summary>

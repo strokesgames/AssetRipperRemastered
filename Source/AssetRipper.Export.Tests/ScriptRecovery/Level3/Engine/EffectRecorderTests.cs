@@ -166,6 +166,31 @@ internal class EffectRecorderTests
 		}
 	}
 
+	/// <summary>
+	/// Nobody knows here what has happened in another block, or before a memory that this block does not have yet. So what a variable holds
+	/// there is not the same as here, even if the numbers fit.
+	/// </summary>
+	[Test]
+	[Arguments(5, 1)]
+	[Arguments(5, 7)]
+	[Arguments(3, 7)]
+	[Arguments(3, 0x40000000)]
+	public async Task AVariableIsNotReadEarlierInAnUnknownMemory(int block, int epoch)
+	{
+		EffectRecorder recorder = Create();
+		Term number = terms.VariableAddress(0, game.Int32);
+		recorder.Call(0, game.FindMethod("Unit", "Tick"), [Self]);
+		recorder.Call(0, game.FindMethod("Unit", "Tick"), [Self]);
+		Term unknown = terms.Load(terms.Memory(block, epoch), number, game.Int32);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(recorder.Load(terms.Memory(block, epoch), number, game.Int32)).IsSameReferenceAs(unknown);
+			await Assert.That(recorder.ReadVariablesEarly(unknown, [])).IsSameReferenceAs(unknown);
+			await Assert.That(recorder.Load(terms.Memory(3, 1), number, game.Int32)).IsSameReferenceAs(terms.Load(terms.Memory(3, 0), number, game.Int32)).Because("no call has changed it");
+		}
+	}
+
 	[Test]
 	public async Task ABarrierAndAClassInitializationStartANewEpoch()
 	{
