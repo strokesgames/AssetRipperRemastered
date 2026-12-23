@@ -23,6 +23,13 @@ internal class EngineValidation
 	private const string NotInOriginal = "not in the original build";
 
 	/// <summary>
+	/// The source has the cast first. If the object has the wrong type, the game does the other checks and calls before it throws, too.
+	/// </summary>
+	private const string LateCast = "IL2CPP makes a cast where its result is used, which is after an index check, a null check or a call here";
+
+	private const string UnusedCast = "IL2CPP leaves out a cast whose result nobody uses";
+
+	/// <summary>
 	/// The bodies that are right although the original IL does something else, each with the reason.
 	/// </summary>
 	private static readonly Dictionary<string, string> KnownDifferences = new(StringComparer.Ordinal)
@@ -30,6 +37,52 @@ internal class EngineValidation
 		["System.Void System.Configuration.ConfigurationCollectionAttribute::.ctor(System.Type)"] = "the library has a constructor without the call that C# needs, and the added one does nothing",
 		["System.Boolean UnityEngine.TextCore.Text.FontAsset::IsBitmap()"] = "IL2CPP has its own code for Enum.HasFlag, which compares bits and creates no objects",
 		["System.Boolean UnityEngine.TextCore.Text.FontAsset::IsColor()"] = "IL2CPP has its own code for Enum.HasFlag, which compares bits and creates no objects",
+		["System.Byte[] System.Security.Cryptography.HashAlgorithm::CaptureHashCodeAndReinitialize()"] = LateCast,
+		["System.Int32 System.Linq.Expressions.Interpreter.AssignLocalBoxedInstruction::Run(System.Linq.Expressions.Interpreter.InterpretedFrame)"] = LateCast,
+		["System.Int32 System.Linq.Expressions.Interpreter.StoreLocalBoxedInstruction::Run(System.Linq.Expressions.Interpreter.InterpretedFrame)"] = LateCast,
+		["System.Object System.Data.Common.BooleanStorage::ConvertValue(System.Object)"] = LateCast,
+		["System.Object System.Data.Common.ByteStorage::ConvertValue(System.Object)"] = LateCast,
+		["System.Object System.Data.Common.CharStorage::ConvertValue(System.Object)"] = LateCast,
+		["System.Object System.Data.Common.DateTimeStorage::ConvertValue(System.Object)"] = LateCast,
+		["System.Object System.Data.Common.DoubleStorage::ConvertValue(System.Object)"] = LateCast,
+		["System.Object System.Data.Common.Int16Storage::ConvertValue(System.Object)"] = LateCast,
+		["System.Object System.Data.Common.Int32Storage::ConvertValue(System.Object)"] = LateCast,
+		["System.Object System.Data.Common.Int64Storage::ConvertValue(System.Object)"] = LateCast,
+		["System.Object System.Data.Common.SByteStorage::ConvertValue(System.Object)"] = LateCast,
+		["System.Object System.Data.Common.SingleStorage::ConvertValue(System.Object)"] = LateCast,
+		["System.Object System.Data.Common.UInt16Storage::ConvertValue(System.Object)"] = LateCast,
+		["System.Object System.Data.Common.UInt32Storage::ConvertValue(System.Object)"] = LateCast,
+		["System.Object System.Data.Common.UInt64Storage::ConvertValue(System.Object)"] = LateCast,
+		["System.Void System.ComponentModel.EventDescriptorCollection::System.Collections.IList.set_Item(System.Int32, System.Object)"] = LateCast,
+		["System.Void System.Data.Common.BooleanStorage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.ByteStorage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.CharStorage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.DoubleStorage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.Int16Storage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.Int32Storage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.Int64Storage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.SByteStorage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.SingleStorage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.SingleStorage::Set(System.Int32, System.Object)"] = LateCast,
+		["System.Void System.Data.Common.SqlBinaryStorage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.SqlBooleanStorage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.SqlBytesStorage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.SqlBytesStorage::Set(System.Int32, System.Object)"] = LateCast,
+		["System.Void System.Data.Common.SqlCharsStorage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.SqlCharsStorage::Set(System.Int32, System.Object)"] = LateCast,
+		["System.Void System.Data.Common.SqlDecimalStorage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.SqlGuidStorage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.SqlUdtStorage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.StringStorage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.TimeSpanStorage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.UInt16Storage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.UInt16Storage::Set(System.Int32, System.Object)"] = LateCast,
+		["System.Void System.Data.Common.UInt32Storage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.UInt32Storage::Set(System.Int32, System.Object)"] = LateCast,
+		["System.Void System.Data.Common.UInt64Storage::CopyValue(System.Int32, System.Object, System.Collections.BitArray, System.Int32)"] = LateCast,
+		["System.Void System.Data.Common.UInt64Storage::Set(System.Int32, System.Object)"] = LateCast,
+		["System.Void System.Data.DataColumnCollection::OnCollectionChanged(System.ComponentModel.CollectionChangeEventArgs)"] = UnusedCast,
+		["System.Void System.Xml.Schema.KeySequence::set_Item(System.Int32, System.Object)"] = LateCast,
 	};
 
 	/// <summary>
