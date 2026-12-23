@@ -116,9 +116,12 @@ internal class LambdaTests
 		CilInstruction[] set = [new(CilOpCodes.Ldloc_0), new(CilOpCodes.Ldarg_1), new(CilOpCodes.Stfld, amount.Definition)];
 		CilInstruction[] use = [new(CilOpCodes.Ldloc_0), new(CilOpCodes.Ldftn, lambda.Definition), new(CilOpCodes.Newobj, createCallback.Definition)];
 		CilInstruction end = new(CilOpCodes.Ret);
+		ManagedField cache = fixture.AddField(closure.Definition!, "<>9__1", Game.Model.GetManagedType(callback));
 
 		using (Assert.Multiple())
 		{
+			await Assert.That(FindProblem([new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldfld, cache.Definition), end])).IsNotNull().Because("an expression inside of another one is kept there, and the decompiler mixes up two of them");
+			await Assert.That(FindProblem([new(CilOpCodes.Ldarg_0), .. use[1..], new(CilOpCodes.Stfld, cache.Definition), end])).IsNotNull();
 			await Assert.That(FindProblem([.. start, .. set, .. use, end])).IsNull();
 			await Assert.That(FindProblem([.. start, .. set, new(CilOpCodes.Ldloc_0), new(CilOpCodes.Ldfld, amount.Definition), end])).IsNull();
 			await Assert.That(FindProblem([create, .. use[1..], end])).IsNotNull().Because("it is in no local");

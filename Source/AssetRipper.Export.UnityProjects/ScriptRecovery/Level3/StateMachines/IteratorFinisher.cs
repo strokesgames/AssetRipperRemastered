@@ -61,7 +61,8 @@ internal static class IteratorFinisher
 		}
 		try
 		{
-			return IteratorFlow.FindProblem(iterator, out blocks);
+			string? problem = IteratorFlow.FindProblem(iterator, out blocks);
+			return blocks is not null && IteratorEntries.MoveStates(iterator, blocks.Starts) ? IteratorFlow.FindProblem(iterator, out blocks) : problem;
 		}
 		catch (IlEvaluationException exception)
 		{

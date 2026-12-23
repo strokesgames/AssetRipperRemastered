@@ -22,12 +22,12 @@ internal static class AsyncClasses
 	/// <returns>False if that is only possible if the method has no body.</returns>
 	public static bool TryKeep(MethodDefinition method, Func<MethodDefinition, bool> isRecovered)
 	{
-		CustomAttribute? mark = method.CustomAttributes.FirstOrDefault(a => a.Constructor?.DeclaringType?.Name == Attribute);
+		CustomAttribute? mark = FindMark(method);
 		if (mark is null)
 		{
 			return true;
 		}
-		TypeDefinition? states = (mark.Signature?.FixedArguments is [{ Element: TypeSignature type }, ..] ? type.GetUnderlyingTypeDefOrRef() : null) as TypeDefinition;
+		TypeDefinition? states = FindClass(method);
 		if (IsLambda(method.Name!))
 		{
 			// The source shows it as a lambda expression inside of another method, where C# 9 allows no attributes.
@@ -39,7 +39,20 @@ internal static class AsyncClasses
 		}
 		HoistedObjects.RemoveMark(states);
 		// The decompiler takes everything inside of such a class for the work of a compiler.
-		return states.DeclaringType is not { } outer || !HoistedObjects.IsMarked(outer);
+		return !HoistedObjects.IsHidden(states);
+	}
+
+	/// <summary>
+	/// The class with the states of an async method, or null if the method is none.
+	/// </summary>
+	public static TypeDefinition? FindClass(MethodDefinition method)
+	{
+		return (FindMark(method)?.Signature?.FixedArguments is [{ Element: TypeSignature type }, ..] ? type.GetUnderlyingTypeDefOrRef() : null) as TypeDefinition;
+	}
+
+	private static CustomAttribute? FindMark(MethodDefinition method)
+	{
+		return method.CustomAttributes.FirstOrDefault(a => a.Constructor?.DeclaringType?.Name == Attribute);
 	}
 
 	private static bool IsLambda(string name)

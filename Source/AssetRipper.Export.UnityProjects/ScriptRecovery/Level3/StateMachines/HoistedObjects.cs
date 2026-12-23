@@ -93,6 +93,14 @@ internal static class HoistedObjects
 	}
 
 	/// <summary>
+	/// Whether the decompiler takes a class for the work of a compiler, because it or a class around it has the attribute.
+	/// </summary>
+	public static bool IsHidden(TypeDefinition type)
+	{
+		return IsMarked(type) || (type.DeclaringType is { } outer && IsHidden(outer));
+	}
+
+	/// <summary>
 	/// Whether a class has the attribute that hides it in the source.
 	/// </summary>
 	public static bool IsMarked(TypeDefinition type)

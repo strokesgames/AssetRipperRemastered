@@ -75,7 +75,7 @@ internal sealed class IteratorFlow
 	/// Describes the first thing that would be different in an iterator, or returns null.
 	/// </summary>
 	/// <param name="iterator">The class of the iterator.</param>
-	/// <param name="tryBlocks">The <c>try</c> blocks with a <c>finally</c> block, or null if there is a problem.</param>
+	/// <param name="tryBlocks">The <c>try</c> blocks with a <c>finally</c> block, or null if they are not known because of another problem.</param>
 	public static string? FindProblem(IteratorClass iterator, out IteratorBlocks? tryBlocks)
 	{
 		tryBlocks = null;
@@ -132,7 +132,7 @@ internal sealed class IteratorFlow
 			return $"nobody knows where {field} gets its value";
 		}
 		tryBlocks = flow.blocks;
-		return null;
+		return VariableRules.FindProblem(iterator, code, flow.resumed, flow.blocks, fields);
 	}
 
 	/// <summary>

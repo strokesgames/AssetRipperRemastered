@@ -16,7 +16,7 @@ internal sealed class CompiledIterators
 	/// <summary>
 	/// The names of the iterators in <see cref="Source"/> that can have <c>yield return</c>.
 	/// </summary>
-	public static readonly string[] Names = ["Three", "Never", "One", "CountTo", "Evens", "Steps", "Break", "Chain", "Search", "Find", "Repeat", "Mixed", "Parts", "Lambda", "Lambdas", "Wait", "Generic", "Guarded", "Using", "Twice", "InLoop", "Early", "Nested", "OverBoth", "OnlyArgument", "Scoped", "Own", "Caught", "CaughtLambda", "Locked", "Stops", "CaughtInFinally", "InnerFinally"];
+	public static readonly string[] Names = ["Three", "Never", "One", "CountTo", "Evens", "Steps", "Break", "Chain", "Search", "Find", "Repeat", "Mixed", "Parts", "Lambda", "Lambdas", "Wait", "Generic", "Guarded", "Using", "Twice", "InLoop", "Early", "Nested", "OverBoth", "OnlyArgument", "Scoped", "Own", "Caught", "CaughtLambda", "Locked", "Stops", "CaughtInFinally", "InnerFinally", "Across", "Structure", "Called", "Released"];
 
 	private const string Source = """
 		using System.Collections;
@@ -66,10 +66,19 @@ internal sealed class CompiledIterators
 			public IEnumerator Stops(int x) { yield return x; try { if (x > 2) { yield break; } Take(x); } catch (System.ArgumentException e) { count = e.Message.Length; yield break; } yield return x; }
 			public IEnumerator CaughtInFinally(int x) { try { yield return x; try { Take(x); } catch (System.Exception) { count++; } yield return count; } finally { Take(1); } }
 			public IEnumerator InnerFinally(int x) { for (int i = 0; i < x; i++) { try { if (i == 3) { continue; } Take(i); } finally { count++; } yield return i; } }
+			public IEnumerator Across(int x) { int y = x * 3; yield return null; y += count; yield return y; }
+			public IEnumerator Structure(int x) { Place p; p.x = x; p.y = 1f; yield return null; p.x++; yield return p; }
+			public IEnumerator Called(int x) { Place p = Create(x); yield return 1; Take(p.GetHashCode()); }
+			public Place Create(int x) { return new Place(); }
+			public IEnumerator Released(System.IDisposable x) { System.IDisposable y = x; try { yield return 1; Take(1); } finally { y.Dispose(); } }
 			public IEnumerator Caught(int x) { try { Take(x); } catch (System.Exception) { count = 1; } yield return x; }
 			public IEnumerable<T> Generic<T>(T x, int n) { for (int i = 0; i < n; i++) { yield return x; } }
 			public int Local() { IEnumerator<int> Next(int x) { yield return x; } return Next(count).MoveNext() ? 1 : 0; }
 			public int NoIterator() { return 1; }
+			public static List<TResult> Each<T, TResult>(List<T> all, System.Func<T, TResult> change) { return new List<TResult>(); }
+			public int Named(List<int> all) { return Each(all, x => x + 1).Count; }
+			public int Anonymous(List<int> all) { return Each(Each(all, x => new { x }), p => p.x).Count; }
+			public int Inside(List<int> all) { return Each(all, x => Each(all, y => new { y })).Count; }
 		}
 		""";
 

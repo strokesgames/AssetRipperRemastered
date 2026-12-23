@@ -2,6 +2,7 @@ using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using System.Globalization;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.StateMachines;
@@ -163,13 +164,33 @@ internal sealed class IteratorClass
 	/// <param name="used">The fields that the code of the iterator uses.</param>
 	public string? FindUnknownField(IEnumerable<string> used)
 	{
+		HashSet<string> known = FindArguments();
+		return used.FirstOrDefault(f => f.StartsWith(KeptPrefix, StringComparison.Ordinal) || (!known.Contains(f) && (IsThis(f) || !f.StartsWith('<'))));
+	}
+
+	/// <summary>
+	/// The fields that are variables in the source, and not arguments or something that the source does not have. The rules for closures see
+	/// to the objects of lambda expressions.
+	/// </summary>
+	/// <param name="used">The fields that the code of the iterator uses.</param>
+	public IEnumerable<string> FindVariables(IEnumerable<string> used)
+	{
+		HashSet<string> known = FindArguments();
+		return used.Where(f => !known.Contains(f) && !IsState(f) && !IsCurrent(f) && !IsThis(f) && !ClosureRules.IsHoisted(f));
+	}
+
+	/// <summary>
+	/// The fields that have their values before the iterator starts.
+	/// </summary>
+	private HashSet<string> FindArguments()
+	{
 		HashSet<string> known = [.. GetStores(Start).Select(s => s.Field)];
 		if (Type.Methods.FirstOrDefault(m => m.Name?.Value.EndsWith(".GetEnumerator", StringComparison.Ordinal) is true && m.Name != "System.Collections.IEnumerable.GetEnumerator") is { } getEnumerator)
 		{
 			// The object of an enumerable keeps the arguments and gives them to each enumerator.
 			known.UnionWith(GetStores(getEnumerator).Where(s => s.Source is not null && known.Contains(s.Source)).Select(s => s.Field).ToArray());
 		}
-		return used.FirstOrDefault(f => f.StartsWith(KeptPrefix, StringComparison.Ordinal) || (!known.Contains(f) && (IsThis(f) || !f.StartsWith('<'))));
+		return known;
 	}
 
 	/// <summary>

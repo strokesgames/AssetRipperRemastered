@@ -36,6 +36,11 @@ internal sealed class IteratorBlocks
 	public IEnumerable<int> Used => starts.Keys.OrderDescending();
 
 	/// <summary>
+	/// The instructions that enter a block for the first time.
+	/// </summary>
+	public IEnumerable<int> Starts => starts.Values.Where(s => s.Count == 1).SelectMany(s => s);
+
+	/// <summary>
 	/// The states in which the iterator can wait with a value, and the block of each.
 	/// </summary>
 	public IReadOnlyDictionary<int, int> Places => places;

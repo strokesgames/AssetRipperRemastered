@@ -22,6 +22,15 @@ internal static class ClosureRules
 	private const string HoistedPrefix = "<>8__";
 
 	/// <summary>
+	/// The start of the names of the fields in which such an object keeps the delegates for lambda expressions inside of its own ones.
+	/// </summary>
+	/// <remarks>
+	/// The source has nothing for them. The compiler reads and fills such a field inside of one expression, and only that form is taken away
+	/// again. In any other one, the decompiler makes variables of the fields and mixes up those with the same name.
+	/// </remarks>
+	private const string CachePrefix = "<>9__";
+
+	/// <summary>
 	/// Describes the first use that a compiler would not write, or returns null.
 	/// </summary>
 	public static string? FindProblem(CilMethodBody body)
@@ -30,6 +39,10 @@ internal static class ClosureRules
 		HashSet<CilLocalVariable> closures = [];
 		for (int i = 0; i < code.Count; i++)
 		{
+			if (IsClosureField(code[i]) && ((IFieldDescriptor)code[i].Operand!).Name!.Value.StartsWith(CachePrefix, StringComparison.Ordinal))
+			{
+				return $"instruction {i} uses the field of an object that keeps a lambda expression";
+			}
 			if (code[i].OpCode.Code is CilCode.Newobj && code[i].Operand is IMethodDescriptor { DeclaringType: { } type } && SourceNames.IsClosure(type))
 			{
 				if (i > 0 && i + 1 < code.Count && code[i - 1].IsLdarg() && IsHoisted(code[i + 1], CilCode.Stfld))
@@ -110,8 +123,16 @@ internal static class ClosureRules
 	{
 		return instruction.OpCode.Code == opCode
 			&& instruction.Operand is IFieldDescriptor { DeclaringType: { } owner, Name.Value: { } name }
-			&& name.StartsWith(HoistedPrefix, StringComparison.Ordinal)
+			&& IsHoisted(name)
 			&& SourceNames.IsStateMachine(owner);
+	}
+
+	/// <summary>
+	/// Whether the name of a field in the class of an iterator is that of a field for such an object.
+	/// </summary>
+	public static bool IsHoisted(string field)
+	{
+		return field.StartsWith(HoistedPrefix, StringComparison.Ordinal);
 	}
 
 	private static bool IsClosureField(CilInstruction instruction)

@@ -1,4 +1,5 @@
 using AsmResolver.DotNet;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.StateMachines;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Packages;
 using AssetRipper.Import.Logging;
@@ -58,6 +59,7 @@ public sealed class Level3OutputFormat : AsmResolverDllOutputFormatDefault
 		List<AssemblyDefinition> assemblies = base.BuildAssemblies(context);
 		NativeBodyRecovery? native = NativeBodyRecovery.Create(context, report);
 		Parallel.ForEach(pending, method => RecoverNativeBody(native, method.Method, method.Context));
+		FinishLambdas();
 		FinishIterators();
 		foreach (AssemblyDefinition assembly in assemblies.Where(a => IsGameAssembly(a.Name)))
 		{
@@ -145,16 +147,41 @@ public sealed class Level3OutputFormat : AsmResolverDllOutputFormatDefault
 	/// </summary>
 	private void FinishIterators()
 	{
+		HashSet<TypeDefinition> converted = [];
 		foreach ((MethodDefinition method, MethodAnalysisContext context) in pending)
 		{
 			if (!AsyncClasses.TryKeep(method, m => TryGetRecoveredBody(m, out _)))
 			{
 				RestoreStub(method, context, Describe(method), "an async lambda expression");
 			}
+			IteratorClass? iterator = IteratorClass.Find(method);
 			if (IteratorFinisher.Finish(method, m => TryGetRecoveredBody(m, out _), out string? problem) is { } outcome)
 			{
 				report.IteratorFinished(Describe(method), outcome, problem);
+				if (outcome is IteratorOutcome.Source && iterator is not null)
+				{
+					converted.Add(iterator.Type);
+				}
 			}
+		}
+		foreach ((MethodDefinition method, MethodAnalysisContext context) in pending)
+		{
+			if (!UncheckedClasses.TryShow(method, m => TryGetRecoveredBody(m, out _), converted.Contains))
+			{
+				RestoreStub(method, context, Describe(method), "the source hides its class");
+			}
+		}
+	}
+
+	/// <summary>
+	/// Takes the bodies of methods away whose source would need the name of an anonymous type. That depends on their lambda expressions.
+	/// </summary>
+	private void FinishLambdas()
+	{
+		HashSet<MethodDefinition> unusable = AnonymousTypeRules.FindUnusable([.. pending.Select(p => p.Method)], m => TryGetRecoveredBody(m, out _));
+		foreach ((MethodDefinition method, MethodAnalysisContext context) in pending.Where(p => unusable.Contains(p.Method)))
+		{
+			RestoreStub(method, context, Describe(method), "a lambda expression without code returns an anonymous type");
 		}
 	}
 

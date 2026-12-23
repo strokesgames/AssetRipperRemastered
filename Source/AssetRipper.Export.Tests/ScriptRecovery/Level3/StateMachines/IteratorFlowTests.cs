@@ -3,6 +3,7 @@ using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.StateMachines;
 
@@ -93,6 +94,167 @@ internal class IteratorFlowTests
 		static int FindCreation(CilInstructionCollection code)
 		{
 			return Enumerable.Range(1, code.Count - 2).First(i => code[i].OpCode.Code is CilCode.Newobj && code[i + 1].OpCode.Code is CilCode.Stfld && code[i + 1].Operand is IFieldDescriptor { Name.Value: "<>8__1" });
+		}
+	}
+
+	/// <summary>
+	/// Obfuscators and older compilers give these classes other names. Nothing here finds them then, but the decompiler converts them all the
+	/// same, without any of the checks.
+	/// </summary>
+	[Test]
+	public async Task AnIteratorWithAnotherNameIsShownAsItsClass()
+	{
+		CompiledIterators iterators = await CompiledIterators.Create();
+		List<bool> shown = [];
+		foreach (TypeDefinition type in iterators.Classes.ToArray())
+		{
+			// The attribute of the method has the old name as a text.
+			foreach (MethodDefinition start in SourceNames.FindIterators(type).ToArray())
+			{
+				start.CustomAttributes.Remove(start.CustomAttributes.First(a => a.Constructor!.DeclaringType!.Name == "IteratorStateMachineAttribute"));
+			}
+			type.Name = $"renamed{shown.Count}";
+			foreach (PropertyDefinition property in type.Properties)
+			{
+				property.Name = $"property{property.MetadataToken.Rid}";
+			}
+			shown.Add(UncheckedClasses.TryShow(type.Methods.Single(m => m.Name == "MoveNext"), m => true, t => false));
+		}
+		(string source, List<string> errors) = await iterators.Recompile();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(shown).Contains(true).And.DoesNotContain(false);
+			await Assert.That(iterators.Finish("Own")).IsEqualTo((null, null)).Because("only its name tells that it is an iterator");
+			await Assert.That(source).DoesNotContain("yield ");
+			await Assert.That(source).Contains("new renamed0");
+			await Assert.That(errors.Where(e => !e.Contains("NullableAttribute", StringComparison.Ordinal))).IsEmpty().Because("only that attribute of newer compilers has no source");
+		}
+	}
+
+	[Test]
+	public async Task OnlyAClassThatTheDecompilerWouldConvertIsShown()
+	{
+		CompiledIterators iterators = await CompiledIterators.Create();
+		TypeDefinition isChecked = iterators.GetClass("One");
+		TypeDefinition isStub = iterators.GetClass("Steps");
+		TypeDefinition isInHidden = iterators.GetClass("Own");
+		TypeDefinition outer = isInHidden.DeclaringType!;
+		bool stays = Show(isChecked, m => true, t => t == isChecked);
+		bool staysToo = Show(isStub, m => m.Name != "Steps", t => false);
+		bool withoutCode = Show(isInHidden, m => m.Name != "MoveNext", t => false);
+		outer.CustomAttributes.Add(new CustomAttribute(isInHidden.CustomAttributes[0].Constructor, new CustomAttributeSignature()));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(stays && staysToo && withoutCode).IsTrue();
+			await Assert.That(IsMarked(isChecked)).IsTrue().Because("it may have yield return");
+			await Assert.That(IsMarked(isStub)).IsTrue().Because("nothing shows that it is one if the method that starts it has no body");
+			await Assert.That(IsMarked(isInHidden)).IsTrue();
+			await Assert.That(Show(isInHidden, m => true, t => false)).IsFalse().Because("everything inside of a hidden class is hidden");
+		}
+
+		static bool Show(TypeDefinition type, Func<MethodDefinition, bool> isRecovered, Predicate<TypeDefinition> isChecked)
+		{
+			return UncheckedClasses.TryShow(type.Methods.Single(m => m.Name == "MoveNext"), isRecovered, isChecked);
+		}
+	}
+
+	/// <summary>
+	/// The recovery stores the state first. Without the order of the compiler, the variable would be set inside of the <c>try</c> block, and the
+	/// <c>finally</c> block could not use it.
+	/// </summary>
+	[Test]
+	[Arguments("Released", "<y>5__")]
+	[Arguments("OverBoth", "<>7__wrap")]
+	public async Task AVariableForTheFinallyBlockIsSetBeforeTheTryBlock(string name, string field)
+	{
+		CompiledIterators iterators = await CompiledIterators.Create();
+		CilInstructionCollection code = iterators.GetCode(name);
+		int state = Enumerable.Range(0, code.Count).First(i => IsStore(code[i], State) && code[i - 1].IsLdcI4() && code[i - 1].GetLdcI4Constant() < -2);
+		int variable = Enumerable.Range(0, state).Last(i => IsStore(code[i], field));
+		await Assert.That(state).IsEqualTo(variable + 3).Because("that is how the compiler writes it");
+		CilLocalVariable local = new(((IFieldDescriptor)code[variable].Operand!).Signature!.FieldType);
+		code.Owner.LocalVariables.Add(local);
+		// value; state = -3; this.variable = value;
+		object stateField = code[state].Operand!;
+		object variableField = code[variable].Operand!;
+		int number = code[state - 1].GetLdcI4Constant();
+		int first = variable;
+		for (int needed = 2; needed > 0; first--)
+		{
+			needed += code[first - 1].GetStackPopCount(code.Owner) - code[first - 1].GetStackPushCount();
+		}
+		code[first].ReplaceWithNop();
+		code[variable].ReplaceWith(CilOpCodes.Stloc, local);
+		code[state - 2].ReplaceWithNop();
+		code[state - 1].ReplaceWithNop();
+		code[state].ReplaceWithNop();
+		code.InsertRange(state + 1, [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldc_I4, number), new(CilOpCodes.Stfld, stateField), new(CilOpCodes.Ldarg_0), new(CilOpCodes.Ldloc, local), new(CilOpCodes.Stfld, variableField)]);
+		(IteratorOutcome? outcome, string? problem) = iterators.Finish(name);
+		(_, List<string> errors) = await iterators.Recompile();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That((outcome, problem)).IsEqualTo((IteratorOutcome.Source, null));
+			int stateNow = code.IndexOf(code.First(i => IsStore(i, State) && code[code.IndexOf(i) - 1].IsLdcI4() && code[code.IndexOf(i) - 1].GetLdcI4Constant() == number));
+			await Assert.That(IsStore(code[stateNow - 3], field)).IsTrue();
+			await Assert.That(errors.Where(e => !e.Contains("NullableAttribute", StringComparison.Ordinal))).IsEmpty();
+		}
+
+		static bool IsStore(CilInstruction instruction, string name)
+		{
+			return instruction.OpCode.Code is CilCode.Stfld && instruction.Operand is IFieldDescriptor { Name.Value: { } field } && field.StartsWith(name, StringComparison.Ordinal);
+		}
+	}
+
+	/// <summary>
+	/// The fields of the class always have a value, but the variables in the source do not.
+	/// </summary>
+	[Test]
+	public async Task AVariableIsWrittenBeforeItIsRead()
+	{
+		using (Assert.Multiple())
+		{
+			await Refuse("Across", "is read before it has a value", "it is only read after the first value", code => RemoveStore(code, "<y>5__"));
+			await Refuse("Structure", "is read before it has a value", "all of it is read at the end", code =>
+			{
+				while (code.Any(i => IsField(i, "<p>5__")))
+				{
+					int address = Enumerable.Range(0, code.Count).First(i => IsField(code[i], "<p>5__"));
+					if (code[address].OpCode.Code is not CilCode.Ldflda)
+					{
+						break;
+					}
+					int store = Enumerable.Range(address, code.Count - address).First(i => code[i].OpCode.Code is CilCode.Stfld or CilCode.Stind_I4);
+					for (int i = address - 1; i <= store; i++)
+					{
+						code[i].ReplaceWithNop();
+					}
+				}
+			});
+			await Refuse("Called", "is read before it has a value", "a method is called on it", code => RemoveStore(code, "<p>5__"));
+			await Refuse("Released", "is read before it has a value", "the finally block reads it", code => RemoveStore(code, "<y>5__"));
+		}
+
+		static bool IsField(CilInstruction instruction, string name)
+		{
+			return instruction.Operand is IFieldDescriptor { Name.Value: { } field } && field.StartsWith(name, StringComparison.Ordinal);
+		}
+
+		static void RemoveStore(CilInstructionCollection code, string name)
+		{
+			int store = Enumerable.Range(0, code.Count).First(i => code[i].OpCode.Code is CilCode.Stfld && IsField(code[i], name));
+			int needed = 0;
+			for (int i = store; i >= 0; i--)
+			{
+				needed += code[i].GetStackPopCount(code.Owner) - code[i].GetStackPushCount();
+				code[i].ReplaceWithNop();
+				if (needed == 0)
+				{
+					return;
+				}
+			}
 		}
 	}
 
