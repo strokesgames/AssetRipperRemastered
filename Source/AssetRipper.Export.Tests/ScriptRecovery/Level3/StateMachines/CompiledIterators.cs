@@ -16,7 +16,7 @@ internal sealed class CompiledIterators
 	/// <summary>
 	/// The names of the iterators in <see cref="Source"/> that can have <c>yield return</c>.
 	/// </summary>
-	public static readonly string[] Names = ["Three", "Never", "One", "CountTo", "Evens", "Steps", "Break", "Chain", "Search", "Find", "Repeat", "Mixed", "Parts", "Lambda", "Lambdas", "Wait", "Generic", "Guarded", "Using", "Twice", "InLoop", "Early", "Nested", "OverBoth", "OnlyArgument", "Scoped", "Own", "Caught", "CaughtLambda", "Locked", "Stops", "CaughtInFinally", "InnerFinally", "Across", "Structure", "Called", "Released"];
+	public static readonly string[] Names = ["Three", "Never", "One", "CountTo", "Evens", "Steps", "Break", "Chain", "Search", "Find", "Repeat", "Mixed", "Parts", "Lambda", "Lambdas", "Wait", "Generic", "Guarded", "Using", "Twice", "InLoop", "Early", "Nested", "OverBoth", "OnlyArgument", "Scoped", "Own", "Caught", "CaughtLambda", "Locked", "Stops", "CaughtInFinally", "InnerFinally", "Across", "Structure", "Called", "Released", "Fade"];
 
 	private const string Source = """
 		using System.Collections;
@@ -75,6 +75,12 @@ internal sealed class CompiledIterators
 			public IEnumerable<T> Generic<T>(T x, int n) { for (int i = 0; i < n; i++) { yield return x; } }
 			public int Local() { IEnumerator<int> Next(int x) { yield return x; } return Next(count).MoveNext() ? 1 : 0; }
 			public int NoIterator() { return 1; }
+			public float speed;
+			public float goal;
+			public IEnumerator Fade(float step) { while (speed != goal) { float a = speed; float b = goal; float s = step * Now(); float d = b - a; float v; if (s > Size(d)) { v = goal; } else { v = d >= 0f ? s + speed : s * -1f + speed; } speed = v; Show(v); yield return null; } }
+			public static float Now() { return 0.1f; }
+			public static float Size(float x) { return x < 0f ? -x : x; }
+			public void Show(float x) { }
 			public static List<TResult> Each<T, TResult>(List<T> all, System.Func<T, TResult> change) { return new List<TResult>(); }
 			public int Named(List<int> all) { return Each(all, x => x + 1).Count; }
 			public int Anonymous(List<int> all) { return Each(Each(all, x => new { x }), p => p.x).Count; }
@@ -158,14 +164,15 @@ internal sealed class CompiledIterators
 	/// Compiles the source that the export would have, with whatever was changed.
 	/// </summary>
 	/// <returns>The source and the errors.</returns>
-	public async Task<(string Source, List<string> Errors)> Recompile()
+	/// <param name="keepsReferences">Whether to leave the <c>ref</c> variables that the decompiler makes.</param>
+	public async Task<(string Source, List<string> Errors)> Recompile(bool keepsReferences = false)
 	{
 		string folder = Path.Combine(Path.GetTempPath(), "AssetRipperTests", $"{nameof(CompiledIterators)}_{Guid.NewGuid():N}");
 		try
 		{
 			string runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
 			string[] references = [Path.Combine(runtime, "System.Runtime.dll"), Path.Combine(runtime, "System.Private.CoreLib.dll")];
-			SourcePrinter printer = new([type.DeclaringModule!]) { ReplacesNames = true };
+			SourcePrinter printer = new([type.DeclaringModule!]) { ReplacesNames = true, KeepsReferences = keepsReferences };
 			foreach (string reference in references)
 			{
 				printer.Add(reference);

@@ -25,6 +25,11 @@ internal sealed class SourcePrinter : ICSharpCode.Decompiler.Metadata.IAssemblyR
 	/// </summary>
 	public bool ReplacesNames { get; init; }
 
+	/// <summary>
+	/// Whether an iterator can have the <c>ref</c> variables that the decompiler makes. The export writes the field itself.
+	/// </summary>
+	public bool KeepsReferences { get; init; }
+
 	/// <param name="modules">Modules to write, whose bodies must be complete.</param>
 	public SourcePrinter(params IEnumerable<ModuleDefinition> modules)
 	{
@@ -76,6 +81,10 @@ internal sealed class SourcePrinter : ICSharpCode.Decompiler.Metadata.IAssemblyR
 		settings.ThrowOnAssemblyResolveErrors = false;
 		CSharpDecompiler decompiler = new(files[assembly], this, settings);
 		decompiler.AstTransforms.Add(new NegatedNumberTransform());
+		if (!KeepsReferences)
+		{
+			decompiler.AstTransforms.Add(new IteratorReferenceTransform());
+		}
 		if (ReplacesNames)
 		{
 			decompiler.AstTransforms.Add(new EscapeInvalidIdentifiers());

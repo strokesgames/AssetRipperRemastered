@@ -98,6 +98,34 @@ internal class IteratorFlowTests
 	}
 
 	/// <summary>
+	/// <c>ref float place = ref speed;</c> is only possible in an iterator since C# 13, and the field is the same place anyway.
+	/// </summary>
+	[Test]
+	public async Task AnIteratorHasNoReferences()
+	{
+		CompiledIterators iterators = await CompiledIterators.Create();
+		iterators.Finish("Fade");
+		(string before, _) = await iterators.Recompile(true);
+		(string source, List<string> errors) = await iterators.Recompile();
+		string[] fade = GetFade(source);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(GetFade(before).Any(l => l.StartsWith("ref float ", StringComparison.Ordinal))).IsTrue().Because("the decompiler makes one of this code");
+			await Assert.That(fade.Any(l => l.Contains("ref ", StringComparison.Ordinal))).IsFalse();
+			await Assert.That(fade.Count(l => l.Contains("speed = ", StringComparison.Ordinal))).IsEqualTo(1);
+			await Assert.That(errors).IsEmpty();
+		}
+
+		static string[] GetFade(string source)
+		{
+			string[] lines = [.. source.Split('\n').Select(l => l.Trim())];
+			int start = Array.FindIndex(lines, l => l.Contains("IEnumerator Fade(", StringComparison.Ordinal));
+			return lines[start..Array.FindIndex(lines, start, l => l.Contains(" Now()", StringComparison.Ordinal) && l.StartsWith("public", StringComparison.Ordinal))];
+		}
+	}
+
+	/// <summary>
 	/// Obfuscators and older compilers give these classes other names. Nothing here finds them then, but the decompiler converts them all the
 	/// same, without any of the checks.
 	/// </summary>

@@ -132,6 +132,7 @@ internal class ScriptDecompiler
 				decompiler.AstTransforms.Add(new NegatedNumberTransform());
 				decompiler.AstTransforms.Add(new OperatorArgumentTransform());
 				decompiler.AstTransforms.Add(new CreateInstanceTransform());
+				decompiler.AstTransforms.Add(new IteratorReferenceTransform());
 			}
 			if (shelled)
 			{
