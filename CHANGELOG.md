@@ -2,7 +2,9 @@
 
 Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own changes come in through regular merges and are not repeated here.
 
-## Unreleased
+## 2.0.0-remastered.4 - 2026-12-23
+
+Most of the code of IL2CPP games comes back at Script Content Level 3, on Windows and Android including ARM64, characters with animations in GLB files, HDR textures with their real values, and fixes for sounds, fonts and models, on AssetRipper 2.0.0 plus the upstream commits up to 2026-12-18. Release notes: [2.0.0-remastered.4.md](Remastered/ReleaseNotes/2.0.0-remastered.4.md).
 
 ### Added
 
@@ -17,7 +19,14 @@ Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own 
 
 ### Changed
 
-- **Script Content Level 3 recovers more methods of IL2CPP games.** A new engine translates the x86-64 machine code of methods without branches of their own into IL, and a separate checker keeps a body only if it proves that it does the same as the machine code. Among Us goes from 24.1 % to 35.5 % of all methods with a body (its own `Assembly-CSharp`: 30.2 % to 48.8 %), Among Us 3D from 22.9 % to 31.9 %, and Fall Guys from 25.6 % to 36.5 %. In five builds of a test project, all 1,441 recovered bodies do the same as the original code. Bodies found by the old pattern matching need the same proof now, methods with exception handlers always stay stubs, and the report says why a method was not recovered. Loading Among Us or Among Us 3D takes about 10 seconds longer. See [Level3_Reconstruction_FinalReport.md](Remastered/Reports/Level3_Reconstruction_FinalReport.md).
+- **Script Content Level 3 recovers most of the code of IL2CPP games.** A new engine translates the machine code of a method into IL, and a separate checker keeps a body only if it proves that it does the same as the machine code. Everything else stays an empty method, and the recovery report says why. See [Level3_Reconstruction_FinalReport.md](Remastered/Reports/Level3_Reconstruction_FinalReport.md).
+  - It reads ifs, loops, `switch`, `&&` and `||`, `try`/`catch`/`finally`, `using` and `lock`, structures, arrays, casts, `ref` and `out`, generic code, lambda expressions, iterators (coroutines come back as `yield return`), and virtual, interface and delegate calls. Small methods that the native compiler copied into their callers, such as `transform.position`, are calls again.
+  - It works on x86-64 games for Windows and Android and now on ARM64 games for Android, for Unity 2019.4 to 6000.3. `extern` methods have their `[DllImport]` back.
+  - Methods with a body, compared with 2.0.0-remastered.3: Among Us 24.1 % to 91.4 %, Fall Guys 25.6 % to 79.8 %, Rec Room 19.9 % to 79.7 %, Among Us 3D 22.9 % to 73.6 %, and 78.9 % in a large Android game for ARM64, where only compiler-generated methods had one before.
+  - Every recovered method of the test projects was compared with the original code and run next to it, on Windows and Android, x86-64 and ARM64. None does something else than the game; ten differ from .NET in corner cases where IL2CPP does, too.
+  - `async` methods stay empty, and `foreach` comes back as the enumerator code behind it. See the [known limitations](Remastered/Reports/ScriptRecovery_KnownLimitations.md).
+  - Loading an IL2CPP game at Level 3 needs 3 to 8 times the processor time of 2.0.0-remastered.3 and up to 2.1 GB more memory. The recovery itself took 12 to 23 seconds in the four games above on a machine with 16 threads, compared with 5 to 23 seconds before.
+- The C# of recovered methods compiles in more cases: setters of obfuscated games name their parameter `value`, indexers of games made before Unity 2021.2 are written with brackets, and a chain of two conversion operators is written as two casts. Only Level 3 exports of IL2CPP games are affected.
 - An asset whose export throws no longer ends the whole export: the failure is logged and the export continues with the next asset. The export then says that it is incomplete and how many collections are missing, in the log, on the Commands page and in the `failed` field of the job status; it fails when every collection threw. A cancelled export, exhausted memory and a full disk still end it.
 - Cpp2IL is updated to 1.0.10, which reads IL2CPP metadata version 112 (Unity 6000.7) and more kinds of game binaries. Member attributes of IL2CPP games made before Unity 2021.3 are read without analyzing native code, and a member whose attributes cannot be read no longer stops the scripts of the whole game from loading.
 - Fmod5Sharp is updated to 4.0.0. MPEG audio clips with one or two channels are now exported as `.mp3` files; before, they could not be decoded and were exported as raw AudioClip assets.

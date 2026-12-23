@@ -17,7 +17,7 @@ No new script level was added. Level 3 is still the highest level.
 
 | | Before | After |
 |---|---|---|
-| IL2CPP method bodies at Level 3 | Same as Level 2: every body is a stub. The free build never set `IL2CppManager.RecoveryOutputFormat`. | Compiler-generated bodies are rebuilt exactly. On x86-64 and ARM64, the machine code of methods without branches is translated to IL and the IL is proven to do the same. The rest are stubs. |
+| IL2CPP method bodies at Level 3 | Same as Level 2: every body is a stub. The free build never set `IL2CppManager.RecoveryOutputFormat`. | Compiler-generated bodies are rebuilt exactly. On x86-64 and ARM64, the machine code of methods is translated to IL, and the IL is proven to do the same. The rest are stubs. |
 | By-reference return stubs at Level 3 | `NullRefReturnProcessor` skipped Level 3, so these stubs did not compile | Processed at every level |
 | Mono games at Level 3 | Original IL | Original IL (unchanged), now with a report |
 | Report | None | Confidence per method, recovery patterns, stub reasons, what is proven about the IL2CPP runtime, refused bodies, serialization check, decompiler errors |
@@ -38,6 +38,7 @@ IL2CPP binary + global-metadata.dat
   6  Lifting ...................... MethodLifter: machine code -> terms and effects; CalleeResolver names the callees
   7  IL generation ................ BodyPlanner, IlWriter
   8  Proof ........................ BodyChecker evaluates the IL to the same terms and effects  -> High
+     (iterators: IteratorFinisher decides whether the export shows yield return or the compiler's class)
   9  Pattern matcher .............. NativeMethodRecovery for what the engine gave up; the engine has to prove it  -> High
  10  Fallback ..................... anything rejected, or any exception, keeps or restores the stub           -> Stub
  11  Unity serialization check .... Level3Processor: every game MonoBehaviour must read its data exactly
@@ -116,6 +117,14 @@ A direct call of a method that can be overridden is only accepted as `base.Metho
 
 **7. IL generation** (`Emit`, `Calls`). `BodyPlanner` groups the effects into instructions that cause exactly these effects. A null check needs the member access that does it, and a class initialization needs its trigger. A constructor calls exactly one constructor of its base or its own class before its own code; if the native compiler has removed the call of an empty one, it is added again, but only if the machine code proves that it is empty (`CalleeSummaries`). Fields only get their values before that call if the type has no other constructor, because the decompiler could not move them back to the fields otherwise. Members that C# code at that place cannot name lead to a stub. So does a number that is not a number, unless it has the bits that IL2CPP gives to `float.NaN` and `double.NaN` (`NumberConstants`): C# has no other constant of that kind.
 
+Branches become the `if`, `else`, loops and `switch` of the source because the blocks are written in the order in which a person would write them (`BlockOrder`, `LoopConditions`, `SharedTails`). ILSpy does the rest. Values that go from one block to the next get a local (`ParameterLocals`), and the type of that local comes from what the source does with it (`ParameterTypes`, `CastTypes`).
+
+Native compilers copy small methods into their callers. `transform.position` is then the call of a private function, and `list[i]` is a check of a private field with an array access behind it. C# cannot name either from outside, so the call has to come back. `InlinedCallFinder` looks at the methods of the type whose private member is used, and tries each: its own machine code, with the arguments put in, has to do exactly what the caller does at that place. This also finds calls whose code spreads over several blocks (`RegionMatcher`), operators and constructors of structures, comparisons of strings, and the mathematical functions of the C runtime (`MathLibrary`). If several methods would fit, `InliningOrder` takes the same one every time.
+
+Lambda expressions come back too. The generator writes the objects for their variables and the cached delegates in the form that a C# compiler uses, and `ClosureRules` and `CachedLambdaRules` check that form, because the decompiler puts a lambda expression there by the look of the code.
+
+Two more things are repaired outside of method bodies. `LibraryImports` gives `extern` methods their `[DllImport]` back, which the metadata of IL2CPP does not have. `BackingFieldNames` names the fields of auto-properties after their properties again if an obfuscator gave both new names. Fields that Unity serializes keep theirs, because the assets use them.
+
 The members that the instructions name stay the definitions of the module. An export still renames some fields behind properties and events, and a reference with a copy of the name would not follow.
 
 **8. Proof** (`Proof`). `BodyChecker` evaluates the generated IL with its own evaluator and compares both sides. It also checks on its own that the IL is valid, that the constructor chain is right, that every added call is empty and that every member is accessible. If a body uses the accessor of an auto-property and the machine code uses the backing field, the code of the accessor takes the place of the call. Only then does the method get the body.
@@ -128,7 +137,11 @@ Branches and loops are proven from cut point to cut point. A cut point says: whe
 
 By induction, both sides then do the same forever, and one of them ends exactly if the other one does. A claim that is wrong can only make the proof fail. A block may have several cut points, if the IL has its code twice, or none, if it is reached only through the blocks before it.
 
-The engine handles methods **without branches of their own**: assignments, integer and floating-point arithmetic, direct calls, `new`, strings, static fields, fields of other objects, delegates of known methods and constructors. Branches, loops, structures by value, by-reference values, arrays, casts, boxing, `throw` and virtual calls are recognized and give the method a stub with the matching reason.
+If the generator puts a call in the place of copied code, the checker does what the machine code of the called method does (`WitnessedExpansion`, `CalleeReplay`). A call means the code of the callee with the arguments in place of its parameters, so this is right for every call, whoever claims it. A wrong claim makes both sides different.
+
+A body of a generic method stands for all type arguments, but the binary has code for each group of them: one for all reference types, one for each value type that the game uses, and sometimes one for everything else. The body is generated from one instance and proven for each of the others (`InstanceWitness`). If the code for everything else is not understood, the body counts only for the instances that the game names, and the report says so.
+
+**Iterators.** The compiler turns an iterator into a class with one method that continues at the state it was in. Every method of that class is proven like any other. The decompiler then puts `yield return` back by the look of the code, so a proof of the IL alone is not enough. `IteratorFlow` follows all ways through `MoveNext` and allows `yield return` only if nothing changes with it, and `IteratorStartRules` checks the method that creates the object. If one of them finds a problem, the export shows the class as the compiler made it, which does the same and compiles. `async` methods work in a similar way but need rules of their own, which do not exist yet. They stay stubs.
 
 `EngineLimits` bounds the work per method by counting it, never by time, so the result is the same on every machine and with any number of threads.
 
@@ -152,7 +165,9 @@ The checker proves that the IL does what the lifter says. This list has everythi
 | What changes memory: calls, static constructors and barriers can change everything, allocations and checks nothing. Other threads are ignored between two of these | `EffectRecorder` | Original IL |
 | What holds when a method starts: `this` is not null, and the static constructor has run if calling the method runs it | `EntryFacts` | Generated C++ |
 | The meaning of each IL instruction, and where IL2CPP runs static constructors | `IlEvaluator` and its parts, `EmissionRules` | The .NET runtime, generated C++ |
-| Null checks in a row may come in any order, because all throw the same exception from the same state. A check that cannot fail on a path does not count | `EffectComparer` | Unit tests |
+| Null checks in a row may come in any order, because all throw the same exception from the same state. A check that cannot fail on a path does not count, and a path ends at a check that always fails on it | `EffectComparer` | Unit tests, small changes to correct bodies |
+| Without a handler in the method, a store to one of its variables may be on either side of a null check, and a store that nothing reads can be left out | `VariableStores`, `DeadFrameStores` | Unit tests, small changes to correct bodies |
+| The functions of the C runtime that compute `sin`, `floor` and so on are the ones that the compiler ships | `MathFingerprints` | Code of the function, byte by byte except for addresses |
 | The induction itself | `BodyProof`, `MachineWalk`, `IlPaths`, `PathConditions`, `IlCycles`, `EffectRepetition` | More than 2,600 small changes to correct bodies, of which only harmless ones may pass |
 | Running out of memory or stack space and the time a method takes do not count | | Nothing |
 
@@ -291,8 +306,9 @@ Lists are sorted, so the report is deterministic even though bodies are filled i
 | `ScriptRecovery/Level3/Handlers` | `try` blocks, copies of `finally` blocks |
 | `ScriptRecovery/Level3/Native` | Exception handler tables, meaning of x86-64 instructions, recognition of runtime code, lifter |
 | `ScriptRecovery/Level3/Native/Arm64` | Decoder for ARM64 and the meaning of its instructions |
-| `ScriptRecovery/Level3/Calls`, `Emit` | Callee resolution, accessibility, empty methods, planning and writing IL |
+| `ScriptRecovery/Level3/Calls`, `Emit` | Callee resolution, accessibility, empty methods, planning and writing IL, calls in place of copied code |
 | `ScriptRecovery/Level3/Proof` | IL evaluator and checker |
+| `ScriptRecovery/Level3/StateMachines` | Decides whether an iterator is shown with `yield return` |
 | `ScriptRecovery/Level3/NativeMethodRecovery.cs` | Eligibility, ISIL accept-list, type checks, machine code store verification, IL emission |
 | `ScriptRecovery/Level3/CompilerGeneratedBodies.cs` | Exact compiler patterns |
 | `ScriptRecovery/Level3/Level3Processor.cs` | Report completion, Mono handling, serialization check |
