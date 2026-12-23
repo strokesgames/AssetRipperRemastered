@@ -46,10 +46,12 @@ internal sealed class PathConditions
 	/// <summary>
 	/// A term simplified with everything that is known.
 	/// </summary>
+	/// <remarks>
+	/// Replacing a part can bring a term into a form that is itself known, so it goes on until nothing changes. Nearly everything is
+	/// replaced by constants, which keeps that short, and what is not cannot come back.
+	/// </remarks>
 	public Term Apply(Term term)
 	{
-		// Replacing a part can bring a term into a form that is itself known, so it goes on until nothing changes. Everything is
-		// replaced by constants, which keeps that short.
 		while (!replacements.IsEmpty && !term.IsConstant)
 		{
 			Term result = replacements.Apply(term);
@@ -87,6 +89,14 @@ internal sealed class PathConditions
 				break;
 			case TermKind.Equal when value && condition.Arguments[1].IsConstant:
 				replacements.Set(condition.Arguments[0], condition.Arguments[1]);
+				break;
+			case TermKind.Equal when value && ConditionFacts.FindKnownLength(condition) is { } known:
+				Term length = Apply(known.Length);
+				if (!TermSearch.Mentions(length, known.Number))
+				{
+					// Nothing in the length is replaced any more, and the number is not in it, so replacing ends here, too.
+					replacements.Set(known.Number, length);
+				}
 				break;
 			case TermKind.IsInstance when value:
 				if (terms.IsZero(condition.Arguments[0]) is { IsConstant: false } isNull)

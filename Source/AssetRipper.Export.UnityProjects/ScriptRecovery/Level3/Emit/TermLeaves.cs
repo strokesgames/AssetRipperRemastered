@@ -57,11 +57,15 @@ internal static class TermLeaves
 		{
 			return load.Arguments[0];
 		}
-		if (GetRoot(load) is { Kind: TermKind.ElementAddress or TermKind.BoxedValueAddress } root)
-		{
-			return root.Arguments[0];
-		}
-		Term address = load.Arguments[1];
+		return GetHolder(load.Arguments[1]);
+	}
+
+	/// <summary>
+	/// The object that a location is in: the array, the box, or the container of the field of a class. Null for a static field and for a
+	/// location that is only known by its address.
+	/// </summary>
+	public static Term? GetHolder(Term address)
+	{
 		while (address.Kind is TermKind.FieldAddress && address.Tag is ManagedField { IsStatic: false } field)
 		{
 			address = address.Arguments[0];
@@ -70,7 +74,7 @@ internal static class TermLeaves
 				return address;
 			}
 		}
-		return null;
+		return address.Kind is TermKind.ElementAddress or TermKind.BoxedValueAddress ? address.Arguments[0] : null;
 	}
 
 	/// <summary>

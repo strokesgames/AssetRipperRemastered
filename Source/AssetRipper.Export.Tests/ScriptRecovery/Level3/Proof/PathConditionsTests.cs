@@ -9,6 +9,7 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
 internal class PathConditionsTests
 {
 	private readonly TermFactory terms = new(EngineLimits.Default);
+	private readonly SampleGame game = new();
 
 	[Test]
 	public async Task AKnownConditionIsConstant()
@@ -38,6 +39,58 @@ internal class PathConditionsTests
 		{
 			await Assert.That(conditions.Apply(terms.Add(x, terms.Int32(1)))).IsSameReferenceAs(terms.Int32(6));
 			await Assert.That(conditions.Apply(terms.Less(true, x, terms.Int32(3)))).IsSameReferenceAs(terms.False);
+		}
+	}
+
+	/// <summary>
+	/// Machine code reads the length of an array once and keeps it in a register.
+	/// </summary>
+	[Test]
+	public async Task AVariableWithTheLengthOfAnArrayIsThatLength()
+	{
+		ManagedType numbers = game.Model.GetArrayType(game.Int32);
+		Term array = terms.Symbol(1, 0, 64, numbers);
+		Term count = terms.Symbol(1, 1, 32, game.Int32);
+		Term length = terms.ZeroExtend(terms.ArrayLength(array), 32);
+		Term index = terms.Argument(0, game.Int32);
+		PathConditions conditions = new(terms);
+		conditions.Add(terms.Equal(count, length), true);
+		PathConditions others = new(terms);
+		others.Add(terms.Equal(count, length), false);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(conditions.Apply(terms.Not(terms.Less(false, index, count)))).IsSameReferenceAs(terms.IsOutOfRange(array, index));
+			await Assert.That(others.Apply(count)).IsSameReferenceAs(count);
+		}
+	}
+
+	/// <summary>
+	/// Two variables that are the lengths of arrays which are found with the other variable. Replacing one by the other would never end.
+	/// </summary>
+	[Test]
+	public async Task LengthsThatDependOnEachOtherAreNotReplacedForever()
+	{
+		ManagedType numbers = game.Model.GetArrayType(game.Int32);
+		Term arrays = terms.Argument(0, game.Model.GetArrayType(numbers));
+		Term a = terms.Symbol(1, 0, 32, game.Int32);
+		Term b = terms.Symbol(1, 1, 32, game.Int32);
+		PathConditions conditions = new(terms);
+		conditions.Add(terms.Equal(a, GetLength(b)), true);
+		conditions.Add(terms.Equal(b, GetLength(a)), true);
+		PathConditions own = new(terms);
+		own.Add(terms.Equal(a, GetLength(a)), true);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(conditions.Apply(a)).IsSameReferenceAs(GetLength(b));
+			await Assert.That(conditions.Apply(b)).IsSameReferenceAs(b);
+			await Assert.That(own.Apply(a)).IsSameReferenceAs(a);
+		}
+
+		Term GetLength(Term index)
+		{
+			return terms.ZeroExtend(terms.ArrayLength(terms.Load(terms.Memory(1, 0), terms.ElementAddress(arrays, index, numbers), numbers)), 32);
 		}
 	}
 

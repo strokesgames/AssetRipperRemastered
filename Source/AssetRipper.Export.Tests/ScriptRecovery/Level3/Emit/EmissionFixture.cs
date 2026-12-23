@@ -153,13 +153,15 @@ internal sealed class EmissionFixture
 	/// <summary>
 	/// Generates a body for a method with any blocks, proves it, and returns the lines that the decompiler prints for it.
 	/// </summary>
-	public string Print(LiftedMethod lifted)
+	/// <param name="lifted">What the machine code means.</param>
+	/// <param name="plan">What the generator makes the body from, or null if that is the same.</param>
+	public string Print(LiftedMethod lifted, LiftedMethod? plan = null)
 	{
 		if (LiftedMethodValidator.FindProblem(lifted) is { } problem)
 		{
 			throw new InvalidOperationException(problem);
 		}
-		GeneratedBody body = Generate(lifted);
+		GeneratedBody body = Generate(plan ?? lifted);
 		CheckResult result = Check(lifted, body);
 		if (!result.IsAccepted)
 		{

@@ -122,6 +122,24 @@ internal static class ConditionFacts
 	}
 
 	/// <summary>
+	/// The variable that has the length of an array, and the length, if that is what a condition says. Machine code reads the length once
+	/// before a loop and keeps it.
+	/// </summary>
+	public static (Term Number, Term Length)? FindKnownLength(Term condition)
+	{
+		if (condition is not { Kind: TermKind.Equal, Arguments: [Term a, Term b] })
+		{
+			return null;
+		}
+		return IsLength(b) && a.Kind is TermKind.Symbol ? (a, b) : IsLength(a) && b.Kind is TermKind.Symbol ? (b, a) : null;
+
+		static bool IsLength(Term term)
+		{
+			return term is { Kind: TermKind.ZeroExtend, Arguments: [{ Kind: TermKind.ArrayLength }] };
+		}
+	}
+
+	/// <summary>
 	/// Whether one condition is that an object is neither null nor of the right type, and another one that it is not of the right type.
 	/// If the second one does not hold, neither does the first. It is the other way round only for an object that is not null.
 	/// </summary>

@@ -84,12 +84,13 @@ internal sealed class NativeBodyEngine
 		try
 		{
 			lifted = lifter.Lift(method);
-			GeneratedBody body = generator.Generate(lifted);
+			LiftedMethod plan = lifted;
+			GeneratedBody body = Generate(ref lifted, ref plan);
 			CheckResult result = CheckAll(lifted, body, instances);
 			if (!result.IsAccepted && body.HasChangedLoops)
 			{
 				// Other blocks than in the machine code are also in the way of a comparison with the other instances.
-				body = generator.Generate(lifted, true);
+				body = generator.Generate(plan, true);
 				result = CheckAll(lifted, body, instances);
 			}
 			return result.IsAccepted
@@ -104,6 +105,29 @@ internal sealed class NativeBodyEngine
 		{
 			// A mistake in one part must cost one method and not the export. The message could differ between runs, the type cannot.
 			return RecoveryOutcome.Stub(StubReason.InternalError, exception.GetType().Name, lifted);
+		}
+	}
+
+	/// <summary>
+	/// Generates a body. If the source could not say what a block does, the reason can be something that is known since an earlier block.
+	/// </summary>
+	/// <param name="lifted">What the machine code means. The facts that were found are added, and the checker proves them.</param>
+	/// <param name="plan">What the generator makes the body from: the same with the facts already used.</param>
+	private GeneratedBody Generate(ref LiftedMethod lifted, ref LiftedMethod plan)
+	{
+		try
+		{
+			return generator.Generate(plan);
+		}
+		catch (StubException exception) when (exception.Reason is StubReason.NotExpressible)
+		{
+			if (NeededFacts.TryAdd(lifted) is not { } extended)
+			{
+				throw;
+			}
+			lifted = extended;
+			plan = KnownValues.Apply(extended);
+			return generator.Generate(plan);
 		}
 	}
 
@@ -195,7 +219,10 @@ internal sealed class NativeBodyEngine
 
 		CheckResult Check(ManagedMethod instance)
 		{
-			return checker.CheckInstance(lifter.Lift(instance), first, body);
+			LiftedMethod lifted = lifter.Lift(instance);
+			CheckResult result = checker.CheckInstance(lifted, first, body);
+			// What is missing in the code of one instance can be missing in that of another one, too.
+			return !result.IsAccepted && NeededFacts.TryAdd(lifted) is { } extended ? checker.CheckInstance(extended, first, body) : result;
 		}
 	}
 }
