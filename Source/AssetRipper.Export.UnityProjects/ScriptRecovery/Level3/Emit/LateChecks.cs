@@ -139,6 +139,10 @@ internal sealed class LateChecks
 		{
 			return target;
 		}
+		if (check.Exception is RuntimeException.ArrayTypeMismatch && FindElementTest(check.Arguments[0]) is { } test)
+		{
+			return AddElementCheck(target, check, test, t => terms.Substitute(t, values));
+		}
 		bool isNullCheck = check.Kind is EffectKind.NullCheck;
 		Term wanted = isNullCheck ? check.Arguments[0] : terms.Not(check.Arguments[0]);
 		ImmutableArray<Term> facts = [.. (isNullCheck ? target.KnownNonNull : target.KnownConditions).Where(f => terms.Substitute(f, values) == wanted)];
@@ -155,6 +159,41 @@ internal sealed class LateChecks
 		Term fact = facts.FirstOrDefault(f => used.Contains(isNullCheck ? f : FindSubject(f))) ?? facts[0];
 		Effect added = new(check.Kind, check.Origin, [isNullCheck ? fact : terms.Not(fact)], exception: check.Exception);
 		return Replace(target, isNullCheck ? target.KnownNonNull.Remove(fact) : target.KnownNonNull, isNullCheck ? target.KnownConditions : target.KnownConditions.Remove(fact), target.Effects.Insert(0, added));
+	}
+
+	/// <summary>
+	/// Puts the check of an element into the block that stores it, as in <c>array[i] = item != null ? item : other;</c>. If the item is null,
+	/// the machine code has nothing to check and does it on the other way only. So the block does not know that the element fits.
+	/// </summary>
+	/// <returns>The new block, or null if it does not store the element.</returns>
+	private LiftedBlock? AddElementCheck(LiftedBlock target, Effect check, Term test, Func<Term, Term> translate)
+	{
+		if (target.Effects is [{ Kind: EffectKind.ThrowIf, Exception: RuntimeException.ArrayTypeMismatch } first, ..] && FindElementTest(first.Arguments[0]) is { } known && translate(known) == test)
+		{
+			return target;
+		}
+		foreach (Effect store in target.Effects.Where(e => e is { Kind: EffectKind.Store }))
+		{
+			if (store.Arguments is [{ Kind: TermKind.ElementAddress } address, Term element] && translate(element) == test.Arguments[0] && translate(address.Arguments[0]) == test.Arguments[1])
+			{
+				Term condition = ConditionFacts.GetMismatch(terms, element, terms.FitsArray(element, address.Arguments[0]), target.KnownNonNull.Contains(element));
+				return Replace(target, target.KnownNonNull, target.KnownConditions, target.Effects.Insert(0, new Effect(EffectKind.ThrowIf, check.Origin, [condition], exception: check.Exception)));
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// The test whether an element fits into an array inside of the condition of a check, or null.
+	/// </summary>
+	private static Term? FindElementTest(Term condition)
+	{
+		return condition.Kind switch
+		{
+			TermKind.And => condition.Arguments.Select(FindElementTest).FirstOrDefault(t => t is not null),
+			TermKind.Not => condition.Arguments[0] is { Kind: TermKind.FitsArray } test ? test : null,
+			_ => null,
+		};
 	}
 
 	/// <summary>

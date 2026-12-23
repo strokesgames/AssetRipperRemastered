@@ -30,7 +30,8 @@ internal sealed class ParameterLocals
 	/// <param name="method">The method.</param>
 	/// <param name="allocator">Creates the locals.</param>
 	/// <param name="handlers">The <c>try</c> blocks of the method, or null if there are none.</param>
-	public ParameterLocals(ManagedModel model, LiftedMethod method, LocalAllocator allocator, HandlerPlan? handlers = null)
+	/// <param name="casts">Better types for some parameters, see <see cref="CastTypes"/>.</param>
+	public ParameterLocals(ManagedModel model, LiftedMethod method, LocalAllocator allocator, HandlerPlan? handlers = null, IReadOnlyDictionary<Term, ManagedType>? casts = null)
 	{
 		this.method = method;
 		HashSet<Term> live = ParameterLiveness.Find(method.Blocks, handlers?.Shared.SelectMany(s => s));
@@ -38,7 +39,7 @@ internal sealed class ParameterLocals
 		{
 			return;
 		}
-		ParameterTypes types = new(model, method, live, handlers?.Types);
+		ParameterTypes types = new(model, method, live, casts is null || handlers is null ? casts ?? handlers?.Types : casts.Concat(handlers.Types).DistinctBy(p => p.Key).ToDictionary());
 		foreach (LiftedBlock block in method.Blocks)
 		{
 			foreach (Term parameter in block.Parameters.Where(live.Contains))

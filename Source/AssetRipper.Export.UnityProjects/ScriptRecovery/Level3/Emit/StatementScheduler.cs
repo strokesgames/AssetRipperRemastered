@@ -666,8 +666,10 @@ internal sealed class StatementScheduler
 		int uses = Enumerable.Range(position, values.Edges - position + 1)
 			.Where(root => root >= timeline.End || timeline.Effects[root].Kind is not EffectKind.ThrowIf)
 			.Count(root => values.GetValues(root).Any(v => Mentions(v, reference)));
-		// If nobody uses it, the source has the cast in a statement of its own.
-		return uses != 1 && TryRead(reference, type, out _);
+		// If nobody uses it, the source has the cast in a statement of its own. So does it if the object only goes to the next block, because
+		// that is an assignment.
+		bool isPassed = !block.Exit.Edges.IsEmpty && values.GetValues(values.Edges).Any(v => TermLeaves.Unwrap(v) == reference);
+		return (uses != 1 || isPassed) && TryRead(reference, type, out _);
 	}
 
 	/// <summary>

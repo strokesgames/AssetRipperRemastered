@@ -89,21 +89,32 @@ internal sealed class BodyPlanner : IBodyPlanner
 	/// <param name="handlers">The <c>try</c> blocks, or null if there are none.</param>
 	private BodyPlan Plan(LiftedMethod method, InlinedCallSearch search, int count, bool restoresLate, HandlerPlan? handlers = null)
 	{
+		Dictionary<Term, ManagedType>? casts = null;
 		for (int i = 0; ; i++)
 		{
 			(LiftedMethod Method, int Block, int Effect)? unused = null;
 			try
 			{
-				return Plan(method, search, count, restoresLate, handlers, ref unused);
+				return Plan(method, search, count, restoresLate, handlers, casts, ref unused);
 			}
-			catch (StubException) when (unused is not null && handlers is null && i < MaximumInitializations)
+			catch (StubException exception) when (i < MaximumInitializations)
 			{
 				// A null check in a strange place can come from a call that has no other trace, because its code can be written here, too.
-				if (inlinedCalls.RestoreCheck(unused.Value.Method, search, unused.Value.Block, unused.Value.Effect) is not { } restored)
+				if (unused is not null && handlers is null && inlinedCalls.RestoreCheck(unused.Value.Method, search, unused.Value.Block, unused.Value.Effect) is { } restored)
+				{
+					method = restored;
+					casts = casts is null ? null : CastTypes.Find(model, method);
+					continue;
+				}
+				if (casts is not null || exception.Reason is not StubReason.NotExpressible)
 				{
 					throw;
 				}
-				method = restored;
+				casts = CastTypes.Find(model, method);
+				if (casts.Count == 0)
+				{
+					throw;
+				}
 			}
 		}
 	}
@@ -113,8 +124,9 @@ internal sealed class BodyPlanner : IBodyPlanner
 	/// <param name="count">The number of blocks of the machine code.</param>
 	/// <param name="restoresLate">Whether a class initialization without a source gets a call here.</param>
 	/// <param name="handlers">The <c>try</c> blocks, or null if there are none.</param>
+	/// <param name="casts">Better types for some parameters, or null.</param>
 	/// <param name="unused">The first check that no statement causes, and the method in which it is.</param>
-	private BodyPlan Plan(LiftedMethod method, InlinedCallSearch search, int count, bool restoresLate, HandlerPlan? handlers, ref (LiftedMethod Method, int Block, int Effect)? unused)
+	private BodyPlan Plan(LiftedMethod method, InlinedCallSearch search, int count, bool restoresLate, HandlerPlan? handlers, IReadOnlyDictionary<Term, ManagedType>? casts, ref (LiftedMethod Method, int Block, int Effect)? unused)
 	{
 		LateChecks? checks = null;
 		int moves = 0;
@@ -123,7 +135,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 		{
 			try
 			{
-				BodyPlan plan = PlanStatements(method, count, handlers);
+				BodyPlan plan = PlanStatements(method, count, handlers, casts);
 				// The machine code is ahead of the IL at the start of a block that got a check from the one before.
 				return checks is null ? plan : plan with { Claims = plan.Claims.RemoveAll(c => checks.Blocks.Contains(c.Block)) };
 			}
@@ -155,7 +167,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 		}
 	}
 
-	private BodyPlan PlanStatements(LiftedMethod method, int count, HandlerPlan? handlers)
+	private BodyPlan PlanStatements(LiftedMethod method, int count, HandlerPlan? handlers, IReadOnlyDictionary<Term, ManagedType>? casts)
 	{
 		foreach (LiftedBlock block in method.Blocks)
 		{
@@ -180,7 +192,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 				variables[variable.Index] = locals.Add(variable.Type);
 			}
 		}
-		ParameterLocals parameters = new(model, method, locals, handlers);
+		ParameterLocals parameters = new(model, method, locals, handlers, casts);
 		HashSet<int> used = UnusedBlocks.FindUsed(method.Blocks);
 		if (handlers is not null)
 		{
