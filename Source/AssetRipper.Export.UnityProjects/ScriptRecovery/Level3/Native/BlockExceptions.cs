@@ -171,11 +171,13 @@ internal sealed class BlockExceptions
 			{
 				if (recorder.Effects[i].Arguments.Any(a => TermSearch.Mentions(a, reference)))
 				{
-					if (i == recorder.Effects.Count - 1)
+					// One instruction can store all fields of a structure.
+					long origin = recorder.Effects[i].Origin;
+					if (recorder.Effects.Skip(i).All(e => e.Origin == origin))
 					{
 						return;
 					}
-					throw new SeparationException((ulong)recorder.Effects[i].Origin) { IsBehind = true };
+					throw new SeparationException((ulong)origin) { IsBehind = true };
 				}
 			}
 		}

@@ -11,6 +11,8 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Native;
 /// </summary>
 internal class HandlerLiftingTests
 {
+	private const int PositionOffset = 0x30;
+
 	private readonly LifterHarness harness = new(NativePlatform.SystemV);
 	private readonly ManagedMethod step;
 	private readonly ManagedMethod method;
@@ -167,8 +169,49 @@ internal class HandlerLiftingTests
 	[Test]
 	public async Task TheStoreOfACheckStaysInTheBlock()
 	{
+		LiftedMethod lifted = LiftStores(c =>
+		{
+			c.mov(__dword_ptr[rbx + SampleMethods.HealthOffset], 5);
+			c.mov(__word_ptr[rbx + SampleMethods.HealthOffset + 6], 5);
+		});
+
+		LiftedBlock store = lifted.Blocks.Single(b => b.Effects.Any(e => e.Kind is EffectKind.NullCheck));
+		using (Assert.Multiple())
+		{
+			await Assert.That(store.Handler).IsNotNull();
+			await Assert.That(store.Effects.Last().Kind).IsEqualTo(EffectKind.Store).Because("the check has no statement without it");
+			await Assert.That(store.Effects.Count(e => e.Kind is EffectKind.Store)).IsEqualTo(1);
+			await Assert.That(lifted.Blocks.Single(b => b.Handler is null && b.Effects.Any(e => e.Kind is EffectKind.Store)).Effects.Length).IsEqualTo(1);
+		}
+	}
+
+	/// <summary>
+	/// <c>try { Step(5); unit.position = new Point(5, 5); } catch { }</c>: one instruction stores both numbers, and both belong to the check.
+	/// </summary>
+	[Test]
+	public async Task AStructureBehindACheckStaysInTheBlockAsAWhole()
+	{
+		LiftedMethod lifted = LiftStores(c =>
+		{
+			c.mov(rax, 0x5_0000_0005);
+			c.mov(__qword_ptr[rbx + PositionOffset], rax);
+		});
+
+		LiftedBlock store = lifted.Blocks.Single(b => b.Effects.Any(e => e.Kind is EffectKind.NullCheck));
+		using (Assert.Multiple())
+		{
+			await Assert.That(store.Handler).IsNotNull();
+			await Assert.That(store.Effects.SkipWhile(e => e.Kind is not EffectKind.NullCheck).Select(e => e.Kind).SequenceEqual([EffectKind.NullCheck, EffectKind.Store, EffectKind.Store])).IsTrue();
+		}
+	}
+
+	/// <summary>
+	/// <c>try { Step(5); (stores to unit) } catch { }</c>, where the unit is in rbx.
+	/// </summary>
+	private LiftedMethod LiftStores(Action<Assembler> writeStores)
+	{
 		ManagedMethod change = harness.AddStaticMethod("Change", null, harness.Game.Unit);
-		LiftedMethod lifted = harness.LiftWithHandlers(change, c =>
+		return harness.LiftWithHandlers(change, c =>
 		{
 			Label start = c.CreateLabel();
 			Label end = c.CreateLabel();
@@ -183,8 +226,7 @@ internal class HandlerLiftingTests
 			c.call(Step);
 			c.test(rbx, rbx);
 			c.je(isNull);
-			c.mov(__dword_ptr[rbx + SampleMethods.HealthOffset], 5);
-			c.mov(__word_ptr[rbx + SampleMethods.HealthOffset + 6], 5);
+			writeStores(c);
 			c.Label(ref exit);
 			c.pop(rbx);
 			c.ret();
@@ -201,15 +243,6 @@ internal class HandlerLiftingTests
 			c.ud2();
 			return [(start, end, handler), (handler, last, null)];
 		});
-
-		LiftedBlock store = lifted.Blocks.Single(b => b.Effects.Any(e => e.Kind is EffectKind.NullCheck));
-		using (Assert.Multiple())
-		{
-			await Assert.That(store.Handler).IsNotNull();
-			await Assert.That(store.Effects.Last().Kind).IsEqualTo(EffectKind.Store).Because("the check has no statement without it");
-			await Assert.That(store.Effects.Count(e => e.Kind is EffectKind.Store)).IsEqualTo(1);
-			await Assert.That(lifted.Blocks.Single(b => b.Handler is null && b.Effects.Any(e => e.Kind is EffectKind.Store)).Effects.Length).IsEqualTo(1);
-		}
 	}
 
 	/// <summary>
