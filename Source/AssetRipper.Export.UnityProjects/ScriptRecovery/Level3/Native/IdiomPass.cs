@@ -155,7 +155,7 @@ internal sealed class IdiomPass
 			return test;
 		}
 		CheckExpressible(condition);
-		return BranchResolution.Choose(condition, (whenTrue, state), (whenFalse, state));
+		return ComparisonPair.TryJoin(terms, graph, condition, whenTrue, whenFalse, state) ?? BranchResolution.Choose(condition, (whenTrue, state), (whenFalse, state));
 	}
 
 	/// <summary>
