@@ -1,19 +1,19 @@
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
-using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using System.Diagnostics;
 
 namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Execution;
 
 /// <summary>
-/// Runs all recovered bodies of an assembly next to the original ones.
+/// Runs other bodies for the methods of an assembly next to the original ones.
 /// </summary>
 /// <param name="model">The game with the recovered bodies.</param>
 /// <param name="folder">The folder with the original assemblies, and with everything that they need except the class library.</param>
 /// <param name="runs">How often to run each method.</param>
-internal sealed class BodyExecution(ManagedModel model, string folder, int runs)
+/// <param name="timeLimit">The time for all runs of one method.</param>
+internal sealed class BodyExecution(ManagedModel model, string folder, int runs, TimeSpan timeLimit)
 {
 	/// <summary>
 	/// The number of methods for each result.
@@ -39,8 +39,8 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs)
 	/// Runs the methods of an assembly.
 	/// </summary>
 	/// <param name="assembly">The assembly with the recovered bodies.</param>
-	/// <param name="filter">A part of the names of the methods to run, or null for all of them.</param>
-	public void Run(AssemblyDefinition assembly, string? filter)
+	/// <param name="getBody">Gives the body that takes the place of the original one, or null for a method that stays as it is.</param>
+	public void Run(AssemblyDefinition assembly, Func<MethodDefinition, CilMethodBody?> getBody)
 	{
 		ModuleDefinition original = LoadOriginal(assembly, out _);
 		ModuleDefinition changed = LoadOriginal(assembly, out MemberMap map);
@@ -48,7 +48,7 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs)
 		List<(MethodDefinition Method, MethodDefinition Counterpart)> methods = [];
 		foreach (MethodDefinition method in assembly.Modules.SelectMany(m => m.GetAllTypes()).SelectMany(t => t.Methods))
 		{
-			if (!Level3OutputFormat.TryGetRecoveredBody(method, out _))
+			if (getBody(method) is not { } body)
 			{
 				continue;
 			}
@@ -59,7 +59,7 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs)
 			}
 			try
 			{
-				transplanter.Replace(counterpart, method.CilMethodBody!);
+				transplanter.Replace(counterpart, body);
 				methods.Add((method, counterpart));
 			}
 			catch (InvalidOperationException exception)
@@ -69,8 +69,8 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs)
 			}
 		}
 
-		ExecutionComparison comparison = new(original, changed, folder);
-		foreach ((MethodDefinition method, MethodDefinition counterpart) in methods.Where(m => filter is null || m.Method.FullName.Contains(filter, StringComparison.Ordinal)))
+		ExecutionComparison comparison = new(original, changed, folder, timeLimit);
+		foreach ((MethodDefinition method, MethodDefinition counterpart) in methods)
 		{
 			Stopwatch watch = Stopwatch.StartNew();
 			ExecutionResult result = comparison.Compare(counterpart, runs);

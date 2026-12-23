@@ -33,6 +33,7 @@ internal sealed class EngineAssemblies(EngineRewriter rewriter, string folder)
 		AssemblyLoadContext context = new(name, false);
 		context.Resolving += Resolve;
 		Assembly result = context.LoadFromStream(new MemoryStream(module));
+		Connect(result);
 		prepare.Invoke(result);
 		LoadReferences(context, result);
 		foreach (Type type in loaded.Append(result).SelectMany(GetTypes).Where(t => !t.ContainsGenericParameters))
@@ -78,7 +79,7 @@ internal sealed class EngineAssemblies(EngineRewriter rewriter, string folder)
 			return null;
 		}
 		Assembly result = context.LoadFromStream(new MemoryStream(rewriter.Read(path)));
-		result.GetType(EngineRewriter.HandlerType)?.GetField(EngineRewriter.HandlerField)!.SetValue(null, new Func<string, object?[], Type?, object?>(Answer));
+		Connect(result);
 		loaded.Add(result);
 		return result;
 	}
@@ -96,6 +97,11 @@ internal sealed class EngineAssemblies(EngineRewriter rewriter, string folder)
 		{
 			return exception.Types.OfType<Type>();
 		}
+	}
+
+	private void Connect(Assembly assembly)
+	{
+		assembly.GetType(EngineRewriter.HandlerType)?.GetField(EngineRewriter.HandlerField)!.SetValue(null, new Func<string, object?[], Type?, object?>(Answer));
 	}
 
 	private string GetPath(AssemblyName name)

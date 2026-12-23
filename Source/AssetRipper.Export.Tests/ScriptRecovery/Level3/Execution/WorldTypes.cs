@@ -17,6 +17,11 @@ internal sealed class WorldTypes
 	private readonly Dictionary<Type, Type[]> candidates = [];
 
 	/// <summary>
+	/// How many types at the start of <see cref="Arguments"/> are a mix of references, numbers and structures.
+	/// </summary>
+	public const int CommonArguments = 5;
+
+	/// <summary>
 	/// The assembly.
 	/// </summary>
 	public Assembly Assembly { get; }
@@ -25,6 +30,11 @@ internal sealed class WorldTypes
 	/// The classes with objects.
 	/// </summary>
 	public Type[] Classes { get; }
+
+	/// <summary>
+	/// The types that can be arguments of generic ones. IL2CPP compiles code for references, numbers and structures in different ways.
+	/// </summary>
+	public Type[] Arguments { get; }
 
 	/// <summary>
 	/// The static fields that code can change.
@@ -43,6 +53,9 @@ internal sealed class WorldTypes
 		// The compiler keeps delegates in fields of its own classes, which only hold what the code itself stores.
 		Type[] types = [.. assembly.GetTypes().Where(t => !t.ContainsGenericParameters && !t.Name.Contains('<', StringComparison.Ordinal) && t.Namespace is not null)];
 		Classes = [.. types.Where(t => t.IsClass && !t.IsAbstract && !t.IsSubclassOf(typeof(Delegate)) && !t.IsSubclassOf(typeof(Exception)) && !t.IsSubclassOf(typeof(Attribute)))];
+		Type[] structures = [.. types.Where(t => t.IsValueType && !t.IsByRefLike && !t.IsEnum)];
+		Type[] enums = [.. types.Where(t => t.IsEnum)];
+		Arguments = [typeof(string), typeof(int), .. structures.Where(t => GetFields(t).Length > 1).Take(1), .. Classes.Take(1), .. enums.Take(1), typeof(long), typeof(float), typeof(object), .. structures, .. Classes];
 		FieldInfo[] fields = [.. types.Where(IsInitialized).SelectMany(t => t.GetFields(Static)).Where(f => !f.IsLiteral)];
 		Variables = [.. fields.Where(f => !f.IsInitOnly)];
 		Constants = [.. fields.Where(f => f.IsInitOnly && !f.FieldType.IsValueType && f.FieldType != typeof(string))];

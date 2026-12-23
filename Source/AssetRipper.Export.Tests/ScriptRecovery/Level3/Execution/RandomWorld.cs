@@ -44,11 +44,11 @@ internal sealed class RandomWorld
 	}
 
 	/// <summary>
-	/// Fills all static fields.
+	/// Fills static fields.
 	/// </summary>
-	public void FillStaticFields()
+	public void FillStaticFields(IEnumerable<FieldInfo> fields)
 	{
-		foreach (FieldInfo field in types.Variables)
+		foreach (FieldInfo field in fields)
 		{
 			if (TryCreate(field.FieldType, 1, out object? value))
 			{

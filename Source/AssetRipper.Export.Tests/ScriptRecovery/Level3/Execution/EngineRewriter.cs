@@ -42,11 +42,26 @@ internal sealed class EngineRewriter
 	private static byte[] Rewrite(string path)
 	{
 		ModuleDefinition module = ModuleDefinition.FromFile(path);
+		if (!Rewrite(module))
+		{
+			return File.ReadAllBytes(path);
+		}
+		using MemoryStream stream = new();
+		module.Write(stream);
+		return stream.ToArray();
+	}
+
+	/// <summary>
+	/// Changes a module.
+	/// </summary>
+	/// <returns>False if the module has nothing that needs a change.</returns>
+	public static bool Rewrite(ModuleDefinition module)
+	{
 		MethodDefinition[] methods = [.. module.GetAllTypes().SelectMany(t => t.Methods).Where(IsInEngine)];
 		MethodDefinition[] finalizers = [.. module.GetAllTypes().SelectMany(t => t.Methods).Where(m => m.Name == "Finalize" && m.IsVirtual && m.CilMethodBody is not null)];
 		if (methods.Length + finalizers.Length == 0)
 		{
-			return File.ReadAllBytes(path);
+			return false;
 		}
 
 		CorLibTypeFactory core = module.CorLibTypeFactory;
@@ -70,9 +85,7 @@ internal sealed class EngineRewriter
 			finalizer.CilMethodBody = new CilMethodBody();
 			finalizer.CilMethodBody.Instructions.Add(CilOpCodes.Ret);
 		}
-		using MemoryStream stream = new();
-		module.Write(stream);
-		return stream.ToArray();
+		return true;
 	}
 
 	/// <summary>

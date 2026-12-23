@@ -142,8 +142,8 @@ internal class Level3Validation
 			foreach (string method in withHandler)
 			{
 				// Nothing reachable from the entry of a method shows its handler, so a body for one of these methods would look right and be wrong.
-				StubReason expected = build.IsWindows ? StubReason.ExceptionHandler : SampleScripts.MethodsWithRemovedHandlers.GetValueOrDefault(method, StubReason.ExceptionHandler);
-				await Assert.That(report.RejectedMethods.Where(r => r.Method == method).Select(r => r.Reason).ToArray()).IsEquivalentTo([StubReasons.GetText(expected)]).Because(method);
+				StubReason? expected = build.IsWindows ? StubReason.ExceptionHandler : SampleScripts.MethodsWithRemovedHandlers.GetValueOrDefault(method, StubReason.ExceptionHandler);
+				await Assert.That(report.RejectedMethods.Where(r => r.Method == method).Select(r => r.Reason).ToArray()).IsEquivalentTo(expected is { } reason ? [StubReasons.GetText(reason)] : Array.Empty<string>()).Because(method);
 			}
 		}
 

@@ -37,10 +37,11 @@ internal static class NumberFunctionComparison
 	};
 
 	/// <summary>
-	/// Whether a body does nothing but calculate its result from its one argument.
+	/// Whether a body does nothing but calculate its result from its one argument, without a loop that could make many rounds.
 	/// </summary>
 	public static bool IsNumberFunction(MethodDefinition method, CilMethodBody body)
 	{
+		body.Instructions.CalculateOffsets();
 		return method.Signature is { ParameterTypes: [CorLibTypeSignature parameter], ReturnType: CorLibTypeSignature result, GenericParameterCount: 0 }
 			&& GetBits(parameter) > 0 && GetBits(result) > 0 && body.ExceptionHandlers.Count == 0
 			&& body.LocalVariables.All(l => l.VariableType is CorLibTypeSignature type && GetBits(type) > 0)
@@ -63,7 +64,7 @@ internal static class NumberFunctionComparison
 		if (bits <= 32)
 		{
 			const int PartBits = 20;
-			Parallel.For(0L, 1L << Math.Max(bits - PartBits, 0), new ParallelOptions { MaxDegreeOfParallelism = Math.Max(Environment.ProcessorCount / 2, 1) }, (part, state) =>
+			Parallel.For(0L, 1L << Math.Max(bits - PartBits, 0), new ParallelOptions { MaxDegreeOfParallelism = Math.Max(Environment.ProcessorCount / 4, 1) }, (part, state) =>
 			{
 				long start = part << PartBits;
 				long end = start + (1L << Math.Min(bits, PartBits));
@@ -209,6 +210,10 @@ internal static class NumberFunctionComparison
 	{
 		CilInstruction instruction = instructions[index];
 		string mnemonic = instruction.OpCode.Mnemonic.Split('.')[0];
+		if (instruction.Operand is ICilLabel label && label.Offset <= instruction.Offset || instruction.Operand is IEnumerable<ICilLabel> labels && labels.Any(l => l.Offset <= instruction.Offset))
+		{
+			return false;
+		}
 		return mnemonic switch
 		{
 			"ldarg" => instruction.GetParameter(method.Parameters).Index >= 0,

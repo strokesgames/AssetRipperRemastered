@@ -23,6 +23,7 @@ internal sealed class ExecutableModule
 {
 	private const string HelperType = "ExecutionHelper";
 	private const int MaximumLength = 1 << 20;
+	private const int CalleeDepth = 3;
 
 	/// <summary>
 	/// The time for one run, in milliseconds. Loops that call the engine are slow.
@@ -59,6 +60,7 @@ internal sealed class ExecutableModule
 	public ExecutableModule(ModuleDefinition module, EngineAssemblies engine)
 	{
 		Engine = engine;
+		EngineRewriter.Rewrite(module);
 		int blocks = AddHelpers(module);
 		using MemoryStream stream = new();
 		module.Write(stream);
@@ -84,6 +86,31 @@ internal sealed class ExecutableModule
 	public MethodCode GetCode(string type, int index)
 	{
 		return methods[(type, index)];
+	}
+
+	/// <summary>
+	/// The static fields that a method and what it calls use, each with its type. Only those can matter, and filling all of a large
+	/// assembly for each run takes too long.
+	/// </summary>
+	public HashSet<string> FindStaticFields(string type, int index)
+	{
+		HashSet<string> result = new(StringComparer.Ordinal);
+		HashSet<(string, int)> known = [(type, index)];
+		List<(string Type, int Index)> level = [(type, index)];
+		for (int depth = 0; depth <= CalleeDepth && level.Count > 0; depth++)
+		{
+			List<(string Type, int Index)> next = [];
+			foreach ((string Type, int Index) method in level)
+			{
+				if (methods.TryGetValue(method, out MethodCode? code))
+				{
+					result.UnionWith(code.StaticFields);
+					next.AddRange(code.Callees.Where(known.Add));
+				}
+			}
+			level = next;
+		}
+		return result;
 	}
 
 	/// <summary>
@@ -163,8 +190,10 @@ internal sealed class ExecutableModule
 				if (owner.Methods[i].CilMethodBody is { } code)
 				{
 					ValueHints hints = ValueHints.Read(code);
+					string[] fields = [.. code.Instructions.Select(i => i.Operand).OfType<FieldDefinition>().Where(f => f.IsStatic).Select(f => $"{f.DeclaringType!.FullName}::{f.Name}").Distinct()];
+					(string, int)[] callees = [.. code.Instructions.SelectMany(i => FindDefinitions(i.Operand)).Select(m => (m.DeclaringType!.FullName, m.DeclaringType.Methods.IndexOf(m))).Distinct()];
 					IReadOnlyList<int> starts = Instrument(code, tick, check, probe, blocks, count);
-					methods.Add((owner.FullName, i), new MethodCode(count, starts, hints));
+					methods.Add((owner.FullName, i), new MethodCode(count, starts, hints, fields, callees));
 					count += starts.Count;
 				}
 			}
@@ -176,6 +205,21 @@ internal sealed class ExecutableModule
 		type.Methods.Add(check);
 		module.TopLevelTypes.Add(type);
 		return count;
+	}
+
+	/// <summary>
+	/// The methods of this module that an operand can mean. For a generic type, all overloads with as many parameters count.
+	/// </summary>
+	private static IEnumerable<MethodDefinition> FindDefinitions(object? operand)
+	{
+		return operand switch
+		{
+			MethodDefinition definition => [definition],
+			MethodSpecification { Method: MethodDefinition definition } => [definition],
+			MemberReference { DeclaringType: TypeSpecification { Signature: GenericInstanceTypeSignature { GenericType: TypeDefinition owner } }, Signature: MethodSignature signature } reference
+				=> owner.Methods.Where(m => m.Name == reference.Name && m.Signature!.ParameterTypes.Count == signature.ParameterTypes.Count),
+			_ => [],
+		};
 	}
 
 	/// <summary>

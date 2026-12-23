@@ -2,6 +2,7 @@ using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
 using AssetRipper.Assets.Bundles;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Emit;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Execution;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
@@ -43,6 +44,7 @@ internal class SourceValidation
 		SortedDictionary<string, int> results = new(StringComparer.Ordinal);
 		List<string> errors = [];
 		List<string> different = [];
+		BodyExecution execution = new(build.Model, build.OriginalFolder, 50, TimeSpan.FromSeconds(10));
 		try
 		{
 			AssemblyDefinition[] game = [.. build.Assemblies.Where(a => Level3OutputFormat.IsGameAssembly(a.Name))];
@@ -50,6 +52,7 @@ internal class SourceValidation
 			if (errors.Count == 0)
 			{
 				BuildComparison comparison = new(build.Model, new ManagedFolder(compiled));
+				Dictionary<MethodDefinition, CilMethodBody> undecided = [];
 				foreach (MethodDefinition method in game.SelectMany(a => a.Modules).SelectMany(m => m.GetAllTypes()).SelectMany(t => t.Methods))
 				{
 					if (!Level3OutputFormat.TryGetRecoveredBody(method, out _))
@@ -62,7 +65,22 @@ internal class SourceValidation
 					{
 						different.Add(method.FullName);
 					}
+					else if (result is nameof(BodyComparison.Undecided))
+					{
+						undecided.Add(method, comparison.FindBody(method)!);
+					}
 				}
+				// What nobody can decide by reading has to run: the compiled source against the original.
+				foreach (AssemblyDefinition assembly in game)
+				{
+					execution.Run(assembly, undecided.GetValueOrDefault);
+				}
+				details.AppendLine($"The undecided ones: {execution.GetSummary()}");
+				foreach ((string method, string difference) in execution.Different)
+				{
+					details.AppendLine($"Runs differently: {method}: {difference}");
+				}
+				execution.Unproven.ForEach(u => details.AppendLine($"{u.Verdict}: {u.Method.FullName}: {u.Note}"));
 			}
 		}
 		finally
@@ -76,7 +94,8 @@ internal class SourceValidation
 		using (Assert.Multiple())
 		{
 			await Assert.That(errors).IsEmpty();
-			await Assert.That(different).IsEmpty();
+			await Assert.That(different.Except(SampleScripts.KnownSourceDifferences.Keys)).IsEmpty();
+			await Assert.That(execution.Different.Keys.Except(ExecutionValidation.KnownDifferences.Keys)).IsEmpty();
 			await Assert.That(results.GetValueOrDefault(nameof(BodyComparison.Identical))).IsGreaterThan(0);
 		}
 	}

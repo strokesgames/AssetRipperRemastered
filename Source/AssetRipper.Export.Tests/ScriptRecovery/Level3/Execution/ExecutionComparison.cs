@@ -16,11 +16,12 @@ internal sealed class ExecutionComparison
 {
 	private const int Budget = 10_000;
 	private const int ExtraRuns = 10;
+	private const int MaximumInstances = 6;
 	private const BindingFlags Declared = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 
-	private static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(10);
 	private static readonly TimeSpan ExtraTimeLimit = TimeSpan.FromSeconds(2);
 
+	private readonly TimeSpan timeLimit;
 	private readonly ExecutableModule first;
 	private readonly ExecutableModule second;
 	private readonly MethodCaller caller = new();
@@ -29,8 +30,10 @@ internal sealed class ExecutionComparison
 	/// <param name="first">The first build. It is changed.</param>
 	/// <param name="second">The second build. It is changed.</param>
 	/// <param name="folder">The folder with the assemblies that the builds need and the runtime does not have.</param>
-	public ExecutionComparison(ModuleDefinition first, ModuleDefinition second, string folder)
+	/// <param name="timeLimit">The time for all runs of one method.</param>
+	public ExecutionComparison(ModuleDefinition first, ModuleDefinition second, string folder, TimeSpan timeLimit)
 	{
+		this.timeLimit = timeLimit;
 		EngineRewriter rewriter = new();
 		this.first = new ExecutableModule(first, new EngineAssemblies(rewriter, folder));
 		this.second = new ExecutableModule(second, new EngineAssemblies(rewriter, folder));
@@ -48,11 +51,13 @@ internal sealed class ExecutionComparison
 		int index = type.Methods.IndexOf(method);
 		MethodCode[] codes = [first.GetCode(type.FullName, index), second.GetCode(type.FullName, index)];
 		ValueHints hints = codes[0].Hints.With(codes[1].Hints);
+		HashSet<string> names = [.. first.FindStaticFields(type.FullName, index), .. second.FindStaticFields(type.FullName, index)];
+		UsedFields fields = new(first.Types, second.Types, names);
 		first.ClearReached();
 		second.ClearReached();
 		(MethodBase A, MethodBase B)[] instances = [.. FindInstances(method, index)];
 		Stopwatch watch = Stopwatch.StartNew();
-		for (int seed = 0; seed < runs * ExtraRuns && (seed < runs || result.Verdict is ExecutionVerdict.PartlyTheSame or ExecutionVerdict.AlwaysThrows) && result.Difference is null && watch.Elapsed < (seed < runs ? TimeLimit : ExtraTimeLimit); seed++)
+		for (int seed = 0; seed < runs * ExtraRuns && (seed < runs || result.Verdict is ExecutionVerdict.PartlyTheSame or ExecutionVerdict.AlwaysThrows) && result.Difference is null && watch.Elapsed < (seed < runs ? timeLimit : ExtraTimeLimit); seed++)
 		{
 			foreach ((MethodBase a, MethodBase b) in instances)
 			{
@@ -62,7 +67,7 @@ internal sealed class ExecutionComparison
 				}
 				try
 				{
-					Run(a, b, hints, seed, result);
+					Run(a, b, hints, fields, seed, result);
 				}
 				catch (OutOfMemoryException)
 				{
@@ -75,12 +80,12 @@ internal sealed class ExecutionComparison
 		return result;
 	}
 
-	private void Run(MethodBase a, MethodBase b, ValueHints hints, int seed, ExecutionResult result)
+	private void Run(MethodBase a, MethodBase b, ValueHints hints, UsedFields fields, int seed, ExecutionResult result)
 	{
 		RandomWorld x = new(first.Types, hints, seed);
 		RandomWorld y = new(second.Types, hints, seed);
-		if (!TryPrepare(x, a, out object? firstTarget, out object?[] firstArguments, out object? firstReplacement)
-			|| !TryPrepare(y, b, out object? secondTarget, out object?[] secondArguments, out object? secondReplacement))
+		if (!TryPrepare(x, a, fields.FirstVariables, out object? firstTarget, out object?[] firstArguments, out object? firstReplacement)
+			|| !TryPrepare(y, b, fields.SecondVariables, out object? secondTarget, out object?[] secondArguments, out object? secondReplacement))
 		{
 			result.Unsupported++;
 			return;
@@ -103,11 +108,14 @@ internal sealed class ExecutionComparison
 			?? comparer.FindDifference(x.Calls.ToArray(), y.Calls.ToArray(), "calls")
 			?? comparer.FindDifference(firstTarget, secondTarget, "this")
 			?? comparer.FindDifference(firstArguments, secondArguments, "arguments")
-			?? CompareStaticFields(comparer, first.Types.Variables, second.Types.Variables)
-			?? CompareStaticFields(comparer, first.Types.Constants, second.Types.Constants);
+			?? CompareStaticFields(comparer, fields.FirstVariables, fields.SecondVariables)
+			?? CompareStaticFields(comparer, fields.FirstConstants, fields.SecondConstants);
 		if (difference is not null)
 		{
 			result.Difference = $"run {seed} of {a}: {difference}";
+			// Later methods must find the same static fields in both builds again.
+			new RandomWorld(first.Types, hints, 0).FillStaticFields(first.Types.Variables);
+			new RandomWorld(second.Types, hints, 0).FillStaticFields(second.Types.Variables);
 		}
 	}
 
@@ -129,9 +137,9 @@ internal sealed class ExecutionComparison
 		return null;
 	}
 
-	private static bool TryPrepare(RandomWorld world, MethodBase method, out object? target, out object?[] arguments, out object? replacement)
+	private static bool TryPrepare(RandomWorld world, MethodBase method, FieldInfo[] variables, out object? target, out object?[] arguments, out object? replacement)
 	{
-		world.FillStaticFields();
+		world.FillStaticFields(variables);
 		target = null;
 		replacement = null;
 		ParameterInfo[] parameters = method.GetParameters();
@@ -202,44 +210,52 @@ internal sealed class ExecutionComparison
 		}
 		int typeArguments = types[0].GetGenericArguments().Length;
 		int count = typeArguments + (methods[0].IsGenericMethodDefinition ? methods[0].GetGenericArguments().Length : 0);
-		foreach (Func<Assembly, Type?>[] arguments in GetGenericArguments(count))
+		int found = 0;
+		foreach (int[] choice in GetChoices(count, first.Types.Arguments.Length))
 		{
-			MethodBase? a = MakeInstance(types[0], typeArguments, index, [.. arguments.Select(f => f(first.Assembly))]);
-			MethodBase? b = MakeInstance(types[1], typeArguments, index, [.. arguments.Select(f => f(second.Assembly))]);
+			MethodBase? a = MakeInstance(types[0], typeArguments, index, [.. choice.Select(i => first.Types.Arguments[i])]);
+			MethodBase? b = MakeInstance(types[1], typeArguments, index, [.. choice.Select(i => second.Types.Arguments[i])]);
 			if (a is not null && b is not null)
 			{
 				yield return (a, b);
+				if (++found == MaximumInstances)
+				{
+					yield break;
+				}
 			}
 		}
 	}
 
 	/// <summary>
-	/// References, numbers and structures, which IL2CPP compiles in different ways.
+	/// Ways to choose the arguments of a generic type or method: first the same one for all parameters and neighbors in the list, then
+	/// everything, for parameters that only accept few types.
 	/// </summary>
-	private static IEnumerable<Func<Assembly, Type?>[]> GetGenericArguments(int count)
+	private static IEnumerable<int[]> GetChoices(int count, int available)
 	{
-		Func<Assembly, Type?>[] choices = [_ => typeof(string), _ => typeof(int), a => a.GetTypes().FirstOrDefault(t => t.Name == "Meter"), a => a.GetTypes().FirstOrDefault(t => t.Name == "FastWorker"), a => a.GetTypes().FirstOrDefault(t => t.Name == "Manager")];
-		for (int i = 0; i < choices.Length; i++)
+		for (int i = 0; i < Math.Min(WorldTypes.CommonArguments, available); i++)
 		{
-			yield return [.. Enumerable.Repeat(choices[i], count)];
-			if (count == 2)
+			yield return [.. Enumerable.Repeat(i, count)];
+			if (count > 1)
 			{
-				yield return [choices[i], choices[(i + 1) % choices.Length]];
+				yield return [.. Enumerable.Range(0, count).Select(j => (i + j) % Math.Min(WorldTypes.CommonArguments, available))];
+			}
+		}
+		for (int i = 0; i < available; i++)
+		{
+			for (int j = 0; j < (count > 1 ? available : 1); j++)
+			{
+				yield return [i, .. Enumerable.Repeat(j, count - 1)];
 			}
 		}
 	}
 
-	private static MethodBase? MakeInstance(Type type, int typeArguments, int index, Type?[] arguments)
+	private static MethodBase? MakeInstance(Type type, int typeArguments, int index, Type[] arguments)
 	{
-		if (arguments.Contains(null))
-		{
-			return null;
-		}
 		try
 		{
-			Type instance = typeArguments == 0 ? type : type.MakeGenericType([.. arguments.Take(typeArguments)!]);
+			Type instance = typeArguments == 0 ? type : type.MakeGenericType([.. arguments.Take(typeArguments)]);
 			MethodBase method = GetMethods(instance)[index];
-			return method.IsGenericMethodDefinition ? ((MethodInfo)method).MakeGenericMethod([.. arguments.Skip(typeArguments)!]) : method;
+			return method.IsGenericMethodDefinition ? ((MethodInfo)method).MakeGenericMethod([.. arguments.Skip(typeArguments)]) : method;
 		}
 		catch (Exception exception) when (exception is ArgumentException or TypeLoadException)
 		{

@@ -57,6 +57,8 @@ internal class ExecutionComparisonTests
 				public void Reference(ref int x, ref int y, out Meter z) { z = default; REFERENCE }
 				public ref int Place(bool x) { PLACE }
 				public T Generic<T>(T x, bool y) { return y ? x : default; }
+				public int Constrained<T>(T x) where T : Unit { return x.count; }
+				public U Table<T, U>(Dictionary<T, U> x, T y) where T : class, IComparable where U : struct, IFormattable { CONSTRAINED }
 			}
 			public class Worker : Unit
 			{
@@ -156,15 +158,27 @@ internal class ExecutionComparisonTests
 	}
 
 	[Test]
-	public async Task GenericMethodsRunWithReferencesAndNumbers()
+	[Arguments("Generic", 4)]
+	[Arguments("Constrained", 1)]
+	[Arguments("Table", 2)]
+	public async Task GenericMethodsRunWithTypesThatFit(string name, int instances)
 	{
-		ExecutionResult result = await Compare("RUN", "return 0;", "return 0;", "Generic");
+		const string Code = "return x.TryGetValue(y, out U z) ? z : default;";
+		ExecutionResult result = await Compare("CONSTRAINED", Code, Code, name);
 
 		using (Assert.Multiple())
 		{
 			await Assert.That(result.Verdict).IsEqualTo(ExecutionVerdict.TheSame);
-			await Assert.That(result.Finished).IsGreaterThanOrEqualTo(2 * Runs);
+			await Assert.That(result.Finished).IsGreaterThanOrEqualTo(instances * Runs);
 		}
+	}
+
+	[Test]
+	public async Task AMistakeInAGenericMethodIsNoticed()
+	{
+		ExecutionResult result = await Compare("CONSTRAINED", "return x.TryGetValue(y, out U z) ? z : default;", "return x[y];", "Table");
+
+		await Assert.That(result.Difference).IsNotNull();
 	}
 
 	/// <summary>
@@ -188,7 +202,7 @@ internal class ExecutionComparisonTests
 			ModuleDefinition other = ModuleDefinition.FromFile(Path.Combine(folder, "after", "Sample.dll"));
 			MethodDefinition method = Find(changed, name);
 			new BodyTransplanter(changed).Replace(method, Find(other, name).CilMethodBody!);
-			return new ExecutionComparison(original, changed, engine).Compare(method, Runs);
+			return new ExecutionComparison(original, changed, engine, TimeSpan.FromSeconds(10)).Compare(method, Runs);
 		}
 		finally
 		{
@@ -216,17 +230,19 @@ internal class ExecutionComparisonTests
 		string result = type == "float" ? "int" : type == "short" ? "int" : type;
 		try
 		{
-			string source = $"public class C {{ public int state; public {result} A({type} x) {{ return unchecked({before}); }} public {result} B({type} x) {{ return unchecked({after}); }} public {result} D({type} x) {{ return ({result})(x + state); }} }}";
+			string source = $"public class C {{ public int state; public {result} A({type} x) {{ return unchecked({before}); }} public {result} B({type} x) {{ return unchecked({after}); }} public {result} D({type} x) {{ return ({result})(x + state); }} public {result} E({type} x) {{ {result} s = 0; for ({type} i = 0; i < x; i++) {{ s++; }} return s; }} }}";
 			await Assert.That(await SourceCompiler.Compile(source, [Path.Combine(runtime, "System.Runtime.dll"), Path.Combine(runtime, "System.Private.CoreLib.dll")], folder, "Sample")).IsEmpty();
 			ModuleDefinition module = ModuleDefinition.FromFile(Path.Combine(folder, "Sample.dll"));
 			MethodDefinition a = Find(module, "A");
 			MethodDefinition b = Find(module, "B");
 			MethodDefinition d = Find(module, "D");
+			MethodDefinition e = Find(module, "E");
 			using (Assert.Multiple())
 			{
 				await Assert.That(NumberFunctionComparison.IsNumberFunction(a, a.CilMethodBody!)).IsTrue();
 				await Assert.That(NumberFunctionComparison.IsNumberFunction(b, b.CilMethodBody!)).IsTrue();
 				await Assert.That(NumberFunctionComparison.IsNumberFunction(d, d.CilMethodBody!)).IsFalse();
+				await Assert.That(NumberFunctionComparison.IsNumberFunction(e, e.CilMethodBody!)).IsFalse();
 				await Assert.That(NumberFunctionComparison.FindDifference(a, a.CilMethodBody!, b.CilMethodBody!) is null).IsEqualTo(isSame);
 			}
 		}
@@ -238,7 +254,7 @@ internal class ExecutionComparisonTests
 
 	private static string GetSource(string part, string code)
 	{
-		(string Name, string Code)[] parts = [("RUN", "return 0;"), ("REFERENCE", ""), ("ADD", ""), ("PLACE", "return ref count;")];
+		(string Name, string Code)[] parts = [("RUN", "return 0;"), ("REFERENCE", ""), ("ADD", ""), ("PLACE", "return ref count;"), ("CONSTRAINED", "return default;")];
 		return parts.Aggregate(Source, (s, p) => s.Replace(p.Name, p.Name == part ? code : p.Code, StringComparison.Ordinal));
 	}
 
