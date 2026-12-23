@@ -115,6 +115,11 @@ internal sealed class InlinedCallFinder
 		{
 			HiddenMember place = open.Count > 0 ? open.Dequeue() : places.Current;
 			InlinedCode? code = FindBest(method, search, rules, place);
+			if (code is not null && IsReadLater(method, code))
+			{
+				// Only a call that explains the other blocks, too, can have the variable.
+				code = null;
+			}
 			// A getter only explains the value, but a method that leaves everything else as it is does not say more than that.
 			if ((code is null || code.Start == code.End) && FindBestRegion(method, search, rules, place) is { } region
 				&& (code is null || region.BlockCount > 1 || HiddenMember.FindAll(model, rules, region.Method).Count() + 1 < HiddenMember.FindAll(model, rules, method).Count()))
@@ -131,7 +136,7 @@ internal sealed class InlinedCallFinder
 			}
 			foreach (HiddenMember next in open.TakeWhile(h => h.Block == code.Block))
 			{
-				if (FindBest(method, search, rules, next) is { } larger && larger.IsAround(code))
+				if (FindBest(method, search, rules, next) is { } larger && larger.IsAround(code) && !IsReadLater(method, larger))
 				{
 					code = larger;
 				}
@@ -183,7 +188,24 @@ internal sealed class InlinedCallFinder
 
 	private LiftedMethod? Replace(LiftedMethod method, InlinedCallSearch search, EmissionRules rules, HiddenMember hidden)
 	{
-		return FindBest(method, search, rules, hidden) is { } code ? CallInsertion.Insert(method, code) : FindBestRegion(method, search, rules, hidden)?.Method;
+		return FindBest(method, search, rules, hidden) is { } code && !IsReadLater(method, code) ? CallInsertion.Insert(method, code) : FindBestRegion(method, search, rules, hidden)?.Method;
+	}
+
+	/// <summary>
+	/// Whether another block reads what the code has left in a variable of the callee. Nobody has the variable after a call.
+	/// </summary>
+	private static bool IsReadLater(LiftedMethod method, InlinedCode code)
+	{
+		HashSet<int> variables = [.. code.Frames.SelectMany(f => f.Variables)];
+		return variables.Count > 0 && method.Blocks.Any(b => b.Index != code.Block && IsReadFirst(b));
+
+		bool IsReadFirst(LiftedBlock block)
+		{
+			Term memory = method.Terms.Memory(block.Index, 0);
+			IEnumerable<Term> values = block.Effects.SelectMany(e => e.Arguments).Concat(block.Exit.Edges.SelectMany(e => e.Arguments));
+			return (block.Exit.Value is null ? values : values.Append(block.Exit.Value)).Any(v => v.Contains(TermContents.Load)
+				&& TermSearch.Exists(v, t => t.Kind is TermKind.Load && t.Arguments[0] == memory && VariableUse.FindVariable(t.Arguments[1]) is { } variable && variables.Contains(variable)));
+		}
 	}
 
 	/// <summary>

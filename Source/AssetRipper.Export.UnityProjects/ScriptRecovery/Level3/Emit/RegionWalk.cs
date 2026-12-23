@@ -17,10 +17,12 @@ internal sealed class RegionWalk
 	private readonly TermFactory terms;
 	private readonly PathConditions conditions;
 	private readonly int start;
+	private readonly bool hasVariables;
 	private readonly EffectRecorder recorder;
 	private EffectRecorder original;
 	private readonly HashSet<int> passed;
 	private readonly List<RegionWalk> stops = [];
+	private readonly Dictionary<Term, Term> variableLoads = [];
 	private TermSubstitution values;
 
 	/// <summary>
@@ -53,6 +55,7 @@ internal sealed class RegionWalk
 		passed = [];
 		this.reads = reads;
 		this.start = start;
+		hasVariables = !method.Variables.IsEmpty;
 		this.conditions = conditions;
 		terms = method.Terms;
 		values = new TermSubstitution(terms);
@@ -67,6 +70,7 @@ internal sealed class RegionWalk
 	private RegionWalk(RegionWalk other)
 	{
 		reads = other.reads;
+		hasVariables = other.hasVariables;
 		terms = other.terms;
 		conditions = other.conditions;
 		recorder = other.recorder;
@@ -134,11 +138,13 @@ internal sealed class RegionWalk
 	}
 
 	/// <summary>
-	/// A value of the block in the terms of the block where the walk began.
+	/// A value of the block in the terms of the block where the walk began. What is in a variable is read as early as possible, because the
+	/// callee does the same.
 	/// </summary>
 	public Term Substitute(Term term)
 	{
-		return values.Apply(term);
+		Term value = values.Apply(term);
+		return hasVariables ? recorder.ReadVariablesEarly(value, variableLoads) : value;
 	}
 
 	/// <summary>
@@ -180,7 +186,7 @@ internal sealed class RegionWalk
 	{
 		return effect.Kind switch
 		{
-			EffectKind.NullCheck => recorder.KnownNonNull.Contains(values.Apply(effect.Arguments[0])) || conditions.IsNotNull(values.Apply(effect.Arguments[0])),
+			EffectKind.NullCheck => recorder.KnownNonNull.Contains(Substitute(effect.Arguments[0])) || conditions.IsNotNull(Substitute(effect.Arguments[0])),
 			EffectKind.ClassInitialization => recorder.InitializedClasses.Contains(effect.Type!),
 			_ => false,
 		};
@@ -199,7 +205,7 @@ internal sealed class RegionWalk
 
 	private void Repeat(Effect effect)
 	{
-		ImmutableArray<Term> arguments = [.. effect.Arguments.Select(values.Apply)];
+		ImmutableArray<Term> arguments = [.. effect.Arguments.Select(Substitute)];
 		Term? result = EffectRepetition.Repeat(original, effect, effect.Arguments);
 		Term? here = EffectRepetition.Repeat(recorder, effect, arguments);
 		if (result is not null && here is not null)

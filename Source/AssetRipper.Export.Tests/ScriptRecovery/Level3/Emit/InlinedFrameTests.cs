@@ -319,6 +319,46 @@ internal class InlinedFrameTests
 	}
 
 	/// <summary>
+	/// <c>ReadPlace(out Point point); Rest(); return mode == 0 ? point.X : 0;</c>, where the variable is read in another block, behind a call
+	/// that cannot have changed it.
+	/// </summary>
+	[Test]
+	public async Task AVariableKeepsItsValueInTheNextBlocks()
+	{
+		ManagedMethod rest = fixture.AddMethod(mover.Definition!, "Rest", Public, null);
+		ManagedMethod report = fixture.AddMethod(mover.Definition!, "Report", Public, Game.Int32, Game.Int32);
+		fixture.Meanings[report] = new CalleeMeaning(Create(report, 0, false, x));
+		ManagedMethod run = fixture.AddMethod("Run", Game.Int32, mover, Game.Int32);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Print(Create(run, 1, true, x))).IsEqualTo("return P_0.Report(P_1);");
+			await Assert.That(fixture.FindReason(Create(run, 1, true, y))).IsNotNull().Because("it returns another part");
+		}
+
+		LiftedMethod Create(ManagedMethod method, int self, bool isChecked, ManagedField part)
+		{
+			TermFactory terms = new(EngineLimits.Default);
+			Term address = terms.VariableAddress(0, Game.Point);
+			ImmutableArray<Term> nonNull = EntryFacts.GetNonNull(method, terms);
+			EffectRecorder start = new(terms, 0, nonNull, []);
+			if (isChecked)
+			{
+				start.CheckNotNull(0, terms.Argument(self, mover));
+			}
+			start.Call(0, readPlace, [terms.Argument(self, mover), address]);
+			start.Call(0, rest, [terms.Argument(self, mover)]);
+			EffectRecorder next = new(terms, 1, nonNull, []);
+			return new LiftedMethod(method, terms, [new FrameVariable(0, Game.Point)],
+			[
+				new LiftedBlock(0, 0, [], nonNull, [], [.. start.Effects], BlockExit.Branch(terms.IsZero(terms.Argument(self + 1, Game.Int32)), new BlockEdge(1, []), new BlockEdge(2, []))),
+				new LiftedBlock(1, 1, [], nonNull, [], [], BlockExit.Return(next.Load(terms.FieldAddress(address, part), Game.Int32))),
+				new LiftedBlock(2, 2, [], nonNull, [], [], BlockExit.Return(terms.Constant(0, 32))),
+			], layout);
+		}
+	}
+
+	/// <summary>
 	/// While a method runs, a method that it calls cannot have the same variable.
 	/// </summary>
 	[Test]

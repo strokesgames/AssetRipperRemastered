@@ -35,6 +35,7 @@ internal sealed class CalleeReplay
 	private readonly PathConditions conditions;
 	private readonly Func<Term, bool> decide;
 	private readonly ICalleeFrames? frames;
+	private readonly Dictionary<Term, Term> variableLoads = [];
 	private readonly HashSet<int> active = [];
 	private int blockCount;
 
@@ -152,10 +153,10 @@ internal sealed class CalleeReplay
 			BlockExit exit = block.Exit;
 			if (ChooseEdge(exit, transfer) is not { } edge)
 			{
-				value = exit.Value is null ? null : transfer.Get(exit.Value);
+				value = exit.Value is null ? null : Translate(transfer, exit.Value);
 				return exit.Kind is not BlockExitKind.Return && IsVisiblyChanged(places) ? null : exit.Kind;
 			}
-			parameters = [.. edge.Arguments.Select(transfer.Get)];
+			parameters = [.. edge.Arguments.Select(a => Translate(transfer, a))];
 			block = method.Blocks[edge.Target];
 		}
 		throw new StubException(StubReason.WorkLimit);
@@ -174,7 +175,7 @@ internal sealed class CalleeReplay
 			Effect effect = block.Effects[i];
 			if (effect.Kind is EffectKind.Store && FindPlace(callee, places, effect.Arguments[0]) is { } target)
 			{
-				if (!target.Place.TryStore(target.Path, transfer.Get(effect.Arguments[1])))
+				if (!target.Place.TryStore(target.Path, Translate(transfer, effect.Arguments[1])))
 				{
 					return null;
 				}
@@ -189,7 +190,7 @@ internal sealed class CalleeReplay
 				{
 					return null;
 				}
-				ImmutableArray<Term> arguments = [.. effect.Arguments.Select((a, n) => innerPlaces.ContainsKey(n) ? a : transfer.Get(a))];
+				ImmutableArray<Term> arguments = [.. effect.Arguments.Select((a, n) => innerPlaces.ContainsKey(n) ? a : Translate(transfer, a))];
 				ManagedMethod caller = callee.Method.Method;
 				BlockExitKind? ending = Run(inner, arguments, innerPlaces, t => t == effect.Method!.Owner && EmissionRules.GetInitializedClass(caller, effect.Method) is null, depth + 1, out result);
 				if (ending is not BlockExitKind.Return)
@@ -200,7 +201,7 @@ internal sealed class CalleeReplay
 			}
 			else
 			{
-				result = EffectRepetition.Repeat(recorder, effect, [.. effect.Arguments.Select(transfer.Get)]);
+				result = EffectRepetition.Repeat(recorder, effect, [.. effect.Arguments.Select(a => Translate(transfer, a))]);
 			}
 			if (IsVisiblyChanged(places) && recorder.Effects.Skip(count).Any(e => e.CanThrow))
 			{
@@ -222,6 +223,19 @@ internal sealed class CalleeReplay
 	private bool IsVisiblyChanged(IReadOnlyDictionary<int, StructurePlace> places)
 	{
 		return recorder.Way is not null && places.Values.Any(p => p.IsVisiblyChanged);
+	}
+
+	/// <summary>
+	/// A value of the callee in the terms of the caller.
+	/// </summary>
+	/// <remarks>
+	/// Another block of the callee does not know that the calls before it could not change a variable, so it reads the variable later than
+	/// the caller does.
+	/// </remarks>
+	private Term Translate(TermTransfer transfer, Term term)
+	{
+		Term value = transfer.Get(term);
+		return frames is null ? value : recorder.ReadVariablesEarly(value, variableLoads);
 	}
 
 	private void SetMemory(TermTransfer transfer, CalleeMeaning callee, IReadOnlyDictionary<int, StructurePlace> places, LiftedBlock block, int position)
@@ -278,8 +292,8 @@ internal sealed class CalleeReplay
 
 	private bool FactsHold(LiftedBlock block, TermTransfer transfer, Predicate<ManagedType> isInitialized)
 	{
-		return block.KnownNonNull.Select(transfer.Get).All(r => recorder.KnownNonNull.Contains(r) || conditions.IsNotNull(r))
-			&& block.KnownConditions.Select(transfer.Get).All(c => recorder.RefutedConditions.Contains(terms.Not(c)) || conditions.Apply(c) == terms.True)
+		return block.KnownNonNull.Select(r => Translate(transfer, r)).All(r => recorder.KnownNonNull.Contains(r) || conditions.IsNotNull(r))
+			&& block.KnownConditions.Select(c => Translate(transfer, c)).All(c => recorder.RefutedConditions.Contains(terms.Not(c)) || conditions.Apply(c) == terms.True)
 			&& block.InitializedClasses.All(t => recorder.InitializedClasses.Contains(t) || isInitialized(t));
 	}
 
@@ -290,9 +304,9 @@ internal sealed class CalleeReplay
 			case BlockExitKind.Jump:
 				return exit.Edges[0];
 			case BlockExitKind.Branch:
-				return exit.Edges[decide(transfer.Get(exit.Value!)) ? 0 : 1];
+				return exit.Edges[decide(Translate(transfer, exit.Value!)) ? 0 : 1];
 			case BlockExitKind.Switch:
-				Term index = transfer.Get(exit.Value!);
+				Term index = Translate(transfer, exit.Value!);
 				for (int i = 0; i < exit.Edges.Length - 1; i++)
 				{
 					if (decide(terms.Equal(index, terms.Constant((UInt128)i, index.Width))))
