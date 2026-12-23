@@ -190,7 +190,7 @@ internal sealed class CodeCopies
 			{
 				ulong a = first.IPRelativeMemoryAddress;
 				ulong b = second.IPRelativeMemoryAddress;
-				return a == b || (first.MemorySize is MemorySize.UInt8 or MemorySize.Int8 && IsSameFlag(a, b));
+				return first.MemorySize is MemorySize.UInt8 or MemorySize.Int8 ? IsSameFlag(a, b) : a == b;
 			}
 			return first.MemoryBase == second.MemoryBase && first.MemoryIndex == second.MemoryIndex && first.MemoryIndexScale == second.MemoryIndexScale
 				&& first.MemoryDisplacement64 == second.MemoryDisplacement64 && first.MemorySize == second.MemorySize;
@@ -199,9 +199,12 @@ internal sealed class CodeCopies
 		/// <summary>
 		/// Whether two variables of one byte always take the place of each other.
 		/// </summary>
+		/// <remarks>
+		/// It has to see variables that both functions share too, because one of them could read the shared variable and write another one.
+		/// </remarks>
 		private bool IsSameFlag(ulong a, ulong b)
 		{
-			if (owner.services.Image.IsReadOnly(a, 1) || owner.services.Image.IsReadOnly(b, 1))
+			if (a != b && (owner.services.Image.IsReadOnly(a, 1) || owner.services.Image.IsReadOnly(b, 1)))
 			{
 				return false;
 			}

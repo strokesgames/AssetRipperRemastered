@@ -60,10 +60,13 @@ internal class CodeCopiesTests
 	/// The code reads one variable and writes another one, where the method uses the same one twice.
 	/// </summary>
 	[Test]
-	public async Task AFlagCannotStandForTwo()
+	[Arguments(Flag + 1, Flag + 2)]
+	[Arguments(Flag, Flag + 1)]
+	[Arguments(Flag + 1, Flag)]
+	public async Task AFlagCannotStandForTwo(ulong read, ulong written)
 	{
 		AddFunction(Method, c => Assemble(c, Flag, Callee, 5));
-		AddFunction(Copy, c => Assemble(c, Flag + 1, Callee, 5, 0x10, Flag + 2));
+		AddFunction(Copy, c => Assemble(c, read, Callee, 5, 0x10, written));
 
 		await Assert.That(Find()).IsEmpty();
 	}
