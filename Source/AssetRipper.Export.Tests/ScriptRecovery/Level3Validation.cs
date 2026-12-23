@@ -25,7 +25,7 @@ internal class Level3Validation
 	/// <summary>
 	/// The recovered methods that the comparison cannot decide.
 	/// </summary>
-	private static readonly ReviewedBody[] ReviewedBodies =
+	internal static readonly ReviewedBody[] ReviewedBodies =
 	[
 		new("System.Void TMPro.Examples.Benchmark02::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1"),
 		new("System.Void TMPro.Examples.TextMeshSpawner::Start()", OverlappingFields, "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1"),
@@ -39,15 +39,6 @@ internal class Level3Validation
 		new("System.Boolean TMPro.Examples.Benchmark01_UGUI+<Start>d__10::MoveNext()", DivisionByConstant, "2022.3.62f3 Windows"),
 		new("System.Void Corpus.GameController::LateUpdate()", "it has the sums of Vector3.Lerp with a constructor that the comparison does not look into", "6000.3.1f1"),
 		new("System.Void Corpus.Core.Inventory::OnValidate()", "a number that is less than 2 and not less than 1 is 1", "6000.0.79f1", "6000.3.1f1"),
-	];
-
-	/// <summary>
-	/// The methods of the corpus project with exception handlers. Nothing reachable from the entry of a method shows its handler, so a
-	/// body for one of them would look right and be wrong.
-	/// </summary>
-	private static readonly string[] MethodsWithHandlers =
-	[
-		"Corpus.Core.Inventory::CountOf", "Corpus.Core.MathUtil::Join", "Corpus.Core.MathUtil::SafeDivide", "Corpus.GameController::ClearSpawned", "Corpus.StartupConfig::.cctor",
 	];
 
 	/// <summary>
@@ -73,9 +64,16 @@ internal class Level3Validation
 		StringBuilder details = new();
 		SortedDictionary<string, SortedDictionary<string, int>> byPattern = new(StringComparer.Ordinal);
 		ComparisonGate gate = new();
-		foreach (MethodDefinition method in build.Assemblies.Where(a => Level3OutputFormat.IsGameAssembly(a.Name)).SelectMany(GetMethods))
+		MethodDefinition[] methods = [.. build.Assemblies.Where(a => Level3OutputFormat.IsGameAssembly(a.Name)).SelectMany(GetMethods)];
+		bool isSample = methods.Any(m => m.DeclaringType?.Namespace == SampleScripts.Namespace);
+		List<string> withHandler = [];
+		foreach (MethodDefinition method in methods)
 		{
 			CilMethodBody? original = build.FindOriginal(method);
+			if (original is { ExceptionHandlers.Count: > 0 })
+			{
+				withHandler.Add(Level3OutputFormat.Describe(method));
+			}
 			if (!Level3OutputFormat.TryGetRecoveredBody(method, out Level3OutputFormat.RecoveredBody? body))
 			{
 				if (method.CilMethodBody is not null && original is { Instructions.Count: <= 3 })
@@ -126,14 +124,23 @@ internal class Level3Validation
 		using (Assert.Multiple())
 		{
 			await Assert.That(report.EngineAvailable).IsTrue().Because(report.EngineNote ?? "");
-			string name = ReviewedBody.GetBuildName(build.Version, build.IsWindows);
-			await Assert.That(gate.FindProblems(ReviewedBodies.Where(b => b.Builds.Contains(name)).Select(b => b.Method))).IsEmpty();
-			await Assert.That(report.RefusedBodies).IsEmpty().Because("a body of the pattern matcher that is refused is a body that was recovered before");
-			await Assert.That(report.MethodsByConfidence.Where(p => p.Key is not RecoveryConfidence.Stub).Sum(p => p.Value)).IsGreaterThanOrEqualTo(ExpectedCounts.GetValueOrDefault((build.Version, build.IsWindows)));
-			foreach (string method in MethodsWithHandlers)
+			if (isSample)
 			{
-				// Clang removes the handler of a division, because it assumes that divisions never fail. So the division itself stops that method.
-				StubReason expected = !build.IsWindows && method.EndsWith("::SafeDivide", StringComparison.Ordinal) ? StubReason.UnprovenDivision : StubReason.ExceptionHandler;
+				// ExecutionValidation runs the bodies that are undecided here.
+				await Assert.That(gate.DifferentMethods.Except(SampleScripts.KnownDifferences.Keys)).IsEmpty();
+			}
+			else
+			{
+				string name = ReviewedBody.GetBuildName(build.Version, build.IsWindows);
+				await Assert.That(gate.FindProblems(ReviewedBodies.Where(b => b.Builds.Contains(name)).Select(b => b.Method))).IsEmpty();
+				await Assert.That(report.RefusedBodies).IsEmpty().Because("a body of the pattern matcher that is refused is a body that was recovered before");
+			}
+			await Assert.That(report.MethodsByConfidence.Where(p => p.Key is not RecoveryConfidence.Stub).Sum(p => p.Value)).IsGreaterThanOrEqualTo((isSample ? SampleScripts.ExpectedCounts : ExpectedCounts).GetValueOrDefault((build.Version, build.IsWindows)));
+			await Assert.That(withHandler).IsNotEmpty();
+			foreach (string method in withHandler)
+			{
+				// Nothing reachable from the entry of a method shows its handler, so a body for one of these methods would look right and be wrong.
+				StubReason expected = build.IsWindows ? StubReason.ExceptionHandler : SampleScripts.MethodsWithRemovedHandlers.GetValueOrDefault(method, StubReason.ExceptionHandler);
 				await Assert.That(report.RejectedMethods.Where(r => r.Method == method).Select(r => r.Reason).ToArray()).IsEquivalentTo([StubReasons.GetText(expected)]).Because(method);
 			}
 		}

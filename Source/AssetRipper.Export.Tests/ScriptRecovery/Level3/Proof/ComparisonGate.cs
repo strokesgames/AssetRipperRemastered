@@ -16,6 +16,11 @@ internal sealed class ComparisonGate
 	private readonly SortedDictionary<BodyComparison, int> counts = [];
 
 	/// <summary>
+	/// The methods whose bodies are different.
+	/// </summary>
+	public IEnumerable<string> DifferentMethods => different.Keys;
+
+	/// <summary>
 	/// Adds the result for a method.
 	/// </summary>
 	public void Add(string method, BodyComparison result, string? detail)
