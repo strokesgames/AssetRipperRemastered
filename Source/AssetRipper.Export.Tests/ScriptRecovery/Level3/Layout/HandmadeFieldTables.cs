@@ -10,6 +10,7 @@ internal sealed class HandmadeFieldTables : IFieldTables
 {
 	private readonly Dictionary<FieldDefinition, int> offsets = [];
 	private readonly Dictionary<TypeDefinition, int> sizes = [];
+	private readonly HashSet<FieldDefinition> threadLocal = [];
 
 	/// <summary>
 	/// Gives the fields of a type their offsets, in the order of the fields. A negative number stands for none.
@@ -35,9 +36,22 @@ internal sealed class HandmadeFieldTables : IFieldTables
 		return this;
 	}
 
+	/// <summary>
+	/// Puts a static field into thread-local storage.
+	/// </summary>
+	public void SetThreadLocal(FieldDefinition field)
+	{
+		threadLocal.Add(field);
+	}
+
 	public int? GetOffset(FieldDefinition field)
 	{
 		return offsets.TryGetValue(field, out int offset) ? offset : null;
+	}
+
+	public bool? IsThreadLocal(FieldDefinition field)
+	{
+		return threadLocal.Contains(field);
 	}
 
 	public int? GetSize(TypeDefinition structure)

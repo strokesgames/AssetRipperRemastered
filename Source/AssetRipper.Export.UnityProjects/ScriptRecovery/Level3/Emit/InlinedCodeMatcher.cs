@@ -257,11 +257,12 @@ internal sealed class InlinedCodeMatcher
 
 	/// <summary>
 	/// Finds the place for a call without effects: right behind the check of its object, because the call is what has caused the check,
-	/// or as late as possible.
+	/// or as late as possible. The checks right before the effect that uses the value belong to that effect, and C# computes the value
+	/// before them.
 	/// </summary>
 	private InlinedCode? FindPlace(ImmutableArray<Term> arguments, Term used)
 	{
-		InlinedCode? last = null;
+		Dictionary<int, InlinedCode> places = [];
 		for (int position = IsHere ? hidden.Effect : 0; position <= hidden.Effect; position++)
 		{
 			EffectRecorder recorder = Repeat(position);
@@ -269,15 +270,25 @@ internal sealed class InlinedCodeMatcher
 			{
 				continue;
 			}
-			last = new InlinedCode(callee, arguments, block.Index, position, position, value);
+			InlinedCode place = new(callee, arguments, block.Index, position, position, value);
+			places.Add(position, place);
 			bool isBehindCheck = callee.Method.Method.HasThis && position > 0
 				&& block.Effects[position - 1] is { Kind: EffectKind.NullCheck } check && check.Arguments[0] == arguments[0];
 			if (isBehindCheck)
 			{
-				return last;
+				return place;
 			}
 		}
-		return last;
+		if (places.Count == 0)
+		{
+			return null;
+		}
+		int last = places.Keys.Max();
+		while (places.ContainsKey(last - 1) && block.Effects[last - 1].Kind is EffectKind.NullCheck or EffectKind.ClassInitialization)
+		{
+			last--;
+		}
+		return places[last];
 	}
 
 	private BlockExitKind? Run(EffectRecorder recorder, ImmutableArray<Term> arguments, out Term? value)

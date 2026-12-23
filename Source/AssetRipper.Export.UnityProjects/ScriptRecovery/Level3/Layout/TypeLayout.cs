@@ -9,23 +9,32 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 /// Combines the offsets that the binary states with the types of the fields.
 /// </summary>
 /// <remarks>
-/// A generic type has no offsets in the binary, so neither its own fields nor what its values contain is known. A class that is
-/// derived from one still has known fields, but there may be others before them.
+/// The binary has no offsets for the instances of a generic type. <see cref="InstanceLayout"/> computes them.
 /// </remarks>
 internal sealed class TypeLayout : ITypeLayout
 {
 	private const int HeaderSize = 16;
+	private const int HeaderAlignment = 8;
 
 	private readonly ConcurrentDictionary<ManagedType, FieldMap?> structures = new();
+	private readonly ConcurrentDictionary<ManagedType, ObjectFields> parts = new();
 	private readonly ConcurrentDictionary<ManagedType, FieldMap?> objects = new();
 	private readonly ConcurrentDictionary<ManagedType, FieldMap?> statics = new();
 	private readonly ManagedModel model;
 	private readonly IFieldTables tables;
+	private readonly bool reusesPadding;
 
-	public TypeLayout(ManagedModel model, IFieldTables tables)
+	/// <param name="model">The types.</param>
+	/// <param name="tables">The offsets that the binary states.</param>
+	/// <param name="reusesPadding">
+	/// Whether the fields of a derived class can start in the padding at the end of its base class, as Clang lays them out. MSVC starts behind
+	/// it.
+	/// </param>
+	public TypeLayout(ManagedModel model, IFieldTables tables, bool reusesPadding)
 	{
 		this.model = model;
 		this.tables = tables;
+		this.reusesPadding = reusesPadding;
 	}
 
 	/// <inheritdoc/>
@@ -34,7 +43,8 @@ internal sealed class TypeLayout : ITypeLayout
 		return type.Kind switch
 		{
 			ManagedTypeKind.Void or ManagedTypeKind.GenericParameter => null,
-			ManagedTypeKind.Struct => IsGeneric(type) ? null : tables.GetSize(type.Definition!),
+			ManagedTypeKind.Struct when IsGeneric(type) => structures.GetOrAdd(type, MapStructure) is { } map ? InstanceLayout.GetSize(map.Leaves) : null,
+			ManagedTypeKind.Struct => tables.GetSize(type.Definition!),
 			_ => type.Width / 8,
 		};
 	}
@@ -53,7 +63,7 @@ internal sealed class TypeLayout : ITypeLayout
 	/// <inheritdoc/>
 	public ImmutableArray<LayoutLeaf>? FindInstanceLeaves(ManagedType type, int offset, int size)
 	{
-		return type.Kind is ManagedTypeKind.Reference && type.Definition is { IsInterface: false }
+		return type.Kind is ManagedTypeKind.Reference && type.ElementType is null && type.Definition is not { IsInterface: true }
 			? objects.GetOrAdd(type, MapObject)?.Find(offset, size)
 			: null;
 	}
@@ -61,14 +71,19 @@ internal sealed class TypeLayout : ITypeLayout
 	/// <inheritdoc/>
 	public ImmutableArray<LayoutLeaf>? FindStaticLeaves(ManagedType type, int offset, int size)
 	{
-		return type.Definition is not null && !IsGeneric(type)
+		return type.Definition is not null
 			? statics.GetOrAdd(type, MapStatics)?.Find(offset, size)
 			: null;
 	}
 
 	private FieldMap? MapStructure(ManagedType type)
 	{
-		if (IsGeneric(type) || type.HasExplicitLayout || tables.GetSize(type.Definition!) is not { } size)
+		if (IsGeneric(type))
+		{
+			List<LayoutLeaf> computed = [];
+			return !type.HasGenericParameters && InstanceLayout.Place(this, computed, [], GetInstanceFields(type), 0) is not null ? FieldMap.Create(computed, true, (0, InstanceLayout.GetSize([.. computed]))) : null;
+		}
+		if (type.HasExplicitLayout || tables.GetSize(type.Definition!) is not { } size)
 		{
 			return null;
 		}
@@ -85,26 +100,78 @@ internal sealed class TypeLayout : ITypeLayout
 
 	private FieldMap? MapObject(ManagedType type)
 	{
-		List<LayoutLeaf> leaves = [];
-		List<(int, int)> structureFields = [];
-		bool isComplete = true;
-		for (ManagedType? current = type; current is not null; current = model.GetBaseType(current))
-		{
-			if (current.HasExplicitLayout)
-			{
-				return null;
-			}
-			isComplete &= !IsGeneric(current) && AddLeaves(leaves, structureFields, current, false, HeaderSize);
-		}
-		return FieldMap.Create(leaves, isComplete, [.. structureFields]);
+		ObjectFields fields = GetObjectFields(type);
+		return fields.HasOverlaps ? null : FieldMap.Create(fields.Leaves, fields.End is not null, fields.Structures);
 	}
 
 	private FieldMap? MapStatics(ManagedType type)
 	{
 		List<LayoutLeaf> leaves = [];
 		List<(int, int)> structureFields = [];
-		bool isComplete = AddLeaves(leaves, structureFields, type, true, 0);
+		bool isComplete = IsGeneric(type)
+			? !type.HasGenericParameters && InstanceLayout.Place(this, leaves, structureFields, GetStaticFields(type), 0) is not null
+			: AddLeaves(leaves, structureFields, type, true, 0);
 		return FieldMap.Create(leaves, isComplete, [.. structureFields]);
+	}
+
+	/// <summary>
+	/// The fields of a class and all classes that it is derived from.
+	/// </summary>
+	private ObjectFields GetObjectFields(ManagedType type)
+	{
+		return parts.TryGetValue(type, out ObjectFields? known) ? known : parts.GetOrAdd(type, FindObjectFields(type));
+	}
+
+	private ObjectFields FindObjectFields(ManagedType type)
+	{
+		ManagedType? baseType = model.GetBaseType(type);
+		ObjectFields inherited = baseType is null ? new ObjectFields([], [], HeaderSize, false) : GetObjectFields(baseType);
+		// A generic parameter has nothing but what its constraints say. There can be more behind that.
+		if (type.Definition is null)
+		{
+			return inherited with { End = null };
+		}
+		List<LayoutLeaf> leaves = [.. inherited.Leaves];
+		List<(int, int)> structures = [.. inherited.Structures];
+		int? end;
+		if (IsGeneric(type))
+		{
+			end = inherited.End is { } start && !type.HasGenericParameters ? InstanceLayout.Place(this, leaves, structures, GetInstanceFields(type), start) : null;
+		}
+		else
+		{
+			bool isComplete = AddLeaves(leaves, structures, type, false, HeaderSize) && type.Definition.ClassLayout is null;
+			end = isComplete && inherited.End is { } start ? int.Max(start, GetEndOfFields(type)) : null;
+		}
+		return new ObjectFields([.. leaves], [.. structures], reusesPadding ? end : InstanceLayout.Align(end, HeaderAlignment), inherited.HasOverlaps || type.HasExplicitLayout);
+	}
+
+	/// <summary>
+	/// The offset behind the last field that an ordinary class declares, padding inside of the field included.
+	/// </summary>
+	private int GetEndOfFields(ManagedType type)
+	{
+		return type.Definition!.Fields.Where(f => !f.IsStatic).Select(f => tables.GetOffset(f)!.Value + GetSize(model.GetManagedField(type, f).Type)!.Value).DefaultIfEmpty(0).Max();
+	}
+
+	/// <summary>
+	/// The fields that every object of an instance of a generic type has, in the order of their declaration.
+	/// </summary>
+	private IEnumerable<ManagedField?> GetInstanceFields(ManagedType type)
+	{
+		return type.Definition is { ClassLayout: null, IsExplicitLayout: false } definition
+			? definition.Fields.Where(f => !f.IsStatic).Select(f => FindField(type, f))
+			: [null];
+	}
+
+	/// <summary>
+	/// The fields in the static storage of an instance of a generic type, in the order of their declaration.
+	/// </summary>
+	private IEnumerable<ManagedField?> GetStaticFields(ManagedType type)
+	{
+		return type.Definition!.Fields
+			.Where(f => f.IsStatic && !f.IsLiteral && tables.IsThreadLocal(f) is not true)
+			.Select(f => tables.IsThreadLocal(f) is null ? null : FindField(type, f));
 	}
 
 	/// <summary>
@@ -156,4 +223,13 @@ internal sealed class TypeLayout : ITypeLayout
 	{
 		return type.HasGenericParameters || !type.GenericArguments.IsEmpty;
 	}
+
+	/// <summary>
+	/// The fields of an object.
+	/// </summary>
+	/// <param name="Leaves">The known leaves.</param>
+	/// <param name="Structures">The extents of the fields that are structures.</param>
+	/// <param name="End">The offset at which the fields of a derived class can start, or null if not all fields are known.</param>
+	/// <param name="HasOverlaps">Whether a class says itself where its fields are, so that they can share memory.</param>
+	private sealed record ObjectFields(ImmutableArray<LayoutLeaf> Leaves, ImmutableArray<(int Offset, int Size)> Structures, int? End, bool HasOverlaps);
 }

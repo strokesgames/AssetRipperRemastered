@@ -88,7 +88,7 @@ internal class CallingConventionTests
 
 	private ICallingConvention CreateConvention(NativePlatform platform, Func<ManagedMethod, bool>? usesFullySharedCode = null)
 	{
-		TypeLayout layout = new(game.Model, tables);
+		TypeLayout layout = new(game.Model, tables, false);
 		usesFullySharedCode ??= _ => false;
 		return platform is NativePlatform.Windows
 			? new WindowsCallingConvention(layout, usesFullySharedCode)

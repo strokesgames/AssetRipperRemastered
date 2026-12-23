@@ -24,4 +24,10 @@ internal interface IFieldTables
 	/// The size of a value of a structure, or null if the binary does not state one.
 	/// </summary>
 	int? GetSize(TypeDefinition structure);
+
+	/// <summary>
+	/// Whether a static field is in thread-local storage, or null if the binary does not say so. This is known for fields of generic types
+	/// too.
+	/// </summary>
+	bool? IsThreadLocal(FieldDefinition field);
 }

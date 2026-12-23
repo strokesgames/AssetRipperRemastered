@@ -163,6 +163,25 @@ internal class InlinedCallTests
 	}
 
 	/// <summary>
+	/// The machine code checks the object before it reads the value, but C# computes the arguments of a call before it checks the object.
+	/// </summary>
+	[Test]
+	public async Task AnArgumentIsComputedBeforeTheCheckOfTheObject()
+	{
+		ManagedField limit = fixture.AddField(bank.Definition!, "limit", Game.Int32, PrivateStatic);
+		fixture.Define(bank, "GetLimit", PublicStatic, Game.Int32, [], (t, r) => r.Load(t.FieldAddress(null, limit), Game.Int32));
+		string source = fixture.Print(fixture.AddMethod("Run", null, Game.Unit), (t, r) =>
+		{
+			Term other = t.Argument(1, Game.Unit);
+			r.CheckNotNull(0, other);
+			r.Call(0, Game.FindMethod("Unit", "SetHealth"), [other, r.Load(t.FieldAddress(null, limit), Game.Int32)]);
+			return null;
+		});
+
+		await Assert.That(source).IsEqualTo("P_0.SetHealth(Bank.GetLimit());");
+	}
+
+	/// <summary>
 	/// The static method uses nothing of its class, but calling it runs the static constructor.
 	/// </summary>
 	[Test]

@@ -27,6 +27,12 @@ internal sealed class GameFieldTables : IFieldTables
 	}
 
 	/// <inheritdoc/>
+	public bool? IsThreadLocal(FieldDefinition field)
+	{
+		return metadata.Find(field) is { BackingData: not null } context ? context.DefaultOffset < 0 : null;
+	}
+
+	/// <inheritdoc/>
 	public int? GetSize(TypeDefinition structure)
 	{
 		// The table counts the header of the object that a boxed value is in.

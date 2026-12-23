@@ -58,7 +58,7 @@ internal sealed class GameRuntime
 		Methods = methods;
 		MetadataSlots slots = new(metadata, usages);
 		MetadataSlots = slots;
-		TypeLayout = new TypeLayout(Model, new GameFieldTables(metadata));
+		TypeLayout = new TypeLayout(Model, new GameFieldTables(metadata), image.Platform is NativePlatform.SystemV);
 		CallingConvention = image.Platform is NativePlatform.Windows
 			? new WindowsCallingConvention(TypeLayout, methods.UsesFullySharedCode)
 			: new SystemVCallingConvention(Model, TypeLayout, methods.UsesFullySharedCode);

@@ -16,7 +16,7 @@ internal class TypeLayoutTests
 
 	private CorLibTypeFactory Types => game.Scripts.CorLibTypeFactory;
 
-	private TypeLayout Layout => new(game.Model, tables);
+	private TypeLayout Layout => new(game.Model, tables, false);
 
 	private ManagedType GetManaged(TypeDefinition type)
 	{
@@ -119,8 +119,11 @@ internal class TypeLayoutTests
 		}
 	}
 
+	/// <summary>
+	/// The binary only has a table for the derived class. What the base class adds depends on its generic argument.
+	/// </summary>
 	[Test]
-	public async Task FieldsOfAGenericBaseAreNotKnown()
+	public async Task FieldsOfAGenericBaseAreComputed()
 	{
 		TypeDefinition derived = game.Scripts.AddType(null, "Numbers", game.FindType("Box`1").Definition!.MakeGenericInstanceType(false, [game.Int32.Signature]).ToTypeDefOrRef());
 		derived.AddField("small", Types.Byte);
@@ -131,9 +134,65 @@ internal class TypeLayoutTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(Describe(layout.FindInstanceLeaves(GetManaged(derived), 24, 4))).IsEqualTo("own@24");
-			await Assert.That(layout.FindInstanceLeaves(GetManaged(derived), 16, 4)).IsNull();
-			await Assert.That(layout.FindInstanceLeaves(GetManaged(derived), 20, 8)).IsNull();
+			await Assert.That(Describe(layout.FindInstanceLeaves(GetManaged(derived), 16, 4))).IsEqualTo("value@16");
+			await Assert.That(Describe(layout.FindInstanceLeaves(GetManaged(derived), 20, 8))).IsEqualTo("small@20 own@24");
 		}
+	}
+
+	/// <summary>
+	/// <c>class Cache&lt;T&gt; { byte state; T value; int count; static T last; static int total; [ThreadStatic] static int own; }</c>
+	/// </summary>
+	[Test]
+	public async Task AnInstanceOfAGenericTypeFollowsItsArguments()
+	{
+		SetUnit();
+		TypeDefinition cache = game.Scripts.AddType(null, "Cache`1");
+		cache.AddGenericParameter("T");
+		GenericParameterSignature parameter = new(GenericParameterType.Type, 0);
+		cache.AddField("state", Types.Byte);
+		cache.AddField("value", parameter);
+		cache.AddField("count", Types.Int32);
+		cache.AddField("own", Types.Int32, FieldAttributes.Static);
+		cache.AddField("last", parameter, FieldAttributes.Static);
+		cache.AddField("total", Types.Int32, FieldAttributes.Static);
+		tables.SetThreadLocal(cache.Fields.Single(f => f.Name == "own"));
+		TypeLayout layout = Layout;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Describe(layout.FindInstanceLeaves(GetInstance(game.Byte), 16, 8))).IsEqualTo("state@16 value@17 count@20");
+			await Assert.That(Describe(layout.FindInstanceLeaves(GetInstance(game.Int64), 16, 20))).IsEqualTo("state@16 value@24 count@32");
+			await Assert.That(Describe(layout.FindInstanceLeaves(GetInstance(game.Unit), 24, 8))).IsEqualTo("value@24");
+			await Assert.That(Describe(layout.FindInstanceLeaves(GetInstance(game.Point), 20, 12))).IsEqualTo("value.X@20 value.Y@24 count@28");
+			await Assert.That(Describe(layout.FindStaticLeaves(GetInstance(game.Unit), 0, 12))).IsEqualTo("last@0 total@8");
+			await Assert.That(Describe(layout.FindStaticLeaves(GetInstance(game.Byte), 4, 4))).IsEqualTo("total@4");
+			await Assert.That(layout.FindInstanceLeaves(GetManaged(cache), 24, 4)).IsNull().Because("the size of T is not known");
+		}
+
+		ManagedType GetInstance(ManagedType argument)
+		{
+			return game.Model.GetManagedType(cache.MakeGenericInstanceType(false, [argument.Signature]));
+		}
+	}
+
+	/// <summary>
+	/// Clang puts the first field of a derived class into the padding of its base class, MSVC does not.
+	/// </summary>
+	[Test]
+	[Arguments(true, 21)]
+	[Arguments(false, 24)]
+	public async Task ThePaddingOfABaseClassDependsOnTheCompiler(bool reusesPadding, int offset)
+	{
+		TypeDefinition first = game.Scripts.AddType(null, "First");
+		first.AddField("number", Types.Int32);
+		first.AddField("flag", Types.Byte);
+		TypeDefinition second = game.Scripts.AddType(null, "Second`1", first);
+		second.AddGenericParameter("T");
+		second.AddField("value", new GenericParameterSignature(GenericParameterType.Type, 0));
+		tables.Set(first, 16, 20);
+		TypeLayout layout = new(game.Model, tables, reusesPadding);
+
+		await Assert.That(Describe(layout.FindInstanceLeaves(game.Model.GetManagedType(second.MakeGenericInstanceType(false, [game.Byte.Signature])), offset, 1))).IsEqualTo($"value@{offset}");
 	}
 
 	[Test]
@@ -218,8 +277,8 @@ internal class TypeLayoutTests
 			await Assert.That(layout.GetLeaves(GetManaged(unknown))).IsNull();
 			await Assert.That(layout.GetSize(GetManaged(unknown))).IsNull();
 			await Assert.That(layout.GetLeaves(GetManaged(packed))).IsNull().Because("a number is at an address that no compiler chooses");
-			await Assert.That(layout.GetSize(instance)).IsNull();
-			await Assert.That(layout.GetLeaves(instance)).IsNull();
+			await Assert.That(layout.GetSize(instance)).IsEqualTo(4);
+			await Assert.That(layout.GetLeaves(instance)?.Length).IsEqualTo(1);
 		}
 	}
 
