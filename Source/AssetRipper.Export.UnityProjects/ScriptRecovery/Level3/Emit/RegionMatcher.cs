@@ -343,9 +343,12 @@ internal sealed class RegionMatcher
 		{
 			return region;
 		}
-		return RegionEnd.FindMeetings(ends) is { } meetings && (isAnywhere || meetings.Exists(e => e.Walk.HasPassed(hidden)))
-			? Join(meetings, meetings.Max(e => e.Walk.BlockCount))
-			: null;
+		if (RegionEnd.FindMeetings(ends) is { } meetings && (isAnywhere || meetings.Exists(e => e.Walk.HasPassed(hidden))) && Join(meetings, meetings.Max(e => e.Walk.BlockCount)) is { } met)
+		{
+			return met;
+		}
+		// Behind if (x != null), the next statement can check x again, although the walk knows that it is not null.
+		return ends.Exists(e => e.Walk.Effect > 0) ? Join([.. ends.Select(e => (e.Walk.Stops.FirstOrDefault(s => s.Block == e.Walk.Block && s.Effect == 0) ?? e.Walk, e.Value))], blockCount) : null;
 
 		InlinedRegion? Join(List<(RegionWalk Walk, Term? Value)> paths, int count)
 		{

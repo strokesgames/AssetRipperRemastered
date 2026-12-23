@@ -629,6 +629,40 @@ internal class InlinedRegionTests
 		await Assert.That(fixture.FindReason(lifted)).IsEqualTo(StubReason.ControlFlow);
 	}
 
+	/// <summary>
+	/// <c>Find(out Handle found); if (found is alive) { found.Open(); }</c>, where every block reads the variable again and the last one checks it
+	/// again, although the call has shown already that it is not null.
+	/// </summary>
+	[Test]
+	public async Task AVariableIsCheckedAgainBehindTheCall()
+	{
+		DefineIsAlive();
+		ManagedMethod find = fixture.AddMethod("Find", null, Game.Model.GetByReferenceType(handle));
+		find.Definition.ParameterDefinitions.Add(new ParameterDefinition(1, "found", ParameterAttributes.Out));
+		ManagedMethod open = fixture.AddMethod(handle.Definition!, "Open", MethodAttributes.Public, null);
+		ManagedMethod method = fixture.AddMethod("Run", null);
+		TermFactory terms = new(EngineLimits.Default);
+		Term variable = terms.VariableAddress(0, handle);
+		LiftedMethod lifted = Create(method, terms,
+			Block(method, terms, 0, [], r =>
+			{
+				r.Call(0, find, [terms.Argument(0, Game.Unit), variable]);
+				return BlockExit.Branch(terms.IsZero(r.Load(variable, handle)), new BlockEdge(3, []), new BlockEdge(1, []));
+			}),
+			Block(method, terms, 1, [], r => BlockExit.Branch(terms.Truncate(IsPointerSet(terms, r, r.Load(variable, handle)), 1), new BlockEdge(2, []), new BlockEdge(3, []))),
+			Block(method, terms, 2, [], r =>
+			{
+				Term found = r.Load(variable, handle);
+				r.CheckNotNull(0, found);
+				r.Call(0, open, [found]);
+				return BlockExit.Jump(new BlockEdge(3, []));
+			}),
+			Block(method, terms, 3, [], r => BlockExit.Return(null)));
+		lifted = new LiftedMethod(method, terms, [new FrameVariable(0, handle)], lifted.Blocks);
+
+		await Assert.That(fixture.Print(lifted)).IsEqualTo("Find(out var found);\nif (Handle.IsAlive(found))\n{\nfound.Open();\n}");
+	}
+
 	private LiftedMethod CreateTick(ManagedMethod method)
 	{
 		TermFactory terms = new(EngineLimits.Default);

@@ -182,11 +182,14 @@ internal sealed class RegionWalk
 	/// <summary>
 	/// Whether an effect does nothing on this path, because the path has already checked the same.
 	/// </summary>
+	/// <remarks>
+	/// If the object is in a variable that a new block reads again, the check belongs to the next statement: <c>if (x != null) { x.Run(); }</c>.
+	/// </remarks>
 	private bool IsKnown(Effect effect)
 	{
 		return effect.Kind switch
 		{
-			EffectKind.NullCheck => recorder.KnownNonNull.Contains(Substitute(effect.Arguments[0])) || conditions.IsNotNull(Substitute(effect.Arguments[0])),
+			EffectKind.NullCheck => recorder.KnownNonNull.Contains(values.Apply(effect.Arguments[0])) || conditions.IsNotNull(values.Apply(effect.Arguments[0])),
 			EffectKind.ClassInitialization => recorder.InitializedClasses.Contains(effect.Type!),
 			_ => false,
 		};
