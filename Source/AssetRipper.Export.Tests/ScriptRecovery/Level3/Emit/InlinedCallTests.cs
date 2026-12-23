@@ -478,6 +478,29 @@ internal class InlinedCallTests
 	}
 
 	/// <summary>
+	/// <c>class Vault : Bank { }</c>, where both constructors have nothing but the call of the one of <c>Entity</c>.
+	/// </summary>
+	[Test]
+	public async Task AConstructorWithTheCodeOfItsBaseTypeCallsThatOne()
+	{
+		ManagedMethod entity = Game.FindMethod("Entity", ".ctor");
+		TypeDefinition middle = fixture.AddType("Middle", entity.Owner.Definition!);
+		ManagedType middleType = Game.Model.GetManagedType(middle);
+		fixture.Define(middleType, ".ctor", Public, null, [], (t, r) => r.Call(0, entity, [t.Argument(0, middleType)]));
+		TypeDefinition last = fixture.AddType("Last", middle);
+		ManagedType lastType = Game.Model.GetManagedType(last);
+		ManagedMethod constructor = fixture.Define(lastType, ".ctor", Public, null, [], (t, r) => r.Call(0, entity, [t.Argument(0, lastType)]));
+		LiftedMethod method = EmissionFixture.Lift(constructor, (t, r) => r.Call(0, entity, [t.Argument(0, lastType)]));
+		GeneratedBody body = fixture.Generate(method);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(body.Body.Instructions[1].Operand).IsEqualTo(middle.Methods.Single());
+			await Assert.That(fixture.Check(method, body).IsAccepted).IsTrue();
+		}
+	}
+
+	/// <summary>
 	/// Without the constructor, the source could not create the object like this.
 	/// </summary>
 	[Test]
@@ -904,6 +927,77 @@ internal class InlinedCallTests
 		}
 		recorder.Store(0, terms.FieldAddress(created, gold), Game.Int32, amount);
 		recorder.Store(0, terms.FieldAddress(created, silver), Game.Int32, terms.Constant(3, 32));
+	}
+
+	/// <summary>
+	/// <c>class Boss : Elite { override void Tick() { base.Tick(); health = 5; } }</c>, where the native compiler has put <c>Elite.Tick</c> into
+	/// the caller and only the call of <c>Unit.Tick</c> is left.
+	/// </summary>
+	[Test]
+	public async Task AnInlinedOverrideIsTheBaseMethod()
+	{
+		ManagedMethod tick = Game.FindMethod("Unit", "Tick");
+		ManagedField health = Game.FindField("Unit", "health");
+		TypeDefinition elite = fixture.AddType("Elite", Game.Unit.Definition!);
+		ManagedType eliteType = Game.Model.GetManagedType(elite);
+		ManagedField rank = fixture.AddField(elite, "rank", Game.Int32, FieldAttributes.Private);
+		ManagedMethod eliteTick = fixture.Define(eliteType, "Tick", Public | MethodAttributes.Virtual, null, [], (t, r) => TickElite(t, r, t.Argument(0, eliteType), 1));
+		TypeDefinition boss = fixture.AddType("Boss", elite);
+		ManagedType bossType = Game.Model.GetManagedType(boss);
+		ManagedMethod bossTick = fixture.AddMethod(boss, "Tick", Public | MethodAttributes.Virtual, null);
+		LiftedMethod method = Lift(1);
+		GeneratedBody body = fixture.Generate(method);
+		GeneratedBody further = fixture.Generate(method);
+		further.Body.Instructions.Single(i => i.Operand == eliteTick.Definition).Operand = tick.Definition;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.Print(method)).IsEqualTo("base.Tick();\nhealth = 5;");
+			await Assert.That(fixture.Check(method, body).IsAccepted).IsTrue();
+			await Assert.That(fixture.Check(method, further).IsAccepted).IsFalse().Because("base.Tick() is not Unit.Tick()");
+			await Assert.That(fixture.FindReason(Lift(2))).IsNotNull().Because("Elite.Tick() has another rank");
+		}
+
+		LiftedMethod Lift(int value)
+		{
+			return EmissionFixture.Lift(bossTick, (t, r) =>
+			{
+				Term self = t.Argument(0, bossType);
+				TickElite(t, r, self, value);
+				r.Store(0, t.FieldAddress(self, health), Game.Int32, t.Constant(5, 32));
+				return null;
+			});
+		}
+
+		Term? TickElite(TermFactory terms, EffectRecorder recorder, Term self, int value)
+		{
+			recorder.Call(0, tick, [self]);
+			recorder.Store(0, terms.FieldAddress(self, rank), Game.Int32, terms.Constant((UInt128)value, 32));
+			return null;
+		}
+	}
+
+	/// <summary>
+	/// The getter explains a part of the code, but then nothing is left for the class initialization. <c>Vault.Open</c> explains all of it.
+	/// </summary>
+	[Test]
+	public async Task ACallThatExplainsMoreIsTakenLater()
+	{
+		DefineGetGold();
+		TypeDefinition vault = fixture.AddType("Vault", Game.Scripts.CorLibTypeFactory.Object.Type);
+		ManagedType vaultType = Game.Model.GetManagedType(vault);
+		fixture.AddMethod(vault, ".cctor", MethodAttributes.Private | MethodAttributes.Static, null);
+		fixture.Define(vaultType, "Open", PublicStatic, Game.Int32, [bank], (t, r) => Open(t, r, t.Argument(0, bank)));
+		string source = fixture.Print(fixture.AddMethod("Run", Game.Int32, bank), (t, r) => t.Add(Open(t, r, t.Argument(1, bank)), t.Constant(1, 32)));
+
+		await Assert.That(source).IsEqualTo("return Vault.Open(P_0) + 1;");
+
+		Term Open(TermFactory terms, EffectRecorder recorder, Term reference)
+		{
+			recorder.InitializeClass(0, vaultType);
+			recorder.CheckNotNull(0, reference);
+			return Load(recorder, terms, reference, gold);
+		}
 	}
 
 	/// <summary>

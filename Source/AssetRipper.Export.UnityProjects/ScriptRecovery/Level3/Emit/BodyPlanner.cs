@@ -40,25 +40,48 @@ internal sealed class BodyPlanner : IBodyPlanner
 	public BodyPlan Plan(LiftedMethod method, bool isPlain = false)
 	{
 		IReadOnlySet<ManagedMethod> calls = CalleeReplay.FindCalls(method);
+		for (int i = 0; i < MaximumInitializations; i++)
+		{
+			try
+			{
+				return Plan(method, calls, isPlain, false);
+			}
+			catch (StubException exception) when (exception.Reason is StubReason.ClassInitializationWithoutSource)
+			{
+				// A call that explains only a part of the code can be in the way of one that explains all of it, so this looks at the code
+				// without the other calls first.
+				if (inlinedCalls.RestoreInitialization(method, calls, exception.Detail) is not { } restored)
+				{
+					break;
+				}
+				method = restored;
+			}
+		}
+		return Plan(method, calls, isPlain, true);
+	}
+
+	private BodyPlan Plan(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, bool isPlain, bool restoresLate)
+	{
 		method = EdgeConditions.Apply(inlinedCalls.Restore(method, calls));
 		if (!isPlain && LoopConditions.Apply(method) is { } changed && changed != method)
 		{
 			try
 			{
-				return Plan(changed, calls, method.Blocks.Length) with { HasChangedLoops = true };
+				return Plan(changed, calls, method.Blocks.Length, restoresLate) with { HasChangedLoops = true };
 			}
 			catch (StubException)
 			{
 				// The loops can stay as they are.
 			}
 		}
-		return Plan(method, calls, method.Blocks.Length);
+		return Plan(method, calls, method.Blocks.Length, restoresLate);
 	}
 
 	/// <param name="method">The method.</param>
 	/// <param name="calls">The methods that the machine code calls.</param>
 	/// <param name="count">The number of blocks of the machine code. Those behind them have no counterpart there.</param>
-	private BodyPlan Plan(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, int count)
+	/// <param name="restoresLate">Whether a class initialization without a source gets a call here.</param>
+	private BodyPlan Plan(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, int count, bool restoresLate)
 	{
 		LateChecks? checks = null;
 		int moves = 0;
@@ -80,7 +103,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 				}
 				method = checks.Method;
 			}
-			catch (StubException exception) when (exception.Reason is StubReason.ClassInitializationWithoutSource && initializations++ < MaximumInitializations)
+			catch (StubException exception) when (restoresLate && exception.Reason is StubReason.ClassInitializationWithoutSource && initializations++ < MaximumInitializations)
 			{
 				if (inlinedCalls.RestoreInitialization(method, calls, exception.Detail) is not { } restored)
 				{

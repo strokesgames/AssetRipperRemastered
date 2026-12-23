@@ -13,11 +13,14 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// <param name="Start">The first effect that belongs to the other method, or where the call can be if none does.</param>
 /// <param name="End">The first effect behind it.</param>
 /// <param name="Value">What the other method returns, in the terms of the block, or null.</param>
-internal sealed record InlinedCode(CalleeMeaning Callee, ImmutableArray<Term> Arguments, int Block, int Start, int End, Term? Value) : IComparable<InlinedCode>
+/// <param name="UnusedParts">The number of parts of a returned structure that the block does not use.</param>
+/// <param name="IsOpposite">Whether the block only uses the opposite of the <see cref="bool"/> that the other method returns.</param>
+internal sealed record InlinedCode(CalleeMeaning Callee, ImmutableArray<Term> Arguments, int Block, int Start, int End, Term? Value, int UnusedParts = 0, bool IsOpposite = false) : IComparable<InlinedCode>
 {
 	/// <summary>
 	/// Whether a call explains more than another one: more of the effects, more of the value, and more with fewer arguments. A structure
-	/// that has to be put together for the call counts more than its parts would as arguments.
+	/// that has to be put together for the call counts more than its parts would as arguments. A method that returns more than anybody uses,
+	/// or the opposite of it, is less likely than one that returns just that.
 	/// </summary>
 	/// <returns>Zero if nothing makes one of them more likely.</returns>
 	public int CompareTo(InlinedCode? other)
@@ -29,7 +32,15 @@ internal sealed record InlinedCode(CalleeMeaning Callee, ImmutableArray<Term> Ar
 		int result = (End - Start).CompareTo(other.End - other.Start);
 		if (result == 0)
 		{
+			result = other.UnusedParts.CompareTo(UnusedParts);
+		}
+		if (result == 0)
+		{
 			result = GetSize(Value).CompareTo(GetSize(other.Value));
+		}
+		if (result == 0)
+		{
+			result = other.IsOpposite.CompareTo(IsOpposite);
 		}
 		if (result == 0)
 		{
@@ -39,6 +50,10 @@ internal sealed record InlinedCode(CalleeMeaning Callee, ImmutableArray<Term> Ar
 		{
 			result = IsAccessor.CompareTo(other.IsAccessor);
 		}
+		if (result == 0)
+		{
+			result = other.IsConversion.CompareTo(IsConversion);
+		}
 		return result;
 	}
 
@@ -46,6 +61,8 @@ internal sealed record InlinedCode(CalleeMeaning Callee, ImmutableArray<Term> Ar
 	/// Whether the method belongs to a property or is an operator, which the source has no other name for.
 	/// </summary>
 	private bool IsAccessor => Callee.Method.Method.Definition.IsSpecialName;
+
+	private bool IsConversion => Callee.Method.Method.Definition is { IsSpecialName: true, Name.Value: "op_Implicit" or "op_Explicit" };
 
 	private static int GetCost(Term argument)
 	{
@@ -64,6 +81,11 @@ internal sealed record InlinedCode(CalleeMeaning Callee, ImmutableArray<Term> Ar
 	private static int GetSize(Term? value)
 	{
 		HashSet<Term> visited = [];
+		if (value is { Kind: TermKind.ZeroExtend, Arguments: [{ Kind: TermKind.Not, Arguments: [Term opposite] }] })
+		{
+			// A comparison and its opposite explain the same.
+			value = opposite;
+		}
 		if (value is not null)
 		{
 			Visit(value);

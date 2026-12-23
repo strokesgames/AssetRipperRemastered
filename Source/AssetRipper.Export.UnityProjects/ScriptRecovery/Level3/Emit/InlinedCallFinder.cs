@@ -113,7 +113,7 @@ internal sealed class InlinedCallFinder
 			best = order > 0 ? found : best;
 			isAmbiguous = order == 0 || (order < 0 && isAmbiguous);
 		}
-		return isAmbiguous ? null : best;
+		return isAmbiguous && !InliningOrder.IsInLibrary(hidden.Owner) ? null : best;
 	}
 
 	private IEnumerable<CalleeMeaning> FindCandidates(LiftedMethod method, HiddenMember hidden)
@@ -122,8 +122,13 @@ internal sealed class InlinedCallFinder
 	}
 
 	/// <summary>
-	/// The call that explains the most. If two are equally good, nothing tells what the source has.
+	/// The call that explains the most.
 	/// </summary>
+	/// <remarks>
+	/// If two are equally good, nothing tells which one the source has. In a script the wrong name could mislead a reader, so there is none
+	/// then. The names of the class library and the engine are known, for example <c>Rect.x</c> and <c>Rect.xMin</c>, and there the one
+	/// that the type declares first is taken.
+	/// </remarks>
 	private InlinedCode? FindBest(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, EmissionRules rules, HiddenMember hidden)
 	{
 		InlinedCode? best = null;
@@ -134,17 +139,10 @@ internal sealed class InlinedCallFinder
 			{
 				continue;
 			}
-			int order = best is null ? 1 : found.CompareTo(best);
-			if (order > 0)
-			{
-				best = found;
-				isAmbiguous = false;
-			}
-			else if (order == 0)
-			{
-				isAmbiguous = true;
-			}
+			int order = found.CompareTo(best);
+			best = order > 0 ? found : best;
+			isAmbiguous = order == 0 || (order < 0 && isAmbiguous);
 		}
-		return isAmbiguous ? null : best;
+		return isAmbiguous && !InliningOrder.IsInLibrary(hidden.Owner) ? null : best;
 	}
 }

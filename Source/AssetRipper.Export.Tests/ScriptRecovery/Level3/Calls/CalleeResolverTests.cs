@@ -14,6 +14,7 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Calls;
 internal class CalleeResolverTests
 {
 	private const ulong Address = 0x1000;
+	private readonly FixedConstants constants = [];
 	private readonly EmissionFixture fixture = new();
 	private readonly FixedMethods methods = new();
 	private readonly TermFactory terms = new(EngineLimits.Default);
@@ -296,6 +297,56 @@ internal class CalleeResolverTests
 			{
 				return null;
 			}
+		}
+	}
+
+	/// <summary>
+	/// <c>Application.isEditor</c> is false in every player, but the source of a method that always returns false has never named it.
+	/// </summary>
+	[Test]
+	public async Task AConstantDoesNotGetItsNameFromALibrary()
+	{
+		TypeDefinition mathf = Game.AddNumberMethods().TopLevelTypes.Single(t => t.Name == "Mathf");
+		ManagedMethod engine = fixture.AddMethod(mathf, "IsEditor", MethodAttributes.Public | MethodAttributes.Static, Game.Boolean);
+		ManagedMethod other = fixture.AddMethod(mathf, "IsVisible", MethodAttributes.Private | MethodAttributes.Static, Game.Boolean);
+		methods.Add(Address, engine, other);
+		CalleeEvidence before = Resolve(caller).Evidence;
+		constants.Add(engine);
+		StubReason? alone = FindReason(caller);
+		ManagedMethod own = AddStatic("IsLocked");
+		FixedMethods both = new();
+		both.Add(Address, engine, other, own);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(before).IsEqualTo(CalleeEvidence.Accessibility).Because("a function that does something is the same everywhere");
+			await Assert.That(alone).IsEqualTo(StubReason.AmbiguousCallee);
+			await Assert.That(CreateResolver(both).Resolve(CreateSite(caller, arguments)).Method).IsSameReferenceAs(own);
+		}
+	}
+
+	/// <summary>
+	/// <c>Boss.Tick</c> has the code of <c>Elite.Tick</c> inside, so what is left is the call of <c>Unit.Tick</c>. It has no name in the source
+	/// of <c>Boss</c>, but another method with the same code would be wrong.
+	/// </summary>
+	[Test]
+	public async Task AnOverrideCallsWhatItsBaseTypeOverrides()
+	{
+		TypeDefinition elite = fixture.AddType("Elite", Game.Unit.Definition!);
+		fixture.AddMethod(elite, "Tick", MethodAttributes.Public | MethodAttributes.Virtual, null);
+		TypeDefinition boss = fixture.AddType("Boss", elite);
+		ManagedMethod bossTick = fixture.AddMethod(boss, "Tick", MethodAttributes.Public | MethodAttributes.Virtual, null);
+		ManagedMethod bossTock = fixture.AddMethod(boss, "Tock", MethodAttributes.Public | MethodAttributes.Virtual, null);
+		ManagedMethod tick = Game.FindMethod("Unit", "Tick");
+		ManagedMethod enlist = Game.FindMethod("Unit", "Enlist");
+		methods.Add(Address, tick, enlist);
+		arguments.Set(Register.RCX, terms.Argument(0, bossTick.Owner));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Resolve(bossTick).Method).IsSameReferenceAs(tick);
+			await Assert.That(Resolve(bossTick).Evidence).IsEqualTo(CalleeEvidence.BaseMethod);
+			await Assert.That(Resolve(bossTock).Method).IsSameReferenceAs(enlist).Because("only an override says base.Tick()");
 		}
 	}
 
@@ -747,8 +798,19 @@ internal class CalleeResolverTests
 		}
 	}
 
+	/// <summary>
+	/// Methods of which the test says that they only return a constant.
+	/// </summary>
+	private sealed class FixedConstants : HashSet<ManagedMethod>, IConstantFunctions
+	{
+		public bool IsConstant(ManagedMethod method)
+		{
+			return Contains(method);
+		}
+	}
+
 	private CalleeResolver CreateResolver(IGameMethods addresses)
 	{
-		return new CalleeResolver(Game.Model, addresses, new SampleCallingConvention(NativePlatform.Windows), new AccessRules(Game.Model));
+		return new CalleeResolver(Game.Model, addresses, new SampleCallingConvention(NativePlatform.Windows), new AccessRules(Game.Model), constants);
 	}
 }

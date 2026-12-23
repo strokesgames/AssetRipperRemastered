@@ -26,14 +26,30 @@ internal static class CalleeHabits
 	/// <param name="arguments">What the caller passes.</param>
 	public static bool IsSameCallOnBase(ManagedModel model, ManagedMethod caller, ManagedMethod method, ImmutableArray<Term> arguments)
 	{
+		return HasSameSignature(caller, method, arguments) && VirtualMethods.IsBaseCall(model, caller, method);
+	}
+
+	/// <summary>
+	/// Whether an override with the same arguments calls the method that its base type overrides in turn. That is what is left of
+	/// <c>base.X()</c> if the native compiler has put the method of the base type into the caller.
+	/// </summary>
+	public static bool IsInlinedCallOnBase(ManagedModel model, ManagedMethod caller, ManagedMethod method, ImmutableArray<Term> arguments)
+	{
+		return HasSameSignature(caller, method, arguments)
+			&& caller.Owner != method.Owner
+			&& model.IsAssignable(caller.Owner, method.Owner)
+			&& !VirtualMethods.IsBaseCall(model, caller, method);
+	}
+
+	private static bool HasSameSignature(ManagedMethod caller, ManagedMethod method, ImmutableArray<Term> arguments)
+	{
 		return caller.HasThis && method.HasThis && caller.Definition is { IsVirtual: true, IsNewSlot: false } && method.Definition.IsVirtual
 			&& caller.Name == method.Name
 			&& caller.ReturnType == method.ReturnType
 			&& caller.ArgumentTypes.Length == method.ArgumentTypes.Length
 			&& caller.ArgumentTypes.Skip(1).SequenceEqual(method.ArgumentTypes.Skip(1))
 			&& VirtualMethods.IsThis(caller, arguments[0])
-			&& Enumerable.Range(1, arguments.Length - 1).All(i => IsArgument(arguments[i], i))
-			&& VirtualMethods.IsBaseCall(model, caller, method);
+			&& Enumerable.Range(1, arguments.Length - 1).All(i => IsArgument(arguments[i], i));
 	}
 
 	/// <summary>

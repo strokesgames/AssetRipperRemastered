@@ -26,7 +26,7 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 		{
 			for (int i = 0; i <= block.Effects.Length; i++)
 			{
-				StoreGroup? copy = FindCopy(method, block, i);
+				StoreGroup? copy = FindCopy(rules, method, block, i);
 				if (Find(model, rules, method, block, i, copy, visited) is { } found)
 				{
 					yield return found;
@@ -78,11 +78,23 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 	/// The stores that copy a whole structure from one place to another, starting with an effect, or null. The source does not name the
 	/// fields of the structure then.
 	/// </summary>
-	private static StoreGroup? FindCopy(LiftedMethod method, LiftedBlock block, int index)
+	private static StoreGroup? FindCopy(EmissionRules rules, LiftedMethod method, LiftedBlock block, int index)
 	{
 		return index < block.Effects.Length && block.Effects[index].Kind is EffectKind.Store
-			? StoreGroup.Find(method.Terms, method.Types, block.Effects, index).LastOrDefault(g => g.Type.Kind is ManagedTypeKind.Struct && (g.Value.Kind is not TermKind.Aggregate || FindLocation(method, g.Value) is not null))
+			? StoreGroup.Find(method.Terms, method.Types, block.Effects, index).LastOrDefault(g => g.Type.Kind is ManagedTypeKind.Struct && IsWhole(rules, method, g))
 			: null;
+	}
+
+	/// <summary>
+	/// Whether the source has one expression for the structure that some stores write: it comes from somewhere as a whole, it is the default
+	/// value, or a constructor makes it.
+	/// </summary>
+	private static bool IsWhole(EmissionRules rules, LiftedMethod method, StoreGroup store)
+	{
+		return store.Value.Kind is not TermKind.Aggregate
+			|| store.Value.Arguments.All(p => p.IsZero)
+			|| FindLocation(method, store.Value) is not null
+			|| (method.Types is { } types && rules.FindConstructors(method.Terms, types, store.Value, store.Type).Any());
 	}
 
 	/// <summary>
@@ -91,6 +103,26 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 	private static Term? FindLocation(LiftedMethod method, Term value)
 	{
 		return value is { Kind: TermKind.Aggregate, Type: { } type } && method.Types?.GetLeaves(type) is { } leaves ? StructureExpressions.FindLocation(method.Terms, value, leaves) : null;
+	}
+
+	/// <summary>
+	/// The base type that overrides a method which is called directly on <c>this</c>, or null if nothing between overrides it.
+	/// </summary>
+	private static ManagedType? FindOverride(ManagedModel model, ManagedMethod caller, ManagedMethod method, ImmutableArray<Term> arguments)
+	{
+		if (!method.HasThis || method.Owner.Kind is not ManagedTypeKind.Reference || method.IsInstanceConstructor || !VirtualMethods.IsOverridable(method)
+			|| !VirtualMethods.IsThis(caller, arguments[0]) || VirtualMethods.IsBaseCall(model, caller, method))
+		{
+			return null;
+		}
+		for (ManagedType? type = model.GetBaseType(caller.Owner); type is not null && type != method.Owner; type = model.GetBaseType(type))
+		{
+			if (type.Definition is { } definition && VirtualMethods.Hides(definition, method.Definition))
+			{
+				return type;
+			}
+		}
+		return null;
 	}
 
 	private static HiddenMember? Find(ManagedModel model, EmissionRules rules, LiftedMethod method, LiftedBlock block, int index, StoreGroup? copy, HashSet<Term> visited)
@@ -112,6 +144,8 @@ internal sealed record HiddenMember(int Block, int Effect, ManagedType Owner, ob
 			case EffectKind.Call or EffectKind.VirtualCall when effect.Method is { } callee
 				&& !rules.CanUse(callee, callee.IsStatic ? null : StaticTypes.Find(model, effect.Arguments[0]) ?? callee.Owner):
 				return new HiddenMember(block.Index, index, callee.Owner, callee);
+			case EffectKind.Call when effect.Method is { } overridden && FindOverride(model, method.Method, overridden, effect.Arguments) is { } nearest:
+				return new HiddenMember(block.Index, index, nearest, overridden);
 			default:
 				return null;
 		}

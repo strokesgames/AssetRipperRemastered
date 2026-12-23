@@ -27,15 +27,22 @@ internal sealed class CalleeResolver : ICalleeResolver
 	private readonly IGameMethods methods;
 	private readonly ICallingConvention convention;
 	private readonly IAccessRules access;
+	private readonly IConstantFunctions? constants;
 	private readonly ConcurrentDictionary<ManagedMethod, MethodPlacement?> placements = new();
 	private readonly ConcurrentDictionary<ulong, FoldedMethods> foldedMethods = new();
 
-	public CalleeResolver(ManagedModel model, IGameMethods methods, ICallingConvention convention, IAccessRules access)
+	/// <param name="model">The types.</param>
+	/// <param name="methods">The addresses of the methods.</param>
+	/// <param name="convention">Where the arguments are.</param>
+	/// <param name="access">Which members the source can name.</param>
+	/// <param name="constants">The methods that only return a constant, or null if there are none.</param>
+	public CalleeResolver(ManagedModel model, IGameMethods methods, ICallingConvention convention, IAccessRules access, IConstantFunctions? constants = null)
 	{
 		this.model = model;
 		this.methods = methods;
 		this.convention = convention;
 		this.access = access;
+		this.constants = constants;
 	}
 
 	/// <inheritdoc/>
@@ -50,7 +57,7 @@ internal sealed class CalleeResolver : ICalleeResolver
 		};
 		ManagedMethod method = resolution.Method;
 		if (VirtualMethods.IsOverridable(method)
-			&& !(VirtualMethods.IsThis(site.Caller, resolution.Arguments[0]) && VirtualMethods.IsBaseCall(model, site.Caller, method))
+			&& !(VirtualMethods.IsThis(site.Caller, resolution.Arguments[0]) && site.Caller.Owner != method.Owner && model.IsAssignable(site.Caller.Owner, method.Owner))
 			&& !(site.Boxed is { } boxed && VirtualMethods.FindImplementation(model, method, boxed) == method))
 		{
 			throw new StubException(StubReason.DirectCallToOverridableMethod, method.ToString());
@@ -203,7 +210,17 @@ internal sealed class CalleeResolver : ICalleeResolver
 		{
 			return new CalleeResolution(inherited, inheritedArguments, CalleeEvidence.BaseMethod);
 		}
+		if (possible.FirstOrDefault(p => p.Arguments is { } passed && CalleeHabits.IsInlinedCallOnBase(model, site.Caller, p.Method, passed)) is { Method: { } further, Arguments: { } furtherArguments })
+		{
+			// The source cannot name it either, but it can name the override that the native compiler has put into the caller.
+			return new CalleeResolution(further, furtherArguments, CalleeEvidence.BaseMethod);
+		}
 		List<(ManagedMethod Method, ImmutableArray<Term>? Arguments)> named = [.. possible.Where(p => IsAccessible(site.Caller, p.Method, p.Arguments))];
+		if (constants is not null && named.Exists(p => constants.IsConstant(p.Method)))
+		{
+			// A method of a library can return something else in the editor than in a player, for example Application.isEditor.
+			named.RemoveAll(p => InliningOrder.IsInLibrary(p.Method.Owner));
+		}
 		if (named is [(ManagedMethod accessible, { } accessibleArguments)])
 		{
 			return Accept(accessible, accessibleArguments, CalleeEvidence.Accessibility);

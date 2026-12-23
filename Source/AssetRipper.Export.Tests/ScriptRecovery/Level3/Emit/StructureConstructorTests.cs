@@ -120,6 +120,27 @@ internal class StructureConstructorTests
 	}
 
 	/// <summary>
+	/// <c>new Cell(row, other.Column)</c> could also be <c>new Cell(row, other.Column) + new Cell(0, 0)</c>, over and over again.
+	/// </summary>
+	[Test]
+	public async Task AnOperatorThatChangesNothingIsNotUsed()
+	{
+		DefineConstructor((t, r, a) => a[0], (t, r, a) => a[1], Game.Int32, Game.Int32);
+		ManagedMethod add = fixture.AddMethod(cell.Definition!, "op_Addition", MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName, cell, cell, cell);
+		fixture.Meanings[add] = new CalleeMeaning(EmissionFixture.Lift(add, (t, r) => t.Aggregate(cell, [.. Enumerable.Range(0, 2).Select(i => t.Add(t.Member(t.Argument(0, cell), i, Game.Int32), t.Member(t.Argument(1, cell), i, Game.Int32)))]), null, layout));
+		ManagedMethod getter = fixture.AddMethod(cell.Definition!, "GetColumn", MethodAttributes.Public, Game.Int32);
+		fixture.Meanings[getter] = new CalleeMeaning(EmissionFixture.Lift(getter, (t, r) => r.Load(t.FieldAddress(t.Argument(0, getter.ArgumentTypes[0]), column), Game.Int32), null, layout));
+		string source = Print(cell, [Game.Int32, cell], (t, r) => t.Aggregate(cell, [t.Argument(1, Game.Int32), t.Member(t.Argument(2, cell), 1, Game.Int32)]));
+		string sum = Print(cell, [cell, cell], (t, r) => t.Aggregate(cell, [.. Enumerable.Range(0, 2).Select(i => t.Add(t.Member(t.Argument(1, cell), i, Game.Int32), t.Member(t.Argument(2, cell), i, Game.Int32)))]));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(source).IsEqualTo("return new Cell(P_0, P_1.GetColumn());");
+			await Assert.That(sum).IsEqualTo("return P_0 + P_1;");
+		}
+	}
+
+	/// <summary>
 	/// <c>public struct Order { public int Amount { get; set; } public int Price { get; } public Order(int price) { ... } }</c>
 	/// </summary>
 	[Test]

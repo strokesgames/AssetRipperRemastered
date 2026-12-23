@@ -38,7 +38,7 @@ internal sealed class InliningOrder
 	public bool IsAllowed(ManagedMethod caller, CalleeMeaning callee)
 	{
 		ManagedMethod target = callee.Method.Method;
-		if (target.Definition.DeclaringModule?.Assembly?.Name is { } assembly && !Level3OutputFormat.IsGameAssembly(assembly))
+		if (IsInLibrary(target.Owner))
 		{
 			// The class library and the engine are never written again.
 			return true;
@@ -59,7 +59,21 @@ internal sealed class InliningOrder
 		}
 		(bool isDirect, int size) = ranks.GetOrAdd(target, _ => GetRank(callee));
 		(bool isCallerDirect, int callerSize) = ranks.GetOrAdd(caller, _ => GetRank(own));
-		return isDirect == isCallerDirect ? size < callerSize : isDirect;
+		if (isDirect != isCallerDirect)
+		{
+			return isDirect;
+		}
+		// A constructor that only calls the one of its base type has the same code. The types themselves have an order then.
+		bool isBaseCall = target.IsInstanceConstructor && caller.IsInstanceConstructor && target.Owner != caller.Owner;
+		return size < callerSize || (size == callerSize && isBaseCall);
+	}
+
+	/// <summary>
+	/// Whether a type belongs to the class library, the engine or a package, and not to the scripts of the game.
+	/// </summary>
+	public static bool IsInLibrary(ManagedType type)
+	{
+		return type.Definition?.DeclaringModule?.Assembly?.Name is { } assembly && !Level3OutputFormat.IsGameAssembly(assembly);
 	}
 
 	private (bool IsDirect, int Size) GetRank(CalleeMeaning meaning)
@@ -79,7 +93,7 @@ internal sealed class InliningOrder
 				Visit(block.Exit.Value);
 			}
 		}
-		return (meaning.Members.All(m => CanName(method, m)), size + visited.Count);
+		return (meaning.Members.All(m => CanName(method, m)) && meaning.Method.Blocks.All(HasSources), size + visited.Count);
 
 		void Visit(Term term)
 		{
@@ -94,7 +108,7 @@ internal sealed class InliningOrder
 	}
 
 	/// <summary>
-	/// Whether a method can use a member without the help of another method. A class that is initialized can always need one.
+	/// Whether a method can use a member without the help of another method.
 	/// </summary>
 	private bool CanName(ManagedMethod method, object member)
 	{
@@ -102,7 +116,36 @@ internal sealed class InliningOrder
 		{
 			ManagedField field => access.CanAccess(method, field, field.IsStatic ? null : field.Owner) && !access.IsCompilerGenerated(method, field),
 			ManagedMethod callee => access.CanAccess(method, callee, callee.IsStatic ? null : callee.Owner) && !access.IsCompilerGenerated(method, callee),
-			_ => false,
+			_ => true,
 		};
+	}
+
+	/// <summary>
+	/// Whether the source of a block has something for each of its class initializations: a call of a static method or a constructor, or the
+	/// use of a static field.
+	/// </summary>
+	private static bool HasSources(LiftedBlock block)
+	{
+		for (int i = 0; i < block.Effects.Length; i++)
+		{
+			if (block.Effects[i] is not { Kind: EffectKind.ClassInitialization, Type: { } type })
+			{
+				continue;
+			}
+			Effect? next = block.Effects.Skip(i + 1).FirstOrDefault(e => e.Kind is not (EffectKind.NullCheck or EffectKind.ThrowIf or EffectKind.ClassInitialization));
+			IEnumerable<Term> values = next is not null ? next.Arguments : block.Exit.Value is not null ? [block.Exit.Value] : [];
+			bool isCalled = next is { Kind: EffectKind.Call or EffectKind.Allocate } && (next.Method?.Owner ?? next.Type) == type;
+			if (!isCalled && !values.Any(v => UsesStaticField(v, type)))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static bool UsesStaticField(Term value, ManagedType type)
+	{
+		return (value is { Kind: TermKind.FieldAddress, Tag: ManagedField { IsStatic: true } field } && field.Owner == type)
+			|| value.Arguments.Any(a => UsesStaticField(a, type));
 	}
 }

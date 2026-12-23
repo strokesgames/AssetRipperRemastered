@@ -30,9 +30,10 @@ internal sealed class GameEngine
 		Runtime = runtime;
 		EngineLimits limits = EngineLimits.Default;
 		AccessRules access = new(runtime.Model);
-		CalleeResolver resolver = new(runtime.Model, runtime.Methods, runtime.CallingConvention, access);
 		IUnwindTable unwindTable = UnwindTables.Create(runtime.Image);
 		MethodCodeReader codeReader = new(runtime.Image, unwindTable, limits);
+		ConstantFunctions constants = new(runtime.Methods, codeReader, runtime.CallingConvention, runtime.TypeLayout, limits);
+		CalleeResolver resolver = new(runtime.Model, runtime.Methods, runtime.CallingConvention, access, constants);
 		LifterServices services = new(runtime.Model, runtime.Image, runtime.Layout, runtime.Helpers, runtime.MetadataSlots, runtime.Methods, runtime.TypeLayout, runtime.CallingConvention, resolver, runtime.GenericContexts, runtime.EngineCalls);
 		MethodLifter lifter = new(services, unwindTable, limits);
 		CalleeSummaries summaries = new(runtime.Methods, codeReader, lifter, limits);

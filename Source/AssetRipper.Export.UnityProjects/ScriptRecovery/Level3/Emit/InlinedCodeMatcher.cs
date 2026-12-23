@@ -227,7 +227,7 @@ internal sealed class InlinedCodeMatcher
 		{
 			return null;
 		}
-		return new InlinedCode(callee, arguments, block.Index, start, end, isValueUsed ? value : null);
+		return Create(arguments, start, end, isValueUsed ? value : null);
 	}
 
 	/// <summary>
@@ -246,7 +246,7 @@ internal sealed class InlinedCodeMatcher
 			{
 				ArgumentFinder finder = new(terms, callee);
 				finder.Compare(form.Form, used);
-				if (finder.IsComplete && !(IsHere && IsPointless(finder.Arguments, used)) && FindPlace(finder.Arguments, used) is { } found)
+				if (finder.IsComplete && !IsPointless(finder.Arguments, used) && FindPlace(finder.Arguments, used) is { } found)
 				{
 					return found;
 				}
@@ -270,7 +270,7 @@ internal sealed class InlinedCodeMatcher
 			{
 				continue;
 			}
-			InlinedCode place = new(callee, arguments, block.Index, position, position, value);
+			InlinedCode place = Create(arguments, position, position, value);
 			places.Add(position, place);
 			bool isBehindCheck = callee.Method.Method.HasThis && position > 0
 				&& block.Effects[position - 1] is { Kind: EffectKind.NullCheck } check && check.Arguments[0] == arguments[0];
@@ -289,6 +289,39 @@ internal sealed class InlinedCodeMatcher
 			last--;
 		}
 		return places[last];
+	}
+
+	/// <summary>
+	/// Describes the code and how much of the value the block uses.
+	/// </summary>
+	private InlinedCode Create(ImmutableArray<Term> arguments, int start, int end, Term? value)
+	{
+		if (value is null)
+		{
+			return new InlinedCode(callee, arguments, block.Index, start, end, null);
+		}
+		ValueForm[] forms = [.. ValueForm.GetAll(value)];
+		HashSet<Term> used = [.. GetValues(end).Where(v => forms.Any(f => f.Form == v))];
+		bool isWhole = forms.Any(f => f.Leaf < 0 && !f.IsOpposite && used.Contains(f.Form));
+		int unused = isWhole ? 0 : forms.Where(f => f.Leaf >= 0).GroupBy(f => f.Leaf).Count(g => !g.Any(f => used.Contains(f.Form)));
+		return new InlinedCode(callee, arguments, block.Index, start, end, value, unused, value is { Kind: TermKind.ZeroExtend, Arguments: [{ Width: 1 } bit] } && IsOpposite(bit, end));
+	}
+
+	/// <summary>
+	/// Whether the source would need a negation for what the block does with a <see cref="bool"/>.
+	/// </summary>
+	/// <remarks>
+	/// Native compilers jump over the code of an <c>if</c>, so the source has the opposite of the condition of a branch.
+	/// </remarks>
+	private bool IsOpposite(Term value, int end)
+	{
+		Term opposite = method.Terms.Not(value);
+		if (block.Exit.Kind is BlockExitKind.Branch && (block.Exit.Value == value || block.Exit.Value == opposite))
+		{
+			return block.Exit.Value == value;
+		}
+		HashSet<Term> used = [.. GetValues(end)];
+		return value.Kind is TermKind.Not ? !used.Contains(value) : used.Contains(opposite);
 	}
 
 	private BlockExitKind? Run(EffectRecorder recorder, ImmutableArray<Term> arguments, out Term? value)
@@ -393,13 +426,13 @@ internal sealed class InlinedCodeMatcher
 	}
 
 	/// <summary>
-	/// Whether nobody would write a call only to get a value: it returns one of its arguments, or it gets the opposite of a number to turn
-	/// it around again.
+	/// Whether nobody would write a call only to get a value: it returns one of its arguments, for example <c>position + Vector3.zero</c>, or
+	/// it gets the opposite of a number to turn it around again.
 	/// </summary>
 	private bool IsPointless(ImmutableArray<Term> arguments, Term used)
 	{
 		Term? location = used is { Kind: TermKind.Aggregate, Type: { } type } && method.Types?.GetLeaves(type) is { } leaves ? StructureExpressions.FindLocation(terms, used, leaves) : null;
-		return arguments.Any(a => a == used || a == location || IsNegated(a));
+		return arguments.Any(a => a == used || a == location || (IsHere && IsNegated(a)));
 	}
 
 	private static bool IsNegated(Term term)
