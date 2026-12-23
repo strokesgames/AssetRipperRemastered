@@ -118,32 +118,53 @@ internal sealed class ConstructorRules
 	/// <summary>
 	/// Whether everything before the call of the base constructor gives values to fields where they are declared.
 	/// </summary>
-	private static bool CanHaveInitializers(ManagedMethod method, ImmutableArray<PlannedStatement> statements, int call)
+	private bool CanHaveInitializers(ManagedMethod method, ImmutableArray<PlannedStatement> statements, int call)
 	{
 		return ((EffectStatement)statements[call]).Effects[^1].Method!.Owner != method.Owner
 			&& method.Owner.HasSingleConstructor
-			&& AreInitializers(method, statements.Take(call));
+			&& AreInitializers(method, [.. statements.Take(call)]);
 	}
 
 	/// <summary>
-	/// Whether statements only give values to fields, or fill new arrays for them.
+	/// Whether statements only give values to fields, or fill new arrays, objects and structures for them.
 	/// </summary>
-	private static bool AreInitializers(ManagedMethod method, IEnumerable<PlannedStatement> statements)
+	private bool AreInitializers(ManagedMethod method, ImmutableArray<PlannedStatement> statements)
 	{
 		NewArrays arrays = new();
-		foreach (PlannedStatement statement in statements)
+		NewObjects objects = new(model);
+		for (int i = 0; i < statements.Length; i++)
 		{
-			if (statement is not EffectStatement { Effects: [.., { } last] effects } || !effects.All(arrays.TryFollow))
+			if (statements[i] is FillStatement structure)
+			{
+				if (UsesArguments(structure.Value) || i + 1 == statements.Length || !IsStoreOf(structure.Value, statements[i + 1]) || !arrays.AreUsed || !objects.AreUsed)
+				{
+					return false;
+				}
+				continue;
+			}
+			if (statements[i] is not EffectStatement { Effects: [.., { } last] effects } statement || !effects.All(arrays.TryFollow) || !objects.TryFollow(statement))
 			{
 				return false;
 			}
-			bool isPartOfArray = arrays.IsPartOfOne(last) && !effects.Any(e => e.Arguments.Any(UsesArguments));
-			if (!isPartOfArray && !(IsInitializer(method, statement) && arrays.AreUsed))
+			bool isPart = (arrays.IsPartOfOne(last) || objects.IsPartOfOne(statement)) && !effects.Any(e => e.Arguments.Any(UsesArguments));
+			if (!isPart && !(IsInitializer(method, statement) && arrays.AreUsed && objects.AreUsed))
 			{
 				return false;
 			}
 		}
-		return arrays.AreUsed;
+		return arrays.AreUsed && objects.AreUsed;
+	}
+
+	/// <summary>
+	/// Whether a statement stores a structure that was put together right before, and nothing else.
+	/// </summary>
+	private static bool IsStoreOf(Term structure, PlannedStatement statement)
+	{
+		return structure.Kind is TermKind.Aggregate
+			&& statement is EffectStatement { Effects: { } effects }
+			&& effects.Length == structure.Arguments.Length
+			&& effects.All(e => e.Kind is EffectKind.Store)
+			&& effects.Select(e => e.Arguments[1]).SequenceEqual(structure.Arguments);
 	}
 
 	private static bool IsInitializer(ManagedMethod method, PlannedStatement statement)

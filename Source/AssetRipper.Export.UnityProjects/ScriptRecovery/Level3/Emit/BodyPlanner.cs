@@ -63,7 +63,7 @@ internal sealed class BodyPlanner : IBodyPlanner
 
 	private BodyPlan Plan(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, bool isPlain, bool restoresLate)
 	{
-		method = EdgeConditions.Apply(inlinedCalls.Restore(method, calls));
+		method = EdgeConditions.Apply(InitializerCopies.Apply(inlinedCalls.Restore(method, calls)));
 		if (!isPlain && IteratorDispatch.Apply(LoopConditions.Apply(SharedTails.Apply(method))) is { } changed && changed != method)
 		{
 			try
