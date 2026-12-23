@@ -31,29 +31,13 @@ internal class ExecutionValidation
 		["System.UInt64 Truth.Conversions::FloatToUnsignedLong(System.Single)"] = "no rule says what a negative number becomes. The recovered body has what the processor of the build does",
 	};
 
-	private const string InfinityAsNumber = "IL2CPP makes the smallest number of infinity on ARM64, as x86 processors do, and this runtime makes the largest one of it";
-
 	/// <summary>
 	/// The same for builds for ARM64 only.
 	/// </summary>
 	private static readonly Dictionary<string, string> KnownArm64Differences = new(StringComparer.Ordinal)
 	{
 		["System.Void Corpus.Core.InventoryEntry::set_Weight(System.Single)"] = "the native compiler uses an instruction for Mathf.Max(0, x) that makes 0 of -0. The recovered body does the same",
-		["System.Int16 Truth.Conversions::FloatToShort(System.Single)"] = InfinityAsNumber,
-		["System.Int32 Truth.Calls::Over(System.Double)"] = InfinityAsNumber,
-		["System.Int32 Truth.Calls::Over(System.Single)"] = InfinityAsNumber,
-		["System.Int32 Truth.Casts::PatternChain(System.Object)"] = InfinityAsNumber,
-		["System.Int32 Truth.Conversions::DoubleToInt(System.Double)"] = InfinityAsNumber,
-		["System.Int32 Truth.Conversions::FloatToInt(System.Single)"] = InfinityAsNumber,
-		["System.Int32 Truth.Floats::FloorToInt(System.Single)"] = InfinityAsNumber,
-		["System.Int32 Truth.Oddities::StaticMixed(System.Single, System.Int32, System.Double, System.Int64, System.Byte)"] = InfinityAsNumber,
-		["System.Int32 Truth.Structures::ReadAfterOthers(System.Int32, System.Single, Truth.ThreeFloats, System.Int32)"] = InfinityAsNumber,
-		["System.Int32 Truth.Structures::ReadTwoStructures(Truth.OneInt, Truth.OneFloat, Truth.TwoTexts)"] = InfinityAsNumber,
-		["System.Int32 Truth.TruthBehaviour::FloorOf(System.Single)"] = InfinityAsNumber,
-		["System.Int64 Truth.Conversions::DoubleToLong(System.Double)"] = InfinityAsNumber,
-		["System.Int64 Truth.Conversions::FloatToLong(System.Single)"] = InfinityAsNumber,
-		["System.Int64 Truth.Oddities::MixedArguments(System.Int32, System.Single, System.Int64, System.Double, System.String, System.Boolean, System.Int16)"] = InfinityAsNumber,
-		["UnityEngine.Vector3Int Truth.TruthBehaviour::CellOf(UnityEngine.Vector3)"] = InfinityAsNumber,
+		["System.Int16 Truth.Conversions::FloatToShort(System.Single)"] = "IL2CPP makes 0 of infinity for a short on ARM64, and this runtime makes the largest number of it",
 	};
 
 	/// <summary>

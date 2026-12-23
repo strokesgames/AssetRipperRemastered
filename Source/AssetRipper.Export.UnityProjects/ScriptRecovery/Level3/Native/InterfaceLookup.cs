@@ -29,6 +29,11 @@ internal sealed class InterfaceLookup : INativeMemory
 	private const int MaximumBlocks = 32;
 	private const int ElementStartOffset = 8;
 
+	/// <summary>
+	/// The bits of a distance that say which part of an element it leads to. An element has the size of two pointers.
+	/// </summary>
+	private const uint ElementMask = 0xF;
+
 	private readonly LifterServices services;
 	private readonly TermFactory terms;
 	private readonly ControlFlowGraph graph;
@@ -159,13 +164,60 @@ internal sealed class InterfaceLookup : INativeMemory
 	private bool Join(ulong address, NativeState known, NativeState state, NativeRegister register)
 	{
 		Term value = known.Read(register);
+		Term other = state.Read(register);
 		Term unknown = terms.Runtime(new RuntimeValue(RuntimeValueKind.LoopValue, register, address), value.Width);
-		if (value == unknown || value == state.Read(register))
+		if (value == unknown || value == other)
 		{
 			return false;
 		}
-		known.Write(register, unknown);
+		Term joined = register.IsVector ? unknown : JoinPlaces(value, other, terms.Runtime(new RuntimeValue(RuntimeValueKind.ListDistance, register, address), value.Width)) ?? unknown;
+		if (value == joined)
+		{
+			return false;
+		}
+		known.Write(register, joined);
 		return true;
+	}
+
+	/// <summary>
+	/// Joins two places in the list of interfaces, if a loop moves the address itself from one element to the next.
+	/// </summary>
+	/// <param name="value">What is known at the start of the loop.</param>
+	/// <param name="other">What another way there brings.</param>
+	/// <param name="distance">The number that stands for all distances from the start of the list there. It is a multiple of the size of an element.</param>
+	/// <returns>The place, or null if the values are something else or not the same part of an element.</returns>
+	private Term? JoinPlaces(Term value, Term other, Term distance)
+	{
+		return FindList(value) is { } list && FindList(other) == list && FindPart(value) is { } part && FindPart(other) == part
+			? terms.Add(terms.Add(list, distance), terms.Constant(part, value.Width))
+			: null;
+
+		UInt128? FindPart(Term place)
+		{
+			Term offset = terms.Subtract(place, list);
+			// Distances from other places in the loop are multiples too, and so are their sums.
+			return offset.IsConstant || (offset.Kind is TermKind.Linear && offset.Arguments.All(IsDistance)) ? offset.Value & ElementMask
+				: IsDistance(offset) ? UInt128.Zero
+				: null;
+		}
+	}
+
+	private static bool IsDistance(Term term)
+	{
+		return term is { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.ListDistance } };
+	}
+
+	/// <summary>
+	/// The start of the list of interfaces that an address belongs to, or null.
+	/// </summary>
+	private static Term? FindList(Term address)
+	{
+		return IsList(address) ? address : address.Kind is TermKind.Linear ? address.Arguments.FirstOrDefault(IsList) : null;
+
+		static bool IsList(Term term)
+		{
+			return term is { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.InterfaceList } };
+		}
 	}
 
 	/// <summary>
@@ -317,16 +369,14 @@ internal sealed class InterfaceLookup : INativeMemory
 	{
 		position = null;
 		part = 0;
-		Term? list = address.Kind is TermKind.Runtime
-			? address
-			: address.Kind is TermKind.Linear ? address.Arguments.FirstOrDefault(a => a.Kind is TermKind.Runtime && ((RuntimeValue)a.Tag!).Kind is RuntimeValueKind.InterfaceList) : null;
-		if (list is not { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.InterfaceList, Subject: Term instance } })
+		Term? list = FindList(address);
+		if (list is not { Tag: RuntimeValue { Subject: Term instance } })
 		{
 			return false;
 		}
 		Term offset = terms.Subtract(address, list);
 		// The elements have twice the size of a pointer, and the loop goes from one to the next.
-		if (((offset.Kind is TermKind.Linear or TermKind.Constant ? offset.Value : UInt128.Zero) & 0xF) == ElementStartOffset)
+		if (((offset.Kind is TermKind.Linear or TermKind.Constant ? offset.Value : UInt128.Zero) & ElementMask) == ElementStartOffset)
 		{
 			part = ElementStartOffset;
 			offset = terms.Subtract(offset, terms.Constant(ElementStartOffset, 64));

@@ -111,6 +111,11 @@ internal enum RuntimeValueKind
 	/// <see cref="RuntimeValue.Origin"/> the address of the block.
 	/// </summary>
 	LoopValue,
+	/// <summary>
+	/// A multiple of the size of an element in the list of interfaces, by which a loop has moved the address of an element. The subject is
+	/// the register and the origin the address where the loop comes back.
+	/// </summary>
+	ListDistance,
 	/// <summary>The address of the function of the engine that implements the method in <see cref="RuntimeValue.Subject"/>.</summary>
 	EngineFunction,
 	/// <summary>The address of the function in a native library that the method in <see cref="RuntimeValue.Subject"/> calls.</summary>

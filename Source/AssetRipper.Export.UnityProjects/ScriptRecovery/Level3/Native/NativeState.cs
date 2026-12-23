@@ -246,6 +246,11 @@ internal sealed class NativeState
 				{
 					result[i] = first[i];
 				}
+				else if (width == VectorWidth && first[i].Get(terms, width) != second[i].Get(terms, width) && terms.Truncate(first[i].Get(terms, width), VectorWidth / 2) is { } low && low == terms.Truncate(second[i].Get(terms, width), VectorWidth / 2))
+				{
+					// A call on one of the ways can leave only the lower half.
+					result[i] = new RegisterValue(terms.Concat(terms.Undefined(VectorWidth / 2), low));
+				}
 				else if (choose(first[i].Get(terms, width), second[i].Get(terms, width)) is { } value)
 				{
 					result[i] = new RegisterValue(value);

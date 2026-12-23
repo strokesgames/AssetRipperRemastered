@@ -136,7 +136,7 @@ internal sealed class ExceptionNames
 	private bool IsHarmless(NativeEvent action, Term? exception)
 	{
 		return action is NativeCondition
-			|| (action is NativeCall { Target: not 0 } call && (call.Result == exception || (IsOwnVariable(call.Arguments[0]) && !isManaged(call.Target))));
+			|| (action is NativeCall { Target: not 0 } call && (call.Result == exception || (IsOwnVariable(call.ResultBuffer ?? call.Arguments[0]) && !isManaged(call.Target))));
 	}
 
 	/// <summary>

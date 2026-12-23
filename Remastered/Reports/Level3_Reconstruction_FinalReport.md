@@ -104,12 +104,12 @@ The engine reads ARM64 code of Android games too. The corpus project is also bui
 
 | Unity | Methods | Recovered | Different |
 |---|---|---|---|
-| 2021.3.58f1 | 519 | 420 (80.9 %) | 0 |
-| 2022.3.62f3 | 523 | 430 (82.2 %) | 0 |
-| 6000.0.79f1 | 523 | 415 (79.3 %) | 0 |
-| 6000.3.1f1 | 472 | 362 (76.7 %) | 0 |
+| 2021.3.58f1 | 519 | 424 (81.7 %) | 0 |
+| 2022.3.62f3 | 523 | 434 (83.0 %) | 0 |
+| 6000.0.79f1 | 523 | 419 (80.1 %) | 0 |
+| 6000.3.1f1 | 472 | 366 (77.5 %) | 0 |
 
-That is as much as in the x86-64 builds of the same versions, within one point.
+That is as much as in the x86-64 builds of the same versions, within one point. The same comparison for all libraries of the Unity 2022.3 build, 57,513 methods, recovers 40,165 (69.8 %). 95 of these are called different. All were read: 92 are the same on x86-64, and three ask `String.IsNullOrEmpty` where the source has the two tests written out.
 
 What the ARM64 part rests on was checked on its own:
 - **Decoder.** All 28,285,753 instructions of the four builds were compared with `llvm-objdump`. No field was different. The decoder does not know 612 of them (`clrex`, `tbl`, and loads and stores of single lanes and whole structures), and a method with one of these stays a stub. The text of another 9,784 was not compared.

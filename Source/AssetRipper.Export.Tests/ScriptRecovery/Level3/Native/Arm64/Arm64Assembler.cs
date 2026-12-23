@@ -52,6 +52,12 @@ internal sealed class Arm64Assembler(ulong start)
 		return this;
 	}
 
+	/// <summary><c>brk #1</c></summary>
+	public Arm64Assembler Trap()
+	{
+		return Word(0xD4200020);
+	}
+
 	public Arm64Assembler Ret()
 	{
 		return Word(0xD65F03C0);

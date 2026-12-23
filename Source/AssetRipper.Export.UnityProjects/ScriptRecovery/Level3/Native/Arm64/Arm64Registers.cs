@@ -82,6 +82,42 @@ internal static class Arm64Registers
 		}
 	}
 
+	/// <summary>
+	/// The numbers of the general registers that an instruction reads, or null if that has not been written down for it.
+	/// </summary>
+	public static IEnumerable<int>? FindRead(Arm64Code code)
+	{
+		IEnumerable<int>? read = code.Operation switch
+		{
+			Arm64Operation.Address or Arm64Operation.PageAddress or Arm64Operation.MoveZero or Arm64Operation.MoveInverted
+				or Arm64Operation.LoadLiteral or Arm64Operation.LoadSignedLiteral
+				or Arm64Operation.Jump or Arm64Operation.JumpIf or Arm64Operation.Call
+				or Arm64Operation.Hint or Arm64Operation.Barrier or Arm64Operation.ReadSystemRegister or Arm64Operation.Trap => [],
+			Arm64Operation.JumpIfZero or Arm64Operation.JumpIfBit => [code.Rd],
+			Arm64Operation.JumpToRegister or Arm64Operation.CallRegister or Arm64Operation.Return => [code.Rn],
+			Arm64Operation.Load or Arm64Operation.LoadSigned => code.Addressing is Arm64Addressing.Register ? [code.Rn, code.Rm] : [code.Rn],
+			Arm64Operation.LoadPair or Arm64Operation.LoadSignedPair => [code.Rn],
+			Arm64Operation.Store => [code.Rn, .. code.IsVectorAccess ? (int[])[] : [code.Rd], .. code.Addressing is Arm64Addressing.Register ? (int[])[code.Rm] : []],
+			Arm64Operation.StorePair => code.IsVectorAccess ? [code.Rn] : [code.Rn, code.Rd, code.Ra],
+			Arm64Operation.AddImmediate or Arm64Operation.AndImmediate or Arm64Operation.OrImmediate or Arm64Operation.XorImmediate or Arm64Operation.AndFlagsImmediate
+				or Arm64Operation.SignedBitfield or Arm64Operation.UnsignedBitfield => [code.Rn],
+			Arm64Operation.And or Arm64Operation.Or or Arm64Operation.Xor or Arm64Operation.AddShifted or Arm64Operation.AddExtended
+				or Arm64Operation.Select or Arm64Operation.SelectIncrement or Arm64Operation.SelectInvert or Arm64Operation.SelectNegate => [code.Rn, code.Rm],
+			Arm64Operation.FloatFromBits or Arm64Operation.FloatFromBitsHigh or Arm64Operation.FloatFromInteger or Arm64Operation.FloatFromFixed or Arm64Operation.VectorCopy => [code.Rn],
+			>= Arm64Operation.FloatMove => [],
+			_ => null,
+		};
+		return read?.Where(r => r != Arm64Code.StackPointerOrZero);
+	}
+
+	/// <summary>
+	/// All numbers in an instruction that can be those of general registers which it reads.
+	/// </summary>
+	public static IEnumerable<int> GetNamed(Arm64Code code)
+	{
+		return new[] { code.Rd, code.Rn, code.Ra, code.Rm }.Where(r => r != Arm64Code.StackPointerOrZero);
+	}
+
 	private static NativeRegister? Get(bool isVector, int number)
 	{
 		return isVector ? NativeRegister.Vector(number) : number == Arm64Code.StackPointerOrZero ? null : NativeRegister.General(number);

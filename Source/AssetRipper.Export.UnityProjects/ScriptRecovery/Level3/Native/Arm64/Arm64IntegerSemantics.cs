@@ -13,6 +13,8 @@ internal static class Arm64IntegerSemantics
 	private const int CountWidth = 8;
 
 	private const int StackAlignment = 16;
+	private const uint SingleInfinity = 0x7F800000;
+	private const ulong DoubleInfinity = 0x7FF0000000000000;
 
 	/// <summary>
 	/// Executes an instruction, or returns false without changing anything if it is not one of these.
@@ -250,7 +252,12 @@ internal static class Arm64IntegerSemantics
 		}
 		bool isSigned = code.Operation is Arm64Operation.SignedBitfield;
 		Term result;
-		if (isDown && last == width - 1)
+		if (last == rotation && !isSigned && FindInverted(source) is { } inverted)
+		{
+			// Whether a number is not negative is the highest bit of its complement.
+			result = terms.ZeroExtend(terms.Not(terms.Extract(inverted, rotation, 1)), width);
+		}
+		else if (isDown && last == width - 1)
 		{
 			Term distance = terms.Constant((UInt128)rotation, CountWidth);
 			result = isSigned ? terms.ShiftRightSigned(source, distance) : terms.ShiftRight(source, distance);
@@ -265,6 +272,15 @@ internal static class Arm64IntegerSemantics
 			result = Shift(terms, isSigned ? terms.SignExtend(field, width) : terms.ZeroExtend(field, width), position);
 		}
 		machine.WriteGeneral(code.Rd, result);
+	}
+
+	/// <summary>
+	/// The value of which another one is the complement, or null.
+	/// </summary>
+	private static Term? FindInverted(Term value)
+	{
+		UInt128 ones = TermFactory.Mask(value.Width);
+		return value is { Kind: TermKind.Linear, Arguments: [Term inverted] } && value.Factors[0] == ones && value.Value == ones ? inverted : null;
 	}
 
 	/// <summary>
@@ -353,7 +369,40 @@ internal static class Arm64IntegerSemantics
 		Term condition = Arm64Conditions.Get(terms, machine.Flags, code.Condition);
 		Term first = machine.ReadGeneral(code.Rn, width);
 		Term second = change(machine.ReadGeneral(code.Rm, width));
-		machine.WriteGeneral(code.Rd, terms.IfThenElse(condition, first, second));
+		machine.WriteGeneral(code.Rd, IsConversion(terms, condition, first, second) ? second : terms.IfThenElse(condition, first, second));
+	}
+
+	/// <summary>
+	/// Whether a choice belongs to the conversion of a floating-point number to an integer.
+	/// </summary>
+	/// <remarks>
+	/// The instructions for ARM give the largest integer for a number that is too large, those for x86 the smallest one. C# allows both. To
+	/// be closer to x86, IL2CPP replaces the result for infinity in every conversion for ARM. The term for a conversion already gives the
+	/// smallest integer there. For a narrower type the lowest bits of that are left, which are zero, and if the method calculates with the
+	/// integer, the native compiler has already done that with the constant.
+	/// </remarks>
+	private static bool IsConversion(TermFactory terms, Term condition, Term first, Term second)
+	{
+		if (!first.IsConstant || condition is not { Kind: TermKind.FloatEqual, Arguments: [Term a, Term b] })
+		{
+			return false;
+		}
+		Term infinity = terms.Constant(a.Width == 32 ? SingleInfinity : DoubleInfinity, a.Width);
+		if (a != infinity && b != infinity)
+		{
+			return false;
+		}
+		Term number = a == infinity ? b : a;
+		if (number.IsConstant)
+		{
+			return false;
+		}
+		Dictionary<Term, Term> results = [];
+		foreach (int width in (int[])[32, 64])
+		{
+			results.Add(terms.ConvertFloatToSigned(number, width), terms.Constant(TermFactory.SignBit(width), width));
+		}
+		return terms.Substitute(second, results) == first;
 	}
 
 	private static bool TryMultiply(Arm64Machine machine, in Arm64Code code)

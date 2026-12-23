@@ -79,7 +79,12 @@ internal sealed class Arm64GeneratedCodeScanner : IGeneratedCodeScanner
 					break;
 				case FlowControl.Call or FlowControl.IndirectCall:
 					CountCall(code, start, end);
+					bool isMethod = code.HasTarget && !managed.Contains(code.Target) && IsMethodSlot(values[registers[1]]);
 					ForgetAfterCall();
+					if (isMethod)
+					{
+						Set(0, new Origin(OriginKind.FoundMethod, 0, 0, 0));
+					}
 					break;
 				case FlowControl.ConditionalBranch:
 					(int, long, bool)? tested = FindTest(code, out bool isZeroIfTaken);
@@ -246,8 +251,8 @@ internal sealed class Arm64GeneratedCodeScanner : IGeneratedCodeScanner
 		else
 		{
 			long offset = code.Addressing is Arm64Addressing.PostIndexed ? 0 : code.Offset;
-			first = AccessPlace(code, pointer, offset, isStore);
-			second = isPair ? AccessPlace(code, pointer, offset + code.AccessSize, isStore) : default;
+			first = AccessPlace(code, code.Rd, pointer, offset, isStore);
+			second = isPair ? AccessPlace(code, code.Ra, pointer, offset + code.AccessSize, isStore) : default;
 		}
 		if (code.Addressing is Arm64Addressing.PreIndexed or Arm64Addressing.PostIndexed)
 		{
@@ -268,8 +273,13 @@ internal sealed class Arm64GeneratedCodeScanner : IGeneratedCodeScanner
 	/// <summary>
 	/// Counts an access through a pointer that comes from a class, and remembers where the last reference was stored.
 	/// </summary>
+	/// <param name="code">The load or store.</param>
+	/// <param name="moved">The number of the register that it moves.</param>
+	/// <param name="pointer">The value with the address.</param>
+	/// <param name="offset">The offset from there.</param>
+	/// <param name="isStore">Whether it is a store.</param>
 	/// <returns>What a load of the place gives.</returns>
-	private Origin AccessPlace(in Arm64Code code, int pointer, long offset, bool isStore)
+	private Origin AccessPlace(in Arm64Code code, int moved, int pointer, long offset, bool isStore)
 	{
 		if (code.Rn == Arm64Code.StackPointerOrZero)
 		{
@@ -292,6 +302,10 @@ internal sealed class Arm64GeneratedCodeScanner : IGeneratedCodeScanner
 		if (isStore && code.AccessSize == PointerSize && !code.IsVectorAccess)
 		{
 			lastStore = (start, distance);
+			if (moved != Arm64Code.StackPointerOrZero && values[registers[moved]] is { Kind: OriginKind.Load } stored && IsMethodSlot(values[stored.Base]))
+			{
+				GeneratedCodeCounts.Increase(Counts.VirtualMethodPointers, (int)stored.Offset);
+			}
 		}
 		return new Origin(OriginKind.Load, 0, start, distance);
 	}
@@ -423,7 +437,7 @@ internal sealed class Arm64GeneratedCodeScanner : IGeneratedCodeScanner
 			{
 				GeneratedCodeCounts.Increase(use.TestedBits, (int)tested.Bit);
 			}
-			bool isMethod = origin.Kind is OriginKind.MethodInfo || (origin.Kind is OriginKind.OtherMetadata && usages.Find(origin.Address)?.Kind is MetadataUsageKind.Method or MetadataUsageKind.GenericMethod);
+			bool isMethod = origin.Kind is OriginKind.MethodInfo || IsMethodSlot(origin);
 			if (test.IsPointer && isMethod)
 			{
 				GeneratedCodeCounts.Increase(use.SkippedByPointerOfMethod, (int)test.Offset);
@@ -437,6 +451,20 @@ internal sealed class Arm64GeneratedCodeScanner : IGeneratedCodeScanner
 	private void CountVirtualCall(int target)
 	{
 		Origin pointer = values[target];
+		if (pointer.Kind is OriginKind.Load && IsGenericContext(values[pointer.Base]) && Array.IndexOf(registers, pointer.Base) >= 0)
+		{
+			// The function that calls a method of any type gets the pointer of the method besides, and is not the method itself.
+			if (!registers.Any(r => values[r] is { Kind: OriginKind.Load } other && other.Base == pointer.Base && other.Offset != pointer.Offset))
+			{
+				GeneratedCodeCounts.Increase(Counts.MethodPointers, (int)pointer.Offset);
+			}
+			return;
+		}
+		if (pointer.Kind is OriginKind.Load && values[pointer.Base].Kind is OriginKind.FoundMethod && Array.IndexOf(registers, pointer.Base) >= 0)
+		{
+			GeneratedCodeCounts.Increase(Counts.VirtualMethodPointers, (int)pointer.Offset);
+			return;
+		}
 		// The class itself is the first field of the object.
 		if (pointer.Kind is not OriginKind.Load || values[pointer.Base] is not { Kind: OriginKind.Load, Offset: 0 })
 		{
@@ -453,6 +481,27 @@ internal sealed class Arm64GeneratedCodeScanner : IGeneratedCodeScanner
 				GeneratedCodeCounts.Increase(Counts.VirtualMethodDistances, (int)(other.Offset - pointer.Offset));
 			}
 		}
+	}
+
+	/// <summary>
+	/// Whether a value comes from a table that the method has found through its own <c>MethodInfo</c>.
+	/// </summary>
+	private bool IsGenericContext(Origin entry)
+	{
+		if (entry.Kind is not OriginKind.Load || values[entry.Base] is not { Kind: OriginKind.Load } table)
+		{
+			return false;
+		}
+		Origin container = values[table.Base];
+		return container.Kind is OriginKind.MethodInfo || (container.Kind is OriginKind.Load && values[container.Base].Kind is OriginKind.MethodInfo);
+	}
+
+	/// <summary>
+	/// Whether a value comes from a metadata slot with the <c>MethodInfo</c> of a method.
+	/// </summary>
+	private bool IsMethodSlot(Origin origin)
+	{
+		return origin.Kind is OriginKind.OtherMetadata && usages.Find(origin.Address)?.Kind is MetadataUsageKind.Method or MetadataUsageKind.GenericMethod;
 	}
 
 	/// <summary>
@@ -532,6 +581,8 @@ internal sealed class Arm64GeneratedCodeScanner : IGeneratedCodeScanner
 		OtherMetadata,
 		/// <summary>The <c>MethodInfo</c> of the method itself.</summary>
 		MethodInfo,
+		/// <summary>What a function of the runtime returns that has got the <c>MethodInfo</c> of another method.</summary>
+		FoundMethod,
 		/// <summary>Eight bytes read at an offset from another value.</summary>
 		Load,
 		/// <summary>Fewer bytes read at an offset from another value.</summary>

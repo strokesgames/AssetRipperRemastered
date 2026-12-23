@@ -1,4 +1,7 @@
+using AsmResolver.DotNet;
+using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
@@ -172,6 +175,171 @@ internal class Arm64LiftingTests
 			.Add(9, StackPointer, 0).Word(0xB27D0128).Str(1, 8).Ldr(1, StackPointer, 8).Str(1, 0, 40).Add(StackPointer, StackPointer, 16).Ret());
 
 		await Assert.That(lifted.Blocks.Single().Effects.Single().Arguments[1]).IsSameReferenceAs(Terms.Argument(1, Game.Unit));
+	}
+
+	/// <summary>
+	/// IL2CPP adds a choice for infinity to each conversion to an integer.
+	/// </summary>
+	[Test]
+	public async Task AConversionToAnIntegerHasNoChoice()
+	{
+		ManagedMethod convert = harness.AddStaticMethod("Convert", Game.Int32, Game.Single);
+		Term number = Terms.Argument(0, Game.Single);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Lift(0x7F80, 0x8000).Kind).IsEqualTo(TermKind.ConvertFloatToSigned);
+			await Assert.That(Lift(0x7F80, 0x8000).Arguments[0]).IsSameReferenceAs(number);
+			await Assert.That(Lift(0x7F00, 0x8000).Kind).IsEqualTo(TermKind.IfThenElse).Because("it is another number than infinity");
+			await Assert.That(Lift(0x7F80, 0x7FFF).Kind).IsEqualTo(TermKind.IfThenElse).Because("it is another integer than the smallest one");
+		}
+
+		Term Lift(uint infinity, uint smallest)
+		{
+			// mov w8, #infinity << 16 | fmov s1, w8 | fcvtzs w9, s0 | fcmp s0, s1 | mov w8, #smallest << 16 | csel w0, w8, w9, eq
+			return harness.LiftArm64(convert, c => c.Word(0x52A00008 | (infinity << 5)).Word(0x1E270101).Word(0x1E380009).Word(0x1E212000)
+				.Word(0x52A00008 | (smallest << 5)).Word(0x1A890100).Ret()).Blocks.Single().Exit.Value!;
+		}
+	}
+
+	[Test]
+	public async Task AConversionToANarrowIntegerHasNoChoiceEither()
+	{
+		ManagedMethod convert = harness.AddStaticMethod("ConvertNarrow", Game.Int32, Game.Single);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Lift(0x1A8903E0).Kind).IsEqualTo(TermKind.SignExtend).Because("csel w0, wzr, w9, eq");
+			await Assert.That(Lift(0x1A890100).Kind).IsEqualTo(TermKind.IfThenElse).Because("csel w0, w8, w9, eq takes 0x7F800000");
+			await Assert.That(Lift(0x1A8903E0, 0x11001129).Kind).IsEqualTo(TermKind.IfThenElse).Because("w9 is the integer and 4, w8 is still zero");
+			await Assert.That(Lift(0x1A890100, 0x11001129, 0x320107E8).Kind).IsEqualTo(TermKind.IfThenElse).Because("the constant is not the smallest integer and 4");
+			await Assert.That(Lift(0x1A890100, 0x11001129, 0x52800088, 0x72B00008).Kind).IsEqualTo(TermKind.Linear).Because("the constant is the smallest integer and 4");
+		}
+
+		// mov w8, #0x7F800000 | fmov s1, w8 | fcvtzs w9, s0 | fcmp s0, s1 | sxth w9, w9 or add w9, w9, #4 | mov w8, #4 | movk w8, #0x8000, lsl #16
+		Term Lift(uint choice, uint change = 0x13003D29, params uint[] constant)
+		{
+			return harness.LiftArm64(convert, c =>
+			{
+				c.Word(0x52AFF008).Word(0x1E270101).Word(0x1E380009).Word(0x1E212000).Word(change);
+				foreach (uint word in constant)
+				{
+					c.Word(word);
+				}
+				c.Word(choice).Ret();
+			}).Blocks.Single().Exit.Value!;
+		}
+	}
+
+	[Test]
+	public async Task TheSignOfAComplementIsAComparison()
+	{
+		ManagedMethod isPositive = harness.AddStaticMethod("IsPositive", Game.Boolean, Game.Int32);
+		// mvn w8, w0 and lsr w0, w8, #31
+		LiftedMethod lifted = harness.LiftArm64(isPositive, c => c.Word(0x2A2003E8).Word(0x531F7D00).Ret());
+
+		await Assert.That(lifted.Blocks.Single().Exit.Value).IsSameReferenceAs(Terms.ZeroExtend(Terms.Not(Terms.Extract(Terms.Argument(0, Game.Int32), 31, 1)), 8));
+	}
+
+	[Test]
+	public async Task AMovingPointerSearchesForAnInterface()
+	{
+		TypeDefinition walker = Game.Scripts.AddInterface("IWalker");
+		walker.AddMethod("Walk", MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot, Game.Scripts.CorLibTypeFactory.Void);
+		Game.Unit.Definition!.Interfaces.Add(new InterfaceImplementation(walker));
+		ManagedMethod walk = Game.FindMethod("IWalker", "Walk");
+		Binary.AddInterfaceMethod(walk, 2);
+		ulong slot = Binary.GetSlot(Game.FindType("IWalker"));
+		Effect call = Lift("Enlist", c => Search(c, 16, -8, 0)).Blocks.Single().Effects.Single();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(call.Kind).IsEqualTo(EffectKind.VirtualCall);
+			await Assert.That(call.Method).IsEqualTo(walk);
+			await Assert.That(call.Arguments.Single()).IsSameReferenceAs(Terms.Argument(0, Game.Unit));
+			await Assert.That(FindReason("Enlist", c => Search(c, 8, -8, 0))).IsNotNull().Because("it only moves by half an element");
+			await Assert.That(FindReason("Enlist", c => Search(c, 24, -8, 0))).IsNotNull().Because("it moves by one element and a half");
+			await Assert.That(FindReason("Enlist", c => Search(c, 16, 0, 0))).IsNotNull().Because("it compares the other part of an element");
+			await Assert.That(FindReason("Enlist", c => Search(c, 16, -8, 16))).IsNotNull().Because("it takes the start of the next element");
+		}
+
+		void Search(Arm64Assembler c, int step, int element, int start)
+		{
+			c.Enter().Mov(19, 0).Page(8, Binary.GuardFlag).Ldrb(8, 8, Low(Binary.GuardFlag)).TestBit(8, 0, true, "loaded")
+				.Address(0, slot).Bl(Binary.GetHelper(HelperRole.InitializeMetadata)).MovImmediate(8, 1).Page(9, Binary.GuardFlag).Strb(8, 9, Low(Binary.GuardFlag))
+				.Label("loaded").Page(1, slot).Ldr(1, 1, Low(slot))
+				// ldrh w9, [x8, #0x12e]
+				.Ldr(8, 19).Word(0x79425D09).Cbz(9, "missing").Ldr(10, 8, 0xB0).Add(10, 10, 8)
+				// ldur x11, [x10, #element] | cmp x11, x1 | subs x9, x9, #1
+				.Label("loop").Word(0xF840014B | ((uint)(element & 0x1FF) << 12)).Word(0xEB01017F).BIf(0, "found").Word(0xF1000529).Add(10, 10, step).BIf(1, "loop")
+				.Label("missing").Mov(0, 19).MovImmediate(2, 2).Bl(0x180008000).B("call")
+				// ldrsw x9, [x10, #start] | add x8, x8, x9, lsl #4
+				.Label("found").Word(0xB9800149 | ((uint)start / 4 << 10)).Word(0x8B091108).Add(0, 8, 0x138 + 32)
+				// ldp x8, x1, [x0]
+				.Label("call").Word(0xA9400408).Mov(0, 19).Blr(8).Leave().Ret();
+		}
+	}
+
+	/// <summary>
+	/// The register with an object that is null also has the result.
+	/// </summary>
+	[Test]
+	public async Task ANullReferenceIsReturnedAsANumber()
+	{
+		ManagedMethod count = harness.AddStaticMethod("Count", Game.Int32, Game.Unit);
+		// ldr x0, [x0, #40] has the target, and w0 gets its health.
+		LiftedMethod lifted = harness.LiftArm64(count, c => c.Ldr(0, 0, 40).Cbz(0, "end").LdrW(0, 0, 16).Label("end").Ret());
+		LiftedBlock last = lifted.Blocks[^1];
+		Term[] results = [.. lifted.Blocks.SelectMany(b => b.Exit.Edges).Where(e => e.Target == last.Index).Select(e => e.Arguments.Single())];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(last.Exit.Kind).IsEqualTo(BlockExitKind.Return);
+			await Assert.That(results.Count(r => r.IsZero && r.Width == 32)).IsEqualTo(1).Because("the object is null on one way");
+			await Assert.That(results.Count(r => r.Kind is TermKind.Load)).IsEqualTo(1);
+			await Assert.That(harness.FindArm64Reason(count, c => c.Ldr(0, 0, 40).Cbnz(0, "end").LdrW(0, 0, 16).Label("end").Ret())).IsNotNull().Because("the object is not null");
+		}
+	}
+
+	/// <summary>
+	/// A register gets its value from a condition, and then the method branches on the same condition.
+	/// </summary>
+	[Test]
+	public async Task ABranchSettlesAChoiceWithTheSameCondition()
+	{
+		ManagedMethod aim = harness.AddStaticMethod("Aim", Game.Unit, Game.Unit, Game.Unit);
+		// cmp x1, #0 | csel x8, xzr, x0, eq | cbz x1 | without the branch, the choice stays.
+		LiftedMethod lifted = harness.LiftArm64(aim, c => c.CompareWithZero(1).Word(0x9A8003E8).Cbz(1, "null").StrW(StackPointer, 1, 16).Mov(0, 8).Ret().Label("null").Mov(0, 8).Ret());
+		LiftedMethod open = harness.LiftArm64(aim, c => c.CompareWithZero(1).Word(0x9A8003E8).Mov(0, 8).Ret());
+		Term[] results = [.. lifted.Blocks.Where(b => b.Exit.Kind is BlockExitKind.Return).Select(b => b.Exit.Value!)];
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(results.Count(r => r.IsZero)).IsEqualTo(1);
+			await Assert.That(results.Count(r => r == Terms.Argument(0, Game.Unit))).IsEqualTo(1);
+			await Assert.That(open.Blocks.Single().Exit.Value!.Kind).IsEqualTo(TermKind.IfThenElse);
+		}
+	}
+
+	/// <summary>
+	/// A call leaves only the lower half of v8, and only one of two ways has a call.
+	/// </summary>
+	[Test]
+	public async Task HalvesOfVectorsSurviveACallOnOneWay()
+	{
+		NativeState first = new(Terms, new StackFrame(0, 0), RegisterFile.Arm64);
+		NativeRegister register = NativeRegister.Vector(8);
+		Term value = first.Read(register);
+		NativeState second = first.Clone();
+		second.ForgetUpperHalf(register);
+		NativeState joined = NativeState.TryJoin(first, second, (a, _) => Terms.Undefined(a.Width))!;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Terms.Truncate(joined.Read(register), 64)).IsSameReferenceAs(Terms.Truncate(value, 64));
+			await Assert.That(joined.Read(register)).IsNotEqualTo(value);
+			await Assert.That(NativeState.TryJoin(first, first.Clone(), (a, b) => a == b ? a : null)!.Read(register)).IsSameReferenceAs(value);
+		}
 	}
 
 	[Test]

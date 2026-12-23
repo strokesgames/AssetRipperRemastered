@@ -14,8 +14,12 @@ internal abstract record NativeEvent;
 /// <param name="Target">The address that is called, or 0 if the code computes it.</param>
 /// <param name="Name">The name of the function if the loader finds it by name, otherwise null.</param>
 /// <param name="Arguments">The registers that pass integers and pointers, in the order of the platform.</param>
-/// <param name="Result">The value in <c>rax</c> afterwards.</param>
-internal sealed record NativeCall(ulong Target, string? Name, ImmutableArray<Term> Arguments, Term Result) : NativeEvent;
+/// <param name="Result">The value in the register for results afterwards.</param>
+/// <param name="ResultBuffer">
+/// The address at which the function certainly puts a large result, if a register has it that passes nothing else. Otherwise null, and then
+/// it can still be among the arguments.
+/// </param>
+internal sealed record NativeCall(ulong Target, string? Name, ImmutableArray<Term> Arguments, Term Result, Term? ResultBuffer = null) : NativeEvent;
 
 /// <summary>
 /// A write to memory outside the function's own stack frame.

@@ -19,7 +19,7 @@ internal sealed class RegisterFile
 	/// <summary>
 	/// The registers of ARM64. The stack pointer has the last number, which means zero in most instructions.
 	/// </summary>
-	public static RegisterFile Arm64 { get; } = new([.. Enumerable.Range(0, 31).Select(i => $"X{i}"), "SP"], "V", 32, NativeRegister.General(31), NativeRegister.General(0), 0, NativeRegister.General(30));
+	public static RegisterFile Arm64 { get; } = new([.. Enumerable.Range(0, 31).Select(i => $"X{i}"), "SP"], "V", 32, NativeRegister.General(31), NativeRegister.General(0), 0, NativeRegister.General(30), NativeRegister.General(8));
 
 	/// <summary>
 	/// The number of general registers, which have the numbers from 0.
@@ -47,6 +47,12 @@ internal sealed class RegisterFile
 	public NativeRegister VectorResult => NativeRegister.Vector(0);
 
 	/// <summary>
+	/// Whether the first argument of a function comes in the register for results. A function can then return the argument, or anything
+	/// that it has prepared for a call, without another instruction.
+	/// </summary>
+	public bool IsResultAnArgument => ReturnAddress is not null;
+
+	/// <summary>
 	/// The number of bytes that a call puts on the stack.
 	/// </summary>
 	public int ReturnAddressSize { get; }
@@ -61,7 +67,12 @@ internal sealed class RegisterFile
 	/// </summary>
 	public NativeRegister? ReturnAddress { get; }
 
-	private RegisterFile(ImmutableArray<string> generalNames, string vectorPrefix, int vectorCount, NativeRegister stackPointer, NativeRegister result, int returnAddressSize, NativeRegister? returnAddress = null)
+	/// <summary>
+	/// The register with the address for a large result, or null if that is passed like an argument.
+	/// </summary>
+	public NativeRegister? ResultBuffer { get; }
+
+	private RegisterFile(ImmutableArray<string> generalNames, string vectorPrefix, int vectorCount, NativeRegister stackPointer, NativeRegister result, int returnAddressSize, NativeRegister? returnAddress = null, NativeRegister? resultBuffer = null)
 	{
 		this.generalNames = generalNames;
 		this.vectorPrefix = vectorPrefix;
@@ -70,6 +81,7 @@ internal sealed class RegisterFile
 		Result = result;
 		ReturnAddressSize = returnAddressSize;
 		ReturnAddress = returnAddress;
+		ResultBuffer = resultBuffer;
 		All = [.. Enumerable.Range(0, int.Max(generalNames.Length, vectorCount))
 			.SelectMany(i => new[] { NativeRegister.General(i), NativeRegister.Vector(i) })
 			.Where(r => r.Index < (r.IsVector ? vectorCount : generalNames.Length))];

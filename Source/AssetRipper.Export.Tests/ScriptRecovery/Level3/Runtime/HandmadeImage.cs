@@ -102,13 +102,18 @@ internal sealed class HandmadeImage : INativeImage, IImageSymbols, ICatchTable, 
 	/// <param name="number">Its number.</param>
 	/// <param name="body">Writes its code.</param>
 	/// <param name="isManaged">Whether it is the function of a managed method.</param>
+	/// <param name="export">The name under which it is exported, or null.</param>
 	/// <returns>Its address.</returns>
-	public ulong AddArm64Function(int number, Action<Arm64Assembler> body, bool isManaged = false)
+	public ulong AddArm64Function(int number, Action<Arm64Assembler> body, bool isManaged = false, string? export = null)
 	{
 		ulong address = GetFunction(number);
 		Arm64Assembler assembler = new(address);
 		body(assembler);
 		blocks.Add(address, assembler.ToArray());
+		if (export is not null)
+		{
+			exports.Add(export, address);
+		}
 		if (isManaged)
 		{
 			Managed.Add(address);

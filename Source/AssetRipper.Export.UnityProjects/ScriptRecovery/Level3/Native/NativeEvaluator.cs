@@ -276,9 +276,39 @@ internal sealed class NativeEvaluator
 		AddRange(conditionsWhenFalse, terms.Not(condition), resolution.Second.Address);
 		return new BlockFlow(BlockExitKind.Branch, condition,
 		[
-			CreateEdge(resolution.First.Address, resolution.First.State, whenTrue, conditionsWhenTrue, zerosWhenTrue),
-			CreateEdge(resolution.Second.Address, resolution.Second.State, whenFalse, conditionsWhenFalse, zerosWhenFalse),
+			CreateEdge(resolution.First.Address, Settle(resolution.First.State, condition, zerosWhenTrue), whenTrue, conditionsWhenTrue, zerosWhenTrue),
+			CreateEdge(resolution.Second.Address, Settle(resolution.Second.State, terms.Not(condition), zerosWhenFalse), whenFalse, conditionsWhenFalse, zerosWhenFalse),
 		]);
+	}
+
+	/// <summary>
+	/// Uses what a branch has decided for the values in registers and on the stack.
+	/// </summary>
+	/// <remarks>
+	/// Compilers choose values before a branch with the same condition. And for <c>if (list is null) return false;</c>, the compiler for
+	/// ARM64 tests the register with the list, which is also the one for the result, and returns. The reference that is null is then the
+	/// number zero.
+	/// </remarks>
+	/// <param name="after">The state after the branch, which is not changed.</param>
+	/// <param name="condition">What certainly holds there.</param>
+	/// <param name="known">The values that are zero there.</param>
+	private NativeState Settle(NativeState after, Term condition, HashSet<Term> known)
+	{
+		NativeState changed = after.Clone();
+		Term inverse = terms.Not(condition);
+		changed.Simplify(v => v.Kind is not TermKind.IfThenElse ? v
+			: v.Arguments[0] == condition ? v.Arguments[1]
+			: v.Arguments[0] == inverse ? v.Arguments[2]
+			: v);
+		if (changed.Registers.IsResultAnArgument)
+		{
+			Term value = changed.Read(changed.Registers.Result);
+			if (!value.IsConstant && KnownZeros.Contains(known, value))
+			{
+				changed.Write(changed.Registers.Result, terms.Constant(UInt128.Zero, value.Width));
+			}
+		}
+		return changed;
 	}
 
 	/// <summary>

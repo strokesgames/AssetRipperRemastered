@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native.Arm64;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using System.Collections.Immutable;
 using System.Runtime.InteropServices;
@@ -81,7 +82,20 @@ internal sealed class FunctionReader
 			}
 			parts.Add(ImmutableCollectionsMarshal.AsImmutableArray(bytes));
 		}
-		code = new MethodCode(address, entry.Ranges, parts.ToImmutable(), true, image.Platform.GetProcessor());
+		ImmutableArray<CodeRange> ranges = entry.Ranges;
+		if (image.Platform.GetProcessor() is NativeProcessor.Arm64)
+		{
+			foreach (CodeRange patch in Arm64LinkerPatches.Find(image, address, parts[0].AsSpan()))
+			{
+				byte[] bytes = new byte[patch.Length];
+				if (image.TryRead(patch.Start, bytes))
+				{
+					ranges = ranges.Add(patch);
+					parts.Add(ImmutableCollectionsMarshal.AsImmutableArray(bytes));
+				}
+			}
+		}
+		code = new MethodCode(address, ranges, parts.ToImmutable(), true, image.Platform.GetProcessor());
 		return null;
 	}
 

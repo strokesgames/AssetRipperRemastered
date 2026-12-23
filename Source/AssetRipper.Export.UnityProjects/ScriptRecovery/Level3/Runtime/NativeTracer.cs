@@ -1,6 +1,7 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native.Arm64;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
 using System.Collections.Immutable;
@@ -240,9 +241,36 @@ internal sealed class NativeTracer
 		Term previous = state.Get(state.Registers.Result);
 		bool isArgument = ArgumentRegisters.Any(r => NativeFunctionTrace.IsEntry(previous, r));
 		Term? kept = isArgument && name is null && target != 0 && KeepsResultRegister(target) ? previous : null;
-		state.Events.Add(new NativeCall(target, name, arguments, result));
-		state.LeaveForCall(arguments);
+		Term? buffer = state.Registers.ResultBuffer is { } register && state.Get(register) is { } place && place.Contains(TermContents.StackAddress) ? place : null;
+		bool? isBufferRead = buffer is null || target == 0 || name is not null ? null : Reads(target, state.Registers.ResultBuffer!.Value);
+		state.Events.Add(new NativeCall(target, name, arguments, result, isBufferRead is true ? buffer : null));
+		// The function can also change what is at an address that is there only by chance, unless it certainly does not look at the register.
+		state.LeaveForCall(buffer is null || isBufferRead is false ? arguments : arguments.Add(buffer));
 		state.Set(state.Registers.Result, kept ?? result);
+	}
+
+	/// <summary>
+	/// Whether an ARM64 function reads a register with the value that its caller has left there, or null if that is not certain.
+	/// </summary>
+	private bool? Reads(ulong address, NativeRegister register)
+	{
+		CodeRun run = code.Read(address);
+		foreach (NativeInstruction instruction in run.Instructions)
+		{
+			if (instruction is not Arm64Instruction arm64 || instruction.HasTarget || Arm64Registers.FindRead(arm64.Value) is not { } read)
+			{
+				return null;
+			}
+			if (read.Contains(register.Index))
+			{
+				return true;
+			}
+			if (instruction.Writes(register))
+			{
+				return false;
+			}
+		}
+		return run.End is CodeRunEnd.Return ? false : null;
 	}
 
 	/// <summary>

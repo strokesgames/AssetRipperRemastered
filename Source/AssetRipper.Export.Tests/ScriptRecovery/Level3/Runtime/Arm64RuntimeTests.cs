@@ -263,4 +263,60 @@ internal class Arm64RuntimeTests
 			await Assert.That(use.OtherMetadata).IsEqualTo(0).Because("only one way to the second call has the string");
 		}
 	}
+
+	/// <summary>
+	/// A function writes its message to a variable whose address is in x8, and then throws an exception with it.
+	/// </summary>
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public async Task AMessageForAnExceptionIsWrittenThroughX8(bool isMessage)
+	{
+		ulong global = image.AddData();
+		ulong import = image.AddImport("__cxa_throw");
+		ulong name = image.AddText("InvalidCastException");
+		ulong space = image.AddText("System");
+		ulong stub = image.AddArm64Function(1, c => c.Page(16, import).Ldr(17, 16, (int)(import & 0xFFF)).Add(16, 16, (int)(import & 0xFFF)).Br(17));
+		ulong raise = image.AddArm64Function(2, c => c.Enter().Bl(stub).Trap());
+		ulong export = image.AddArm64Function(3, c => c.Enter().MovImmediate(1, 0).Bl(raise).Trap(), export: "il2cpp_raise_exception");
+		ulong create = image.AddArm64Function(4, c => c.Page(0, global).Ldr(0, 0, (int)(global & 0xFFF)).Ret());
+		ulong createCast = image.AddArm64Function(5, c => c.Address(2, name).Address(1, space).B(create));
+		// The other function changes something of the object, and what is in x8 does not matter to it.
+		ulong first = image.AddArm64Function(6, c => _ = isMessage ? c.Str(0, 8).Ret() : c.MovImmediate(8, 1).Str(8, 0, 16).Ret());
+		ulong thrower = image.AddArm64Function(7, c => c.Add(StackPointer, StackPointer, -32).Str(30, StackPointer, 16).Add(8, StackPointer, 0).Bl(first)
+			.Ldr(0, StackPointer).Bl(createCast).MovImmediate(1, 0).Bl(raise).Trap());
+		CodeRunReader code = new(image);
+		NoReturnAnalysis returns = new(code, image, image, image.Managed.Contains);
+		NativeTracer tracer = new(code, image, returns, image.Platform);
+		ExceptionNames exceptions = new(image, image, tracer, returns, new RuntimeFunctions(code, image, tracer, image.Managed.Contains), image.Managed.Contains);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(returns.NeverReturns(export)).IsTrue();
+			await Assert.That(exceptions.FindThrown(thrower)).IsEqualTo(isMessage ? "InvalidCastException" : null);
+		}
+	}
+
+	[Test]
+	public async Task TheCensusSeesFunctionPointersOfMethods()
+	{
+		ulong method = image.AddSlot(MetadataUsageKind.Method, 1);
+		ulong text = image.AddSlot(MetadataUsageKind.String, 1);
+		ulong find = HandmadeImage.GetFunction(50);
+		// The constructor of a delegate copies the pointer at 8. The one from a string means nothing.
+		image.AddArm64Function(0, c => c.Page(8, method).Ldr(8, 8, (int)(method & 0xFFF)).Ldr(9, 8, 8).Str(9, 0, 24)
+			.Page(8, text).Ldr(8, 8, (int)(text & 0xFFF)).Ldr(9, 8, 16).Str(9, 0, 32).Ret(), true);
+		// A function of the runtime finds the method that an object has, which is then called with itself in x1.
+		image.AddArm64Function(1, c => c.Enter().Mov(19, 0).Page(1, method).Ldr(1, 1, (int)(method & 0xFFF)).Bl(find).Mov(1, 0).Ldr(8, 1, 8).Mov(0, 19).Blr(8).Leave().Ret(), true);
+		// Shared code calls a method from its own table.
+		ulong shared = image.AddArm64Function(2, c => c.Enter().Ldr(8, 1, 56).Ldr(1, 8, 16).Ldr(8, 1).Blr(8).Leave().Ret(), true);
+		image.MethodInfos.Add(shared, NativeRegister.General(1));
+		GeneratedCodeCensus census = TakeCensus();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(census.VirtualMethodPointers).IsEquivalentTo(new Dictionary<int, int>() { [8] = 2 });
+			await Assert.That(census.MethodPointers).IsEquivalentTo(new Dictionary<int, int>() { [0] = 1 });
+		}
+	}
 }
