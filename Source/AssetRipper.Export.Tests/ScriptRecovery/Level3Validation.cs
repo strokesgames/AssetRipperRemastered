@@ -38,9 +38,9 @@ internal class Level3Validation
 		new("System.Int32 Corpus.Core.MathUtil::CollatzSteps(System.Int32)", "half of a number that is known to be even is a shift, and the number of rounds is tested before it is increased", "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.Int32 Corpus.Core.MathUtil::Clamp(System.Int32, System.Int32, System.Int32)", "a number that is neither less nor greater than the limit is the limit", "6000.0.79f1", "6000.3.1f1", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.Void TMPro.Examples.Benchmark04::Start()", DivisionByConstant, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
-		new("System.Boolean TMPro.Examples.Benchmark01+<Start>d__10::MoveNext()", DivisionByConstant, "2022.3.62f3 Windows"),
-		new("System.Boolean TMPro.Examples.Benchmark01_UGUI+<Start>d__10::MoveNext()", DivisionByConstant, "2022.3.62f3 Windows"),
-		new("System.Void Corpus.GameController::FixedUpdate()", "it has the conversion from Vector3 to Vector2, which takes x and y, as a constructor that the comparison does not look into", "6000.3.1f1"),
+		new("System.Boolean TMPro.Examples.Benchmark01+<Start>d__10::MoveNext()", DivisionByConstant, "2022.3.62f3", "2022.3.62f3 Windows"),
+		new("System.Boolean TMPro.Examples.Benchmark01_UGUI+<Start>d__10::MoveNext()", DivisionByConstant, "2022.3.62f3", "2022.3.62f3 Windows"),
+		new("System.Void Corpus.GameController::FixedUpdate()", "it has the conversion from Vector3 to Vector2, which takes x and y, as a constructor that the comparison does not look into", "6000.3.1f1", "6000.3.1f1 ARM64"),
 		new("System.Void Corpus.GameController::LateUpdate()", "it has the sum, the difference and the product of Vector3.Lerp as operators, which the original does not call", "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.Void TMPro.Examples.CameraController::LateUpdate()", "it has the sums of two positions with a constructor that the comparison does not look into", "2021.3.58f1", "2022.3.62f3", "6000.0.79f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64"),
 		new("Corpus.Core.Pool`1<!0> Corpus.Core.Pool`1::Create(System.Int32)", "the native compiler counts the rounds down to 0 instead of up to the number", "2022.3.62f3", "6000.0.79f1", "6000.3.1f1", "2022.3.62f3 ARM64"),
@@ -70,10 +70,10 @@ internal class Level3Validation
 	/// </summary>
 	private static readonly Dictionary<string, int> ExpectedArm64Counts = new()
 	{
-		["2021.3.58f1"] = 449,
-		["2022.3.62f3"] = 459,
-		["6000.0.79f1"] = 446,
-		["6000.3.1f1"] = 393,
+		["2021.3.58f1"] = 450,
+		["2022.3.62f3"] = 461,
+		["6000.0.79f1"] = 449,
+		["6000.3.1f1"] = 396,
 	};
 
 	[Test]

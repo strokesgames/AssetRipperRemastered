@@ -350,6 +350,48 @@ internal class Arm64LiftingTests
 	}
 
 	/// <summary>
+	/// <c>if (list[index] == null) { Tick(); } return list[index];</c>, where the address of the element is only calculated once. The array
+	/// itself is still in x21.
+	/// </summary>
+	[Test]
+	[Arguments(0, true)]
+	[Arguments(8, false)]
+	public async Task TheAddressOfAnElementIsKeptAcrossBlocks(int step, bool isKnown)
+	{
+		ManagedMethod tick = harness.AddStaticMethod("Tick", null);
+		Binary.AddMethod(tick);
+		ManagedMethod create = harness.AddStaticMethod("Create", Game.Model.GetArrayType(Game.Unit));
+		Binary.AddMethod(create);
+		ManagedMethod method = harness.AddStaticMethod("Find", Game.Unit, Game.Int32);
+		void Assemble(Arm64Assembler c)
+		{
+			// stp x21, x20, [sp, #-16]!
+			c.Word(0xA9BF53F5).Enter().Mov(20, 0).Bl(Binary.GetAddress(create)!.Value).Cbz(0, "null").Mov(21, 0)
+				// ldr w8, [x0, #24], cmp w20, w8, b.hs range, add x19, x0, w20, uxtw #3
+				.LdrW(8, 0, 24).Word(0x6B08029F).BIf(2, "range").Word(0x8B344C13)
+				// ldr x8, [x19, #32]!, cbnz x8, end
+				.Word(0xF8420E68).Cbnz(8, "end").Bl(Binary.GetAddress(tick)!.Value);
+			if (step != 0)
+			{
+				c.Add(19, 19, step);
+			}
+			// ldp x21, x20, [sp], #16
+			c.Label("end").Ldr(0, 19).Leave().Word(0xA8C153F5).Ret()
+				.Label("null").Bl(Binary.GetHelper(HelperRole.ThrowNullReference)).Label("range").Bl(Binary.GetHelper(HelperRole.ThrowIndexOutOfRange));
+		}
+
+		if (isKnown)
+		{
+			LiftedMethod lifted = harness.LiftArm64(method, Assemble);
+			await Assert.That(lifted.Blocks.Single(b => b.Exit.Kind is BlockExitKind.Return).Exit.Value!.Kind).IsEqualTo(TermKind.Load);
+		}
+		else
+		{
+			await Assert.That(harness.FindArm64Reason(method, Assemble)).IsNotNull().Because("on one way it is the address of the next element");
+		}
+	}
+
+	/// <summary>
 	/// A call leaves only the lower half of v8, and only one of two ways has a call.
 	/// </summary>
 	[Test]

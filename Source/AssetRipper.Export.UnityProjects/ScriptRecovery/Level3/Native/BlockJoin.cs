@@ -15,6 +15,9 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// A variable goes on if all ways have it, and its value is in memory then. If only some have it, its place is an ordinary one from here
 /// on, with the value of the variable on these ways.
 /// </para>
+/// <para>
+/// The address of an element of an array is no parameter, but it follows from those for the array and the index.
+/// </para>
 /// </remarks>
 internal sealed class BlockJoin
 {
@@ -29,6 +32,7 @@ internal sealed class BlockJoin
 	private readonly ImmutableArray<StackVariable> variables;
 	private readonly List<KnownPart> parts = [];
 	private readonly List<(BlockParameter Parameter, Term[] Values)> parameters = [];
+	private readonly List<(StateLocation Location, Term[] Values)> addresses = [];
 
 	// What is replaced to look at facts, once the parameters are known.
 	private TermSubstitution? withoutLoads;
@@ -91,6 +95,7 @@ internal sealed class BlockJoin
 			AddPlace(new StateLocation(StateLocationKind.Stack, offset, size * 8));
 		}
 		RelatePlaces();
+		AddAddresses();
 		return new BlockEntry([.. parameters.Select(p => p.Parameter)], [.. parts], flags, GetNonNull(), GetConditions(), GetZeros(),
 			[.. ways[0].InitializedClasses.Where(t => ways.All(w => w.InitializedClasses.Contains(t))).OrderBy(t => t.ToString(), StringComparer.Ordinal)],
 			[.. ways[0].LoadedSlots.Where(s => ways.All(w => w.LoadedSlots.Contains(s))).Order()],
@@ -109,6 +114,7 @@ internal sealed class BlockJoin
 		{
 			if (ways[i].GetKnown(location) is not { } known)
 			{
+				FindAddresses(location);
 				return false;
 			}
 			values[i] = known;
@@ -128,6 +134,45 @@ internal sealed class BlockJoin
 			}
 		}
 		return false;
+	}
+
+	/// <summary>
+	/// Notes the addresses in a place, if there is one on every way.
+	/// </summary>
+	private void FindAddresses(StateLocation location)
+	{
+		if (location.Width != 64 || location.Kind is not (StateLocationKind.General or StateLocationKind.Stack))
+		{
+			return;
+		}
+		Term[] values = new Term[ways.Length];
+		for (int i = 0; i < ways.Length; i++)
+		{
+			if (ways[i].GetAddress(location) is not { } address)
+			{
+				return;
+			}
+			values[i] = address;
+		}
+		addresses.Add((location, values));
+	}
+
+	/// <summary>
+	/// Keeps the addresses that follow from the parameters in the same way on every way into the block.
+	/// </summary>
+	private void AddAddresses()
+	{
+		Term memory = terms.Memory(block, 0);
+		foreach ((StateLocation location, Term[] values) in addresses)
+		{
+			withLoads ??= CreateGeneral(true);
+			valuesOnWays ??= [.. Enumerable.Range(0, ways.Length).Select(GetValues)];
+			Term address = withLoads.Apply(values[0]);
+			if (!address.Contains(TermContents.Load) && IsOwn(address, memory) && values.Index().All(v => valuesOnWays[v.Index].Apply(address) == v.Item))
+			{
+				parts.Add(new KnownPart(location, 0, address));
+			}
+		}
 	}
 
 	/// <summary>

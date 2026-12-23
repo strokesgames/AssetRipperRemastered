@@ -145,6 +145,17 @@ internal sealed class BlockWay
 	}
 
 	/// <summary>
+	/// The address in a place that is made from a reference and numbers, or null. It has no type, so it cannot be a parameter.
+	/// </summary>
+	public Term? GetAddress(StateLocation location)
+	{
+		Term? value = state is null ? FindPart(location)
+			: location.Kind is StateLocationKind.General && state.IsUnread(NativeRegister.General(location.Position)) ? null
+			: location.Read(context.Terms, state);
+		return value is { Width: 64 } && value.Contains(TermContents.ReferenceArithmetic) && !value.Contains(TermContents.Undefined | TermContents.StackAddress | TermContents.RuntimeValue) ? value : null;
+	}
+
+	/// <summary>
 	/// Whether a value is certainly not null.
 	/// </summary>
 	public bool IsNonNull(Term reference)
