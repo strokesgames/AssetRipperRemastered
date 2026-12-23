@@ -37,12 +37,25 @@ internal sealed class IdiomPass
 	/// <param name="recorder">The effects of the block.</param>
 	/// <param name="zeros">The values that are zero when the block starts.</param>
 	public IdiomPass(LiftingContext context, ManagedMemory memory, EffectRecorder recorder, IReadOnlySet<Term> zeros)
+		: this(context, context.Graph, memory, recorder, zeros)
+	{
+	}
+
+	/// <summary>
+	/// Prepares code of the method that is somewhere else.
+	/// </summary>
+	/// <param name="context">The method.</param>
+	/// <param name="graph">The code.</param>
+	/// <param name="memory">The memory of the block that runs it.</param>
+	/// <param name="recorder">The effects of that block.</param>
+	/// <param name="zeros">The values that are zero when the code starts.</param>
+	public IdiomPass(LiftingContext context, ControlFlowGraph graph, ManagedMemory memory, EffectRecorder recorder, IReadOnlySet<Term> zeros)
 	{
 		this.zeros = zeros;
 		this.context = context;
 		services = context.Services;
 		terms = context.Terms;
-		graph = context.Graph;
+		this.graph = graph;
 		this.memory = memory;
 		this.recorder = recorder;
 		throwBlocks = new ThrowBlocks(services, graph);

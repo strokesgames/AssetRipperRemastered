@@ -134,6 +134,48 @@ internal class TypeTestLiftingTests
 	}
 
 	/// <summary>
+	/// <c>return x is Unit;</c>, where the method asks the runtime about the two classes.
+	/// </summary>
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public async Task TheRuntimeCanCompareTheClasses(bool isInOrder)
+	{
+		void Assemble(Assembler c)
+		{
+			Label isDone = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.mov(__qword_ptr[rsp + 0x30], rcx);
+			harness.LoadMetadata(c, [Game.Unit]);
+			c.mov(rcx, __qword_ptr[rsp + 0x30]);
+			c.xor(eax, eax);
+			c.test(rcx, rcx);
+			c.je(isDone);
+			AssemblerRegister64 type = isInOrder ? rcx : rdx;
+			c.mov(isInOrder ? rdx : rcx, __qword_ptr[rcx]);
+			LifterHarness.LoadGlobal(c, type, harness.Binary.GetSlot(Game.Unit));
+			c.call(harness.Binary.GetHelper(HelperRole.IsAssignableFrom));
+			c.test(al, al);
+			c.setne(al);
+			c.movzx(eax, al);
+			c.Label(ref isDone);
+			c.add(rsp, 0x28);
+			c.ret();
+		}
+
+		if (isInOrder)
+		{
+			LiftedMethod lifted = Lift(Game.Boolean, Assemble);
+			await Assert.That(lifted.Blocks.SelectMany(b => b.Effects)).IsEmpty();
+			await Assert.That(lifted.Blocks.Any(b => b.Exit.Value == Terms.ZeroExtend(Terms.IsInstance(Self, Game.Unit), 8))).IsTrue();
+		}
+		else
+		{
+			await Assert.That(FindReason(Game.Boolean, Assemble)).IsEqualTo(StubReason.TypeTest).Because("no source asks whether a unit is of the class of the object");
+		}
+	}
+
+	/// <summary>
 	/// <c>return x as Unit;</c>, where only the depths are compared with a branch.
 	/// </summary>
 	[Test]

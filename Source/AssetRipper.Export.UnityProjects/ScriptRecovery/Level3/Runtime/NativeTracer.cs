@@ -25,6 +25,11 @@ internal sealed class NativeTracer
 	private const int MaximumPaths = 64;
 	private const int MaximumRuns = 300;
 
+	/// <summary>
+	/// The number of instructions up to which it is worth looking at the registers that a function changes.
+	/// </summary>
+	private const int MaximumSmallFunction = 8;
+
 	private readonly CodeRunReader code;
 	private readonly IImageSymbols symbols;
 	private readonly NoReturnAnalysis returns;
@@ -206,8 +211,39 @@ internal sealed class NativeTracer
 	{
 		ImmutableArray<Term> arguments = [.. ArgumentRegisters.Select(state.Get)];
 		Term result = state.Terms.Runtime(new CallOutcome(state.Events.Count), 64);
+		// An argument that the function has put there is worth keeping. Anything else can as well be the result of the call.
+		Term previous = state.Get(Register.RAX);
+		bool isArgument = ArgumentRegisters.Any(r => NativeFunctionTrace.IsEntry(previous, r));
+		Term? kept = isArgument && name is null && target != 0 && KeepsResultRegister(target) ? previous : null;
 		state.Events.Add(new NativeCall(target, name, arguments, result));
 		state.LeaveForCall(arguments);
-		state.Set(Register.RAX, result);
+		state.Set(Register.RAX, kept ?? result);
+	}
+
+	/// <summary>
+	/// Whether a function certainly does not change the register for return values.
+	/// </summary>
+	/// <remarks>
+	/// The compiler of a whole binary knows what its functions do. It leaves a value in that register over the call of a function that
+	/// returns nothing and does not use it.
+	/// </remarks>
+	private bool KeepsResultRegister(ulong address)
+	{
+		if (code.Read(address) is not { End: CodeRunEnd.Return, Instructions.Length: <= MaximumSmallFunction } run)
+		{
+			return false;
+		}
+		InstructionInfoFactory factory = new();
+		foreach (Instruction instruction in run.Instructions)
+		{
+			foreach (UsedRegister register in factory.GetInfo(instruction).GetUsedRegisters())
+			{
+				if (register.Register.GetFullRegister() is Register.RAX && register.Access is not (OpAccess.Read or OpAccess.CondRead or OpAccess.NoMemAccess))
+				{
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 }

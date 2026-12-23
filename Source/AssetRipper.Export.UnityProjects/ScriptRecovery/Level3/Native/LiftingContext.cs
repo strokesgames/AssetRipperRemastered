@@ -40,6 +40,11 @@ internal sealed class LiftingContext
 	public Invokers Invokers { get; }
 
 	/// <summary>
+	/// The functions that can be a part of a method.
+	/// </summary>
+	public Outlines Outlines { get; }
+
+	/// <summary>
 	/// The functions that repeat the code of a method.
 	/// </summary>
 	public CodeCopies Copies { get; }
@@ -90,12 +95,13 @@ internal sealed class LiftingContext
 	/// </summary>
 	public IReadOnlySet<ulong> Separations { get; }
 
-	public LiftingContext(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, SilentDivisions silentDivisions, Invokers invokers, CodeCopies copies, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, FlowOrder order, GuardDecisions decisions, IReadOnlySet<ulong>? separations = null, Dictionary<ulong, ImmutableArray<ulong>>? newJumpTables = null)
+	public LiftingContext(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, SilentDivisions silentDivisions, Invokers invokers, Outlines outlines, CodeCopies copies, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, FlowOrder order, GuardDecisions decisions, IReadOnlySet<ulong>? separations = null, Dictionary<ulong, ImmutableArray<ulong>>? newJumpTables = null)
 	{
 		Services = services;
 		WriteBarriers = writeBarriers;
 		SilentDivisions = silentDivisions;
 		Invokers = invokers;
+		Outlines = outlines;
 		Copies = copies;
 		Terms = terms;
 		Method = method;

@@ -74,6 +74,22 @@ internal sealed record LifterServices(ManagedModel Model, INativeImage Image, IR
 	}
 
 	/// <summary>
+	/// What the helper with the role <see cref="HelperRole.IsAssignableFrom"/> returns when it gets the class of an object.
+	/// </summary>
+	/// <returns>The condition, or null if the classes are something else.</returns>
+	public Term? TryTestClass(TermFactory terms, NativeState state)
+	{
+		return GetHelperArgument(state, 1) is not { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.ObjectClass, Subject: Term reference } }
+			? null
+			: GetHelperArgument(state, 0) switch
+			{
+				{ Kind: TermKind.TypeHandle, Tag: ManagedType type } => terms.IsInstance(reference, type),
+				{ Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.ObjectElementClass, Subject: Term array } } => terms.FitsArray(reference, array),
+				_ => null,
+			};
+	}
+
+	/// <summary>
 	/// Forgets what a callee may change: registers, flags and the lower end of the stack.
 	/// </summary>
 	/// <param name="terms">The factory of the method.</param>

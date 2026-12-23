@@ -1,5 +1,6 @@
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using Iced.Intel;
@@ -12,6 +13,8 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Native;
 /// </summary>
 internal class ArrayLiftingTests
 {
+	private const ulong Function = 0x180009000;
+	private const int FunctionSize = 0x100;
 	private readonly LifterHarness harness = new(NativePlatform.Windows);
 
 	private TermFactory Terms => harness.Terms;
@@ -272,6 +275,95 @@ internal class ArrayLiftingTests
 			await Assert.That(lifted.Blocks[2].Effects).IsEmpty();
 			await Assert.That(string.Join("; ", lifted.Blocks[1].KnownConditions)).IsEqualTo(isInside.ToString());
 			await Assert.That(lifted.Blocks[2].KnownConditions.SequenceEqual([isInside])).IsTrue();
+		}
+	}
+
+	/// <summary>
+	/// <c>numbers[index] = 5; return numbers.Length;</c>, where the store is in a function of its own.
+	/// </summary>
+	[Test]
+	[Arguments(0, null)]
+	[Arguments(1, StubReason.UnknownNativeFunction)]
+	[Arguments(2, StubReason.UnknownNativeFunction)]
+	public async Task AStoreCanBeInAFunctionOfItsOwn(int problem, StubReason? reason)
+	{
+		ManagedType numbers = Game.Model.GetArrayType(Game.Int32);
+		harness.UnwindTable = new FunctionTable();
+		harness.SetImageCode(Function, c =>
+		{
+			Label isOutside = c.CreateLabel();
+			Label isZero = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.cmp(edx, __dword_ptr[rcx + 0x18]);
+			c.jae(isOutside);
+			if (problem == 1)
+			{
+				// A branch of the function is no idiom.
+				c.test(r8d, r8d);
+				c.je(isZero);
+				c.inc(r8d);
+				c.Label(ref isZero);
+			}
+			c.movsxd(rax, edx);
+			c.mov(__dword_ptr[rcx + rax * 4 + 0x20], r8d);
+			c.add(rsp, problem == 2 ? 0x20 : 0x28);
+			c.ret();
+			c.Label(ref isOutside);
+			c.call(harness.Binary.GetHelper(HelperRole.ThrowIndexOutOfRange));
+			for (int i = 0; i < FunctionSize; i++)
+			{
+				c.int3();
+			}
+		});
+		void Assemble(Assembler c)
+		{
+			Label isNull = c.CreateLabel();
+			c.push(rbx);
+			c.sub(rsp, 0x20);
+			c.mov(rbx, rcx);
+			c.test(rcx, rcx);
+			c.je(isNull);
+			if (problem == 1)
+			{
+				c.mov(r8d, edx);
+			}
+			else
+			{
+				c.mov(r8d, 5);
+			}
+			c.call(Function);
+			c.mov(eax, __dword_ptr[rbx + 0x18]);
+			c.add(rsp, 0x20);
+			c.pop(rbx);
+			c.ret();
+			c.Label(ref isNull);
+			c.call(harness.Binary.GetHelper(HelperRole.ThrowNullReference));
+			c.int3();
+		}
+
+		ManagedMethod method = AddMethod("Run", Game.Int32, numbers, Game.Int32);
+		if (reason is not null)
+		{
+			await Assert.That(FindReason(method, Assemble)).IsEqualTo(reason);
+			return;
+		}
+		LiftedMethod lifted = Lift(method, Assemble);
+		Term array = Terms.Argument(0, numbers);
+		EffectRecorder expected = new(Terms, 0, [], []);
+		expected.CheckNotNull(0, array);
+		expected.CheckIndex(0, array, Terms.Argument(1, Game.Int32));
+		expected.Store(0, Terms.ElementAddress(array, Terms.Argument(1, Game.Int32), Game.Int32), Game.Int32, Terms.Constant(5, 32));
+		await Assert.That(lifted.Blocks.Length).IsEqualTo(1);
+		await Assert.That(lifted.Blocks[0].Effects.Length).IsEqualTo(3);
+		await Assert.That(lifted.Blocks[0].Effects.Zip(expected.Effects, (a, b) => a.IsSameAs(b)).All(s => s)).IsTrue();
+	}
+
+	private sealed class FunctionTable : IUnwindTable
+	{
+		public UnwindLookup Find(ulong address, out UnwindEntry? entry)
+		{
+			entry = address >= Function && address < Function + FunctionSize ? new UnwindEntry([new CodeRange(Function, FunctionSize)], false) : null;
+			return entry is null ? UnwindLookup.Missing : UnwindLookup.Found;
 		}
 	}
 

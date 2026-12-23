@@ -499,7 +499,7 @@ internal sealed class HandmadeLibrary
 				c.jmp(__qword_ptr[rax + entry + offsets[RuntimeOffset.VirtualEntryPointer]]);
 			});
 		}
-		foreach (int helper in (int[])[Functions.InitializeClassInline, Functions.NewObjectHelper, Functions.NewArrayHelper, Functions.BoxHelper, Functions.IsInstance, Functions.CastClass, Functions.UnboxHelper])
+		foreach (int helper in (int[])[Functions.InitializeClassInline, Functions.NewObjectHelper, Functions.NewArrayHelper, Functions.BoxHelper, Functions.IsInstance, Functions.CastClass, Functions.IsAssignableFrom, Functions.UnboxHelper])
 		{
 			AddMethod(c =>
 			{

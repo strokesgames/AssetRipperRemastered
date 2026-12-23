@@ -457,7 +457,19 @@ internal sealed class NativeEvaluator
 				return;
 			}
 			// The name can only come from one of the methods with this code.
-			target = context.Copies.Find(target) is [ulong original] ? original : throw new StubException(StubReason.UnknownNativeFunction, $"0x{target:x}");
+			if (context.Copies.Find(target) is [ulong original])
+			{
+				target = original;
+			}
+			else if (context.Outlines.Find(target) is { } outlined)
+			{
+				state = new OutlinedCode(context, outlined, memory, recorder, zeros).Run(state, target, isTailCall);
+				return;
+			}
+			else
+			{
+				throw new StubException(StubReason.UnknownNativeFunction, $"0x{target:x}");
+			}
 		}
 		bool isSilent = context.SilentDivisions.Contains(target);
 		if (isSilent)
@@ -780,6 +792,11 @@ internal sealed class NativeEvaluator
 			case HelperRole.IsInstance:
 				result = services.TryTestInstance(terms, state) ?? throw new StubException(StubReason.TypeTest);
 				break;
+			case HelperRole.IsAssignableFrom:
+				Term isInstance = services.TryTestClass(terms, state) ?? throw new StubException(StubReason.TypeTest, "comparison of two classes");
+				services.Clobber(terms, state, 0);
+				state.WriteLow(state.Registers.Result, terms.ZeroExtend(isInstance, 8));
+				return;
 			case HelperRole.CastClass:
 				ValueRules.Check(argument, services.Model.ObjectType);
 				recorder.CheckCast(origin, argument, GetClass(services.GetHelperArgument(state, 1)));

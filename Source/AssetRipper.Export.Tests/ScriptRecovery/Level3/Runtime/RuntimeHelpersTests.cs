@@ -26,6 +26,7 @@ internal class RuntimeHelpersTests
 		(Functions.ThrowInvalidCast, HelperRole.ThrowInvalidCast, true),
 		(Functions.IsInstance, HelperRole.IsInstance, false),
 		(Functions.CastClass, HelperRole.CastClass, false),
+		(Functions.IsAssignableFrom, HelperRole.IsAssignableFrom, false),
 		(Functions.UnboxHelper, HelperRole.Unbox, false),
 		(Functions.GetArrayTypeMismatch, HelperRole.CreateArrayTypeMismatch, false),
 	];
@@ -357,6 +358,42 @@ internal class RuntimeHelpersTests
 			c.add(rsp, 40);
 			c.ret();
 		});
+	}
+
+	/// <summary>
+	/// The compiler knows that the function which clears a field does not use <c>rax</c>, so it leaves the exception there.
+	/// </summary>
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public async Task AnExceptionCanStayInARegisterOverACall(bool isKept)
+	{
+		HandmadeRuntime runtime = new HandmadeLibrary(NativePlatform.Windows)
+			.Replace(Functions.Unknown, c =>
+			{
+				if (!isKept)
+				{
+					c.mov(eax, 1);
+				}
+				c.mov(__qword_ptr[rcx], 0);
+				c.ret();
+			})
+			.Replace(Functions.Throw, c =>
+			{
+				c.sub(rsp, 40);
+				c.mov(rax, rcx);
+				c.add(rcx, 56);
+				c.call(AddressOf(Functions.Unknown));
+				c.lea(rcx, __[rax + 64]);
+				c.call(AddressOf(Functions.Unknown));
+				c.mov(rcx, rax);
+				c.call(AddressOf(Functions.Raise));
+				c.int3();
+			})
+			.Build();
+
+		await Assert.That(runtime.Helpers.Find(AddressOf(Functions.Throw))?.Role).IsEqualTo(isKept ? HelperRole.Throw : null);
+		await Assert.That(runtime.Helpers.Find(AddressOf(Functions.ThrowInvalidCast))?.Role).IsEqualTo(isKept ? HelperRole.ThrowInvalidCast : null);
 	}
 
 	[Test]

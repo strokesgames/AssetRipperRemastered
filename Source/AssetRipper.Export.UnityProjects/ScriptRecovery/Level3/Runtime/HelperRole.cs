@@ -35,6 +35,8 @@ internal enum HelperRole
 	IsInstance,
 	/// <summary>Returns the object if it is null or an instance of the class, otherwise throws. Takes the object and the class.</summary>
 	CastClass,
+	/// <summary>Finds out whether an object of the second class is an instance of the first one. Returns a <see cref="bool"/>.</summary>
+	IsAssignableFrom,
 	/// <summary>Finds the entry of a method in the table of an object. Takes the slot, the interface and the object.</summary>
 	FindInterfaceMethod,
 	/// <summary>Finds a native function of the engine. Takes its name.</summary>
