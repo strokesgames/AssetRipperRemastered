@@ -18,12 +18,24 @@ internal sealed class GameFieldTables : IFieldTables
 	}
 
 	/// <inheritdoc/>
+	/// <remarks>
+	/// In Unity 2019, the offsets of a class can be where the file has no bytes, because the compiler leaves out arrays that are zero.
+	/// Cpp2IL then reads something else. Only a class whose one field is static has nothing but zeros there.
+	/// </remarks>
 	public int? GetOffset(FieldDefinition field)
 	{
 		// Thread-local fields have the highest bit set or the offset -1.
 		return metadata.Find(field) is { BackingData: not null, DeclaringType.GenericParameters.Count: 0 } context && context.DefaultOffset >= 0
-			? context.DefaultOffset
+			? IsOnlyStaticField(field) ? 0 : context.DefaultOffset
 			: null;
+	}
+
+	/// <summary>
+	/// Whether a field is alone in the static storage of its class, so that the storage starts with it. Constants have no storage.
+	/// </summary>
+	public static bool IsOnlyStaticField(FieldDefinition field)
+	{
+		return field is { IsStatic: true, IsLiteral: false } && field.DeclaringType!.Fields.Count(f => f.IsStatic && !f.IsLiteral) == 1;
 	}
 
 	/// <inheritdoc/>
