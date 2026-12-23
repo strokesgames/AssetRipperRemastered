@@ -397,6 +397,37 @@ internal class Arm64LiftingTests
 	}
 
 	/// <summary>
+	/// <c>(a &amp; 0xFFFF) | (b &lt;&lt; 16)</c> and rotations are one instruction each. IL has none for them.
+	/// </summary>
+	[Test]
+	// bfi w0, w1, #16, #16
+	[Arguments(0x33103C20u, 0x56781234u)]
+	// bfi w0, w1, #4, #8
+	[Arguments(0x331C1C20u, 0x77771784u)]
+	// bfxil w0, w1, #8, #8
+	[Arguments(0x33083C20u, 0x77771256u)]
+	// extr w0, w1, w0, #8
+	[Arguments(0x13802020u, 0x78777712u)]
+	// ror w0, w1, #8
+	[Arguments(0x13812020u, 0x78123456u)]
+	public async Task BitsAreJoinedLikeInTheSource(uint word, uint expected)
+	{
+		ManagedMethod join = harness.AddStaticMethod("Join", Game.Int32, Game.Int32, Game.Int32);
+		Term value = harness.LiftArm64(join, c => c.Word(word).Ret()).Blocks.Single().Exit.Value!;
+		Dictionary<Term, Term> arguments = new()
+		{
+			[Terms.Argument(0, Game.Int32)] = Terms.Constant(0x77771234, 32),
+			[Terms.Argument(1, Game.Int32)] = Terms.Constant(0x12345678, 32),
+		};
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(value.ToString()).DoesNotContain("Concat");
+			await Assert.That(Terms.Substitute(value, arguments)).IsSameReferenceAs(Terms.Constant(expected, 32));
+		}
+	}
+
+	/// <summary>
 	/// A call leaves only the lower half of v8, and only one of two ways has a call.
 	/// </summary>
 	[Test]

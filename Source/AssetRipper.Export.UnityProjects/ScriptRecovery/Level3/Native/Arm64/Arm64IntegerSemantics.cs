@@ -188,7 +188,7 @@ internal static class Arm64IntegerSemantics
 				machine.WriteGeneral(code.Rd, terms.Complement(terms.Constant((UInt128)(ulong)code.Get(5, 16) << position, width)));
 				return true;
 			case Arm64Operation.MoveKeep:
-				machine.WriteGeneral(code.Rd, Replace(terms, machine.ReadGeneral(code.Rd, width), terms.Constant((UInt128)(ulong)code.Get(5, 16), 16), position));
+				machine.WriteGeneral(code.Rd, terms.Or(Clear(terms, machine.ReadGeneral(code.Rd, width), 16, position), terms.Constant((UInt128)(ulong)code.Get(5, 16) << position, width)));
 				return true;
 			case Arm64Operation.UnsignedBitfield or Arm64Operation.SignedBitfield or Arm64Operation.InsertBitfield:
 				MoveBitfield(machine, code);
@@ -198,7 +198,7 @@ internal static class Arm64IntegerSemantics
 				Term low = machine.ReadGeneral(code.Rm, width);
 				machine.WriteGeneral(code.Rd, distance == 0
 					? low
-					: terms.Concat(terms.Truncate(machine.ReadGeneral(code.Rn, width), distance), terms.Extract(low, distance, width - distance)));
+					: Join(terms, machine.ReadGeneral(code.Rn, width), low, distance));
 				return true;
 			case Arm64Operation.ShiftLeft:
 				machine.WriteGeneral(code.Rd, terms.ShiftLeft(machine.ReadGeneral(code.Rn, width), ReadCount(machine, code)));
@@ -247,7 +247,7 @@ internal static class Arm64IntegerSemantics
 		int position = isDown ? 0 : width - rotation;
 		if (code.Operation is Arm64Operation.InsertBitfield)
 		{
-			machine.WriteGeneral(code.Rd, Replace(terms, machine.ReadGeneral(code.Rd, width), field, position));
+			machine.WriteGeneral(code.Rd, Insert(terms, machine.ReadGeneral(code.Rd, width), source, field, position, rotation));
 			return;
 		}
 		bool isSigned = code.Operation is Arm64Operation.SignedBitfield;
@@ -284,22 +284,42 @@ internal static class Arm64IntegerSemantics
 	}
 
 	/// <summary>
-	/// A value with other bits at a position.
+	/// A number with some bits of another one at a position.
 	/// </summary>
-	private static Term Replace(TermFactory terms, Term value, Term bits, int position)
+	/// <remarks>
+	/// The source has two masks and a shift for that, <c>(value &amp; 0xFFFF) | (other &lt;&lt; 16)</c>, and so has the generated IL.
+	/// </remarks>
+	/// <param name="terms">The factory of the method.</param>
+	/// <param name="value">The number that keeps its other bits.</param>
+	/// <param name="source">The number from which the bits come.</param>
+	/// <param name="bits">The bits.</param>
+	/// <param name="position">Where they go to.</param>
+	/// <param name="rotation">Where they come from if <paramref name="position"/> is zero.</param>
+	private static Term Insert(TermFactory terms, Term value, Term source, Term bits, int position, int rotation)
 	{
-		int end = position + bits.Width;
-		List<Term> parts = [];
-		if (end < value.Width)
-		{
-			parts.Add(terms.Extract(value, end, value.Width - end));
-		}
-		parts.Add(bits);
-		if (position > 0)
-		{
-			parts.Add(terms.Truncate(value, position));
-		}
-		return terms.Concat([.. parts]);
+		int width = value.Width;
+		// What is above the highest bit is shifted out, so nobody has to remove it.
+		bool isWhole = position + bits.Width == width || (position == 0 && rotation + bits.Width == width);
+		Term moved = !isWhole ? Shift(terms, terms.ZeroExtend(bits, width), position)
+			: position > 0 ? Shift(terms, source, position)
+			: terms.ShiftRight(source, terms.Constant((UInt128)rotation, CountWidth));
+		return terms.Or(Clear(terms, value, bits.Width, position), moved);
+	}
+
+	/// <summary>
+	/// A number with zeros in the place of some bits.
+	/// </summary>
+	private static Term Clear(TermFactory terms, Term value, int count, int position)
+	{
+		return terms.And(value, terms.Constant(TermFactory.Mask(value.Width) & ~(TermFactory.Mask(count) << position), value.Width));
+	}
+
+	/// <summary>
+	/// The highest bits of one number behind the lowest ones of another, or a rotation if both are the same.
+	/// </summary>
+	private static Term Join(TermFactory terms, Term high, Term low, int distance)
+	{
+		return terms.Or(terms.ShiftLeft(high, terms.Constant((UInt128)(high.Width - distance), CountWidth)), terms.ShiftRight(low, terms.Constant((UInt128)distance, CountWidth)));
 	}
 
 	/// <summary>
@@ -479,7 +499,7 @@ internal static class Arm64IntegerSemantics
 			0 => terms.ShiftLeft(value, distance),
 			1 => terms.ShiftRight(value, distance),
 			2 => terms.ShiftRightSigned(value, distance),
-			_ => terms.Concat(terms.Truncate(value, count), terms.Extract(value, count, width - count)),
+			_ => Join(terms, value, value, count),
 		};
 	}
 
