@@ -40,6 +40,11 @@ internal sealed class LiftingContext
 	public Invokers Invokers { get; }
 
 	/// <summary>
+	/// The functions that repeat the code of a method.
+	/// </summary>
+	public CodeCopies Copies { get; }
+
+	/// <summary>
 	/// The factory of the method.
 	/// </summary>
 	public TermFactory Terms { get; }
@@ -79,12 +84,13 @@ internal sealed class LiftingContext
 	/// </summary>
 	public IReadOnlySet<ulong> Separations { get; }
 
-	public LiftingContext(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, SilentDivisions silentDivisions, Invokers invokers, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, FlowOrder order, GuardDecisions decisions, IReadOnlySet<ulong>? separations = null)
+	public LiftingContext(LifterServices services, ImmutableArray<WriteBarrierCode> writeBarriers, SilentDivisions silentDivisions, Invokers invokers, CodeCopies copies, TermFactory terms, ManagedMethod method, ControlFlowGraph graph, FlowOrder order, GuardDecisions decisions, IReadOnlySet<ulong>? separations = null)
 	{
 		Services = services;
 		WriteBarriers = writeBarriers;
 		SilentDivisions = silentDivisions;
 		Invokers = invokers;
+		Copies = copies;
 		Terms = terms;
 		Method = method;
 		Graph = graph;

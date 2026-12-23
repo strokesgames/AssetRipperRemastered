@@ -370,7 +370,8 @@ internal sealed class NativeEvaluator
 			{
 				return;
 			}
-			throw new StubException(StubReason.UnknownNativeFunction, $"0x{target:x}");
+			// The name can only come from one of the methods with this code.
+			target = context.Copies.Find(target) is [ulong original] ? original : throw new StubException(StubReason.UnknownNativeFunction, $"0x{target:x}");
 		}
 		bool isSilent = context.SilentDivisions.Contains(target);
 		if (isSilent)
@@ -378,7 +379,13 @@ internal sealed class NativeEvaluator
 			// The same holds for a call that can only fail with a division.
 			AddUnprovenDivision("in a called method");
 		}
-		CalleeResolution callee = services.Resolver.Resolve(new CallSite(method, origin, target, GetArguments(isTailCall)) { Unconstructed = GetUnconstructed() });
+		CalleeResolution callee = services.Resolver.Resolve(new CallSite(method, origin, target, GetArguments(isTailCall))
+		{
+			Unconstructed = GetUnconstructed(),
+			Initialized = recorder.InitializedClasses,
+			LastInitialized = recorder.Effects is [.., { Kind: EffectKind.ClassInitialization } last] ? last.Type : null,
+			Use = ResultUses.Find(method, graph, (ulong)origin, isTailCall),
+		});
 		Call(origin, callee.Method, callee.Arguments, callee.Evidence, false, isTailCall);
 		silentCallCount += isSilent && NumberMethods.Find(callee.Method) is null ? 1 : 0;
 	}

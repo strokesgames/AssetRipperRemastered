@@ -18,4 +18,19 @@ internal sealed record CallSite(ManagedMethod Caller, long Origin, ulong Target,
 	/// constructor.
 	/// </summary>
 	public ImmutableArray<Term> Unconstructed { get; init; } = [];
+
+	/// <summary>
+	/// The classes whose static constructor has certainly run before the call.
+	/// </summary>
+	public IReadOnlySet<ManagedType> Initialized { get; init; } = ImmutableHashSet<ManagedType>.Empty;
+
+	/// <summary>
+	/// The class that the caller initializes right before the call, or null.
+	/// </summary>
+	public ManagedType? LastInitialized { get; init; }
+
+	/// <summary>
+	/// What the caller does with the result, as far as that is certain, or null if nothing is known.
+	/// </summary>
+	public ResultUse? Use { get; init; }
 }

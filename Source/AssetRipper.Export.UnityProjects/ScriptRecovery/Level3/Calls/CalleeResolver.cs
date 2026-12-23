@@ -187,10 +187,106 @@ internal sealed class CalleeResolver : ICalleeResolver
 		{
 			return Accept(only, onlyArguments, CalleeEvidence.ArgumentTypes);
 		}
-		(ManagedMethod Method, ImmutableArray<Term>? Arguments)[] accessible = [.. possible.Where(p => IsAccessible(site.Caller, p.Method, p.Arguments))];
-		return accessible is [(ManagedMethod named, { } namedArguments)]
-			? Accept(named, namedArguments, CalleeEvidence.Accessibility)
-			: throw new StubException(StubReason.AmbiguousCallee, $"{possible.Count} methods");
+		if (possible.FirstOrDefault(p => p.Arguments is { } passed && CalleeHabits.IsSameCallOnBase(model, site.Caller, p.Method, passed)) is { Method: { } inherited, Arguments: { } inheritedArguments })
+		{
+			return new CalleeResolution(inherited, inheritedArguments, CalleeEvidence.BaseMethod);
+		}
+		List<(ManagedMethod Method, ImmutableArray<Term>? Arguments)> named = [.. possible.Where(p => IsAccessible(site.Caller, p.Method, p.Arguments))];
+		if (named is [(ManagedMethod accessible, { } accessibleArguments)])
+		{
+			return Accept(accessible, accessibleArguments, CalleeEvidence.Accessibility);
+		}
+		Keep(named, p => HasNoMethodInfo(site, p.Method));
+		Keep(named, p => CanBeCalledDirectly(site, p.Method, p.Arguments));
+		Keep(named, p => IsInitialized(site, p.Method));
+		Keep(named, p => site.LastInitialized is { } type && p.Method.Owner == type);
+		Keep(named, p => site.Use is { } use && use.Fits(p.Method.ReturnType));
+		Keep(named, p => !CalleeHabits.IsObsolete(p.Method));
+		Keep(named, p => p.Arguments is not { } passed || CalleeHabits.HasOwnTypes(model, p.Method, passed));
+		Keep(named, p => named.All(o => o == p || CalleeHabits.IsOperatorFor(p.Method, o.Method)));
+		if (named is [(ManagedMethod usual, { } usualArguments)])
+		{
+			return Accept(usual, usualArguments, CalleeEvidence.Habit);
+		}
+		return Choose(site, named) ?? throw new StubException(StubReason.AmbiguousCallee, named.Count == 0 ? $"none of {possible.Count} methods can be named" : $"{named.Count} methods");
+
+		static void Keep(List<(ManagedMethod, ImmutableArray<Term>?)> methods, Func<(ManagedMethod Method, ImmutableArray<Term>? Arguments), bool> condition)
+		{
+			// A rule that fits none of them says nothing.
+			if (methods.Exists(m => condition(m)))
+			{
+				List<(ManagedMethod, ImmutableArray<Term>?)> rest = [.. methods.Where(condition)];
+				methods.Clear();
+				methods.AddRange(rest);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Takes one of several methods that the caller could name. All of them have the same code, so they do the same.
+	/// </summary>
+	/// <remarks>
+	/// Methods whose arguments cannot be read are no problem here: they would only be other names for the same call. But the one that is
+	/// taken has to mean the same in the source, so it is none that the source would call through the table, and none that
+	/// initializes a class for which there is nothing in the machine code.
+	/// </remarks>
+	/// <returns>The method that comes first in a fixed order, or null if the source can express none of the calls.</returns>
+	private CalleeResolution? Choose(CallSite site, List<(ManagedMethod Method, ImmutableArray<Term>? Arguments)> methods)
+	{
+		(ManagedMethod Method, ImmutableArray<Term> Arguments, CalleeRank Rank)? best = null;
+		foreach ((ManagedMethod method, ImmutableArray<Term>? arguments) in methods)
+		{
+			if (arguments is not { } passed || !CanBeCalledDirectly(site, method, passed) || !IsInitialized(site, method) || IsSharedInstance(method, passed))
+			{
+				continue;
+			}
+			CalleeRank rank = CalleeRank.Create(model, site.Caller, method, passed);
+			// Of two methods with the same rank, the first one in the metadata stays.
+			if (best is null || rank.CompareTo(best.Value.Rank) < 0)
+			{
+				best = (method, passed, rank);
+			}
+		}
+		return best is { } found ? new CalleeResolution(found.Method, found.Arguments, CalleeEvidence.SameCode) : null;
+	}
+
+	/// <summary>
+	/// Whether the caller passes null as the <c>MethodInfo</c>, which it does for every method that is not generic. A method with more or
+	/// fewer arguments expects it somewhere else.
+	/// </summary>
+	private bool HasNoMethodInfo(CallSite site, ManagedMethod method)
+	{
+		return GetPlacement(method) is { } placement && site.Arguments.ReadMethodInfo(placement).IsZero;
+	}
+
+	/// <summary>
+	/// Whether the class that a call of a method initializes has been initialized before, so that the machine code needs nothing for it.
+	/// </summary>
+	private static bool IsInitialized(CallSite site, ManagedMethod method)
+	{
+		return Proof.EmissionRules.GetInitializedClass(site.Caller, method) is not { } type || site.Initialized.Contains(type);
+	}
+
+	/// <summary>
+	/// Whether a compiler ever calls a method directly in such a place.
+	/// </summary>
+	/// <remarks>
+	/// A constructor only runs on an object that has not been constructed yet. A method that can be overridden is only called directly by
+	/// <c>base</c>. Compilers also name the method that introduced an entry of the virtual table and not one that overrides it, so an
+	/// override of a class is called directly by <c>base</c>, too. For a structure, the caller knows which override it is.
+	/// </remarks>
+	private bool CanBeCalledDirectly(CallSite site, ManagedMethod method, ImmutableArray<Term>? arguments)
+	{
+		if (method.IsStatic || method.Owner.Kind is not ManagedTypeKind.Reference || arguments is not { } passed)
+		{
+			return true;
+		}
+		if (method.IsInstanceConstructor)
+		{
+			return site.Unconstructed.Contains(passed[0]);
+		}
+		return !method.Definition.IsVirtual || (method.Definition.IsNewSlot && !VirtualMethods.IsOverridable(method))
+			|| (VirtualMethods.IsThis(site.Caller, passed[0]) && VirtualMethods.IsBaseCall(model, site.Caller, method));
 	}
 
 	/// <summary>
@@ -219,11 +315,19 @@ internal sealed class CalleeResolver : ICalleeResolver
 	/// </summary>
 	private CalleeResolution Accept(ManagedMethod method, ImmutableArray<Term> arguments, CalleeEvidence evidence)
 	{
-		// FindInstance has already found the arguments of the type if the type of the object is known.
-		bool isTypeKnown = method.HasThis && StaticTypes.Find(model, arguments[0]) is not null;
-		return method.GenericArguments.Any(IsShared) || (!isTypeKnown && method.Owner.GenericArguments.Any(IsShared))
+		return IsSharedInstance(method, arguments)
 			? throw new StubException(StubReason.AmbiguousCallee, "shared generic code")
 			: new CalleeResolution(method, arguments, evidence);
+	}
+
+	/// <summary>
+	/// Whether a method could just as well be another instance with the same code, which can do something else.
+	/// </summary>
+	private bool IsSharedInstance(ManagedMethod method, ImmutableArray<Term> arguments)
+	{
+		// FindInstance has already found the arguments of the type if the type of the object is known.
+		bool isTypeKnown = method.HasThis && StaticTypes.Find(model, arguments[0]) is not null;
+		return method.GenericArguments.Any(IsShared) || (!isTypeKnown && method.Owner.GenericArguments.Any(IsShared));
 	}
 
 	/// <summary>

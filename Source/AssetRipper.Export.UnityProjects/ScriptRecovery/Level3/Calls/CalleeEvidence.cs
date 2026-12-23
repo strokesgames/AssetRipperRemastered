@@ -21,8 +21,17 @@ internal enum CalleeEvidence
 	BaseConstructor,
 	/// <summary>The call is the first one on a new object, and only one constructor of its type is among the methods.</summary>
 	NewObject,
+	/// <summary>The caller passes everything on to the method that it overrides, as <c>base.Method(...)</c> does.</summary>
+	BaseMethod,
 	/// <summary>The caller can only name one of the methods. The others are usually what that one calls, for example an engine function.</summary>
 	Accessibility,
+	/// <summary>The caller could name several, but C# code uses only one of them in such a place: see <see cref="CalleeHabits"/>.</summary>
+	Habit,
+	/// <summary>
+	/// The caller could name several, and nothing says which one the source had. It is the first one of a fixed order, which does the same
+	/// as the others.
+	/// </summary>
+	SameCode,
 	/// <summary>The machine code has the code of the method in place of the call. Only the generator says so, in its own copy of a method.</summary>
 	InlinedCode,
 	/// <summary>The same for a method that only computes a value, so that the memory stays as it is.</summary>

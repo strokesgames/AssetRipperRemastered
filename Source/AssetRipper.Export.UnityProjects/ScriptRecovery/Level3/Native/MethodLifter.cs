@@ -13,6 +13,7 @@ internal sealed class MethodLifter : IMethodLifter
 	private readonly ImmutableArray<WriteBarrierCode> writeBarriers;
 	private readonly SilentDivisions silentDivisions;
 	private readonly Invokers invokers;
+	private readonly CodeCopies copies;
 
 	/// <summary>
 	/// Creates the lifter of a game.
@@ -26,6 +27,7 @@ internal sealed class MethodLifter : IMethodLifter
 		writeBarriers = WriteBarrierCode.FindAll(services);
 		silentDivisions = new SilentDivisions(services.Image, unwindTable, services.Helpers, services.Methods, limits);
 		invokers = new Invokers(services, unwindTable, limits);
+		copies = new CodeCopies(services, unwindTable, limits);
 	}
 
 	/// <inheritdoc/>
@@ -65,7 +67,7 @@ internal sealed class MethodLifter : IMethodLifter
 			{
 				throw new StubException(StubReason.PassLimit);
 			}
-			LiftingContext context = new(services, writeBarriers, silentDivisions, invokers, terms, method, graph, order, decisions, separations);
+			LiftingContext context = new(services, writeBarriers, silentDivisions, invokers, copies, terms, method, graph, order, decisions, separations);
 			ImmutableArray<LiftedBlock> blocks = new BlockAssembly(context, new BlockDiscovery(context).Run()).Run();
 			result ??= new LiftedMethod(method, terms, context.Variables.All, blocks, services.Types);
 			if (!result.Variables.SequenceEqual(context.Variables.All) || !AreSame(result.Blocks, blocks))

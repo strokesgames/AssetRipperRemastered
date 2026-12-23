@@ -14,6 +14,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
 internal interface IGameMethods
 {
 	/// <summary>
+	/// The addresses at which the code of managed methods starts, sorted.
+	/// </summary>
+	ImmutableArray<ulong> Addresses => [];
+
+	/// <summary>
 	/// The address of the code of a method, or null if it has none, for example because it is abstract.
 	/// </summary>
 	ulong? GetAddress(ManagedMethod method);
