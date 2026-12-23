@@ -30,6 +30,12 @@ internal enum RuntimeValueKind
 	ObjectAncestor,
 	/// <summary>The <c>MethodInfo*</c> that the caller passed.</summary>
 	MethodInfo,
+	/// <summary>
+	/// The <c>MethodInfo*</c> of the method that a value type has for a constrained call, from the generic context of the type or method in
+	/// <see cref="RuntimeValue.Subject"/>. <see cref="RuntimeValue.Origin"/> is the offset of the entry. Nothing says which method it is,
+	/// so only a method that is known without it can get it.
+	/// </summary>
+	ConstrainedMethodInfo,
 	/// <summary>The address of the code of the method in <see cref="RuntimeValue.Subject"/>, read from its <c>MethodInfo</c>.</summary>
 	MethodPointer,
 	/// <summary>The same for the code that a delegate or a call through a table uses.</summary>

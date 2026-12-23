@@ -9,8 +9,9 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 /// </summary>
 /// <remarks>
 /// The order counts, with one exception: null checks that directly follow each other throw the same exception from the same state,
-/// so it does not matter which one comes first. A check that cannot fail on the path does not count at all. Once an object has passed a
-/// type test, whatever comes later knows its type.
+/// so it does not matter which one comes first. A check that cannot fail on the path does not count at all, for example that of
+/// <c>(b ? x : y)</c> on a path where <c>b</c> holds and <c>x</c> has been checked. Once an object has passed a type test, whatever comes
+/// later knows its type.
 /// </remarks>
 internal static class EffectComparer
 {
@@ -29,10 +30,12 @@ internal static class EffectComparer
 	/// Compares effects of which the expected ones may still go on.
 	/// </summary>
 	/// <inheritdoc cref="FindDifference"/>
-	public static EffectComparison Compare(PathConditions conditions, IReadOnlyList<Effect> expected, IReadOnlyList<Effect> actual)
+	/// <param name="nonNull">The references that are not null before the first effect, or null if none are known.</param>
+	public static EffectComparison Compare(PathConditions conditions, IReadOnlyList<Effect> expected, IReadOnlyList<Effect> actual, IEnumerable<Term>? nonNull = null)
 	{
-		List<KnownEffect> a = Simplify(conditions, expected);
-		List<KnownEffect> b = Simplify(conditions, actual);
+		ImmutableArray<Term> known = [.. nonNull ?? []];
+		List<KnownEffect> a = Simplify(conditions, expected, known);
+		List<KnownEffect> b = Simplify(conditions, actual, known);
 		int i = 0;
 		int j = 0;
 		while (i < a.Count && j < b.Count)
@@ -66,8 +69,9 @@ internal static class EffectComparer
 	/// <summary>
 	/// Applies the conditions and leaves out what does nothing then.
 	/// </summary>
-	private static List<KnownEffect> Simplify(PathConditions conditions, IReadOnlyList<Effect> effects)
+	private static List<KnownEffect> Simplify(PathConditions conditions, IReadOnlyList<Effect> effects, ImmutableArray<Term> nonNull)
 	{
+		HashSet<Term> @checked = [.. nonNull];
 		List<KnownEffect> result = [];
 		PathConditions original = conditions;
 		List<Term> refuted = [];
@@ -76,7 +80,7 @@ internal static class EffectComparer
 			ImmutableArray<Term> arguments = [.. effect.Arguments.Select(conditions.Apply)];
 			bool isNothing = effect.Kind switch
 			{
-				EffectKind.NullCheck => conditions.IsNotNull(effect.Arguments[0]),
+				EffectKind.NullCheck => conditions.IsNotNull(effect.Arguments[0]) || !@checked.Add(arguments[0]),
 				EffectKind.ThrowIf => arguments[0].IsZero || ConditionFacts.IsRefuted(refuted, conditions.IsNotNull, arguments[0]),
 				_ => false,
 			};

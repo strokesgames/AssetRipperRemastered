@@ -459,6 +459,12 @@ internal sealed class ExpressionBuilder
 		return type is null || needed is null || model.IsAssignable(type, needed) ? type : Objects.FindCast(reference, needed) ?? type;
 	}
 
+	/// <inheritdoc cref="CallExpressions.NeedsLocal"/>
+	internal bool NeedsLocal(Effect call)
+	{
+		return calls.NeedsLocal(call);
+	}
+
 	/// <summary>
 	/// The local that is a variable of the native frame, from its address.
 	/// </summary>

@@ -144,6 +144,52 @@ internal class EffectComparerTests
 	}
 
 	/// <summary>
+	/// <c>first.Tick(); (flag ? second : first).Tick();</c> checks the first object once if the flag is not set.
+	/// </summary>
+	[Test]
+	public async Task AnObjectIsCheckedOnlyOnceOnAPath()
+	{
+		Term flag = terms.IsZero(terms.Argument(3, game.Int32));
+		Term chosen = terms.IfThenElse(flag, Second, First);
+		PathConditions isSet = new(terms);
+		isSet.Add(flag, true);
+		PathConditions isNotSet = new(terms);
+		isNotSet.Add(flag, false);
+		void Expected(EffectRecorder r)
+		{
+			Check(r, First);
+			Store(r, First, 1);
+			Check(r, chosen);
+			Store(r, Second, 2);
+		}
+		void Once(EffectRecorder r)
+		{
+			Check(r, First);
+			Store(r, First, 1);
+			Store(r, Second, 2);
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Compare(Expected, Once, isNotSet)).IsNull();
+			await Assert.That(Compare(Expected, Once, isSet)).IsNotNull().Because("nobody has checked the second object");
+			await Assert.That(Compare(Expected, Once)).IsNotNull().Because("the flag is not known");
+			await Assert.That(Compare(Once, r => { Store(r, First, 1); Check(r, First); Store(r, Second, 2); })).IsNotNull().Because("the first check comes too late");
+			await Assert.That(FindDifference([First])).IsNull();
+			await Assert.That(FindDifference([Second])).IsNotNull().Because("the other object is not null");
+			await Assert.That(FindDifference(null)).IsNotNull();
+		}
+
+		// The entry of a block can say that the object is not null, which the recorder of the machine code does not see behind the choice.
+		string? FindDifference(Term[]? nonNull)
+		{
+			EffectRecorder expected = new(terms, 0, [], []);
+			Check(expected, chosen);
+			return EffectComparer.Compare(isNotSet, expected.Effects, [], nonNull).Difference;
+		}
+	}
+
+	/// <summary>
 	/// After <c>(x as Unit).health</c>, the object itself and the result of the test are the same.
 	/// </summary>
 	[Test]

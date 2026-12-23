@@ -31,6 +31,7 @@ internal sealed class MachineWalk
 	private readonly IlPaths paths;
 	private readonly Predicate<Effect> isLeftOut;
 	private readonly EffectRecorder recorder;
+	private readonly ImmutableArray<Term> nonNull;
 	private LiftedBlock block;
 	private Dictionary<Term, Term> values = [];
 
@@ -65,6 +66,7 @@ internal sealed class MachineWalk
 		this.paths = paths;
 		terms = method.Terms;
 		block = method.Blocks[start];
+		nonNull = block.KnownNonNull;
 		recorder = new EffectRecorder(terms, start, block.KnownNonNull, block.InitializedClasses, block.KnownConditions);
 	}
 
@@ -85,7 +87,7 @@ internal sealed class MachineWalk
 				return CheckResult.Rejected(ProofObligation.SameEffects, invalid);
 			}
 			BlockEdge? edge = ChooseEdge();
-			EffectComparison comparison = EffectComparer.Compare(paths.Conditions, recorder.Effects, effects);
+			EffectComparison comparison = EffectComparer.Compare(paths.Conditions, recorder.Effects, effects, nonNull);
 			if (comparison.Difference is { } difference && (edge is null || !comparison.IsUnfinished))
 			{
 				return CheckResult.Rejected(ProofObligation.SameEffects, difference);

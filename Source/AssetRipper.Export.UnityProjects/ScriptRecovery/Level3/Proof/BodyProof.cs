@@ -29,7 +29,7 @@ internal sealed class BodyProof
 	private readonly ITypeLayout layout;
 	private readonly IAccessRules accessRules;
 	private readonly ICalleeSummaries summaries;
-	private readonly InliningOrder order;
+	private readonly InliningOrder? order;
 	private readonly LiftedMethod method;
 	private readonly TermFactory terms;
 	private readonly IlCode code;
@@ -50,12 +50,12 @@ internal sealed class BodyProof
 	/// <param name="layout">The leaves of structures.</param>
 	/// <param name="accessRules">Which members C# code may name.</param>
 	/// <param name="summaries">Which methods do nothing.</param>
-	/// <param name="order">Which methods the body may call although the machine code does not.</param>
+	/// <param name="order">Which methods the body may call although the machine code does not, or null for any.</param>
 	/// <param name="method">The machine code.</param>
 	/// <param name="body">The IL.</param>
 	/// <param name="expandsAccessors">Whether the code of auto-property accessors takes the place of all their calls in the IL.</param>
 	/// <exception cref="IlEvaluationException">The IL is not valid.</exception>
-	public BodyProof(ManagedModel model, ITypeLayout layout, IAccessRules accessRules, ICalleeSummaries summaries, InliningOrder order, LiftedMethod method, GeneratedBody body, bool expandsAccessors)
+	public BodyProof(ManagedModel model, ITypeLayout layout, IAccessRules accessRules, ICalleeSummaries summaries, InliningOrder? order, LiftedMethod method, GeneratedBody body, bool expandsAccessors)
 	{
 		this.expandsAccessors = expandsAccessors;
 		this.model = model;

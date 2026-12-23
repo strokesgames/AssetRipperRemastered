@@ -57,6 +57,34 @@ internal class GenericLiftingTests
 	}
 
 	/// <summary>
+	/// The runtime looks up the method that a value type has for a constrained call. The code only passes it on.
+	/// </summary>
+	[Test]
+	public async Task TheMethodOfAConstrainedCallIsOnlyPassedOn()
+	{
+		harness.Contexts.Set(get.Owner, null, MetadataSlot.ForClass(Game.Unit));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Lift(c => Load(c, r9)).Blocks[0].Effects.Single().Type).IsSameReferenceAs(Game.Unit);
+			await Assert.That(FindReason(c => Load(c, rcx))).IsNotNull().Because("it is no class");
+			await Assert.That(FindReason(c =>
+			{
+				Load(c, r9);
+				c.mov(rax, __[r9]);
+			})).IsNotNull().Because("nothing says which method it is");
+		}
+
+		void Load(Assembler c, AssemblerRegister64 register)
+		{
+			c.mov(rax, __[rdx + MethodClass]);
+			c.mov(rax, __[rax + ClassContext]);
+			c.mov(rcx, __[rax + 8]);
+			c.mov(register, __[rax]);
+		}
+	}
+
+	/// <summary>
 	/// The class can need work of the runtime before anything looks into it, of which the method shows nothing.
 	/// </summary>
 	[Test]

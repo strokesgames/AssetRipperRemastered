@@ -110,6 +110,14 @@ internal sealed class IlExpression
 	}
 
 	/// <summary>
+	/// The expression with a prefix right before its own instructions.
+	/// </summary>
+	public IlExpression WithPrefix(CilInstruction prefix)
+	{
+		return new IlExpression(Operands, Instructions.Insert(0, prefix), Checked, Guards, Initialized, Loads, Effects, Choices);
+	}
+
+	/// <summary>
 	/// The expression with an instruction behind it that has no operand.
 	/// </summary>
 	public IlExpression Then(CilOpCode opCode)

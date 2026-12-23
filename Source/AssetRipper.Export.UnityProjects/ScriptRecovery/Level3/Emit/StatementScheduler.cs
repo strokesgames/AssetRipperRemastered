@@ -93,7 +93,7 @@ internal sealed class StatementScheduler
 				throw new StubException(StubReason.WorkLimit);
 			}
 			List<StatementRoot> roots = FindRoots();
-			if (!TryCast() && !TryMoveEarly(roots) && !TryShareValue(roots[0].Last) && !Enumerable.Reverse(roots).Any(TryFill) && !TryStatement(roots, out List<Term> endangered)
+			if (!TryCast() && !TryMoveEarly(roots) && !TryShareValue(roots[0].Last) && !Enumerable.Reverse(roots).Any(TryFill) && !Enumerable.Reverse(roots).Any(TryKeepObject) && !TryStatement(roots, out List<Term> endangered)
 				&& !TryReadAny(endangered, []) && !TryReadAny(FindLoadsBehindCheck(), []) && !TryDeferChecks())
 			{
 				throw CreateException(roots[0]);
@@ -455,6 +455,20 @@ internal sealed class StatementScheduler
 		firstChecks.AddRange(matcher.FirstChecks);
 		position = matcher.Position;
 		return true;
+	}
+
+	/// <summary>
+	/// Puts the object of a call into a local if its type is a generic parameter, because the source calls the method on the value itself
+	/// and not on a box. If the value cannot be read now, the call has to do with a box.
+	/// </summary>
+	/// <param name="root">A statement that could come next.</param>
+	private bool TryKeepObject(StatementRoot root)
+	{
+		return root.Last < timeline.End
+			&& timeline.Effects[root.Last] is { Method: not null } call
+			&& builder.NeedsLocal(call)
+			&& builder.GetStaticType(call.Arguments[0]) is { } type
+			&& TryRead(call.Arguments[0], type, out _);
 	}
 
 	/// <summary>

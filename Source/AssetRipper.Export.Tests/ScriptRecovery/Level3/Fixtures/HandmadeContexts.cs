@@ -8,12 +8,12 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 /// </summary>
 internal sealed class HandmadeContexts : IGenericContexts
 {
-	private readonly Dictionary<(object Owner, int Index), MetadataSlot> entries = [];
+	private readonly Dictionary<(object Owner, int Index), MetadataSlot?> entries = [];
 
 	/// <summary>
-	/// Fills the context of an instance of a type or method.
+	/// Fills the context of an instance of a type or method. Null stands for the method of a constrained call.
 	/// </summary>
-	public void Set(object owner, params MetadataSlot[] slots)
+	public void Set(object owner, params MetadataSlot?[] slots)
 	{
 		for (int i = 0; i < slots.Length; i++)
 		{
@@ -21,17 +21,17 @@ internal sealed class HandmadeContexts : IGenericContexts
 		}
 	}
 
-	public MetadataSlot Find(ManagedType owner, int index)
+	public MetadataSlot? Find(ManagedType owner, int index)
 	{
 		return Find((object)owner, index);
 	}
 
-	public MetadataSlot Find(ManagedMethod owner, int index)
+	public MetadataSlot? Find(ManagedMethod owner, int index)
 	{
 		return Find((object)owner, index);
 	}
 
-	private MetadataSlot Find(object owner, int index)
+	private MetadataSlot? Find(object owner, int index)
 	{
 		return entries.TryGetValue((owner, index), out MetadataSlot? slot) ? slot : throw new StubException(StubReason.UnresolvedMetadata, $"entry {index} of {owner}");
 	}

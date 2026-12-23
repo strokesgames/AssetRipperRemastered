@@ -4,6 +4,7 @@ using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
@@ -109,6 +110,113 @@ internal class GenericStatementTests
 	}
 
 	/// <summary>
+	/// The source calls a method of an interface on the value itself, in whatever place that is.
+	/// </summary>
+	[Test]
+	public async Task AMethodIsCalledOnTheValue()
+	{
+		ManagedMethod getNumber = AddNumbered();
+		string ofArgument = Print(Game.Int32, [Shared], (t, r) =>
+		{
+			r.CheckNotNull(0, t.Argument(1, Shared));
+			return r.VirtualCall(0, getNumber, [t.Argument(1, Shared)]);
+		});
+		string ofField = Print(Game.Int32, [], (t, r) =>
+		{
+			Term value = r.Load(t.FieldAddress(t.Argument(0, SharedBox), Value(SharedBox)), Shared);
+			r.CheckNotNull(0, value);
+			return r.VirtualCall(0, getNumber, [value]);
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(ofArgument).IsEqualTo("return P_0.GetNumber();");
+			await Assert.That(ofField).IsEqualTo("T val = value;\nreturn val.GetNumber();");
+		}
+	}
+
+	/// <summary>
+	/// A value type calls its own method, whose code is mostly a part of the caller, and there is no box.
+	/// </summary>
+	[Test]
+	public async Task AValueTypeCallsItsOwnMethod()
+	{
+		ManagedMethod getNumber = AddNumbered();
+		TypeDefinition definition = Game.Scripts.AddStructure("Ticket", Game.Int32.Signature);
+		definition.Interfaces.Add(new InterfaceImplementation(getNumber.Definition.DeclaringType!));
+		ManagedType ticket = Game.Model.GetManagedType(definition);
+		ManagedType reference = Game.Model.GetByReferenceType(ticket);
+		fixture.Define(ticket, "GetNumber", MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.Final, Game.Int32, [], (t, r) => r.Load(t.FieldAddress(t.Argument(0, reference), Number()), Game.Int32));
+		ManagedMethod method = fixture.AddMethod(box, "Rank", MethodAttributes.Public, Game.Int32, Shared);
+		LiftedMethod shared = Lift(method, Shared, (t, r) =>
+		{
+			r.CheckNotNull(0, t.Argument(1, Shared));
+			return r.VirtualCall(0, getNumber, [t.Argument(1, Shared)]);
+		});
+		GeneratedBody body = fixture.Generate(shared);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.Check(shared, body).IsAccepted).IsTrue();
+			await Assert.That(CheckInstance(Lift(method, ticket, (t, r) => t.Member(t.Argument(1, ticket), 0, Game.Int32)), shared, body)).IsEqualTo(ProofObligation.None);
+			await Assert.That(CheckInstance(Lift(method, ticket, (t, r) => t.Constant(5, 32)), shared, body)).IsNotEqualTo(ProofObligation.None).Because("it returns another number");
+			await Assert.That(CheckInstance(Lift(method, ticket, (t, r) =>
+			{
+				r.Box(0, ticket, t.Argument(1, ticket), ObjectType);
+				return t.Member(t.Argument(1, ticket), 0, Game.Int32);
+			}), shared, body)).IsNotEqualTo(ProofObligation.None).Because("nobody creates a box");
+		}
+
+		ManagedField Number()
+		{
+			return Game.Model.GetManagedField(ticket, definition.Fields[0]);
+		}
+	}
+
+	[Test]
+	public async Task OnlyThePrefixMakesAnObjectOfAValue()
+	{
+		ManagedMethod getNumber = AddNumbered();
+		TypeSpecification operand = new(new GenericParameterSignature(GenericParameterType.Type, 0));
+		IMethodDescriptor method = getNumber.Definition;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Check(new(CilOpCodes.Ldarga_S), new(CilOpCodes.Constrained, operand), new(CilOpCodes.Callvirt, method))).IsEqualTo(ProofObligation.None);
+			await Assert.That(Check(new(CilOpCodes.Ldarg_1), new(CilOpCodes.Box, operand), new(CilOpCodes.Callvirt, method))).IsEqualTo(ProofObligation.None);
+			await Assert.That(Check(new(CilOpCodes.Ldarg_1), new(CilOpCodes.Callvirt, method))).IsEqualTo(ProofObligation.ValidBody).Because("the value is no object");
+			await Assert.That(Check(new(CilOpCodes.Ldarg_1), new(CilOpCodes.Constrained, operand), new(CilOpCodes.Callvirt, method))).IsEqualTo(ProofObligation.ValidBody).Because("the prefix needs an address");
+			await Assert.That(Check(new(CilOpCodes.Ldarga_S), new(CilOpCodes.Callvirt, method))).IsEqualTo(ProofObligation.ValidBody).Because("an address is no object");
+			await Assert.That(Check(new(CilOpCodes.Ldarga_S), new(CilOpCodes.Constrained, Game.Unit.Definition!), new(CilOpCodes.Callvirt, method))).IsNotEqualTo(ProofObligation.None).Because("it is another type");
+		}
+
+		ProofObligation Check(params CilInstruction[] instructions)
+		{
+			ManagedMethod caller = fixture.AddMethod(box, "Rank", MethodAttributes.Public, Game.Int32, Shared);
+			CilMethodBody body = new();
+			body.Instructions.AddRange(instructions.Select(i => i.OpCode == CilOpCodes.Ldarga_S ? new CilInstruction(i.OpCode, caller.Definition.Parameters[0]) : i));
+			body.Instructions.Add(CilOpCodes.Ret);
+			LiftedMethod lifted = Lift(caller, Shared, (t, r) =>
+			{
+				r.CheckNotNull(0, t.Argument(1, Shared));
+				return r.VirtualCall(0, getNumber, [t.Argument(1, Shared)]);
+			});
+			return fixture.Check(lifted, new GeneratedBody(body, new Witness([new CutPoint(0, 0, [])], [], []))).Obligation;
+		}
+	}
+
+	/// <summary>
+	/// <c>interface INumbered { int GetNumber(); }</c>, which the generic class wants from its parameter.
+	/// </summary>
+	private ManagedMethod AddNumbered()
+	{
+		TypeDefinition numbered = Game.Scripts.AddInterface("INumbered");
+		MethodDefinition getNumber = numbered.AddMethod("GetNumber", MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.Abstract, Game.Int32.Signature);
+		box.GenericParameters[0].Constraints.Add(new GenericParameterConstraint(numbered));
+		return Game.Model.GetManagedMethod(getNumber);
+	}
+
+	/// <summary>
 	/// IL2CPP leaves out the box of a value that is only compared with null, and so must whoever compares the two.
 	/// </summary>
 	[Test]
@@ -161,6 +269,36 @@ internal class GenericStatementTests
 				r.Store(0, address, Game.Int32, t.Add(t.Argument(1, Game.Int32), t.Constant(1, 32)));
 				return old;
 			}), shared, body)).IsNotEqualTo(ProofObligation.None).Because("it stores another value");
+		}
+	}
+
+	/// <summary>
+	/// The code for all types calls a method through a pointer, which the native compiler puts into the code of every other instance. Both
+	/// methods can have the same code there, but the call is real.
+	/// </summary>
+	[Test]
+	public async Task ACallOfOneInstanceIsInsideAnother()
+	{
+		ManagedType numbers = Game.Model.GetInstance(box, [Game.Int32]);
+		ManagedMethod getter = fixture.AddMethod(box, "GetValue", MethodAttributes.Public, Shared);
+		ManagedMethod method = fixture.AddMethod(box, "GetSame", MethodAttributes.Public, Shared);
+		LiftedMethod shared = Lift(method, Shared, (t, r) => r.Call(0, Game.Model.GetManagedMethod(SharedBox, getter.Definition, []), [t.Argument(0, SharedBox)]));
+		GeneratedBody body = fixture.Generate(shared);
+		foreach (ManagedMethod same in (ManagedMethod[])[getter, method])
+		{
+			LiftedMethod meaning = Lift(same, Game.Int32, Read);
+			fixture.Meanings[meaning.Method] = new CalleeMeaning(meaning);
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(CheckInstance(Lift(method, Game.Int32, Read), shared, body)).IsEqualTo(ProofObligation.None);
+			await Assert.That(CheckInstance(Lift(method, Game.Int32, (t, r) => t.Constant(1, 32)), shared, body)).IsNotEqualTo(ProofObligation.None).Because("it does something else");
+		}
+
+		Term Read(TermFactory t, EffectRecorder r)
+		{
+			return r.Load(t.FieldAddress(t.Argument(0, numbers), Value(numbers)), Game.Int32);
 		}
 	}
 
@@ -242,7 +380,7 @@ internal class GenericStatementTests
 
 	private string Print(ManagedType? returnType, ManagedType[] parameters, Func<TermFactory, EffectRecorder, Term?> lift)
 	{
-		ManagedMethod method = fixture.AddMethod(box, "Method", MethodAttributes.Public, returnType, parameters);
+		ManagedMethod method = fixture.AddMethod(box, $"Method{box.Methods.Count}", MethodAttributes.Public, returnType, parameters);
 		return fixture.Print(Lift(method, Shared, lift));
 	}
 }

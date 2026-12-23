@@ -56,6 +56,14 @@ internal sealed class CallExpressions
 			ImmutableArray<IlExpression> operands = BuildArguments(call, 1).Insert(0, builder.BuildReference(call.Arguments[0], model.ObjectType));
 			return new IlExpression(new CilInstruction(CilOpCodes.Callvirt, MemberReferences.GetOperand(named)), operands, call.Arguments[0], (ManagedType?)null, null, call);
 		}
+		if (FindConstraint(call) is { } constraint)
+		{
+			// The source calls the method on the value itself. For a value type, a box would be a copy that nobody else sees.
+			rules.CheckCall(callee, constraint);
+			ImmutableArray<IlExpression> operands = BuildArguments(call, 1).Insert(0, builder.Structures.BuildAddressOfValue(call.Arguments[0]));
+			return new IlExpression(CreateInstruction(CilOpCodes.Callvirt, call), operands, call.Arguments[0], (ManagedType?)null, null, call)
+				.WithPrefix(new CilInstruction(CilOpCodes.Constrained, constraint.Signature.ToTypeDefOrRef()));
+		}
 		Term? receiver = callee.IsStatic ? null : call.Arguments[0];
 		bool isOnObject = receiver is not null && callee.Owner.Kind is ManagedTypeKind.Reference;
 		rules.CheckCall(callee, receiver is null ? null : isOnObject ? builder.GetStaticType(receiver, callee.ArgumentTypes[0]) ?? callee.Owner : callee.Owner);
@@ -63,6 +71,35 @@ internal sealed class CallExpressions
 		CilInstruction instruction = CreateInstruction(opCode, call);
 		Term? @checked = opCode == CilOpCodes.Callvirt ? receiver : null;
 		return new IlExpression(instruction, objects.TryBuildInitialization(effect) ?? BuildArguments(call, 0), @checked, rules.GetInitializedClass(callee), null, call);
+	}
+
+	/// <summary>
+	/// Whether a call needs the address of a value that is not in an argument or local yet.
+	/// </summary>
+	public bool NeedsLocal(Effect call)
+	{
+		return FindParameter(call) is not null && !builder.Structures.HasAddress(call.Arguments[0]);
+	}
+
+	/// <summary>
+	/// The generic parameter in the prefix <c>constrained.</c> of a call, or null if the call needs none or its object has no address.
+	/// </summary>
+	private ManagedType? FindConstraint(Effect call)
+	{
+		return FindParameter(call) is { } parameter && builder.Structures.HasAddress(call.Arguments[0]) ? parameter : null;
+	}
+
+	/// <summary>
+	/// The generic parameter that is the type of the object of a call, if value types can replace it, too.
+	/// </summary>
+	private ManagedType? FindParameter(Effect call)
+	{
+		return call is { Kind: EffectKind.Call or EffectKind.VirtualCall, Method: { IsStatic: false, IsInstanceConstructor: false, Owner.Kind: ManagedTypeKind.Reference } callee, Arguments: [Term receiver, ..] }
+			&& builder.GetStaticType(receiver) is { Kind: ManagedTypeKind.Reference, Parameter: { } parameter } type
+			&& GenericConstraints.GetRestriction(model, parameter) is ParameterRestriction.None
+			&& model.IsAssignable(type, callee.Owner)
+				? type
+				: null;
 	}
 
 	/// <summary>

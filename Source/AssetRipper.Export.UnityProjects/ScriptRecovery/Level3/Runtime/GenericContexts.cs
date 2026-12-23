@@ -19,24 +19,24 @@ internal sealed class GenericContexts : IGenericContexts
 	}
 
 	/// <inheritdoc/>
-	public MetadataSlot Find(ManagedType owner, int index)
+	public MetadataSlot? Find(ManagedType owner, int index)
 	{
 		return Find(owner, owner, [], index, () => owner.Definition is { } type ? metadata.Find(type)?.Definition?.RgctXs : null);
 	}
 
 	/// <inheritdoc/>
-	public MetadataSlot Find(ManagedMethod owner, int index)
+	public MetadataSlot? Find(ManagedMethod owner, int index)
 	{
 		return Find(owner, owner.Owner, owner.GenericArguments, index, () => metadata.Find(owner.Definition)?.Definition?.RgctXs);
 	}
 
-	private MetadataSlot Find(object key, ManagedType type, ImmutableArray<ManagedType> methodArguments, int index, Func<Il2CppRGCTXDefinition[]?> getTable)
+	private MetadataSlot? Find(object key, ManagedType type, ImmutableArray<ManagedType> methodArguments, int index, Func<Il2CppRGCTXDefinition[]?> getTable)
 	{
 		if (!entries.TryGetValue((key, index), out Entry entry))
 		{
 			entry = entries.GetOrAdd((key, index), Resolve(type, methodArguments, index, getTable));
 		}
-		return entry.Slot ?? throw new StubException(entry.Reason, entry.Detail);
+		return entry.IsConstrained ? null : entry.Slot ?? throw new StubException(entry.Reason, entry.Detail);
 	}
 
 	private Entry Resolve(ManagedType type, ImmutableArray<ManagedType> methodArguments, int index, Func<Il2CppRGCTXDefinition[]?> getTable)
@@ -47,6 +47,10 @@ internal sealed class GenericContexts : IGenericContexts
 			lock (metadata.Resolution)
 			{
 				Il2CppRGCTXDefinition[] table = getTable() ?? [];
+				if (index >= 0 && index < table.Length && table[index].type is Il2CppRGCTXDataType.IL2CPP_RGCTX_DATA_CONSTRAINED)
+				{
+					return new Entry(null, default, null, true);
+				}
 				return index >= 0 && index < table.Length
 					? new Entry(Read(table[index], type, methodArguments), default, null)
 					: new Entry(null, StubReason.UnresolvedMetadata, "entry behind the end of a generic context");
@@ -70,12 +74,12 @@ internal sealed class GenericContexts : IGenericContexts
 			Il2CppRGCTXDataType.IL2CPP_RGCTX_DATA_TYPE => MetadataSlot.ForType(metadata.GetManagedType(entry.Type, type, methodArguments)),
 			Il2CppRGCTXDataType.IL2CPP_RGCTX_DATA_CLASS => MetadataSlot.ForClass(metadata.GetManagedType(entry.Type, type, methodArguments)),
 			Il2CppRGCTXDataType.IL2CPP_RGCTX_DATA_METHOD => MetadataSlot.ForMethod(metadata.GetManagedMethod(entry.MethodSpec, type, methodArguments)),
-			_ => throw new StubException(StubReason.GenericCode, "constrained call in shared code"),
+			_ => throw new StubException(StubReason.UnresolvedMetadata, "unknown entry of a generic context"),
 		};
 	}
 
 	/// <summary>
 	/// An entry, or the reason why it does not resolve.
 	/// </summary>
-	private readonly record struct Entry(MetadataSlot? Slot, StubReason Reason, string? Detail);
+	private readonly record struct Entry(MetadataSlot? Slot, StubReason Reason, string? Detail, bool IsConstrained = false);
 }

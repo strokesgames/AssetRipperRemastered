@@ -20,7 +20,7 @@ internal sealed class WitnessedExpansion : IIlExpansion
 	private readonly IlPaths paths;
 	private readonly ICalleeSummaries summaries;
 	private readonly ManagedMethod method;
-	private readonly InliningOrder order;
+	private readonly InliningOrder? order;
 	private readonly ITypeLayout layout;
 	private readonly IReadOnlySet<int> calls;
 	private readonly IReadOnlySet<ManagedMethod> machineCalls;
@@ -30,11 +30,11 @@ internal sealed class WitnessedExpansion : IIlExpansion
 	/// <param name="context">What the path is evaluated with.</param>
 	/// <param name="paths">The path.</param>
 	/// <param name="summaries">What methods do.</param>
-	/// <param name="order">Which methods may be called.</param>
+	/// <param name="order">Which methods may be called, or null if that is known already.</param>
 	/// <param name="layout">The parts of structures.</param>
 	/// <param name="calls">The indices of the calls to replace.</param>
 	/// <param name="machineCalls">The methods that the machine code calls.</param>
-	public WitnessedExpansion(ManagedMethod method, IlContext context, IlPaths paths, ICalleeSummaries summaries, InliningOrder order, ITypeLayout layout, IReadOnlySet<int> calls, IReadOnlySet<ManagedMethod> machineCalls)
+	public WitnessedExpansion(ManagedMethod method, IlContext context, IlPaths paths, ICalleeSummaries summaries, InliningOrder? order, ITypeLayout layout, IReadOnlySet<int> calls, IReadOnlySet<ManagedMethod> machineCalls)
 	{
 		this.layout = layout;
 		this.order = order;
@@ -104,7 +104,7 @@ internal sealed class WitnessedExpansion : IIlExpansion
 	/// </summary>
 	private void CheckOrder(CalleeMeaning callee)
 	{
-		if (!order.IsAllowed(method, callee))
+		if (order is not null && !order.IsAllowed(method, callee))
 		{
 			throw IlEvaluationException.Unknown($"{callee.Method.Method} could call the method again");
 		}

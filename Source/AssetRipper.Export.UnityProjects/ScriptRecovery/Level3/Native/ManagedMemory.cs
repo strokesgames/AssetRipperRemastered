@@ -670,8 +670,8 @@ internal sealed class ManagedMemory : INativeMemory
 		{
 			throw new StubException(StubReason.RuntimeLayout, $"generic context offset 0x{offset:x}");
 		}
-		MetadataSlot entry = owner is ManagedMethod method ? services.Contexts.Find(method, offset / 8) : services.Contexts.Find((ManagedType)owner, offset / 8);
-		return entry.ToTerm(terms);
+		MetadataSlot? entry = owner is ManagedMethod method ? services.Contexts.Find(method, offset / 8) : services.Contexts.Find((ManagedType)owner, offset / 8);
+		return entry?.ToTerm(terms) ?? terms.Runtime(new RuntimeValue(RuntimeValueKind.ConstrainedMethodInfo, owner, (ulong)offset), 64);
 	}
 
 	private Term LoadLeaves((Term? Container, ImmutableArray<LayoutLeaf> Leaves) found, int offset, int size)

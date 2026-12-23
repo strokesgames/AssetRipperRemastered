@@ -22,14 +22,18 @@ internal interface IGenericContexts
 	/// </summary>
 	/// <param name="owner">The instance of a generic type.</param>
 	/// <param name="index">The position in the table.</param>
+	/// <returns>
+	/// The entry. It is null for the method that a value type has for a constrained call, which the runtime looks up itself.
+	/// </returns>
 	/// <exception cref="StubException">There is no such entry, or it does not resolve.</exception>
-	MetadataSlot Find(ManagedType owner, int index);
+	MetadataSlot? Find(ManagedType owner, int index);
 
 	/// <summary>
 	/// An entry of the table of a method, with the generic arguments of the method and of its type applied.
 	/// </summary>
 	/// <param name="owner">The instance of a generic method.</param>
 	/// <param name="index">The position in the table.</param>
+	/// <returns>The entry, or null for the same case.</returns>
 	/// <exception cref="StubException">There is no such entry, or it does not resolve.</exception>
-	MetadataSlot Find(ManagedMethod owner, int index);
+	MetadataSlot? Find(ManagedMethod owner, int index);
 }

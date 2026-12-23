@@ -206,7 +206,8 @@ internal sealed class IlCalls
 		ImmutableArray<Term> arguments = Convert(values, types);
 		if (constraint.Kind is ManagedTypeKind.Reference)
 		{
-			IlValue receiver = context.FromLocation(LoadBehind(values[0], arguments[0], constraint), constraint);
+			// The prefix makes an object of a value of a generic parameter, which does nothing if the value is a reference.
+			IlValue receiver = context.FromLocation(LoadBehind(values[0], arguments[0], constraint), constraint) with { IsBoxed = constraint.Parameter is not null };
 			Use(state, index, method, receiver);
 			return CallOnObject(state, index, method, arguments.SetItem(0, context.ToLocation(receiver, method.ArgumentTypes[0])));
 		}

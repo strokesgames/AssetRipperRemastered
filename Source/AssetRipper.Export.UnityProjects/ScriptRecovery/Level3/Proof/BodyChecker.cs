@@ -44,12 +44,17 @@ internal sealed class BodyChecker : IBodyChecker
 	/// </remarks>
 	public CheckResult Check(LiftedMethod method, GeneratedBody body)
 	{
-		CheckResult result = Check(method, body, false);
+		return Check(method, body, order);
+	}
+
+	private CheckResult Check(LiftedMethod method, GeneratedBody body, InliningOrder? order)
+	{
+		CheckResult result = Check(method, body, order, false);
 		if (result.IsAccepted || !body.Witness.InlinedCalls.IsEmpty || !body.Body.Instructions.Any(i => i.Operand is IMethodDescriptor { Name: { } name } && IsAccessorName(name)))
 		{
 			return result;
 		}
-		CheckResult expanded = Check(method, body, true);
+		CheckResult expanded = Check(method, body, order, true);
 		return expanded.IsAccepted ? expanded : result;
 	}
 
@@ -57,12 +62,13 @@ internal sealed class BodyChecker : IBodyChecker
 	/// <remarks>
 	/// The witness only fits the other instance as long as its code has the same shape. If it does not, two things are tried. Without loops,
 	/// the proof can do without the places between the start and the end. And the native compiler can have put other methods into the code
-	/// of the other instance.
+	/// of the other instance. Such a call cannot be part of a circle of restored calls (see <see cref="InliningOrder"/>): the machine code
+	/// that the body was made from has it, or <see cref="Check(LiftedMethod, GeneratedBody)"/> has looked at it.
 	/// </remarks>
 	public CheckResult CheckInstance(LiftedMethod instance, LiftedMethod original, GeneratedBody body)
 	{
-		CheckResult? first = null;
-		ImmutableArray<int> missing = [.. FindMissingCalls(instance, body.Body)];
+		CheckResult? last = null;
+		ImmutableArray<int> missing = [.. FindMissingCalls(instance, body.Body).Except(body.Witness.EmptyCalls)];
 		foreach (Witness? witness in (Witness?[])[InstanceWitness.Transfer(body.Witness, original, instance), body.Witness.CutPoints.Length == 1 ? null : InstanceWitness.WithoutCutPoints(body.Witness)])
 		{
 			foreach (ImmutableArray<int> inlined in (ImmutableArray<int>[])[body.Witness.InlinedCalls, missing])
@@ -71,16 +77,16 @@ internal sealed class BodyChecker : IBodyChecker
 				{
 					continue;
 				}
-				CheckResult result = Check(instance, new GeneratedBody(body.Body, new Witness(witness.CutPoints, witness.Variables, witness.EmptyCalls, inlined)));
+				CheckResult result = Check(instance, new GeneratedBody(body.Body, new Witness(witness.CutPoints, witness.Variables, witness.EmptyCalls, inlined)), null);
 				if (result.IsAccepted || result.Obligation is ProofObligation.AccessibleMembers)
 				{
 					// The names come last, so everything else is shown, and they have been checked with the parameters of the method.
 					return CheckResult.Accepted;
 				}
-				first ??= result;
+				last = result;
 			}
 		}
-		return first ?? CheckResult.Rejected(ProofObligation.WitnessShape, "other blocks");
+		return last ?? CheckResult.Rejected(ProofObligation.WitnessShape, "other blocks");
 	}
 
 	/// <summary>
@@ -103,7 +109,7 @@ internal sealed class BodyChecker : IBodyChecker
 		return name.Contains("get_", StringComparison.Ordinal) || name.Contains("set_", StringComparison.Ordinal);
 	}
 
-	private CheckResult Check(LiftedMethod method, GeneratedBody body, bool expandsAccessors)
+	private CheckResult Check(LiftedMethod method, GeneratedBody body, InliningOrder? order, bool expandsAccessors)
 	{
 		try
 		{

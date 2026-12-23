@@ -42,6 +42,7 @@ internal sealed record RuntimeValue(RuntimeValueKind Kind, object? Subject = nul
 			RuntimeValueKind.UnloadedSlot => "metadata usage read before it is loaded",
 			RuntimeValueKind.MethodInfo => "own MethodInfo",
 			RuntimeValueKind.MethodPointer or RuntimeValueKind.MethodVirtualPointer => "address of a method",
+			RuntimeValueKind.ConstrainedMethodInfo => "MethodInfo of a constrained call",
 			RuntimeValueKind.MethodFact => "what the runtime says about a method",
 			RuntimeValueKind.GenericContext => "runtime generic context",
 			RuntimeValueKind.ClassFlag => $"class offset 0x{Origin:x}",
