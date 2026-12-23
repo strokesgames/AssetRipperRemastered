@@ -23,6 +23,11 @@ internal sealed class RegionEnd
 	private bool isResultUsed;
 	private bool isOppositeUsed;
 
+	/// <summary>
+	/// Whether the call returns something that nobody uses.
+	/// </summary>
+	public bool IsResultLost => result is not null && !isResultUsed;
+
 	/// <param name="method">The method before the change.</param>
 	/// <param name="block">The block that gets the call.</param>
 	/// <param name="before">The state of the block before the call.</param>
@@ -70,6 +75,7 @@ internal sealed class RegionEnd
 		{
 			return null;
 		}
+		isResultUsed = true;
 		(List<(RegionWalk Walk, Term? Value)> whenTrue, List<(RegionWalk Walk, Term? Value)> whenFalse) = isFirstTrue ? (first, second) : (second, first);
 		return CreateEdge(whenTrue) is { } edgeIfTrue && CreateEdge(whenFalse) is { } edgeIfFalse
 			? (BlockExit.Branch(bit, edgeIfTrue, edgeIfFalse), edgeIfTrue.Target < edgeIfFalse.Target)

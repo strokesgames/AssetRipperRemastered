@@ -182,6 +182,22 @@ internal class InlinedRegionTests
 	}
 
 	/// <summary>
+	/// Another method does the same and returns something else. A call of it would leave the use of the hidden field behind it as it is.
+	/// </summary>
+	[Test]
+	public async Task TheCallWhoseValueIsUsedIsPreferred()
+	{
+		ManagedField count = fixture.AddField(handle.Definition!, "count", Game.Int32, FieldAttributes.Private | FieldAttributes.Static);
+		foreach ((string name, int added) in ((string, int)[])[("GetLast", 3), ("GetCount", 0), ("GetOther", 7)])
+		{
+			ManagedMethod getter = fixture.AddMethod(handle.Definition!, name, PublicStatic, Game.Int32);
+			fixture.Meanings[getter] = new CalleeMeaning(CreateCounter(getter, count, added));
+		}
+
+		await Assert.That(fixture.Print(CreateCounter(fixture.AddMethod("Run", Game.Int32), count, 1))).IsEqualTo("return Handle.GetCount() + 1;");
+	}
+
+	/// <summary>
 	/// <c>private static int count; public static void Grow() { if (count == 0) { count = 5; return; } count = 6; }</c> at the end of a method,
 	/// where both ways have a return of their own.
 	/// </summary>

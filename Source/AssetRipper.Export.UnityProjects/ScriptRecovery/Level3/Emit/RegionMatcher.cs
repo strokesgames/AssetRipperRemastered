@@ -367,7 +367,7 @@ internal sealed class RegionMatcher
 		}
 		LiftedBlock call = new(block.Index, block.Address, block.Parameters, block.KnownNonNull, block.InitializedClasses, [.. changed.Effects], joined.Exit, block.KnownConditions) { Exception = block.Exception, Handler = block.Handler };
 		LiftedMethod restored = new(method.Method, terms, method.Variables, UnusedBlocks.Clear(method.Blocks.SetItem(block.Index, call)), method.Types);
-		return new InlinedRegion(restored, callee, blockCount, arguments.Length, joined.IsDirect, Target.HasThis && IsCheckedBefore(start, arguments[0]));
+		return new InlinedRegion(restored, callee, blockCount, arguments.Length, joined.IsDirect, Target.HasThis && IsCheckedBefore(start, arguments[0]), region.IsResultLost);
 	}
 
 	/// <summary>
