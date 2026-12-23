@@ -186,6 +186,29 @@ internal class InlinedCallTests
 		await Assert.That(source).IsEqualTo("Registry.Cure(P_0);");
 	}
 
+	/// <summary>
+	/// A static constructor that seems to initialize its own class cannot be explained by a call, and looking for one has to end.
+	/// </summary>
+	[Test]
+	public async Task TheClassOfARunningStaticConstructorIsNotInitializedByACall()
+	{
+		MethodAttributes special = PublicStatic | MethodAttributes.SpecialName | MethodAttributes.RuntimeSpecialName;
+		ManagedMethod staticConstructor = fixture.AddMethod(bank.Definition!, ".cctor", special, null);
+		bank.Definition!.IsBeforeFieldInit = true;
+		ManagedField total = fixture.AddField(bank.Definition!, "total", Game.Int32, FieldAttributes.Public | FieldAttributes.Static);
+		ManagedType owner = staticConstructor.Owner;
+		fixture.Define(owner, "Keep", PublicStatic, Game.Int32, [Game.Int32], (t, r) => t.Argument(0, Game.Int32));
+
+		StubReason? reason = fixture.FindReason(staticConstructor, (t, r) =>
+		{
+			r.InitializeClass(0, owner);
+			r.Store(0, t.FieldAddress(null, total), Game.Int32, t.Constant(5, 32));
+			return null;
+		});
+
+		await Assert.That(reason).IsEqualTo(StubReason.ClassInitializationWithoutSource);
+	}
+
 	[Test]
 	public async Task ABoolCanBeUsedAsItsOpposite()
 	{

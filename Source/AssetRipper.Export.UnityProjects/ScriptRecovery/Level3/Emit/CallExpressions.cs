@@ -41,6 +41,13 @@ internal sealed class CallExpressions
 				: BuildArguments(call, 1);
 			return new IlExpression(creation, arguments, null, null, null, allocation, call);
 		}
+		if (IsConstructedInVariable(effect))
+		{
+			// C# has no other way to call the constructor of a structure.
+			rules.CheckCall(callee, callee.Owner);
+			IlExpression created = new(new CilInstruction(CilOpCodes.Newobj, MemberReferences.GetOperand(callee)), BuildArguments(call, 1), null, (ManagedType?)null, null, call);
+			return created.Then(builder.GetVariable(call.Arguments[0]).Store());
+		}
 		Term? receiver = callee.IsStatic ? null : call.Arguments[0];
 		bool isOnObject = receiver is not null && callee.Owner.Kind is ManagedTypeKind.Reference;
 		rules.CheckCall(callee, receiver is null ? null : isOnObject ? builder.GetStaticType(receiver, callee.ArgumentTypes[0]) ?? callee.Owner : callee.Owner);
@@ -54,6 +61,23 @@ internal sealed class CallExpressions
 	{
 		IMethodDescriptor operand = MemberReferences.GetOperand(call.Method!);
 		return call.Evidence is CalleeEvidence.InlinedCode or CalleeEvidence.InlinedValue ? new InlinedCall(opCode, operand) : new CilInstruction(opCode, operand);
+	}
+
+	/// <summary>
+	/// Whether a call is that of a constructor that fills a variable, and the variable can get the finished structure instead.
+	/// </summary>
+	/// <remarks>
+	/// Only a <c>call</c> of the constructor runs the static constructor before, so the machine code shows which of the two it was. The
+	/// constructor must not see the old value of the variable.
+	/// </remarks>
+	private bool IsConstructedInVariable(int effect)
+	{
+		Effect call = builder.Timeline.Effects[effect];
+		return call is { Kind: EffectKind.Call, Method: { IsInstanceConstructor: true, Owner: { Kind: ManagedTypeKind.Struct } type } constructor }
+			&& call.Arguments[0] is { Kind: TermKind.VariableAddress } variable
+			&& variable.Tag == type
+			&& !(effect > 0 && builder.Timeline.Effects[effect - 1] is { Kind: EffectKind.ClassInitialization } initialization && initialization.Type == type)
+			&& !VariableUse.Find(constructor, call.Arguments, 1).CanChange((int)variable.Value);
 	}
 
 	/// <summary>

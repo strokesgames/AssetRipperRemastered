@@ -145,29 +145,53 @@ internal sealed class IlCalls
 	/// The constructor of a structure fills a variable, whose value is the result.
 	/// </summary>
 	/// <remarks>
+	/// <para>
+	/// In the machine code that is the variable to which the next instruction stores the result. This makes no difference to a new one,
+	/// because the old value is lost anyway, unless the constructor could see it. It gives all fields a value before it reads them, so the
+	/// zeros of a new variable do not count either.
+	/// </para>
+	/// <para>
 	/// IL2CPP does not run the static constructor here, unlike for a <c>call</c> of the same constructor on an existing variable. The C++
 	/// code of the class library shows both for <see cref="DateTime"/>, <see cref="TimeSpan"/> and <see cref="decimal"/>.
+	/// </para>
 	/// </remarks>
 	private IlExit? CreateStructure(IlState state, int index, ManagedMethod constructor, ImmutableArray<Term> arguments)
 	{
-		if (expansion is null)
-		{
-			throw IlEvaluationException.Unknown("newobj of a structure");
-		}
 		ManagedType type = constructor.Owner;
-		if (expansion.Construct(index, constructor, arguments) is { } value)
+		if (expansion?.Construct(index, constructor, arguments) is { } value)
 		{
 			state.Push(context.FromLocation(value, type));
 			return null;
 		}
-		Term address = expansion.CreateVariable(type);
-		context.Memory.Store(index, address, type, context.Memory.GetZero(type));
+		if (expansion?.CreateVariable(type) is { } address)
+		{
+			context.Memory.Store(index, address, type, context.Memory.GetZero(type));
+		}
+		else
+		{
+			address = FindTarget(state, index, constructor, arguments);
+		}
 		IlExit? exit = CallDirectly(state, index, constructor, [address, .. arguments]);
 		if (exit is null)
 		{
 			state.Push(context.FromLocation(context.Memory.Load(address, type), type));
 		}
 		return exit;
+	}
+
+	/// <summary>
+	/// The address of the variable that gets a new structure.
+	/// </summary>
+	private static Term FindTarget(IlState state, int index, ManagedMethod constructor, ImmutableArray<Term> arguments)
+	{
+		ImmutableArray<CilInstruction> code = state.Code.Instructions;
+		if (index + 1 >= code.Length || !code[index + 1].IsStloc() || state.GetLocal(code[index + 1]) is not { Address: { } address } target || target.Type != constructor.Owner)
+		{
+			throw IlEvaluationException.Unknown("newobj of a structure that is not stored to a variable");
+		}
+		return VariableUse.Find(constructor, [address, .. arguments], 1).CanChange((int)address.Value)
+			? throw IlEvaluationException.Unknown($"{constructor} sees the variable that it fills")
+			: address;
 	}
 
 	/// <summary>

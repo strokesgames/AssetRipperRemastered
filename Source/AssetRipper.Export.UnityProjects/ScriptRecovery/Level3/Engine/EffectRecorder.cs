@@ -127,7 +127,7 @@ internal sealed class EffectRecorder
 
 	/// <summary>
 	/// Stores a value. It can become a part of the store to a structure that has already begun, or do nothing if the structure already
-	/// got the same value there.
+	/// got the same value there. Nobody else sees a variable of the frame, so giving it the value that it has is nothing at all.
 	/// </summary>
 	/// <param name="origin">The address or index of the instruction.</param>
 	/// <param name="address">The address of a leaf.</param>
@@ -135,6 +135,10 @@ internal sealed class EffectRecorder
 	/// <param name="value">The value, with the width of the type.</param>
 	public void Store(long origin, Term address, ManagedType type, Term value)
 	{
+		if (VariableUse.FindVariable(address) is not null && Load(address, type) == value)
+		{
+			return;
+		}
 		if (effects.Count == 0 || effects[^1].Kind is not EffectKind.Store)
 		{
 			firstStore = effects.Count;

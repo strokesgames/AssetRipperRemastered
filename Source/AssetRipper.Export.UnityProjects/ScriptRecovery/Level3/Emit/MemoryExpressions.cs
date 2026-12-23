@@ -176,6 +176,10 @@ internal sealed class MemoryExpressions
 	/// <param name="isWritten">Whether the location or a part of it can be written through the address.</param>
 	public IlExpression BuildAddress(Term address, ManagedType type, bool isWritten)
 	{
+		if (address.Kind is TermKind.IfThenElse)
+		{
+			return builder.BuildChoice(address, a => BuildAddress(a, type, isWritten));
+		}
 		if (address.Tag == type && elements.TryBuildAddress(address, isWritten) is { } element)
 		{
 			return element;

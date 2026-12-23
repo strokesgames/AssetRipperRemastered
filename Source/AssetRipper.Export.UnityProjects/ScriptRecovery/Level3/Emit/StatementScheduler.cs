@@ -61,7 +61,7 @@ internal sealed class StatementScheduler
 		this.allocator = allocator;
 		returnType = method.Method.ReturnType;
 		moves = [.. block.Exit.Edges.Select(variables.GetMoves)];
-		values = new SharedValues(block, [.. moves.SelectMany(m => m).Select(m => m.Value)]);
+		values = new SharedValues(block, [.. moves.SelectMany(m => m).Select(m => m.Value)], ThreadedCode.IsIn(method));
 		timeline = new BlockTimeline(method.Terms, block, values.Leaves.Where(l => l.Kind is TermKind.Load));
 		builder = new ExpressionBuilder(model, method, rules, timeline, frame);
 		ImmutableArray<LocalBinding>.Builder bindings = ImmutableArray.CreateBuilder<LocalBinding>();
@@ -86,6 +86,10 @@ internal sealed class StatementScheduler
 	{
 		while (position <= timeline.End)
 		{
+			if (statements.Count > builder.Terms.Limits.Instructions)
+			{
+				throw new StubException(StubReason.WorkLimit);
+			}
 			List<StatementRoot> roots = FindRoots();
 			if (!TryCast() && !TryMoveEarly() && !TryShareValue(roots[0].Last) && !Enumerable.Reverse(roots).Any(TryFill) && !TryStatement(roots, out List<Term> endangered)
 				&& !TryReadAny(endangered, []) && !TryReadAny(FindLoadsBehindCheck(), []) && !TryDeferChecks())
@@ -496,7 +500,7 @@ internal sealed class StatementScheduler
 	/// <param name="attempted">The loads that cannot be read now.</param>
 	private bool TryReadAny(IEnumerable<Term> loads, HashSet<Term> attempted)
 	{
-		return loads.Any(l => attempted.Add(l) && (TryReadAround(l) || TryRead(l, l.Type ?? model.IntegerType, out List<Term> endangered) || TryReadAny(endangered, attempted)));
+		return loads.Any(l => attempted.Add(l) && !builder.Locals.Holds(l) && (TryReadAround(l) || TryRead(l, l.Type ?? model.IntegerType, out List<Term> endangered) || TryReadAny(endangered, attempted)));
 	}
 
 	/// <summary>
@@ -504,7 +508,7 @@ internal sealed class StatementScheduler
 	/// </summary>
 	private bool TryReadAround(Term load)
 	{
-		return builder.Structures.FindStructureAround(load, position, l => values.GetUsers(l).Any(u => u >= position) && !builder.Locals.Holds(l)) is { } structure
+		return builder.Structures.FindStructureAround(load, position, l => values.GetUsers(l).Any(u => u >= position) && !builder.Locals.Holds(l), s => IsNeeded([s], GetValuesFrom(position), null)) is { } structure
 			&& !builder.Locals.Holds(structure)
 			&& TryRead(structure, structure.Type!, out _);
 	}
@@ -647,6 +651,10 @@ internal sealed class StatementScheduler
 		if (TryRead(term, type, out _))
 		{
 			return true;
+		}
+		if (values.IsReadOnce(term))
+		{
+			throw new StubException(StubReason.NotExpressible, "value that another thread can change");
 		}
 		// It is computed inside the statements then, each time it is used.
 		inlined.Add(term);

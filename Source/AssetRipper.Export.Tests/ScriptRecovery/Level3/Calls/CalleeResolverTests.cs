@@ -120,6 +120,35 @@ internal class CalleeResolverTests
 	}
 
 	/// <summary>
+	/// An address is only read as that of a location with the type of the parameter, so methods with other types never share a reading.
+	/// </summary>
+	[Test]
+	public async Task TheLocationOfAnArgumentNamesTheCallee()
+	{
+		ManagedType unitReference = Game.Model.GetByReferenceType(Game.Unit);
+		ManagedType textReference = Game.Model.GetByReferenceType(Game.Model.StringType);
+		ManagedMethod takesUnit = AddStatic("Replace", unitReference);
+		ManagedMethod takesText = AddStatic("Rename", textReference);
+		ManagedMethod takesOtherText = AddStatic("Translate", textReference);
+		methods.Add(Address, takesUnit, takesText);
+		methods.Add(Address + 0x10, takesUnit, takesText, takesOtherText);
+		CalleeResolver resolver = CreateResolver(methods);
+		arguments.Set(Register.RCX, terms.Argument(4, textReference));
+
+		CalleeResolution byType = resolver.Resolve(new CallSite(caller, 0, Address, arguments));
+		arguments.Set(Register.RDX, terms.MethodHandle(takesOtherText));
+		CalleeResolution byHandle = resolver.Resolve(new CallSite(caller, 0, Address + 0x10, arguments));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(byType.Method).IsSameReferenceAs(takesText);
+			await Assert.That(byType.Evidence).IsEqualTo(CalleeEvidence.ArgumentTypes);
+			await Assert.That(byHandle.Method).IsSameReferenceAs(takesOtherText);
+			await Assert.That(byHandle.Evidence).IsEqualTo(CalleeEvidence.MethodInfo);
+		}
+	}
+
+	/// <summary>
 	/// Nothing may be ruled out that is possible, because the last method that is left counts as proven.
 	/// </summary>
 	[Test]

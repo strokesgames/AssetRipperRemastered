@@ -74,6 +74,31 @@ internal class StatementTests
 	/// <summary>
 	/// The second result is needed again, so neither call can be inside the statement that uses both.
 	/// </summary>
+	/// <summary>
+	/// The number of calls that can be inside of each other has a limit, because each of them needs space on the stack.
+	/// </summary>
+	[Test]
+	[Arguments(50, null)]
+	[Arguments(5000, StubReason.TermDepthLimit)]
+	public async Task ALongChainOfCallsIsRefused(int length, StubReason? expected)
+	{
+		ManagedMethod next = fixture.AddMethod("Next", Game.Int32, Game.Int32);
+		ManagedMethod method = fixture.AddMethod("Run", Game.Int32, Game.Int32);
+
+		StubReason? reason = fixture.FindReason(method, (terms, recorder) =>
+		{
+			Term self = terms.Argument(0, Game.Unit);
+			Term value = terms.Argument(1, Game.Int32);
+			for (int i = 0; i < length; i++)
+			{
+				value = recorder.Call(0, next, [self, value])!;
+			}
+			return value;
+		});
+
+		await Assert.That(reason).IsEqualTo(expected);
+	}
+
 	[Test]
 	public async Task AResultInsideAStatementIsNotLost()
 	{

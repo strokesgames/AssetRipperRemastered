@@ -137,6 +137,38 @@ internal class StructureTests
 		await Assert.That(source).IsEqualTo("Point result = position;\nEnlist();\nreturn result;");
 	}
 
+	/// <summary>
+	/// The number in it is the same as the structure in memory, but not in the source.
+	/// </summary>
+	[Test]
+	[Arguments(false, "Key key = Game.key;\nUse(key);\nUse(key);")]
+	[Arguments(true, "Key key = Game.key;\nSetHealth(key.id);\nUse(key);")]
+	public async Task AStructureWithOnePartIsSavedAsAWhole(bool isPartUsed, string expected)
+	{
+		TypeDefinition definition = fixture.AddType("Key", Game.Point.Definition!.BaseType!, TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout);
+		ManagedField id = fixture.AddField(definition, "id", Game.Int32);
+		ManagedType key = id.Owner;
+		ManagedField shared = fixture.AddField(fixture.AddType("Game", Game.Model.ObjectType.Definition!), "key", key, FieldAttributes.Public | FieldAttributes.Static);
+		ManagedMethod use = fixture.AddMethod("Use", null, key);
+		string source = Print(fixture.AddMethod("Run", null), (terms, recorder) =>
+		{
+			Term self = terms.Argument(0, Game.Unit);
+			Term value = recorder.Load(terms.FieldAddress(terms.FieldAddress(null, shared), id), Game.Int32);
+			if (isPartUsed)
+			{
+				recorder.Call(0, Game.FindMethod("Unit", "SetHealth"), [self, value]);
+			}
+			else
+			{
+				recorder.Call(0, use, [self, terms.Aggregate(key, [value])]);
+			}
+			recorder.Call(0, use, [self, terms.Aggregate(key, [value])]);
+			return null;
+		});
+
+		await Assert.That(source).IsEqualTo(expected);
+	}
+
 	[Test]
 	public async Task OnePartOfAStructureCanBeStored()
 	{

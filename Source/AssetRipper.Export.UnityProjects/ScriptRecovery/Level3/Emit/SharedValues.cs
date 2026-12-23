@@ -15,6 +15,7 @@ internal sealed class SharedValues
 	private readonly List<Term> leaves = [];
 	private readonly LiftedBlock block;
 	private readonly ImmutableArray<Term> passed;
+	private readonly bool isReadOnce;
 
 	/// <summary>
 	/// All loads, results and array lengths that the block uses, each once and the inner ones first.
@@ -36,10 +37,12 @@ internal sealed class SharedValues
 	/// </summary>
 	/// <param name="block">The block.</param>
 	/// <param name="passed">The values that go into the locals of later blocks.</param>
-	public SharedValues(LiftedBlock block, ImmutableArray<Term> passed)
+	/// <param name="isReadOnce">Whether a value that is read from memory must not be read again, see <see cref="ThreadedCode"/>.</param>
+	public SharedValues(LiftedBlock block, ImmutableArray<Term> passed, bool isReadOnce = false)
 	{
 		this.block = block;
 		this.passed = passed;
+		this.isReadOnce = isReadOnce;
 		HashSet<Term> visited = [];
 		for (int root = 0; root <= Edges; root++)
 		{
@@ -96,6 +99,10 @@ internal sealed class SharedValues
 	/// </summary>
 	public ManagedType? GetSharedType(ManagedModel model, Term term)
 	{
+		if (IsReadOnce(term))
+		{
+			return (ManagedType)term.Tag!;
+		}
 		bool isInteger = term.Kind is (>= TermKind.Linear and <= TermKind.ShiftRightSigned) or TermKind.ConvertFloatToSigned;
 		bool isFloat = term.Kind is (>= TermKind.FloatAdd and <= TermKind.FloatFunction) or TermKind.ConvertFloat or TermKind.ConvertSignedToFloat;
 		if (uses.GetValueOrDefault(term) < 2 || (!isInteger && !isFloat))
@@ -114,6 +121,14 @@ internal sealed class SharedValues
 			_ => null,
 		};
 		return type is null ? null : model.GetManagedType(type);
+	}
+
+	/// <summary>
+	/// Whether a value is used more than once and still must be read a single time.
+	/// </summary>
+	public bool IsReadOnce(Term term)
+	{
+		return isReadOnce && term.Kind is TermKind.Load && uses.GetValueOrDefault(term) > 1;
 	}
 
 	private void CountUses(Term term, HashSet<Term> visited)

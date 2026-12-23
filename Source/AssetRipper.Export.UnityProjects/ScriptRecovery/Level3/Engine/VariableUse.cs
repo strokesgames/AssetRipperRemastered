@@ -37,10 +37,13 @@ internal sealed class VariableUse
 	/// <summary>
 	/// Looks through the arguments of a call.
 	/// </summary>
-	public static VariableUse Find(ManagedMethod method, ImmutableArray<Term> arguments)
+	/// <param name="method">The method.</param>
+	/// <param name="arguments">All arguments.</param>
+	/// <param name="first">The number of the first one that counts.</param>
+	public static VariableUse Find(ManagedMethod method, ImmutableArray<Term> arguments, int first = 0)
 	{
 		ImmutableArray<int>.Builder? found = null;
-		for (int i = 0; i < arguments.Length; i++)
+		for (int i = first; i < arguments.Length; i++)
 		{
 			ManagedType type = method.ArgumentTypes[i];
 			if (type.Kind is ManagedTypeKind.ByReference && !AddressHolders.CanHold(type.ElementType))

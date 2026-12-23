@@ -71,7 +71,7 @@ internal sealed class CalleeResolver : ICalleeResolver
 			return new CalleeResolution(owner, arguments, CalleeEvidence.SoleOwner);
 		}
 		return FindInstance(site, owner, arguments) is { } instance
-			? Accept(instance, arguments, CalleeEvidence.SoleOwner)
+			? Accept(instance, instance == owner ? arguments : Read(site, instance, GetPlacement(instance) ?? placement), CalleeEvidence.SoleOwner)
 			: throw new StubException(StubReason.NoMatchingCallee, owner.ToString());
 	}
 
@@ -160,9 +160,21 @@ internal sealed class CalleeResolver : ICalleeResolver
 			{
 				foreach (ManagedMethod owner in group.GetMethods(model, arguments.IsEmpty ? null : StaticTypes.Find(model, arguments[0])))
 				{
-					if (FindInstance(site, owner, arguments) is { } method && ArgumentFit.IsPossible(model, method, arguments) && found.Add(method))
+					if (FindInstance(site, owner, arguments) is not { } method || found.Contains(method))
 					{
-						possible.Add((method, arguments));
+						continue;
+					}
+					ImmutableArray<Term>? own = arguments;
+					if (method != owner && (GetPlacement(method) is not { } placement || !TryRead(site, placement, out own)))
+					{
+						// Nothing says that it is another one.
+						found.Add(method);
+						possible.Add((method, null));
+					}
+					else if (own is { } values && ArgumentFit.IsPossible(model, method, values))
+					{
+						found.Add(method);
+						possible.Add((method, values));
 					}
 				}
 			}

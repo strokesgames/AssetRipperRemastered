@@ -36,6 +36,6 @@ internal interface IIlExpansion
 	/// <summary>
 	/// Creates a variable for the structure that a constructor fills.
 	/// </summary>
-	/// <returns>The address of the variable.</returns>
-	Term CreateVariable(ManagedType type);
+	/// <returns>The address of the variable, or null if the constructor has to fill one of the machine code.</returns>
+	Term? CreateVariable(ManagedType type);
 }

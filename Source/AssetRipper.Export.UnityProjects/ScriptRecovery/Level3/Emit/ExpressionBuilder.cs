@@ -21,6 +21,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 /// </remarks>
 internal sealed class ExpressionBuilder
 {
+	/// <summary>
+	/// The number of calls that can be inside of each other in one expression.
+	/// </summary>
+	private const int MaximumDepth = 100;
+
 	private readonly ManagedModel model;
 	private readonly ManagedMethod method;
 	private readonly ITypeLayout? types;
@@ -30,6 +35,7 @@ internal sealed class ExpressionBuilder
 	private readonly ElementExpressions elements;
 	private readonly CallExpressions calls;
 	private int size;
+	private int depth;
 
 	/// <summary>
 	/// Computes integers.
@@ -372,15 +378,28 @@ internal sealed class ExpressionBuilder
 		}
 	}
 
+	/// <exception cref="StubException">Too many calls are inside of each other. The source has never so many, but the stack has an end.</exception>
 	private IlExpression BuildStep(int effect)
 	{
-		Effect step = Timeline.Effects[effect];
-		return step.Kind switch
+		if (depth >= MaximumDepth)
 		{
-			EffectKind.AllocateArray => Objects.BuildArray(step),
-			EffectKind.Box => Objects.BuildBox(step),
-			_ => calls.Build(effect),
-		};
+			throw new StubException(StubReason.TermDepthLimit);
+		}
+		depth++;
+		try
+		{
+			Effect step = Timeline.Effects[effect];
+			return step.Kind switch
+			{
+				EffectKind.AllocateArray => Objects.BuildArray(step),
+				EffectKind.Box => Objects.BuildBox(step),
+				_ => calls.Build(effect),
+			};
+		}
+		finally
+		{
+			depth--;
+		}
 	}
 
 	/// <summary>

@@ -1,5 +1,6 @@
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
+using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
@@ -172,6 +173,86 @@ internal class ByReferenceTests
 		]);
 
 		await Assert.That(fixture.Print(lifted)).IsEqualTo("if (TryFind(out var result))\n{\nresult++;\nAddTo(ref result);\n}\nreturn result;");
+	}
+
+	[Test]
+	public async Task AByReferenceIsChosen()
+	{
+		ManagedType reference = Game.Model.GetByReferenceType(Game.Int32);
+		ManagedMethod choose = fixture.AddMethod("Choose", reference, reference, Game.Boolean);
+		string returned = fixture.Print(EmissionFixture.Lift(choose, (terms, recorder) => terms.IfThenElse(IsTrue(terms, 2), terms.Argument(1, reference), terms.FieldAddress(terms.Argument(0, Game.Unit), Health))));
+		string passed = fixture.Print(EmissionFixture.Lift(fixture.AddMethod("Run", null, reference, Game.Boolean), (terms, recorder) =>
+		{
+			Term self = terms.Argument(0, Game.Unit);
+			recorder.Call(0, Game.FindMethod("Unit", "AddTo"), [self, terms.IfThenElse(IsTrue(terms, 2), terms.Argument(1, reference), terms.FieldAddress(self, Health))]);
+			return null;
+		}));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(returned).IsEqualTo("return ref !P_1 ? ref health : ref P_0;");
+			await Assert.That(passed).IsEqualTo("AddTo(ref !P_1 ? ref health : ref P_0);");
+		}
+
+		Term IsTrue(TermFactory terms, int argument) => terms.Not(terms.IsZero(terms.Argument(argument, Game.Boolean)));
+	}
+
+	/// <summary>
+	/// <c>Meter meter = new Meter(1); return meter.Read();</c> of a structure with a static constructor. Only the IL shows whether that runs
+	/// before the constructor: <c>newobj</c> does not run it, and <c>call</c> does.
+	/// </summary>
+	[Test]
+	[Arguments(false, nameof(CilOpCodes.Newobj))]
+	[Arguments(true, nameof(CilOpCodes.Call))]
+	public async Task AStructureIsConstructedInAVariable(bool isInitialized, string expected)
+	{
+		TypeDefinition definition = fixture.AddType("Meter", Game.Point.Definition!.BaseType!, TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout);
+		MethodAttributes special = MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RuntimeSpecialName;
+		fixture.AddMethod(definition, ".cctor", special | MethodAttributes.Static, null);
+		fixture.AddField(definition, "value", Game.Int32);
+		ManagedMethod constructor = fixture.AddMethod(definition, ".ctor", special, null, Game.Int32);
+		ManagedMethod read = fixture.AddMethod(definition, "Read", MethodAttributes.Public, Game.Int32);
+		ManagedType meter = constructor.Owner;
+		ManagedMethod method = fixture.AddMethod("Run", Game.Int32);
+		LiftedMethod lifted = EmissionFixture.Lift(method, (terms, recorder) =>
+		{
+			Term variable = terms.VariableAddress(0, meter);
+			if (isInitialized)
+			{
+				recorder.InitializeClass(0, meter);
+			}
+			recorder.Call(0, constructor, [variable, terms.Int32(1)]);
+			recorder.InitializeClass(0, meter);
+			return recorder.Call(0, read, [variable]);
+		}, null, new SampleTypeLayout(Game.Model));
+		lifted = new LiftedMethod(method, lifted.Terms, [new FrameVariable(0, meter)], lifted.Blocks, lifted.Types);
+		CilInstruction construction = fixture.Generate(lifted).Body.Instructions.First(i => i.Operand is IMethodDescriptor { Name.Value: ".ctor" });
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(fixture.Print(lifted)).IsEqualTo("return new Meter(1).Read();");
+			await Assert.That(construction.OpCode.Code.ToString()).IsEqualTo(expected);
+		}
+	}
+
+	/// <summary><c>int old = health; return Interlocked.CompareExchange(ref health, old + 1, old) == old;</c></summary>
+	[Test]
+	[Arguments("System.Threading", "int num = health;\nreturn num == Exchange(ref health, num + 1, num);")]
+	[Arguments("System", "return health == Exchange(ref health, health + 1, health);")]
+	public async Task AValueIsReadOnceIfOtherThreadsCanChangeIt(string name, string expected)
+	{
+		TypeDefinition interlocked = fixture.AddType("Interlocked", Game.Model.ObjectType.Definition!);
+		interlocked.Namespace = name;
+		ManagedMethod exchange = fixture.AddMethod(interlocked, "Exchange", MethodAttributes.Public | MethodAttributes.Static, Game.Int32, Game.Model.GetByReferenceType(Game.Int32), Game.Int32, Game.Int32);
+		string source = fixture.Print(fixture.AddMethod("Run", Game.Boolean), (terms, recorder) =>
+		{
+			Term address = terms.FieldAddress(terms.Argument(0, Game.Unit), Health);
+			Term old = recorder.Load(address, Game.Int32);
+			Term found = recorder.Call(0, exchange, [address, terms.Add(old, terms.Int32(1)), old])!;
+			return terms.ZeroExtend(terms.Equal(found, old), 8);
+		});
+
+		await Assert.That(source.Replace("Interlocked.", "", StringComparison.Ordinal)).IsEqualTo(expected);
 	}
 
 	[Test]

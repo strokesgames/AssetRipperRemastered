@@ -85,7 +85,7 @@ internal sealed class WitnessedExpansion : IIlExpansion
 	}
 
 	/// <inheritdoc/>
-	public Term CreateVariable(ManagedType type)
+	public Term? CreateVariable(ManagedType type)
 	{
 		return accessors.CreateVariable(type);
 	}

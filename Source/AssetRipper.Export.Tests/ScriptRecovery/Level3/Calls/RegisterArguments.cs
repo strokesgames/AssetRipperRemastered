@@ -45,7 +45,9 @@ internal sealed class RegisterArguments : ICallArguments
 		{
 			throw new StubException(StubReason.UnknownTypeLayout, type.ToString());
 		}
-		return [.. placement.Arguments.Select(a => Read(a.Pieces[0].Location.Register, a.Type.Width))];
+		ImmutableArray<Term> values = [.. placement.Arguments.Select(a => Read(a.Pieces[0].Location.Register, a.Type.Width))];
+		// The address of a location with one type is certainly not that of a location with another type.
+		return values.Zip(placement.Arguments).Any(p => p.Second.Type.Kind is ManagedTypeKind.ByReference && p.First.Type is { Kind: ManagedTypeKind.ByReference } type && type != p.Second.Type) ? null : values;
 	}
 
 	public Term ReadMethodInfo(MethodPlacement placement)

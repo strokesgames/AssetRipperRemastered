@@ -51,9 +51,9 @@ internal sealed class AccessorExpansion : IIlExpansion
 	}
 
 	/// <inheritdoc/>
-	public Term CreateVariable(ManagedType type)
+	public Term? CreateVariable(ManagedType type)
 	{
-		throw IlEvaluationException.Unknown("newobj of a structure");
+		return null;
 	}
 
 	/// <summary>

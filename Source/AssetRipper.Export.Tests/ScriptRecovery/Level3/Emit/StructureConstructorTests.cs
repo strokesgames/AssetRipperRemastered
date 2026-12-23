@@ -47,6 +47,24 @@ internal class StructureConstructorTests
 	}
 
 	/// <summary>
+	/// A constructor that copies a structure would need the structure that it makes.
+	/// </summary>
+	[Test]
+	public async Task ACopyIsNotMadeOfItself()
+	{
+		DefineConstructor((t, r, a) => t.Member(a[0], 0, Game.Int32), (t, r, a) => t.Member(a[0], 1, Game.Int32), cell);
+		StubReason? reason = fixture.FindReason(EmissionFixture.Lift(fixture.AddMethod("Run", cell, Game.Int32), (t, r) => t.Aggregate(cell, [t.Argument(1, Game.Int32), t.Constant(4, 32)]), null, layout));
+		DefineConstructor((t, r, a) => a[0], (t, r, a) => a[1], Game.Int32, Game.Int32);
+		string source = Print(cell, [Game.Int32], (t, r) => t.Aggregate(cell, [t.Argument(1, Game.Int32), t.Constant(4, 32)]));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(reason).IsEqualTo(StubReason.InaccessibleMember);
+			await Assert.That(source).IsEqualTo("return new Cell(P_0, 4);");
+		}
+	}
+
+	/// <summary>
 	/// All of them give the same structure.
 	/// </summary>
 	[Test]

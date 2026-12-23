@@ -23,6 +23,7 @@ internal sealed class StructureExpressions
 	private readonly MemoryExpressions memory;
 	private readonly ITypeLayout? types;
 	private readonly Dictionary<Term, ImmutableArray<(ManagedMethod Constructor, ImmutableArray<Term> Arguments)>> constructions = [];
+	private readonly HashSet<Term> constructing = [];
 
 	/// <param name="builder">Computes everything else.</param>
 	/// <param name="rules">What the source can name.</param>
@@ -99,6 +100,23 @@ internal sealed class StructureExpressions
 			// The default value needs no constructor.
 			return null;
 		}
+		if (!constructing.Add(value))
+		{
+			// The structure would be an argument of its own constructor, for example of one that copies a structure.
+			return null;
+		}
+		try
+		{
+			return ChooseConstructor(value, type, types);
+		}
+		finally
+		{
+			constructing.Remove(value);
+		}
+	}
+
+	private (ManagedMethod Constructor, ImmutableArray<Term> Arguments)? ChooseConstructor(Term value, ManagedType type, ITypeLayout types)
+	{
 		if (!constructions.TryGetValue(value, out ImmutableArray<(ManagedMethod Constructor, ImmutableArray<Term> Arguments)> candidates))
 		{
 			candidates = [.. rules.FindConstructors(builder.Terms, types, value, type)];
@@ -198,13 +216,14 @@ internal sealed class StructureExpressions
 	}
 
 	/// <summary>
-	/// The smallest structure in memory around a value that was read, if another part of it is needed, too, or if the source cannot name
-	/// the field.
+	/// The smallest structure in memory around a value that was read, if it is needed as a whole, if another part of it is needed, too, or if
+	/// the source cannot name the field.
 	/// </summary>
 	/// <param name="load">The value.</param>
 	/// <param name="position">The position at which it would be read.</param>
 	/// <param name="isNeeded">Whether a value is needed later.</param>
-	public Term? FindStructureAround(Term load, int position, Predicate<Term> isNeeded)
+	/// <param name="isWholeNeeded">Whether a structure is needed later.</param>
+	public Term? FindStructureAround(Term load, int position, Predicate<Term> isNeeded, Predicate<Term> isWholeNeeded)
 	{
 		if (load.Kind is not TermKind.Load)
 		{
@@ -218,9 +237,10 @@ internal sealed class StructureExpressions
 				return null;
 			}
 			ImmutableArray<Term> values = [.. leaves.Select(l => builder.Timeline.Read(GetAddress(builder.Terms, address, l.Path), l.Type, position))];
-			if (values.Count(v => isNeeded(TermLeaves.Unwrap(v))) > 1 || !rules.CanRead(field, structure))
+			Term whole = builder.Terms.Aggregate(structure, values);
+			if (values.Count(v => isNeeded(TermLeaves.Unwrap(v))) > 1 || !rules.CanRead(field, structure) || isWholeNeeded(whole))
 			{
-				return builder.Terms.Aggregate(structure, values);
+				return whole;
 			}
 		}
 		return null;
@@ -310,7 +330,8 @@ internal sealed class StructureExpressions
 
 	private Term? FindLocation(Term value, ManagedType type)
 	{
-		return FindLocation(builder.Terms, value, GetLeaves(type));
+		// A part that is in a local already was put there because it could not be read again.
+		return value.Arguments.Any(a => builder.Locals.Find(a) is not null) ? null : FindLocation(builder.Terms, value, GetLeaves(type));
 	}
 
 	/// <summary>

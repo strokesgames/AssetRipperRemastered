@@ -285,6 +285,20 @@ internal class BodyComparerTests
 	}
 
 	[Test]
+	public async Task ValuesInBoxesAreCompared()
+	{
+		ManagedMethod method = samples.AddMethod("Unbox", game.Int32, game.Model.ObjectType);
+		ITypeDefOrRef int32 = game.Int32.Signature.ToTypeDefOrRef();
+		CilInstruction[] unbox = [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Unbox_Any, int32)];
+
+		using (Assert.Multiple())
+		{
+			await Expect(BodyComparison.Equivalent, method, [], [.. unbox, new(CilOpCodes.Ret)], [new(CilOpCodes.Ldarg_0), new(CilOpCodes.Unbox, int32), new(CilOpCodes.Ldind_I4), new(CilOpCodes.Ret)]);
+			await Expect(BodyComparison.Different, method, [], [.. unbox, new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Add), new(CilOpCodes.Ret)], [.. unbox, new(CilOpCodes.Ret)]);
+		}
+	}
+
+	[Test]
 	public async Task TheOldValueOfAnOutArgumentDoesNotCount()
 	{
 		ManagedMethod addTo = game.FindMethod("Unit", "AddTo");

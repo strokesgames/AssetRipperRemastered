@@ -71,11 +71,12 @@ internal sealed class FoldedMethods
 	}
 
 	/// <summary>
-	/// What two methods have in common that read the same arguments. A structure is read leaf by leaf, so its type is a part of it.
+	/// What two methods have in common that read the same arguments. A structure is read leaf by leaf, and an address is read as that of a
+	/// location of a type, so these types are a part of it.
 	/// </summary>
 	private static string GetKey(ManagedMethod method, MethodPlacement placement)
 	{
-		IEnumerable<string> arguments = placement.Arguments.Select(a => a.Type.Kind is ManagedTypeKind.Struct
+		IEnumerable<string> arguments = placement.Arguments.Select(a => a.Type.Kind is ManagedTypeKind.Struct or ManagedTypeKind.ByReference
 			? a.Type.ToString()
 			: $"{a.Pieces[0].Location.Register} {a.Pieces[0].Location.StackOffset} {a.Pieces[0].Size}");
 		return $"{method.HasThis} {placement.MethodInfo} {string.Join(", ", arguments)}";

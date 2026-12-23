@@ -82,7 +82,13 @@ internal sealed class CallExpansion : IIlExpansion
 		return null;
 	}
 
-	public Term CreateVariable(ManagedType type)
+	/// <inheritdoc/>
+	public Term? CreateVariable(ManagedType type)
+	{
+		return GetVariable(type);
+	}
+
+	private Term GetVariable(ManagedType type)
 	{
 		return context.Terms.VariableAddress(variableCount++, type);
 	}
@@ -124,7 +130,7 @@ internal sealed class CallExpansion : IIlExpansion
 		{
 			return new IlSlot(type, context.FromLocation(value, type));
 		}
-		Term address = CreateVariable(type);
+		Term address = GetVariable(type);
 		context.Memory.Store(0, address, type, value);
 		return new IlSlot(type, address);
 	}

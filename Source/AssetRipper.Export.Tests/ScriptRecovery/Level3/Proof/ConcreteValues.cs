@@ -113,6 +113,8 @@ internal sealed class ConcreteValues : IIlDecisions
 					: $"{Locate(address.Arguments[0])}.{field.Name}";
 			case TermKind.ElementAddress:
 				return $"array {Evaluate(address.Arguments[0]):x}[{Evaluate(address.Arguments[1])}]";
+			case TermKind.BoxedValueAddress:
+				return $"box {Evaluate(address.Arguments[0]):x}";
 			case TermKind.VariableAddress:
 				UsesVariables = true;
 				return $"variable {address.Value}";

@@ -298,11 +298,7 @@ internal sealed class ManagedMemory : INativeMemory
 		Term address = variables.GetAddress(variable);
 		for (int i = 0; i < values.Length; i++)
 		{
-			// If the place belonged to the variable before, it may still have the value.
-			if (recorder.Load(Addresses.GetAddress(address, leaves[i].Path.AsSpan()), leaves[i].Type) != values[i])
-			{
-				StoreStack(state, origin, offset + leaves[i].Offset, values[i]);
-			}
+			StoreStack(state, origin, offset + leaves[i].Offset, values[i]);
 		}
 		return address;
 	}

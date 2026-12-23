@@ -70,6 +70,11 @@ internal sealed class InlinedCallFinder
 	/// <returns>The new method, or null if there is no such call.</returns>
 	public LiftedMethod? RestoreInitialization(LiftedMethod method, IReadOnlySet<ManagedMethod> calls, string? type)
 	{
+		if (method.Method is { IsStatic: true, Definition.IsConstructor: true } && method.Method.Owner.ToString() == type)
+		{
+			// The class is being initialized already, so no call in the source would do it.
+			return null;
+		}
 		EmissionRules rules = new(model, access, method.Method);
 		foreach (LiftedBlock block in method.Blocks)
 		{

@@ -1,4 +1,7 @@
+using AsmResolver.DotNet;
+using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
+using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Terms;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
@@ -125,6 +128,84 @@ internal class ByReferenceProofTests
 			"6 call Unit.AddTo -> callvirt Unit.AddTo", "9 call Unit.AddTo -> callvirt Unit.AddTo", "16 call Unit.AddTo -> callvirt Unit.AddTo");
 	}
 
+	/// <summary><c>Point point = new Point(1, 2); point.GetX(); point = new Point(3, 4); return point.GetX();</c></summary>
+	[Test]
+	public async Task ConstructorsOfStructuresAreToldApart()
+	{
+		ManagedMethod method = game.FindMethod("Unit", "GetHealth");
+		ManagedMethod getX = game.FindMethod("Point", "GetX");
+		ManagedMethod constructor = AddConstructor(game.Int32, game.Int32);
+		await CheckVariableMutants(method, [game.Point, game.Point], (t, r) =>
+			{
+				Term point = t.VariableAddress(0, game.Point);
+				r.Call(0, constructor, [point, t.Int32(1), t.Int32(2)]);
+				r.Call(0, getX, [point]);
+				r.Call(0, constructor, [point, t.Int32(3), t.Int32(4)]);
+				return r.Call(0, getX, [point]);
+			},
+			[
+				new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Ldc_I4_2), new(CilOpCodes.Newobj, constructor.Definition), new(CilOpCodes.Stloc_0),
+				new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Call, getX.Definition), new(CilOpCodes.Pop),
+				new(CilOpCodes.Ldc_I4_3), new(CilOpCodes.Ldc_I4_4), new(CilOpCodes.Newobj, constructor.Definition), new(CilOpCodes.Stloc_0),
+				new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Call, getX.Definition), new(CilOpCodes.Ret),
+			]);
+	}
+
+	/// <summary>
+	/// <c>newobj</c> only means the same as the call of the constructor on a variable if nobody can see the difference between that variable
+	/// and a new one.
+	/// </summary>
+	[Test]
+	public async Task ANewStructureHasToGoToItsVariable()
+	{
+		ManagedMethod method = game.FindMethod("Unit", "GetHealth");
+		ManagedMethod getX = game.FindMethod("Point", "GetX");
+		ManagedMethod copy = AddConstructor(game.Model.GetByReferenceType(game.Point));
+		ManagedMethod create = AddConstructor(game.Int32, game.Int32);
+		CilInstruction[] numbers = [new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Ldc_I4_2)];
+		CilInstruction[] end = [new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Call, getX.Definition), new(CilOpCodes.Ret)];
+		Func<TermFactory, EffectRecorder, Term?> creates = (t, r) =>
+		{
+			Term point = t.VariableAddress(0, game.Point);
+			r.Call(0, create, [point, t.Int32(1), t.Int32(2)]);
+			return r.Call(0, getX, [point]);
+		};
+		Func<TermFactory, EffectRecorder, Term?> copiesOther = (t, r) =>
+		{
+			r.Call(0, copy, [t.VariableAddress(0, game.Point), t.VariableAddress(1, game.Point)]);
+			return r.Call(0, getX, [t.VariableAddress(0, game.Point)]);
+		};
+		Func<TermFactory, EffectRecorder, Term?> copiesItself = (t, r) =>
+		{
+			r.Call(0, copy, [t.VariableAddress(0, game.Point), t.VariableAddress(0, game.Point)]);
+			return r.Call(0, getX, [t.VariableAddress(0, game.Point)]);
+		};
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Accepts(creates, [.. numbers, new(CilOpCodes.Newobj, create.Definition), new(CilOpCodes.Stloc_0), .. end])).IsTrue();
+			await Assert.That(Accepts(creates, [.. numbers, new(CilOpCodes.Newobj, create.Definition), new(CilOpCodes.Stloc_1), .. end])).IsFalse().Because("it goes to the other variable");
+			await Assert.That(Accepts(creates, [.. numbers, new(CilOpCodes.Newobj, create.Definition), new(CilOpCodes.Pop), .. end])).IsFalse().Because("it is lost");
+			await Assert.That(Accepts(creates, [.. numbers, new(CilOpCodes.Newobj, create.Definition), new(CilOpCodes.Nop), new(CilOpCodes.Stloc_0), .. end])).IsFalse().Because("it does not go to the variable at once");
+			await Assert.That(Accepts(copiesOther, [new(CilOpCodes.Ldloca_S, (byte)1), new(CilOpCodes.Newobj, copy.Definition), new(CilOpCodes.Stloc_0), .. end])).IsTrue();
+			await Assert.That(Accepts(copiesItself, [new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Newobj, copy.Definition), new(CilOpCodes.Stloc_0), .. end])).IsFalse().Because("the constructor reads the fields that it has just written");
+			await Assert.That(Accepts(copiesItself, [new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Ldloca_S, (byte)0), new(CilOpCodes.Call, copy.Definition), .. end])).IsTrue();
+		}
+
+		bool Accepts(Func<TermFactory, EffectRecorder, Term?> lift, CilInstruction[] code)
+		{
+			return IsAccepted(CreateSample(method, [game.Point, game.Point], lift, code));
+		}
+	}
+
+	private ManagedMethod AddConstructor(params ManagedType[] parameters)
+	{
+		MethodSignature signature = MethodSignature.CreateInstance(game.Scripts.CorLibTypeFactory.Void, parameters.Select(p => p.Signature));
+		MethodDefinition definition = new(".ctor", MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RuntimeSpecialName, signature);
+		game.Point.Definition!.Methods.Add(definition);
+		return game.Model.GetManagedMethod(game.Point, definition, []);
+	}
+
 	/// <summary>
 	/// Checks that the IL is accepted, and that every small change is refused except for some that change nothing.
 	/// </summary>
@@ -137,10 +218,7 @@ internal class ByReferenceProofTests
 	/// <param name="variables">The types of the variables of the machine code, which are the first locals.</param>
 	private async Task CheckVariableMutants(ManagedMethod method, ManagedType[] variables, Func<TermFactory, EffectRecorder, Term?> lift, CilInstruction[] code, params string[] harmless)
 	{
-		ProofSample sample = new(method, Lift, [.. code], variables.Length == 0 ? [game.Int32, game.Int32] : [.. variables, game.Int32], _ => [new CutPoint(0, 0, [])], [])
-		{
-			Variables = [.. variables.Select((_, i) => new VariableBinding(i, i))],
-		};
+		ProofSample sample = CreateSample(method, variables, lift, code);
 		List<string> accepted = [];
 		int count = 0;
 		foreach ((string description, ProofSample mutant) in IlMutations.GetAll(game, sample))
@@ -158,6 +236,14 @@ internal class ByReferenceProofTests
 			await Assert.That(accepted.Order(StringComparer.Ordinal)).IsEquivalentTo(harmless);
 			await Assert.That(count).IsGreaterThan(50);
 		}
+	}
+
+	private ProofSample CreateSample(ManagedMethod method, ManagedType[] variables, Func<TermFactory, EffectRecorder, Term?> lift, CilInstruction[] code)
+	{
+		return new ProofSample(method, Lift, [.. code], variables.Length == 0 ? [game.Int32, game.Int32] : [.. variables, game.Int32], _ => [new CutPoint(0, 0, [])], [])
+		{
+			Variables = [.. variables.Select((_, i) => new VariableBinding(i, i))],
+		};
 
 		LiftedMethod Lift(TermFactory terms)
 		{
