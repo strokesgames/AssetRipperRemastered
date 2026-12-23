@@ -122,6 +122,7 @@ internal sealed class ParameterTypes
 		}
 		return NumberTypes.IsFloat(value.Kind) ? GetNumberType(value.Width, true)
 			: value.Kind is TermKind.IfThenElse ? FindType(value.Arguments[1]) ?? FindType(value.Arguments[2])
+			: NumberTypes.FindUnsigned(value) is { } number && FindType(number) is { Kind: ManagedTypeKind.Float } unchanged ? unchanged
 			: null;
 	}
 
@@ -137,6 +138,7 @@ internal sealed class ParameterTypes
 			return uses;
 		}
 		HashSet<Term> visited = [];
+		HashSet<Term> passed = [];
 		foreach (LiftedBlock block in method.Blocks)
 		{
 			foreach (Effect effect in block.Effects)
@@ -167,15 +169,38 @@ internal sealed class ParameterTypes
 			if (type is not null)
 			{
 				Add(term, type);
+				if (passed.Add(term))
+				{
+					foreach (Term same in FindSame(term, type))
+					{
+						Visit(same, type);
+					}
+				}
 			}
 			if (visited.Add(term))
 			{
+				if (term.Kind is TermKind.Aggregate && method.Types?.GetLeaves(term.Type!) is { } leaves)
+				{
+					for (int i = 0; i < leaves.Length; i++)
+					{
+						Visit(term.Arguments[i], leaves[i].Type);
+					}
+					return;
+				}
 				bool isFloat = NumberTypes.IsFloat(term.Kind) && term.Kind is not TermKind.ConvertSignedToFloat || term.Kind is (>= TermKind.FloatEqual and <= TermKind.FloatUnordered) or TermKind.ConvertFloatToSigned;
 				foreach (Term operand in TermLeaves.GetOperands(term))
 				{
 					Visit(operand, isFloat ? GetNumberType(operand.Width, true) : null);
 				}
 			}
+		}
+
+		// The parts of a value that have the same type as the whole.
+		static ReadOnlySpan<Term> FindSame(Term term, ManagedType type)
+		{
+			return term.Kind is TermKind.IfThenElse ? term.Arguments.AsSpan()[1..]
+				: type.Kind is ManagedTypeKind.Float && NumberTypes.FindUnsigned(term) is { } number ? new Term[] { number }
+				: [];
 		}
 
 		void Add(Term term, ManagedType type)

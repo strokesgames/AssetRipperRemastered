@@ -96,7 +96,10 @@ internal sealed class SharedValues
 	/// <summary>
 	/// The type of a local for a value that is the result of an operation and used more than once, or null if it needs none.
 	/// </summary>
-	public ManagedType? GetSharedType(ManagedModel model, Term term)
+	/// <param name="model">The model of the game.</param>
+	/// <param name="term">The value.</param>
+	/// <param name="findType">Finds the type of a value that no operation yields, or null.</param>
+	public ManagedType? GetSharedType(ManagedModel model, Term term, Func<Term, ManagedType?> findType)
 	{
 		if (IsReadOnce(term))
 		{
@@ -108,6 +111,7 @@ internal sealed class SharedValues
 		}
 		return term.Kind switch
 		{
+			TermKind.Xor or TermKind.ZeroExtend when NumberTypes.FindUnsigned(term) is { } number && NumberTypes.IsFloat(number, findType) => NumberTypes.Get(model, term.Width, true),
 			(>= TermKind.Linear and <= TermKind.ShiftRightSigned) or TermKind.ConvertFloatToSigned when term.Width > 1 => NumberTypes.Get(model, term.Width, false),
 			TermKind.IfThenElse when term.Width > 1 => NumberTypes.FindChoice(model, term),
 			_ => NumberTypes.IsFloat(term.Kind) ? NumberTypes.Get(model, term.Width, true) : null,

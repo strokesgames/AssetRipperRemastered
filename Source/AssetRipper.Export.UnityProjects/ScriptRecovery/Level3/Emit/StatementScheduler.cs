@@ -685,7 +685,7 @@ internal sealed class StatementScheduler
 				return true;
 			}
 		}
-		if (values.GetSharedType(model, term) is not { } type || inlined.Contains(term))
+		if (values.GetSharedType(model, term, t => builder.GetStaticType(t)) is not { } type || inlined.Contains(term))
 		{
 			return false;
 		}

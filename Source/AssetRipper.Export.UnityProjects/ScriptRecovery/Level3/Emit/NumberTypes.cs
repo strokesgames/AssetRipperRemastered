@@ -41,6 +41,25 @@ internal static class NumberTypes
 	}
 
 	/// <summary>
+	/// Whether a value is a floating-point number, as far as it tells.
+	/// </summary>
+	/// <param name="value">The value.</param>
+	/// <param name="findType">Finds the type of a value that no operation yields, or null.</param>
+	public static bool IsFloat(Term value, Func<Term, ManagedType?> findType)
+	{
+		return IsFloat(value.Kind) || (FindUnsigned(value) is { } number ? IsFloat(number, findType) : findType(value) is { Kind: ManagedTypeKind.Float });
+	}
+
+	/// <summary>
+	/// The value of which another one is the opposite or the absolute value if both are floating-point numbers. The machine code changes
+	/// a single bit for that, so it looks like an operation on integers. Null if a value is made in another way.
+	/// </summary>
+	public static Term? FindUnsigned(Term value)
+	{
+		return value is { Kind: TermKind.Xor, Width: 32 or 64, Arguments: [Term number] } && value.Value == TermFactory.SignBit(value.Width) ? number : FloatFacts.FindAbsolute(value);
+	}
+
+	/// <summary>
 	/// The type of a value between two others. Both have the same type, but a constant does not know its own.
 	/// </summary>
 	/// <param name="model">The model of the game.</param>
@@ -56,7 +75,7 @@ internal static class NumberTypes
 		ManagedType? Find(Term value)
 		{
 			return value.IsConstant ? null
-				: IsFloat(value.Kind) ? Get(model, value.Width, true)
+				: IsFloat(value.Kind) || (FindUnsigned(value) is { } number && IsFloat(number, t => StaticTypes.Find(model, t))) ? Get(model, value.Width, true)
 				: value.Kind is TermKind.IfThenElse ? FindChoice(model, value)
 				: StaticTypes.Find(model, value);
 		}
