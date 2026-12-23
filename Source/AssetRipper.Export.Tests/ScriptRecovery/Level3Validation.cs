@@ -20,6 +20,7 @@ namespace AssetRipper.Export.Tests.ScriptRecovery;
 internal class Level3Validation
 {
 	private const string DivisionByConstant = "the native compiler divides by a constant with a multiplication and a shift, and the numbers are the right ones for this constant";
+	private const string CaseSearch = "the native compiler finds the case with a comparison in the middle, and the comparison follows ways that no number can take";
 	private const string OverlappingFields = "it makes a Color of a Color32, whose fields overlap, so terms cannot hold it. The numbers are those of the source, divided by 255";
 
 	/// <summary>
@@ -29,7 +30,7 @@ internal class Level3Validation
 	[
 		new("System.Void TMPro.Examples.Benchmark02::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.Void TMPro.Examples.Benchmark03::Start()", OverlappingFields, "2022.3.62f3 Windows"),
-		new("System.Void TMPro.Examples.TextMeshSpawner::Start()", OverlappingFields, "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
+		new("System.Void TMPro.Examples.TextMeshSpawner::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.Void TMPro.Examples.TextMeshProFloatingText::Start()", OverlappingFields, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64"),
 		new("System.Void TMPro.Examples.TMP_ExampleScript_01::Update()", DivisionByConstant, "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.Char TMPro.TMP_DigitValidator::Validate(System.String&, System.Int32&, System.Char)", "the native compiler tests with one subtraction and one unsigned comparison whether a character is a digit", "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64"),
@@ -45,6 +46,10 @@ internal class Level3Validation
 		new("Corpus.Core.Pool`1<!0> Corpus.Core.Pool`1::Create(System.Int32)", "the native compiler counts the rounds down to 0 instead of up to the number", "2022.3.62f3", "6000.0.79f1", "6000.3.1f1", "2022.3.62f3 ARM64"),
 		new("System.Void Corpus.Core.Inventory::OnValidate()", "a number that is less than 2 and not less than 1 is 1", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.Boolean Corpus.AsyncLoader::TryGetStatus(System.String&, System.Int32&)", "two stores through references to different types can come in any order", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
+		new("System.Void TMPro.Examples.CameraController::GetPlayerInput()", "it has more paths than the comparison can follow, because Mathf.Clamp was put into it four times. It does the same with random input", "2022.3.62f3 Windows"),
+		new("System.Void TMPro.Examples.TMP_FrameRateCounter::Set_FrameCounter_Position(TMPro.Examples.TMP_FrameRateCounter+FpsCounterAnchorPositions)", "it has the default value for new Vector2(0, 0), whose constructor the comparison does not look into", "2021.3.58f1", "2022.3.62f3", "2022.3.62f3 Windows", "6000.0.79f1", "6000.3.1f1", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64", "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
+		new("System.Void TMPro.Examples.TMP_UiFrameRateCounter::Set_FrameCounter_Position(TMPro.Examples.TMP_UiFrameRateCounter+FpsCounterAnchorPositions)", CaseSearch, "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
+		new("System.Void TMPro.Examples.TMPro_InstructionOverlay::Set_FrameCounter_Position(TMPro.Examples.TMPro_InstructionOverlay+FpsCounterAnchorPositions)", CaseSearch, "6000.0.79f1 ARM64", "6000.3.1f1 ARM64"),
 		new("System.Void Corpus.Core.InventoryEntry::set_Weight(System.Single)", "the native compiler uses an instruction for Mathf.Max(0, x) that makes 0 of -0, and the recovered body does the same", "2021.3.58f1 ARM64", "2022.3.62f3 ARM64"),
 	];
 

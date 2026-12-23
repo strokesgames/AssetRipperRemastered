@@ -121,12 +121,14 @@ internal sealed class NativeBodyEngine
 		}
 		catch (StubException exception) when (exception.Reason is StubReason.NotExpressible)
 		{
-			if (NeededFacts.TryAdd(lifted) is not { } extended)
+			LiftedMethod? extended = NeededFacts.TryAdd(lifted);
+			LiftedMethod changed = StoreSequence.Apply(extended is null ? lifted : KnownValues.Apply(extended));
+			if (changed == lifted)
 			{
 				throw;
 			}
-			lifted = extended;
-			plan = KnownValues.Apply(extended);
+			lifted = extended ?? lifted;
+			plan = changed;
 			return generator.Generate(plan);
 		}
 	}
