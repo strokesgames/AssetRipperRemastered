@@ -269,13 +269,14 @@ internal sealed class StackFrame
 	/// The offsets of neighboring bytes that belong to the same value, from the lower end of the frame. A value that is put together from
 	/// others counts as those, because a compiler copies several fields of a structure at once.
 	/// </summary>
-	public List<(int Start, int End)> GetRuns()
+	/// <param name="dividesValues">Whether a value that is put together from others counts as those.</param>
+	public List<(int Start, int End)> GetRuns(bool dividesValues = true)
 	{
 		List<(int Start, int End)> runs = new(pieces.Count);
 		foreach (Piece piece in pieces)
 		{
 			int start = piece.Start;
-			if (piece.Value.Kind is TermKind.Concat)
+			if (dividesValues && piece.Value.Kind is TermKind.Concat)
 			{
 				// The most significant part comes first.
 				int bit = 0;

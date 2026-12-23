@@ -79,7 +79,7 @@ internal sealed class BlockWay
 		AreVariablesExposed = state.Frame.AreVariablesExposed;
 		// What is below the stack pointer is lost.
 		int lowest = NativeState.GetStackOffset(state.Read(state.Registers.StackPointer)) is { } stackPointer ? stackPointer - context.RedZone : int.MaxValue;
-		StackRuns = [.. state.Frame.GetRuns().Where(r => r.Start >= lowest)];
+		StackRuns = [.. state.Frame.GetRuns(context.Graph.Handlers is not null).Where(r => r.Start >= lowest)];
 		(Flags, FlagWidth) = state.Flags switch
 		{
 			{ Comparison: { } integers, IsCarryCompared: true } => (ComparisonFlags.Integers, integers.Left.Width),

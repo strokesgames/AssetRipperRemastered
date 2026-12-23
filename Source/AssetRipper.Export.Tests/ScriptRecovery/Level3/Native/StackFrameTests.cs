@@ -139,6 +139,25 @@ internal class StackFrameTests
 	}
 
 	/// <summary>
+	/// Two numbers that were stored at once are one value for most methods: it is loaded in the same way behind a branch. Only a method with
+	/// exception handlers needs them apart.
+	/// </summary>
+	[Test]
+	public async Task AValueOfTwoPartsIsDividedOnRequest()
+	{
+		StackFrame frame = new(0, 8);
+		Term first = terms.Unknown(32);
+		Term second = terms.Unknown(32, 1);
+		frame.Store(-0x20, terms.Concat(second, first));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(frame.GetRuns(false).SequenceEqual([(-0x20, -0x18)])).IsTrue();
+			await Assert.That(frame.GetRuns(true).SequenceEqual([(-0x20, -0x1C), (-0x1C, -0x18)])).IsTrue();
+		}
+	}
+
+	/// <summary>
 	/// Copies share what they know until one of them changes.
 	/// </summary>
 	[Test]
