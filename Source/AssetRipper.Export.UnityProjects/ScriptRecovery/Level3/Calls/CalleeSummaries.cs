@@ -75,7 +75,7 @@ internal sealed class CalleeSummaries : ICalleeSummaries
 
 	private CalleeMeaning? LiftMeaning(ManagedMethod method)
 	{
-		if (method.Owner.HasGenericParameters || method.Definition.GenericParameters.Count > 0 || methods.GetAddress(method) is not { } address)
+		if (!methods.HasManagedCode(method) || method.Owner.HasGenericParameters || method.Definition.GenericParameters.Count > 0 || methods.GetAddress(method) is not { } address)
 		{
 			return null;
 		}
@@ -111,7 +111,7 @@ internal sealed class CalleeSummaries : ICalleeSummaries
 	private List<ManagedMethod>? FindOnlyCalls(ManagedMethod method)
 	{
 		// Calling such a method runs a static constructor, although the lifted method takes that for granted.
-		if (method.IsGeneric || !EntryFacts.GetInitializedClasses(method).IsEmpty || methods.GetAddress(method) is not { } address)
+		if (!methods.HasManagedCode(method) || method.IsGeneric || !EntryFacts.GetInitializedClasses(method).IsEmpty || methods.GetAddress(method) is not { } address)
 		{
 			return null;
 		}

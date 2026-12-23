@@ -63,6 +63,7 @@ internal class EngineValidation
 		List<string> failures = [];
 		List<string> different = [];
 		List<string> withHandler = [];
+		List<string> missing = [];
 		foreach (MethodDefinition method in methods.OrderBy(m => m.FullName, StringComparer.Ordinal))
 		{
 			RecoveryOutcome outcome = outcomes[method];
@@ -79,6 +80,7 @@ internal class EngineValidation
 			if (build.FindOriginal(method) is not { } original)
 			{
 				results[NotInOriginal] = results.GetValueOrDefault(NotInOriginal) + 1;
+				missing.Add(method.FullName);
 				continue;
 			}
 			if (original.ExceptionHandlers.Count > 0)
@@ -112,6 +114,7 @@ internal class EngineValidation
 
 		using (Assert.Multiple())
 		{
+			await Assert.That(missing).IsEmpty().Because("a body for a method that has none in the original is a mistake, such as a function of the engine that calls itself");
 			await Assert.That(different.Except(KnownDifferences.Keys)).IsEmpty();
 			await Assert.That(withHandler.Except(KnownRemovedHandlers.Keys)).IsEmpty();
 			await Assert.That(failures).IsEmpty().Because("the generated bodies of the corpus can all be proven");

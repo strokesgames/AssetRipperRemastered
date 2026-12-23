@@ -21,6 +21,7 @@ internal static class StubReasons
 		return reason switch
 		{
 			StubReason.NoNativeCode => "no native code",
+			StubReason.NoManagedCode => "no managed code",
 			StubReason.UnsupportedArchitecture => "not x86-64 code",
 			StubReason.GenericCode => "generic code",
 			StubReason.ExceptionHandler => "exception handler",

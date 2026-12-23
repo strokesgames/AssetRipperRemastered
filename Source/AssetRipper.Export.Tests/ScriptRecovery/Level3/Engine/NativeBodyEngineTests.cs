@@ -33,6 +33,26 @@ internal class NativeBodyEngineTests
 		}
 	}
 
+	/// <summary>
+	/// The code of such a method looks for a function by the name of the method. That must not become a method that calls itself.
+	/// </summary>
+	[Test]
+	public async Task AMethodWithoutABodyInItsSourceIsAStub()
+	{
+		SampleBinary binary = new(game, NativePlatform.Windows);
+		SampleParts parts = new(game);
+		ManagedMethod method = SampleMethods.GetAll(game)[0].Method;
+		binary.EngineMethods.Add(method);
+
+		RecoveryOutcome outcome = new NativeBodyEngine(binary, binary, parts, parts, parts, EngineLimits.Default).Recover(method);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(outcome.IsRecovered).IsFalse();
+			await Assert.That(outcome.Reason).IsEqualTo(StubReason.NoManagedCode);
+		}
+	}
+
 	[Test]
 	public async Task ARejectedBodyIsAStub()
 	{

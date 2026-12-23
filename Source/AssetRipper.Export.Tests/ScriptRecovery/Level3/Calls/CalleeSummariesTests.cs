@@ -37,6 +37,23 @@ internal class CalleeSummariesTests
 		}
 	}
 
+	/// <summary>
+	/// Another version of the engine or another platform can have a function that does something.
+	/// </summary>
+	[Test]
+	public async Task NothingIsKnownAboutAFunctionOfTheEngine()
+	{
+		ManagedMethod nothing = Add((terms, recorder) => null);
+		methods.EngineMethods.Add(nothing);
+		CalleeSummaries summaries = Create();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(summaries.IsEmpty(nothing)).IsFalse();
+			await Assert.That(summaries.FindMeaning(nothing)).IsNull();
+		}
+	}
+
 	[Test]
 	public async Task AChainIsEmptyIfAllOfItIs()
 	{

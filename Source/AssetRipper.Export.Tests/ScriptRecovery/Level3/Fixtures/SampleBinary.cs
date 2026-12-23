@@ -198,6 +198,17 @@ internal sealed class SampleBinary : INativeImage, IRuntimeLayout, IRuntimeHelpe
 		return slots.GetValueOrDefault(address);
 	}
 
+	/// <summary>
+	/// The methods that have no body in their source.
+	/// </summary>
+	public HashSet<ManagedMethod> EngineMethods { get; } = [];
+
+	/// <inheritdoc/>
+	public bool HasManagedCode(ManagedMethod method)
+	{
+		return !EngineMethods.Contains(method);
+	}
+
 	public ulong? GetAddress(ManagedMethod method)
 	{
 		foreach ((ulong address, ManagedMethod owner) in addresses)

@@ -1,5 +1,6 @@
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
+using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using Cpp2IL.Core.Model.Contexts;
 using LibCpp2IL.BinaryStructures;
@@ -124,6 +125,13 @@ internal sealed class GameMethods : IGameMethods
 			TypeSpecificationSignature specification => HasGenericParameters(specification.BaseType),
 			_ => false,
 		};
+	}
+
+	/// <inheritdoc/>
+	public bool HasManagedCode(ManagedMethod method)
+	{
+		MethodDefinition definition = method.Definition;
+		return !definition.IsPInvokeImpl && (definition.ImplAttributes & MethodImplAttributes.CodeTypeMask) == MethodImplAttributes.IL && !metadata.IsInternalCall(definition);
 	}
 
 	/// <inheritdoc/>

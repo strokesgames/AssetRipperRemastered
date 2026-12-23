@@ -31,6 +31,18 @@ internal interface IGameMethods
 	GenericInstances? FindInstances(ManagedMethod method);
 
 	/// <summary>
+	/// Whether the source of a method has a body. An <c>extern</c> method and the methods of a delegate have none.
+	/// </summary>
+	/// <remarks>
+	/// IL2CPP still compiles code for them, which looks for the function of the engine by the name of the method and calls it. Read as
+	/// any other code, such a method would call itself for ever.
+	/// </remarks>
+	bool HasManagedCode(ManagedMethod method)
+	{
+		return true;
+	}
+
+	/// <summary>
 	/// All methods whose code is at an address, in metadata order. Empty if the address is not that of a managed method.
 	/// </summary>
 	/// <remarks>

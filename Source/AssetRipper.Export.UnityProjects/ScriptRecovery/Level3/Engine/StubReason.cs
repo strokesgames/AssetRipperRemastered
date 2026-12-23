@@ -11,6 +11,8 @@ internal enum StubReason
 {
 	/// <summary>The method has no address in the binary.</summary>
 	NoNativeCode,
+	/// <summary>The method is a function of the engine, of the runtime or of another library, so its source has no body.</summary>
+	NoManagedCode,
 	/// <summary>The binary is not for x86-64.</summary>
 	UnsupportedArchitecture,
 	/// <summary>The method or its declaring type has generic parameters or arguments.</summary>

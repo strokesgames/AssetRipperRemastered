@@ -161,6 +161,10 @@ internal sealed class NativeBodyEngine
 	/// </summary>
 	private LiftedMethod Lift(ManagedMethod method)
 	{
+		if (!methods.HasManagedCode(method))
+		{
+			throw new StubException(StubReason.NoManagedCode);
+		}
 		ulong address = methods.GetAddress(method) ?? throw new StubException(StubReason.NoNativeCode);
 		MethodCode code = codeReader.Read(address);
 		LiftedMethod lifted = lifter.Lift(method, code, new TermFactory(limits));

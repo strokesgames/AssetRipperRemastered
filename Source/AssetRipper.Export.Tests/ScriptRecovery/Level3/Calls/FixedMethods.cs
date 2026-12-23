@@ -28,6 +28,17 @@ internal sealed class FixedMethods : IGameMethods
 		unlisted.Add(method, address);
 	}
 
+	/// <summary>
+	/// The methods that have no body in their source.
+	/// </summary>
+	public HashSet<ManagedMethod> EngineMethods { get; } = [];
+
+	/// <inheritdoc/>
+	public bool HasManagedCode(ManagedMethod method)
+	{
+		return !EngineMethods.Contains(method);
+	}
+
 	public ulong? GetAddress(ManagedMethod method)
 	{
 		if (unlisted.TryGetValue(method, out ulong shared))
