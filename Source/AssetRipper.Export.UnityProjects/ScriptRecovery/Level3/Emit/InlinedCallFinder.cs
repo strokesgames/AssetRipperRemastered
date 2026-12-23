@@ -243,7 +243,7 @@ internal sealed class InlinedCallFinder
 		bool isAmbiguous = false;
 		foreach (CalleeMeaning callee in FindCandidates(method, hidden))
 		{
-			if (RegionMatcher.Find(method, reads, rules, summaries, search.Calls, hidden, callee) is not { } found)
+			if (RegionMatcher.Find(method, search, reads, rules, summaries, hidden, callee) is not { } found)
 			{
 				continue;
 			}

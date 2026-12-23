@@ -98,6 +98,57 @@ internal class InlinedCallSearchTests
 	}
 
 	/// <summary>
+	/// Whoever uses an old answer also depends on the blocks that it came from. In a changed method, everything is open again.
+	/// </summary>
+	[Test]
+	public async Task APositionWithoutACalleeIsKnownForOneVersionOfTheMethod()
+	{
+		LiftedMethod method = EmissionFixture.Lift(fixture.Game.FindMethod("Unit", "GetHealth"), (t, r) => t.Constant(1, 32));
+		LiftedMethod changed = new(method.Method, method.Terms, [], [CreateBlock()]);
+		CalleeMeaning callee = new(method);
+		BlockReads first = new(method);
+		first.Get(0);
+		search.AddWithoutCallee(method, callee, 0, 0, first);
+		BlockReads second = new(method);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(second.AreSame(changed)).IsTrue();
+			await Assert.That(search.IsWithoutCallee(method, callee, 0, 1, second)).IsFalse();
+			await Assert.That(search.IsWithoutCallee(method, callee, 0, 0, second)).IsTrue();
+			await Assert.That(second.AreSame(changed)).IsFalse();
+			await Assert.That(search.IsWithoutCallee(changed, callee, 0, 0, second)).IsFalse();
+		}
+	}
+
+	/// <summary>
+	/// The state before an effect has everything that comes earlier in the block, and nothing else.
+	/// </summary>
+	[Test]
+	public async Task TheStateOfABlockIsMadeOnceForEachPosition()
+	{
+		LiftedMethod method = EmissionFixture.Lift(fixture.Game.FindMethod("Unit", "GetHealth"), (terms, recorder) =>
+		{
+			Term target = recorder.Load(terms.FieldAddress(terms.Argument(0, fixture.Game.Unit), fixture.Game.FindField("Unit", "target")), fixture.Game.Unit);
+			recorder.CheckNotNull(0, target);
+			return terms.Constant(1, 32);
+		});
+		LiftedBlock block = method.Blocks[0];
+		Term reference = block.Effects[0].Arguments[0];
+		EffectRecorder start = search.GetState(method.Terms, block, 0);
+		EffectRecorder end = search.GetState(method.Terms, block, 1);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(search.GetState(method.Terms, block, 0)).IsSameReferenceAs(start);
+			await Assert.That(start.Effects.Count).IsEqualTo(0);
+			await Assert.That(start.KnownNonNull.Contains(reference)).IsFalse();
+			await Assert.That(end.Effects.Count).IsEqualTo(1);
+			await Assert.That(end.KnownNonNull.Contains(reference)).IsTrue();
+		}
+	}
+
+	/// <summary>
 	/// The code of a callee and the values of a block are the same for every place, so they are only looked up once.
 	/// </summary>
 	[Test]

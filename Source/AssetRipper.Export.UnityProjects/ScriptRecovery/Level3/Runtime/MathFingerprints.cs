@@ -145,10 +145,15 @@ internal static class MathFingerprints
 		new(0x058B, 22, "7A30CEB46C0A4410256F7D386D9D5A75", null),
 	];
 
-	private static readonly ILookup<ushort, MathFingerprint> ByStart = All.ToLookup(f => f.Start);
+	private static readonly ILookup<ushort, MathFingerprint> ByStart = All.OrderBy(f => f.Length).ToLookup(f => f.Start);
 
 	/// <summary>
-	/// All functions whose code starts with two bytes.
+	/// The length of the longest function.
+	/// </summary>
+	public static int MaximumLength { get; } = All.Max(f => f.Length);
+
+	/// <summary>
+	/// All functions whose code starts with two bytes, the shortest ones first.
 	/// </summary>
 	public static IEnumerable<MathFingerprint> Find(ushort start)
 	{

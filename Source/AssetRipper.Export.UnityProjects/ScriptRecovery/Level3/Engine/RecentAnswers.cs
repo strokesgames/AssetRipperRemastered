@@ -17,13 +17,15 @@ internal sealed class RecentAnswers<TKey, TValue>
 {
 	private readonly Lock exchange = new();
 	private readonly int capacity;
-	private volatile Half newer = new();
-	private volatile Half older = new();
+	private volatile Half newer;
+	private volatile Half older;
 
 	/// <param name="capacity">The number of answers in one half.</param>
 	public RecentAnswers(int capacity)
 	{
 		this.capacity = capacity;
+		newer = new Half(capacity);
+		older = new Half(0);
 	}
 
 	/// <summary>
@@ -69,15 +71,21 @@ internal sealed class RecentAnswers<TKey, TValue>
 			if (newer == half)
 			{
 				older = half;
-				newer = new Half();
+				newer = new Half(capacity);
 			}
 		}
 	}
 
 	private sealed class Half
 	{
-		public ConcurrentDictionary<TKey, TValue> Answers { get; } = new();
+		public ConcurrentDictionary<TKey, TValue> Answers { get; }
 
 		public int Count;
+
+		public Half(int capacity)
+		{
+			// All threads have to wait whenever it grows, so it has its final size from the start.
+			Answers = new ConcurrentDictionary<TKey, TValue>(Environment.ProcessorCount, capacity);
+		}
 	}
 }

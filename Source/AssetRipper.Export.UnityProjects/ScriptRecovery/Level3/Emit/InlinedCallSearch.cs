@@ -1,5 +1,6 @@
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
@@ -17,6 +18,9 @@ internal sealed class InlinedCallSearch
 	private readonly Dictionary<(LiftedBlock Block, HiddenMember Place), InlinedCode?> codes = [];
 	private readonly Dictionary<HiddenMember, BlockReads> withoutRegions = [];
 	private readonly Dictionary<(LiftedBlock Block, int Effect), ImmutableArray<Term>> values = [];
+	private readonly Dictionary<(CalleeMeaning Callee, int Block, int Effect), BlockReads> withoutCallee = [];
+	private readonly Dictionary<(LiftedBlock Block, int Effect), EffectRecorder> states = [];
+	private LiftedMethod? current;
 	private readonly Dictionary<CalleeMeaning, (CalleeMeaning Callee, ImmutableArray<CalleeFrame> Frames)?> expanded = [];
 	private readonly Dictionary<LiftedMethod, LiftedMethod> restored = [];
 
@@ -44,6 +48,58 @@ internal sealed class InlinedCallSearch
 			codes.Add((block, place), code);
 		}
 		return code;
+	}
+
+	/// <summary>
+	/// Whether the code of a method does not begin at a position, no matter which place in it somebody asks about. Several hidden members
+	/// of one type often lead to the same methods.
+	/// </summary>
+	/// <param name="method">The method to look in.</param>
+	/// <param name="callee">The method to look for.</param>
+	/// <param name="block">The number of the block.</param>
+	/// <param name="effect">The number of the effect at which the code would begin.</param>
+	/// <param name="reads">Gets the blocks on which the answer depends.</param>
+	public bool IsWithoutCallee(LiftedMethod method, CalleeMeaning callee, int block, int effect, BlockReads reads)
+	{
+		if (method != current || !withoutCallee.TryGetValue((callee, block, effect), out BlockReads? known))
+		{
+			return false;
+		}
+		reads.Add(known);
+		return true;
+	}
+
+	/// <summary>
+	/// Notes that the code of a method does not begin at a position.
+	/// </summary>
+	public void AddWithoutCallee(LiftedMethod method, CalleeMeaning callee, int block, int effect, BlockReads reads)
+	{
+		if (method != current)
+		{
+			withoutCallee.Clear();
+			current = method;
+		}
+		withoutCallee[(callee, block, effect)] = reads;
+	}
+
+	/// <summary>
+	/// The state of a block before an effect. Whoever wants to go on from there needs a clone, because others get the same object.
+	/// </summary>
+	/// <param name="terms">The factory of the method.</param>
+	/// <param name="block">The block.</param>
+	/// <param name="effect">The number of the effect.</param>
+	public EffectRecorder GetState(TermFactory terms, LiftedBlock block, int effect)
+	{
+		if (!states.TryGetValue((block, effect), out EffectRecorder? state))
+		{
+			state = EffectRecorder.Start(terms, block);
+			foreach (Effect done in block.Effects.Take(effect))
+			{
+				EffectRepetition.Repeat(state, done, done.Arguments);
+			}
+			states.Add((block, effect), state);
+		}
+		return state;
 	}
 
 	/// <summary>

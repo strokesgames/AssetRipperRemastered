@@ -54,6 +54,9 @@ internal class CalleeSummariesTests
 			await Assert.That(meaning.GetExitArguments(0)).IsEqualTo(0b101UL);
 			await Assert.That(meaning.GetExitArguments(1)).IsEqualTo(0UL);
 			await Assert.That(meaning.GetExitArguments(2)).IsEqualTo(0b10UL);
+			await Assert.That(meaning.IsInCondition(0)).IsTrue();
+			await Assert.That(meaning.IsInCondition(1)).IsFalse().Because("it is only returned");
+			await Assert.That(meaning.IsInCondition(2)).IsTrue();
 			await Assert.That(CalleeMeaning.GetArgumentBit(200)).IsEqualTo(CalleeMeaning.GetArgumentBit(63));
 		}
 	}

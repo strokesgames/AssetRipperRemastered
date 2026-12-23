@@ -25,7 +25,13 @@ internal sealed class RegionMatcher
 {
 	private const int MaximumPathCount = 32;
 	private readonly LiftedMethod method;
-	private readonly BlockReads reads;
+	private readonly InlinedCallSearch search;
+	private BlockReads reads;
+
+	/// <summary>
+	/// Whether an attempt has only failed because the place that somebody asks about is not in the code.
+	/// </summary>
+	private bool isElsewhere;
 	private readonly TermFactory terms;
 	private readonly EmissionRules rules;
 	private readonly ICalleeSummaries summaries;
@@ -35,13 +41,14 @@ internal sealed class RegionMatcher
 
 	private ManagedMethod Target => callee.Method.Method;
 
-	private RegionMatcher(LiftedMethod method, BlockReads reads, EmissionRules rules, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, CalleeMeaning callee, LiftedBlock block)
+	private RegionMatcher(LiftedMethod method, InlinedCallSearch search, BlockReads reads, EmissionRules rules, ICalleeSummaries summaries, CalleeMeaning callee, LiftedBlock block)
 	{
 		this.method = method;
+		this.search = search;
 		this.reads = reads;
 		this.rules = rules;
 		this.summaries = summaries;
-		this.calls = calls;
+		calls = search.Calls;
 		this.callee = callee;
 		this.block = block;
 		terms = method.Terms;
@@ -51,14 +58,14 @@ internal sealed class RegionMatcher
 	/// Finds the code around the use of a hidden member.
 	/// </summary>
 	/// <param name="method">The method to look in.</param>
+	/// <param name="search">What was already found in it.</param>
 	/// <param name="reads">Notes which of its blocks the result depends on.</param>
 	/// <param name="rules">What its source can name.</param>
 	/// <param name="summaries">What methods do.</param>
-	/// <param name="calls">The methods that the machine code calls.</param>
 	/// <param name="hidden">The use, which has to be a part of the code.</param>
 	/// <param name="callee">The method to look for.</param>
 	/// <returns>The caller with a call in place of the code, or null.</returns>
-	public static InlinedRegion? Find(LiftedMethod method, BlockReads reads, EmissionRules rules, ICalleeSummaries summaries, IReadOnlySet<ManagedMethod> calls, HiddenMember hidden, CalleeMeaning callee)
+	public static InlinedRegion? Find(LiftedMethod method, InlinedCallSearch search, BlockReads reads, EmissionRules rules, ICalleeSummaries summaries, HiddenMember hidden, CalleeMeaning callee)
 	{
 		if (callee.Method.Blocks.Length < 2)
 		{
@@ -68,13 +75,13 @@ internal sealed class RegionMatcher
 		bool isHere = hidden.Member is ManagedType || hidden.Constructed is not null;
 		foreach (int index in isHere ? [hidden.Block] : FindBlocksBefore(method, hidden.Block, callee.Method.Blocks.Length))
 		{
-			RegionMatcher matcher = new(method, reads, rules, summaries, calls, callee, reads.Get(index));
+			RegionMatcher matcher = new(method, search, reads, rules, summaries, callee, reads.Get(index));
 			int end = matcher.block.Effects.Length;
 			for (int start = isHere ? hidden.Effect : 0; start <= (isHere ? hidden.Effect : end); start++)
 			{
 				try
 				{
-					if (matcher.CouldBegin(start) && matcher.Find(start, hidden) is { } found && found.CompareTo(best) > 0)
+					if (matcher.CouldBegin(start) && (isHere ? matcher.Find(start, hidden) : matcher.FindUnlessKnown(start, hidden, reads)) is { } found && found.CompareTo(best) > 0)
 					{
 						best = found;
 					}
@@ -124,6 +131,43 @@ internal sealed class RegionMatcher
 	}
 
 	/// <summary>
+	/// Does the same as <see cref="Find(int, HiddenMember)"/>, but only once for all places if none of them is a part of the code.
+	/// </summary>
+	private InlinedRegion? FindUnlessKnown(int start, HiddenMember hidden, BlockReads allReads)
+	{
+		if (hidden.Receiver is not null)
+		{
+			return Find(start, hidden);
+		}
+		if (search.IsWithoutCallee(method, callee, block.Index, start, allReads))
+		{
+			return null;
+		}
+		BlockReads own = new(method);
+		reads = own;
+		isElsewhere = false;
+		InlinedRegion? found = null;
+		try
+		{
+			found = Find(start, hidden);
+		}
+		catch (StubException exception) when (!StubReasons.IsLimit(exception.Reason))
+		{
+			// The callee has something that is not possible in this place.
+		}
+		finally
+		{
+			reads = allReads;
+			allReads.Add(own);
+		}
+		if (found is null && !isElsewhere)
+		{
+			search.AddWithoutCallee(method, callee, block.Index, start, own);
+		}
+		return found;
+	}
+
+	/// <summary>
 	/// Tries the arguments that the code shows. The compiler has left out everything that depends on a constant argument, and that is
 	/// mostly null, so one argument after the other is null in more attempts, the last one first.
 	/// </summary>
@@ -133,6 +177,7 @@ internal sealed class RegionMatcher
 	/// </remarks>
 	private InlinedRegion? Find(int start, HiddenMember hidden)
 	{
+		ArgumentFinder? first = null;
 		for (int missing = Target.ArgumentTypes.Length; missing >= (Target.HasThis ? 1 : 0); missing--)
 		{
 			bool isNull = missing < Target.ArgumentTypes.Length;
@@ -140,7 +185,18 @@ internal sealed class RegionMatcher
 			{
 				continue;
 			}
+			if (first is { Exchangeable: null } && !callee.IsInCondition(missing))
+			{
+				// The code looks the same without the argument, so the first attempt has found the others already.
+				ArgumentFinder changed = first.CloneWithNull(missing);
+				if (changed.IsComplete && Replace(changed.Arguments, changed.Variables, start, hidden) is { } region)
+				{
+					return region;
+				}
+				continue;
+			}
 			ArgumentFinder finder = CreateFinder(isNull ? missing : null);
+			first ??= finder;
 			finder.IsCautious = true;
 			Compare(finder, callee.Method.Blocks[0], block, start, new TermSubstitution(terms), []);
 			finder.IsCautious = false;
@@ -279,7 +335,7 @@ internal sealed class RegionMatcher
 	/// </remarks>
 	private InlinedRegion? Replace(ImmutableArray<Term> arguments, ImmutableArray<int> variables, int start, HiddenMember hidden)
 	{
-		EffectRecorder before = Repeat(start);
+		EffectRecorder before = search.GetState(terms, block, start);
 		if ((hidden.Receiver is not null && arguments[0] != hidden.Receiver) || !InlinedCodeMatcher.Exist(arguments, before) || !CanCall(before, arguments))
 		{
 			return null;
@@ -337,15 +393,23 @@ internal sealed class RegionMatcher
 		bool isAnywhere = hidden.Member is ManagedType || hidden.Constructed is not null;
 		if (ends.Count == 0 || !(isFound || isAnywhere))
 		{
+			isElsewhere |= ends.Count > 0;
 			return null;
 		}
 		if (Join(ends, blockCount) is { } region)
 		{
 			return region;
 		}
-		if (RegionEnd.FindMeetings(ends) is { } meetings && (isAnywhere || meetings.Exists(e => e.Walk.HasPassed(hidden))) && Join(meetings, meetings.Max(e => e.Walk.BlockCount)) is { } met)
+		if (RegionEnd.FindMeetings(ends) is { } meetings)
 		{
-			return met;
+			if (!isAnywhere && !meetings.Exists(e => e.Walk.HasPassed(hidden)))
+			{
+				isElsewhere = true;
+			}
+			else if (Join(meetings, meetings.Max(e => e.Walk.BlockCount)) is { } met)
+			{
+				return met;
+			}
 		}
 		// Behind if (x != null), the next statement can check x again, although the walk knows that it is not null.
 		return ends.Exists(e => e.Walk.Effect > 0) ? Join([.. ends.Select(e => (e.Walk.Stops.FirstOrDefault(s => s.Block == e.Walk.Block && s.Effect == 0) ?? e.Walk, e.Value))], blockCount) : null;
@@ -393,19 +457,6 @@ internal sealed class RegionMatcher
 			return false;
 		}
 		return rules.CanPass(Target, arguments) && rules.CanCall(Target, Target.HasThis ? arguments[0] : null);
-	}
-
-	/// <summary>
-	/// The state of the first block at a position.
-	/// </summary>
-	private EffectRecorder Repeat(int end)
-	{
-		EffectRecorder recorder = EffectRecorder.Start(terms, block);
-		foreach (Effect effect in block.Effects.Take(end))
-		{
-			EffectRepetition.Repeat(recorder, effect, effect.Arguments);
-		}
-		return recorder;
 	}
 
 	private static bool AreAlike(Effect a, Effect b)

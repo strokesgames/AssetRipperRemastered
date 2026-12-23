@@ -239,7 +239,7 @@ internal sealed class InlinedCodeMatcher
 		{
 			return terms.Argument(0, method.Method.ArgumentTypes[0]);
 		}
-		Term[] objects = [.. Repeat(hidden.Effect).KnownNonNull.Where(t => rules.FindStaticType(t) == type).OrderBy(t => t.Id)];
+		Term[] objects = [.. search.GetState(terms, block, hidden.Effect).KnownNonNull.Where(t => rules.FindStaticType(t) == type).OrderBy(t => t.Id)];
 		return objects is [Term only] ? only : null;
 	}
 
@@ -248,8 +248,13 @@ internal sealed class InlinedCodeMatcher
 	/// </summary>
 	private InlinedCode? Try(ImmutableArray<Term> arguments, ImmutableArray<int> variables, int start)
 	{
-		EffectRecorder recorder = Repeat(start);
-		if (!CanCall(recorder, arguments) || Run(recorder, arguments, variables, out Term? value) is null)
+		EffectRecorder before = search.GetState(terms, block, start);
+		if (!CanCall(before, arguments))
+		{
+			return null;
+		}
+		EffectRecorder recorder = before.Clone();
+		if (Run(recorder, arguments, variables, out Term? value) is null)
 		{
 			return null;
 		}
@@ -309,7 +314,7 @@ internal sealed class InlinedCodeMatcher
 	{
 		Dictionary<int, InlinedCode> places = [];
 		int first = IsHere ? hidden.Effect : 0;
-		EffectRecorder before = Repeat(first);
+		EffectRecorder before = search.GetState(terms, block, first).Clone();
 		for (int position = first; position <= hidden.Effect; position++)
 		{
 			if (position > first)
@@ -472,19 +477,6 @@ internal sealed class InlinedCodeMatcher
 				_ => term.Arguments.All(Exists),
 			};
 		}
-	}
-
-	/// <summary>
-	/// The state of the block at a position.
-	/// </summary>
-	private EffectRecorder Repeat(int end)
-	{
-		EffectRecorder recorder = EffectRecorder.Start(terms, block);
-		foreach (Effect effect in block.Effects.Take(end))
-		{
-			EffectRepetition.Repeat(recorder, effect, effect.Arguments);
-		}
-		return recorder;
 	}
 
 	/// <summary>

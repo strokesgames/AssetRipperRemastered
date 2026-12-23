@@ -38,7 +38,11 @@ internal sealed class MathLibrary
 		{
 			return null;
 		}
-		return FindFunction(address) ?? (FindTargets(address) is (ulong first, ulong second) && FindFunction(first) is { } function && FindFunction(second) == function ? function : null);
+		if (Match(address, out byte[] code) is not { } fingerprint)
+		{
+			return null;
+		}
+		return fingerprint.Function ?? (FindTargets(address, code) is (ulong first, ulong second) && FindFunction(first) is { } function && FindFunction(second) == function ? function : null);
 	}
 
 	private NativeNumberFunction? FindFunction(ulong address)
@@ -49,12 +53,8 @@ internal sealed class MathLibrary
 	/// <summary>
 	/// The functions between which one that looks at the processor decides, or null if it does something else.
 	/// </summary>
-	private (ulong, ulong)? FindTargets(ulong address)
+	private static (ulong, ulong)? FindTargets(ulong address, byte[] code)
 	{
-		if (Match(address, out byte[] code) is not { Function: null })
-		{
-			return null;
-		}
 		List<ulong> targets = [];
 		Decoder decoder = CreateDecoder(code, address);
 		while (decoder.IP < address + (uint)code.Length)
@@ -78,15 +78,53 @@ internal sealed class MathLibrary
 		{
 			return null;
 		}
+		// Many functions start with the same bytes, but hardly any of them could also end where one of the library does.
+		HashSet<int>? ends = null;
+		string? hash = null;
 		foreach (MathFingerprint fingerprint in MathFingerprints.Find(BinaryPrimitives.ReadUInt16LittleEndian(start)))
 		{
-			code = new byte[fingerprint.Length];
-			if (image.TryRead(address, code) && GetHash(code, address) == fingerprint.Hash)
+			ends ??= FindEnds(address);
+			if (!ends.Contains(fingerprint.Length))
+			{
+				continue;
+			}
+			if (code.Length != fingerprint.Length)
+			{
+				code = new byte[fingerprint.Length];
+				hash = image.TryRead(address, code) ? GetHash(code, address) : null;
+			}
+			if (hash is not null && hash == fingerprint.Hash)
 			{
 				return fingerprint;
 			}
 		}
 		return null;
+	}
+
+	/// <summary>
+	/// The lengths that a function could have: behind each instruction after which the code does not have to go on.
+	/// </summary>
+	private HashSet<int> FindEnds(ulong address)
+	{
+		byte[] code = image.ReadAvailable(address, MathFingerprints.MaximumLength);
+		HashSet<int> ends = [];
+		bool isEnd = false;
+		Decoder decoder = CreateDecoder(code, address);
+		while (decoder.IP < address + (uint)code.Length)
+		{
+			Instruction instruction = decoder.Decode();
+			if (instruction.IsInvalid)
+			{
+				break;
+			}
+			// One function is filled up with empty instructions.
+			isEnd = instruction.FlowControl is not (FlowControl.Next or FlowControl.ConditionalBranch) || (isEnd && instruction.Mnemonic is Mnemonic.Nop);
+			if (isEnd)
+			{
+				ends.Add((int)(instruction.NextIP - address));
+			}
+		}
+		return ends;
 	}
 
 	/// <summary>

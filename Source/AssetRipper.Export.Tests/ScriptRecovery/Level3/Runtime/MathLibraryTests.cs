@@ -49,6 +49,22 @@ internal class MathLibraryTests
 	}
 
 	/// <summary>
+	/// The code can be right up to the last byte, but the library function would end there.
+	/// </summary>
+	[Test]
+	public async Task AFunctionHasToEndWhereTheOtherOneDoes()
+	{
+		image.AddFunction(20, c =>
+		{
+			c.roundsd(xmm0, xmm0, 10);
+			c.nop();
+			c.ret();
+		});
+
+		await Assert.That(Find(20)).IsNull();
+	}
+
+	/// <summary>
 	/// The runtime for new processors has two versions of each function and one that chooses.
 	/// </summary>
 	[Test]

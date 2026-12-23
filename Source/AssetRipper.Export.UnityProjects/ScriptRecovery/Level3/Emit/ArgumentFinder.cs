@@ -77,6 +77,16 @@ internal sealed class ArgumentFinder
 	}
 
 	/// <summary>
+	/// A finder that knows the same arguments, except that one of them is null.
+	/// </summary>
+	public ArgumentFinder CloneWithNull(int index)
+	{
+		ArgumentFinder clone = Clone();
+		clone.found[index] = terms.Constant(UInt128.Zero, 64);
+		return clone;
+	}
+
+	/// <summary>
 	/// Notes an argument that is known from elsewhere.
 	/// </summary>
 	public void Set(int index, Term argument)

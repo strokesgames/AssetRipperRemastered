@@ -25,6 +25,14 @@ internal sealed class BlockReads
 	}
 
 	/// <summary>
+	/// Adds the blocks of another search in the same method, whose result was used.
+	/// </summary>
+	public void Add(BlockReads other)
+	{
+		indices.UnionWith(other.indices);
+	}
+
+	/// <summary>
 	/// Whether nothing is different in another version of the method that the search has used.
 	/// </summary>
 	public bool AreSame(LiftedMethod other)

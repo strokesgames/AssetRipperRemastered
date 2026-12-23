@@ -89,6 +89,21 @@ internal sealed class CalleeMeaning
 	}
 
 	/// <summary>
+	/// Whether the way out of any block depends on an argument.
+	/// </summary>
+	public bool IsInCondition(int argument)
+	{
+		for (int i = 0; i < Method.Blocks.Length; i++)
+		{
+			if (Method.Blocks[i].Exit.Kind is BlockExitKind.Branch && (GetExitArguments(i) & GetArgumentBit(argument)) != 0)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/// <summary>
 	/// The bit of <see cref="GetExitArguments"/> for an argument.
 	/// </summary>
 	public static ulong GetArgumentBit(int index)
