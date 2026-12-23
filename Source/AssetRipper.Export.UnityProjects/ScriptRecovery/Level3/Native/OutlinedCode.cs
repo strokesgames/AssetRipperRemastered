@@ -57,14 +57,14 @@ internal sealed class OutlinedCode
 		while (visited.Add(address))
 		{
 			NativeBlock block = graph.GetBlock(address);
-			foreach (Instruction instruction in block.Instructions)
+			foreach (NativeInstruction instruction in block.Instructions)
 			{
 				if (instruction.FlowControl is FlowControl.Next)
 				{
 					Execute(state, instruction, function);
 				}
 			}
-			Instruction last = block.Last;
+			NativeInstruction last = block.Last;
 			switch (last.FlowControl)
 			{
 				case FlowControl.Next:
@@ -76,7 +76,7 @@ internal sealed class OutlinedCode
 				case FlowControl.ConditionalBranch when idioms.Resolve(state, last) is { Condition: null } resolution:
 					(address, state) = resolution.First;
 					break;
-				case FlowControl.Return when last.OpCount == 0 && state.GetStackPointer() == expected:
+				case FlowControl.Return when last.IsPlainReturn && state.GetStackPointer() == expected:
 					if (!isTailCall)
 					{
 						state.Write(state.Registers.StackPointer, terms.Add(state.Read(state.Registers.StackPointer), terms.Constant((UInt128)returnAddressSize, 64)));
@@ -89,13 +89,13 @@ internal sealed class OutlinedCode
 		throw Refuse(function);
 	}
 
-	private void Execute(NativeState state, in Instruction instruction, ulong function)
+	private void Execute(NativeState state, NativeInstruction instruction, ulong function)
 	{
-		if (instruction.HasLockPrefix || instruction.Mnemonic is Mnemonic.Div or Mnemonic.Idiv)
+		if (instruction.IsAtomic || instruction.IsDivision)
 		{
 			throw Refuse(function);
 		}
-		X86Semantics.Execute(terms, state, memory, instruction);
+		instruction.Execute(terms, state, memory);
 	}
 
 	private static StubException Refuse(ulong function)

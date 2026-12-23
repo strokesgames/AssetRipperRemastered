@@ -66,11 +66,11 @@ internal sealed class Outlines
 	/// <summary>
 	/// Whether an instruction can be in such a function: it calls nothing except for helpers that throw.
 	/// </summary>
-	private bool IsPossible(Instruction instruction)
+	private bool IsPossible(NativeInstruction instruction)
 	{
 		return instruction.FlowControl switch
 		{
-			FlowControl.Call => instruction.Op0Kind is OpKind.NearBranch64 && services.NeverReturns(instruction.NearBranchTarget),
+			FlowControl.Call => instruction.HasTarget && services.NeverReturns(instruction.NearBranchTarget),
 			FlowControl.IndirectCall or FlowControl.IndirectBranch => false,
 			_ => true,
 		};

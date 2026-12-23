@@ -134,6 +134,39 @@ internal class TypeTestLiftingTests
 	}
 
 	/// <summary>
+	/// <c>return (x as Unit).health;</c>, where a helper makes the test and the result is compared with null.
+	/// </summary>
+	[Test]
+	public async Task TheResultOfTheHelperCanBeChecked()
+	{
+		LiftedMethod lifted = Lift(Game.Int32, c =>
+		{
+			Label isNull = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.mov(__qword_ptr[rsp + 0x30], rcx);
+			harness.LoadMetadata(c, [Game.Unit]);
+			LifterHarness.LoadGlobal(c, rdx, harness.Binary.GetSlot(Game.Unit));
+			c.mov(rcx, __qword_ptr[rsp + 0x30]);
+			c.call(harness.Binary.GetHelper(HelperRole.IsInstance));
+			c.test(rax, rax);
+			c.je(isNull);
+			c.mov(eax, __dword_ptr[rax + 0x10]);
+			c.add(rsp, 0x28);
+			c.ret();
+			c.Label(ref isNull);
+			c.call(harness.Binary.GetHelper(HelperRole.ThrowNullReference));
+			c.int3();
+		});
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(lifted.Blocks.Length).IsEqualTo(1);
+			await Assert.That(lifted.Blocks[0].Effects.Select(e => e.Kind).SequenceEqual([EffectKind.NullCheck])).IsTrue();
+			await Assert.That(lifted.Blocks[0].Effects[0].Arguments[0]).IsSameReferenceAs(Terms.IfThenElse(Terms.IsInstance(Self, Game.Unit), Self, Terms.Null()));
+		}
+	}
+
+	/// <summary>
 	/// <c>return x is Unit;</c>, where the method asks the runtime about the two classes.
 	/// </summary>
 	[Test]

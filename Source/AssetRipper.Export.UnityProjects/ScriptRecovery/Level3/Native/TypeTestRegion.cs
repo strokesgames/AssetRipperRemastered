@@ -337,7 +337,7 @@ internal sealed class TypeTestRegion : INativeMemory
 					services.Clobber(terms, state, 0);
 					state.Write(state.Registers.Result, result);
 					break;
-				case FlowControl.Call when canCall && instruction.Op0Kind is OpKind.NearBranch64 && services.Helpers.Find(instruction.NearBranchTarget) is { Role: HelperRole.IsAssignableFrom }:
+				case FlowControl.Call when canCall && instruction.HasTarget && services.Helpers.Find(instruction.NearBranchTarget) is { Role: HelperRole.IsAssignableFrom }:
 					if (services.TryTestClass(terms, state) is not { } answer)
 					{
 						return false;

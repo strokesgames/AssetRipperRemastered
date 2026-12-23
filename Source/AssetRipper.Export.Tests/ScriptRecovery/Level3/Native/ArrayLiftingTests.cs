@@ -422,6 +422,49 @@ internal class ArrayLiftingTests
 	}
 
 	/// <summary>
+	/// <c>for (int i = 0; i &lt; target.Length; i++) { target[i] = 5; }</c>, where the machine code reads the length only once.
+	/// </summary>
+	[Test]
+	public async Task ALengthThatIsReadOnceIsStillTheLength()
+	{
+		ManagedType numbers = Game.Model.GetArrayType(Game.Int32);
+		ManagedMethod find = AddMethod("Find", numbers);
+		harness.Binary.AddMethod(find);
+		LiftedMethod lifted = Lift(AddMethod("Run", null, numbers), c =>
+		{
+			Label isNull = c.CreateLabel();
+			Label isOutside = c.CreateLabel();
+			Label isDone = c.CreateLabel();
+			Label next = c.CreateLabel();
+			c.sub(rsp, 0x28);
+			c.call(harness.Binary.GetAddress(find)!.Value);
+			c.mov(rcx, rax);
+			c.xor(eax, eax);
+			c.test(rcx, rcx);
+			c.je(isNull);
+			c.mov(edx, __dword_ptr[rcx + 0x18]);
+			c.Label(ref next);
+			c.cmp(eax, edx);
+			c.jge(isDone);
+			c.cmp(eax, edx);
+			c.jae(isOutside);
+			c.movsxd(r8, eax);
+			c.mov(__dword_ptr[rcx + r8 * 4 + 0x20], 5);
+			c.inc(eax);
+			c.jmp(next);
+			c.Label(ref isDone);
+			c.add(rsp, 0x28);
+			c.ret();
+			Throw(c, isNull, isOutside);
+		});
+
+		LiftedBlock body = lifted.Blocks.Single(b => b.Effects.Any(e => e.Kind is EffectKind.Store));
+		Term array = body.Parameters.Single(p => p.IsReference);
+		Term index = body.Parameters.Single(p => !p.IsReference);
+		await Assert.That(body.Effects[0].Arguments[0]).IsSameReferenceAs(Terms.IsOutOfRange(array, index));
+	}
+
+	/// <summary>
 	/// <c>for (int i = 0; i &lt; numbers.Length; i++) { numbers[i] = 5; }</c>, where the machine code counts with 64 bits.
 	/// </summary>
 	[Test]

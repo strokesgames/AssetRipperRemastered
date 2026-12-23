@@ -247,7 +247,52 @@ internal sealed class BlockJoin
 				}
 			}
 		}
+		RelateLengths();
 		parameters.RemoveAll(p => !parts.Any(k => Mentions(k.Value, p.Parameter.Symbol)));
+	}
+
+	/// <summary>
+	/// Finds places that hold the length of an array that is in another place. The length never changes, so the source has no variable
+	/// for it, but a compiler reads it only once.
+	/// </summary>
+	private void RelateLengths()
+	{
+		for (int i = 0; i < parts.Count; i++)
+		{
+			KnownPart part = parts[i];
+			if (FindParameter(part.Value) is not { } own || FindMeasured(own.Values[0]) is not { } measured)
+			{
+				continue;
+			}
+			foreach ((BlockParameter array, Term[] arrays) in parameters)
+			{
+				if (array.Symbol.IsReference && arrays[0] == measured
+					&& Enumerable.Range(0, ways.Length).All(w => own.Values[w] == Replace(own.Values[0], arrays[0], arrays[w])))
+				{
+					parts[i] = part with { Value = Extend(part.Value, own.Parameter.Symbol, Replace(own.Values[0], arrays[0], array.Symbol)) };
+					break;
+				}
+			}
+		}
+	}
+
+	/// <summary>
+	/// The array whose length a value is, or null.
+	/// </summary>
+	private static Term? FindMeasured(Term value)
+	{
+		while (value.Kind is TermKind.ZeroExtend or TermKind.SignExtend)
+		{
+			value = value.Arguments[0];
+		}
+		return value.Kind is TermKind.ArrayLength ? value.Arguments[0] : null;
+	}
+
+	private Term Replace(Term value, Term old, Term replacement)
+	{
+		Dictionary<Term, Term> replacements = [];
+		replacements.Add(old, replacement);
+		return terms.Substitute(value, replacements);
 	}
 
 	/// <summary>

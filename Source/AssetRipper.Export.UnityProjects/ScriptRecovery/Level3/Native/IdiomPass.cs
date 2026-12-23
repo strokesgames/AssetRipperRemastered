@@ -263,6 +263,10 @@ internal sealed class IdiomPass
 			case HelperRole.ThrowNullReference when ValueRules.TryGetZeroTest(condition, out Term? tested, out bool isZeroIfTrue) && isZeroIfTrue && tested.IsReference:
 				recorder.CheckNotNull(origin, tested);
 				break;
+			case HelperRole.ThrowNullReference when condition is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsInstance } isInstance] }:
+				// The result of a type test is null exactly if the object has another type.
+				recorder.CheckNotNull(origin, terms.IfThenElse(isInstance, isInstance.Arguments[0], terms.Null()));
+				break;
 			case HelperRole.ThrowDivideByZero:
 				recorder.ThrowIf(origin, condition, RuntimeException.DivideByZero);
 				break;
@@ -272,8 +276,8 @@ internal sealed class IdiomPass
 			case HelperRole.ThrowIndexOutOfRange:
 				recorder.ThrowIf(origin, condition, RuntimeException.IndexOutOfRange);
 				break;
-			case HelperRole.ThrowInvalidCast when condition is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsInstance, Tag: ManagedType type } isInstance] }:
-				recorder.CheckCast(origin, isInstance.Arguments[0], type);
+			case HelperRole.ThrowInvalidCast when condition is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsInstance, Tag: ManagedType type } isRight] }:
+				recorder.CheckCast(origin, isRight.Arguments[0], type);
 				break;
 			case HelperRole.ThrowInvalidCast when condition is { Kind: TermKind.Not, Arguments: [{ Kind: TermKind.IsBoxed }] }:
 				recorder.ThrowIf(origin, condition, RuntimeException.InvalidCast);
