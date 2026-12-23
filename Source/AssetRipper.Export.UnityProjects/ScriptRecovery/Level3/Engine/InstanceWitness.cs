@@ -39,29 +39,43 @@ internal static class InstanceWitness
 			return null;
 		}
 		TermTransfer terms = new(to.Terms);
+		// A value of a generic parameter can be a reference here and a structure there. Nothing but the value itself has a counterpart then.
+		Dictionary<Term, Term> others = [];
 		for (int i = 0; i < from.Method.ArgumentTypes.Length; i++)
 		{
-			terms.Set(from.Terms.Argument(i, from.Method.ArgumentTypes[i]), to.Terms.Argument(i, to.Method.ArgumentTypes[i]));
+			Set(from.Terms.Argument(i, from.Method.ArgumentTypes[i]), to.Terms.Argument(i, to.Method.ArgumentTypes[i]));
 		}
 		foreach ((LiftedBlock block, LiftedBlock other) in from.Blocks.Zip(to.Blocks))
 		{
-			if (block.Parameters.Length != other.Parameters.Length || block.Parameters.Zip(other.Parameters).Any(p => p.First.Width != p.Second.Width))
+			if (block.Parameters.Length != other.Parameters.Length || block.Parameters.Zip(other.Parameters).Any(p => p.First.Width != p.Second.Width && p.First.Type?.Parameter is null))
 			{
 				return null;
 			}
 			foreach ((Term parameter, Term otherParameter) in block.Parameters.Zip(other.Parameters))
 			{
-				terms.Set(parameter, otherParameter);
+				Set(parameter, otherParameter);
 			}
 		}
 		try
 		{
-			ImmutableArray<CutPoint> cutPoints = [.. witness.CutPoints.Select(c => c with { Locals = [.. c.Locals.Select(l => l with { Value = terms.Get(l.Value) })] })];
+			ImmutableArray<CutPoint> cutPoints = [.. witness.CutPoints.Select(c => c with { Locals = [.. c.Locals.Select(l => l with { Value = others.TryGetValue(l.Value, out Term? value) ? value : terms.Get(l.Value) })] })];
 			return new Witness(cutPoints, witness.Variables, witness.EmptyCalls, witness.InlinedCalls);
 		}
 		catch (StubException)
 		{
 			return null;
+		}
+
+		void Set(Term original, Term value)
+		{
+			if (original.Width == value.Width)
+			{
+				terms.Set(original, value);
+			}
+			else
+			{
+				others[original] = value;
+			}
 		}
 	}
 }

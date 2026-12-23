@@ -81,6 +81,33 @@ internal class PathConditionsTests
 		}
 	}
 
+	/// <summary>
+	/// On a path where <c>x is int</c> holds, <c>(int)x</c> cannot fail.
+	/// </summary>
+	[Test]
+	public async Task AnInstanceOfAValueTypeCanBeUnboxed()
+	{
+		SampleGame game = new();
+		Term value = terms.Argument(0, game.Model.ObjectType);
+		Term isInstance = terms.IsInstance(value, game.Int32);
+		Term isBoxed = terms.IsBoxed(value, game.Int32);
+		PathConditions isNumber = new(terms);
+		isNumber.Add(isInstance, true);
+		PathConditions isNone = new(terms);
+		isNone.Add(isInstance, false);
+		PathConditions hasUnderlying = new(terms);
+		hasUnderlying.Add(isBoxed, true);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(isNumber.Apply(isBoxed)).IsSameReferenceAs(terms.True);
+			await Assert.That(isNumber.IsNotNull(value)).IsTrue();
+			await Assert.That(isNumber.Apply(terms.IsBoxed(value, game.Boolean))).IsNotSameReferenceAs(terms.True).Because("it is another type");
+			await Assert.That(isNone.Apply(isBoxed).IsConstant).IsFalse().Because("it can be an enum");
+			await Assert.That(hasUnderlying.Apply(isInstance).IsConstant).IsFalse().Because("it can be an enum");
+		}
+	}
+
 	[Test]
 	public async Task EveryCombinationOfBranchesIsVisitedOnce()
 	{

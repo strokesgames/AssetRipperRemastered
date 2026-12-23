@@ -1,3 +1,4 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 
 namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
@@ -86,8 +87,16 @@ internal sealed class PathConditions
 			case TermKind.Equal when value && condition.Arguments[1].IsConstant:
 				replacements[condition.Arguments[0]] = condition.Arguments[1];
 				break;
-			case TermKind.IsInstance when value && terms.IsZero(condition.Arguments[0]) is { IsConstant: false } isNull:
-				replacements[isNull] = terms.False;
+			case TermKind.IsInstance when value:
+				if (terms.IsZero(condition.Arguments[0]) is { IsConstant: false } isNull)
+				{
+					replacements[isNull] = terms.False;
+				}
+				if (condition.Tag is ManagedType { IsValueType: true, IsNullable: false } type)
+				{
+					// Such an object can be unboxed. It is not the other way round, because an enum can be unboxed to its underlying type.
+					replacements[terms.IsBoxed(condition.Arguments[0], type)] = terms.True;
+				}
 				break;
 		}
 		replacements[condition] = value ? terms.True : terms.False;

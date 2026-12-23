@@ -1,7 +1,10 @@
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
+using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
+using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Runtime;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
@@ -87,6 +90,24 @@ internal class GenericInstanceTests
 	}
 
 	/// <summary>
+	/// A body with nicer loops has other blocks than the machine code, so it can be right and still not fit another instance.
+	/// </summary>
+	[Test]
+	public async Task ABodyWithChangedLoopsHasAPlainOneForTheOtherInstances()
+	{
+		Parts parts = new(new GenericInstances(shared, [numbers], null, false));
+		parts.HasChangedLoops = true;
+		RecoveryOutcome outcome = Recover(parts);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(outcome.IsRecovered).IsTrue();
+			await Assert.That(outcome.Body!.HasChangedLoops).IsFalse();
+			await Assert.That(parts.Checked.SequenceEqual([shared, numbers, shared, numbers])).IsTrue();
+		}
+	}
+
+	/// <summary>
 	/// The code for all types is often not understood. That only matters if the game can run it.
 	/// </summary>
 	[Test]
@@ -144,6 +165,34 @@ internal class GenericInstanceTests
 		}
 	}
 
+	/// <summary>
+	/// A local can hold an argument of the type of the parameter, which is a reference in one instance and a structure in another.
+	/// </summary>
+	[Test]
+	public async Task AWitnessCanNameAValueOfTheParameter()
+	{
+		TypeDefinition box = get.Definition.DeclaringType!;
+		MethodDefinition put = box.AddMethod("Put", MethodAttributes.Public, game.Scripts.CorLibTypeFactory.Void, new GenericParameterSignature(GenericParameterType.Type, 0));
+		ManagedMethod original = GetInstance(shared.Owner);
+		ManagedMethod other = GetInstance(game.Model.GetInstance(box, [game.Point]));
+		LiftedMethod from = CreateLoop(original, 64);
+		LiftedMethod to = CreateLoop(other, 64);
+		Term value = from.Terms.Argument(1, original.ArgumentTypes[1]);
+		Witness simple = new([new CutPoint(0, 0, []), new CutPoint(1, 4, [new LocalBinding(0, value)])], [], []);
+		Witness computed = new([new CutPoint(0, 0, []), new CutPoint(1, 4, [new LocalBinding(0, from.Terms.ZeroExtend(from.Terms.IsZero(value), 32))])], [], []);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(InstanceWitness.Transfer(simple, from, to)!.CutPoints[1].Locals[0].Value).IsSameReferenceAs(to.Terms.Argument(1, game.Point));
+			await Assert.That(InstanceWitness.Transfer(computed, from, to)).IsNull().Because("a structure is not null");
+		}
+
+		ManagedMethod GetInstance(ManagedType owner)
+		{
+			return game.Model.GetManagedMethod(owner, put, []);
+		}
+	}
+
 	private static LiftedMethod CreateLoop(ManagedMethod method, int width)
 	{
 		TermFactory terms = new(EngineLimits.Default);
@@ -171,6 +220,11 @@ internal class GenericInstanceTests
 		public (ManagedMethod Original, ManagedMethod Instance)? RefusedPair { get; set; }
 
 		public ManagedMethod? NotUnderstood { get; set; }
+
+		/// <summary>
+		/// Whether the first body has changed loops, which only fits the instance that it comes from.
+		/// </summary>
+		public bool HasChangedLoops { get; set; }
 
 		public List<ManagedMethod> Generated { get; } = [];
 
@@ -218,7 +272,7 @@ internal class GenericInstanceTests
 			Generated.Add(method.Method);
 			CilMethodBody body = new();
 			body.Instructions.Add(CilOpCodes.Ret);
-			return new GeneratedBody(body, new Witness([new CutPoint(0, 0, [])], [], []));
+			return new GeneratedBody(body, new Witness([new CutPoint(0, 0, [])], [], []), HasChangedLoops && !isPlain);
 		}
 
 		public CheckResult Check(LiftedMethod method, GeneratedBody body)
@@ -230,7 +284,7 @@ internal class GenericInstanceTests
 		public CheckResult CheckInstance(LiftedMethod instance, LiftedMethod original, GeneratedBody body)
 		{
 			CheckResult result = Check(instance, body);
-			return RefusedPair == (original.Method, instance.Method) ? CheckResult.Rejected(ProofObligation.SameEffects, "a call is missing") : result;
+			return RefusedPair == (original.Method, instance.Method) || body.HasChangedLoops ? CheckResult.Rejected(ProofObligation.SameEffects, "a call is missing") : result;
 		}
 	}
 }

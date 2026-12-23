@@ -87,15 +87,12 @@ internal sealed class NativeBodyEngine
 		{
 			lifted = Lift(method);
 			GeneratedBody body = generator.Generate(lifted);
-			CheckResult result = checker.Check(lifted, body);
+			CheckResult result = CheckAll(lifted, body, instances);
 			if (!result.IsAccepted && body.HasChangedLoops)
 			{
+				// Other blocks than in the machine code are also in the way of a comparison with the other instances.
 				body = generator.Generate(lifted, true);
-				result = checker.Check(lifted, body);
-			}
-			if (instances is not null && result.IsAccepted)
-			{
-				result = CheckOthers(instances, lifted, body);
+				result = CheckAll(lifted, body, instances);
 			}
 			return result.IsAccepted
 				? RecoveryOutcome.Recovered(body, [.. lifted.Blocks.SelectMany(b => b.Effects).Where(e => e.Kind is EffectKind.Call or EffectKind.VirtualCall).Select(e => e.Evidence)])
@@ -110,6 +107,12 @@ internal sealed class NativeBodyEngine
 			// A mistake in one part must cost one method and not the export. The message could differ between runs, the type cannot.
 			return RecoveryOutcome.Stub(StubReason.InternalError, exception.GetType().Name, lifted);
 		}
+	}
+
+	private CheckResult CheckAll(LiftedMethod lifted, GeneratedBody body, GenericInstances? instances)
+	{
+		CheckResult result = checker.Check(lifted, body);
+		return instances is not null && result.IsAccepted ? CheckOthers(instances, lifted, body) : result;
 	}
 
 	/// <summary>
