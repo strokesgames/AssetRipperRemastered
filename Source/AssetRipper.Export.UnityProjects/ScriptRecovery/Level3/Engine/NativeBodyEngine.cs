@@ -86,15 +86,15 @@ internal sealed class NativeBodyEngine
 			lifted = lifter.Lift(method);
 			LiftedMethod plan = lifted;
 			GeneratedBody body = Generate(ref lifted, ref plan);
-			CheckResult result = CheckAll(lifted, body, instances);
+			CheckResult result = CheckAll(lifted, body, instances, out bool isForKnownInstances);
 			if (!result.IsAccepted && body.HasChangedLoops)
 			{
 				// Other blocks than in the machine code are also in the way of a comparison with the other instances.
 				body = generator.Generate(plan, true);
-				result = CheckAll(lifted, body, instances);
+				result = CheckAll(lifted, body, instances, out isForKnownInstances);
 			}
 			return result.IsAccepted
-				? RecoveryOutcome.Recovered(body, [.. lifted.Blocks.SelectMany(b => b.Effects).Where(e => e.Kind is EffectKind.Call or EffectKind.VirtualCall).Select(e => e.Evidence)])
+				? RecoveryOutcome.Recovered(body, [.. lifted.Blocks.SelectMany(b => b.Effects).Where(e => e.Kind is EffectKind.Call or EffectKind.VirtualCall).Select(e => e.Evidence)], isForKnownInstances)
 				: RecoveryOutcome.Stub(StubReason.ProofFailed, ProofObligations.GetText(result.Obligation), lifted);
 		}
 		catch (StubException exception)
@@ -143,10 +143,11 @@ internal sealed class NativeBodyEngine
 		return extended is null || LiftedMethodValidator.HasSameHandlers(lifted, extended) ? extended : throw new StubException(StubReason.InternalError, "lost exception handler");
 	}
 
-	private CheckResult CheckAll(LiftedMethod lifted, GeneratedBody body, GenericInstances? instances)
+	private CheckResult CheckAll(LiftedMethod lifted, GeneratedBody body, GenericInstances? instances, out bool isForKnownInstances)
 	{
+		isForKnownInstances = false;
 		CheckResult result = checker.Check(lifted, body);
-		return instances is not null && result.IsAccepted ? CheckOthers(instances, lifted, body) : result;
+		return instances is not null && result.IsAccepted ? CheckOthers(instances, lifted, body, out isForKnownInstances) : result;
 	}
 
 	/// <summary>
@@ -201,8 +202,10 @@ internal sealed class NativeBodyEngine
 	/// <param name="instances">The instances.</param>
 	/// <param name="first">The one that the body was generated from and compared with.</param>
 	/// <param name="body">The body.</param>
-	private CheckResult CheckOthers(GenericInstances instances, LiftedMethod first, GeneratedBody body)
+	/// <param name="isForKnownInstances">Whether the body is accepted although the code for all types is not understood.</param>
+	private CheckResult CheckOthers(GenericInstances instances, LiftedMethod first, GeneratedBody body, out bool isForKnownInstances)
 	{
+		isForKnownInstances = false;
 		foreach (ManagedMethod instance in instances.ForReferences is { } shared && !IsSameCode(shared) ? instances.ForValues.Insert(0, shared) : instances.ForValues)
 		{
 			if (Check(instance) is { IsAccepted: false } refusal)
@@ -217,10 +220,12 @@ internal sealed class NativeBodyEngine
 		try
 		{
 			CheckResult result = Check(forAll);
-			return result.Obligation is ProofObligation.KnownInstructions && !instances.IsForAllTypesNamed ? CheckResult.Accepted : result;
+			isForKnownInstances = result.Obligation is ProofObligation.KnownInstructions && !instances.IsForAllTypesNamed;
+			return isForKnownInstances ? CheckResult.Accepted : result;
 		}
 		catch (StubException exception) when (!instances.IsForAllTypesNamed && exception.Reason is not StubReason.InternalError && !StubReasons.IsLimit(exception.Reason))
 		{
+			isForKnownInstances = true;
 			return CheckResult.Accepted;
 		}
 

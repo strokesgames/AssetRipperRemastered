@@ -45,6 +45,12 @@ internal sealed class RecoveryOutcome
 	[MemberNotNullWhen(true, nameof(Body))]
 	public bool IsRecovered => Body is not null;
 
+	/// <summary>
+	/// Whether the body is generic and the machine code for all types is not understood. The body is right for every instance that the game
+	/// names, and nothing is known about others.
+	/// </summary>
+	public bool IsForKnownInstances { get; private init; }
+
 	private RecoveryOutcome(GeneratedBody? body, ImmutableArray<CalleeEvidence> callees, StubReason reason, string? detail, LiftedMethod? lifted)
 	{
 		Body = body;
@@ -57,9 +63,12 @@ internal sealed class RecoveryOutcome
 	/// <summary>
 	/// A body the checker accepted.
 	/// </summary>
-	public static RecoveryOutcome Recovered(GeneratedBody body, ImmutableArray<CalleeEvidence> callees)
+	/// <param name="body">The body.</param>
+	/// <param name="callees">See <see cref="Callees"/>.</param>
+	/// <param name="isForKnownInstances">See <see cref="IsForKnownInstances"/>.</param>
+	public static RecoveryOutcome Recovered(GeneratedBody body, ImmutableArray<CalleeEvidence> callees, bool isForKnownInstances = false)
 	{
-		return new RecoveryOutcome(body, callees, default, null, null);
+		return new RecoveryOutcome(body, callees, default, null, null) { IsForKnownInstances = isForKnownInstances };
 	}
 
 	/// <summary>

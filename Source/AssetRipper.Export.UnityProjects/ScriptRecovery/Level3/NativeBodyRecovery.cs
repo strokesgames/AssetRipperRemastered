@@ -29,6 +29,11 @@ internal sealed class NativeBodyRecovery
 	/// </summary>
 	public const string EnginePattern = "proven translation of the machine code";
 
+	/// <summary>
+	/// The pattern of generic bodies whose code for all types is not understood, see <see cref="RecoveryOutcome.IsForKnownInstances"/>.
+	/// </summary>
+	public const string InstancePattern = "proven translation of the machine code for all instances that the game names";
+
 	private const string UnreadableBinary = "unreadable binary";
 
 	private readonly Func<MethodDefinition, MethodAnalysisContext, NativeMethodRecovery.Result> match;
@@ -118,7 +123,7 @@ internal sealed class NativeBodyRecovery
 			{
 				report.CalleesFound([.. outcome.Callees.Where(e => e is not CalleeEvidence.None).Select(e => e.ToString())]);
 			}
-			return EnginePattern;
+			return outcome.IsForKnownInstances ? InstancePattern : EnginePattern;
 		}
 		if (outcome is { Lifted: null })
 		{

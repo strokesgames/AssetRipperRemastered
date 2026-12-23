@@ -116,6 +116,8 @@ internal class GenericInstanceTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(RecoverWithUnknown(unknown, false).IsRecovered).IsTrue();
+			await Assert.That(RecoverWithUnknown(unknown, false).IsForKnownInstances).IsTrue().Because("the report has to say so");
+			await Assert.That(Recover(new Parts(new GenericInstances(shared, [numbers], unknown, false))).IsForKnownInstances).IsFalse();
 			await Assert.That(RecoverWithUnknown(unknown, true).Reason).IsEqualTo(StubReason.UnknownTypeLayout).Because("something in the game runs it");
 			await Assert.That(RecoverWithUnknown(numbers, false).Reason).IsEqualTo(StubReason.UnknownTypeLayout).Because("that is the code for numbers");
 			await Assert.That(RecoverWithUnknown(shared, false).Reason).IsEqualTo(StubReason.UnknownTypeLayout);
