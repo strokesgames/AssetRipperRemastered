@@ -1,5 +1,6 @@
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
+using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
 using AsmResolver.PE.DotNet.Metadata.Tables;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
@@ -414,6 +415,33 @@ internal class InlinedCallTests
 		fixture.Define(bank, "GetMoney", Public, Game.Int32, [], (t, r) => Load(r, t, t.Argument(0, bank), gold));
 
 		await Assert.That(FindReasonToReadGold()).IsEqualTo(StubReason.InaccessibleMember);
+	}
+
+	/// <summary>
+	/// Two properties that return the same field have the same value, so it does not matter which one is read.
+	/// </summary>
+	[Test]
+	[Arguments("gold", "return P_0.Gold;")]
+	[Arguments("silver", "return P_0.Gold;")]
+	public async Task TwoPropertiesWithTheSameValueAreAsGoodAsOne(string other, string expected)
+	{
+		AddProperty("Gold", gold);
+		AddProperty("Money", other == "gold" ? gold : silver);
+		string source = fixture.Print(fixture.AddMethod("Run", Game.Int32, bank), (t, r) =>
+		{
+			r.CheckNotNull(0, Bank(t));
+			return Load(r, t, Bank(t), gold);
+		});
+
+		await Assert.That(source).IsEqualTo(expected);
+
+		void AddProperty(string name, ManagedField field)
+		{
+			ManagedMethod getter = fixture.Define(bank, $"get_{name}", Public | MethodAttributes.SpecialName, Game.Int32, [], (t, r) => Load(r, t, t.Argument(0, bank), field));
+			PropertyDefinition property = new(name, PropertyAttributes.None, PropertySignature.CreateInstance(getter.Definition.Signature!.ReturnType));
+			property.Semantics.Add(new MethodSemantics(getter.Definition, MethodSemanticsAttributes.Getter));
+			bank.Definition!.Properties.Add(property);
+		}
 	}
 
 	[Test]

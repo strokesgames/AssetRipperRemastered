@@ -249,9 +249,22 @@ internal sealed class InlinedCallFinder
 			}
 			int order = found.CompareTo(best);
 			best = order > 0 ? found : best;
-			isAmbiguous = order == 0 || (order < 0 && isAmbiguous);
+			isAmbiguous = order == 0 ? isAmbiguous || !AreSameProperty(best!.Callee, found.Callee) : order < 0 && isAmbiguous;
 		}
 		return isAmbiguous && !InliningOrder.IsInLibrary(hidden.Owner) ? null : best;
+	}
+
+	/// <summary>
+	/// Whether two methods are getters of properties that always have the same value, as <c>isReady</c> and <c>initialized</c> that both return
+	/// one field. It makes no difference then which one the source uses, and the first one is taken.
+	/// </summary>
+	private static bool AreSameProperty(CalleeMeaning first, CalleeMeaning second)
+	{
+		return first.Method is { Method: { } a, Blocks: [{ Effects.IsEmpty: true, Exit: { Kind: BlockExitKind.Return, Value: { } value } }] }
+			&& second.Method is { Method: { } b, Blocks: [{ Effects.IsEmpty: true, Exit: { Kind: BlockExitKind.Return, Value: { } other } }] }
+			&& a.Definition.IsGetMethod && b.Definition.IsGetMethod
+			&& a.ReturnType == b.ReturnType && a.ArgumentTypes.SequenceEqual(b.ArgumentTypes)
+			&& value.ToString() == other.ToString();
 	}
 
 	private IEnumerable<CalleeMeaning> FindCandidates(LiftedMethod method, HiddenMember hidden)
@@ -286,7 +299,7 @@ internal sealed class InlinedCallFinder
 			}
 			int order = found.CompareTo(best);
 			best = order > 0 ? found : best;
-			isAmbiguous = order == 0 || (order < 0 && isAmbiguous);
+			isAmbiguous = order == 0 ? isAmbiguous || !AreSameProperty(best!.Callee, found.Callee) : order < 0 && isAmbiguous;
 		}
 		return isAmbiguous && !InliningOrder.IsInLibrary(hidden.Owner) ? null : best;
 	}
