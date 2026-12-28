@@ -257,7 +257,7 @@ public class BaseManager : IAssemblyManager
 
 		foreach (ModuleDefinition module in definition.Modules)
 		{
-			TypeDefinition? type = module.GetType(@namespace, name);
+			TypeDefinition? type = module.GetType(@namespace, name) ?? NestedTypes.Find(module, @namespace, name);
 			if (type != null)
 			{
 				return type;
