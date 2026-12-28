@@ -151,6 +151,30 @@ internal class CoreClrExportTests
 		}
 	}
 
+	[Test]
+	[Arguments("6000.3.30f1", true)]
+	[Arguments("6000.4.12f1", true)]
+	[Arguments("6000.5.0a1", false)]
+	[Arguments("6000.5.3f1", false)]
+	[Arguments("6000.6.0b1", false)]
+	public async Task OnlyTheVRModuleIsLeftOutFromUnity6000_5On(string text, bool hasModule)
+	{
+		UnityVersion version = UnityVersion.Parse(text);
+		Dictionary<string, string> expected = PackageManifest.CreateDefault(version).Dependencies;
+		if (!hasModule)
+		{
+			expected.Remove("com.unity.modules.vr");
+		}
+
+		string[] modules = ExportManifest(version).Keys.Order(StringComparer.Ordinal).ToArray();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(modules.Contains("com.unity.modules.vr")).IsEqualTo(hasModule).Because("Unity does not open a project that lists a module it does not have");
+			await Assert.That(modules).IsEquivalentTo(expected.Keys.Order(StringComparer.Ordinal).ToArray());
+		}
+	}
+
 	private static Dictionary<string, string> ExportManifest(UnityVersion version)
 	{
 		VirtualFileSystem fileSystem = new();
