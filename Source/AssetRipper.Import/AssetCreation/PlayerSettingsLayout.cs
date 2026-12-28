@@ -22,9 +22,8 @@ namespace AssetRipper.Import.AssetCreation;
 /// <c>androidVulkanDenyFilterList</c>: 6000.0 to 6000.2 players list that field name next to those two fields, and
 /// 6000.3 and later players, which no longer contain the name, have the same four extra bytes in the same range. Without them, every later field is read four bytes early: on Unity
 /// 6000.3 and later the real <c>allowedHttpConnections</c> is left over at the end of the object.</item>
-/// <item>Unity 6000.3 releases newer than 6000.3.20f1, the newest 6000.3 layout in the trees, store the iOS thermal state
-/// settings after <c>preserveFramebufferAlpha</c>, which the trees only have from 6000.5 on. Releases of other minor
-/// versions that are newer than the trees try these settings too.</item>
+/// <item>Some releases store the iOS thermal state settings after <c>preserveFramebufferAlpha</c>. The trees have them from
+/// 6000.3.21 and from 6000.5 on. Releases of other minor versions that are newer than the trees try these settings too.</item>
 /// </list>
 /// A corrected layout is used only when it reads the object to its last byte. Otherwise the default handling applies.
 /// </remarks>

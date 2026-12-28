@@ -20,7 +20,9 @@ internal class MorphTargetCountsTests
 		IPrimitiveBuilder skin = AddTriangle(mesh, "Skin", 0);
 		AddTriangle(mesh, "Hair", 5);
 		skin.SetVertexDelta(0, 0, new VertexGeometryDelta(new Vector3(0, 0, 0.5f), Vector3.Zero, Vector3.Zero), default);
-		int[] before = Write(mesh).Select(primitive => primitive.MorphTargetsCount).ToArray();
+
+		// The library refuses the mesh before, because glTF wants the same number of blend shapes in every primitive.
+		await Assert.That(() => Write(mesh)).Throws<ArgumentException>();
 
 		bool hasTargets = MorphTargetCounts.TryEqualize(mesh, 3);
 
@@ -28,7 +30,6 @@ internal class MorphTargetCountsTests
 		using (Assert.Multiple())
 		{
 			await Assert.That(hasTargets).IsTrue();
-			await Assert.That(string.Join(' ', before)).IsEqualTo("1 0").Because("this is what glTF forbids");
 			await Assert.That(string.Join(' ', primitives.Select(primitive => primitive.MorphTargetsCount))).IsEqualTo("3 3");
 			await Assert.That(GetDeltas(primitives[0], 0)).IsEqualTo("0.5 0 0").Because("the delta of the first vertex stays");
 			await Assert.That(GetDeltas(primitives[0], 2)).IsEqualTo("0 0 0");

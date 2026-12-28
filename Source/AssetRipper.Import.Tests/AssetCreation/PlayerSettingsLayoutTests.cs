@@ -4,9 +4,11 @@ using AssetRipper.Assets.Metadata;
 using AssetRipper.Import.AssetCreation;
 using AssetRipper.Import.Structure.Assembly.Managers;
 using AssetRipper.Import.Structure.Assembly.Serializable;
+using AssetRipper.Import.Structure.Assembly.TypeTrees;
 using AssetRipper.IO.Files;
 using AssetRipper.IO.Files.SerializedFiles;
 using AssetRipper.Primitives;
+using AssetRipper.SourceGenerated;
 using AssetRipper.SourceGenerated.Extensions;
 
 namespace AssetRipper.Import.Tests.AssetCreation;
@@ -161,19 +163,18 @@ internal class PlayerSettingsLayoutTests
 		}
 	}
 
+	/// <summary>
+	/// The trees have the iOS thermal state settings in the releases of 6000.3 that store them, so nothing is guessed there anymore.
+	/// </summary>
 	[Test]
-	public async Task NewerUnity6000_3PlayerSettingsWithoutThermalStateSettingsIsStillRead()
+	[Arguments("6000.3.20f1", false)]
+	[Arguments("6000.3.21f1", true)]
+	[Arguments("6000.3.24f1", true)]
+	public async Task TheTreesKnowWhichReleasesHaveTheThermalStateSettings(string version, bool expected)
 	{
-		byte[] data = Splice(PlayerSettingsFixtures.Unity6000_3_1, (MetalUseMetalDisplayLinkOffset, 0, MetalUseMetalDisplayLink));
+		await Assert.That(TypeTreeNodeStruct.TryMakeFromTpk((ClassIDType)129, UnityVersion.Parse(version), out TypeTreeNodeStruct release, out _)).IsTrue();
 
-		PlayerSettingsValues values = Read(Unity6000_3_24, data);
-		using (Assert.Multiple())
-		{
-			await Assert.That(values.HasEditorThermalStateSettings).IsFalse()
-				.Because("the thermal state settings are only used when the data has them");
-			await Assert.That(values.ProductName).IsEqualTo("RecoveryCorpus");
-			await Assert.That(values.AllowedHttpConnections).IsEqualTo(3);
-		}
+		await Assert.That(Enumerable.Range(0, release.Count).Any(i => release[i].Name == "adjustIOSFPSUsingThermalState")).IsEqualTo(expected);
 	}
 
 	[Test]
