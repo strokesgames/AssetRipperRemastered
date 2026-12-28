@@ -95,7 +95,7 @@ internal static class PlayerSettingsLayout
 	/// Whether <paramref name="version"/> is newer than every release of its minor version in the embedded type trees.
 	/// </summary>
 	/// <remarks>
-	/// Unity added the iOS thermal state settings to 6000.3 after 6000.3.20f1, the newest 6000.3 release in the trees:
+	/// Unity added the iOS thermal state settings to 6000.3 after 6000.3.20f1:
 	/// they were verified in 6000.3.24f1, 6000.3.26f1 and 6000.3.28f1 players and are absent in 6000.3.18f1 players.
 	/// Other minor versions whose trees lack the settings, such as 6000.4, may have received them in a later release in
 	/// the same way. So the settings are tried for every release that is newer than the trees of its minor version, and

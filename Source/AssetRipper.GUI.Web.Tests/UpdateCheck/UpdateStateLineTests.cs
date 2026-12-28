@@ -42,7 +42,7 @@ internal class UpdateStateLineTests
 	public async Task NothingIsWrittenAndNoCheckIsStartedBeforeTheResult()
 	{
 		FakeHttpMessageHandler handler = FakeHttpMessageHandler.Answering("[]", HttpStatusCode.OK);
-		UpdateCheckService service = CreateService(Newest, true, handler);
+		UpdateCheckService service = CreateService(Newest, () => true, handler);
 
 		string html = Write(service);
 		await service.Completion;
@@ -55,22 +55,34 @@ internal class UpdateStateLineTests
 	}
 
 	[Test]
-	public async Task NothingIsWrittenWhenTheCheckIsOff()
+	public async Task TheLineDisappearsWhenTheCheckIsTurnedOffAfterwards()
 	{
-		await Assert.That(Write(CreateService(Newest, false, FakeHttpMessageHandler.Answering("[]")))).IsEmpty();
+		bool enabled = true;
+		UpdateCheckService service = CreateService(Newest, () => enabled, FakeHttpMessageHandler.Answering(ReleaseListJson.Of(new Entry($"v{Newest}"))));
+		service.EnsureStarted();
+		await service.Completion;
+		string on = Write(service);
+		enabled = false;
+		string off = Write(service);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(on).Contains(Newest);
+			await Assert.That(off).IsEmpty();
+		}
 	}
 
 	private static async Task<string> WriteAfterCheck(string runningVersion, FakeHttpMessageHandler handler)
 	{
-		UpdateCheckService service = CreateService(runningVersion, true, handler);
+		UpdateCheckService service = CreateService(runningVersion, () => true, handler);
 		service.EnsureStarted();
 		await service.Completion;
 		return Write(service);
 	}
 
-	private static UpdateCheckService CreateService(string runningVersion, bool enabled, FakeHttpMessageHandler handler)
+	private static UpdateCheckService CreateService(string runningVersion, Func<bool> isEnabled, FakeHttpMessageHandler handler)
 	{
-		return new(runningVersion, () => enabled, () => handler, TimeSpan.FromSeconds(30));
+		return new(runningVersion, isEnabled, () => handler, TimeSpan.FromSeconds(30));
 	}
 
 	private static string Write(UpdateCheckService service)

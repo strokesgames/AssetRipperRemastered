@@ -60,7 +60,10 @@ internal class PlayerSettingsLayoutTests
 	private const int EnableDirectStorageOffset = 720;
 
 	private static readonly UnityVersion Unity6000_0_79 = new(6000, 0, 79, UnityVersionType.Final, 1);
-	private static readonly UnityVersion Unity6000_0_81 = new(6000, 0, 81, UnityVersionType.Final, 1);
+	/// <summary>
+	/// A release of 6000.0 that the type trees will not reach, so it always counts as newer than them.
+	/// </summary>
+	private static readonly UnityVersion Unity6000_0_999 = new(6000, 0, 999, UnityVersionType.Final, 1);
 	private static readonly UnityVersion Unity6000_3_1 = new(6000, 3, 1, UnityVersionType.Final, 1);
 	private static readonly UnityVersion Unity6000_3_24 = new(6000, 3, 24, UnityVersionType.Final, 1);
 	private static readonly UnityVersion Unity6000_3_28 = new(6000, 3, 28, UnityVersionType.Final, 1);
@@ -222,7 +225,7 @@ internal class PlayerSettingsLayoutTests
 	[Test]
 	public async Task NewerUnity6000_0PlayerSettingsWithoutThermalStateSettingsIsStillRead()
 	{
-		PlayerSettingsValues values = Read(Unity6000_0_81, PlayerSettingsFixtures.Unity6000_0_79);
+		PlayerSettingsValues values = Read(Unity6000_0_999, PlayerSettingsFixtures.Unity6000_0_79);
 		using (Assert.Multiple())
 		{
 			await Assert.That(values.HasEditorThermalStateSettings).IsFalse()
