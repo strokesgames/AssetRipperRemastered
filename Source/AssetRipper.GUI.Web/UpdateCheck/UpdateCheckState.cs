@@ -25,7 +25,7 @@ public enum UpdateCheckState
 	/// </summary>
 	UpdateAvailable,
 	/// <summary>
-	/// The check could not be completed, for example because the computer is offline. Nothing is shown.
+	/// The check could not be completed, for example because the computer is offline. Only the settings page mentions it.
 	/// </summary>
 	Failed,
 }

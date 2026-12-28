@@ -345,6 +345,8 @@
     "update_available_dismiss": "Dismiss",
     "update_available_download": "Download",
     "update_available_message": "A newer version of AssetRipperRemastered is available: {0}. You are using {1}.",
+    "update_check_failed": "Could not check for a newer version. The log has the reason.",
+    "update_up_to_date": "You are using the newest version: {0}.",
     "vertex_count": "Vertex Count",
     "view_loaded_files": "View Loaded Files",
     "warning_this_directory_is_not_empty_all_content_will_be_deleted": "Warning: this directory is not empty. All content will be deleted.",

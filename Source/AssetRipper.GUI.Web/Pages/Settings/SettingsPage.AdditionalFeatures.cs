@@ -1,3 +1,5 @@
+using AssetRipper.GUI.Web.UpdateCheck;
+
 namespace AssetRipper.GUI.Web.Pages.Settings;
 
 /// <summary>
@@ -175,8 +177,34 @@ partial class SettingsPage
 				{
 					WriteCheckBoxForCheckForUpdates(writer, Localization.CheckForUpdates);
 					WriteDescription(writer, Localization.CheckForUpdatesDescription);
+					WriteUpdateState(writer);
 				}
 			}
+		}
+	}
+
+	/// <summary>
+	/// Writes how the update check of this run ended. Without this line, an up-to-date program shows nothing that tells the check exists.
+	/// </summary>
+	private static void WriteUpdateState(TextWriter writer)
+	{
+		UpdateCheckService service = UpdateCheckService.Shared;
+		// Only a finished result is read here, because asking for the status would start the check.
+		if (!service.IsEnabled || service.Result is not { } result)
+		{
+			return;
+		}
+		UpdateStatus status = UpdateStatus.FromResult(result);
+		string? text = status.State switch
+		{
+			UpdateCheckState.UpToDate when status.CurrentVersion is not null => Localization.UpdateUpToDate.Replace("{0}", status.CurrentVersion, StringComparison.Ordinal),
+			UpdateCheckState.UpdateAvailable => status.Message,
+			UpdateCheckState.Failed => Localization.UpdateCheckFailed,
+			_ => null,
+		};
+		if (text is not null)
+		{
+			WriteDescription(writer, text);
 		}
 	}
 
