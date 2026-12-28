@@ -4,6 +4,8 @@ When AssetRipperRemastered starts, it asks GitHub for the newest AssetRipperRema
 
 > A newer version of AssetRipperRemastered is available: 2.0.0-remastered.2. You are using 2.0.0-remastered.1. **Download**
 
+The Additional Features tab of the settings page has a line about the outcome below the setting: that the newest version is running, that there is a newer one, or that the check failed. It is there once the check has finished.
+
 "Download" opens the release page on GitHub in a new tab. The close button hides the bar until the browser tab is closed. In headless mode the same news is one line in the console and the log.
 
 The check never delays anything: it starts after the web server is listening, runs on a background thread, gives up after about five seconds, and nothing waits for it. Any failure (offline, timeout, rate limit, an error page, an unreadable answer) means no bar and at most one log line.

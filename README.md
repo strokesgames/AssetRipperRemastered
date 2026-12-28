@@ -49,7 +49,7 @@ The version is shown at the bottom of every page, for example "AssetRipperRemast
 
 ## What's different from AssetRipper
 
-- **Upstream changes arrive sooner.** AssetRipper's improvements and fixes are merged in regularly. The current release, 2.0.0-remastered.4, is AssetRipper 2.0.0 plus 93 upstream commits made since that release (up to 2026-12-18), including the hardening of the local web server against cross-site requests and support for newer serialized file formats.
+- **Upstream changes arrive sooner.** AssetRipper's improvements and fixes are merged in regularly. The current release, 2.1.0-remastered.1, is AssetRipper 2.1.0 plus the one upstream commit made since that release (up to 2026-12-28).
 - **Extra fixes.** Bugs found on real games are fixed here, for example WAV files with empty header sizes, Unity 6 PlayerSettings, the rendering layers of URP lights and decals, and decompiled Netcode and Mirror scripts that C# rejected. See [CHANGELOG.md](CHANGELOG.md).
 - **Extra features**, listed below. They are optional: settings on the Additional Features tab of the Settings page, and new buttons and sections on the Commands page. Only Static Mesh Separation and the update check are on by default; with Static Mesh Separation and the other new recovery settings off, and a Shader Export Format other than Decompilation (Beta), exports match upstream AssetRipper's, apart from the bug fixes listed in the [changelog](CHANGELOG.md), such as Unity 6 PlayerSettings, rendering layer masks and decompiled scripts that C# would reject.
 - **Small behavior changes.** Exports started from the web interface are written to a staging folder next to the destination and replace it only once they are complete, and only one export runs at a time. At startup the program asks GitHub whether a newer AssetRipperRemastered release exists; this can be turned off.
@@ -69,14 +69,14 @@ The version is shown at the bottom of every page, for example "AssetRipperRemast
 | **Export Unity Package** | Exports the game as one `.unitypackage` instead of a project folder. GUIDs, `.meta` files and folders are kept, so references between assets still work after importing it into any Unity project. | [Report](Remastered/Reports/UnityPackageExport.md) |
 | **Pause, resume and cancel exports** | Exports show a progress bar with Pause, Resume and Cancel. Cancelling removes the unfinished export and leaves whatever was already in the destination untouched. | [Report](Remastered/Reports/ExportControls.md) |
 | **Unity 7 and CoreCLR games** (experimental) | Reads Unity 7's new file formats and detects Windows CoreCLR games as CoreCLR, not Mono. Loading a Unity 7 game shows a warning. | [Report](Remastered/Reports/Unity7CoreClrSupport.md) |
-| **Update check** | Shows a bar at the top of the page when a newer release exists. It never delays startup, and if it can't connect, nothing happens. | [Report](Remastered/Reports/UpdateCheck.md) |
+| **Update check** | Shows a bar at the top of the page when a newer release exists, and a line in the settings when you're up to date. It never delays startup, and if it can't connect, nothing happens. | [Report](Remastered/Reports/UpdateCheck.md) |
 | **Release builds like upstream's** | Six archives with the same layout as AssetRipper's, and a version that names both the AssetRipper version and the Remastered release. | [Report](Remastered/Reports/ReleaseBuild.md) |
 
 The known limitations of the script recovery features are in [ScriptRecovery_KnownLimitations.md](Remastered/Reports/ScriptRecovery_KnownLimitations.md). Every design note and validation report is listed in [Remastered/Reports](Remastered/Reports/README.md).
 
 ## Unity version support
 
-AssetRipperRemastered reads what AssetRipper reads. AssetRipper states that it supports global Unity versions from 3.5.0 to 6000.6.X, with support quality varying between versions. This build also includes upstream's support for the newer serialized file formats and asset bundle version that came after AssetRipper 2.0.0. A game made with a Unity version newer than AssetRipper's type information (6000.7) loads with a warning that some assets may be missing or read incorrectly.
+AssetRipperRemastered reads what AssetRipper reads. AssetRipper states that it supports global Unity versions from 3.5.0 to 6000.6.X, with support quality varying between versions. A game made with a Unity version newer than AssetRipper's type information (6000.7) loads with a warning that some assets may be missing or read incorrectly.
 
 **Unity 7 is experimental.** Unity 7's new file formats are read, and Windows games built on CoreCLR are detected and their scripts loaded. It was tested only with the Unity 7000.0.0a23 alpha: the test project, built as a CoreCLR game, exported and re-imported into Unity 7 with 0 compile errors, all 244 components and 99.86% of properties intact. Shaders, compute shaders, animation clips, some project settings (such as PlayerSettings and GraphicsSettings) and `[SerializeReference]` values are not restored yet. Linux and macOS CoreCLR games are not detected, Unity 7 IL2CPP games and asset bundles are untested, and Restore Package Script References does not know Unity 7's packages yet. Loading a Unity 7 game shows this warning on every page:
 
@@ -84,8 +84,8 @@ AssetRipperRemastered reads what AssetRipper reads. AssetRipper states that it s
 
 ## Testing
 
-- 7,210 automated tests (TUnit) run on GitHub Actions on every push to `main` ([remastered-ci.yml](.github/workflows/remastered-ci.yml)).
-- A test project built with Unity 2021.3, 2022.3, 6000.0 and 6000.3, as Mono and IL2CPP games, is exported and re-imported into the same Unity version, then compared with the original project.
+- 7,229 automated tests (TUnit) run on GitHub Actions on every push to `main` ([remastered-ci.yml](.github/workflows/remastered-ci.yml)).
+- A test project built with Unity 2021.3, 2022.3, 6000.0 and 6000.3, as Mono and IL2CPP games, is exported and re-imported into the same Unity version, then compared with the original project. A Mono build of it from Unity 6000.5 is checked the same way.
 - The same test project built with Unity 7000.0.0a23 as a CoreCLR game is re-imported into Unity 7 (see above), and an exported `.unitypackage` is imported into a new Unity 6000.0 project with 0 import errors.
 - Real games, including Content Warning, Lethal Company, Among Us and the Shift At Midnight demo.
 

@@ -2,6 +2,23 @@
 
 Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own changes come in through regular merges and are not repeated here.
 
+## 2.1.0-remastered.1 - 2026-12-28
+
+AssetRipper 2.1.0 with support for Unity 6.5 and 6.6, a line in the settings that says whether the program is up to date, and a fix for serialized references to nested classes. Release notes: [2.1.0-remastered.1.md](Remastered/ReleaseNotes/2.1.0-remastered.1.md).
+
+### Added
+
+- The Additional Features tab of the Settings page says how the update check of this start ended: that the newest version is running, that there is a newer one, or that the check failed. See [UpdateCheck.md](Remastered/Reports/UpdateCheck.md).
+
+### Changed
+
+- Based on AssetRipper 2.1.0 and its fixes up to 2026-12-28. GLB files are written with SharpGLTF 1.0.3.
+
+### Fixed
+
+- `[SerializeReference]` values whose class is declared inside of another class are read. The class was not found, and the whole MonoBehaviour lost its data. In Among Us 3D, 176 fewer objects fail to load. The 58 that are left have the attribute on a plain bool, which is not read yet.
+- Exported projects of Unity 6000.5 and newer no longer list `com.unity.modules.vr`. Unity removed that module in 6000.5 and does not open a project that asks for it.
+
 ## 2.0.0-remastered.4 - 2026-12-23
 
 Most of the code of IL2CPP games comes back at Script Content Level 3, on Windows and Android including ARM64, characters with animations in GLB files, HDR textures with their real values, and fixes for sounds, fonts and models, on AssetRipper 2.0.0 plus the upstream commits up to 2026-12-18. Release notes: [2.0.0-remastered.4.md](Remastered/ReleaseNotes/2.0.0-remastered.4.md).
