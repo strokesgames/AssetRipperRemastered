@@ -177,7 +177,7 @@ partial class SettingsPage
 				{
 					WriteCheckBoxForCheckForUpdates(writer, Localization.CheckForUpdates);
 					WriteDescription(writer, Localization.CheckForUpdatesDescription);
-					WriteUpdateState(writer);
+					WriteUpdateState(writer, UpdateCheckService.Shared);
 				}
 			}
 		}
@@ -186,9 +186,8 @@ partial class SettingsPage
 	/// <summary>
 	/// Writes how the update check of this run ended. Without this line, an up-to-date program shows nothing that tells the check exists.
 	/// </summary>
-	private static void WriteUpdateState(TextWriter writer)
+	internal static void WriteUpdateState(TextWriter writer, UpdateCheckService service)
 	{
-		UpdateCheckService service = UpdateCheckService.Shared;
 		// Only a finished result is read here, because asking for the status would start the check.
 		if (!service.IsEnabled || service.Result is not { } result)
 		{
