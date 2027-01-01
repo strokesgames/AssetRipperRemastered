@@ -3,6 +3,7 @@ using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.DotNet.Signatures;
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Structure.Assembly;
 using AssetRipper.Import.Structure.Assembly.Managers;
 
 namespace AssetRipper.Processing.Assemblies;
@@ -15,14 +16,19 @@ namespace AssetRipper.Processing.Assemblies;
 /// brackets that can be read and written (CS0617).
 /// </remarks>
 /// <param name="getAssemblies">Gets the names of the assemblies that may be changed, because the exported project gets them.</param>
-public sealed class AttributePropertyProcessor(Func<GameData, IReadOnlySet<string>> getAssemblies) : IAssetProcessor
+/// <param name="readEverything">
+/// Reads every assembly of a Mono game too, without asking its files first. Project Repair compares code with assemblies that were read
+/// this way, and some of its comparisons come out differently with assemblies that were not.
+/// </param>
+public sealed class AttributePropertyProcessor(Func<GameData, IReadOnlySet<string>> getAssemblies, bool readEverything = false) : IAssetProcessor
 {
 	public void Process(GameData gameData)
 	{
 		IAssemblyManager manager = gameData.AssemblyManager;
 		RuntimeContext? context = manager.RuntimeContext;
 		HashSet<PropertyDefinition> incomplete = new(ReferenceEqualityComparer.Instance);
-		foreach (TypeDefinition type in ProjectTypes.Find(manager, getAssemblies(gameData)).All)
+		ProjectTypes types = ProjectTypes.Find(manager, getAssemblies(gameData));
+		foreach (TypeDefinition type in types.All)
 		{
 			if (type.Properties.Any(IsIncomplete) && IsAttribute(type, context))
 			{
@@ -34,8 +40,17 @@ public sealed class AttributePropertyProcessor(Func<GameData, IReadOnlySet<strin
 			return;
 		}
 
+		HashSet<string> names = incomplete.Select(p => p.Name!.Value).ToHashSet(StringComparer.Ordinal);
+		// Most attributes have a property without a setter, so nearly every game comes this far. The search below reads everything of
+		// every assembly, which costs seconds and changes how the assemblies of a Mono game are written, so it only starts if the
+		// files say that it can find something. Names that were changed after loading are not the ones in the files any more.
+		if (!readEverything && manager.ScriptingBackend is ScriptingBackend.Mono && !MemberRenames.WereApplied(manager) && !AttributeNameSearch.MayBeSet(manager, names, GetTypeNames(types, incomplete, context)))
+		{
+			return;
+		}
+
 		HashSet<PropertyDefinition> used = new(ReferenceEqualityComparer.Instance);
-		foreach (CustomAttribute attribute in NamedReferences.Find(manager, incomplete.Select(p => p.Name!.Value).ToHashSet(StringComparer.Ordinal)).Attributes)
+		foreach (CustomAttribute attribute in NamedReferences.Find(manager, names).Attributes)
 		{
 			foreach (CustomAttributeNamedArgument argument in attribute.Signature!.NamedArguments)
 			{
@@ -58,6 +73,29 @@ public sealed class AttributePropertyProcessor(Func<GameData, IReadOnlySet<strin
 			manager.ClearStreamCache();
 			Logger.Info(LogCategory.Processing, $"{count} properties of attributes got the accessor back that was removed from the game.");
 		}
+	}
+
+	/// <summary>
+	/// The names of the types that have one of the properties, their own or one of a base type.
+	/// </summary>
+	private static HashSet<string> GetTypeNames(ProjectTypes types, HashSet<PropertyDefinition> properties, RuntimeContext? context)
+	{
+		HashSet<TypeDefinition> owners = new(properties.Select(property => property.DeclaringType!), ReferenceEqualityComparer.Instance);
+		HashSet<string> names = new(StringComparer.Ordinal);
+		foreach (TypeDefinition type in types.All)
+		{
+			HashSet<TypeDefinition> visited = new(ReferenceEqualityComparer.Instance);
+			for (TypeDefinition? current = type; current is not null && visited.Add(current);)
+			{
+				if (owners.Contains(current))
+				{
+					names.Add(type.Name?.Value ?? "");
+					break;
+				}
+				current = current.BaseType is { } baseType && baseType.TryResolve(context, out TypeDefinition? definition) ? definition : null;
+			}
+		}
+		return names;
 	}
 
 	private static bool IsIncomplete(PropertyDefinition property)

@@ -1,6 +1,7 @@
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Signatures;
 using AssetRipper.Import.Structure.Assembly.Managers;
+using System.Runtime.CompilerServices;
 
 namespace AssetRipper.Processing.Assemblies;
 
@@ -12,7 +13,20 @@ namespace AssetRipper.Processing.Assemblies;
 /// </remarks>
 internal sealed class MemberRenames
 {
+	/// <summary>
+	/// The managers whose assemblies got new names, which are not the names in their files any more.
+	/// </summary>
+	private static readonly ConditionalWeakTable<IAssemblyManager, object> Renamed = [];
+
 	private readonly Dictionary<IMetadataMember, (string OldName, string NewName)> names = new(ReferenceEqualityComparer.Instance);
+
+	/// <summary>
+	/// Whether something in the assemblies of a manager got a new name through <see cref="Apply"/>.
+	/// </summary>
+	public static bool WereApplied(IAssemblyManager manager)
+	{
+		return Renamed.TryGetValue(manager, out _);
+	}
 
 	/// <summary>
 	/// The number of types and members that get another name.
@@ -60,6 +74,7 @@ internal sealed class MemberRenames
 			return;
 		}
 
+		Renamed.AddOrUpdate(manager, manager);
 		NamedReferences references = NamedReferences.Find(manager, names.Values.Select(name => name.OldName).ToHashSet(StringComparer.Ordinal));
 		RuntimeContext? context = manager.RuntimeContext;
 		List<Action> changes = [];

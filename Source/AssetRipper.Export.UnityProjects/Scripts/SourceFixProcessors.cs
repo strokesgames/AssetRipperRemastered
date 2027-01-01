@@ -25,7 +25,8 @@ internal static class SourceFixProcessors
 	/// </summary>
 	public static IEnumerable<IAssetProcessor> AfterRecovery(FullConfiguration settings)
 	{
-		yield return new AttributePropertyProcessor(GetProjectAssemblies);
+		// With the repair on, a Mono game is read like before, so that the repair decides as it was tested.
+		yield return new AttributePropertyProcessor(GetProjectAssemblies, settings.ExportSettings.RepairExportedProject);
 		yield return new PointerStubProcessor(GetProjectAssemblies);
 		yield return new SameSignatureProcessor(GetProjectAssemblies);
 		yield return new NestedTypeAccessProcessor(gameData => GetSourceAssemblies(gameData, settings));
