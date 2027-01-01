@@ -235,14 +235,41 @@ internal class BindPoseTests
 	/// <summary>
 	/// The node for a missing bone hangs below the root of the scene, and this makes the whole crowd one armature.
 	/// </summary>
+	/// <remarks>
+	/// A search from the start for each bone needs four times the work for twice the crowd. The test compares two
+	/// crowd sizes instead of a number of seconds, so that a busy computer does not fail it.
+	/// </remarks>
 	[Test]
 	public async Task ALargeCrowdInOneArmatureIsNoProblem()
 	{
 		const int Characters = 800;
+		const int FewCharacters = 200;
+		BuildCrowd(20, out _);
+		double few = double.MaxValue;
+		double many = double.MaxValue;
+		CharacterModel? model = null;
+		for (int round = 0; round < 2; round++)
+		{
+			few = Math.Min(few, BuildCrowd(FewCharacters, out _));
+			many = Math.Min(many, BuildCrowd(Characters, out model));
+		}
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(model!.SkinnedRenderers[^1].Bones.OtherJoints.Count).IsEqualTo(Characters * 61 - 1).Because("the last mesh names two of these bones itself, but not the level");
+			await Assert.That(many / few).IsLessThan(10).Because("four times the crowd is four times the work, and a search from the start for each bone makes it sixteen times");
+		}
+	}
+
+	/// <summary>
+	/// Builds the model of a crowd of characters with 61 bones each and returns the seconds that took.
+	/// </summary>
+	private static double BuildCrowd(int characters, out CharacterModel model)
+	{
 		ModelTestGame game = new();
 		ITransform level = game.CreateObject("Level");
 		IMesh mesh = game.CreateMesh("Body", SkinTestMesh.CreateSkinned(3, SkinTestMesh.Follow(0), SkinTestMesh.Follow(1), SkinTestMesh.Follow(2)));
-		for (int i = 0; i < Characters; i++)
+		for (int i = 0; i < characters; i++)
 		{
 			ITransform hips = game.CreateObject("Hips", level);
 			ITransform bone = hips;
@@ -254,14 +281,9 @@ internal class BindPoseTests
 		}
 
 		Stopwatch watch = Stopwatch.StartNew();
-		CharacterModel model = GlbLevelBuilder.BuildCharacterModel([level.GameObject_C4P!], true);
+		model = GlbLevelBuilder.BuildCharacterModel([level.GameObject_C4P!], true);
 		watch.Stop();
-
-		using (Assert.Multiple())
-		{
-			await Assert.That(model.SkinnedRenderers[^1].Bones.OtherJoints.Count).IsEqualTo(Characters * 61 - 1).Because("the last mesh names two of these bones itself, but not the level");
-			await Assert.That(watch.Elapsed.TotalSeconds).IsLessThan(30).Because("a search from the start for each bone takes more than a minute");
-		}
+		return watch.Elapsed.TotalSeconds;
 	}
 
 	/// <summary>
