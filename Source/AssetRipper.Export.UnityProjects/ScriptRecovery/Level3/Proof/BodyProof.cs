@@ -288,7 +288,8 @@ internal sealed class BodyProof
 		};
 		Term? expected = walk.Result is null ? null : conditions.Apply(walk.Result);
 		Term? actual = exit.Value is null ? null : conditions.Apply(exit.Value);
-		return kind == walk.Ending && expected == actual
+		// IL can only name the exception that the handler has caught by passing it on, and the value shows that it is this one.
+		return (kind == walk.Ending || (kind is BlockExitKind.Rethrow && walk.HasNoSource)) && expected == actual
 			? null
 			: CheckResult.Rejected(ProofObligation.SameResult, $"{kind} {actual?.ToString() ?? "nothing"} instead of {walk.Ending} {expected?.ToString() ?? "nothing"}");
 	}

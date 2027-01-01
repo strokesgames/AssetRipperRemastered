@@ -55,16 +55,18 @@ internal class EngineValidation
 	/// error of its own. No such body is ever accepted, but more of them than before show that something is broken.
 	/// </summary>
 	/// <remarks>
-	/// The numbers are exactly what the engine does, without a reserve. When it gets better, somebody should make them smaller, too.
+	/// The numbers are exactly what the engine does, without a reserve. When it gets better, somebody should make them smaller, too. They also
+	/// grow when the engine tries methods that it gave up at once before. That was so for generic methods with more than 40 instances: 30 to 101
+	/// more bodies per build, and up to 4 more without a proof, for example <c>MoveNext</c> of the enumerators of a dictionary.
 	/// </remarks>
 	private static readonly Dictionary<string, (int Unproven, int Mistakes)> ExpectedFailures = new(StringComparer.Ordinal)
 	{
 		["2021.3.58f1"] = (95, 13),
-		["2022.3.62f3"] = (125, 12),
-		["2022.3.62f3 Windows"] = (165, 4),
-		["2022.3.62f3 ARM64"] = (130, 22),
-		["6000.0.79f1"] = (118, 8),
-		["6000.3.1f1"] = (118, 8),
+		["2022.3.62f3"] = (126, 12),
+		["2022.3.62f3 Windows"] = (169, 4),
+		["2022.3.62f3 ARM64"] = (131, 22),
+		["6000.0.79f1"] = (121, 8),
+		["6000.3.1f1"] = (121, 8),
 	};
 
 	[Test]

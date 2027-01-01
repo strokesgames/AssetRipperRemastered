@@ -97,6 +97,25 @@ internal class ScriptSourceTests
 	}
 
 	/// <summary>
+	/// The decompiler writes a changed sign as a subtraction, which gives another zero. An export corrects that in recovered methods.
+	/// </summary>
+	[Test]
+	[Arguments(ScriptingBackend.IL2Cpp, ScriptContentLevel.Level3, "return -price;")]
+	[Arguments(ScriptingBackend.IL2Cpp, ScriptContentLevel.Level2, "return 0f - price;")]
+	[Arguments(ScriptingBackend.Mono, ScriptContentLevel.Level3, "return 0f - price;")]
+	public async Task RecoveredCodeLooksLikeInAnExport(ScriptingBackend backend, ScriptContentLevel level, string expected)
+	{
+		ViewerTestGame game = new();
+		FullConfiguration settings = new();
+		settings.ImportSettings.ScriptContentLevel = level;
+		ScriptSource source = new(ScriptTestGame.CreateManager(backend), settings, new ExportJobRunner().TryRunWhileIdle);
+
+		ScriptSourceResult result = source.Get(ScriptTestGame.AddScript(game, "Shops", "HatShop"));
+
+		await Assert.That(result.Text).Contains(expected);
+	}
+
+	/// <summary>
 	/// The decompiler gives up when a reference cannot be read. An export leaves a damaged library out, so the viewer does it, too.
 	/// </summary>
 	[Test]

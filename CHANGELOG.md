@@ -9,6 +9,13 @@ Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own 
 - **Scene viewer** (View menu): the scenes and prefabs of a loaded game in the browser, without Unity and without an export. Fly through a scene, click on an object for its components, script fields, materials and the C# of its scripts, and save it as a GLB file. See [SceneViewer.md](Remastered/Reports/SceneViewer.md).
 - The start page and the Commands page list what was damaged in a game and what an export left out or changed, with the file and the reason. The log has one error line for each, and the job status has them in `skipped` and `skipped_count`. See [ExportControls.md](Remastered/Reports/ExportControls.md).
 - The shader decompiler (beta) reads the shaders and compute shaders of Unity 6000.6 and Unity 7. Before, all of them were exported as dummy shaders. See [Unity6000_6Support.md](Remastered/Reports/Unity6000_6Support.md).
+- **Script Content Level 3 reads games made with Unity 2019 for Windows much better**: methods with `try`, `catch`, `finally`, `lock`, `using` and `foreach`, and generic code such as singletons and events. Rec Room goes from 102,850 to about 106,000 methods with a body (79.7 to 82.1 %). No game that was tried lost one. See [Level3_Reconstruction_FinalReport.md](Remastered/Reports/Level3_Reconstruction_FinalReport.md).
+  - Unity 2020 and older: a `finally` block comes back as `finally` in most methods of Windows games. It was an empty method or `catch (Exception ex) { ...; throw ex; }` before. On Android this only works for some methods.
+  - Unity 2020 on Windows: shared generic code and more `catch` blocks are read. This was only checked with two sample files, because no such game was at hand.
+  - Generic methods that have up to 64 different versions in the machine code are tried, 40 before.
+  - Recovery takes about a quarter more processor time for Rec Room, because methods that were given up at once are tried now.
+  - `throw;` and `throw ex;` are the same in the machine code of these versions, so both come back as `throw ex;`.
+- For developers: the explicit test `EmulationValidation` runs the machine code of a Windows game in an emulator next to the recovered code. Every recovered method of Rec Room was compared, and none was different. For about 27,900 of them that says little, because they always end with the same exception.
 
 ### Changed
 

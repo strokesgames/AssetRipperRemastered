@@ -16,7 +16,9 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// a function where it could happen is refused.
 /// </para>
 /// <para>
-/// The body of a <c>catch</c> is a function of its own, and an exception in it goes to the blocks around the <c>try</c> block.
+/// The body of a <c>catch</c> is a function of its own, and an exception in it goes to the blocks around the <c>try</c> block. Older
+/// compilers give that function an entry of its own with the tables of the whole method, and the map goes on through its addresses.
+/// Newer ones write no states for it, and it is in the one behind those of the <c>try</c> block.
 /// </para>
 /// </remarks>
 internal sealed class WindowsHandlerTable : IHandlerTable
@@ -40,13 +42,14 @@ internal sealed class WindowsHandlerTable : IHandlerTable
 	/// <inheritdoc/>
 	public FunctionHandlers? Read(UnwindEntry entry, IReadOnlyList<InternalCallCopy>? copies = null)
 	{
+		ulong tables = FindData(image, entry, out _, out _);
 		WindowsHandlerData? data = ReadData(image, entry, out (int Register, int Offset)? frame);
 		foreach (InternalCallCopy copy in copies ?? [])
 		{
 			// The cleanup finds its variable relative to the stack pointer only if the function has no other register for its frame.
 			data = frame is null ? data?.Replace(copy) : null;
 		}
-		return data is null ? null : Create(entry, data, frame, copies ?? []);
+		return data is null ? null : Create(entry, data, tables, frame, copies ?? []);
 	}
 
 	/// <summary>
@@ -57,13 +60,23 @@ internal sealed class WindowsHandlerTable : IHandlerTable
 	/// <param name="frame">The register that points into the frame, and where it points to. Null if it is the stack pointer.</param>
 	public static WindowsHandlerData? ReadData(INativeImage image, UnwindEntry entry, out (int Register, int Offset)? frame)
 	{
+		ulong data = FindData(image, entry, out int flags, out frame);
+		return data != 0 && WindowsHandlerData.Read(image, data, entry.Ranges[0].Start) is { } result && ((flags & ExceptionFlag) != 0 || result.Blocks.IsEmpty) ? result : null;
+	}
+
+	/// <summary>
+	/// Finds the tables of a function, or returns 0 if it has none.
+	/// </summary>
+	private static ulong FindData(INativeImage image, UnwindEntry entry, out int flags, out (int Register, int Offset)? frame)
+	{
+		flags = 0;
 		frame = null;
 		if (entry.Information == 0)
 		{
-			return null;
+			return 0;
 		}
 		ImageCursor cursor = new(image, entry.Information);
-		int flags = cursor.ReadByte() >> 3;
+		flags = cursor.ReadByte() >> 3;
 		cursor.ReadByte();
 		int codeCount = cursor.ReadByte();
 		byte register = cursor.ReadByte();
@@ -73,13 +86,13 @@ internal sealed class WindowsHandlerTable : IHandlerTable
 		// A function without a try block only has the second one.
 		if (!cursor.IsValid || (flags & CleanupFlag) == 0 || data == 0)
 		{
-			return null;
+			return 0;
 		}
 		frame = (register & 0x0F) == 0 ? null : (register & 0x0F, (register >> 4) * 16);
-		return WindowsHandlerData.Read(image, image.BaseAddress + data, entry.Ranges[0].Start) is { } result && ((flags & ExceptionFlag) != 0 || result.Blocks.IsEmpty) ? result : null;
+		return image.BaseAddress + data;
 	}
 
-	private FunctionHandlers? Create(UnwindEntry entry, WindowsHandlerData data, (int Register, int Offset)? frame, IReadOnlyList<InternalCallCopy> copies)
+	private FunctionHandlers? Create(UnwindEntry entry, WindowsHandlerData data, ulong tables, (int Register, int Offset)? frame, IReadOnlyList<InternalCallCopy> copies)
 	{
 		List<NativeHandler> handlers = [];
 		List<HandlerPart> parts = [];
@@ -93,7 +106,9 @@ internal sealed class WindowsHandlerTable : IHandlerTable
 			WindowsTryBlock block = data.Blocks[i];
 			ulong distance = HandlerDistances.Get(i);
 			if (!block.IsByReference || !wrappers.IsWrapper(block.Type)
-				|| unwindTable.Find(block.Handler, out UnwindEntry? code) is not UnwindLookup.Found || code!.HasHandler || code.Ranges[0].Start != block.Handler)
+				|| unwindTable.Find(block.Handler, out UnwindEntry? code) is not UnwindLookup.Found || code!.Ranges[0].Start != block.Handler
+				// Tables of its own would say something else about the same states.
+				|| (code.HasHandler && (!data.CoversHandlers || FindData(image, code, out _, out _) != tables)))
 			{
 				return null;
 			}
@@ -105,8 +120,15 @@ internal sealed class WindowsHandlerTable : IHandlerTable
 					return null;
 				}
 				parts.Add(new HandlerPart(range, distance, ImmutableCollectionsMarshal.AsImmutableArray(bytes)));
-				// The state behind those of the try block is that of its handlers.
-				ranges.Add(new ProtectedRange(range.Start + distance, range.End + distance + 1, FindHandler(data, block.High + 1)));
+				if (code.HasHandler)
+				{
+					AddRanges(ranges, data, range, range.End + 1, distance);
+				}
+				else
+				{
+					// The state behind those of the try block is that of its handlers.
+					ranges.Add(new ProtectedRange(range.Start + distance, range.End + distance + 1, FindHandler(data, block.High + 1)));
+				}
 			}
 			ImmutableArray<ulong> continuations = block.Continuations.IsEmpty ? FindContinuations(parts.Where(p => p.Distance == distance), entry) : block.Continuations;
 			if (!continuations.All(c => entry.Ranges.Any(r => r.Contains(c))) || continuations.Any(c => copies.Any(i => c > i.Range.Start && c < i.Range.End)))
@@ -126,17 +148,22 @@ internal sealed class WindowsHandlerTable : IHandlerTable
 	/// <summary>
 	/// Adds what the map of addresses says about a part of the function.
 	/// </summary>
-	private static void AddRanges(List<ProtectedRange> ranges, WindowsHandlerData data, CodeRange part, ulong end)
+	/// <param name="ranges">The result.</param>
+	/// <param name="data">The tables.</param>
+	/// <param name="part">The part.</param>
+	/// <param name="end">The address behind the last one that belongs to the part.</param>
+	/// <param name="distance">What to add to all addresses because the code is moved.</param>
+	private static void AddRanges(List<ProtectedRange> ranges, WindowsHandlerData data, CodeRange part, ulong end, ulong distance = 0)
 	{
 		ulong start = part.Start;
 		int state = data.GetState(start);
 		foreach ((ulong address, int next) in data.States.Where(s => s.Address > part.Start && s.Address < part.End))
 		{
-			ranges.Add(new ProtectedRange(start, address, FindHandler(data, state)));
+			ranges.Add(new ProtectedRange(start + distance, address + distance, FindHandler(data, state)));
 			start = address;
 			state = next;
 		}
-		ranges.Add(new ProtectedRange(start, end, FindHandler(data, state)));
+		ranges.Add(new ProtectedRange(start + distance, end + distance, FindHandler(data, state)));
 	}
 
 	/// <summary>

@@ -16,6 +16,25 @@ internal static class HandlerDistances
 	private const ulong First = 1UL << 56;
 
 	/// <summary>
+	/// The number of handlers behind which the method can go on in a copy of its code.
+	/// </summary>
+	public const int MaximumExitCount = 31;
+
+	/// <summary>
+	/// Behind the copies of functions. Addresses also have to fit into numbers with a sign.
+	/// </summary>
+	private const ulong FirstExit = 0x6000_0000_0000_0000;
+
+	/// <summary>
+	/// What is added to the addresses of the copy of the method in which it goes on behind a handler.
+	/// </summary>
+	/// <param name="handler">The number of the handler.</param>
+	public static ulong GetExit(int handler)
+	{
+		return FirstExit + Get(handler);
+	}
+
+	/// <summary>
 	/// What is added to the addresses of the code of a handler.
 	/// </summary>
 	/// <param name="handler">The number of the handler.</param>

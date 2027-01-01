@@ -36,40 +36,71 @@ internal sealed class ProofSamplesWithHandlers
 	/// </summary>
 	public ImmutableArray<ProofSample> GetAll()
 	{
-		return [Guard(), Rescue(), Report(), Choose(), Nested(), Early(), Wrap()];
+		return [Guard(), Shared(), Rescue(), Report(), Choose(), Nested(), Rest(), Early(), Wrap()];
 	}
 
 	/// <summary><c>static void Guard(Unit unit) { try { unit.Tick(); } finally { Unit.count = 1; } }</c></summary>
 	public ProofSample Guard()
 	{
-		ManagedMethod method = samples.AddMethod("Guard", samples.VoidType, game.Unit);
+		return Guard("Guard", (t, method, tick) =>
+		{
+			Term caught = Catch(t, 2);
+			return ProofSamples.Method(method, t,
+				Protect(FlowSamples.Block(t, 0, [], [], r => tick(r, new BlockEdge(1, []))), 2),
+				FlowSamples.Block(t, 1, [], [t.Argument(0, game.Unit)], r => SetCount(t, r, 1, BlockExit.Jump(new BlockEdge(3, [])))),
+				Handler(FlowSamples.Block(t, 2, [], [caught], r => SetCount(t, r, 1, BlockExit.Rethrow(caught))), caught),
+				FlowSamples.Block(t, 3, [], [], r => BlockExit.Return(null)));
+		}, t => [new CutPoint(0, 0, []), new CutPoint(2, 7, [])]);
+	}
+
+	/// <summary>
+	/// The body of <see cref="Guard()"/> for machine code in one of its forms.
+	/// </summary>
+	/// <param name="name">The name of the method.</param>
+	/// <param name="lift">Creates the meaning of the machine code. It gets a function for what is in the <c>try</c> block.</param>
+	/// <param name="getCutPoints">The cut points.</param>
+	private ProofSample Guard(string name, Func<TermFactory, ManagedMethod, Func<EffectRecorder, BlockEdge, BlockExit>, LiftedMethod> lift, Func<TermFactory, ImmutableArray<CutPoint>> getCutPoints)
+	{
+		ManagedMethod method = samples.AddMethod(name, samples.VoidType, game.Unit);
 		return new ProofSample(method,
-			t =>
+			t => lift(t, method, (recorder, next) =>
 			{
-				Term unit = t.Argument(0, game.Unit);
-				Term caught = Catch(t, 2);
-				return ProofSamples.Method(method, t,
-					Protect(FlowSamples.Block(t, 0, [], [], r =>
-					{
-						r.CheckNotNull(0, unit);
-						r.VirtualCall(0, Tick, [unit]);
-						return BlockExit.Jump(new BlockEdge(1, []));
-					}), 2),
-					FlowSamples.Block(t, 1, [], [unit], r => SetCount(t, r, 1, BlockExit.Jump(new BlockEdge(3, [])))),
-					Handler(FlowSamples.Block(t, 2, [], [caught], r => SetCount(t, r, 1, BlockExit.Rethrow(caught))), caught),
-					FlowSamples.Block(t, 3, [], [], r => BlockExit.Return(null)));
-			},
+				recorder.CheckNotNull(0, t.Argument(0, game.Unit));
+				recorder.VirtualCall(0, Tick, [t.Argument(0, game.Unit)]);
+				return BlockExit.Jump(next);
+			}),
 			[
 				new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, Tick.Definition), new(CilOpCodes.Leave_S, 6),
 				new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Stsfld, Count.Definition), new(CilOpCodes.Endfinally),
 				new(CilOpCodes.Ret),
 			],
 			[],
-			t => [new CutPoint(0, 0, []), new CutPoint(2, 7, [])],
+			getCutPoints,
 			[])
 		{
 			Handlers = [new ProofSampleHandler(CilExceptionHandlerType.Finally, null, 0, 3, 3, 6)],
 		};
+	}
+
+	/// <summary>
+	/// <c>static void Shared(Unit unit) { try { unit.Tick(); } finally { Unit.count = 1; } }</c> from an older version of IL2CPP: the block is
+	/// there once, and behind it the exception is thrown if there is one.
+	/// </summary>
+	/// <param name="hasNoSource">Whether the function that throws the exception gets no method.</param>
+	public ProofSample Shared(bool hasNoSource = true)
+	{
+		return Guard("Shared", (t, method, tick) =>
+		{
+			Term caught = Catch(t, 1);
+			Term passed = t.Symbol(2, 0, 64, Exception);
+			Term thrown = t.Symbol(4, 0, 64, Exception);
+			return ProofSamples.Method(method, t,
+				Protect(FlowSamples.Block(t, 0, [], [], r => tick(r, new BlockEdge(2, [t.Null()]))), 1),
+				Handler(FlowSamples.Block(t, 1, [], [caught], r => BlockExit.Jump(new BlockEdge(2, [caught]))), caught),
+				FlowSamples.Block(t, 2, [passed], [], r => SetCount(t, r, 1, BlockExit.Branch(t.IsZero(passed), new BlockEdge(3, []), new BlockEdge(4, [passed])))),
+				FlowSamples.Block(t, 3, [], [], r => BlockExit.Return(null)),
+				FlowSamples.Block(t, 4, [thrown], [thrown], r => BlockExit.Throw(thrown, hasNoSource)));
+		}, t => [new CutPoint(0, 0, []), new CutPoint(1, 7, [])]);
 	}
 
 	/// <summary>
@@ -233,6 +264,46 @@ internal sealed class ProofSamplesWithHandlers
 			[
 				new ProofSampleHandler(CilExceptionHandlerType.Finally, null, 0, 3, 3, 6),
 				new ProofSampleHandler(CilExceptionHandlerType.Exception, game.Model.ObjectType, 0, 7, 7, 11),
+			],
+		};
+	}
+
+	/// <summary>
+	/// <c>static void Rest(Unit unit) { try { unit.Tick(); } catch (FormatException) { Unit.count = 3; } finally { Unit.count = 1; } }</c>
+	/// </summary>
+	public ProofSample Rest()
+	{
+		ManagedMethod method = samples.AddMethod("Rest", samples.VoidType, game.Unit);
+		return new ProofSample(method,
+			t =>
+			{
+				Term inner = Catch(t, 2);
+				Term passed = t.Symbol(4, 0, 64, Exception);
+				Term outer = Catch(t, 5);
+				return ProofSamples.Method(method, t,
+					Protect(Call(t, 0), 2),
+					FlowSamples.Block(t, 1, [], [], r => SetCount(t, r, 1, BlockExit.Jump(new BlockEdge(6, [])))),
+					Handler(FlowSamples.Block(t, 2, [], [inner], r => BlockExit.Branch(t.IsInstance(inner, Format), new BlockEdge(3, []), new BlockEdge(4, [inner]))), inner),
+					FlowSamples.Block(t, 3, [], [], r => SetCount(t, r, 3, BlockExit.Jump(new BlockEdge(1, [])))),
+					Protect(FlowSamples.Block(t, 4, [passed], [passed], r => BlockExit.Rethrow(passed)), 5),
+					Handler(FlowSamples.Block(t, 5, [], [outer], r => SetCount(t, r, 1, BlockExit.Rethrow(outer))), outer),
+					FlowSamples.Block(t, 6, [], [], r => BlockExit.Return(null)));
+			},
+			[
+				new(CilOpCodes.Ldarg_0), new(CilOpCodes.Callvirt, Tick.Definition), new(CilOpCodes.Leave_S, 7),
+				new(CilOpCodes.Pop), new(CilOpCodes.Ldc_I4_3), new(CilOpCodes.Stsfld, Count.Definition), new(CilOpCodes.Leave_S, 7),
+				new(CilOpCodes.Leave_S, 11),
+				new(CilOpCodes.Ldc_I4_1), new(CilOpCodes.Stsfld, Count.Definition), new(CilOpCodes.Endfinally),
+				new(CilOpCodes.Ret),
+			],
+			[],
+			t => [new CutPoint(0, 0, []), new CutPoint(2, 13, []), new CutPoint(5, 12, [])],
+			[])
+		{
+			Handlers =
+			[
+				new ProofSampleHandler(CilExceptionHandlerType.Exception, Format, 0, 3, 3, 7),
+				new ProofSampleHandler(CilExceptionHandlerType.Finally, null, 0, 8, 8, 11),
 			],
 		};
 	}

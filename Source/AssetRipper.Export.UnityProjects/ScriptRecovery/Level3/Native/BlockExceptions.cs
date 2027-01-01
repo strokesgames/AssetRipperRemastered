@@ -83,7 +83,7 @@ internal sealed class BlockExceptions
 		current = instruction;
 		if (instruction is FrameInstruction { IsCall: true })
 		{
-			context.HandlerFrames.EnterFunction(state, instruction.IP);
+			context.HandlerFrames.EnterFunction(state, instruction.IP, handlers.SeparateFrame);
 		}
 		count = recorder.Effects.Count;
 		throwCount = CountThrowing();
@@ -244,7 +244,7 @@ internal sealed class BlockExceptions
 			{
 				state.Forget(register);
 			}
-			context.HandlerFrames.LeaveFunction(state, outer.IP);
+			context.HandlerFrames.LeaveFunction(state, outer.IP, handlers.SeparateFrame);
 		}
 		if (handlers.FindSeparate(outer.IP) is { } current)
 		{

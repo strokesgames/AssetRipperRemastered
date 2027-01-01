@@ -162,7 +162,7 @@ internal sealed class GameMethods : IGameMethods
 		bool hasReferences = FindInstance(table, shared).Compiled is { } used && !sharing.IsForAllTypes(used);
 		ManagedMethod? forAll = table.Compiled.Keys.FirstOrDefault(sharing.IsForAllTypes);
 		return new GenericInstances(hasReferences ? shared : null,
-			[.. table.Compiled.Keys.Where(k => !sharing.IsForAllTypes(k)).Select(GetStandIn).Where(k => k != shared).Distinct()],
+			[.. sharing.GetInstancesWithOwnCode(table.Compiled).Where(k => !sharing.IsForAllTypes(k)).Select(GetStandIn).Where(k => k != shared).Distinct()],
 			forAll is null ? null : GetStandIn(forAll),
 			forAll is not null && IsNamed(table, definition));
 	}
@@ -287,7 +287,7 @@ internal sealed class GameMethods : IGameMethods
 		{
 			return (address, method);
 		}
-		ManagedMethod shared = GetInstance(method.Definition, sharing.GetSharedArguments(method.Owner.GenericArguments), sharing.GetSharedArguments(method.GenericArguments));
+		ManagedMethod shared = sharing.GetSharedInstance(method);
 		if (table.Compiled.TryGetValue(shared, out address))
 		{
 			return (address, shared);

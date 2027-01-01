@@ -13,10 +13,13 @@ internal sealed class ClassInitialization : RuntimeRegion
 	private readonly ManagedType type;
 	private readonly long origin;
 	private bool isInitialized;
+	private Term? result;
 
 	protected override string Name => "class initialization";
 
 	protected override bool IsComplete => isInitialized;
+
+	protected override Term? CallResult => result;
 
 	/// <summary>
 	/// The call of the runtime is an effect of the method like any other call, so nothing is lost by leaving before it.
@@ -46,8 +49,18 @@ internal sealed class ClassInitialization : RuntimeRegion
 		recorder.InitializeClass(origin, type);
 	}
 
+	/// <remarks>
+	/// The code of a handler asks for the class each time that it needs it. That does nothing here, because the test of the class has asked
+	/// for it before.
+	/// </remarks>
 	protected override bool TryCall(ulong address, HelperRole role, Term argument)
 	{
+		result = null;
+		if (role is HelperRole.InitializeMetadata && !isInitialized && Memory.MarkLoaded(argument) is { Kind: TermKind.TypeHandle } loaded && loaded.Tag == type)
+		{
+			result = loaded;
+			return true;
+		}
 		if (role is not HelperRole.InitializeClass || argument.Kind is not TermKind.TypeHandle || argument.Tag != type)
 		{
 			return false;

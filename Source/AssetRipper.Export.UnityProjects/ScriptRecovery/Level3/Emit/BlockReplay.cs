@@ -105,7 +105,7 @@ internal sealed class BlockReplay
 	public BlockExit Resolve(BlockExit exit)
 	{
 		ImmutableArray<BlockEdge> edges = [.. exit.Edges.Select(e => e with { Arguments = [.. e.Arguments.Select(Resolve)] })];
-		return Create(exit.Kind, exit.Value is null ? null : Resolve(exit.Value), edges);
+		return exit.HasNoSource ? BlockExit.Throw(Resolve(exit.Value!), true) : Create(exit.Kind, exit.Value is null ? null : Resolve(exit.Value), edges);
 	}
 
 	/// <summary>

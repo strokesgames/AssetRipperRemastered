@@ -46,6 +46,21 @@ internal class HandlerProofTests
 	}
 
 	/// <summary>
+	/// A <c>throw</c> of the source says which method it is in. An exception that goes on by itself has none.
+	/// </summary>
+	[Test]
+	public async Task AThrowStatementIsNotTheEndOfAFinallyBlock()
+	{
+		CheckResult result = Check(samples.Shared(false));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(result.Obligation).IsEqualTo(ProofObligation.SameResult);
+			await Assert.That(result.Detail).StartsWith("Rethrow");
+		}
+	}
+
+	/// <summary>
 	/// On the path where the other unit is null, its check ends a method without handlers. If there is one, what comes behind the check
 	/// still has to be the same.
 	/// </summary>
@@ -289,6 +304,9 @@ internal class HandlerProofTests
 		["Nested: type of handler 1 System.Exception"] = "IL2CPP throws nothing else",
 		["Wrap: start of block 0 -1"] = "the instruction before the block does nothing",
 		["Nested: end of block 1 -1"] = "the last instruction of the block only jumps behind it",
+		["Rest: end of block 1 -1"] = "the last instruction of the block only jumps behind it",
+		["Rest: 2 leave.s 7 -> leave.s 11"] = "both leave the block around it, and the first one only gets there later",
+		["Rest: 6 leave.s 7 -> leave.s 11"] = "both leave the block around it, and the first one only gets there later",
 	};
 
 	[Test]

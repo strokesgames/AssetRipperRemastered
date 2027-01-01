@@ -31,6 +31,7 @@ namespace AssetRipper.GUI.Web.Tests.SceneViewer.Details;
 /// 	public GameObject door;
 /// 	public int[] items;
 /// 	public int Count() => 42;
+/// 	public float Turn() => -price;
 /// 	public class Shelf : MonoBehaviour { public int width; }
 /// }
 /// </code>
@@ -70,6 +71,13 @@ internal static class ScriptTestGame
 		count.CilMethodBody.Instructions.Add(CilInstruction.CreateLdcI4(42));
 		count.CilMethodBody.Instructions.Add(CilOpCodes.Ret);
 		shop.Methods.Add(count);
+		MethodDefinition turn = new("Turn", MethodAttributes.Public | MethodAttributes.HideBySig, MethodSignature.CreateInstance(game.CorLibTypeFactory.Single));
+		turn.CilMethodBody = new CilMethodBody();
+		turn.CilMethodBody.Instructions.Add(CilOpCodes.Ldarg_0);
+		turn.CilMethodBody.Instructions.Add(CilOpCodes.Ldfld, shop.Fields[0]);
+		turn.CilMethodBody.Instructions.Add(CilOpCodes.Neg);
+		turn.CilMethodBody.Instructions.Add(CilOpCodes.Ret);
+		shop.Methods.Add(turn);
 		TypeDefinition shelf = new(null, "Shelf", TypeAttributes.NestedPublic | TypeAttributes.Class, monoBehaviour);
 		AddField(shelf, "width", game.CorLibTypeFactory.Int32);
 		shop.NestedTypes.Add(shelf);

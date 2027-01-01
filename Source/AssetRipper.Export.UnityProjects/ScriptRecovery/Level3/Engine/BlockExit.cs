@@ -21,6 +21,15 @@ internal sealed class BlockExit
 	/// </summary>
 	public ImmutableArray<BlockEdge> Edges { get; }
 
+	/// <summary>
+	/// Whether the code that throws an exception does not say which method does it.
+	/// </summary>
+	/// <remarks>
+	/// Older versions of IL2CPP have only one function for <c>throw</c> and for an exception that goes on behind a <c>finally</c> block. It
+	/// gets the method that throws, and in the second case there is none.
+	/// </remarks>
+	public bool HasNoSource { get; private init; }
+
 	private BlockExit(BlockExitKind kind, Term? value, ImmutableArray<BlockEdge> edges)
 	{
 		Kind = kind;
@@ -42,9 +51,11 @@ internal sealed class BlockExit
 	/// <summary>
 	/// Throws an exception object.
 	/// </summary>
-	public static BlockExit Throw(Term exception)
+	/// <param name="exception">The object.</param>
+	/// <param name="hasNoSource">The value of <see cref="HasNoSource"/>.</param>
+	public static BlockExit Throw(Term exception, bool hasNoSource = false)
 	{
-		return new BlockExit(BlockExitKind.Throw, exception, []);
+		return new BlockExit(BlockExitKind.Throw, exception, []) { HasNoSource = hasNoSource };
 	}
 
 	/// <summary>

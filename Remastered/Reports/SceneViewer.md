@@ -28,7 +28,7 @@ There is no setting for it. It changes no export and does nothing until its page
 
 **The panel** on the right has the details of the selected object. A field that points to another object of the scene selects that object, other assets open on their own page. If the picture does not show an object, the panel says why, for example because it or one of its parents is off, because the game only shows its shadow, or because the game shows a more detailed version. Such an object is drawn while it is selected. When it is off and has several levels of detail, only the best one is drawn.
 
-**C#** shows the code of a script. The first script of an assembly takes a while, because the whole assembly is prepared. What the code contains depends on the Script Content Level, as in an export. When the methods are empty, as in most IL2CPP games, the first line says so.
+**C#** shows the code of a script. The first script of an assembly takes a while, because the whole assembly is prepared. What the code contains depends on the Script Content Level, as in an export. When the methods are empty, as in most IL2CPP games, the first line says so. Methods that Script Content Level 3 recovered look the same as in an export.
 
 **Light** has three choices:
 

@@ -19,5 +19,5 @@ internal sealed record EngineLimits(int CodeBytes, int Instructions, int Terms, 
 	/// <summary>
 	/// The limits used for a game.
 	/// </summary>
-	public static EngineLimits Default { get; } = new(16384, 6000, 60000, 400, 2000000, 24, 400, 40);
+	public static EngineLimits Default { get; } = new(16384, 6000, 60000, 400, 2000000, 24, 400, 64);
 }

@@ -57,6 +57,27 @@ internal sealed class GenericSharing
 	}
 
 	/// <summary>
+	/// The instance whose code all instances with similar arguments share, if it was compiled.
+	/// </summary>
+	public ManagedMethod GetSharedInstance(ManagedMethod method)
+	{
+		return model.GetManagedMethod(model.GetInstance(method.Definition.DeclaringType!, GetSharedArguments(method.Owner.GenericArguments)), method.Definition, GetSharedArguments(method.GenericArguments));
+	}
+
+	/// <summary>
+	/// The compiled instances of a method without those that only repeat another one.
+	/// </summary>
+	/// <remarks>
+	/// Unity 2020 and older list every instance that the game uses, also hundreds of them for one method. What the shared code does, it does
+	/// for all of them. If an instance has another address than the one that it could share, the compiler has made code for it.
+	/// </remarks>
+	/// <param name="compiled">The instances that the tables of the binary list, with the addresses of their code.</param>
+	public IEnumerable<ManagedMethod> GetInstancesWithOwnCode(IReadOnlyDictionary<ManagedMethod, ulong> compiled)
+	{
+		return compiled.Where(e => GetSharedInstance(e.Key) is { } shared && (shared == e.Key || !compiled.TryGetValue(shared, out ulong address) || address != e.Value)).Select(e => e.Key);
+	}
+
+	/// <summary>
 	/// Whether an instance was compiled for all types at once, which changes how its code takes arguments.
 	/// </summary>
 	/// <remarks>

@@ -1,5 +1,6 @@
 using AsmResolver.DotNet.Code.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Handlers;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Runtime;
@@ -80,18 +81,78 @@ internal sealed class NativeBodyEngine
 	/// <param name="instances">All instances for which the body has to be right, or null if the method is not generic.</param>
 	private RecoveryOutcome Recover(ManagedMethod method, GenericInstances? instances)
 	{
-		LiftedMethod? lifted = null;
+		LiftedMethod lifted;
 		try
 		{
 			lifted = NeededFacts.AddHoistedObjects(lifter.Lift(method));
-			LiftedMethod plan = lifted;
-			GeneratedBody body = Generate(ref lifted, ref plan);
-			CheckResult result = CheckAll(lifted, body, instances, out bool isForKnownInstances);
+		}
+		catch (StubException exception)
+		{
+			return RecoveryOutcome.Stub(exception.Reason, exception.Detail);
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException)
+		{
+			return RecoveryOutcome.Stub(StubReason.InternalError, exception.GetType().Name);
+		}
+		if (!PassedExceptions.HasAny(lifted))
+		{
+			return Recover(lifted, instances, m => m, lifter.Lift);
+		}
+		// With an exception that goes on by itself, the source can have a finally block. Without it, every exception is caught and thrown.
+		RecoveryOutcome outcome = Recover(lifted, instances, PassedExceptions.Apply, lifter.Lift);
+		if (outcome.IsRecovered)
+		{
+			return outcome;
+		}
+		if (RecoverSeparated(method, instances) is { } separated)
+		{
+			return separated;
+		}
+		RecoveryOutcome other = Recover(lifted, instances, m => m, lifter.Lift);
+		// A plan that does not fit the method says nothing about it, so the report gets the reason of the attempt without the plan.
+		return other.IsRecovered || UnplacedRethrowException.IsReasonOf(outcome) ? other : outcome;
+	}
+
+	/// <summary>
+	/// Makes a body from machine code in which each exception has its own copy of the code behind its handler, or returns null if that does
+	/// not work either. The code of the method can be such that nothing says any more on which way there is an exception.
+	/// </summary>
+	private RecoveryOutcome? RecoverSeparated(ManagedMethod method, GenericInstances? instances)
+	{
+		try
+		{
+			return lifter.TryLiftSeparated(method) is { } separated && PassedExceptions.HasAny(separated)
+				&& Recover(NeededFacts.AddHoistedObjects(separated), instances, PassedExceptions.Apply, Lift) is { IsRecovered: true } outcome ? outcome : null;
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException)
+		{
+			return null;
+		}
+
+		LiftedMethod Lift(ManagedMethod instance)
+		{
+			return lifter.TryLiftSeparated(instance) ?? lifter.Lift(instance);
+		}
+	}
+
+	/// <summary>
+	/// Makes a body from the meaning of the machine code.
+	/// </summary>
+	/// <param name="lifted">What the machine code means.</param>
+	/// <param name="instances">All instances for which the body has to be right, or null if the method is not generic.</param>
+	/// <param name="prepare">What the generator gets in place of it. The body is compared with the original.</param>
+	/// <param name="lift">Finds out what the machine code of another instance means.</param>
+	private RecoveryOutcome Recover(LiftedMethod lifted, GenericInstances? instances, Func<LiftedMethod, LiftedMethod> prepare, Func<ManagedMethod, LiftedMethod> lift)
+	{
+		try
+		{
+			GeneratedBody body = Generate(ref lifted, out LiftedMethod plan, prepare);
+			CheckResult result = CheckAll(lifted, body, instances, lift, out bool isForKnownInstances);
 			if (!result.IsAccepted && body.HasChangedLoops)
 			{
 				// Other blocks than in the machine code are also in the way of a comparison with the other instances.
 				body = generator.Generate(plan, true);
-				result = CheckAll(lifted, body, instances, out isForKnownInstances);
+				result = CheckAll(lifted, body, instances, lift, out isForKnownInstances);
 			}
 			return result.IsAccepted
 				? RecoveryOutcome.Recovered(body, [.. lifted.Blocks.SelectMany(b => b.Effects).Where(e => e.Kind is EffectKind.Call or EffectKind.VirtualCall).Select(e => e.Evidence)], isForKnownInstances)
@@ -113,8 +174,10 @@ internal sealed class NativeBodyEngine
 	/// </summary>
 	/// <param name="lifted">What the machine code means. The facts that were found are added, and the checker proves them.</param>
 	/// <param name="plan">What the generator makes the body from: the same with the facts already used.</param>
-	private GeneratedBody Generate(ref LiftedMethod lifted, ref LiftedMethod plan)
+	/// <param name="prepare">The first change of the plan.</param>
+	private GeneratedBody Generate(ref LiftedMethod lifted, out LiftedMethod plan, Func<LiftedMethod, LiftedMethod> prepare)
 	{
+		plan = prepare(lifted);
 		try
 		{
 			return generator.Generate(plan);
@@ -123,8 +186,8 @@ internal sealed class NativeBodyEngine
 		{
 			// Facts from earlier blocks do not help to name a member, but another order can.
 			LiftedMethod? extended = exception.Reason is StubReason.NotExpressible ? AddFacts(lifted) : null;
-			LiftedMethod changed = StoreSequence.Apply(extended is null ? lifted : KnownValues.Apply(extended));
-			if (changed == lifted)
+			LiftedMethod changed = StoreSequence.Apply(extended is null ? plan : KnownValues.Apply(prepare(extended)));
+			if (changed == plan)
 			{
 				throw;
 			}
@@ -144,11 +207,11 @@ internal sealed class NativeBodyEngine
 		return extended is null || LiftedMethodValidator.HasSameHandlers(lifted, extended) ? extended : throw new StubException(StubReason.InternalError, "lost exception handler");
 	}
 
-	private CheckResult CheckAll(LiftedMethod lifted, GeneratedBody body, GenericInstances? instances, out bool isForKnownInstances)
+	private CheckResult CheckAll(LiftedMethod lifted, GeneratedBody body, GenericInstances? instances, Func<ManagedMethod, LiftedMethod> lift, out bool isForKnownInstances)
 	{
 		isForKnownInstances = false;
 		CheckResult result = checker.Check(lifted, body);
-		return instances is not null && result.IsAccepted ? CheckOthers(instances, lifted, body, out isForKnownInstances) : result;
+		return instances is not null && result.IsAccepted ? CheckOthers(instances, lifted, body, lift, out isForKnownInstances) : result;
 	}
 
 	/// <summary>
@@ -203,8 +266,9 @@ internal sealed class NativeBodyEngine
 	/// <param name="instances">The instances.</param>
 	/// <param name="first">The one that the body was generated from and compared with.</param>
 	/// <param name="body">The body.</param>
+	/// <param name="lift">Finds out what the machine code of another instance means.</param>
 	/// <param name="isForKnownInstances">Whether the body is accepted although the code for all types is not understood.</param>
-	private CheckResult CheckOthers(GenericInstances instances, LiftedMethod first, GeneratedBody body, out bool isForKnownInstances)
+	private CheckResult CheckOthers(GenericInstances instances, LiftedMethod first, GeneratedBody body, Func<ManagedMethod, LiftedMethod> lift, out bool isForKnownInstances)
 	{
 		isForKnownInstances = false;
 		foreach (ManagedMethod instance in instances.ForReferences is { } shared && !IsSameCode(shared) ? instances.ForValues.Insert(0, shared) : instances.ForValues)
@@ -237,7 +301,7 @@ internal sealed class NativeBodyEngine
 
 		CheckResult Check(ManagedMethod instance)
 		{
-			LiftedMethod lifted = lifter.Lift(instance);
+			LiftedMethod lifted = lift(instance);
 			CheckResult result = checker.CheckInstance(lifted, first, body);
 			// What is missing in the code of one instance can be missing in that of another one, too.
 			return !result.IsAccepted && AddFacts(lifted) is { } extended ? checker.CheckInstance(extended, first, body) : result;

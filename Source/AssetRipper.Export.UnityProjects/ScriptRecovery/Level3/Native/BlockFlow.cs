@@ -17,6 +17,9 @@ internal sealed record BlockFlow(BlockExitKind Kind, Term? Value, ImmutableArray
 	/// </summary>
 	public ImmutableArray<HandlerWay> Throws { get; init; } = [];
 
+	/// <inheritdoc cref="BlockExit.HasNoSource"/>
+	public bool HasNoSource { get; init; }
+
 	/// <summary>
 	/// All ways out of the block, first those to the handler, which is written behind everything else.
 	/// </summary>

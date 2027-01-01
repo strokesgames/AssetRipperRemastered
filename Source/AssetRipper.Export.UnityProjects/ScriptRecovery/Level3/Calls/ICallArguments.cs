@@ -1,3 +1,4 @@
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Layout;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
@@ -27,4 +28,9 @@ internal interface ICallArguments
 	/// The value at the place of the <c>MethodInfo*</c>. It is often undefined or zero, which says nothing.
 	/// </summary>
 	Term ReadMethodInfo(MethodPlacement placement);
+
+	/// <summary>
+	/// The type of an object that the caller has built on its own stack from a structure, or null if there is none at an address.
+	/// </summary>
+	ManagedType? FindBox(Term address);
 }

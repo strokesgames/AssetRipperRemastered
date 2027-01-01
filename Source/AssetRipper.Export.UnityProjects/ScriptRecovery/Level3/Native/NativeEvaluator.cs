@@ -581,7 +581,8 @@ internal sealed class NativeEvaluator
 			throw new StubException(StubReason.Throw, "not an object");
 		}
 		recorder.CheckNotNull(origin, exception);
-		return new BlockFlow(BlockExitKind.Throw, exception, []);
+		// Unity 2018 has another argument before the method, which is always null.
+		return new BlockFlow(BlockExitKind.Throw, exception, []) { HasNoSource = services.GetHelperArgument(state, 1).IsZero && services.GetHelperArgument(state, 2).Kind is not TermKind.MethodHandle };
 	}
 
 	/// <summary>
@@ -823,16 +824,11 @@ internal sealed class NativeEvaluator
 	private void FindBoxOnStack(long origin)
 	{
 		NativeRegister register = services.GetHelperRegister(0);
-		if (NativeState.GetStackOffset(state.Read(register)) is not { } offset || state.Frame.FindVariable(offset, 1) is not null)
+		if (StackBox.FindType(terms, state, state.Read(register)) is not { } type || services.Types.GetLeaves(type) is not { } leaves)
 		{
 			return;
 		}
-		if (state.Frame.Load(terms, offset, 8) is not { Kind: TermKind.TypeHandle, Tag: ManagedType { IsValueType: true, IsNullable: false } type }
-			|| state.Frame.Load(terms, offset + 8, 8) is not { IsConstant: true } monitor || monitor.Value != ulong.MaxValue
-			|| services.Types.GetLeaves(type) is not { } leaves)
-		{
-			return;
-		}
+		int offset = NativeState.GetStackOffset(state.Read(register))!.Value;
 		ImmutableArray<Term> values = memory.ReadLeaves(state, offset + ManagedMemory.BoxHeaderSize, leaves);
 		foreach ((Term value, LayoutLeaf leaf) in values.Zip(leaves))
 		{

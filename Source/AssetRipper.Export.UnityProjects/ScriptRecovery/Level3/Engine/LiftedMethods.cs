@@ -83,6 +83,22 @@ internal sealed class LiftedMethods
 	}
 
 	/// <summary>
+	/// Lifts a method again, with a copy of its code for each exception that goes on behind a <c>finally</c> block that is there only once.
+	/// </summary>
+	/// <param name="method">The method.</param>
+	/// <returns>The method, or null if it has no such block.</returns>
+	/// <exception cref="StubException">Something in it is not understood.</exception>
+	public LiftedMethod? TryLiftSeparated(ManagedMethod method)
+	{
+		if (methods.GetAddress(method) is not { } address)
+		{
+			return null;
+		}
+		LiftedMethod? lifted = lifter.TryLiftSeparated(method, codeReader.Read(address), new TermFactory(limits));
+		return lifted is not null && LiftedMethodValidator.FindProblem(lifted) is { } problem ? throw new StubException(StubReason.InternalError, problem) : lifted;
+	}
+
+	/// <summary>
 	/// What calling a method does, or null if that is not known or too much to look for it in other methods.
 	/// </summary>
 	public CalleeMeaning? FindMeaning(ManagedMethod method)

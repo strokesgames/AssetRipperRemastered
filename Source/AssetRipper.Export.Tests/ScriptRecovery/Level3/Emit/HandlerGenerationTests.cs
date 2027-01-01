@@ -3,6 +3,7 @@ using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Handlers;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
@@ -33,6 +34,50 @@ internal class HandlerGenerationTests
 		}
 	}
 
+	/// <summary>
+	/// Older versions of IL2CPP write the block once, with a variable that says whether there is an exception.
+	/// </summary>
+	[Test]
+	public async Task ASharedBlockIsAFinallyBlockIfTheExceptionGoesOn()
+	{
+		LiftedMethod lifted = samples.Shared().Lift(new TermFactory(EngineLimits.Default));
+		LiftedMethod thrown = samples.Shared(false).Lift(new TermFactory(EngineLimits.Default));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(PassedExceptions.HasAny(lifted)).IsTrue();
+			await Assert.That(Print(PassedExceptions.Apply(lifted))).IsEqualTo("try { P_0.Tick(); } finally { Unit.count = 1; }");
+			await Assert.That(fixture.Check(lifted, fixture.Generate(PassedExceptions.Apply(lifted))).IsAccepted).IsTrue();
+			await Assert.That(PassedExceptions.HasAny(thrown)).IsFalse();
+			await Assert.That(PassedExceptions.Apply(thrown)).IsSameReferenceAs(thrown);
+		}
+	}
+
+	/// <summary>
+	/// Only an exception that comes from a handler on every way can go on.
+	/// </summary>
+	[Test]
+	public async Task AnotherExceptionDoesNotGoOn()
+	{
+		SampleGame game = fixture.Game;
+		ManagedType type = game.FindSystemType("Exception");
+		ManagedMethod method = fixture.AddMethod(game.Unit.Definition!, "Mixed", MethodAttributes.Public | MethodAttributes.Static, null, [game.Unit, type]);
+		TermFactory t = new(EngineLimits.Default);
+		Term caught = CaughtException.Create(t, game.Model, 1);
+		Term thrown = t.Symbol(2, 0, 64, type);
+		LiftedMethod lifted = ProofSamples.Method(method, t,
+			FlowSamples.Block(t, 0, [], [], r =>
+			{
+				r.CheckNotNull(0, t.Argument(0, game.Unit));
+				r.VirtualCall(0, game.FindMethod("Unit", "Tick"), [t.Argument(0, game.Unit)]);
+				return BlockExit.Jump(new BlockEdge(2, [t.Argument(1, type)]));
+			}).Change(new BlockEdge(1, [])),
+			ProofSamplesWithHandlers.Handler(FlowSamples.Block(t, 1, [], [caught], r => BlockExit.Jump(new BlockEdge(2, [caught]))), caught),
+			FlowSamples.Block(t, 2, [thrown], [thrown], r => BlockExit.Throw(thrown, true)));
+
+		await Assert.That(PassedExceptions.HasAny(lifted)).IsFalse();
+	}
+
 	[Test]
 	public async Task TestsOfTheTypeAreCatchBlocks()
 	{
@@ -49,6 +94,15 @@ internal class HandlerGenerationTests
 	public async Task BlocksCanBeInOthers()
 	{
 		await Assert.That(Print(samples.Nested())).IsEqualTo("try { try { P_0.Tick(); } finally { P_0.Tick(); } } catch { Unit.count = 5; }");
+	}
+
+	/// <summary>
+	/// If no handler inside of a <c>try</c> block can throw, only an exception that they do not take gets to its <c>finally</c> block.
+	/// </summary>
+	[Test]
+	public async Task ABlockCanBeThereForWhatTheOthersDoNotTake()
+	{
+		await Assert.That(Print(samples.Rest())).IsEqualTo("try { P_0.Tick(); } catch (FormatException) { Unit.count = 3; } finally { Unit.count = 1; }");
 	}
 
 	[Test]

@@ -1,6 +1,7 @@
 using AsmResolver.DotNet.Code.Cil;
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;
 using System.Collections.Immutable;
 
@@ -83,7 +84,7 @@ internal sealed class BlockWriter
 				builder.BuildExit(exit, returnType).WriteTo(assembler);
 				break;
 			case BlockExitKind.Rethrow:
-				assembler.Add(handlers!.IsFinally(handlers.Places[block.Block.Index].Last(p => !p.IsBlock)) ? CilOpCodes.Endfinally : CilOpCodes.Rethrow);
+				assembler.Add(IsInFinally() ? CilOpCodes.Endfinally : CilOpCodes.Rethrow);
 				break;
 			case BlockExitKind.Jump:
 				WriteEdge(0, next);
@@ -97,6 +98,25 @@ internal sealed class BlockWriter
 			default:
 				throw new StubException(StubReason.ControlFlow);
 		}
+	}
+
+	/// <summary>
+	/// Whether the innermost handler around the block is a <c>finally</c> block. An exception can only go on from inside of a handler.
+	/// </summary>
+	private bool IsInFinally()
+	{
+		if (handlers is not null)
+		{
+			ImmutableArray<IlPart> places = handlers.Places[block.Block.Index];
+			for (int i = places.Length - 1; i >= 0; i--)
+			{
+				if (!places[i].IsBlock)
+				{
+					return handlers.IsFinally(places[i]);
+				}
+			}
+		}
+		throw new UnplacedRethrowException();
 	}
 
 	private void Write(PlannedStatement statement)

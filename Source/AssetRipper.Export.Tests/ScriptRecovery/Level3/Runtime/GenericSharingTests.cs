@@ -123,11 +123,41 @@ internal class GenericSharingTests
 			await Assert.That(sharing.IsForAllTypes(GetInstance(game.Model.ObjectType))).IsFalse();
 			await Assert.That(sharing.IsForAllTypes(game.FindMethod("Unit", "GetHealth"))).IsFalse();
 		}
+	}
 
-		ManagedMethod GetInstance(ManagedType argument)
+	/// <summary>
+	/// Unity 2019 lists the instance of each reference type and enum that a game uses, at the address of the shared code.
+	/// </summary>
+	[Test]
+	public async Task AnInstanceThatRunsSharedCodeHasNoneOfItsOwn()
+	{
+		ManagedType byteEnum = game.Model.GetManagedType(game.GetCore().AddEnum("System", "ByteEnum", game.GetCore().CorLibTypeFactory.Byte));
+		GenericSharing sharing = new(game.Model);
+		ManagedMethod shared = GetInstance(game.Model.ObjectType);
+		ManagedMethod units = GetInstance(game.Unit);
+		ManagedMethod texts = GetInstance(game.Model.StringType);
+		ManagedMethod numbers = GetInstance(game.Int32);
+		ManagedMethod modes = GetInstance(game.FindType("Mode"));
+		ManagedMethod enums = GetInstance(byteEnum);
+
+		using (Assert.Multiple())
 		{
-			MethodDefinition get = game.FindMethod("Box`1", "Get").Definition;
-			return game.Model.GetManagedMethod(game.Model.GetManagedType(get.DeclaringType!.MakeGenericInstanceType(false, [argument.Signature])), get, []);
+			await Assert.That(sharing.GetSharedInstance(units)).IsSameReferenceAs(shared);
+			await Assert.That(FindOwn((units, 1), (shared, 1), (texts, 1), (numbers, 2), (modes, 3), (enums, 3))).IsEquivalentTo([shared, numbers, enums]);
+			await Assert.That(FindOwn((units, 1), (shared, 2))).IsEquivalentTo([units, shared]).Because("the compiler has made code for this type");
+			await Assert.That(FindOwn((units, 1), (texts, 1))).IsEquivalentTo([units, texts]).Because("nothing says that they share it");
+			await Assert.That(FindOwn((numbers, 1), (shared, 1))).IsEquivalentTo([numbers, shared]).Because("a number shares its code with nobody, even if the linker has put both in one place");
 		}
+
+		IEnumerable<ManagedMethod> FindOwn(params (ManagedMethod Instance, ulong Address)[] compiled)
+		{
+			return sharing.GetInstancesWithOwnCode(compiled.ToDictionary(e => e.Instance, e => e.Address));
+		}
+	}
+
+	private ManagedMethod GetInstance(ManagedType argument)
+	{
+		MethodDefinition get = game.FindMethod("Box`1", "Get").Definition;
+		return game.Model.GetManagedMethod(game.Model.GetManagedType(get.DeclaringType!.MakeGenericInstanceType(false, [argument.Signature])), get, []);
 	}
 }

@@ -28,16 +28,18 @@ Methods with a body in the assemblies of the game, libraries that come with it i
 
 | Game | Methods | 2.0.0-remastered.3 | Now | Exact | High | Game scripts now |
 |---|---|---|---|---|---|---|
-| Among Us (Unity 2022.3.44, Windows) | 49,912 | 24.1 % | **91.4 %** | 7,722 | 37,893 | 94.6 % |
-| Among Us 3D (Unity 2022.3.62, Windows) | 44,510 | 22.9 % | **73.6 %** | 7,779 | 24,999 | 76.5 % |
-| Fall Guys (Unity 2022.3.62, Windows) | 113,025 | 25.6 % | **79.8 %** | 22,126 | 68,052 | 81.6 % |
-| Rec Room (Unity 2019.4.26, Windows) | 129,108 | 19.9 % | **79.7 %** | 6,067 | 96,783 | 79.6 % |
+| Among Us (Unity 2022.3.44, Windows) | 49,912 | 24.1 % | **91.4 %** | 7,722 | 37,894 | 94.6 % |
+| Among Us 3D (Unity 2022.3.62, Windows) | 44,510 | 22.9 % | **73.7 %** | 7,779 | 25,003 | 76.5 % |
+| Fall Guys (Unity 2022.3.62, Windows) | 113,025 | 25.6 % | **79.8 %** | 22,126 | 68,056 | 81.6 % |
+| Rec Room (Unity 2019.4.26, Windows) | 129,108 | 19.9 % | **82.1 %** | 6,067 | 99,928 | 81.8 % |
 | Android game A (Unity 2022.3.14, ARM64) | 87,391 | — | **78.9 %** | 3,860 | 65,063 | 81.8 % |
 | Android game B (Unity 6000.3.24, ARM64) | 18,081 | — | **64.5 %** | 2,474 | 9,191 | 72.5 % |
 
 The first four are Windows games. The other two are Android games that only have ARM64 code, for which 2.0.0-remastered.3 rebuilt compiler-generated members only.
 
-Iterators (coroutines) are two methods in the game: one that starts it and one with its code. The code comes back as `yield return` for 458 of 530 iterators in Among Us, 533 of 866 in Fall Guys, 179 of 343 in Among Us 3D and 41 of 92 in Rec Room. A few more are shown as the class that the compiler made of them. For the others only the start is there: such a method counts as recovered and shows an empty iterator. That is at most 0.3 % of the methods of a game, but obfuscated games have more of them than a search by name finds.
+In 2.0.0-remastered.4, Rec Room had 102,850 methods with a body (79.7 %). Three things from old Unity versions were missing: the exception tables of Unity 2019 for Windows, generic code that prepares its class with a function that the native compiler had copied, and generic methods with more than 40 instances, of which most share their code. With them, 2.1.0-remastered.2 recovers 105,995. No method lost its body, and three have another one that does the same. A method is of little use if it calls one that is empty: of the 44,416 methods of the game's own scripts with at least 60 bytes of machine code, 15,770 now have a body and reach no stub through their calls, after 13,882 before. 28 of the 50 stubs that most methods called are recovered, among them the singletons and the events that the game uses most. The other games of the table gained at most four methods, and none lost one or got another body. All of this was measured before the last additions of 2.1.0-remastered.2: a second attempt for `finally` blocks, more `catch` blocks, and shared generic code of Unity 2020 on Windows. With them, Rec Room gains two more methods, and 20 of its bodies are written in another way. Among Us has exactly the same bodies, and an Android game with Unity 2020.3.47 went from 11,960 to 11,967 methods. No method was lost. The emulator has run these 22 bodies of Rec Room as well, and none was different: 5 did the same with every instruction reached, 12 the same with some instructions that no run reached, and 5 always ended with the same exception on both sides. The C# printed for them brings no new compile error. Fall Guys, Among Us 3D and the other Android games were not run again.
+
+Iterators (coroutines) are two methods in the game: one that starts it and one with its code. The code comes back as `yield return` for 458 of 530 iterators in Among Us, 533 of 866 in Fall Guys, 179 of 343 in Among Us 3D and 56 of 92 in Rec Room. A few more are shown as the class that the compiler made of them. For the others only the start is there: such a method counts as recovered and shows an empty iterator. That is at most 0.3 % of the methods of a game, but obfuscated games have more of them than a search by name finds.
 
 The most common stub reasons, counted over all methods of the game:
 
@@ -46,13 +48,13 @@ The most common stub reasons, counted over all methods of the game:
 | Among Us | inaccessible member (918), not expressible in IL (409), unsupported control flow (378), unknown type layout (288), undefined value (282), compiler-generated member (226) |
 | Among Us 3D | inaccessible member (2,306), unsafe code (1,283), unknown type layout (1,101), unsupported control flow (820), not expressible in IL (749), call to an unknown native function (622) |
 | Fall Guys | inaccessible member (6,612), not expressible in IL (2,256), class initialization without a source (2,109), undefined value (2,086), unsupported control flow (984), generic code (786) |
-| Rec Room | compiler-generated member (7,275), exception handler (3,649), unsupported control flow (2,304), inaccessible member (2,263), not expressible in IL (2,163), proof failed (1,101) |
+| Rec Room | compiler-generated member (7,898), inaccessible member (2,502), not expressible in IL (2,308), proof failed (1,180), undefined value (1,052), no matching callee (969) |
 | Android game A | inaccessible member (2,754), unknown type layout (2,418), compiler-generated member (2,078), no matching callee (1,985), not expressible in IL (1,643), undefined value (1,361) |
 | Android game B | unknown type layout (1,610), not expressible in IL (698), unsafe code (521), inaccessible member (515), undefined value (503), unproven runtime layout (333) |
 
 "Inaccessible member" means that the code of another method is in this one, uses something private, and no method was found that does exactly that. "Not expressible" means that no C# was found for a value or a step.
 
-Real games have no original IL to compare with. Their bodies rest on the proof, and the proof was tested on the projects below.
+Real games have no original IL to compare with. Their bodies rest on the proof, and the proof was tested on the projects below. For Windows games, an emulator can also run the machine code next to the recovered body.
 
 ## Comparison with the original code
 
@@ -102,6 +104,23 @@ All 17,662 recovered bodies of the 14 builds were run, up to 100 times each. 16,
 
 9 more never started or never finished. Methods with pointers do not run, because a wrong address would end the whole test. Bodies that neither the comparison nor a run could decide (at most 13 per build) were read.
 
+### The machine code in an emulator
+
+The engine and its checker read machine code with the same classes, so a mistake there could deceive both, and a real game has no source that would show it. The explicit test `EmulationValidation` shares nothing with them. It runs the machine code of a method (x86-64, Windows) in an emulator and the IL next to it on the same emulated memory, with the same random values, and compares results, exceptions, changed objects and every call that leaves the game. The game itself never starts. In some runs numbers are NaN, and with `ASSETRIPPER_CALLS_FAIL=1` some calls end with an exception, so that handlers run.
+
+The emulator had to prove itself first:
+- Each of the 662 encodings of instructions that it knows gave the same as the processor of the PC, in 262,000 runs with random and special values.
+- It ran the machine code of the two projects from above next to the IL that IL2CPP had made it of. Of the 3,154 sample methods 4 are different, and all of them are known: IL2CPP leaves out checks that .NET makes, or makes them later. Of the 448 in the corpus none is. 91 could not run.
+- Of 493 mistakes made on purpose in IL that some run reached, it found 437.
+
+Then it ran every one of the 105,995 recovered methods of Rec Room, with 8 or more sets of values each. No result was different:
+- 66,888 did the same in every run, and every instruction of the IL ran.
+- 10,657 did the same, but no run reached some of the instructions.
+- 27,858 ended with an exception in every run, the same one on both sides. That says little about the code behind it.
+- 592 could not run, mostly because they need a function of Windows.
+
+So no mistake of the engine was found. Before that, 14 methods had looked different. Each time it was a mistake of the emulator or of the values that it had chosen.
+
 ### Mistakes made on purpose
 
 `MutationValidation` takes every recovered body, makes one small mistake at a time and asks the checker. What the checker still accepts runs next to the original, because it can be a change without an effect, such as `a + b` for `b + a`.
@@ -120,14 +139,14 @@ The explicit test `EngineValidation` runs the engine on the class library, the e
 
 | Unity | Build | Methods | Recovered | Identical | Equivalent | The same under another name | On all paths tried | Undecided | Different | Refused or failed |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 2021.3.58f1 | Android x86-64 | 54,876 | 39,154 (71.3 %) | 22,444 | 13,132 | 41 | 1,109 | 2,365 | 63 | 108 |
-| 2022.3.62f3 | Android x86-64 | 57,513 | 41,991 (73.0 %) | 23,940 | 14,018 | 38 | 1,234 | 2,693 | 68 | 137 |
-| 2022.3.62f3 | Windows | 57,988 | 42,162 (72.7 %) | 22,551 | 15,769 | 60 | 1,423 | 2,290 | 69 | 169 |
-| 6000.0.79f1 | Android x86-64 | 63,315 | 44,435 (70.2 %) | 26,164 | 14,217 | 43 | 1,164 | 2,779 | 68 | 126 |
-| 6000.3.1f1 | Android x86-64 | 66,909 | 46,901 (70.1 %) | 27,921 | 14,732 | 46 | 1,193 | 2,939 | 70 | 126 |
-| 2022.3.62f3 | Android ARM64 | 57,513 | 42,327 (73.6 %) | 23,862 | 14,205 | 36 | 1,368 | 2,786 | 70 | 152 |
+| 2021.3.58f1 | Android x86-64 | 54,876 | 39,184 (71.4 %) | 22,466 | 13,140 | 41 | 1,109 | 2,365 | 63 | 108 |
+| 2022.3.62f3 | Android x86-64 | 57,513 | 42,041 (73.1 %) | 23,973 | 14,034 | 38 | 1,234 | 2,694 | 68 | 138 |
+| 2022.3.62f3 | Windows | 57,988 | 42,212 (72.8 %) | 22,583 | 15,785 | 60 | 1,424 | 2,291 | 69 | 173 |
+| 6000.0.79f1 | Android x86-64 | 63,315 | 44,536 (70.3 %) | 26,233 | 14,248 | 43 | 1,164 | 2,780 | 68 | 129 |
+| 6000.3.1f1 | Android x86-64 | 66,909 | 46,991 (70.2 %) | 27,977 | 14,765 | 46 | 1,193 | 2,940 | 70 | 129 |
+| 2022.3.62f3 | Android ARM64 | 57,513 | 42,378 (73.7 %) | 23,895 | 14,222 | 36 | 1,368 | 2,787 | 70 | 153 |
 
-All bodies called different were read, and none does anything else than the original. They have 95 names, and the list in the test has the reason and the builds for each of them, so a new one makes the test fail. For 48 of them it is that IL2CPP checks a cast where its result is used, which can be after another check or a call. The three other ARM64 builds were not compared in this way. "Undecided" means that the comparison lacks a rule; these were not read. The test also counts bodies that the generator wrote and the checker refused. They are stubs. In the first version of the engine there were none. Now the generator tries far more methods, so the test has a fixed maximum per build in place of zero, which is a weaker rule than before.
+All bodies called different were read, and none does anything else than the original. They have 95 names, and the list in the test has the reason and the builds for each of them, so a new one makes the test fail. For 48 of them it is that IL2CPP checks a cast where its result is used, which can be after another check or a call. The three other ARM64 builds were not compared in this way. "Undecided" means that the comparison lacks a rule; these were not read. The test also counts bodies that the generator wrote and the checker refused. They are stubs. In the first version of the engine there were none. Now the generator tries far more methods, so the test has a fixed maximum per build in place of zero, which is a weaker rule than before. In 2.1.0-remastered.2 the maximum went up in five of the six builds, by one to four: methods with more than 40 instances, which the engine did not try before, now reach the proof, and these fail it.
 
 ## Compiling the result
 
@@ -159,9 +178,9 @@ The scripts of four games were compiled as well, against the engine and class li
 | Among Us | 10 | 349 | 355 | 219 | 213 |
 | Among Us 3D | 47 | 328 | 365 | 40 | 3 |
 | Fall Guys | 78 | 1,441 | 1,427 | 218 | 232 |
-| Rec Room | 68 | 2,052 | 2,342 | 477 | 187 |
+| Rec Room | 68 | 2,052 | 2,379 | 515 | 188 |
 
-Three quarters of the errors were there before: obfuscated names, attributes whose setters IL2CPP has removed, and types that two of the references have. Most of the new ones are in code that is recovered now. In Among Us, 210 of them are in the obfuscated plugin Rewired, where names such as `Controller` and `GUIText` mean another type of this check's references; whether they also fail in a real project was not tried. In Rec Room, 121 come from two conversion operators to which the obfuscator gave the same name. C# has no way to call either.
+Three quarters of the errors were there before: obfuscated names, attributes whose setters IL2CPP has removed, and types that two of the references have. Most of the new ones are in code that is recovered now. In Among Us, 210 of them are in the obfuscated plugin Rewired, where names such as `Controller` and `GUIText` mean another type of this check's references; whether they also fail in a real project was not tried. In Rec Room, 121 come from two conversion operators to which the obfuscator gave the same name. C# has no way to call either. The 3,145 bodies that 2.1.0-remastered.2 added to Rec Room brought 38 of the errors, nearly all of kinds that were there before: 21 are about a type that C# does not find by its name, for example a delegate whose name the obfuscator has used twice. The errors of the other three games are the same as in 2.0.0-remastered.4.
 
 This check found mistakes that the proof cannot see, and they are fixed: setters whose parameter had lost its name, two conversion operators in a row of which the decompiler wrote only one, `out` parameters without a value, constructors with statements in front of the base call, indexers written as calls in games made before Unity 2021.2, and iterators of obfuscated games that the decompiler converted although nobody had checked them.
 
@@ -175,7 +194,18 @@ The lifter, the generator and the checker are the same for both processors. What
 
 Two things follow the native code and not the source. Clang replaces `Mathf.Max(0, x)` by an instruction that turns -0 into 0, and the recovered body does the same. And a division whose divisor may be zero stays a stub, because the processor gives zero there and C# an exception.
 
-Unity 2020 and older write a `finally` block as one piece of code for all ways through it, with a list of jump targets on the stack. Such a method stays a stub. There is no test build for these versions, so games made with them rest on the proof alone.
+Unity 2020 and older write a `finally` block as one piece of code for all ways through it, with a list of jump targets on the stack. In 2.0.0-remastered.4 such a method stayed a stub or came back with `catch` and `throw` in place of `finally`. In 2.1.0-remastered.2, most of them are read on Windows, where the code of a handler is a function of its own, see the section about exception handlers in the architecture. On Android it only works where the native compiler has removed the list. In the one Android game that was tried (Unity 2020.3.47), 214 bodies got their `finally` block back, and 188 methods still are stubs because of the list.
+
+The two test projects do not exist for Unity 2020 and older. In their place, two files with 249 methods, 91 of them with `try`, `lock`, `using` or `foreach`, were compiled with the IL2CPP and the runtime of three versions, without a player around them:
+
+| Unity | Build | Recovered | Different |
+|---|---|---|---|
+| 2018.4.36f1 | Windows, the same exception tables as Rec Room | 187 (75.1 %) | 3 |
+| 2020.3.48f1 | Windows | 203 (81.5 %) | 4 |
+| 2020.3.48f1 | Android ARM64 | 166 (66.7 %) | 2 |
+| 2021.3.58f1 | Windows | 192 (77.1 %) | 2 |
+
+In the first nine, the exception is thrown again where the source passes it on. In six of them the source has `throw;`, and IL2CPP makes the same call of that as of `throw e;` in these versions. In the other three, a `finally` block came back as `catch` and `throw`. Both do the same as the source, but .NET starts the stack trace again. The two of 2021.3 are a division whose result nobody uses, which the native compiler has removed, and the last store in the `Dispose` of an iterator, which a newer C# compiler writes there. The C# of all recovered bodies compiles. Unity 2019.4 could not be tried in this way, because no editor for it was at hand. Rec Room is the only game with it, and there the emulator ran next to the bodies. It does not know 2018.4 and 2020.3.
 
 Games for iOS and Apple silicon have the same code in Mach-O files, which the engine does not read, and 32-bit ARM is not covered. They get the compiler-generated members only.
 
@@ -211,6 +241,8 @@ Building the assemblies at Level 3, without loading assets, with a small program
 | Rec Room | 23 s | 19 s | 64 s | 183 s | 2.9 GB | 4.4 GB |
 
 (Mean of two rounds that hardly differ, except for the first one of Among Us.)
+
+2.1.0-remastered.2 needs about a quarter more processor time for Rec Room, because it tries many methods that were given up at once before: 730 and 720 s in place of 625 and 533 s. These four runs were made with an ordinary .NET build on a busy machine, so they cannot be compared with the table. The other games were not measured again.
 
 So Level 3 needs 2.8 to 8.1 times the processor time of 2.0.0-remastered.3 and up to 2.1 GB more memory, for three to four times as many bodies. The slowest method that was measured took 1.5 seconds. The work per method is limited by counters and never by time, so the result does not depend on the machine.
 

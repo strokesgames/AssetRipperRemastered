@@ -312,6 +312,11 @@ internal sealed class InterfaceLookup : INativeMemory
 			throw Refuse("with an unexpected call");
 		}
 		Term instance = services.GetHelperArgument(state, 0);
+		if (StackBox.FindType(terms, state, instance) is { } structure)
+		{
+			// The class is known without the object, so the rest of the search does not look at the object either.
+			instance = terms.TypeHandle(structure);
+		}
 		Term type = services.GetHelperArgument(state, 1);
 		Term number = terms.Truncate(services.GetHelperArgument(state, 2), 16);
 		if (type is not { Kind: TermKind.TypeHandle, Tag: ManagedType @interface } || !number.IsConstant)
@@ -404,7 +409,7 @@ internal sealed class InterfaceLookup : INativeMemory
 		{
 			return false;
 		}
-		Term objectClass = terms.Runtime(new RuntimeValue(RuntimeValueKind.ObjectClass, position.Instance), 64);
+		Term objectClass = position.Instance.Kind is TermKind.TypeHandle ? position.Instance : terms.Runtime(new RuntimeValue(RuntimeValueKind.ObjectClass, position.Instance), 64);
 		int first = address.Arguments.IndexOf(objectClass);
 		if (first < 0 || address.Factors[first] != UInt128.One || address.Factors[1 - first] != (UInt128)size)
 		{

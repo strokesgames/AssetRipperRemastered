@@ -74,18 +74,39 @@ internal sealed class MethodLifter : IMethodLifter
 	/// <para>
 	/// If the method calls a function without a name, it is lifted again with the code of the function in the place of the call.
 	/// </para>
+	/// <para>
+	/// If it cannot be lifted and has <c>finally</c> blocks that are there only once, exceptions get their own copy of the code.
+	/// </para>
 	/// </remarks>
 	public LiftedMethod Lift(ManagedMethod method, MethodCode code, TermFactory terms)
 	{
 		return Lift(method, code, terms, libraryCalls);
 	}
 
+	/// <inheritdoc/>
+	public LiftedMethod? TryLiftSeparated(ManagedMethod method, MethodCode code, TermFactory terms)
+	{
+		return HandlerExits.TrySeparate(handlerResolver.Resolve(code)) is { } separated ? LiftResolved(method, separated, terms, libraryCalls) : null;
+	}
+
 	private LiftedMethod Lift(ManagedMethod method, MethodCode code, TermFactory terms, LibraryCalls libraries)
 	{
 		ValueRules.CheckSupported(method.ReturnType);
+		code = handlerResolver.Resolve(code);
+		try
+		{
+			return LiftResolved(method, code, terms, libraries);
+		}
+		catch (StubException) when (HandlerExits.TrySeparate(code) is { } separated)
+		{
+			return LiftResolved(method, separated, terms, libraries);
+		}
+	}
+
+	private LiftedMethod LiftResolved(ManagedMethod method, MethodCode code, TermFactory terms, LibraryCalls libraries)
+	{
 		Dictionary<ulong, ImmutableArray<ulong>> jumpTables = [];
 		HashSet<ulong> inlined = [];
-		code = handlerResolver.Resolve(code);
 		while (true)
 		{
 			Dictionary<ulong, ImmutableArray<ulong>> newTables = [];

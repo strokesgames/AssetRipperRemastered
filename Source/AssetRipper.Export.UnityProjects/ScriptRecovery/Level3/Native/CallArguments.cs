@@ -61,6 +61,11 @@ internal sealed class CallArguments : ICallArguments
 		return Read(new PlacedPiece(placement.MethodInfo, 0, 8));
 	}
 
+	public ManagedType? FindBox(Term address)
+	{
+		return StackBox.FindType(terms, state, address);
+	}
+
 	/// <summary>
 	/// Where on the stack a callee puts a large return value, or null if it returns none.
 	/// </summary>

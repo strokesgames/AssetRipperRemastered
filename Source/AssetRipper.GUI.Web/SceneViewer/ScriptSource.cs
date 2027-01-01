@@ -1,5 +1,6 @@
 using AsmResolver.DotNet;
 using AssetRipper.Export.Configuration;
+using AssetRipper.Export.UnityProjects.Scripts;
 using AssetRipper.GUI.Web.ExportJobs;
 using AssetRipper.Import.Configuration;
 using AssetRipper.Import.Logging;
@@ -120,7 +121,16 @@ internal sealed class ScriptSource
 			DecompilerSettings decompilerSettings = new();
 			decompilerSettings.SetLanguageVersion(settings.ExportSettings.ScriptLanguageVersion.ToCSharpLanguageVersion(version));
 			decompilerSettings.AlwaysShowEnumMemberValues = true;
+			bool isRecovered = RecoveredCodeStyle.IsNeeded(settings.ImportSettings.ScriptContentLevel, manager.ScriptingBackend);
+			if (isRecovered)
+			{
+				RecoveredCodeStyle.Apply(decompilerSettings);
+			}
 			decompiler = new CSharpDecompiler(wanted, assemblies, decompilerSettings);
+			if (isRecovered)
+			{
+				RecoveredCodeStyle.AddTransforms(decompiler);
+			}
 			file = wanted;
 		}
 		return decompiler;

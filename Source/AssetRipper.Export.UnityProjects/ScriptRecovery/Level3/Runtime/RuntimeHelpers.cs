@@ -278,22 +278,36 @@ internal sealed class RuntimeHelpers : IRuntimeHelpers
 
 	/// <summary>
 	/// Finds out whether a function prepares the class that it gets, unless the preparation fails. It returns the class or, in Unity 2020 and
-	/// before, <see langword="true"/>.
+	/// before, <see langword="true"/>, which can also be what the called function says.
 	/// </summary>
 	private HelperRole? FindClassPreparation(ulong address)
 	{
-		if (code.Read(address) is not { End: CodeRunEnd.Call } start || functions.Find(start.Last.NearBranchTarget) is not RuntimeFunction.PrepareClass)
+		if (FollowClassPreparation(address) is not { } trace)
 		{
 			return null;
 		}
-		NativeFunctionTrace trace = tracer.Trace(address, functions.Contains, IsPossiblePreparation, 2);
 		if (!trace.IsComplete || !trace.ReturningPaths.Any() || !trace.ReturningPaths.All(p => FindOnlyCall(p) is { } call && functions.Find(call.Target) is RuntimeFunction.PrepareClass))
 		{
 			return null;
 		}
 		return trace.ReturningPaths.All(p => IsPassedThrough(p, out _)) ? HelperRole.PrepareClass
-			: trace.ReturningPaths.All(p => p.Value is { } value && trace.Terms.Truncate(value, 8) == trace.Terms.Constant(UInt128.One, 8)) ? HelperRole.SetUpClass
+			: trace.ReturningPaths.All(p => p.Value is { } value && (trace.Terms.Truncate(value, 8) == trace.Terms.Constant(UInt128.One, 8) || trace.Terms.Truncate(value, 8) == trace.Terms.Truncate(p.Calls.Single().Result, 8))) ? HelperRole.SetUpClass
 			: null;
+	}
+
+	/// <summary>
+	/// Follows a function that calls the one that prepares a class before anything else, or that has a copy of it there. Returns null for any
+	/// other function.
+	/// </summary>
+	private NativeFunctionTrace? FollowClassPreparation(ulong address)
+	{
+		const int MaximumPaths = 2;
+		return code.Read(address) switch
+		{
+			{ End: CodeRunEnd.Call } start when functions.Find(start.Last.NearBranchTarget) is RuntimeFunction.PrepareClass => tracer.Trace(address, functions.Contains, IsPossiblePreparation, MaximumPaths),
+			{ End: CodeRunEnd.ConditionalJump } => functions.ClassPreparation?.Trace(address, functions.Contains, MaximumPaths),
+			_ => null,
+		};
 	}
 
 	/// <summary>

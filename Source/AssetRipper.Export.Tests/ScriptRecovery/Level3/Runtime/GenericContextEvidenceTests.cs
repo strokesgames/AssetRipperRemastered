@@ -136,14 +136,16 @@ internal class GenericContextEvidenceTests
 	/// What creates an object and an array has to prepare the class first, and both do it with the same function.
 	/// </summary>
 	/// <param name="isSame">Whether both do.</param>
-	/// <param name="result">What the function around it returns, or null for the class.</param>
+	/// <param name="result">What the function around it returns: a number, -1 for what the called function says, or null for the class.</param>
 	/// <param name="role">The role of that function.</param>
 	[Test]
 	[Arguments(true, null, HelperRole.PrepareClass)]
 	[Arguments(true, 1, HelperRole.SetUpClass)]
+	[Arguments(true, -1, HelperRole.SetUpClass)]
 	[Arguments(true, 2, null)]
 	[Arguments(false, null, null)]
 	[Arguments(false, 1, null)]
+	[Arguments(false, -1, null)]
 	public async Task AClassIsPreparedByTheFunctionThatComesFirstWhenSomethingIsCreated(bool isSame, int? result, HelperRole? role)
 	{
 		library.Replace(Functions.NewObject, c => WriteCreation(c, Functions.SetupClass));
@@ -157,13 +159,13 @@ internal class GenericContextEvidenceTests
 			c.call(HandmadeLibrary.AddressOf(Functions.SetupClass));
 			c.cmp(__dword_ptr[rbx + 216], 0);
 			c.jne(isBroken);
-			if (result is { } number)
-			{
-				c.mov(al, (sbyte)number);
-			}
-			else
+			if (result is null)
 			{
 				c.mov(rax, rbx);
+			}
+			else if (result >= 0)
+			{
+				c.mov(al, (sbyte)result);
 			}
 			c.add(rsp, 32);
 			c.pop(rbx);

@@ -49,7 +49,8 @@ internal sealed class HandlerFrames
 	private readonly MethodEntry entry;
 	private readonly ExceptionWrappers wrappers;
 	private readonly Dictionary<int, int> stackPointers = [];
-	private readonly Dictionary<ulong, int> calls = [];
+	private readonly Dictionary<int, int> starts = [];
+	private readonly Dictionary<ulong, (int StackPointer, int? Frame)> calls = [];
 	private readonly Dictionary<int, int> places = [];
 
 	/// <param name="services">What is known about the game.</param>
@@ -80,16 +81,21 @@ internal sealed class HandlerFrames
 		int stackPointer = state.GetStackPointer();
 		if (stackPointers.TryAdd(handler.Index, stackPointer) || stackPointers[handler.Index] == stackPointer)
 		{
-			if (frame.FrameRegister is { } register && NativeState.GetStackOffset(state.Read(NativeRegister.General(register.Register))) != stackPointer + register.Offset)
+			// A method that has asked for more memory on the stack has moved its stack pointer. The tables count from where it was before,
+			// which only the other register still says.
+			int start = frame.FrameRegister is { } register
+				? NativeState.GetStackOffset(state.Read(NativeRegister.General(register.Register))) - register.Offset ?? throw new StubException(StubReason.ExceptionHandler, "frame of unknown size")
+				: stackPointer;
+			if (!starts.TryAdd(handler.Index, start) && starts[handler.Index] != start)
 			{
-				throw new StubException(StubReason.ExceptionHandler, "frame of unknown size");
+				throw new StubException(StubReason.ExceptionHandler, "frame that changes");
 			}
 			if (frame.CatchObject != 0)
 			{
-				state.Frame.Store(stackPointer + frame.CatchObject, GetAddress(GetPlace(CaughtMemory) + ValueOffset));
+				state.Frame.Store(start + frame.CatchObject, GetAddress(GetPlace(CaughtMemory) + ValueOffset));
 			}
 			state.Write(registers.StackPointer, GetAddress(GetOwnStackPointer(handler, stackPointer)));
-			state.Write(services.GetHelperRegister(1), GetAddress(stackPointer));
+			state.Write(services.GetHelperRegister(1), GetAddress(start));
 			return;
 		}
 		throw new StubException(StubReason.ExceptionHandler, "stack pointer that changes");
@@ -98,9 +104,13 @@ internal sealed class HandlerFrames
 	/// <summary>
 	/// Remembers the stack pointer at a call that the code of the called function takes the place of.
 	/// </summary>
-	public void EnterFunction(NativeState state, ulong call)
+	/// <param name="state">The state before the call.</param>
+	/// <param name="call">The address of the call.</param>
+	/// <param name="frame">A handler of the method, which says what other register the method uses for its frame, or null.</param>
+	public void EnterFunction(NativeState state, ulong call, SeparateHandler? frame)
 	{
-		if (calls.TryAdd(call, state.GetStackPointer()) || calls[call] == state.GetStackPointer())
+		(int, int?) current = (state.GetStackPointer(), frame?.FrameRegister is { } register ? NativeState.GetStackOffset(state.Read(NativeRegister.General(register.Register))) : null);
+		if (calls.TryAdd(call, current) || calls[call] == current)
 		{
 			return;
 		}
@@ -108,11 +118,18 @@ internal sealed class HandlerFrames
 	}
 
 	/// <summary>
-	/// Brings back the stack pointer that the method had there.
+	/// Brings back the stack pointer that the method had there, and the register that it uses for its frame.
 	/// </summary>
-	public void LeaveFunction(NativeState state, ulong call)
+	/// <param name="state">The state in the called function, which is changed.</param>
+	/// <param name="call">The address of the call.</param>
+	/// <param name="frame">The same as for <see cref="EnterFunction"/>.</param>
+	public void LeaveFunction(NativeState state, ulong call, SeparateHandler? frame)
 	{
-		state.Write(state.Registers.StackPointer, GetAddress(calls[call]));
+		state.Write(state.Registers.StackPointer, GetAddress(calls[call].StackPointer));
+		if (frame?.FrameRegister is { } register && calls[call].Frame is { } address)
+		{
+			state.Write(NativeRegister.General(register.Register), GetAddress(address));
+		}
 	}
 
 	/// <summary>
@@ -122,12 +139,17 @@ internal sealed class HandlerFrames
 	/// <param name="handler">The handler.</param>
 	public void Unwind(NativeState state, NativeHandler handler)
 	{
-		// The registers have the values from the start of the handler again, but nobody has kept them, and no compiler relies on it.
+		// The registers have the values from the start of the handler again, but nobody has kept them, and compilers rely only on the one with
+		// which they find the frame.
 		foreach (NativeRegister register in state.Registers.All)
 		{
 			state.Forget(register);
 		}
 		state.Write(state.Registers.StackPointer, GetAddress(stackPointers[handler.Index]));
+		if (handler.Frame!.FrameRegister is { } frame)
+		{
+			state.Write(NativeRegister.General(frame.Register), GetAddress(starts[handler.Index] + frame.Offset));
+		}
 	}
 
 	/// <summary>
@@ -168,7 +190,7 @@ internal sealed class HandlerFrames
 			throw new StubException(StubReason.ExceptionHandler, "handler that does not restore the stack");
 		}
 		Term result = state.Read(state.Registers.Result);
-		ulong? address = frame.HasNumbers && result.IsConstant && result.Value < (UInt128)frame.Continuations.Length ? frame.Continuations[(int)result.Value] : RuntimeValue.GetImageAddress(result);
+		ulong? address = frame.HasNumbers && result.IsConstant && result.Value < (UInt128)frame.Continuations.Length ? frame.Continuations[(int)result.Value] : RuntimeValue.GetImageAddress(result) + frame.ExitDistance;
 		foreach (NativeRegister register in state.Registers.All.Where(r => !services.Convention.IsPreserved(r)))
 		{
 			state.Forget(register);

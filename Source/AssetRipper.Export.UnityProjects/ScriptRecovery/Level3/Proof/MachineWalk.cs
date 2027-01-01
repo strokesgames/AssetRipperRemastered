@@ -49,6 +49,9 @@ internal sealed class MachineWalk
 	/// </summary>
 	public BlockExitKind Ending => block.Exit.Kind;
 
+	/// <inheritdoc cref="BlockExit.HasNoSource"/>
+	public bool HasNoSource => block.Exit.HasNoSource;
+
 	/// <summary>
 	/// The return value or exception if the machine code leaves the method, or null.
 	/// </summary>

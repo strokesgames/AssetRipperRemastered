@@ -323,6 +323,7 @@ internal sealed class HandlerBuilder
 			}
 			if (current.Exit is { Kind: BlockExitKind.Rethrow, Value: { } passed } && terms.Substitute(passed, values) == handler.Exception)
 			{
+				region.Rest = current.Handler is { } outer ? Resolve(outer) : null;
 				return found.Count > 0 && Create();
 			}
 			if (current.Exit is not { Kind: BlockExitKind.Branch, Value: { } condition })
@@ -519,10 +520,28 @@ internal sealed class HandlerBuilder
 	}
 
 	/// <summary>
+	/// Leads to the handlers that only get exceptions which the handlers inside of their <c>try</c> blocks do not take. No block throws to
+	/// them any more, because in the source such an exception goes there by itself.
+	/// </summary>
+	private void ConnectHandlers()
+	{
+		HandlerGraph graph = new(blocks);
+		foreach (Region outer in regions.Where(r => !graph.IsReached(r.Handler)))
+		{
+			foreach (Region inner in regions.Where(r => r.Rest?.Target == outer.Handler))
+			{
+				LiftedBlock block = blocks[inner.Handler];
+				blocks[inner.Handler] = block.Change(BlockExit.Switch(terms.Constant(0, 32), block.Exit.Edges, inner.Rest!));
+			}
+		}
+	}
+
+	/// <summary>
 	/// Finds the <c>try</c> blocks and handlers around each block.
 	/// </summary>
 	private ImmutableArray<ImmutableArray<IlPart>> FindPlaces()
 	{
+		ConnectHandlers();
 		HandlerGraph graph = new(blocks);
 		foreach (Region region in regions)
 		{
@@ -716,6 +735,11 @@ internal sealed class HandlerBuilder
 		/// The ways out of it with copies of the handler if that is a <c>finally</c> block, otherwise null.
 		/// </summary>
 		public ImmutableArray<FinallyExit>? Exits { get; set; }
+
+		/// <summary>
+		/// Where the exceptions go that no handler takes, or null if they leave the method or if a handler takes all of them.
+		/// </summary>
+		public BlockEdge? Rest { get; set; }
 
 		/// <summary>
 		/// Parameters of new blocks that have to be in the same locals as those of the handler, with the positions of these.

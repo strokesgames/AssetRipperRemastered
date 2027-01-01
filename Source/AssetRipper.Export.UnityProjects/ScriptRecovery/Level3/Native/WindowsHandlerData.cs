@@ -30,6 +30,11 @@ internal sealed class WindowsHandlerData
 	/// </summary>
 	public ImmutableArray<(ulong Address, int State)> States { get; }
 
+	/// <summary>
+	/// Whether the addresses are those of the image, so that they can also be in the code of a handler.
+	/// </summary>
+	public bool CoversHandlers { get; private init; }
+
 	private WindowsHandlerData(ImmutableArray<WindowsTryBlock> blocks, ImmutableArray<WindowsUnwind> unwinds, ImmutableArray<(ulong, int)> states)
 	{
 		Blocks = blocks;
@@ -93,7 +98,7 @@ internal sealed class WindowsHandlerData
 			(copy.Range.Start, outer),
 			(copy.Range.End, GetState(copy.Range.End)),
 			.. States.Where(s => s.Address > copy.Range.End),
-		]);
+		]) { CoversHandlers = CoversHandlers };
 	}
 
 	private bool IsPlausible()
@@ -150,7 +155,7 @@ internal sealed class WindowsHandlerData
 			}
 			result.Add(new WindowsTryBlock(low, high, type == 0 ? 0 : image.BaseAddress + type, (flags & ReferenceFlag) != 0, catchObject, image.BaseAddress + code, []));
 		}
-		return cursor.IsValid ? new WindowsHandlerData([.. result], [.. states], [.. map]) : null;
+		return cursor.IsValid ? new WindowsHandlerData([.. result], [.. states], [.. map]) { CoversHandlers = true } : null;
 	}
 
 	private static WindowsHandlerData? ReadCompressed(INativeImage image, ulong address, ulong function)

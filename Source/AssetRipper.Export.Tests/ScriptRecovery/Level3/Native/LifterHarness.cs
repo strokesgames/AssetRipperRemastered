@@ -138,6 +138,43 @@ internal sealed class LifterHarness
 	}
 
 	/// <summary>
+	/// Lifts code with one exception handler that is a function of its own, in the form of the compiler for Windows. The handler returns the
+	/// address where the method goes on.
+	/// </summary>
+	/// <param name="method">The method.</param>
+	/// <param name="catchObject">Where the handler finds the address of the exception, from the stack pointer behind the start of the method.</param>
+	/// <param name="frameRegister">The register that the method uses for its frame, and what it is ahead of the stack pointer.</param>
+	/// <param name="assemble">
+	/// Writes the code, that of the handler behind everything else. It returns the labels of the first protected instruction, of the one behind
+	/// the last one, of the handler, and of the place where the method goes on.
+	/// </param>
+	/// <param name="hasCopies">Whether the exception gets its own copy of the code in any case, and not only if nothing else works.</param>
+	public LiftedMethod LiftWithSeparateHandler(ManagedMethod method, int catchObject, (int Register, int Offset)? frameRegister, Func<Assembler, (Label Start, Label End, Label Handler, Label Next)> assemble, bool hasCopies = false)
+	{
+		Assembler assembler = new(64);
+		(Label start, Label end, Label handler, Label next) = assemble(assembler);
+		using MemoryStream stream = new();
+		AssemblerResult result = assembler.Assemble(new StreamCodeWriter(stream), CodeAddress, BlockEncoderOptions.ReturnNewInstructionOffsets);
+		byte[] bytes = stream.ToArray();
+		int length = (int)(result.GetLabelRIP(handler) - CodeAddress);
+		ulong distance = HandlerDistances.Get(0);
+		CodeRange body = new(CodeAddress, (uint)length);
+		CodeRange separate = new(body.End, (uint)(bytes.Length - length));
+		FunctionHandlers handlers = new([new NativeHandler(0, separate.Start + distance, 0, new SeparateHandler(catchObject, frameRegister, [result.GetLabelRIP(next)], false))],
+			[new HandlerPart(separate, distance, [.. bytes[length..]])],
+			[
+				new ProtectedRange(body.Start, result.GetLabelRIP(start), ProtectedRange.None),
+				new ProtectedRange(result.GetLabelRIP(start), result.GetLabelRIP(end), 0),
+				new ProtectedRange(result.GetLabelRIP(end), body.End, ProtectedRange.None),
+				new ProtectedRange(separate.Start + distance, separate.End + distance, ProtectedRange.None),
+			], true);
+		MethodCode code = new(CodeAddress, [body], [[.. bytes[..length]]], true) { Handlers = handlers };
+		MethodLifter lifter = new(Services, UnwindTable ?? new SampleUnwindTable(Binary), EngineLimits.Default);
+		LiftedMethod lifted = hasCopies ? lifter.TryLiftSeparated(method, code, Terms)! : lifter.Lift(method, code, Terms);
+		return LiftedMethodValidator.FindProblem(lifted) is { } problem ? throw new InvalidOperationException(problem) : lifted;
+	}
+
+	/// <summary>
 	/// Lifts ARM64 code for a method.
 	/// </summary>
 	/// <param name="method">The method.</param>

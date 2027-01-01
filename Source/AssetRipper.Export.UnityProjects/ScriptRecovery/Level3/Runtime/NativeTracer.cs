@@ -64,9 +64,11 @@ internal sealed class NativeTracer
 	/// <param name="isFunction">Whether a jump to an address counts as a call.</param>
 	/// <param name="filter">Which paths are of interest, or null for all of them. If one is not, the result has no paths at all.</param>
 	/// <param name="maximumPaths">The number of paths above which the function is not of interest.</param>
-	public NativeFunctionTrace Trace(ulong address, Func<ulong, bool> isFunction, TraceFilter? filter = null, int maximumPaths = MaximumPaths)
+	/// <param name="factory">The factory for the terms, or null for a new one. Terms of two functions can only be compared if they are of the same one.</param>
+	/// <param name="isEnough">Whether nobody needs to know what comes after the start of a path, or null to follow each one to its end.</param>
+	public NativeFunctionTrace Trace(ulong address, Func<ulong, bool> isFunction, TraceFilter? filter = null, int maximumPaths = MaximumPaths, TermFactory? factory = null, TraceFilter? isEnough = null)
 	{
-		TermFactory terms = new(EngineLimits.Default);
+		TermFactory terms = factory ?? new(EngineLimits.Default);
 		ImmutableArray<NativePath>.Builder paths = ImmutableArray.CreateBuilder<NativePath>();
 		Stack<TraceState> pending = new([new TraceState(terms, address, platform, code.Image)]);
 		int runs = 0;
@@ -78,6 +80,11 @@ internal sealed class NativeTracer
 				if (!isPossible || paths.Count + pending.Count >= maximumPaths || ++runs > MaximumRuns)
 				{
 					return new NativeFunctionTrace(terms, []);
+				}
+				if (isEnough is not null && isEnough(CollectionsMarshal.AsSpan(state.Events), null))
+				{
+					paths.Add(state.Finish(NativePathEnd.Unknown));
+					continue;
 				}
 				if (Follow(state, isFunction, pending) is { } path)
 				{

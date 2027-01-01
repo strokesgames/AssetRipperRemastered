@@ -28,6 +28,11 @@ internal sealed class FunctionHandlers
 	/// </summary>
 	public bool IsEmpty => Handlers.IsEmpty && ranges.All(r => r.Handler == ProtectedRange.None);
 
+	/// <summary>
+	/// How the handlers find the frame of the function if they are functions of their own, otherwise null. That is the same for all of them.
+	/// </summary>
+	public SeparateHandler? SeparateFrame => Handlers.IsEmpty ? null : Handlers[0].Frame;
+
 	/// <param name="handlers">The handlers.</param>
 	/// <param name="parts">Their code if it is not in the function.</param>
 	/// <param name="ranges">The ranges, which do not overlap. Nothing is known about what is between them.</param>
@@ -71,6 +76,28 @@ internal sealed class FunctionHandlers
 	}
 
 	/// <summary>
+	/// The same table for a function that goes on in a copy of its own code behind some handlers.
+	/// </summary>
+	/// <param name="handlers">The numbers of these handlers, each of which is a function of its own.</param>
+	/// <param name="code">The code of the function.</param>
+	public FunctionHandlers SeparateExits(IEnumerable<int> handlers, MethodCode code)
+	{
+		ImmutableArray<NativeHandler>.Builder changed = Handlers.ToBuilder();
+		List<HandlerPart> parts = [.. Parts];
+		List<ProtectedRange> all = [.. ranges];
+		foreach (int index in handlers)
+		{
+			ulong distance = HandlerDistances.GetExit(index);
+			SeparateHandler frame = Handlers[index].Frame!;
+			changed[index] = Handlers[index] with { Frame = frame with { Continuations = [.. frame.Continuations.Select(c => c + distance)], ExitDistance = distance } };
+			parts.AddRange(code.Ranges.Select((r, i) => new HandlerPart(r, distance, code.Bytes[i])));
+			// The ranges of moved code are behind all others.
+			all.AddRange(ranges.Where(r => r.Start < HandlerDistances.Get(0)).Select(r => new ProtectedRange(r.Start + distance, r.End + distance, r.Handler)));
+		}
+		return new FunctionHandlers(changed.ToImmutable(), [.. parts], all, countsFromReturn);
+	}
+
+	/// <summary>
 	/// The handlers to which at least one call leads.
 	/// </summary>
 	public IEnumerable<NativeHandler> GetUsed()
@@ -92,7 +119,7 @@ internal sealed class FunctionHandlers
 	public NativeHandler? FindSeparate(ulong address)
 	{
 		ulong distance = Parts.FirstOrDefault(p => address >= p.Range.Start + p.Distance && address < p.Range.End + p.Distance)?.Distance ?? 0;
-		return distance == 0 ? null : Handlers.First(h => HandlerDistances.Get(h.Index) == distance);
+		return distance == 0 ? null : Handlers.FirstOrDefault(h => HandlerDistances.Get(h.Index) == distance);
 	}
 
 	private int Find(ulong address)

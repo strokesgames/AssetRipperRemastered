@@ -95,7 +95,7 @@ internal sealed class BlockAssembly
 		BlockExit exit = flow.Kind switch
 		{
 			BlockExitKind.Return => BlockExit.Return(flow.Value),
-			BlockExitKind.Throw => BlockExit.Throw(flow.Value!),
+			BlockExitKind.Throw => BlockExit.Throw(flow.Value!, flow.HasNoSource),
 			BlockExitKind.Rethrow => BlockExit.Rethrow(flow.Value!),
 			BlockExitKind.Jump => BlockExit.Jump(edges[0]),
 			BlockExitKind.Branch when edges[0].Target == edges[1].Target && edges[0].Arguments.SequenceEqual(edges[1].Arguments) => throw new StubException(StubReason.ControlFlow, "branch without a difference"),

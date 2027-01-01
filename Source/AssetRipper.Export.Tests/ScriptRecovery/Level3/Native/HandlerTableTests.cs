@@ -96,6 +96,49 @@ internal class HandlerTableTests
 		}
 	}
 
+	/// <summary>
+	/// Older compilers give the code of a handler an entry with the tables of the function. Then the map says what is around each call in it.
+	/// </summary>
+	[Test]
+	public async Task AHandlerCanShareTheTablesOfItsFunction()
+	{
+		const uint InHandler = (uint)(Handler - Function);
+		(uint, int)[] map = [(0, -1), (0x10, 0), (0x30, -1), (InHandler + 8, 0), (InHandler + 0x10, -1)];
+		FunctionHandlers handlers = ReadWindows(CreateFixed(map, handlerData: Data), handlerHasTables: true)!;
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(Find(handlers, 0x10)).IsEqualTo("handler");
+			await Assert.That(FindMoved(0)).IsEqualTo("none");
+			await Assert.That(FindMoved(8)).IsEqualTo("handler").Because("the map says so, although the handler would be outside of its block");
+			await Assert.That(FindMoved(0x0A)).IsEqualTo("handler");
+			await Assert.That(FindMoved(0x0B)).IsEqualTo("unknown").Because("the call returns to another state");
+			await Assert.That(FindMoved(0x10)).IsEqualTo("none");
+			await Assert.That(ReadWindows(CreateFixed(map, handlerData: Data + 0x800), handlerHasTables: true)).IsNull().Because("the handler has other tables");
+			await Assert.That(ReadWindows(CreateFixed(map), handlerHasTables: true)).IsNull().Because("the handler has none after all");
+			await Assert.That(ReadWindows(CreateCompressed([(0x10, 0), (0x20, -1)], handlerData: Data), handlerHasTables: true)).IsNull()
+				.Because("the map of the compressed form counts from the start of the function and never gets to a handler");
+		}
+
+		string FindMoved(uint offset)
+		{
+			return Find(handlers, MovedHandler + offset);
+		}
+	}
+
+	/// <summary>
+	/// A compiler also lists a block in which nothing throws. It has no addresses then, which does not mean that the tables are damaged.
+	/// </summary>
+	[Test]
+	public async Task AWindowsBlockCanBeWithoutAddresses()
+	{
+		using (Assert.Multiple())
+		{
+			await Assert.That(Find(ReadWindows(CreateCompressed([]))!, 0x10)).IsEqualTo("none");
+			await Assert.That(Find(ReadWindows(CreateFixed([]))!, 0x10)).IsEqualTo("none");
+		}
+	}
+
 	[Test]
 	public async Task UnknownWindowsTablesAreRefused()
 	{
@@ -121,9 +164,9 @@ internal class HandlerTableTests
 		return new ElfHandlerTable(image).Read(GetEntry(NativePlatform.SystemV));
 	}
 
-	private static FunctionHandlers? ReadWindows(SyntheticImage image, bool knowsHandler = true)
+	private static FunctionHandlers? ReadWindows(SyntheticImage image, bool knowsHandler = true, bool handlerHasTables = false)
 	{
-		return new WindowsHandlerTable(image, new HandlerUnwindTable(knowsHandler)).Read(GetEntry(NativePlatform.Windows));
+		return new WindowsHandlerTable(image, new HandlerUnwindTable(knowsHandler, handlerHasTables)).Read(GetEntry(NativePlatform.Windows));
 	}
 
 	/// <summary>
@@ -131,7 +174,12 @@ internal class HandlerTableTests
 	/// </summary>
 	private static string Find(FunctionHandlers handlers, uint offset)
 	{
-		return !handlers.TryFind(Call(Function + offset), out NativeHandler? handler) ? "unknown"
+		return Find(handlers, Function + offset);
+	}
+
+	private static string Find(FunctionHandlers handlers, ulong address)
+	{
+		return !handlers.TryFind(Call(address), out NativeHandler? handler) ? "unknown"
 			: handler is null ? "none"
 			: handler.Frame is not null ? "handler"
 			: $"{handler.Address - Function:x}";
@@ -146,11 +194,11 @@ internal class HandlerTableTests
 	/// <summary>
 	/// Knows only the handler.
 	/// </summary>
-	private sealed class HandlerUnwindTable(bool knowsHandler) : IUnwindTable
+	private sealed class HandlerUnwindTable(bool knowsHandler, bool hasTables) : IUnwindTable
 	{
 		public UnwindLookup Find(ulong address, out UnwindEntry? entry)
 		{
-			entry = knowsHandler && address == Handler ? new UnwindEntry([new CodeRange(Handler, HandlerLength)], false) : null;
+			entry = knowsHandler && address == Handler ? new UnwindEntry([new CodeRange(Handler, HandlerLength)], hasTables, HandlerInformation) : null;
 			return entry is null ? UnwindLookup.Missing : UnwindLookup.Found;
 		}
 	}

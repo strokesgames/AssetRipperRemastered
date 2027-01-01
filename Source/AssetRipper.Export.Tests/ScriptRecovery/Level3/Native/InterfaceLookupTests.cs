@@ -141,6 +141,125 @@ internal class InterfaceLookupTests
 	}
 
 	/// <summary>
+	/// A <c>foreach</c> loop in shared code ends like this: the enumerator is a structure, and its <c>Dispose</c> is called through an object
+	/// on the stack that has a copy of it.
+	/// </summary>
+	[Test]
+	public async Task AStructureOnTheStackIsCalledByItsAddress()
+	{
+		ManagedMethod own = AddStructure();
+		LiftedMethod lifted = windows.Lift("Unit", "Enlist", c => CallOnStack(c));
+		Effect call = lifted.Blocks[0].Effects.Single(e => e.Kind is EffectKind.Call);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(call.Method).IsEqualTo(own);
+			await Assert.That(call.Arguments.Single().Kind).IsEqualTo(TermKind.VariableAddress);
+			await Assert.That(lifted.Variables.Single().Type).IsEqualTo(windows.Game.Point);
+			await Assert.That(lifted.Blocks[0].Effects.Any(e => e.Kind is EffectKind.VirtualCall or EffectKind.Box)).IsFalse();
+		}
+	}
+
+	[Test]
+	public async Task AStructureOnTheStackIsOnlyCalledIfEverythingFits()
+	{
+		AddStructure();
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(windows.FindReason("Unit", "Enlist", c => CallOnStack(c))).IsNull();
+			await Assert.That(windows.FindReason("Unit", "Enlist", c => CallOnStack(c, monitor: 0))).IsNotNull().Because("the lock is not the one of such an object");
+			await Assert.That(windows.FindReason("Unit", "Enlist", c => CallOnStack(c, slowSlot: Slot + 1))).IsNotNull().Because("the runtime looks for another method");
+			await Assert.That(windows.FindReason("Unit", "Enlist", c => CallOnStack(c, receiver: 0x58))).IsNotNull().Because("the method gets something else");
+		}
+	}
+
+	/// <summary>
+	/// If the structure has two methods for the same name, nobody can say from the names which one is behind the table.
+	/// </summary>
+	[Test]
+	public async Task AStructureWithTwoMethodsIsRefused()
+	{
+		AddStructure();
+		windows.Game.Point.Definition!.AddMethod("IWalker.Walk", MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot, windows.Game.Scripts.CorLibTypeFactory.Void);
+
+		await Assert.That(windows.FindReason("Unit", "Enlist", c => CallOnStack(c))).IsEqualTo(StubReason.VirtualCall);
+	}
+
+	[Test]
+	public async Task AStructureWithoutTheInterfaceIsRefused()
+	{
+		AddStructure();
+		windows.Game.Point.Definition!.Interfaces.Clear();
+
+		await Assert.That(windows.FindReason("Unit", "Enlist", c => CallOnStack(c))).IsEqualTo(StubReason.VirtualCall);
+	}
+
+	/// <summary>
+	/// Lets the structure <c>Point</c> implement the interface, and returns its method.
+	/// </summary>
+	private ManagedMethod AddStructure()
+	{
+		TypeDefinition type = windows.Game.Point.Definition!;
+		type.AddMethod("Walk", MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot, windows.Game.Scripts.CorLibTypeFactory.Void);
+		type.Interfaces.Add(new InterfaceImplementation(walk.Owner.Definition!));
+		return windows.Game.FindMethod("Point", "Walk");
+	}
+
+	/// <summary>
+	/// Calls the method on a structure in an object on the stack, with the search in the caller as MSVC writes it.
+	/// </summary>
+	private void CallOnStack(Assembler c, int monitor = -1, int slowSlot = Slot, int receiver = 0x40)
+	{
+		ManagedType type = windows.Game.Point;
+		Label loop = c.CreateLabel();
+		Label found = c.CreateLabel();
+		Label missing = c.CreateLabel();
+		Label end = c.CreateLabel();
+		c.push(rbx);
+		c.sub(rsp, 0x60);
+		windows.LoadMetadata(c, [walk.Owner, type]);
+		LifterHarness.LoadGlobal(c, rbx, windows.Binary.GetSlot(type));
+		c.mov(__qword_ptr[rsp + 0x40], rbx);
+		c.mov(__qword_ptr[rsp + 0x48], monitor);
+		c.xor(ecx, ecx);
+		c.mov(__qword_ptr[rsp + 0x50], rcx);
+		LifterHarness.LoadGlobal(c, r10, windows.Binary.GetSlot(walk.Owner));
+		c.movzx(r9d, __word_ptr[rbx + 0x12e]);
+		c.cmp(cx, r9w);
+		c.jae(missing);
+		c.mov(r8, __qword_ptr[rbx + 0xb0]);
+		c.Label(ref loop);
+		c.movzx(edx, cx);
+		c.mov(eax, edx);
+		c.add(rax, rax);
+		c.cmp(__qword_ptr[r8 + (rax * 8)], r10);
+		c.je(found);
+		c.inc(cx);
+		c.cmp(cx, r9w);
+		c.jb(loop);
+		c.Label(ref missing);
+		c.mov(r8d, slowSlot);
+		c.mov(rdx, r10);
+		c.lea(rcx, __[rsp + 0x40]);
+		c.call(SlowPath);
+		c.Label(ref end);
+		c.mov(rdx, __qword_ptr[rax + 8]);
+		c.lea(rcx, __[rsp + receiver]);
+		c.call(__qword_ptr[rax]);
+		c.add(rsp, 0x60);
+		c.pop(rbx);
+		c.ret();
+		c.Label(ref found);
+		c.add(rdx, rdx);
+		c.mov(eax, __dword_ptr[r8 + (rdx * 8) + 8]);
+		c.shl(rax, 4);
+		c.add(rax, 0x138 + (Slot * 16));
+		c.add(rax, rbx);
+		c.jmp(end);
+	}
+
+	/// <summary>
 	/// Adds an interface that the class <c>Unit</c> implements.
 	/// </summary>
 	private static ManagedMethod AddInterface(LifterHarness harness)

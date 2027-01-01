@@ -1,5 +1,6 @@
 using AsmResolver.DotNet.Code.Cil;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
+using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Emit;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
@@ -90,6 +91,65 @@ internal class NativeBodyEngineTests
 			await Assert.That(parts.GeneratedCount).IsEqualTo(2);
 			await Assert.That(refused.Reason).IsEqualTo(StubReason.ProofFailed);
 			await Assert.That(others.GeneratedCount).IsEqualTo(2);
+		}
+	}
+
+	/// <summary>
+	/// If an exception goes on by itself, the body gets a <c>finally</c> block first. A body without one is only the second choice, and if
+	/// both fail, the reason is that of the first.
+	/// </summary>
+	[Test]
+	[Arguments(false, false, false, StubReason.ExceptionHandler, 2)]
+	[Arguments(false, true, true, null, 2)]
+	[Arguments(true, true, true, null, 1)]
+	public async Task ABodyWithAFinallyBlockComesFirst(bool canPassOn, bool canThrow, bool isRecovered, StubReason? reason, int count)
+	{
+		PassingParts parts = new(game, canPassOn, canThrow);
+		SampleBinary binary = new(game, NativePlatform.Windows);
+		RecoveryOutcome outcome = new NativeBodyEngine(binary, new LiftedMethods(binary, binary, parts, EngineLimits.Default), parts, parts, EngineLimits.Default).Recover(game.FindMethod("Unit", "SetHealth"));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(outcome.IsRecovered).IsEqualTo(isRecovered);
+			await Assert.That(outcome.IsRecovered ? (StubReason?)null : outcome.Reason).IsEqualTo(reason);
+			await Assert.That(parts.GeneratedCount).IsEqualTo(count);
+		}
+	}
+
+	/// <summary>
+	/// If no <c>finally</c> block comes out, the exception gets its own copy of the code before the block is given up.
+	/// </summary>
+	[Test]
+	public async Task ACopyOfTheCodeCanShowTheFinallyBlock()
+	{
+		PassingParts parts = new(game, false, true) { HasCopies = true };
+		SampleBinary binary = new(game, NativePlatform.Windows);
+		RecoveryOutcome outcome = new NativeBodyEngine(binary, new LiftedMethods(binary, binary, parts, EngineLimits.Default), parts, parts, EngineLimits.Default).Recover(game.FindMethod("Unit", "SetHealth"));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(outcome.IsRecovered).IsTrue();
+			await Assert.That(parts.PassedOnFromCopy).IsTrue();
+			await Assert.That(parts.GeneratedCount).IsEqualTo(2);
+		}
+	}
+
+	/// <summary>
+	/// A plan with a <c>finally</c> block that does not fit the method says nothing about the method. If no other attempt gives a body,
+	/// the reason is that of the attempt without the plan.
+	/// </summary>
+	[Test]
+	public async Task APlanThatDoesNotFitIsNotTheReason()
+	{
+		PassingParts parts = new(game, false, false) { IsUnplaced = true };
+		SampleBinary binary = new(game, NativePlatform.Windows);
+		RecoveryOutcome outcome = new NativeBodyEngine(binary, new LiftedMethods(binary, binary, parts, EngineLimits.Default), parts, parts, EngineLimits.Default).Recover(game.FindMethod("Unit", "SetHealth"));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(outcome.IsRecovered).IsFalse();
+			await Assert.That(outcome.Reason).IsEqualTo(StubReason.NotExpressible);
+			await Assert.That(parts.GeneratedCount).IsEqualTo(2);
 		}
 	}
 
@@ -237,6 +297,73 @@ internal class NativeBodyEngineTests
 		SampleBinary binary = new(game, NativePlatform.Windows);
 		NativeBodyEngine engine = new(binary, new LiftedMethods(binary, binary, parts, EngineLimits.Default), parts, parts, EngineLimits.Default);
 		return engine.Recover(game.FindMethod("Unit", "SetHealth"));
+	}
+
+	/// <summary>
+	/// The parts for a method in which an exception goes on behind a block. The generator can write it as a <c>finally</c> block or not, and
+	/// as a <c>throw</c> or not.
+	/// </summary>
+	private sealed class PassingParts(SampleGame game, bool canPassOn, bool canThrow) : IMethodLifter, IBodyGenerator, IBodyChecker
+	{
+		private readonly ProofSample sample = new ProofSamplesWithHandlers(game, new ProofSamples(game)).Shared();
+
+		private TermFactory? copy;
+
+		public int GeneratedCount { get; private set; }
+
+		/// <summary>
+		/// Whether there is a second form of the machine code, for which the generator can write a <c>finally</c> block in any case.
+		/// </summary>
+		public bool HasCopies { get; init; }
+
+		/// <summary>
+		/// Whether a body with a <c>finally</c> block came from that form.
+		/// </summary>
+		public bool PassedOnFromCopy { get; private set; }
+
+		/// <summary>
+		/// Whether the exception that goes on lies outside of every handler for the generator.
+		/// </summary>
+		public bool IsUnplaced { get; init; }
+
+		public LiftedMethod Lift(ManagedMethod method, MethodCode code, TermFactory terms)
+		{
+			return sample.Lift(terms);
+		}
+
+		public LiftedMethod? TryLiftSeparated(ManagedMethod method, MethodCode code, TermFactory terms)
+		{
+			copy = terms;
+			return HasCopies ? sample.Lift(terms) : null;
+		}
+
+		public GeneratedBody Generate(LiftedMethod method, bool isPlain = false)
+		{
+			GeneratedCount++;
+			bool isPassedOn = method.Blocks.Any(b => b.Exit.Kind is BlockExitKind.Rethrow);
+			if (isPassedOn && method.Terms == copy)
+			{
+				PassedOnFromCopy = true;
+				return SampleMethods.GetAll(game)[0].Generate();
+			}
+			if (isPassedOn && IsUnplaced)
+			{
+				throw new UnplacedRethrowException();
+			}
+			return (isPassedOn ? canPassOn : canThrow)
+				? SampleMethods.GetAll(game)[0].Generate()
+				: throw new StubException(isPassedOn ? StubReason.ExceptionHandler : StubReason.NotExpressible);
+		}
+
+		public CheckResult Check(LiftedMethod method, GeneratedBody body)
+		{
+			return CheckResult.Accepted;
+		}
+
+		public CheckResult CheckInstance(LiftedMethod instance, LiftedMethod original, GeneratedBody body)
+		{
+			return CheckResult.Accepted;
+		}
 	}
 
 	/// <summary>

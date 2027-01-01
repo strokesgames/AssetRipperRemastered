@@ -16,4 +16,10 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Native;
 /// Whether the handler returns the number of a continuation. Otherwise it returns the address, and there can be others than the known
 /// ones.
 /// </param>
-internal sealed record SeparateHandler(int CatchObject, (int Register, int Offset)? FrameRegister, ImmutableArray<ulong> Continuations, bool HasNumbers);
+internal sealed record SeparateHandler(int CatchObject, (int Register, int Offset)? FrameRegister, ImmutableArray<ulong> Continuations, bool HasNumbers)
+{
+	/// <summary>
+	/// What to add to an address that the handler returns, because the method goes on in a copy of its code, see <see cref="HandlerExits"/>.
+	/// </summary>
+	public ulong ExitDistance { get; init; }
+}

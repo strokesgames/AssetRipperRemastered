@@ -24,8 +24,17 @@ internal static class SyntheticHandlerTables
 	/// </summary>
 	public const ulong MovedHandler = Handler + (1UL << 56);
 
+	/// <summary>
+	/// The address of what the entry of the handler says.
+	/// </summary>
+	public const ulong HandlerInformation = ImageBase + 0x2040;
+
+	/// <summary>
+	/// The offset of the tables of the function.
+	/// </summary>
+	public const uint Data = 0x2100;
+
 	private const uint Information = 0x2000;
-	private const uint Data = 0x2100;
 	private const uint Unwinds = 0x2200;
 	private const uint Blocks = 0x2300;
 	private const uint Handlers = 0x2400;
@@ -82,9 +91,10 @@ internal static class SyntheticHandlerTables
 	/// <param name="continuation">Where the function goes on, from its start.</param>
 	/// <param name="typeName">The name of the type that is caught, or null for all types.</param>
 	/// <param name="hasDestructor">Whether code runs when an exception leaves the <c>try</c> block.</param>
-	public static SyntheticImage CreateCompressed((byte Distance, sbyte State)[] map, byte continuation = 0x40, string? typeName = ".?AUIl2CppExceptionWrapper@@", bool hasDestructor = false)
+	/// <param name="handlerData">The offset of the tables that the entry of the handler names, or 0 if it names none.</param>
+	public static SyntheticImage CreateCompressed((byte Distance, sbyte State)[] map, byte continuation = 0x40, string? typeName = ".?AUIl2CppExceptionWrapper@@", bool hasDestructor = false, uint handlerData = 0)
 	{
-		SyntheticImage image = CreateWindows(typeName);
+		SyntheticImage image = CreateWindows(typeName, null, handlerData);
 		Write(image, Data, writer =>
 		{
 			writer.Write((byte)0x18);
@@ -139,13 +149,14 @@ internal static class SyntheticHandlerTables
 	/// <param name="map">The offsets in the function where a new state starts, and the states.</param>
 	/// <param name="continuation">Where the function goes on, from its start.</param>
 	/// <param name="blockCount">The number of blocks, of which only the first one is there.</param>
-	public static SyntheticImage CreateFixed((uint Offset, int State)[] map, uint continuation = 0x40, uint blockCount = 1)
+	/// <param name="handlerData">The offset of the tables that the entry of the handler names, or 0 if it names none.</param>
+	public static SyntheticImage CreateFixed((uint Offset, int State)[] map, uint continuation = 0x40, uint blockCount = 1, uint handlerData = 0)
 	{
 		byte[] handler = CreateCode(HandlerLength);
 		// lea rax, [rip + distance]
 		byte[] load = [0x48, 0x8D, 0x05, .. BitConverter.GetBytes((int)((long)Function + continuation - (long)Handler - 7))];
 		load.CopyTo(handler, 0);
-		SyntheticImage image = CreateWindows(".?AUIl2CppExceptionWrapper@@", handler);
+		SyntheticImage image = CreateWindows(".?AUIl2CppExceptionWrapper@@", handler, handlerData);
 		uint function = (uint)(Function - ImageBase);
 		Write(image, Data, writer => WriteAll(writer, 0x19930522, 2, Unwinds, blockCount, Blocks, (uint)map.Length, Map));
 		Write(image, Unwinds, writer => WriteAll(writer, uint.MaxValue, 0, uint.MaxValue, 0));
@@ -155,13 +166,14 @@ internal static class SyntheticHandlerTables
 		return image;
 	}
 
-	private static SyntheticImage CreateWindows(string? typeName, byte[]? handler = null)
+	private static SyntheticImage CreateWindows(string? typeName, byte[]? handler = null, uint handlerData = 0)
 	{
 		SyntheticImage image = new(NativePlatform.Windows, ImageBase);
 		image.Add(Function, CreateCode(FunctionLength), true);
 		image.Add(Handler, handler ?? CreateCode(HandlerLength), true);
 		// Version 1 with both kinds of handlers and no codes.
 		image.Add(ImageBase + Information, [1 | 3 << 3, 0, 0, 0, .. BitConverter.GetBytes(0x1FF0), .. BitConverter.GetBytes(Data)]);
+		image.Add(HandlerInformation, [handlerData == 0 ? (byte)1 : (byte)(1 | 3 << 3), 0, 0, 0, .. BitConverter.GetBytes(0x1FF0), .. BitConverter.GetBytes(handlerData)]);
 		image.Add(ImageBase + Type, [.. new byte[2 * sizeof(ulong)], .. Encoding.ASCII.GetBytes(typeName ?? ""), 0]);
 		return image;
 	}

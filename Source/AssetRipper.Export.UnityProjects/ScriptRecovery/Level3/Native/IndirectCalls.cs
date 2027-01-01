@@ -61,6 +61,8 @@ internal sealed class IndirectCalls
 			case { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.VirtualMethodPointer, Subject: Term receiver } entry }:
 				ManagedMethod? method = StaticTypes.Find(services.Model, receiver) is { } type ? services.Methods.FindVirtualMethod(type, (int)entry.Origin) : null;
 				return FindMethodInTable(receiver, method, entry, arguments);
+			case { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.VirtualMethodPointer, Subject: InterfaceTable { Instance: { Kind: TermKind.TypeHandle, Tag: ManagedType structure } } table } entry }:
+				return FindMethodOfBox(structure, table, entry, arguments);
 			case { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.VirtualMethodPointer, Subject: InterfaceTable table } entry }:
 				return FindMethodInTable(table.Instance, services.Methods.FindInterfaceMethod(table.Interface, (int)entry.Origin), entry, arguments);
 			case { Kind: TermKind.Runtime, Tag: RuntimeValue { Kind: RuntimeValueKind.MethodPointer, Subject: ManagedMethod named } }:
@@ -96,6 +98,25 @@ internal sealed class IndirectCalls
 			throw new StubException(StubReason.VirtualCall, "an entry of a virtual table with something else");
 		}
 		return new IndirectCallee(method, values, VirtualMethods.IsOverridable(method), CalleeEvidence.VirtualSlot);
+	}
+
+	/// <summary>
+	/// Finds the method of a structure behind the table of its class, if it gets an object that was built on the stack, see <see cref="StackBox"/>.
+	/// </summary>
+	/// <remarks>
+	/// The code behind the table goes from the object to the value in it, so this is a call with the address of that value.
+	/// </remarks>
+	private IndirectCallee FindMethodOfBox(ManagedType structure, InterfaceTable table, RuntimeValue entry, ICallArguments arguments)
+	{
+		if (services.Methods.FindInterfaceMethod(table.Interface, (int)entry.Origin) is not { } method || StackBox.FindImplementation(services.Model, structure, method) is not { } implementation)
+		{
+			throw new StubException(StubReason.VirtualCall, "unknown method of a structure");
+		}
+		MethodPlacement placement = services.Convention.GetPlacement(method);
+		ImmutableArray<Term> values = Read(method, placement, arguments);
+		return arguments.FindBox(values[0]) == structure && arguments.ReadMethodInfo(placement) == terms.Runtime(entry with { Kind = RuntimeValueKind.VirtualMethodInfo }, 64)
+			? new IndirectCallee(implementation, values.SetItem(0, terms.Add(values[0], terms.Constant(ManagedMemory.BoxHeaderSize, 64))), false, CalleeEvidence.VirtualSlot)
+			: throw new StubException(StubReason.VirtualCall, "the method of a structure with something else");
 	}
 
 	/// <summary>

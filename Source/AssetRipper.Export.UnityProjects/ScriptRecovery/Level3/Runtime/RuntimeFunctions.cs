@@ -40,6 +40,11 @@ internal sealed class RuntimeFunctions
 	private readonly CodeRunReader code;
 	private readonly NativeTracer tracer;
 
+	/// <summary>
+	/// Recognizes copies of the function that prepares a class, or null if nobody knows that function.
+	/// </summary>
+	public ClassPreparationCopies? ClassPreparation { get; }
+
 	/// <param name="code">The code of the image.</param>
 	/// <param name="symbols">The exported functions.</param>
 	/// <param name="tracer">Shows what a function does.</param>
@@ -54,12 +59,14 @@ internal sealed class RuntimeFunctions
 			AddChain(symbols.FindExport(export), function, argumentCount);
 		}
 		AddChain(FindWriteBarrier(symbols.FindExport(StoreExport)), RuntimeFunction.WriteBarrier, 1);
-		AddChain(FindClassPreparation(), RuntimeFunction.PrepareClass, 1);
+		ulong? preparation = FindClassPreparation();
+		AddChain(preparation, RuntimeFunction.PrepareClass, 1);
 		// The linker can fold two functions that do the same, and then neither name is right for the other's callers.
 		foreach (ulong address in ambiguous)
 		{
 			functions.Remove(address);
 		}
+		ClassPreparation = preparation is { } original && Contains(original) ? new ClassPreparationCopies(tracer, original) : null;
 
 		void AddChain(ulong? address, RuntimeFunction function, int argumentCount)
 		{
@@ -94,14 +101,30 @@ internal sealed class RuntimeFunctions
 	/// The function that comes first when an object or an array is created, or null if there is no such function.
 	/// </summary>
 	/// <remarks>
-	/// Both need the size of an object, which a class has only after it is prepared.
+	/// Both need the size of an object, which a class has only after it is prepared. The native compiler can have put a copy of the function
+	/// into one of them.
 	/// </remarks>
 	private ulong? FindClassPreparation()
 	{
-		ulong[] first = [.. functions.Where(p => p.Value is RuntimeFunction.NewObject or RuntimeFunction.NewArray)
+		ulong[] creations = [.. functions.Where(p => p.Value is RuntimeFunction.NewObject or RuntimeFunction.NewArray)
 			.Where(p => FindReceiver(p.Key, p.Value is RuntimeFunction.NewArray ? 2 : 1) is null)
-			.Select(p => tracer.FindFirstCall(p.Key) is { } call && NativeFunctionTrace.IsEntry(call.Arguments[0], tracer.ArgumentRegisters[0]) ? call.Target : 0)];
-		return first is [ulong a, ulong b] && a == b && a != 0 ? a : null;
+			.Select(p => p.Key)];
+		if (creations is not [ulong one, ulong other])
+		{
+			return null;
+		}
+		return (FindFirst(one), FindFirst(other)) switch
+		{
+			({ } a, { } b) => a == b ? a : null,
+			({ } a, null) => new ClassPreparationCopies(tracer, a).IsAtStart(other) ? a : null,
+			(null, { } b) => new ClassPreparationCopies(tracer, b).IsAtStart(one) ? b : null,
+			_ => null,
+		};
+
+		ulong? FindFirst(ulong address)
+		{
+			return tracer.FindFirstCall(address) is { Target: not 0 } call && NativeFunctionTrace.IsEntry(call.Arguments[0], tracer.ArgumentRegisters[0]) ? call.Target : null;
+		}
 	}
 
 	/// <summary>

@@ -68,6 +68,31 @@ internal class GenericInstanceTests
 	}
 
 	/// <summary>
+	/// A class that all of a game uses has code for dozens of structures and numbers.
+	/// </summary>
+	[Test]
+	public async Task AllOfFiftyInstancesAreCompared()
+	{
+		TypeDefinition box = get.Definition.DeclaringType!;
+		ImmutableArray<ManagedMethod> many = [.. Enumerable.Range(0, 50)
+			.Select(i => game.Model.GetManagedType(game.Scripts.AddStructure($"Value{i}", game.Int32.Signature)))
+			.Select(t => game.Model.GetManagedMethod(game.Model.GetInstance(box, [t]), get.Definition, []))];
+		Parts parts = new(new GenericInstances(shared, many, null, false));
+		RecoveryOutcome outcome = Recover(parts);
+		Parts others = new(new GenericInstances(shared, many, null, false));
+		others.Refused = many[^1];
+		Parts tooMany = new(new GenericInstances(shared, [.. Enumerable.Repeat(many, 2).SelectMany(m => m)], null, false));
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(outcome.IsRecovered).IsTrue();
+			await Assert.That(parts.Checked.SequenceEqual([shared, .. many])).IsTrue();
+			await Assert.That(Recover(others).Reason).IsEqualTo(StubReason.ProofFailed).Because("the last one does something else");
+			await Assert.That(Recover(tooMany).Reason).IsEqualTo(StubReason.GenericCode).Because("the work has a limit");
+		}
+	}
+
+	/// <summary>
 	/// The code for reference types can have other methods inside that the code for all types calls, which is closer to the source.
 	/// </summary>
 	[Test]

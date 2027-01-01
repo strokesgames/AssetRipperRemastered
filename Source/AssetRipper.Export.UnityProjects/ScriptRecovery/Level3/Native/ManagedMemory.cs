@@ -721,6 +721,11 @@ internal sealed class ManagedMemory : INativeMemory
 		{
 			return CreateFlags(offset);
 		}
+		// Structures have no derived types, so their handle is the class of an object on the stack as well.
+		if (type.IsValueType && FindDispatchValue(new RuntimeValue(RuntimeValueKind.ObjectClass, terms.TypeHandle(type)), offset, width) is { Kind: RuntimeValueKind.InterfaceList or RuntimeValueKind.ClassNumber } listed)
+		{
+			return terms.Runtime(listed, width);
+		}
 		throw new StubException(StubReason.RuntimeLayout, $"class offset 0x{offset:x}");
 
 		// Only a guard may use it, whose work says what the flag stands for.

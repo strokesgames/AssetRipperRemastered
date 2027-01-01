@@ -34,4 +34,18 @@ internal interface IMethodLifter
 	/// <param name="terms">A new factory for the terms of the method.</param>
 	/// <exception cref="StubException">Something in the method is not understood or not enabled.</exception>
 	LiftedMethod Lift(ManagedMethod method, MethodCode code, TermFactory terms);
+
+	/// <summary>
+	/// Lifts a method with a copy of its code for each exception that goes on behind a <c>finally</c> block that is there only once, see
+	/// <see cref="HandlerExits"/>. The result means the same, but no value says any more whether there is an exception.
+	/// </summary>
+	/// <param name="method">The method.</param>
+	/// <param name="code">Its machine code.</param>
+	/// <param name="terms">A new factory for the terms of the method.</param>
+	/// <returns>The method, or null if it has no such block.</returns>
+	/// <exception cref="StubException">Something in the method is not understood or not enabled.</exception>
+	LiftedMethod? TryLiftSeparated(ManagedMethod method, MethodCode code, TermFactory terms)
+	{
+		return null;
+	}
 }

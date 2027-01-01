@@ -54,6 +54,11 @@ internal sealed class RegisterArguments : ICallArguments
 		return Read(placement.MethodInfo.Register, 64);
 	}
 
+	public ManagedType? FindBox(Term address)
+	{
+		return null;
+	}
+
 	private Term Read(NativeRegister register, int width)
 	{
 		return registers.TryGetValue(register, out Term? value) && value.Width >= width ? terms.Truncate(value, width) : terms.Undefined(width);

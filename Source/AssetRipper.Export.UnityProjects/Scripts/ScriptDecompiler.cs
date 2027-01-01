@@ -146,11 +146,7 @@ internal class ScriptDecompiler
 			decompiler.AstTransforms.Add(new ProtectedAccessTransform());
 			if (hasStrippedNames)
 			{
-				decompiler.AstTransforms.Add(new StrippedNameTransform());
-				decompiler.AstTransforms.Add(new NegatedNumberTransform());
-				decompiler.AstTransforms.Add(new OperatorArgumentTransform());
-				decompiler.AstTransforms.Add(new CreateInstanceTransform());
-				decompiler.AstTransforms.Add(new IteratorReferenceTransform());
+				RecoveredCodeStyle.AddTransforms(decompiler);
 			}
 			if (shelled)
 			{
