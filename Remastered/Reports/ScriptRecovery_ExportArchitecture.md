@@ -231,7 +231,7 @@ Script Content Levels and the IL2CPP/Cpp2IL import side are documented separatel
 | 69 | NullRefReturnProcessor(level) | methods returning by ref → `ldnull; throw` (:31-40). Runs only for Mono at Level 1 or below and IL2Cpp at Level 2 or below (:20-27). |
 | 70 | UnmanagedConstraintRecoveryProcessor | IL2Cpp only: adds IsUnmanaged constraints |
 | 71-74 | NullableRemovalProcessor | if `RemoveNullableAttributes` |
-| 75-78 | SafeAssemblyPublicizingProcessor | if `PublicizeAssemblies`; adds `[NonSerialized]` to newly public fields so the layout is kept (:91-96) |
+| 75-78 | SafeAssemblyPublicizingProcessor | if `PublicizeAssemblies`; adds `[NonSerialized]` to newly public fields so the layout is kept (:65-80) |
 | 79-80 | RemoveAssemblyKeyFileAttributeProcessor, InternalsVisibileToPublicKeyRemover | removes `[AssemblyKeyFile]`; strips `, PublicKey=…` from `[InternalsVisibleTo]` (both caused compile errors) |
 | 83-96 | asset processors | SceneDefinition, OriginalPath, MainAsset, AnimatorController, AudioMixer, EditorFormat, StaticMeshSeparation, LightingData, Prefab, Sprite, ScriptableObject |
 

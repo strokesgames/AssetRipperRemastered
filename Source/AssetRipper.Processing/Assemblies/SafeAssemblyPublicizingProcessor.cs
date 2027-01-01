@@ -1,6 +1,7 @@
 ﻿using AsmResolver.DotNet;
 using AssetRipper.CIL;
 using AssetRipper.Import.Structure.Assembly.Managers;
+using AssetRipper.SerializationLogic;
 
 namespace AssetRipper.Processing.Assemblies;
 
@@ -14,29 +15,10 @@ public sealed class SafeAssemblyPublicizingProcessor : IAssetProcessor
 	public void Process(GameData gameData) => Process(gameData.AssemblyManager);
 	private static void Process(IAssemblyManager manager)
 	{
-		ModuleDefinition? mscorlib = manager.Mscorlib?.ManifestModule;
-		if (mscorlib is null)
-		{
-			return;
-		}
-
-		if (!mscorlib.TryGetTopLevelType("System", "NonSerializedAttribute", out TypeDefinition? nonSerializedAttributeType))
-		{
-			return;
-		}
-
-		MethodDefinition? nonSerializedAttributeConstructor = nonSerializedAttributeType.Methods.FirstOrDefault(m => m.IsConstructor && m.Parameters.Count == 0);
-		if (nonSerializedAttributeConstructor is null)
-		{
-			return;
-		}
-
 		manager.ClearStreamCache();
 
 		manager.ForEachModule(module =>
 		{
-			ICustomAttributeType importedNonSerializedAttributeConstructor = (ICustomAttributeType)module.DefaultImporter.ImportMethod(nonSerializedAttributeConstructor);
-
 			foreach (TypeDefinition type in module.GetAllTypes())
 			{
 				if (type.IsModuleType)
@@ -80,6 +62,8 @@ public sealed class SafeAssemblyPublicizingProcessor : IAssetProcessor
 						continue;
 					}
 
+					bool hadSerializableVisibility = FieldSerializer.HasSerializableVisibility(field);
+
 					field.IsPublic = true;
 
 					if (field.IsStatic)
@@ -88,11 +72,11 @@ public sealed class SafeAssemblyPublicizingProcessor : IAssetProcessor
 						continue;
 					}
 
-					if (!field.CustomAttributes.Any(CustomAttributeExtensions.IsSerializeField) &&
-						!field.CustomAttributes.Any(CustomAttributeExtensions.IsNonSerializedAttribute))
+					if (!hadSerializableVisibility)
 					{
 						// Need to add [NonSerialized] to prevent Unity from serializing this field now that it's public.
-						field.CustomAttributes.Add(new CustomAttribute(importedNonSerializedAttributeConstructor));
+						// Compilers turn that attribute into this flag, and the flag is all that Unity and the field serializer look at.
+						field.IsNotSerialized = true;
 					}
 				}
 			}

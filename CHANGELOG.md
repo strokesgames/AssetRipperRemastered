@@ -25,6 +25,7 @@ Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own 
 - Unity 6000.6 and newer: sprites that only a sprite atlas uses are exported, and exported atlases contain their sprites.
 - With Sprite Export Format Unity or Texture, the sprites of an atlas have the right place and pivot in its texture. A game with an atlas and a scaled variant of it can be exported, and both textures have the sprites.
 - Sprites that are assigned to their atlas while the game runs no longer have a size of 0.
+- Publicize Assemblies keeps the script fields of the game's assets. Every asset with a `UnityEvent` lost them, and Unity stored fields of exported DLLs that the game does not store.
 - Unity 7 games: sprite renderers keep their sprites. All renderers, joints, reflection probes and video players were read with fields in the wrong place.
 
 ## 2.1.0-remastered.1 - 2026-12-28

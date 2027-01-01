@@ -54,10 +54,7 @@ public readonly partial struct FieldSerializer(UnityVersion version, RuntimeCont
 		}
 
 		// The field must have correct visibility/decoration to be serialized.
-		if (!fieldDefinition.IsPublic &&
-			!ShouldHaveHadAllFieldsPublic(fieldDefinition) &&
-			!fieldDefinition.HasSerializeFieldAttribute() &&
-			!fieldDefinition.HasSerializeReferenceAttribute())
+		if (!HasSerializableVisibility(fieldDefinition))
 		{
 			return false;
 		}
