@@ -147,6 +147,16 @@ test('sprites in front of a camera without perspective are 2D', () => {
 	assert.equal(findStart(createScene(places, { sprites: 3, prefab: true }), 1).mode, '2d', 'a prefab has no camera');
 });
 
+test('texts do not make a scene 2D', () => {
+	const scene = createScene([[0, 0, 0], [1, 0, 5], [2, 0, -3]], { sprites: 2, prefab: true });
+	scene.header.materials = [{ text: { picture: 'distance' } }];
+	assert.equal(findStart(scene, 1).mode, '2d');
+
+	scene.groups[1].parts = [{ submesh: 0, material: 0 }];
+
+	assert.equal(findStart(scene, 1).mode, '3d');
+});
+
 test('the first view gets better with the meshes, but not after somebody moved', () => {
 	const scene = createScene([[0, 0, 0]], { prefab: true });
 	const bounds = () => ({ center: [0, 50, 0], radius: 10 });

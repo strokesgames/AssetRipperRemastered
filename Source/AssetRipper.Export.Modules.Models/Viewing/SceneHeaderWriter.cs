@@ -1,3 +1,4 @@
+using AssetRipper.Export.Modules.Models.Viewing.Texts;
 using System.Buffers;
 using System.Numerics;
 using System.Text.Json;
@@ -41,6 +42,10 @@ internal static class SceneHeaderWriter
 		WriteList(json, "classes"u8, classes, json.WriteStringValue);
 		WriteList(json, "chunks"u8, content.Chunks, chunk => WriteChunk(json, chunk));
 		WriteGroups(json, content.Groups.Groups);
+		if (content.Groups.MiddleOrder > 0)
+		{
+			json.WriteNumber("middle"u8, content.Groups.MiddleOrder);
+		}
 		WriteList(json, "materials"u8, content.Materials.Materials, material => WriteMaterial(json, material, content.Materials.GetTexture(material)));
 		WriteList(json, "textures"u8, content.Materials.Textures, texture => WriteTexture(json, SceneMaterials.GetInfo(texture)));
 		WriteNumbers(json, "lightmaps"u8, content.Lightmaps);
@@ -121,6 +126,7 @@ internal static class SceneHeaderWriter
 		WriteFloat(json, "cutoff"u8, material.Cutoff);
 		json.WriteNumber("queue"u8, material.Queue);
 		json.WriteBoolean("unlit"u8, material.IsUnlit);
+		TextLookWriter.Write(json, material.Text);
 		json.WriteBoolean("baked"u8, material.HasOnlyBakedLight);
 		json.WriteEndObject();
 	}
@@ -197,6 +203,10 @@ internal static class SceneHeaderWriter
 		json.WriteString("kind"u8, missing.Kind);
 		json.WriteNumber("count"u8, missing.Objects.Count);
 		WriteNumbers(json, "objects"u8, missing.Objects.Take(MaxMissingObjects));
+		if (missing.Reasons.Count > 0)
+		{
+			WriteList(json, "reasons"u8, missing.Reasons.Take(MaxMissingObjects), json.WriteStringValue);
+		}
 		json.WriteEndObject();
 	}
 

@@ -84,7 +84,7 @@ internal partial class SceneViewerPageTests
 			.Select(property => $"{property.Name}: {property.GetValue(null)}")];
 		using (Assert.Multiple())
 		{
-			await Assert.That(onPage.Length).IsEqualTo(72);
+			await Assert.That(onPage.Length).IsEqualTo(83);
 			await Assert.That(onPage).IsEquivalentTo(translated);
 		}
 	}

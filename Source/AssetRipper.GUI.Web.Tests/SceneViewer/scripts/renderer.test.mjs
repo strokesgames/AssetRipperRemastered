@@ -180,6 +180,42 @@ test('sprites of one call stay in their order, whatever their depth is', () => {
 	assert.deepEqual(renderer.pick(flat, ...middle).map(({ object }) => object), [2, 1, 0], 'the last one covers the others');
 });
 
+test('between other objects, sprites and texts with the same order cover what is farther away from the camera', () => {
+	const materials = [material({ blend: [1, 10], cull: 0 }), material()];
+	const { card, renderer } = create({
+		materials,
+		groups: [
+			{ places: [[0, 0, 20], [1, 0, 20], [0, 1, 20], [1, 1, 20], [2, 1, 20]], material: 1 }, { places: [[0, 0, 5]], order: 1 }, { places: [[0, 0, 9]], order: 1 }, { places: [[0, 0, 7]], order: 1 },
+			{ places: [[0, 0, 12]], order: 2 },
+		],
+	});
+
+	renderer.draw(camera);
+	const sprites = () => card.draws.map(({ instances }) => instances).filter(([first]) => first > 4).flat();
+	assert.deepEqual(sprites(), [6, 7, 5, 8]);
+	assert.deepEqual(renderer.pick(camera, ...middle).map(({ object }) => object).slice(0, 4), [8, 5, 7, 6]);
+
+	card.draws.length = 0;
+	renderer.draw({ ...camera, position: [0, 0, 15], yaw: Math.PI });
+	assert.deepEqual(sprites(), [5, 7, 6, 8], 'from the other side');
+});
+
+test('sprites and texts without an order of their own are sorted with the clear things, so glass tints the text behind it', () => {
+	const materials = [material({ blend: [5, 10], cull: 0, queue: 3000 }), material()];
+	const { card, renderer } = create({
+		materials, header: { middle: 2 },
+		groups: [
+			{ places: [[0, 0, 20], [1, 0, 20], [0, 1, 20], [1, 1, 20], [2, 1, 20]], material: 1 }, { places: [[0, 0, 6]] }, { places: [[0, 0, 9]], order: 2 }, { places: [[0, 0, 3]], order: 2 },
+			{ places: [[0, 0, 1]], order: 1 }, { places: [[0, 0, 12]], order: 3 },
+		],
+	});
+
+	renderer.draw(camera);
+
+	// 5 is the glass, 6 the text behind it and 7 the one in front of it. 8 has a lower order than all of them and 9 a higher one.
+	assert.deepEqual(card.draws.map(({ instances }) => instances).filter(([first]) => first > 4).flat(), [8, 6, 5, 7, 9]);
+});
+
 test('blending, sides and mirroring come from the scene', () => {
 	const materials = [material({ blend: [5, 10] }), material({ blend: [1, 1], cull: 0 }), material({ blend: [1, 10], cull: 1 }), material({ blend: [2, 0] })];
 	const { card, renderer } = create({ materials, groups: materials.map((_, i) => ({ places: [[0, 0, 9 - i]], material: i, mirrored: i === 3 })) });
@@ -415,6 +451,18 @@ test('a texture needs as many pixels as it has on the screen', () => {
 	assert.ok(Math.abs(renderer.draw(flat).wanted[0] - 60) < 0.01);
 });
 
+test('the pictures of letters need more pixels than the screen, or small letters lose their thin parts', () => {
+	const text = { picture: 'distance', size: [512, 256], slope: 0.05, weights: [0, 0], softness: 0 };
+	const { renderer } = create({
+		materials: [material({ texture: 0 }), material({ texture: 1, text })], textures: [texture(), texture()], options: { light: 'bright' },
+		groups: [{ places: [[0, 0, 10.7071]] }, { places: [[0, 0, 10.7071]], material: 1 }],
+	});
+
+	const { wanted } = renderer.draw(camera);
+
+	assert.ok(Math.abs(wanted[1] - 4 * wanted[0]) < 0.01, wanted);
+});
+
 test('a large thing next to the camera needs what its closest place needs, not more', () => {
 	const { renderer } = create({ materials: [material({ texture: 0 })], textures: [texture()], groups: [{ places: [[0, -8, 0, -1, 100]] }] });
 
@@ -555,4 +603,74 @@ test('the formats are the ones that the card has', () => {
 	const card = createCard();
 	assert.equal(create({ groups: [{ places: [] }], card }).renderer.formats, 's3tc,rgtc,bptc');
 	assert.equal(create({ groups: [{ places: [] }], card: Object.assign(createCard(), { extensions: false }) }).renderer.formats, '');
+});
+
+/** A material for letters, like the one of a font with a line and a shadow around its letters. */
+const letters = (values, look) => material({
+	blend: [1, 10], cull: 0, queue: 3000, unlit: true, texture: 0, st: [2, 2, 3, 3], ...values,
+	text: { picture: 'distance', size: [512, 256], slope: 0.05, weights: [0.1, 0.2], softness: 0.3, ...look },
+});
+const picture = id => ({ id, code: 7, width: 4, height: 4, levels: 1, data: new Uint8Array(64) });
+
+test('letters have their own program, always with the colors of their vertices', () => {
+	const line = { color: [1, 0, 0, 1], width: 0.25 };
+	const shadow = { color: [0, 0, 1, 0.5], offset: [0.01, -0.02], weight: 0.4, softness: 0.6, inner: true };
+	const { card, renderer } = create({
+		materials: [material(), letters(), letters({ color: [0, 1, 0, 1] }, { outline: line, shadow }), letters({}, { picture: 'cover' })], textures: [texture()],
+		groups: [{ places: [[0, 0, 9]] }, { places: [[0, 0, 8]], material: 1 }, { places: [[0, 0, 7]], material: 2 }, { places: [[0, 0, 6]], material: 3 }],
+	});
+	renderer.addTexture(picture(0));
+	renderer.draw(camera);
+
+	const [wall, plain, lined, cover] = card.draws;
+	assert.deepEqual(card.draws.map(({ defines, uVertexColors }) => [defines, uVertexColors]), [[[], 0], [['LETTERS'], 1], [['LETTERS'], 1], [['LETTERS'], 1]]);
+	assert.equal(wall.uLetterSize, undefined);
+	assert.deepEqual([plain.uLetterPicture, plain.uLetterSize, plain.uLetterSlope, plain.uLetterWeights, plain.uLetterSoftness], [0, [512, 256], 0.05, [0.1, 0.2], 0.3]);
+	assert.deepEqual([plain.uOutlineWidth, plain.uShadowColor], [0, [0, 0, 0, 0]], 'nothing is left from another material');
+	assert.deepEqual([lined.uOutlineWidth, lined.uOutlineColor, lined.uColor], [0.25, [1, 0, 0, 1], [0, 1, 0, 1]]);
+	assert.deepEqual([lined.uShadowColor, lined.uShadowOffset, lined.uShadowWeight, lined.uShadowSoftness, lined.uShadowInner], [[0, 0, 1, 0.5], [0.01, -0.02], 0.4, 0.6, 1]);
+	assert.deepEqual([cover.uLetterPicture, cover.uOutlineWidth], [1, 0]);
+	assert.deepEqual(plain.uTiling, [1, 1, 0, 0], 'the place in the picture is exact already');
+	assert.deepEqual([plain.blend, plain.depthMask, plain.uPremultiply], ['ONE ONE_MINUS_SRC_ALPHA ONE ONE_MINUS_SRC_ALPHA', false, 1]);
+});
+
+test('letters without blending are cut out and never fill their area', () => {
+	const { card, renderer } = create({ materials: [letters({ blend: [1, 0] }), letters({ blend: [1, 0], cutoff: 0.7 })], textures: [texture()], groups: [{ places: [[0, 0, 5]] }, { places: [[0, 0, 6]], material: 1 }] });
+	renderer.addTexture(picture(0));
+	renderer.draw(camera);
+
+	assert.deepEqual(card.draws.map(({ defines, uCutoff }) => [defines, uCutoff]), [[['CUTOUT', 'LETTERS'], 0.5], [['CUTOUT', 'LETTERS'], 0.7]]);
+});
+
+test('a text is there with all of its letters or not at all', () => {
+	const { card, renderer } = create({
+		materials: [letters(), letters({ texture: 1 }), letters({ texture: -1 })], textures: [texture(), texture()],
+		groups: [{ places: [[0, 0, 5]], parts: [{ submesh: 0, material: 0 }, { submesh: 1, material: 1 }] }, { places: [[0, 0, 6]], material: 2 }],
+	});
+	const drawn = () => {
+		card.draws.length = 0;
+		renderer.draw(camera);
+		return card.draws.length;
+	};
+	renderer.addTexture(picture(0));
+	assert.equal(drawn(), 0, 'the second picture is not there');
+	assert.deepEqual(renderer.pick(camera, ...middle), []);
+	renderer.skipTexture(1);
+	assert.equal(drawn(), 0, 'white areas would be worse than nothing');
+	renderer.addTexture(picture(1));
+	assert.equal(drawn(), 2);
+});
+
+test('a click on the area of a letter is enough, and the mark has the shape of the letters', () => {
+	const { card, state, renderer } = create({ materials: [letters(), material()], textures: [texture()], groups: [{ places: [[0, 0, 5]] }, { places: [[0, 0, 5.01]], material: 1, mesh: 1 }] });
+	renderer.addTexture(picture(0));
+	renderer.draw(camera);
+	card.pixel = [255, 255, 255, 0];
+	assert.deepEqual(renderer.pick(camera, 410, 290).map(({ object }) => object), [0, 1], 'the text before the board');
+
+	card.draws.length = 0;
+	state.select(0);
+	renderer.draw(camera);
+	const mark = card.draws.at(-1);
+	assert.deepEqual([mark.defines, mark.uCutoff, mark.uLetterSlope], [['CUTOUT', 'MARK', 'LETTERS'], 0.02, 0.05]);
 });

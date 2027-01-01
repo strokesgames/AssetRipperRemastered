@@ -1,4 +1,5 @@
 using AssetRipper.Export.Modules.Models.Viewing;
+using AssetRipper.Export.Modules.Models.Viewing.Texts;
 using AssetRipper.SourceGenerated.Classes.ClassID_25;
 using AssetRipper.SourceGenerated.Enums;
 using AssetRipper.SourceGenerated.Extensions;
@@ -31,6 +32,10 @@ internal static class ObjectVisibility
 	/// </summary>
 	public const string LowerDetail = "detail";
 	/// <summary>
+	/// It only has a text that the viewer cannot draw. What is wrong with it is beside the text, see <see cref="TextDetailsWriter"/>.
+	/// </summary>
+	public const string Text = "text";
+	/// <summary>
 	/// It has nothing that the viewer draws. Its children can have something.
 	/// </summary>
 	public const string Nothing = "nothing";
@@ -60,7 +65,7 @@ internal static class ObjectVisibility
 		IRenderer[] drawable = scene.Objects[index].GetComponentAccessList().OfType<IRenderer>().Where(scene.Drawable.Contains).ToArray();
 		if (drawable.Length == 0)
 		{
-			return Nothing;
+			return FindTextReason(scene, index);
 		}
 		IRenderer[] shown = drawable.Where(static renderer => renderer.Enabled_C25).ToArray();
 		if (shown.Length == 0)
@@ -73,6 +78,20 @@ internal static class ObjectVisibility
 			return OnlyShadow;
 		}
 		return shown.All(scene.LowerDetails.Contains) ? LowerDetail : null;
+	}
+
+	/// <summary>
+	/// Finds the reason for an object that has no renderer for the picture. A text on a canvas is in the picture without one.
+	/// </summary>
+	private static string? FindTextReason(ViewerScene scene, int index)
+	{
+		return TextDetailsWriter.Find(scene, index) switch
+		{
+			null => Nothing,
+			{ Problem: not TextProblem.None } => Text,
+			{ IsShown: false } => RendererOff,
+			_ => null,
+		};
 	}
 
 	/// <summary>

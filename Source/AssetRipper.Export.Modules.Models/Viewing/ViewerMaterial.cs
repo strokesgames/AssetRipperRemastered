@@ -1,3 +1,4 @@
+using AssetRipper.Export.Modules.Models.Viewing.Texts;
 using System.Numerics;
 
 namespace AssetRipper.Export.Modules.Models.Viewing;
@@ -97,6 +98,11 @@ public sealed record class ViewerMaterial
 	/// Whether light does not change it.
 	/// </summary>
 	public bool IsUnlit { get; init; }
+
+	/// <summary>
+	/// How the letters of a text are drawn, or null for everything else.
+	/// </summary>
+	public TextLook? Text { get; init; }
 
 	/// <summary>
 	/// Whether only a light map gives it light, and no lamp, no sun and no ambient light.

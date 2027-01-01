@@ -4,7 +4,7 @@ namespace AssetRipper.Export.Modules.Models.Viewing;
 /// Renderers that the browser draws with one call for each part: they have the same mesh and the same look.
 /// </summary>
 /// <param name="Look">What they have in common.</param>
-/// <param name="Order">0 for an ordinary object. Sprites are drawn in the order of this number, from 1 up.</param>
+/// <param name="Order">0 for an ordinary object. Sprites, and texts in a scene with sprites, are drawn in the order of this number, from 1 up.</param>
 /// <param name="Instances">The renderers. The ones that the game shows come first.</param>
 internal sealed record class RendererGroup(RendererLook Look, int Order, IReadOnlyList<RendererInstance> Instances)
 {

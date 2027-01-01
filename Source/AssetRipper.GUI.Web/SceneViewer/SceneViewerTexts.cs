@@ -80,6 +80,17 @@ internal static class SceneViewerTexts
 		writer.WriteString("missing_other"u8, Localization.SceneViewerMissingOther);
 		writer.WriteString("missing_mesh"u8, Localization.SceneViewerMissingMesh);
 		writer.WriteString("missing_texture"u8, Localization.SceneViewerMissingTexture);
+		writer.WriteString("text"u8, Localization.SceneViewerText);
+		writer.WriteString("text_empty"u8, Localization.SceneViewerTextEmpty);
+		writer.WriteString("text_note"u8, Localization.SceneViewerTextNote);
+		writer.WriteString("text_script"u8, Localization.SceneViewerTextScript);
+		writer.WriteString("text_font"u8, Localization.SceneViewerTextFont);
+		writer.WriteString("text_picture"u8, Localization.SceneViewerTextPicture);
+		writer.WriteString("text_letters"u8, Localization.SceneViewerTextLetters);
+		writer.WriteString("text_rectangle"u8, Localization.SceneViewerTextRectangle);
+		writer.WriteString("text_limit"u8, Localization.SceneViewerTextLimit);
+		writer.WriteString("text_unsupported"u8, Localization.SceneViewerTextUnsupported);
+		writer.WriteString("text_damaged"u8, Localization.SceneViewerTextDamaged);
 		writer.WriteString("empty"u8, Localization.SceneViewerEmpty);
 		writer.WriteString("to_list"u8, Localization.SceneViewerToList);
 		writer.WriteString("no_webgl"u8, Localization.SceneViewerNoWebgl);

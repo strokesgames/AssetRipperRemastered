@@ -1,3 +1,4 @@
+using AssetRipper.Export.Modules.Models.Viewing.Texts;
 using AssetRipper.SourceGenerated;
 using AssetRipper.SourceGenerated.Classes.ClassID_102;
 using AssetRipper.SourceGenerated.Classes.ClassID_114;
@@ -21,7 +22,13 @@ namespace AssetRipper.Export.Modules.Models.Viewing;
 /// </summary>
 /// <param name="Kind">The name of the kind in the format.</param>
 /// <param name="Objects">The numbers of the objects.</param>
-internal sealed record class MissingPart(string Kind, IReadOnlyList<int> Objects);
+internal sealed record class MissingPart(string Kind, IReadOnlyList<int> Objects)
+{
+	/// <summary>
+	/// The name of the reason for each object, or nothing when all of this kind are missing for the same one, which needs no word.
+	/// </summary>
+	public IReadOnlyList<string> Reasons { get; init; } = [];
+}
 
 /// <summary>
 /// Finds what is missing in the picture, so that the page can say it.
@@ -44,14 +51,31 @@ internal static class MissingParts
 	/// </summary>
 	/// <param name="walk">The objects of the scene.</param>
 	/// <param name="groups">What is in the picture.</param>
+	/// <param name="texts">The texts, also the ones that are in the picture.</param>
 	/// <returns>The kinds that are there.</returns>
-	public static IReadOnlyList<MissingPart> Find(SceneWalk walk, RendererGroups groups)
+	public static IReadOnlyList<MissingPart> Find(SceneWalk walk, RendererGroups groups, IReadOnlyList<ViewerText> texts)
 	{
 		ILookup<string, int> objects = Enumerable.Range(0, walk.Count)
 			.Where(walk.IsActive)
 			.SelectMany(i => GetKinds(walk, groups, i).Distinct().Select(kind => (Kind: kind, Object: i)))
 			.ToLookup(static pair => pair.Kind, static pair => pair.Object);
-		return Kinds.Where(objects.Contains).Select(kind => new MissingPart(kind, objects[kind].ToArray())).ToArray();
+		MissingPart missingTexts = FindTexts(texts);
+		return Kinds
+			.Select(kind => kind == Text ? missingTexts : new MissingPart(kind, objects[kind].ToArray()))
+			.Where(static part => part.Objects.Count > 0)
+			.ToArray();
+	}
+
+	private static MissingPart FindTexts(IReadOnlyList<ViewerText> texts)
+	{
+		ViewerText[] missing = texts
+			.Where(static text => text.IsShown && text.Problem is not TextProblem.None)
+			.DistinctBy(static text => text.Object)
+			.ToArray();
+		return new MissingPart(Text, missing.Select(static text => text.Object).ToArray())
+		{
+			Reasons = missing.Select(static text => TextProblems.GetName(text.Problem)!).ToArray(),
+		};
 	}
 
 	/// <summary>
@@ -103,7 +127,8 @@ internal static class MissingParts
 				ISpriteMask => Mask,
 				// A sprite that is not drawn has no picture or no size.
 				ISpriteRenderer => null,
-				IMeshRenderer when components.Any(IsText) => Text,
+				// These are in the list of texts, with the reason.
+				IMeshRenderer when components.Any(IsText) => null,
 				IMeshRenderer => HasOnlyLines(renderer, components.OfType<IMeshFilter>().FirstOrDefault()?.MeshP) ? Other : null,
 				ISkinnedMeshRenderer skinned => HasOnlyLines(renderer, skinned.MeshP) ? Other : null,
 				_ => Other,

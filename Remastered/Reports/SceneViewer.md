@@ -24,7 +24,7 @@ There is no setting for it. It changes no export and does nothing until its page
 
 **2D** looks at the scene from the front without perspective, which is how 2D games are meant to be seen. Dragging moves the picture and the wheel zooms. A scene made of sprites starts in this view.
 
-**The tree** on the left has all objects of the scene. Grey ones are off in the game. The search box looks for names. `t:Light` finds the objects that have a component with "light" in its class name, scripts included, and `t:Door lamp` finds those of them that have "lamp" in their name.
+**The tree** on the left has all objects of the scene. Grey ones are off in the game. The search box looks for names. `t:Light` finds the objects that have a component with "light" in its class name, scripts included, `t:Door lamp` finds those of them that have "lamp" in their name, and `t:TextMeshPro` finds the texts.
 
 **The selected object** has an orange line around it, also where it is behind something, and thin lines along its edges. Its own colors only get a very light touch of orange. When you stand inside of the selected object, for example in a room that is one mesh, the lines along the edges show it.
 
@@ -50,9 +50,10 @@ Fog and vertex colors can be switched on separately. Light of the game is not of
 - Characters in the pose that the scene or prefab has.
 - Sprites, including sliced, tiled and adaptive ones, those that an atlas turned around and those of a scaled atlas variant, in the order of their sorting layers.
 - The most detailed version of an object with several levels of detail.
+- Texts that stand in the world or on a canvas in the world, see [Texts](#texts).
 - Pictures with tiling and offset, transparent and cutout materials, materials that show both sides, and mirrored objects. Transparent things of a linear game are mixed as light, like in the game.
 
-The status line counts what the game shows and the viewer does not: terrain, tilemaps, user interfaces, texts, particles, lines and trails, sprite masks, billboards, meshes made of lines or points, and meshes or textures that could not be read, with the reason. Each entry leads to its object.
+The status line counts what the game shows and the viewer does not: terrain, tilemaps, user interfaces, texts that would be wrong or cannot be read, particles, lines and trails, sprite masks, billboards, meshes made of lines or points, and meshes or textures that could not be read, with the reason. Each entry leads to its object.
 
 ### Materials
 
@@ -61,6 +62,44 @@ A game has its own shaders, and the viewer does not run them. It reads from the 
 Some games merge many meshes and put their pictures into the layers of one texture array. A shader can say that the number of the layer comes from the mesh, with a property that has the name of the picture and `SliceSource` behind it, for example `_PicturesSliceSource` for `_Pictures`. Then every triangle has the picture of its own layer, in the viewer and in a saved file, and the panel lists the layers. The number is the third part of the first texture coordinate. When the mesh has no whole numbers there, the layer of the material counts. This is also what the rest of a scene gets when it has more than 65,536 parts with a layer of their own, because a damaged file could ask for any number of them.
 
 If the picture is not clear, the object has only its color. Many shaders mix masks, noise and detail textures, and showing one of those as the picture would be wrong in a way that is hard to notice. In the surface scene of Content Warning, 12 of 178 materials have a picture, and all others are drawn in their color. The panel always lists all textures of a material and says which property the color came from.
+
+### Texts
+
+Boards, signs and screens have their texts, in Mono and in IL2CPP games alike. TextMesh Pro (`TextMeshPro` and `TextMeshProUGUI`), `UI.Text` and `TextMesh` are read. The letters come from the font of the game, so they have the right shape, and the viewer puts them where Unity puts them: size, alignment, margins, line breaks, spacing, kerning, colors, upper case, bold and italic, and the tags of rich text. From the material come the color of the face, its thickness, the line around the letters and the shadow. Letters stay sharp from close up.
+
+A click on a text selects it. The panel then has the whole string, the font and the size.
+
+**The viewer shows what is saved in the file.** Many games write their texts while they run, for example names, scores and news. The file then has an example, `-LOADING-` or nothing.
+
+**A text is right or it is missing.** When the font, a letter, a tag or a field cannot be read, the whole text counts in the status line as not drawn, and its reason is beside it:
+
+| Reason | When |
+|---|---|
+| Font | The font is not in the loaded files |
+| Letters | No font that the game would ask has one of the letters |
+| Picture | The font has no letters in the file, and they cannot be made from its font file |
+| Rectangle | A layout group or a content size fitter calculates the place or the size while the game runs, and the file has 0 for it |
+| Script | The fields cannot be read. With Script Content Level 0 this is so for all texts except `TextMesh` |
+| Not supported | It uses something from the list below |
+| Limit | It has more than 20,000 letters, or the scene more than a million. The copies for shadows and outlines count |
+
+Many fonts are dynamic: the file only has a TrueType font, and the game makes the pictures of the letters while it runs. The viewer makes them from the same font file with a small reader of its own. It does not read fonts with PostScript outlines (CFF) and collections of fonts.
+
+`UI.Text` is drawn with as many pixels as its canvas asks for (Dynamic Pixels Per Unit of the Canvas Scaler), so a sign has the size that it has in the game. Its `Shadow` and `Outline` components are copies of the letters behind them. A `UI.Text` without a font shows nothing in the game, so it does not count as missing. A TextMesh Pro text with a named style (Text Style) gets the tags of that style, from its own style sheet first and then from the one of the settings. When the size of a text with automatic size does not fit into its rectangle, the viewer looks for the size again like the game does when the text appears.
+
+Not supported, so these texts are missing: pictures in a text (`<sprite>`), the tags for another font, a gradient or a rotation, texts from right to left, texts that go on in another one, automatic sizes that make the letters narrower, letters with a horizontal scale, a slant with an angle of its own (`<i angle>`), `duospace`, a named style whose style sheet is not in the loaded files, a page other than the first one and the tag `<page>`, and masks and scroll areas when they cut something off.
+
+Not quite like in the game:
+
+- A mask of a canvas does not cut a text off, and the backgrounds and pictures of a canvas are not drawn. The canvas still counts as a user interface that is missing.
+- Glow, bevel, pictures on the letters and light on them are left out.
+- A text that the game shows through walls is hidden behind them.
+- A font weight other than bold is drawn like the ordinary one, and an own italic font in Unity 6 is up to 2.6 % of the size off.
+- `UI.Text` that is aligned by the shapes of its letters (Align By Geometry) is aligned by their widths, which is about a pixel off.
+- The bar of the style Highlight covers its letters more than in Unity 6.
+- Lines in Chinese and Japanese can also break before a full stop or a closing bracket.
+
+Texts on a canvas that covers the screen are not drawn, like the rest of such a canvas. A saved GLB has no texts, and the panel says so.
 
 ### Damaged games
 
@@ -128,9 +167,20 @@ A second project was written only for this comparison: seven scenes and a prefab
 - **Sprites.** All 42 look the same: simple, flipped, sliced, tiled, adaptive, with a cut margin, with a negative size, and turned around by their atlas.
 - **Saved objects.** 149 renderers were saved and compared with the picture triangle by triangle. All triangles are there with the same front, and the largest difference is 0.000008 units. The one exception is a mesh made of squares: the library that writes the file cuts some of them along the other diagonal. This is the same in Export Primary Content, and it makes no difference as long as the four corners are in one plane.
 
-The pictures still differ where the [limitations](#limitations) say so: blend shapes, sprite masks, texts, outlines, and shaders that calculate light when the viewer shows only colors.
+The pictures still differ where the [limitations](#limitations) say so: blend shapes, sprite masks, outlines, and shaders that calculate light when the viewer shows only colors.
 
 The project with characters also has numbers written by Unity itself. 37,895 places of objects differ from Unity's by at most 0.000008 units. 15 of its 16 characters have the same pose within 0.00002 units. The other one has no bones in the build, see [Limitations](#limitations).
+
+### Texts compared with Unity
+
+A third project was written only for texts: 347 of them in all kinds of sizes, alignments, line breaks, styles, tags, materials and fonts, with `TextMeshPro`, `TextMeshProUGUI`, `UI.Text` and `TextMesh`. It was made with Unity 2022.3 (TextMesh Pro 3.0) and 6000.0 (the one in Unity's user interface package), and built as Windows Mono, Windows IL2CPP and Android ARM64 IL2CPP. Unity wrote the four corners, the place in the picture and the colors of every letter, and its own pictures.
+
+- **TextMesh Pro, 310 texts that the game shows.** With Unity 2022.3, 284 have every letter at the same place, with the same color and picture (the largest shift is 0.0003 of the size of the text), one is 1.1 % of the size off, and 25 are missing with their reason. With 6000.0 it is 283, two and 25. The other one there has its own italic font and is 2.6 % off.
+- **`UI.Text`, 15 texts.** 14 have every letter within one pixel of the text. The other one is aligned by the shapes of its letters, which the viewer does not do, and is 1.3 pixels off.
+- **`TextMesh`, 15 texts.** Unity does not give their letters away, so only the pictures were compared, and they look the same.
+- **Mono and IL2CPP.** The letters of the IL2CPP builds are the same numbers as in the Mono build. The only exception are 2 of 346 texts between Windows and Android with 6000.0: their letters are in the picture of the font in one build, and come from the font file in the other. The test project has 4 texts, and they are the same in its Mono, Windows IL2CPP, ARM64 and x86-64 builds.
+- **Fonts without letters in the file.** The letters that the viewer makes from a font file stand where Unity puts its own, within 0.0005 of the size.
+- **A second project with 204 texts** has what the first one does not: named styles, 56 tags, fonts and letters with a scale, fallback fonts with several pictures, 24 materials, pages, shadows and outlines of `UI.Text`, canvases with other numbers of pixels, and `TextMesh`. With Unity 2022.3, 160 are the same, 15 are missing with their reason and 5 are different. With 6000.0 it is 156, 17 and 7. The different ones: bold letters from a fallback font and spaces in a justified line (both below 0.03 of the size), a font with a scale and a baseline of its own in Unity 6 (0.054), a long word in Unity 6 (0.027), a bold italic `UI.Text` (1.3 pixels), and the copies for a shadow and an outline. These have the color of Unity and, in 6 of 7 texts, the same number, but their places were not compared one by one. Of 15 `TextMesh`, 14 have the box that Unity gives, and the one with a font made by hand is 0.2 of 1.7 units off.
 
 ### Real games
 
@@ -145,7 +195,9 @@ The project with characters also has numbers written by Unity itself. 37,895 pla
 
 These requests asked for all meshes and textures of all scenes and of the largest prefabs, for the details of up to 200 objects in each, and for some scripts and saved files. All of them were answered, no answer was damaged, and the log of the program had no error. One answer was the sentence that a script is not in the assembly that the game names, which is true. A scene of each game was also opened in a browser the way a person does it: from the menu to the list, into the scene, flying, clicking and searching. Reading code, saving, and the way from an asset page into the viewer were tried in some of them.
 
+- **Texts.** The largest scene of Gorilla Tag shows 1,052 texts. 1,042 are drawn, and the other 10 have no font, so the game shows nothing for them either. The scenes Skeld and Title of Among Us 3D have all of their 529 and 127. Two scenes of Content Warning have 124, and 4 are missing: two fonts cannot be made from their font file, and two texts are placed by a layout group. The bowling alley of Rec Room (IL2CPP) has 25, and 15 are missing because a layout group places them. Its sign with 2,800 pixels for each unit is 0.62 wide, like in Unity. For 15 texts of Gorilla Tag and 15 of Among Us 3D, an independent reader confirmed the string, the font, the size and the place. An earlier state was also opened on 12 scenes and prefabs each of Among Us and Scam With Your Friends and on 2 scenes of Lethal Company, and drew their texts.
 - **Speed.** Measured in Chrome at 1600 x 900 on a laptop with integrated Intel graphics, with the native program that a release has. Among Us 3D's scene with 73,610 objects had its first picture after 0.7 seconds and was complete after 1.1. With the processor fully busy with other work, this took 4.7 and about 13 seconds, and the surface scene of Content Warning, with 3,911 objects, took 1.2 and 1.5. While flying, Content Warning and Among Us 3D reached the 144 pictures per second of the screen, also with the light of the game in Content Warning. Gorilla Tag reached 60 on a screen with 60, and between 30 and 60 with the light of the game.
+- **Speed with texts.** The largest scene of Gorilla Tag was opened five times with and five times without texts, in turns, on a busy PC and in a build that is not optimized. The first picture was there after 3.2 instead of 3.0 seconds (the middle one of the five), and everything except the letters after 8.4 instead of 5.9. The pictures with the letters come last: in three later runs they were there after 10.6 to 15.0 seconds. The status line counts them while they load.
 - **Clicks.** At 4,000 points in a large scene of Among Us 3D, two scenes of Content Warning and the menu of Among Us, the object that a click selects was compared with the one in the picture. No click selected a wrong object. 331 points were background, where there is nothing to compare. At 3 points the click found nothing although the picture was not quite the color of the background: these are pixels at the edge of an object, which the object covers by a quarter. Finding an object takes 0.2 to 1.2 ms on average.
 - **Lights.** At 4,117 places in two scenes of Content Warning and in the largest one of Gorilla Tag, the lights that the picture uses were compared with all lights that reach the place. None was missing.
 - **Texture arrays.** The compiled shader of one combined mesh of Gorilla Tag was read to see where the number of the layer comes from. In the largest scene of the game, the mesh has the layers of 816,672 triangles, and 436,853 of them have another layer than the one that their material names. All of them were compared with the files of the game by an independent reader, and none had a wrong picture.
@@ -161,7 +213,7 @@ Not tested: Firefox, Safari, Linux and macOS with a real graphics card, games fo
 
 ## Limitations
 
-- Terrain, tilemaps, texts, user interfaces, particles, lines and trails, billboards, and meshes made of lines or points are counted but not drawn.
+- Terrain, tilemaps, user interfaces, particles, lines and trails, billboards, and meshes made of lines or points are counted but not drawn.
 - The shaders of the game do not run, so water, blended ground textures, outlines, glowing surfaces and similar effects are missing, and some materials have only a color.
 - Whether a shader takes light from lamps is read from its keywords and not from its program. A hand-written one that knows lightmaps and calculates with the sun without a keyword for it shows its picture as it is.
 - A texture that a script sets while the game runs is not known. A sky made this way is white.

@@ -10,6 +10,7 @@ import { createBoxes, hitInstance, sortHits } from './scene_viewer_pick.js';
 import { findBelow, findExtras } from './scene_viewer_selection.js';
 import { colorsPerInstance, instancesPerRow, lampInstancesPerRow } from './scene_viewer_shaders.js';
 import { Target } from './scene_viewer_target.js';
+import { isFlatScene, isText, letterDetail, readTextMaterial, setLetters } from './scene_viewer_text.js';
 
 const background = [0.13, 0.14, 0.16];
 /** What is smaller than so many pixels is not drawn. */
@@ -48,7 +49,8 @@ function readMaterial(material) {
 	const premultiply = source === Blend.one && destination === Blend.oneMinusSrcAlpha;
 	// Fog has to leave the picture alone where a material only adds light or only darkens.
 	const fog = destination === Blend.one ? [0, 0, 0] : source === Blend.dstColor || destination === Blend.srcColor ? [1, 1, 1] : null;
-	return { ...material, source, destination, blended, premultiply, fog, cutout: !blended && material.cutoff > 0, hasClearParts: source === Blend.srcAlpha || premultiply };
+	const result = { ...material, source, destination, blended, premultiply, fog, cutout: !blended && material.cutoff > 0, hasClearParts: source === Blend.srcAlpha || premultiply };
+	return isText(material) ? readTextMaterial(result) : result;
 }
 
 /**
@@ -83,12 +85,18 @@ export class Renderer {
 	#scene = null;
 	#materials = [];
 	#groups = [];
-	/** Each part of a group whose mesh is there: solid ones, clear ones, and sprites in their order. */
+	/** Each part of a group whose mesh is there: solid ones, clear ones with what stands between them, and other sprites and texts in their order. */
 	#solid = [];
 	#clear = [];
 	#sprites = [];
 	#sorted = true;
+	/** Whether the scene is a picture made of sprites, so their places decide which one covers another one, and not where the camera is. */
+	#isFlat = true;
+	/** Sprites and texts with this order stand between the clear things. The ones with a smaller one are behind all of these. */
+	#middle = 0;
 	#records = [];
+	/** The groups of each mesh, by its number. */
+	#users = new Map();
 	#textures = [];
 	/** The numbers of the textures that never come. */
 	#unreadable = new Set();
@@ -145,7 +153,18 @@ export class Renderer {
 		const count = instances.length / 2;
 		this.#scene = scene;
 		this.#materials = header.materials.map(readMaterial);
-		this.#groups = groups.map(group => ({ ...group, record: null, extras: [], at: 0, drawn: 0, markedAt: 0, marked: 0, depth: 0, clear: false }));
+		this.#isFlat = isFlatScene(scene);
+		this.#middle = header.middle ?? 0;
+		this.#groups = groups.map((group, number) => ({ ...group, number, record: null, extras: [], at: 0, drawn: 0, markedAt: 0, marked: 0, depth: 0, clear: false, letters: [] }));
+		this.#users = new Map();
+		for (const group of this.#groups) {
+			const users = this.#users.get(group.mesh);
+			if (users === undefined) {
+				this.#users.set(group.mesh, [group]);
+			} else {
+				users.push(group);
+			}
+		}
 		this.#solid = [];
 		this.#clear = [];
 		this.#sprites = [];
@@ -178,11 +197,7 @@ export class Renderer {
 			lightmapPart: measureUv(mesh.uv1 ?? mesh.uv0),
 		};
 		this.#records[mesh.id] = record;
-		for (const group of this.#groups) {
-			if (group.mesh === mesh.id) {
-				this.#join(group, record);
-			}
-		}
+		this.#users.get(mesh.id)?.forEach(group => this.#join(group, record));
 		this.#sorted = false;
 		this.dirty = true;
 	}
@@ -270,9 +285,14 @@ export class Renderer {
 			this.#solid.sort(compareSolid);
 			this.#sprites.sort((a, b) => a.group.order - b.group.order);
 		}
-		this.#clear.sort((a, b) => a.material.queue - b.material.queue || b.group.depth - a.group.depth);
+		if (!this.#isFlat) {
+			this.#sprites.sort((a, b) => a.group.order - b.group.order || b.group.depth - a.group.depth || a.group.number - b.group.number);
+		}
+		this.#clear.sort((a, b) => a.material.queue - b.material.queue || b.group.depth - a.group.depth || a.group.number - b.group.number);
 		const frame = { camera, view, matrix: viewProjection(camera, width / height, near).matrix, header, options, fog, last: {}, result };
-		const order = [...this.#solid, ...this.#clear, ...this.#sprites].filter(part => !this.#waitsForPicture(part));
+		const front = this.#sprites.findIndex(({ group }) => group.order > this.#middle);
+		const behind = front < 0 ? this.#sprites.length : front;
+		const order = [...this.#solid, ...this.#sprites.slice(0, behind), ...this.#clear, ...this.#sprites.slice(behind)].filter(part => !this.#waitsForPicture(part));
 		order.forEach((part, place) => {
 			part.place = place;
 			this.#drawPart(part, frame, part.group.at, part.group.drawn, false);
@@ -313,7 +333,8 @@ export class Renderer {
 					const place = group.order > 0 ? part.place + (k - group.at) / group.drawn : part.place;
 					const hit = { object: instances[2 * i], distance: found.distance, solid: !material.blended && group.order === 0, order: place };
 					hits.push(hit);
-					if (hasHoles) {
+					// A letter is hit in its whole area, because nobody can click on a thin line.
+					if (hasHoles && !isText(material)) {
 						const vertexAlpha = this.#usesVertexColors(group) && record.mesh.colors !== null ? weigh(record.mesh.colors, 4, 3, found) / 255 : 1;
 						hit.alpha = material.color[3] * instanceColors[4 * i + 3] / 255 * vertexAlpha;
 						hit.least = material.cutout ? material.cutoff : clear;
@@ -408,9 +429,13 @@ export class Renderer {
 			const count = ranges[2 * submesh + 1] ?? 0;
 			if (count > 0) {
 				const material = this.#materials[number] ?? readMaterial(withoutMaterial);
-				const list = group.order > 0 ? this.#sprites : material.blended ? this.#clear : this.#solid;
+				const isBetween = group.order > 0 ? group.order === this.#middle : material.blended;
+				const list = isBetween ? this.#clear : group.order > 0 ? this.#sprites : this.#solid;
 				list.push({ group, submesh, first: ranges[2 * submesh], count, material, number, place: 0 });
 				group.clear ||= material.blended;
+				if (isText(material)) {
+					group.letters.push(material.texture);
+				}
 			}
 		}
 		this.#withoutLamps.push(group);
@@ -491,9 +516,11 @@ export class Renderer {
 					|| 2 * radius * pixels < size * smallest) {
 					continue;
 				}
-				depths[used] = depth;
+				// A camera with perspective sees clear things, sprites and texts in the order of their distance to it.
+				const away = (group.clear || group.order > 0) && !flat ? Math.hypot(x, y, z) : depth;
+				depths[used] = away;
 				visible[used++] = i;
-				sum += depth;
+				sum += away;
 				near = Math.min(near, depth - radius);
 				if (selected >= 0 && inside[object] === 1) {
 					marked[usedMarks++] = i;
@@ -542,7 +569,8 @@ export class Renderer {
 			const material = this.#materials[number];
 			if (material !== undefined && material.texture >= 0) {
 				const perPixel = record.mesh.uvDensity[submesh] * Math.sqrt(Math.abs(material.st[0] * material.st[1]));
-				this.#wanted[material.texture] = Math.max(this.#wanted[material.texture], perPixel > 0 ? perUnit / perPixel : 1);
+				const detail = isText(material) ? letterDetail : 1;
+				this.#wanted[material.texture] = Math.max(this.#wanted[material.texture], perPixel > 0 ? detail * perUnit / perPixel : 1);
 			}
 		}
 	}
@@ -612,7 +640,7 @@ export class Renderer {
 		const gl = this.#gl;
 		const { last, result, options } = frame;
 		const isGame = options.light === 'game';
-		const defines = marks ? ['CUTOUT', 'MARK'] : [...(isGame ? ['GAME_LIGHT'] : []), ...(material.cutout ? ['CUTOUT'] : [])];
+		const defines = [...(marks ? ['CUTOUT', 'MARK'] : [...(isGame ? ['GAME_LIGHT'] : []), ...(material.cutout ? ['CUTOUT'] : [])]), ...(isText(material) ? ['LETTERS'] : [])];
 		const program = this.#card.program(defines);
 		const { uniforms } = program;
 		if (last.program !== program) {
@@ -708,6 +736,9 @@ export class Renderer {
 		gl.uniform1i(uniforms.uOnlyBaked, material.baked ? 1 : 0);
 		gl.uniform1i(uniforms.uPremultiply, material.premultiply ? 1 : 0);
 		gl.uniform1f(uniforms.uCutoff, material.cutout ? material.cutoff : marks && material.hasClearParts ? clear : 0);
+		if (isText(material)) {
+			setLetters(gl, uniforms, material.text);
+		}
 		if (fog !== null) {
 			gl.uniform3fv(uniforms.uFogColor, material.fog ?? toLight(fog.color, header.linear));
 		}
@@ -756,14 +787,17 @@ export class Renderer {
 
 	/**
 	 * A sprite, and everything with holes or clear parts, has its shape from its picture. Without the picture it would be a white
-	 * area in front of everything else, so it is not there before its picture is.
+	 * area in front of everything else, so it is not there before its picture is. A text is there with all of its letters or not at all.
 	 */
 	#waitsForPicture({ group, material: { texture, blended, cutout } }) {
+		if (group.letters.length > 0) {
+			return group.letters.some(id => this.#textures[id] === undefined);
+		}
 		return (group.order > 0 || blended || cutout) && texture >= 0 && this.#textures[texture] === undefined && !this.#unreadable.has(texture);
 	}
 
-	#usesVertexColors({ order }) {
-		return this.#state.options.vertexColors || order > 0;
+	#usesVertexColors({ order, letters }) {
+		return this.#state.options.vertexColors || order > 0 || letters.length > 0;
 	}
 
 	#isSingle(texture) {

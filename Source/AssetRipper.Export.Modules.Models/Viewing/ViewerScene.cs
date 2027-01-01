@@ -1,3 +1,4 @@
+using AssetRipper.Export.Modules.Models.Viewing.Texts;
 using AssetRipper.SourceGenerated.Classes.ClassID_1;
 using AssetRipper.SourceGenerated.Classes.ClassID_25;
 using System.Security.Cryptography;
@@ -77,6 +78,11 @@ public sealed class ViewerScene
 	/// Renderers with a more detailed one at the same place. They are not shown, also when their object is on.
 	/// </summary>
 	public required IReadOnlySet<IRenderer> LowerDetails { get; init; }
+
+	/// <summary>
+	/// The texts in the order of their objects, also the ones that are off or not in the picture. An object can have more than one.
+	/// </summary>
+	public IReadOnlyList<ViewerText> Texts { get; init; } = [];
 
 	/// <summary>
 	/// Finds the number of an object.

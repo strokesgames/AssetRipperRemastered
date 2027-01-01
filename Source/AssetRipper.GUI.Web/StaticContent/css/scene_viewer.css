@@ -438,6 +438,13 @@ main {
 	font-weight: 600;
 }
 
+.sv-words {
+	max-height: 14rem;
+	overflow: hidden auto;
+	unicode-bidi: isolate;
+	white-space: pre-wrap;
+}
+
 .sv-material {
 	margin: 0.3rem 0 0.6rem;
 }

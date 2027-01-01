@@ -11,11 +11,14 @@ const maxEntries = 200;
 /** Problems that are about the whole picture and not about one thing in it, and what somebody can do. */
 const messageButtons = { gone: ['reload', 'to_list'], offline: ['reload'], context_lost: ['reload'], limit: ['load_rest'] };
 
-/** Collects what is missing: { kind, count, entries: [{ object, text }] }, from the description and from the problems while loading. */
-export function collectMissing(scene, problems) {
+/**
+ * Collects what is missing: { kind, count, entries: [{ object, text }] }, from the description and from the problems while loading.
+ * texts has a sentence for each reason of a text.
+ */
+export function collectMissing(scene, problems, texts = {}) {
 	const kinds = new Map();
-	for (const { kind, count, objects } of scene.header.missing) {
-		kinds.set(kind, { kind, count, entries: objects.map(object => ({ object, text: '' })) });
+	for (const { kind, count, objects, reasons = [] } of scene.header.missing) {
+		kinds.set(kind, { kind, count, entries: objects.map((object, i) => ({ object, text: texts[`text_${reasons[i]}`] ?? reasons[i] ?? '' })) });
 	}
 	for (const { kind, text, object } of problems) {
 		if (kind in messageButtons) {
@@ -76,8 +79,9 @@ export class StatusLine {
 		this.#objects.textContent = format(texts.status, scene.count);
 		this.#drawn.textContent = stats.drawn === undefined ? '' : format(texts.status_drawn, stats.drawn, stats.calls, Math.round(stats.triangles / 1000));
 		const isLoading = ([done, all] = [0, 0]) => done < all;
+		const textures = [0, 1].map(i => (stats.textures?.[i] ?? 0) + (stats.letters?.[i] ?? 0));
 		this.#loading.textContent = isLoading(stats.meshes) ? format(texts.status_loading, ...stats.meshes)
-			: isLoading(stats.textures) ? format(texts.status_textures, ...stats.textures) : '';
+			: isLoading(textures) ? format(texts.status_textures, ...textures) : '';
 		const { speed = 1, mode } = options;
 		this.#speed.textContent = speed === 1 || mode === '2d' ? '' : `\u00d7 ${Number(speed.toPrecision(2))}`;
 		const count = collectMissing(scene, problems).reduce((sum, kind) => sum + kind.count, 0);
@@ -94,7 +98,7 @@ export class StatusLine {
 			return;
 		}
 		const { scene, texts, problems } = this.#state;
-		this.#missingList.replaceChildren(...collectMissing(scene, problems).map(({ kind, count, entries }) => {
+		this.#missingList.replaceChildren(...collectMissing(scene, problems, texts).map(({ kind, count, entries }) => {
 			const title = `${texts[`missing_${kind}`] ?? kind} (${count.toLocaleString()})`;
 			return foldable(create('summary', {}, title), () => entries.map(({ object, text }) => create('div', {},
 				object < 0 ? null : button(displayName(scene.name(object)), () => this.#state.select(object, { fly: true }), 'btn btn-link'),

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, mock, test } from 'node:test';
 import { Loader, chooseTextures, chooseVictims, estimateBytes, packSmall, sizeFor } from './scene_viewer_loader.js';
 import { ViewerState } from './scene_viewer_state.js';
 
-const texts = { gone: 'It is gone.', offline: 'No answer.', limit: '{0} of {1} parts' };
+const texts = { gone: 'It is gone.', offline: 'No answer.', limit: '{0} of {1} parts', text_picture: 'No letters.' };
 const texture = (side, values) => ({ name: 'Brick', format: 'BC7', w: side, h: side, levels: 10, bits: 8, wrap: [0, 0], point: false, encoding: 'color', ...values });
 const there = values => ({ size: 64, bytes: 5461, coming: 0, seen: 0, best: false, busy: false, failed: false, ...values });
 
@@ -112,7 +112,7 @@ test('the first part comes alone, then parts and small textures, three at a time
 	assert.deepEqual(asked.slice(4), ['chunk 2', 'chunk 3']);
 	assert.equal(running.most, 3);
 	assert.deepEqual(added.filter(name => name.startsWith('mesh')), ['mesh 0', 'mesh 1', 'mesh 2', 'mesh 3', 'mesh 4']);
-	assert.deepEqual(loader.progress, { meshes: [5, 5], textures: [20, 20] });
+	assert.deepEqual(loader.progress, { meshes: [5, 5], textures: [20, 20], letters: [0, 0] });
 });
 
 test('the picture says which textures come again, every 0.4 seconds and never larger than they are', async () => {
@@ -221,7 +221,7 @@ test('what cannot be read is a problem of the object that has it', async () => {
 	assert.deepEqual(state.problems.sort((a, b) => a.kind.localeCompare(b.kind)), [{ kind: 'mesh', text: 'Too short.', object: 1 }, { kind: 'texture', text: 'Wood: No data.', object: 1 }]);
 	assert.equal(asked.length, 3);
 	assert.deepEqual(added, ['mesh 0', 'texture 0 64']);
-	assert.deepEqual(loader.progress, { meshes: [2, 2], textures: [2, 2] });
+	assert.deepEqual(loader.progress, { meshes: [2, 2], textures: [2, 2], letters: [0, 0] });
 });
 
 test('a texture that the graphics card refuses is a problem and is not asked for again', async () => {
@@ -357,4 +357,48 @@ test('only what is not in the picture goes, the longest unseen first', () => {
 	assert.deepEqual(chooseVictims(textures, have, [0, 0, 900, 0, 0], 1), [1]);
 	assert.deepEqual(chooseVictims(textures, have, [0, 0, 0, 0, 0], 2000000), [2, 1]);
 	assert.deepEqual(chooseVictims(textures, have, [0, 0, 0, 0, 0], 1e9), [2, 1, 0]);
+});
+
+/** Changes the materials of a scene to the ones of letters. */
+function writeLetters({ scene }, ...numbers) {
+	numbers.forEach(number => {
+		scene.header.materials[number].text = {};
+	});
+}
+
+test('the picture of letters comes when the picture needs it, and never too small to read', async () => {
+	const { loader, state, asked } = create({ textures: [texture(1024), texture(1024)] });
+	writeLetters(state, 1);
+
+	loader.start();
+	await pass(100);
+	assert.deepEqual(asked, ['chunk 0', '0 in 64']);
+	assert.deepEqual(loader.progress.textures, [1, 1]);
+	assert.deepEqual(loader.progress.letters, [0, 0], 'nobody waits for letters that no picture needs');
+	loader.update([0, 300]);
+	assert.deepEqual(loader.progress.letters, [0, 1], 'the boards are still empty');
+	await pass(500);
+
+	assert.deepEqual(asked.slice(2), ['1 in 512']);
+	assert.deepEqual(loader.progress.letters, [1, 1]);
+});
+
+test('a text that cannot come counts as a text, and so does every text without its picture', async () => {
+	const { loader, state } = create({
+		chunks: [[0], [1], [2], [3]], notShown: 1, textures: [texture(64), texture(64, { name: 'Font' }), texture(64), texture(64)],
+		respond: (name, { Chunk }) => name === 'Textures.bin' ? answer(problem(31, 1, 'No data.')) : Chunk === '0' ? answer(problem(21, 0, 'Too long.')) : undefined,
+	});
+	writeLetters(state, 0, 1, 2, 3);
+	state.scene.groups[2].parts.push({ submesh: 1, material: 1 });
+	state.scene.groups[3].parts.push({ submesh: 1, material: 1 });
+
+	loader.start();
+	await pass(100);
+	loader.update([0, 900, 0, 0]);
+	await pass(500);
+
+	assert.deepEqual(state.problems, [
+		{ kind: 'text', text: 'Too long.', object: 0 }, { kind: 'texture', text: 'Font: No data.', object: 1 },
+		{ kind: 'text', text: 'No letters.', object: 1 }, { kind: 'text', text: 'No letters.', object: 2 },
+	], 'the last one is not shown by the game');
 });

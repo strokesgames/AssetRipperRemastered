@@ -78,7 +78,8 @@ class FakeElement extends EventTarget {
 const hostile = '<img src=x onerror=alert(1)>';
 /** Every text is its own name, so the tests say which one it is. */
 const texts = JSON.stringify(Object.fromEntries(['fly', 'hide', 'unhide', 'save', 'save_object', 'page', 'code', 'code_wait', 'code_busy', 'copy', 'close', 'reload', 'to_list', 'load_rest',
-	'fields', 'fields_cut', 'none', 'mesh', 'materials', 'help_text', 'offline', 'gone', 'saving', 'no_results', 'why_off', 'why_nothing', 'missing_terrain', 'missing_mesh']
+	'fields', 'fields_cut', 'none', 'mesh', 'materials', 'help_text', 'offline', 'gone', 'saving', 'no_results', 'why_off', 'why_nothing', 'missing_terrain', 'missing_mesh', 'missing_text',
+	'text', 'text_empty', 'text_note', 'text_letters']
 	.map(name => [name, name]).concat([['unnamed', '(no name)'], ['save_root', 'all of {0}'], ['list', '{0} entries'], ['material_note', 'color from {0}'],
 		['status', '{0} objects'], ['status_drawn', '{0} drawn {1} {2}k'], ['status_loading', '{0} of {1}'], ['status_textures', '{0} of {1} textures'], ['missing', '{0} missing']])));
 
@@ -487,6 +488,30 @@ test('what is missing is counted by kind', () => {
 	assert.deepEqual(collectMissing(scene, problems), [
 		{ kind: 'terrain', count: 300, entries: [{ object: 4, text: '' }, { object: 5, text: '' }] },
 		{ kind: 'mesh', count: 2, entries: [{ object: 2, text: 'cut off' }, { object: 3, text: 'empty' }] },
+	]);
+});
+
+test('the text of an object is on top, with its font and what is wrong with it', async () => {
+	const said = { value: `${hostile}\n\u202eleft`, why: null, letters: '', font: link('Sans', 'TMP_FontAsset'), size: 36 };
+	const { element } = await show(createDetails({ text: said }));
+	const parts = element.all('.sv-part');
+	assert.ok(parts[0].textContent.startsWith(`text${hostile}\n\u25a1left`), parts[0].textContent);
+	assert.ok(parts[0].textContent.includes('fontSans TMP_FontAssetsize36text_note'), parts[0].textContent);
+	assert.equal(parts[0].all('img').length, 0);
+
+	const problem = (await show(createDetails({ why: 'text', text: { ...said, why: 'letters', letters: '\u00e9\u20ac', font: null } }))).element;
+	assert.ok(problem.textContent.includes('text_letters \u00e9\u20ac'), problem.textContent);
+	assert.ok(!problem.textContent.includes('why_'));
+	const newer = (await show(createDetails({ text: { ...said, value: '', why: 'newer' } }))).element.textContent;
+	assert.ok(newer.includes('text_empty') && newer.includes('newer'), newer);
+	assert.ok(!(await show(createDetails({ text: null }))).element.textContent.includes('text_note'));
+});
+
+test('a missing text has its reason beside it', () => {
+	const scene = { header: { missing: [{ kind: 'text', count: 3, objects: [4, 5], reasons: ['letters', 'newer'] }, { kind: 'terrain', count: 1, objects: [6] }] } };
+	assert.deepEqual(collectMissing(scene, [{ kind: 'text', text: 'Too long.', object: 7 }], { text_letters: 'No such letter.' }), [
+		{ kind: 'text', count: 4, entries: [{ object: 4, text: 'No such letter.' }, { object: 5, text: 'newer' }, { object: 7, text: 'Too long.' }] },
+		{ kind: 'terrain', count: 1, entries: [{ object: 6, text: '' }] },
 	]);
 });
 

@@ -3,8 +3,10 @@
 // They do not copy a shader of the game. They show the picture and the color of a material in one of three kinds of light.
 // They write amounts of light for a linear game, and the last one turns the finished picture into colors for the page.
 // Defines make variants: GAME_LIGHT, CUTOUT (parts of a picture are holes) and MARK (the shape of the selected object).
+// LETTERS is for texts, see scene_viewer_text.js.
 
 import { lampsInCells, lampsPerRow, noLamp } from './scene_viewer_lights.js';
+import { letterShader } from './scene_viewer_text.js';
 
 /** One row of the texture with the instances has so many of them, and each one has five colors: matrix, place in the light map, color. */
 export const instancesPerRow = 400;
@@ -29,6 +31,12 @@ out vec3 vPlace;
 out vec3 vNormal;
 out vec2 vUv;
 out vec4 vColor;
+
+#ifdef LETTERS
+uniform bool uLinear;
+/** 1 for a bold letter, else 0. */
+out float vBold;
+#endif
 
 #ifdef GAME_LIGHT
 uniform highp usampler2D uInstanceLamps;
@@ -61,6 +69,11 @@ void main() {
 	if (uVertexColors) {
 		vColor *= aColor;
 	}
+#ifdef LETTERS
+	vBold = aLightmapUv.x;
+	// Between the corners of a letter, the game mixes light and not colors.
+	vColor.rgb = uLinear ? pow(max(vColor.rgb, 0.0), vec3(2.2)) : vColor.rgb;
+#endif
 #ifdef GAME_LIGHT
 	vec4 lightmap = texelFetch(uInstances, at + ivec2(3, 0), 0);
 	vLightmapUv = aLightmapUv * lightmap.xy + lightmap.zw;
@@ -102,6 +115,10 @@ vec3 toLight(vec3 color) {
 vec3 limit(vec3 color) {
 	return mix(color, 1.0 - 0.2 * exp(4.0 - 5.0 * color), step(0.8, color));
 }
+
+#ifdef LETTERS
+${letterShader}
+#endif
 
 #ifdef GAME_LIGHT
 uniform vec3 uSky;
@@ -204,6 +221,9 @@ float fog() {
 }
 
 void main() {
+#ifdef LETTERS
+	vec4 color = letter();
+#else
 	vec4 color = texture(uPicture, vUv);
 	if (uSingle) {
 		color = vec4(color.rrr, 1.0);
@@ -213,6 +233,7 @@ void main() {
 		color.rgb = pow(max(color.rgb, 0.0), vec3(1.0 / 2.2));
 	}
 	color *= uColor * vColor;
+#endif
 #ifdef CUTOUT
 	if (color.a < uCutoff) {
 		discard;

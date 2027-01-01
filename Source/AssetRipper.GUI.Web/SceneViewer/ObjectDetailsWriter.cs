@@ -54,6 +54,8 @@ internal static class ObjectDetailsWriter
 		writer.WriteBoolean("skinned"u8, HasSkinnedMesh(scene, root));
 		writer.WriteEndObject();
 
+		TextDetailsWriter.Write(writer, links, scene, index);
+
 		writer.WritePropertyName("components"u8);
 		new ComponentDetailsWriter(writer, links, assemblyManager).Write(gameObject);
 

@@ -6,6 +6,8 @@ import { displayName } from './scene_viewer_state.js';
 
 /** An answer that comes faster than this does not make the panel flicker, in milliseconds. */
 const waitDelay = 150;
+/** Texts that are longer than this are not drawn either. */
+const longestText = 20000;
 /** The most parents in the line above, the nearest ones. */
 const maxAncestors = 12;
 
@@ -155,17 +157,30 @@ export class Panel {
 
 	#createDetails(details) {
 		const { texts, scene } = this.#state;
-		const { index, why, layer, tag, mesh, materials, components } = details;
+		const { index, why, layer, tag, text = null, mesh, materials, components } = details;
 		// An object without anything of its own is no surprise when there is something below it.
 		const reason = why === 'nothing' && canDraw(scene, index) ? undefined : texts[`why_${why}`];
 		return [
 			reason === undefined ? null : create('p', { className: 'text-warning' }, reason),
+			text === null ? null : this.#createText(text),
 			this.#createActions(details),
 			this.#createFields([{ n: 'layer', v: layer }, { n: 'tag', v: tag }]),
 			mesh === null ? null : this.#createMesh(mesh),
 			materials.length === 0 ? null : foldable(create('summary', {}, texts.materials), () => materials.map(material => this.#createMaterial(material)), { open: true, className: 'sv-part' }),
 			...components.map(component => this.#createComponent(component)),
 		].filter(child => child !== null);
+	}
+
+	/** What the object says, with everything that is known about it. The characters are the ones of the game, tags too. */
+	#createText({ value, why, letters, font, size }) {
+		const { texts } = this.#state;
+		const problem = why === null ? '' : [texts[`text_${why}`] ?? why, displayText(letters)].filter(part => part !== '').join(' ');
+		return foldable(create('summary', {}, texts.text), () => [
+			value === '' ? create('p', { className: 'sv-quiet' }, texts.text_empty) : create('p', { className: 'sv-words', dir: 'auto' }, displayText(value, longestText)),
+			problem === '' ? '' : create('p', { className: 'text-warning' }, problem),
+			this.#createFields([{ n: 'font', a: font }, { n: 'size', v: size }]),
+			create('p', { className: 'sv-quiet' }, texts.text_note),
+		], { open: true, className: 'sv-part' });
 	}
 
 	#createActions({ index, name, url, root }) {

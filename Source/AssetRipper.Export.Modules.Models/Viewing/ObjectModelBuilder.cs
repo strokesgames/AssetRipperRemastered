@@ -1,4 +1,5 @@
 using AssetRipper.Export.Modules.Models.Characters.Skins;
+using AssetRipper.Export.Modules.Models.Viewing.Texts;
 using AssetRipper.Import.Logging;
 using AssetRipper.SourceGenerated.Classes.ClassID_224;
 using AssetRipper.SourceGenerated.Classes.ClassID_4;
@@ -38,6 +39,7 @@ internal sealed class ObjectModelBuilder
 	private int count;
 	private int lowerDetails;
 	private int shadows;
+	private int texts;
 
 	/// <param name="scene">The scene.</param>
 	/// <param name="index">The number of the object.</param>
@@ -133,6 +135,8 @@ internal sealed class ObjectModelBuilder
 	private void AddMeshes()
 	{
 		List<SceneInstance> instances = description.GetInstances().Where(instance => nodes.ContainsKey(instance.Object)).ToList();
+		// A picture with distances is nothing that a program for models could draw.
+		texts = instances.RemoveAll(instance => scene.Meshes[instance.Mesh] is TextGeometry);
 		// All versions of an object would be at the same place, and so would something that is only there for the shadow of an object.
 		// One of these alone was selected on purpose.
 		if (instances.Any(static instance => instance.Flags is ViewerInstanceFlags.None))
@@ -293,6 +297,10 @@ internal sealed class ObjectModelBuilder
 		if (shadows > 0)
 		{
 			sentences.Add(shadows == 1 ? "One object that only casts a shadow was left out." : $"{shadows} objects that only cast a shadow were left out.");
+		}
+		if (texts > 0)
+		{
+			sentences.Add(texts == 1 ? "One text was left out." : $"{texts} texts were left out.");
 		}
 		string[] kinds = description.Header.GetProperty("missing"u8).EnumerateArray()
 			.Where(missing => missing.GetProperty("objects"u8).EnumerateArray().Any(number => nodes.ContainsKey(number.GetInt32())))

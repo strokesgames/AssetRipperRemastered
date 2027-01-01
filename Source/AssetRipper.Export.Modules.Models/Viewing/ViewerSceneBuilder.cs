@@ -1,4 +1,5 @@
 using AssetRipper.Assets;
+using AssetRipper.Export.Modules.Models.Viewing.Texts;
 using AssetRipper.Export.Modules.Textures;
 using AssetRipper.SourceGenerated.Classes.ClassID_4;
 
@@ -24,10 +25,16 @@ public static class ViewerSceneBuilder
 		bool isLinear = walk.Count == 0 || !GameColorSpace.IsGamma(walk.Objects[0]);
 		SceneMaterials materials = new();
 		IReadOnlyList<int> lightmaps = EnvironmentReader.ReadLightmaps(sceneAssets, materials);
-		RendererGroups groups = new(walk, new DrawableFinder(walk, materials).Find().ToArray(), lightmaps);
+		// A scene can have thousands of texts, and nobody should wait longer for its meshes because of them.
+		SceneTextReader textReader = new(walk);
+		Task lettersArePlaced = Task.Run(textReader.PlaceLetters);
+		Drawable[] drawables = new DrawableFinder(walk, materials).Find().ToArray();
+		lettersArePlaced.GetAwaiter().GetResult();
+		SceneTexts texts = textReader.Finish(materials);
+		RendererGroups groups = new(walk, drawables, lightmaps, texts.Drawables);
 		IReadOnlyList<SceneCamera> cameras = EnvironmentReader.ReadCameras(walk);
 		IReadOnlyList<MeshChunk> chunks = ChunkPlan.Create(groups.Meshes, groups.Groups, walk.Places, cameras.Count > 0 ? walk.Places[cameras[0].Object].World.Translation : null);
-		string pipeline = SceneHeaderWriter.GetPipeline(groups.GetShownMaterials().Select(material => materials.Materials[material]));
+		string pipeline = SceneHeaderWriter.GetPipeline(groups.GetShownMaterials().Select(material => materials.Materials[material]).Where(static material => material.Text is null));
 		LampReader lamps = new(
 			walk,
 			groups.GetLayers(),
@@ -47,7 +54,7 @@ public static class ViewerSceneBuilder
 			lamps.Read(),
 			cameras,
 			EnvironmentReader.ReadEnvironment(sceneAssets, isLinear),
-			MissingParts.Find(walk, groups));
+			MissingParts.Find(walk, groups, texts.Texts));
 
 		return new ViewerScene()
 		{
@@ -61,6 +68,7 @@ public static class ViewerSceneBuilder
 			Description = SceneDescriptionWriter.Write(content),
 			Drawable = groups.Drawable,
 			LowerDetails = groups.LowerDetails,
+			Texts = texts.Texts,
 		};
 	}
 }

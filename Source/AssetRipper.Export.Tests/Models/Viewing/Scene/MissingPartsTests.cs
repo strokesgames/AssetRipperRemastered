@@ -1,5 +1,7 @@
 using AssetRipper.Export.Modules.Models.Viewing;
 using AssetRipper.SourceGenerated;
+using AssetRipper.SourceGenerated.Classes.ClassID_102;
+using AssetRipper.SourceGenerated.Classes.ClassID_114;
 using AssetRipper.SourceGenerated.Classes.ClassID_115;
 using AssetRipper.SourceGenerated.Classes.ClassID_21;
 using AssetRipper.SourceGenerated.Classes.ClassID_218;
@@ -73,13 +75,17 @@ internal class MissingPartsTests
 		ModelTestGame game = new();
 		ITransform root = game.CreateObject("Root");
 		ITransform old = game.CreateObject("Old", root);
-		ModelTestGame.AddComponent(old, ClassIDType.TextMesh, game.Collection.CreateTextMesh());
+		ITextMesh mesh = ModelTestGame.AddComponent(old, ClassIDType.TextMesh, game.Collection.CreateTextMesh());
+		mesh.Text = "Hello";
+		mesh.Color!.Rgba = uint.MaxValue;
 		AddRenderer(old);
 		ITransform modern = game.CreateObject("New", root);
 		IMonoScript script = game.Collection.CreateMonoScript();
 		script.Namespace = "TMPro";
 		script.ClassName_R = "TextMeshPro";
-		ModelTestGame.AddComponent(modern, ClassIDType.MonoBehaviour, game.Collection.CreateMonoBehaviour()).ScriptP = script;
+		IMonoBehaviour behaviour = ModelTestGame.AddComponent(modern, ClassIDType.MonoBehaviour, game.Collection.CreateMonoBehaviour());
+		behaviour.ScriptP = script;
+		behaviour.Enabled = 1;
 		AddRenderer(modern);
 		AddRenderer(game.CreateObject("Nothing", root));
 

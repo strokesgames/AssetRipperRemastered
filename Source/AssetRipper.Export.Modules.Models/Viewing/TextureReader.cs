@@ -1,3 +1,4 @@
+using AssetRipper.Export.Modules.Models.Viewing.Texts;
 using AssetRipper.Export.Modules.Textures;
 using AssetRipper.Import.Logging;
 using AssetRipper.SourceGenerated.Classes.ClassID_187;
@@ -26,6 +27,7 @@ public static class TextureReader
 	/// </summary>
 	private const int BlockSide = 4;
 
+	private const int ClampWrapMode = 1;
 	private const int LastWrapMode = 3;
 
 	/// <summary>
@@ -49,6 +51,10 @@ public static class TextureReader
 	public static ViewerTextureInfo GetInfo(ViewerTexture texture)
 	{
 		IImageTexture image = texture.Texture;
+		if (texture.Letters is { } letters)
+		{
+			return new(image.Name, nameof(Code.Rgba8), letters.Width, letters.Height, 1, RgbaPixelSize * 8, ClampWrapMode, ClampWrapMode, false, "color");
+		}
 		string storedFormat = image switch
 		{
 			ITexture2D texture2D => texture2D.Format_C28E.ToString(),
@@ -131,6 +137,11 @@ public static class TextureReader
 
 	private static Picture? Read(ViewerTexture texture, int size, BlockFormats formats, out string? problem)
 	{
+		if (texture.Letters is { } letters)
+		{
+			problem = null;
+			return DrawLetters(letters, size);
+		}
 		if (!TextureLevels.TryCreate(texture.Texture, texture.Layer, out TextureLevels? levels, out problem) || !levels.TryPrepare(out problem))
 		{
 			return null;
@@ -151,6 +162,41 @@ public static class TextureReader
 			problem = $"The {levels.StoredFormat} picture with {levels.Width} x {levels.Height} pixels cannot be read.";
 		}
 		return picture;
+	}
+
+	/// <summary>
+	/// Draws letters that are not in the files, as white pixels with alpha.
+	/// </summary>
+	private static Picture DrawLetters(LetterPicture letters, int size)
+	{
+		int step = 1;
+		while (int.Max(letters.Width, letters.Height) / step > size)
+		{
+			step *= 2;
+		}
+		(int stepX, int stepY) = (int.Min(step, letters.Width), int.Min(step, letters.Height));
+		(int width, int height) = (letters.Width / stepX, letters.Height / stepY);
+
+		byte[] alpha = letters.Draw();
+		int length = RgbaPixelSize * width * height;
+		byte[] buffer = ArrayPool<byte>.Shared.Rent(length);
+		buffer.AsSpan(0, length).Fill(byte.MaxValue);
+		for (int y = 0; y < height; y++)
+		{
+			for (int x = 0; x < width; x++)
+			{
+				int sum = 0;
+				for (int row = 0; row < stepY; row++)
+				{
+					foreach (byte value in alpha.AsSpan((y * stepY + row) * letters.Width + x * stepX, stepX))
+					{
+						sum += value;
+					}
+				}
+				buffer[RgbaPixelSize * (y * width + x) + RgbaPixelSize - 1] = (byte)(sum / (stepX * stepY));
+			}
+		}
+		return new Picture(Code.Rgba8, width, height, 1, buffer, length, step == 1);
 	}
 
 	/// <summary>

@@ -1,4 +1,5 @@
 using AssetRipper.Export.Modules.Models.Characters;
+using AssetRipper.Export.Modules.Models.Viewing.Texts;
 using AssetRipper.Import.Logging;
 using AssetRipper.Import.Skipping;
 
@@ -88,10 +89,11 @@ public static class ObjectModelWriter
 			return TooDeep;
 		}
 
-		bool[] areSprites = new SceneDescriptionReader(scene).GetInstances()
+		GeometrySource[] meshes = new SceneDescriptionReader(scene).GetInstances()
 			.Where(instance => depths[instance.Object] > 0)
-			.Select(instance => scene.Meshes[instance.Mesh] is SpriteGeometry)
+			.Select(instance => scene.Meshes[instance.Mesh])
 			.ToArray();
+		bool[] areSprites = meshes.Where(static mesh => mesh is not TextGeometry).Select(static mesh => mesh is SpriteGeometry).ToArray();
 		if (areSprites.Length == 0)
 		{
 			return Nothing;
@@ -111,7 +113,11 @@ public static class ObjectModelWriter
 			{
 				sentences.Add("The sprites are not in this file. They are there when the object is saved without skeletons.");
 			}
-			note = sentences.Count == 0 ? null : string.Join(' ', sentences);
+			if (meshes.Any(static mesh => mesh is TextGeometry))
+			{
+				sentences.Add("The texts are not in this file.");
+			}
+			note = sentences.Count > 0 ? string.Join(' ', sentences) : null;
 			return null;
 		}
 

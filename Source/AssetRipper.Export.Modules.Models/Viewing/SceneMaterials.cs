@@ -1,3 +1,4 @@
+using AssetRipper.Export.Modules.Models.Viewing.Texts;
 using AssetRipper.Import.Logging;
 using AssetRipper.SourceGenerated.Classes.ClassID_21;
 using AssetRipper.SourceGenerated.Classes.ClassID_28;
@@ -64,6 +65,15 @@ internal sealed class SceneMaterials
 	public int GetSpriteMaterial(IMaterial? material, ITexture2D? texture)
 	{
 		return GetNumber(new MaterialUse(material, texture, true, null));
+	}
+
+	/// <summary>
+	/// Gets the number for the letters of a text.
+	/// </summary>
+	/// <returns>The number, or <see cref="Invisible"/>.</returns>
+	public int GetTextMaterial(TextMaterial text)
+	{
+		return GetNumber(new MaterialUse(text.Look, null, false, null, text));
 	}
 
 	/// <summary>
@@ -143,6 +153,10 @@ internal sealed class SceneMaterials
 	{
 		try
 		{
+			if (use.Text is { } text)
+			{
+				return TextLookReader.Read(text);
+			}
 			return use.IsSprite ? MaterialReader.ReadForSprite(use.Material, use.Texture) : MaterialReader.Read(use.Material, use.Layer);
 		}
 		catch (Exception ex)
@@ -160,5 +174,6 @@ internal sealed class SceneMaterials
 	/// <param name="Texture">The picture of the sprite.</param>
 	/// <param name="IsSprite">Whether it is a sprite.</param>
 	/// <param name="Layer">The layer of the texture array that the mesh asks for, or null for the one of the material.</param>
-	private readonly record struct MaterialUse(IMaterial? Material, ITexture2D? Texture, bool IsSprite, int? Layer);
+	/// <param name="Text">The letters, or null when it is no text.</param>
+	private readonly record struct MaterialUse(IMaterial? Material, ITexture2D? Texture, bool IsSprite, int? Layer, TextMaterial? Text = null);
 }

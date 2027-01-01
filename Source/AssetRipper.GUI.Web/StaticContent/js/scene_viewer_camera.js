@@ -2,6 +2,8 @@
 //
 // Angles are in radians. Yaw 0 looks along z, a positive yaw turns to the right, a positive pitch looks up.
 
+import { isFlatScene } from './scene_viewer_text.js';
+
 const radiansPerPixel = 0.003;
 const radiansPerSecond = 1.5;
 const steepestPitch = 1.55;
@@ -82,11 +84,7 @@ function* shownObjects(scene) {
  */
 export function findStart(scene, aspect) {
 	const { cameras, prefab } = scene.header;
-	const count = scene.groups.reduce((sum, group) => {
-		sum[group.order > 0 ? 'sprites' : 'others'] += group.shown;
-		return sum;
-	}, { sprites: 0, others: 0 });
-	const isFlat = count.sprites > count.others;
+	const isFlat = isFlatScene(scene);
 	const spheres = Array.from(shownObjects(scene), object => ({ center: placeOf(scene, object), radius: 0 }));
 	const middle = findMiddle(spheres) ?? { center: [0, 0, 0], radius: 0 };
 	const front = spheres.reduce((least, { center }) => Math.min(least, center[2]), middle.center[2]);

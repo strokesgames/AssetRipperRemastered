@@ -1,3 +1,4 @@
+using AssetRipper.Export.Modules.Models.Viewing.Texts;
 using AssetRipper.SourceGenerated.Classes.ClassID_189;
 
 namespace AssetRipper.Export.Modules.Models.Viewing;
@@ -8,7 +9,13 @@ namespace AssetRipper.Export.Modules.Models.Viewing;
 /// <param name="Texture">The texture. It compares by reference.</param>
 /// <param name="Layer">The layer of a texture array, else 0.</param>
 /// <param name="IsLightmap">Whether the scene uses it as a light map, so its colors are light.</param>
-public readonly record struct ViewerTexture(IImageTexture Texture, int Layer, bool IsLightmap);
+public readonly record struct ViewerTexture(IImageTexture Texture, int Layer, bool IsLightmap)
+{
+	/// <summary>
+	/// The letters that the game puts into <see cref="Texture"/> while it runs, or null when the pixels are in the files.
+	/// </summary>
+	public LetterPicture? Letters { get; init; }
+}
 
 /// <summary>
 /// What the browser knows about a texture before it asks for the picture.

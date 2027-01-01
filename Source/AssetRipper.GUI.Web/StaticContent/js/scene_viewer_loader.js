@@ -3,9 +3,12 @@
 // First comes the first part of the geometry, which has what is large in the first picture. Then the other parts and small
 // versions of all textures, three requests at a time. After that the renderer says how large each texture is in the picture,
 // and the ones that are too small come again.
+//
+// The pictures with the letters of texts have no small version, because nobody can read it. They come in the size that the picture needs.
 
 import { parseGeometry, parseTextures } from './scene_viewer_format.js';
 import { findBelow, findExtras, findGroups } from './scene_viewer_selection.js';
+import { isText } from './scene_viewer_text.js';
 
 const requestsAtOnce = 3;
 const tries = 3;
@@ -138,14 +141,20 @@ export class Loader {
 		};
 	}
 
-	/** How much is there: { meshes: [done, all], textures: [done, all] }. What cannot be read is done as well. */
+	/**
+	 * How much is there: { meshes: [done, all], textures: [done, all], letters: [done, all] }. What cannot be read is done as well. The
+	 * pictures with the letters of texts only count when the picture needs them, because nobody loads the others.
+	 */
 	get progress() {
 		const shown = this.#chunks.filter(({ info, left }) => info.shown && !left);
 		const count = list => list.reduce((sum, { info }) => sum + info.meshes.length, 0);
+		const isThere = ({ size, failed }) => size > 0 || failed;
 		const textures = this.#textures.filter(({ needed }) => needed);
+		const letters = this.#textures.filter((texture, id) => texture.hasLetters && (isThere(texture) || this.#wanted?.[id] > 0));
 		return {
 			meshes: [count(shown.filter(({ done }) => done)), count(shown)],
-			textures: [textures.filter(({ size, failed }) => size > 0 || failed).length, textures.length],
+			textures: [textures.filter(isThere).length, textures.length],
+			letters: [letters.filter(isThere).length, letters.length],
 		};
 	}
 
@@ -348,6 +357,7 @@ export class Loader {
 				const { materials } = this.#scene.header;
 				const object = this.#findUser(({ parts }) => parts.some(({ material }) => materials[material]?.texture === id));
 				this.#state.addProblem({ kind: 'texture', text: [textures[id].name, failed.get(id)].filter(text => text !== '').join(': '), object });
+				this.#addTextProblems(id);
 			}
 		}
 	}
@@ -415,7 +425,25 @@ export class Loader {
 	}
 
 	#addMeshProblem(id, reason) {
-		this.#state.addProblem({ kind: 'mesh', text: reason, object: this.#findUser(({ mesh }) => mesh === id) });
+		const isUser = ({ mesh }) => mesh === id;
+		const kind = this.#scene.groups.some(group => isUser(group) && this.#findLetters(group).length > 0) ? 'text' : 'mesh';
+		this.#state.addProblem({ kind, text: reason, object: this.#findUser(isUser) });
+	}
+
+	/** Every text that the game shows with this picture is missing now. */
+	#addTextProblems(id) {
+		const { groups, instances } = this.#scene;
+		for (const group of groups.filter(other => this.#findLetters(other).includes(id))) {
+			for (let i = group.first; i < group.first + group.shown; i++) {
+				this.#state.addProblem({ kind: 'text', text: this.#state.texts.text_picture, object: instances[2 * i] });
+			}
+		}
+	}
+
+	/** The pictures with the letters of a text, or nothing for everything else. */
+	#findLetters({ parts }) {
+		const { materials } = this.#scene.header;
+		return parts.map(({ material }) => materials[material]).filter(material => material !== undefined && isText(material)).map(({ texture }) => texture);
 	}
 
 	/** The first object of the first group that fits, or -1. */
@@ -427,10 +455,11 @@ export class Loader {
 	/** Starts with the textures from nothing, except that failed ones stay away. Light maps wait until somebody wants the light of the game. */
 	#forgetTextures(failed) {
 		const { textures, materials } = this.#scene.header;
-		const used = new Set(materials.map(({ texture }) => texture));
+		const used = new Set(materials.filter(material => !isText(material)).map(({ texture }) => texture));
+		const lettered = new Set(materials.filter(isText).map(({ texture }) => texture));
 		this.#textures = textures.map((_, id) => {
 			const isFailed = failed[id] === true;
-			return { size: 0, bytes: 0, coming: 0, seen: 0, best: isFailed, busy: false, failed: isFailed, needed: used.has(id) };
+			return { size: 0, bytes: 0, coming: 0, seen: 0, best: isFailed, busy: false, failed: isFailed, needed: used.has(id), hasLetters: lettered.has(id) && !used.has(id) };
 		});
 		this.#small = packSmall(textures, textures.map((_, id) => id).filter(id => used.has(id) && !this.#textures[id].failed));
 	}

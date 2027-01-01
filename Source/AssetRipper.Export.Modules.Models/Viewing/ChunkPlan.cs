@@ -1,3 +1,4 @@
+using AssetRipper.Export.Modules.Models.Viewing.Texts;
 using System.Numerics;
 
 namespace AssetRipper.Export.Modules.Models.Viewing;
@@ -34,7 +35,10 @@ internal static class ChunkPlan
 	public static IReadOnlyList<MeshChunk> Create(IReadOnlyList<GeometrySource> meshes, IReadOnlyList<RendererGroup> groups, IReadOnlyList<ScenePlace> places, Vector3? eye)
 	{
 		float?[] sizes = GetSizesOnScreen(meshes, groups, places, eye);
-		IEnumerable<int> shown = Enumerable.Range(0, meshes.Count).Where(i => sizes[i] is not null).OrderByDescending(i => sizes[i]);
+		IEnumerable<int> shown = Enumerable.Range(0, meshes.Count).Where(i => sizes[i] is not null)
+			// Letters need the wall behind them.
+			.OrderBy(i => meshes[i] is TextGeometry)
+			.ThenByDescending(i => sizes[i]);
 		// The others stay in the order of the hierarchy, because somebody who selects one often wants to see its neighbors as well.
 		IEnumerable<int> hidden = Enumerable.Range(0, meshes.Count).Where(i => sizes[i] is null);
 

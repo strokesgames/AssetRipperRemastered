@@ -458,6 +458,66 @@ internal class RendererGroupsTests
 		}
 	}
 
+	/// <summary>
+	/// Between ordinary objects, somebody can look at sprites from behind. Then the page has to know which ones have the same order.
+	/// </summary>
+	[Test]
+	public async Task SpritesBetweenOtherObjectsShareTheNumberOfTheirOrder()
+	{
+		ModelTestGame game = new();
+		ISprite sprite = game.CreateSprite("Sprite");
+		ITransform root = game.CreateObject("Root");
+		game.AddSprite(game.CreateObject("Near", root, new Vector3(0, 0, -1)), sprite, 0, 0);
+		game.AddSprite(game.CreateObject("Far", root, new Vector3(0, 0, 1)), sprite, 0, 0);
+		game.AddSprite(game.CreateObject("Higher order", root), sprite, 0, 1);
+		IMesh mesh = game.CreateMesh("Mesh");
+		IMaterial wall = game.CreateMaterial("Wall");
+		foreach (string name in (string[])["A", "B", "C"])
+		{
+			game.AddMesh(game.CreateObject(name, root), mesh, wall);
+		}
+
+		SceneDescription description = SceneDescription.Build(root);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(description.DescribeGroups()).IsEqualTo("A, B, C |; Far |; Near |; Higher order |");
+			await Assert.That(string.Join(", ", description.Groups.Select(group => group.Order))).IsEqualTo("0, 1, 1, 2");
+		}
+	}
+
+	/// <summary>
+	/// Glass and smoke have no order. Sprites and texts that have none either are sorted with them by the page, and it has to know which ones these are.
+	/// </summary>
+	[Test]
+	[Arguments(-1, 0, 1, "1, 2, 3", 2)]
+	[Arguments(0, 0, 0, "1, 1, 1", 1)]
+	[Arguments(1, 2, 2, "2, 3, 3", 1)]
+	[Arguments(-2, -2, -1, "1, 1, 2", 3)]
+	public async Task TheHeaderNamesTheOrderOfSpritesWithoutAnOrder(short first, short second, short third, string orders, int middle)
+	{
+		ModelTestGame game = new();
+		ISprite sprite = game.CreateSprite("Sprite");
+		ITransform root = game.CreateObject("Root");
+		game.AddSprite(game.CreateObject("First", root), sprite, 0, first);
+		game.AddSprite(game.CreateObject("Second", root), sprite, 0, second);
+		game.AddSprite(game.CreateObject("Third", root), sprite, 0, third);
+		IMesh mesh = game.CreateMesh("Mesh");
+		IMaterial wall = game.CreateMaterial("Wall");
+		foreach (string name in (string[])["A", "B", "C", "D"])
+		{
+			game.AddMesh(game.CreateObject(name, root), mesh, wall);
+		}
+
+		SceneDescription description = SceneDescription.Build(root);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(string.Join(", ", description.Groups.Skip(1).Select(group => group.Order))).IsEqualTo(orders);
+			await Assert.That(description.Header.GetProperty("middle").GetInt32()).IsEqualTo(middle);
+		}
+	}
+
 	[Test]
 	public async Task SpritesHaveTheirOwnColorsAndMeshes()
 	{
