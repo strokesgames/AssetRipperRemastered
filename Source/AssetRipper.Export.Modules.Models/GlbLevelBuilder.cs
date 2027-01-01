@@ -4,6 +4,7 @@ using AssetRipper.Assets.Generics;
 using AssetRipper.Export.Modules.Models.Characters;
 using AssetRipper.Export.Modules.Models.Characters.Skins;
 using AssetRipper.Export.Modules.Textures;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Numerics;
 using AssetRipper.Primitives;
 using AssetRipper.SourceGenerated.Classes.ClassID_1;
@@ -40,9 +41,12 @@ public static class GlbLevelBuilder
 	/// <summary>
 	/// Builds the same hierarchy as <see cref="Build"/> and remembers which node belongs to which Transform.
 	/// </summary>
-	internal static CharacterModel BuildCharacterModel(IEnumerable<IUnityObjectBase> assets, bool isScene)
+	/// <param name="assets">The assets.</param>
+	/// <param name="isScene">Whether the file is a scene, and not a prefab.</param>
+	/// <param name="skipped">Receives the damaged meshes and textures. When null, it is the report of the export.</param>
+	internal static CharacterModel BuildCharacterModel(IEnumerable<IUnityObjectBase> assets, bool isScene, SkipReport? skipped = null)
 	{
-		BuildParameters parameters = new BuildParameters(isScene);
+		BuildParameters parameters = new BuildParameters(isScene) { Skipped = skipped };
 		CharacterModel model = new(new SceneBuilder(), parameters, isScene);
 		AddAssets(model.Scene, parameters with { Characters = model }, assets);
 		model.ConnectNodes();
@@ -106,7 +110,7 @@ public static class GlbLevelBuilder
 			&& meshFilter.TryGetMesh(out IMesh? mesh)
 			&& mesh.IsSet())
 		{
-			ModelParts.Add(mesh, () => AddMeshToScene(sceneBuilder, parameters, node, gameObject, mesh, globalTransform, globalInverseTransform));
+			ModelParts.Add(mesh, parameters.Skipped, () => AddMeshToScene(sceneBuilder, parameters, node, gameObject, mesh, globalTransform, globalInverseTransform));
 		}
 
 		foreach (ITransform childTransform in transform.Children_C4P.WhereNotNull())
@@ -214,6 +218,11 @@ public static class GlbLevelBuilder
 		public CharacterModel? Characters { get; init; }
 
 		/// <summary>
+		/// Receives the damaged meshes and textures, or null when the file belongs to an export.
+		/// </summary>
+		public SkipReport? Skipped { get; init; }
+
+		/// <summary>
 		/// Whether a renderer comes later with its skeleton. It does not use the mesh of the object's MeshFilter.
 		/// </summary>
 		public bool IsCharacter(IRenderer renderer) => Characters is not null && renderer is ISkinnedMeshRenderer { MeshP: not null };
@@ -225,13 +234,17 @@ public static class GlbLevelBuilder
 			{
 				return true;
 			}
-			else if (MeshData.TryMakeFromMesh(mesh, out meshData))
+			// An export changes a mesh or texture while it writes it.
+			lock (mesh)
 			{
-				meshData = MeshPreparation.RepairDirections(meshData);
-				MeshCache.Add(mesh, meshData);
-				return true;
+				if (!MeshData.TryMakeFromMesh(mesh, out meshData))
+				{
+					return false;
+				}
 			}
-			return false;
+			meshData = MeshPreparation.RepairDirections(meshData);
+			MeshCache.Add(mesh, meshData);
+			return true;
 		}
 
 		public MaterialBuilder GetOrMakeMaterial(IMaterial? material)
@@ -252,7 +265,13 @@ public static class GlbLevelBuilder
 		{
 			if (!ImageCache.TryGetValue(texture, out image))
 			{
-				if (ModelParts.TryConvertToBitmap(texture, out DirectBitmap bitmap))
+				bool isConverted;
+				DirectBitmap bitmap;
+				lock (texture)
+				{
+					isConverted = ModelParts.TryConvertToBitmap(texture, Skipped, out bitmap);
+				}
+				if (isConverted)
 				{
 					using MemoryStream memoryStream = new();
 					bitmap.SaveAsPng(memoryStream);

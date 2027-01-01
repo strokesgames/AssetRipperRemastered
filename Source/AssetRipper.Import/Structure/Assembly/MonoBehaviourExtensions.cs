@@ -7,10 +7,12 @@ public static class MonoBehaviourExtensions
 {
 	public static SerializableStructure? LoadStructure(this IMonoBehaviour monoBehaviour)
 	{
-		if (monoBehaviour.Structure is SerializableStructure structure)
+		// Another thread can load it at any moment, so this looks at it only once.
+		return monoBehaviour.Structure switch
 		{
-			return structure;
-		}
-		return (monoBehaviour.Structure as UnloadedStructure)?.LoadStructure();
+			SerializableStructure structure => structure,
+			UnloadedStructure unloadedStructure => unloadedStructure.LoadStructure(),
+			_ => null,
+		};
 	}
 }

@@ -15,6 +15,10 @@ namespace AssetRipper.GUI.Web.ExportJobs;
 public sealed class ExportJobRunner
 {
 	private readonly Lock gate = new();
+	/// <summary>
+	/// Held by an action of <see cref="TryRunWhileIdle"/> as long as it runs, and by a job while it starts. It is always taken before <see cref="gate"/>.
+	/// </summary>
+	private readonly Lock idle = new();
 	private int jobId;
 	private string? destination;
 	/// <summary>
@@ -107,22 +111,47 @@ public sealed class ExportJobRunner
 		return RunCoreAsync(destination, (id, control) => ExecuteUnstaged(id, destination, control, export));
 	}
 
+	/// <summary>
+	/// Runs a short action that must not happen beside an export. No export starts before it is over.
+	/// </summary>
+	/// <param name="action">The action. Only one runs at a time. The status can be asked for meanwhile.</param>
+	/// <returns>False when a job is running, and then the action did not run.</returns>
+	public bool TryRunWhileIdle(Action action)
+	{
+		ArgumentNullException.ThrowIfNull(action);
+		lock (idle)
+		{
+			lock (gate)
+			{
+				if (control is not null)
+				{
+					return false;
+				}
+			}
+			action();
+			return true;
+		}
+	}
+
 	private async Task<ExportJobStatus> RunCoreAsync(string destination, Func<int, ExportControl, ExportJobStatus> execute)
 	{
 		ExportControl control = new();
 		int id;
-		lock (gate)
+		lock (idle)
 		{
-			if (this.control is not null)
+			lock (gate)
 			{
-				Logger.Error(LogCategory.Export, $"An export to '{this.destination}' is already running, so the export to '{destination}' was not started.");
-				control.Dispose();
-				return new ExportJobStatus(0, ExportJobState.Rejected, "", 0, 0, 0, destination, "Another export is already running.");
+				if (this.control is not null)
+				{
+					Logger.Error(LogCategory.Export, $"An export to '{this.destination}' is already running, so the export to '{destination}' was not started.");
+					control.Dispose();
+					return new ExportJobStatus(0, ExportJobState.Rejected, "", 0, 0, 0, destination, "Another export is already running.");
+				}
+				jobId++;
+				id = jobId;
+				this.destination = destination;
+				this.control = control;
 			}
-			jobId++;
-			id = jobId;
-			this.destination = destination;
-			this.control = control;
 		}
 
 		ExportJobStatus result;

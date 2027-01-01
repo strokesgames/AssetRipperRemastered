@@ -108,6 +108,10 @@ public abstract class DefaultPage : HtmlPage
 					{
 						new A(writer).WithClass("dropdown-item").WithHref("/Search/View").Close(Localization.Search);
 					}
+					using (new Li(writer).End())
+					{
+						new A(writer).WithClass("dropdown-item").WithHref(SceneViewer.SceneViewerEndpoints.Urls.List).Close(Localization.SceneViewerTitle);
+					}
 				}
 				using (new Li(writer).End())
 				{

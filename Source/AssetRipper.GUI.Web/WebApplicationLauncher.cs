@@ -285,6 +285,7 @@ public static class WebApplicationLauncher
 		Pages.AndroidImport.AndroidImportApi.MapRoutes(app);
 		ExportJobEndpoints.Map(app);
 		UpdateCheck.UpdateCheckEndpoints.Map(app);
+		SceneViewer.SceneViewerEndpoints.Map(app);
 
 		//Dialogs
 		app.MapGet("/Dialogs/SaveFile", Dialogs.SaveFile.HandleGetRequest).Produces<string>();

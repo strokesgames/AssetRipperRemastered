@@ -7,7 +7,7 @@ namespace AssetRipper.SourceGenerated.Extensions;
 /// A damaged one can ask for more memory than there is. That looks like a computer that has run out of memory, which has to end
 /// the whole export, although only this asset is damaged.
 /// </remarks>
-internal static class StatedCount
+public static class StatedCount
 {
 	/// <summary>
 	/// The largest number of items in a packed vector whose items have no bits, because all of them are the same.
@@ -19,6 +19,18 @@ internal static class StatedCount
 	private const uint MaxItemsWithoutBits = 1 << 24;
 
 	/// <summary>
+	/// Whether a packed vector has the data of its items.
+	/// </summary>
+	/// <param name="itemCount">The number of items.</param>
+	/// <param name="bitSize">The number of bits of each item.</param>
+	/// <param name="data">The data of the vector.</param>
+	/// <param name="maxItemsWithoutBits">The largest number of items that have no bits, for somebody who knows how many there can be.</param>
+	public static bool IsPacked(long itemCount, int bitSize, byte[] data, long maxItemsWithoutBits = MaxItemsWithoutBits)
+	{
+		return bitSize == 0 ? itemCount <= maxItemsWithoutBits : itemCount * bitSize <= data.Length * 8L;
+	}
+
+	/// <summary>
 	/// Throws if a packed vector does not have the data of its items.
 	/// </summary>
 	/// <param name="itemCount">The number of items that are read, including the ones that are passed over.</param>
@@ -27,7 +39,7 @@ internal static class StatedCount
 	/// <exception cref="InvalidDataException">There is less data.</exception>
 	public static void ThrowIfNotPacked(long itemCount, int bitSize, byte[] data)
 	{
-		if (bitSize == 0 ? itemCount > MaxItemsWithoutBits : itemCount * bitSize > data.Length * 8L)
+		if (!IsPacked(itemCount, bitSize, data))
 		{
 			throw new InvalidDataException($"There is not enough data for {itemCount} items of {bitSize} bits.");
 		}

@@ -17,6 +17,10 @@ public static class GameFileLoader
 	public static bool IsLoaded => GameData is not null;
 	public static GameBundle GameBundle => GameData!.GameBundle;
 	public static IAssemblyManager AssemblyManager => GameData!.AssemblyManager;
+	/// <summary>
+	/// The loaded game, or null. Whoever needs more than one thing of it takes this once, because another game can be loaded in between.
+	/// </summary>
+	internal static GameData? Current => GameData;
 	public static FullConfiguration Settings { get; } = LoadSettings();
 	public static bool Headless { get; set; }
 

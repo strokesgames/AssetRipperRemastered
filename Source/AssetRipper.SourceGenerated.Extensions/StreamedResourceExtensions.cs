@@ -58,8 +58,7 @@ public static class StreamedResourceExtensions
 		}
 
 		byte[] data = new byte[size];
-		file.Stream.Position = (long)offset;
-		file.Stream.ReadExactly(data);
+		file.ReadAt((long)offset, data);
 		return data;
 	}
 

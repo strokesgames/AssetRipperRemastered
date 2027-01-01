@@ -21,7 +21,7 @@ public abstract class Bundle : IDisposable
 	/// The list of <see cref="ResourceFile"/>s in this Bundle.
 	/// </summary>
 	public IReadOnlyList<ResourceFile> Resources => resources;
-	private readonly List<ResourceFile> resources = [];
+	private volatile List<ResourceFile> resources = [];
 
 	/// <summary>
 	/// The list of <see cref="AssetCollection"/>s in this Bundle.
@@ -262,6 +262,17 @@ public abstract class Bundle : IDisposable
 	}
 
 	protected virtual ResourceFile? ResolveExternalResource(string originalName) => null;
+
+	/// <summary>
+	/// Adds a ResourceFile while other threads can be in the middle of <see cref="Resources"/>. They keep the list that they have.
+	/// </summary>
+	/// <remarks>
+	/// Two threads must not do this at the same time.
+	/// </remarks>
+	private protected void AddResourceToNewList(ResourceFile resource)
+	{
+		resources = [.. resources, resource];
+	}
 
 	/// <summary>
 	/// Adds a ResourceFile to this Bundle.

@@ -1,5 +1,6 @@
 ﻿using AssetRipper.Assets;
 using AssetRipper.GUI.Web.Paths;
+using AssetRipper.GUI.Web.SceneViewer;
 using AssetRipper.Processing.Prefabs;
 using AssetRipper.Processing.Textures;
 using AssetRipper.SourceGenerated.Classes.ClassID_1;
@@ -86,6 +87,17 @@ internal sealed class InformationTab(IUnityObjectBase asset, AssetPath path) : A
 					{
 						new Th(writer).Close(Localization.AssetBundleName);
 						new Td(writer).Close(Asset.AssetBundleName);
+					}
+				}
+				if (SceneViewerLink.TryGetUrl(Asset, path, out string? viewerUrl))
+				{
+					using (new Tr(writer).End())
+					{
+						new Th(writer).Close(Localization.SceneViewerTitle);
+						using (new Td(writer).End())
+						{
+							SceneViewerLink.Write(writer, viewerUrl, Localization.SceneViewerShow, "btn btn-dark p-0 m-0");
+						}
 					}
 				}
 				foreach ((string key, IUnityObjectBase value) in GetCustomReferenceProperties(Asset))

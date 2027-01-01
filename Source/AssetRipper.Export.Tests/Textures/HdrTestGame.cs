@@ -111,6 +111,14 @@ internal sealed class HdrTestGame
 	/// </summary>
 	public void SetColorSpace(ColorSpace colorSpace)
 	{
+		SetColorSpace(collection, colorSpace);
+	}
+
+	/// <summary>
+	/// Add PlayerSettings with the color space of the game to any collection.
+	/// </summary>
+	public static void SetColorSpace(ProcessedAssetCollection collection, ColorSpace colorSpace)
+	{
 		TypeTree tree = new();
 		tree.Nodes.Add(new("PlayerSettings", "Base", 0, false));
 		tree.Nodes.Add(new("int", "m_ActiveColorSpace", 1, false));

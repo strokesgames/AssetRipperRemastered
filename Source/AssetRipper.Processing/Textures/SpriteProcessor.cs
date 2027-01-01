@@ -121,6 +121,8 @@ public sealed partial class SpriteProcessor : IAssetProcessor
 			sprite.AtlasTags?.Clear();
 		}
 
+		UncroppedSprite.Remember(sprite, atlas);
+
 		// Some sprite properties must be recalculated with regard to SpriteAtlas. See the comments inside the following method.
 		sprite.GetSpriteCoordinatesInAtlas(atlas, out RectangleF rect, out Vector2 pivot, out Vector4 border);
 		sprite.Rect.CopyValues(rect);

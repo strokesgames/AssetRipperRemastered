@@ -1,5 +1,6 @@
 ﻿using AssetRipper.Assets.Collections;
 using AssetRipper.GUI.Web.Paths;
+using AssetRipper.GUI.Web.SceneViewer;
 
 namespace AssetRipper.GUI.Web.Pages.Scenes;
 
@@ -13,6 +14,7 @@ public sealed class ViewPage : DefaultPage
 	public override void WriteInnerContent(TextWriter writer)
 	{
 		new H1(writer).Close(GetTitle());
+		SceneViewerLink.Write(writer, SceneViewerLink.GetUrl(Path), Localization.SceneViewerOpen);
 		using (new Table(writer).WithClass("table").End())
 		{
 			using (new Tbody(writer).End())

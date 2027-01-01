@@ -71,7 +71,7 @@ internal sealed class SkinnedRendererFinder(CharacterModel model)
 		{
 			string name = transform.GameObject_C4P!.Name;
 			Logger.Error(LogCategory.Export, $"The skinned mesh of '{name}' could not be converted.", ex);
-			model.Report.Add(CharacterFinding.LeftOutMesh, name, "of an error");
+			model.Report.Add(CharacterFinding.LeftOutMesh, name, CharacterReport.ErrorReason);
 			return false;
 		}
 	}

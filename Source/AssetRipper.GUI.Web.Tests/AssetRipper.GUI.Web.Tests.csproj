@@ -12,6 +12,10 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<EmbeddedResource Include="SceneViewer/scripts/*.test.mjs" LogicalName="scene_viewer_scripts/%(Filename)%(Extension)" />
+	</ItemGroup>
+
+	<ItemGroup>
 		<ProjectReference Include="..\AssetRipper.GUI.Web\AssetRipper.GUI.Web.csproj" />
 	</ItemGroup>
 

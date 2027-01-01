@@ -6,6 +6,7 @@ Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own 
 
 ### Added
 
+- **Scene viewer** (View menu): the scenes and prefabs of a loaded game in the browser, without Unity and without an export. Fly through a scene, click on an object for its components, script fields, materials and the C# of its scripts, and save it as a GLB file. See [SceneViewer.md](Remastered/Reports/SceneViewer.md).
 - The start page and the Commands page list what was damaged in a game and what an export left out or changed, with the file and the reason. The log has one error line for each, and the job status has them in `skipped` and `skipped_count`. See [ExportControls.md](Remastered/Reports/ExportControls.md).
 - The shader decompiler (beta) reads the shaders and compute shaders of Unity 6000.6 and Unity 7. Before, all of them were exported as dummy shaders. See [Unity6000_6Support.md](Remastered/Reports/Unity6000_6Support.md).
 
@@ -26,6 +27,9 @@ Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own 
 - With Sprite Export Format Unity or Texture, the sprites of an atlas have the right place and pivot in its texture. A game with an atlas and a scaled variant of it can be exported, and both textures have the sprites.
 - Sprites that are assigned to their atlas while the game runs no longer have a size of 0.
 - Publicize Assemblies keeps the script fields of the game's assets. Every asset with a `UnityEvent` lost them, and Unity stored fields of exported DLLs that the game does not store.
+- Script fields of the type `char` keep both of their bytes. Any character above 255 became another one.
+- Scripts with a field whose enum is based on `long` or `ulong` are read. Unity does not save such a field, but it was expected, so the whole script lost its values.
+- The pages of a texture, sprite or mesh no longer show empty or wrong data while an export writes that asset, and two requests at the same time no longer get each other's bytes.
 - Unity 7 games: sprite renderers keep their sprites. All renderers, joints, reflection probes and video players were read with fields in the wrong place.
 
 ## 2.1.0-remastered.1 - 2026-12-28

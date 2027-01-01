@@ -1,0 +1,524 @@
+/* The scene viewer: a bar at the top, the tree, the picture and the details side by side, and one line at the bottom. */
+
+html,
+body {
+	height: 100%;
+	margin: 0;
+}
+
+body {
+	display: flex;
+	flex-direction: column;
+	font-size: 0.85rem;
+	overflow: hidden;
+}
+
+/* The display of an element below must not win over the attribute. */
+[hidden] {
+	display: none !important;
+}
+
+/* Names from the game: one line, and their direction does not change anything around them. */
+#sv-title,
+.sv-name,
+.sv-parent {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	unicode-bidi: isolate;
+	white-space: nowrap;
+}
+
+.btn-link {
+	font-size: inherit;
+	max-width: 100%;
+	overflow: hidden;
+	padding: 0;
+	text-align: start;
+	text-overflow: ellipsis;
+	unicode-bidi: isolate;
+	vertical-align: bottom;
+}
+
+.sv-quiet {
+	color: var(--bs-secondary-color);
+}
+
+/* Top */
+
+#sv-top {
+	align-items: center;
+	border-bottom: 1px solid var(--bs-border-color);
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem 0.9rem;
+	padding: 0.35rem 0.5rem;
+}
+
+#sv-top label {
+	align-items: center;
+	display: flex;
+	gap: 0.35rem;
+	white-space: nowrap;
+}
+
+#sv-top .form-check-input {
+	margin: 0;
+}
+
+#sv-title {
+	font-size: 1rem;
+	margin: 0;
+	max-width: 30vw;
+}
+
+#sv-mode [aria-pressed="true"] {
+	background: var(--bs-primary);
+	color: #fff;
+}
+
+#sv-help {
+	margin-inline-start: auto;
+}
+
+/* Middle */
+
+main {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+}
+
+#sv-left {
+	border-right: 1px solid var(--bs-border-color);
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	width: clamp(12rem, 22vw, 20rem);
+}
+
+#sv-search {
+	margin: 0.4rem;
+	width: auto;
+}
+
+#sv-tree {
+	flex: 1;
+	outline-offset: -2px;
+	overflow: hidden auto;
+	position: relative;
+}
+
+.sv-space {
+	width: 1px;
+}
+
+.sv-rows {
+	inset: 0 0 auto;
+	position: absolute;
+}
+
+/* The same height is in scene_viewer_tree.js. */
+.sv-row {
+	align-items: center;
+	cursor: default;
+	display: flex;
+	height: 22px;
+	/* Deep down, the name still needs some room. */
+	padding-inline-start: min(calc(var(--depth) * 12px), 50%);
+	user-select: none;
+}
+
+.sv-row:hover {
+	background: var(--bs-tertiary-bg);
+}
+
+.sv-row[aria-selected="true"] {
+	background: #2f5d8a;
+	color: #fff;
+}
+
+.sv-off {
+	opacity: 0.55;
+}
+
+.sv-hidden .sv-name {
+	text-decoration: line-through;
+}
+
+.sv-twist {
+	flex: none;
+	text-align: center;
+	width: 1.1rem;
+}
+
+.sv-row .sv-name {
+	flex: 1;
+}
+
+.sv-row .sv-parent {
+	flex: none;
+	font-size: 0.75rem;
+	max-width: 45%;
+	opacity: 0.7;
+	padding-inline-start: 0.5rem;
+}
+
+.sv-eye {
+	background: none;
+	border: 0;
+	color: inherit;
+	flex: none;
+	padding: 0;
+	visibility: hidden;
+	width: 1.5rem;
+}
+
+.sv-eye::before {
+	content: "\25c9";
+}
+
+.sv-hidden .sv-eye::before {
+	content: "\25cb";
+}
+
+.sv-row:hover .sv-eye,
+.sv-hidden .sv-eye {
+	visibility: visible;
+}
+
+.sv-nothing {
+	padding: 0.5rem;
+}
+
+#sv-view {
+	flex: 1;
+	min-width: 0;
+	position: relative;
+}
+
+#sv-canvas {
+	display: block;
+	height: 100%;
+	left: 0;
+	outline-offset: -1px;
+	position: absolute;
+	top: 0;
+	touch-action: none;
+	user-select: none;
+	width: 100%;
+}
+
+/* Thin, because it is also there while somebody flies with the keys. */
+#sv-canvas:focus-visible {
+	outline: 1px solid var(--bs-primary);
+}
+
+#sv-tree:focus-visible,
+.sv-code-body:focus-visible {
+	outline: 2px solid var(--bs-primary);
+}
+
+#sv-message {
+	inset: 1.5rem 2.5rem auto;
+	pointer-events: none;
+	position: absolute;
+	text-align: center;
+}
+
+#sv-message > p {
+	background: var(--bs-tertiary-bg);
+	border: 1px solid var(--bs-border-color);
+	border-radius: 0.4rem;
+	margin: 0 auto 0.5rem;
+	max-width: 36rem;
+	padding: 0.6rem 0.9rem;
+	width: fit-content;
+}
+
+#sv-message > .btn {
+	margin: 0 0.2rem;
+	pointer-events: auto;
+}
+
+.sv-handle {
+	background: var(--bs-tertiary-bg);
+	border: 1px solid var(--bs-border-color);
+	color: inherit;
+	height: 3.5rem;
+	padding: 0;
+	position: absolute;
+	top: calc(50% - 1.75rem);
+	width: 1.1rem;
+	z-index: 1;
+}
+
+.sv-handle-left {
+	border-inline-start: 0;
+	border-radius: 0 0.4rem 0.4rem 0;
+	left: 0;
+}
+
+.sv-handle-right {
+	border-inline-end: 0;
+	border-radius: 0.4rem 0 0 0.4rem;
+	right: 0;
+}
+
+#sv-help-text {
+	background: var(--bs-tertiary-bg);
+	border: 1px solid var(--bs-border-color);
+	border-radius: 0.4rem;
+	line-height: 1.6;
+	max-width: min(26rem, calc(100% - 3rem));
+	padding: 0.7rem 0.9rem;
+	position: absolute;
+	right: 1.5rem;
+	top: 0.5rem;
+	z-index: 3;
+}
+
+/* C# */
+
+#sv-code {
+	background: var(--bs-body-bg);
+	border-top: 1px solid var(--bs-border-color);
+	display: flex;
+	flex-direction: column;
+	inset: 50% 0 0;
+	position: absolute;
+	z-index: 2;
+}
+
+#sv-code > header {
+	align-items: center;
+	border-bottom: 1px solid var(--bs-border-color);
+	display: flex;
+	gap: 0.4rem;
+	padding: 0.25rem 0.5rem;
+}
+
+#sv-code h2 {
+	flex: 1;
+	font-size: 0.9rem;
+	margin: 0;
+}
+
+.sv-code-body {
+	align-content: flex-start;
+	display: flex;
+	flex: 1;
+	flex-wrap: wrap;
+	min-height: 0;
+	outline-offset: -2px;
+	overflow: auto;
+}
+
+.sv-code-body > p {
+	margin: 0.75rem;
+	width: 100%;
+}
+
+.sv-code-body > .btn {
+	margin-inline-start: 0.75rem;
+}
+
+.sv-code-body pre {
+	font-size: 0.8rem;
+	line-height: 1.45;
+	margin: 0;
+	overflow: visible;
+	padding: 0.4rem 0.6rem;
+	tab-size: 4;
+}
+
+.sv-code-body:has(pre) {
+	flex-wrap: nowrap;
+}
+
+.sv-lines {
+	background: var(--bs-body-bg);
+	color: var(--bs-secondary-color);
+	height: fit-content;
+	left: 0;
+	position: sticky;
+	text-align: end;
+	user-select: none;
+}
+
+.sv-text code {
+	color: inherit;
+	font-size: inherit;
+}
+
+.sv-comment {
+	color: #7fb069;
+}
+
+.sv-string {
+	color: #e0a580;
+}
+
+.sv-number {
+	color: #b5cea8;
+}
+
+.sv-keyword {
+	color: #6cb0ee;
+}
+
+/* Details */
+
+#sv-panel {
+	border-left: 1px solid var(--bs-border-color);
+	flex: none;
+	overflow: hidden auto;
+	overflow-wrap: anywhere;
+	padding: 0.5rem 0.6rem;
+	width: clamp(14rem, 27vw, 24rem);
+}
+
+#sv-panel h2 {
+	font-size: 1.05rem;
+	margin: 0;
+	white-space: normal;
+}
+
+#sv-panel p {
+	margin: 0.4rem 0;
+}
+
+.sv-notice:empty {
+	display: none;
+}
+
+.sv-path {
+	font-size: 0.78rem;
+	margin-bottom: 0.4rem;
+}
+
+.sv-actions,
+.sv-links {
+	align-items: center;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem;
+	margin: 0.3rem 0;
+	position: relative;
+}
+
+.sv-menu > summary {
+	list-style: none;
+}
+
+.sv-menu > summary::after {
+	content: " \25be";
+}
+
+.sv-menu > div {
+	background: var(--bs-tertiary-bg);
+	border: 1px solid var(--bs-border-color);
+	border-radius: 0.4rem;
+	inset-inline: 0;
+	margin-top: 0.2rem;
+	padding: 0.3rem 0;
+	position: absolute;
+	z-index: 1;
+}
+
+.sv-menu .dropdown-item {
+	white-space: normal;
+}
+
+.sv-part {
+	border-top: 1px solid var(--bs-border-color);
+	padding: 0.3rem 0;
+}
+
+.sv-part > summary {
+	font-weight: 600;
+}
+
+.sv-material {
+	margin: 0.3rem 0 0.6rem;
+}
+
+.sv-swatch {
+	border: 1px solid var(--bs-secondary-color);
+	display: inline-block;
+	height: 0.85em;
+	margin-inline-end: 0.35em;
+	vertical-align: -0.05em;
+	width: 0.85em;
+}
+
+.sv-link {
+	display: inline-block;
+	max-width: 100%;
+	unicode-bidi: isolate;
+}
+
+.sv-fields {
+	font-size: 0.78rem;
+	table-layout: fixed;
+	width: 100%;
+}
+
+.sv-fields th,
+.sv-fields td {
+	padding: 1px 0.25rem;
+	unicode-bidi: isolate;
+	vertical-align: top;
+}
+
+.sv-fields th {
+	color: var(--bs-secondary-color);
+	font-weight: 400;
+	width: 42%;
+}
+
+.sv-fields td {
+	white-space: pre-wrap;
+}
+
+/* In a list or a structure the names are short, and there is not much room left. */
+.sv-fields .sv-fields {
+	font-size: 1em;
+}
+
+.sv-fields .sv-fields th {
+	width: 35%;
+}
+
+/* Bottom */
+
+#sv-status {
+	border-top: 1px solid var(--bs-border-color);
+	color: var(--bs-secondary-color);
+	display: flex;
+	font-size: 0.78rem;
+	gap: 1.2rem;
+	min-height: 1.6rem;
+	padding: 0.2rem 0.5rem;
+	white-space: nowrap;
+}
+
+.sv-missing {
+	margin-inline-start: auto;
+	position: relative;
+}
+
+.sv-missing > div {
+	background: var(--bs-tertiary-bg);
+	border: 1px solid var(--bs-border-color);
+	border-radius: 0.4rem;
+	bottom: calc(100% + 0.4rem);
+	color: var(--bs-body-color);
+	max-height: 50vh;
+	overflow: auto;
+	padding: 0.5rem 0.7rem;
+	position: absolute;
+	right: 0;
+	white-space: normal;
+	width: min(24rem, 80vw);
+	z-index: 4;
+}

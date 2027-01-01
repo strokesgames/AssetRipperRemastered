@@ -11,14 +11,21 @@ public sealed class YamlStreamedAssetExportCollection : AssetExportCollection<IU
 	{
 	}
 
+	/// <remarks>
+	/// The asset has other values while it is written, and gets its own ones back afterwards. Whoever reads the data of a mesh or
+	/// texture while an export can run has to lock it, otherwise the data can come from the start of the file, or be empty.
+	/// </remarks>
 	protected override bool ExportInner(IExportContainer container, string filePath, string dirPath, FileSystem fileSystem)
 	{
-		return Asset switch
+		lock (Asset)
 		{
-			IMesh mesh => ExportMesh(container, filePath, dirPath, mesh, fileSystem),
-			IImageTexture texture => ExportTexture(container, filePath, dirPath, texture, fileSystem),
-			_ => false,
-		};
+			return Asset switch
+			{
+				IMesh mesh => ExportMesh(container, filePath, dirPath, mesh, fileSystem),
+				IImageTexture texture => ExportTexture(container, filePath, dirPath, texture, fileSystem),
+				_ => false,
+			};
+		}
 	}
 
 	private bool ExportMesh(IExportContainer container, string filePath, string dirPath, IMesh mesh, FileSystem fileSystem)

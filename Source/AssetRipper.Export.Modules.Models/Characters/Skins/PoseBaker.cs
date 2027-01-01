@@ -20,10 +20,22 @@ internal static class PoseBaker
 	/// <param name="blendShapes">The blend shapes of the mesh, which turn with the vertices.</param>
 	public static MeshData Bake(ISkinnedMeshRenderer renderer, MeshData meshData, bool isScene, ref BlendShapes? blendShapes)
 	{
+		return Bake(renderer, meshData, bone => GetWorldMatrix(bone, isScene), ref blendShapes);
+	}
+
+	/// <summary>
+	/// Makes a mesh without weights in the space that the bones are in.
+	/// </summary>
+	/// <param name="renderer">The renderer, whose weights only name bones that it has.</param>
+	/// <param name="meshData">The mesh of the renderer.</param>
+	/// <param name="getWorldMatrix">Gets the place of a bone, or of a missing one for null.</param>
+	/// <param name="blendShapes">The blend shapes of the mesh, which turn with the vertices.</param>
+	public static MeshData Bake(ISkinnedMeshRenderer renderer, MeshData meshData, Func<ITransform?, Matrix4x4> getWorldMatrix, ref BlendShapes? blendShapes)
+	{
 		Matrix4x4[] matrices = new Matrix4x4[Math.Min(renderer.BonesP.Count, meshData.BindPose!.Length)];
 		for (int i = 0; i < matrices.Length; i++)
 		{
-			matrices[i] = meshData.BindPose[i] * GetWorldMatrix(renderer.BonesP[i], isScene);
+			matrices[i] = meshData.BindPose[i] * getWorldMatrix(renderer.BonesP[i]);
 		}
 
 		Matrix4x4[] vertexTransforms = new Matrix4x4[meshData.Vertices.Length];

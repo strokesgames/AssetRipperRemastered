@@ -34,7 +34,7 @@ public record struct SerializableValue([property: DebuggerBrowsable(DebuggerBrow
 	public char AsChar
 	{
 		readonly get => unchecked((char)PValue);
-		set => SetPrimitive(unchecked((byte)value));
+		set => SetPrimitive(value);
 	}
 
 	[DebuggerBrowsable(DebuggerBrowsableState.Never)]

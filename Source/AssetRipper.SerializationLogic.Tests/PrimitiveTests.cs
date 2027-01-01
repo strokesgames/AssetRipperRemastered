@@ -36,6 +36,37 @@ public class PrimitiveTests
 	}
 
 	[Serializable]
+	private class ClassWithEnumFields
+	{
+		public enum Small : byte { }
+		public enum Usual { }
+		public enum Unsigned : uint { }
+		public enum Large : long { }
+		public enum LargeUnsigned : ulong { }
+
+		public Small small;
+		public Large large;
+		public Usual usual;
+		public LargeUnsigned largeUnsigned;
+		public Unsigned unsigned;
+		public Large[]? larges;
+		public List<LargeUnsigned>? largeUnsigneds;
+		public Usual[]? usuals;
+		public long number;
+	}
+
+	/// <summary>
+	/// Unity 2022.3 does not save these fields, and reading them anyway would shift everything behind them.
+	/// </summary>
+	[Test]
+	public async Task EnumsWith64BitsAreNotSerialized()
+	{
+		SerializableType serializableType = SerializableTypes.Create<ClassWithEnumFields>(UnityVersion.Parse("2022.3.62f3"));
+
+		await Assert.That(string.Join(' ', serializableType.Fields.Select(field => field.Name))).IsEqualTo("small usual unsigned usuals number");
+	}
+
+	[Serializable]
 	private class ClassWithVolatileField
 	{
 		public volatile bool value;

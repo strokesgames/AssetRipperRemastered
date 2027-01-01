@@ -48,16 +48,23 @@ internal static class AtlasSpriteCoordinates
 	/// <remarks>
 	/// Unity stores them in pixels of the original atlas and the scale next to them. In the importer settings they would be outside
 	/// the texture, and Unity drops such sprites. The number of pixels per unit shrinks too, so the sprite keeps its size.
+	/// The scene viewer can read the sprite at the same time, and holds the same lock.
 	/// </remarks>
 	public static void ApplyDownscale(ISprite sprite)
 	{
-		ISpriteRenderData renderData = sprite.RD;
-		float scale = renderData.Has_DownscaleMultiplier() ? renderData.DownscaleMultiplier : 1;
-		if (!float.IsFinite(scale) || scale is <= 0 or 1)
+		lock (sprite)
 		{
-			return;
+			float scale = UncroppedSprite.GetScale(sprite);
+			if (scale != 1)
+			{
+				Shrink(sprite, scale);
+			}
 		}
+	}
 
+	private static void Shrink(ISprite sprite, float scale)
+	{
+		ISpriteRenderData renderData = sprite.RD;
 		sprite.PixelsToUnits *= scale;
 		sprite.Rect.X *= scale;
 		sprite.Rect.Y *= scale;
@@ -73,5 +80,6 @@ internal static class AtlasSpriteCoordinates
 		renderData.AtlasRectOffset?.Scale(scale);
 		renderData.UvTransform?.Scale(scale);
 		renderData.DownscaleMultiplier = 1;
+		UncroppedSprite.Shrink(sprite, scale);
 	}
 }

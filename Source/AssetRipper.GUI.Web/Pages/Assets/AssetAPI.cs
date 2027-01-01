@@ -112,7 +112,7 @@ internal static class AssetAPI
 		_ => false,
 	};
 
-	private static DirectBitmap GetImageBitmap(IUnityObjectBase asset, ImageExportFormat format)
+	internal static DirectBitmap GetImageBitmap(IUnityObjectBase asset, ImageExportFormat format)
 	{
 		return asset switch
 		{
@@ -125,25 +125,48 @@ internal static class AssetAPI
 
 		static DirectBitmap TextureToBitmap(IImageTexture texture, ImageExportFormat format)
 		{
-			return TextureConverter.TryConvertToBitmap(texture, format, out DirectBitmap bitmap) ? bitmap : DirectBitmap.Empty;
+			// An export changes a texture or mesh while it writes it, and holds this lock.
+			lock (texture)
+			{
+				return TextureConverter.TryConvertToBitmap(texture, format, out DirectBitmap bitmap) ? bitmap : DirectBitmap.Empty;
+			}
 		}
 
 		static DirectBitmap SpriteToBitmap(ISprite sprite)
 		{
-			return SpriteConverter.TryConvertToBitmap(sprite, out DirectBitmap bitmap) ? bitmap : DirectBitmap.Empty;
+			if (sprite.TryGetTexture() is not { } texture)
+			{
+				return DirectBitmap.Empty;
+			}
+			lock (texture)
+			{
+				return SpriteConverter.TryConvertToBitmap(sprite, out DirectBitmap bitmap) ? bitmap : DirectBitmap.Empty;
+			}
 		}
 	}
 
-	private static byte[] GetRawImageData(IUnityObjectBase asset)
+	internal static byte[] GetRawImageData(IUnityObjectBase asset)
 	{
 		return asset switch
 		{
-			ITexture2D texture => texture.GetImageData(),
-			SpriteInformationObject spriteInformationObject => spriteInformationObject.Texture.GetImageData(),
-			ISprite sprite => sprite.TryGetTexture()?.GetImageData() ?? [],
+			ITexture2D texture => ReadTexture(texture),
+			SpriteInformationObject spriteInformationObject => ReadTexture(spriteInformationObject.Texture),
+			ISprite sprite => ReadTexture(sprite.TryGetTexture()),
 			ITerrainData terrainData => MemoryMarshal.AsBytes(terrainData.Heightmap.Heights.GetSpan()).ToArray(),
 			_ => [],
 		};
+
+		static byte[] ReadTexture(ITexture2D? texture)
+		{
+			if (texture is null)
+			{
+				return [];
+			}
+			lock (texture)
+			{
+				return texture.GetImageData();
+			}
+		}
 	}
 
 	private static bool TryGetImageExtensionFromQuery(HttpContext context, [NotNullWhen(true)] out string? extension, out ImageExportFormat format)
@@ -231,7 +254,7 @@ internal static class AssetAPI
 			SceneBuilder sceneBuilder;
 			try
 			{
-				sceneBuilder = GlbMeshBuilder.Build(mesh);
+				sceneBuilder = BuildModel(mesh);
 			}
 			catch (Exception ex)
 			{
@@ -248,6 +271,14 @@ internal static class AssetAPI
 				Logger.Error(errorMessage);
 				return context.Response.NotFound("Model data could not be decoded.");
 			}
+		}
+	}
+
+	internal static SceneBuilder BuildModel(IMesh mesh)
+	{
+		lock (mesh)
+		{
+			return GlbMeshBuilder.Build(mesh);
 		}
 	}
 

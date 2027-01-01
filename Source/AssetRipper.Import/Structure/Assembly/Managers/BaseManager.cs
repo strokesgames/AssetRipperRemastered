@@ -5,9 +5,15 @@ using AsmResolver.PE.Builder;
 using AssetRipper.Import.Structure.Platforms;
 using AssetRipper.IO.Files;
 using AssetRipper.SerializationLogic;
+using System.Runtime.CompilerServices;
 
 namespace AssetRipper.Import.Structure.Assembly.Managers;
 
+/// <remarks>
+/// Web requests and an export can use a loaded game at the same time. Everything that fills a cache or goes through one locks the
+/// manager itself, which <see cref="MethodImplOptions.Synchronized"/> does and <see cref="Serializable.UnloadedStructure"/> does as well.
+/// The decompiler of an export also asks for referenced assemblies on several threads, and they can still run after it failed.
+/// </remarks>
 public partial class BaseManager : IAssemblyManager
 {
 	public bool IsSet => ScriptingBackend != ScriptingBackend.Unknown;
@@ -25,7 +31,6 @@ public partial class BaseManager : IAssemblyManager
 
 	private event Action<string> m_requestAssemblyCallback;
 	private readonly Dictionary<string, SerializableType> m_serializableTypes = new();
-	private readonly Lock assemblyStreamsLock = new();
 
 	public RuntimeContext? RuntimeContext
 	{
@@ -82,10 +87,9 @@ public partial class BaseManager : IAssemblyManager
 		}
 	}
 
+	[MethodImpl(MethodImplOptions.Synchronized)]
 	public Stream GetStreamForAssembly(AssemblyDefinition assembly)
 	{
-		// The decompiler asks for referenced assemblies on several threads, and they can still run after it failed.
-		using Lock.Scope scope = assemblyStreamsLock.EnterScope();
 		if (m_assemblyStreams.TryGetValue(assembly, out Stream? result))
 		{
 			return result;
@@ -99,6 +103,7 @@ public partial class BaseManager : IAssemblyManager
 		}
 	}
 
+	[MethodImpl(MethodImplOptions.Synchronized)]
 	public void ClearStreamCache()
 	{
 		m_assemblyStreams.Clear();
@@ -187,6 +192,7 @@ public partial class BaseManager : IAssemblyManager
 		return new ScriptIdentifier(assembly, type.Namespace ?? "", type.Name ?? "");
 	}
 
+	[MethodImpl(MethodImplOptions.Synchronized)]
 	public bool TryGetSerializableType(
 		ScriptIdentifier scriptID,
 		UnityVersion version,
@@ -239,6 +245,7 @@ public partial class BaseManager : IAssemblyManager
 
 	internal void AddSerializableType(string uniqueName, SerializableType scriptType) => m_serializableTypes.Add(uniqueName, scriptType);
 
+	[MethodImpl(MethodImplOptions.Synchronized)]
 	protected AssemblyDefinition? FindAssembly(string name)
 	{
 		if (m_assemblies.TryGetValue(name, out AssemblyDefinition? assembly))
@@ -279,9 +286,10 @@ public partial class BaseManager : IAssemblyManager
 		return FindType(scriptID.Assembly, scriptID.Namespace, scriptID.Name);
 	}
 
+	[MethodImpl(MethodImplOptions.Synchronized)]
 	public virtual IEnumerable<AssemblyDefinition> GetAssemblies()
 	{
-		return m_assemblies.Values.Where(x => x is not null).Distinct()!;
+		return m_assemblies.Values.Where(x => x is not null).Distinct().ToArray()!;
 	}
 
 	public void Dispose()

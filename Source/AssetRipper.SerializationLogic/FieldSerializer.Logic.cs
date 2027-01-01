@@ -204,10 +204,10 @@ public readonly partial struct FieldSerializer(UnityVersion version, RuntimeCont
 
 		if (typeReference.IsEnum(runtimeContext))
 		{
-			// Enums are serializable as long as their underlying type is serializable
+			// Enums are serializable as long as their underlying type is serializable and has 32 bits or fewer
 			TypeDefinition typeDefinition = typeReference.Resolve(runtimeContext);
 			CorLibTypeSignature underlyingType = (CorLibTypeSignature)typeDefinition.GetEnumUnderlyingType()!;
-			return IsSerializablePrimitive(underlyingType);
+			return underlyingType.ElementType is not (ElementType.I8 or ElementType.U8) && IsSerializablePrimitive(underlyingType);
 		}
 		else
 		{

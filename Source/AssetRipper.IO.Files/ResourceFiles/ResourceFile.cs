@@ -53,7 +53,28 @@ public sealed class ResourceFile : FileBase
 
 	public override byte[] ToByteArray()
 	{
-		return Stream.ToArray();
+		lock (Stream)
+		{
+			return Stream.ToArray();
+		}
+	}
+
+	/// <summary>
+	/// Reads a part of the file. Several threads can do this at the same time.
+	/// </summary>
+	/// <remarks>
+	/// The stream has only one position, so another reader would move it between setting it and reading.
+	/// </remarks>
+	/// <param name="offset">Where the part begins.</param>
+	/// <param name="destination">Gets the bytes. Its length is the length of the part.</param>
+	/// <exception cref="EndOfStreamException">The file ends before the part does.</exception>
+	public void ReadAt(long offset, Span<byte> destination)
+	{
+		lock (Stream)
+		{
+			Stream.Position = offset;
+			Stream.ReadExactly(destination);
+		}
 	}
 
 	public SmartStream Stream { get; }

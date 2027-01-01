@@ -48,6 +48,22 @@ internal class SerializableStructureTests
 		await Assert.That(stream.ToArray().SequenceEqual(data)).IsTrue();
 	}
 
+	/// <summary>
+	/// The value kept only the lower byte, so the euro sign became another character.
+	/// </summary>
+	[Test]
+	[Arguments('x')]
+	[Arguments('\u20ac')]
+	[Arguments('\uffff')]
+	public async Task CharactersKeepBothBytes(char character)
+	{
+		SerializableValue value = default;
+
+		value.AsChar = character;
+
+		await Assert.That(value.AsChar).IsEqualTo(character);
+	}
+
 	[Test]
 	public async Task StringValuesUseUtf8StringStorage()
 	{

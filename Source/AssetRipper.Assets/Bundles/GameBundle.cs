@@ -1,4 +1,5 @@
 ﻿using AssetRipper.Assets.Collections;
+using AssetRipper.IO.Files;
 using AssetRipper.IO.Files.ResourceFiles;
 
 namespace AssetRipper.Assets.Bundles;
@@ -12,6 +13,8 @@ public sealed partial class GameBundle : Bundle
 	/// The <see cref="IResourceProvider"/> being used for this bundle.
 	/// </summary>
 	public IResourceProvider? ResourceProvider { get; set; }
+
+	private readonly Lock externalResourceLock = new();
 
 	/// <summary>
 	/// The name of this bundle which is 'GameBundle'.
@@ -35,12 +38,21 @@ public sealed partial class GameBundle : Bundle
 	{
 		if (ResourceProvider is not null)
 		{
-			ResourceFile? resourceFile = ResourceProvider.FindResource(originalName);
-			if (resourceFile is not null)
+			lock (externalResourceLock)
 			{
-				AddResource(resourceFile);
+				// Another thread can have added it since the caller looked.
+				string fixedName = SpecialFileNames.FixFileIdentifier(originalName);
+				ResourceFile? resourceFile = Resources.FirstOrDefault(resource => resource.NameFixed == fixedName);
+				if (resourceFile is null)
+				{
+					resourceFile = ResourceProvider.FindResource(originalName);
+					if (resourceFile is not null)
+					{
+						AddResourceToNewList(resourceFile);
+					}
+				}
+				return resourceFile;
 			}
-			return resourceFile;
 		}
 		else
 		{

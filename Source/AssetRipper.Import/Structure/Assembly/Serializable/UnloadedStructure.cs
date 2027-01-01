@@ -68,7 +68,19 @@ public sealed class UnloadedStructure : UnityAssetBase, IDeepCloneable
 		}
 	}
 
+	/// <summary>
+	/// Reads the fields and puts them into the <see cref="MonoBehaviour"/>. When several threads do this, one of them reads and all get its result.
+	/// </summary>
+	/// <returns>The fields, or null if they cannot be read.</returns>
 	public SerializableStructure? LoadStructure()
+	{
+		lock (AssemblyManager)
+		{
+			return MonoBehaviour.Structure is UnloadedStructure ? LoadStructureLocked() : MonoBehaviour.Structure as SerializableStructure;
+		}
+	}
+
+	private SerializableStructure? LoadStructureLocked()
 	{
 		ThrowIfNotStructure();
 		string? failureReason = null;
@@ -95,6 +107,31 @@ public sealed class UnloadedStructure : UnityAssetBase, IDeepCloneable
 
 		MonoBehaviour.Structure = null;
 		return null;
+	}
+
+	/// <summary>
+	/// Reads the fields into a new structure and leaves the <see cref="MonoBehaviour"/> as it is, for somebody who only wants to look at them.
+	/// </summary>
+	/// <param name="failureReason">Why the fields could not be read, when the script itself is the reason.</param>
+	/// <returns>The fields, or null.</returns>
+	public SerializableStructure? ReadCopy(out string? failureReason)
+	{
+		lock (AssemblyManager)
+		{
+			failureReason = null;
+			SerializableType? type = MonoBehaviour.ScriptP?.GetBehaviourType(AssemblyManager, out failureReason);
+			if (HasLeadingManagedReferenceRegistry)
+			{
+				type = type?.WithLeadingManagedReferenceRegistry();
+			}
+			SerializableStructure? structure = type?.CreateSerializableStructure();
+			if (structure is null)
+			{
+				return null;
+			}
+			EndianSpanReader reader = new EndianSpanReader(StructureData, MonoBehaviour.Collection.EndianType);
+			return structure.TryRead(ref reader, MonoBehaviour, AssemblyManager) ? structure : null;
+		}
 	}
 
 	private UnityAssetBase LoadStructureOrStatelessAsset()

@@ -7,6 +7,11 @@ namespace AssetRipper.Export.Modules.Models.Characters;
 /// </summary>
 internal sealed class CharacterReport
 {
+	/// <summary>
+	/// The reason for something that is damaged.
+	/// </summary>
+	public const string ErrorReason = "of an error";
+
 	private const int MaxNameCount = 5;
 
 	private readonly Dictionary<(CharacterFinding Finding, string Reason), List<string>> names = new();
@@ -28,6 +33,11 @@ internal sealed class CharacterReport
 	/// How often something happened, for all reasons together.
 	/// </summary>
 	public int GetCount(CharacterFinding finding) => names.Where(pair => pair.Key.Finding == finding).Sum(pair => pair.Value.Count);
+
+	/// <summary>
+	/// How often something happened for one reason.
+	/// </summary>
+	public int GetCount(CharacterFinding finding, string reason) => names.TryGetValue((finding, reason), out List<string>? list) ? list.Count : 0;
 
 	/// <summary>
 	/// One line for each kind and reason, with the number and a few names.
