@@ -8,6 +8,8 @@ AssetRipperRemastered is an unofficial fork of [AssetRipper](https://github.com/
 
 AssetRipperRemastered is not made, endorsed or supported by the AssetRipper maintainers.
 
+(star if you found it useful and want to help promote us!)
+
 ## Download and run
 
 Download the archive for your platform from the [Releases](https://github.com/strokesgames/AssetRipperRemastered/releases) page. 2.0.0-remastered.1 was a pre-release; every release since 2.0.0-remastered.2 is a regular release.
