@@ -38,6 +38,7 @@ public sealed class ScriptExportCollection : ExportCollectionBase
 	{
 		IAssemblyManager assemblyManager = ContentExtractor.AssemblyManager;
 		ILSpyAssemblyResolver assemblyResolver = new(assemblyManager);
+		assemblyResolver.Unreadable.Skipped = skipped;
 
 		string assemblyDirectory = fileSystem.Path.Join(projectDirectory, "Assemblies");
 		fileSystem.Directory.Create(assemblyDirectory);

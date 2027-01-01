@@ -25,6 +25,7 @@ public partial class BaseManager : IAssemblyManager
 
 	private event Action<string> m_requestAssemblyCallback;
 	private readonly Dictionary<string, SerializableType> m_serializableTypes = new();
+	private readonly Lock assemblyStreamsLock = new();
 
 	public RuntimeContext? RuntimeContext
 	{
@@ -83,6 +84,8 @@ public partial class BaseManager : IAssemblyManager
 
 	public Stream GetStreamForAssembly(AssemblyDefinition assembly)
 	{
+		// The decompiler asks for referenced assemblies on several threads, and they can still run after it failed.
+		using Lock.Scope scope = assemblyStreamsLock.EnterScope();
 		if (m_assemblyStreams.TryGetValue(assembly, out Stream? result))
 		{
 			return result;

@@ -23,9 +23,14 @@ public sealed class ILSpyAssemblyResolver(IAssemblyManager manager) : IAssemblyR
 	/// </remarks>
 	private readonly ConcurrentDictionary<string, PEFile> peAssemblies = new();
 
+	/// <summary>
+	/// Receives the damaged assemblies that the decompiled ones refer to.
+	/// </summary>
+	public UnreadableReferences Unreadable { get; } = new();
+
 	public MetadataFile? Resolve(IAssemblyReference reference)
 	{
-		return ResolveAssembly(reference.Name);
+		return Unreadable.Resolve(reference.Name, ResolveAssembly);
 	}
 
 	public PEFile Resolve(AssemblyDefinition assembly)
@@ -46,7 +51,7 @@ public sealed class ILSpyAssemblyResolver(IAssemblyManager manager) : IAssemblyR
 	/// <returns></returns>
 	public MetadataFile? ResolveModule(MetadataFile mainModule, string moduleName)
 	{
-		return ResolveModule(moduleName);
+		return Unreadable.Resolve(moduleName, ResolveModule);
 	}
 
 	public Task<MetadataFile?> ResolveModuleAsync(MetadataFile mainModule, string moduleName)

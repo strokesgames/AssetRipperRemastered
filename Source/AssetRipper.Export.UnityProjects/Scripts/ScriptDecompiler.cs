@@ -34,7 +34,11 @@ internal class ScriptDecompiler
 	/// <summary>
 	/// Receives the assemblies that could not be decompiled completely. When null, they are only logged.
 	/// </summary>
-	public SkipReport? Skipped { get; set; }
+	public SkipReport? Skipped
+	{
+		get => assemblyResolver.Unreadable.Skipped;
+		set => assemblyResolver.Unreadable.Skipped = value;
+	}
 
 	/// <summary>
 	/// Whether an assembly, by name, is exported as decompiled source.
