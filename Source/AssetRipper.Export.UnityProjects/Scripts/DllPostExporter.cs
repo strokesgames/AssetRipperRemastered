@@ -22,7 +22,7 @@ public class DllPostExporter : IPostExporter
 			SkipReport skipped = SkipReport.ForExport(gameData.GameBundle);
 			foreach (AssemblyDefinition assembly in assemblies.Where(a => a.HasName(skipped)))
 			{
-				string filepath = fileSystem.Path.Join(outputDirectory, SpecialFileNames.AddAssemblyFileExtension(assembly.Name!));
+				string filepath = fileSystem.Path.Join(outputDirectory, SpecialFileNames.AddAssemblyFileExtension(SafeFileName.Get(assembly.Name!)));
 				assemblyManager.TrySaveAssembly(assembly, filepath, fileSystem, skipped);
 			}
 		}

@@ -39,6 +39,12 @@ internal sealed class TermFactory
 	public EngineLimits Limits { get; }
 
 	/// <summary>
+	/// Computes an operation on floating-point numbers that are all known, or null if it stays an operation. Machine code has it because the
+	/// native compiler may not compute it, but a C# compiler does.
+	/// </summary>
+	public Func<Term, UInt128>? ComputeNumber { get; init; }
+
+	/// <summary>
 	/// The number of different terms so far.
 	/// </summary>
 	public int Count => terms?.Count ?? 0;
@@ -71,6 +77,7 @@ internal sealed class TermFactory
 		terms = (other.terms ?? throw CreateClosedException()).Clone();
 		slices = [];
 		undefinedCount = other.undefinedCount;
+		ComputeNumber = other.ComputeNumber;
 		Work = other.Work;
 	}
 
@@ -122,7 +129,9 @@ internal sealed class TermFactory
 		uint hash = TermTable.GetHashCode(kind, width, value, tag, arguments, factors);
 		if (terms.Find(hash, kind, width, value, tag, arguments, factors) is { } existing)
 		{
-			return existing;
+			return ComputeNumber is not null && kind is >= TermKind.FloatAdd and <= TermKind.ConvertFloat and not TermKind.FloatFunction && existing.Arguments.All(a => a.IsConstant)
+				? Constant(ComputeNumber.Invoke(existing), width)
+				: existing;
 		}
 		Term candidate = new(kind, width, value, tag, [.. arguments], [.. factors], terms.Count + 1);
 		if (candidate.Depth > Limits.TermDepth)
@@ -134,7 +143,9 @@ internal sealed class TermFactory
 			throw new StubException(StubReason.TermLimit);
 		}
 		terms.Add(hash, candidate);
-		return candidate;
+		return ComputeNumber is not null && kind is >= TermKind.FloatAdd and <= TermKind.ConvertFloat and not TermKind.FloatFunction && candidate.Arguments.All(a => a.IsConstant)
+			? Constant(ComputeNumber.Invoke(candidate), width)
+			: candidate;
 	}
 
 	/// <summary>

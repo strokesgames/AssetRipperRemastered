@@ -306,6 +306,10 @@ internal sealed class IlCalls
 		{
 			return CallDirectly(state, index, inherited, arguments);
 		}
+		if (expansion?.FindTarget(method, arguments[0]) is { } target)
+		{
+			return CallDirectly(state, index, target, arguments);
+		}
 		if (!EmissionRules.IsOverridable(method))
 		{
 			return CallDirectly(state, index, method, arguments);
@@ -322,6 +326,7 @@ internal sealed class IlCalls
 			PushResult(state, method, context.Terms.FloatFunction(function, arguments));
 			return null;
 		}
+		arguments = expansion?.Overwrite(state, method, arguments) ?? arguments;
 		if (expansion?.Evaluate(state, index, method, arguments, evaluate) is not { } exit)
 		{
 			PushResult(state, method, context.Recorder.Call(index, method, arguments));

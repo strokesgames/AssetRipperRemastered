@@ -51,7 +51,7 @@ internal sealed class WorldTypes
 	{
 		Assembly = assembly;
 		// The compiler keeps delegates in fields of its own classes, which only hold what the code itself stores.
-		Type[] types = [.. assembly.GetTypes().Where(t => !t.ContainsGenericParameters && !t.Name.Contains('<', StringComparison.Ordinal) && t.Namespace is not null)];
+		Type[] types = [.. EngineAssemblies.GetTypes(assembly).Where(t => !t.ContainsGenericParameters && !t.Name.Contains('<', StringComparison.Ordinal) && t.Name is not (ExecutableModule.HelperType or EngineRewriter.HandlerType))];
 		Classes = [.. types.Where(t => t.IsClass && !t.IsAbstract && !t.IsSubclassOf(typeof(Delegate)) && !t.IsSubclassOf(typeof(Exception)) && !t.IsSubclassOf(typeof(Attribute)))];
 		Type[] structures = [.. types.Where(t => t.IsValueType && !t.IsByRefLike && !t.IsEnum)];
 		Type[] enums = [.. types.Where(t => t.IsEnum)];

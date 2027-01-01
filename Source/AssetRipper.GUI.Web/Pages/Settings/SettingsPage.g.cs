@@ -45,6 +45,9 @@ partial class SettingsPage
 			case nameof(ExportSettings.ScriptLanguageVersion):
 				Configuration.ExportSettings.ScriptLanguageVersion = TryParseEnum<ScriptLanguageVersion>(value);
 				break;
+			case nameof(ExportSettings.UnityEditorPath):
+				Configuration.ExportSettings.UnityEditorPath = value;
+				break;
 			case nameof(ExportSettings.ShaderExportMode):
 				Configuration.ExportSettings.ShaderExportMode = TryParseEnum<ShaderExportMode>(value);
 				break;
@@ -71,6 +74,8 @@ partial class SettingsPage
 		{ nameof(ExportSettings.ScriptTypesFullyQualified), (value) => { Configuration.ExportSettings.ScriptTypesFullyQualified = value; } },
 		{ nameof(ExportSettings.JustMakeItCompile), (value) => { Configuration.ExportSettings.JustMakeItCompile = value; } },
 		{ nameof(ExportSettings.RestorePackageScriptReferences), (value) => { Configuration.ExportSettings.RestorePackageScriptReferences = value; } },
+		{ nameof(ExportSettings.RepairExportedProject), (value) => { Configuration.ExportSettings.RepairExportedProject = value; } },
+		{ nameof(ExportSettings.CheckRepairWithUnity), (value) => { Configuration.ExportSettings.CheckRepairWithUnity = value; } },
 		{ nameof(ExportSettings.EnableShaderGraphReconstruction), (value) => { Configuration.ExportSettings.EnableShaderGraphReconstruction = value; } },
 		{ nameof(ExportSettings.IncludeCharactersInModels), (value) => { Configuration.ExportSettings.IncludeCharactersInModels = value; } },
 		{ nameof(ExportSettings.ExportUnreadableAssets), (value) => { Configuration.ExportSettings.ExportUnreadableAssets = value; } },
@@ -163,6 +168,16 @@ partial class SettingsPage
 	private static void WriteCheckBoxForRestorePackageScriptReferences(TextWriter writer, string label, bool disabled = false)
 	{
 		WriteCheckBox(writer, label, Configuration.ExportSettings.RestorePackageScriptReferences, nameof(ExportSettings.RestorePackageScriptReferences), disabled);
+	}
+
+	private static void WriteCheckBoxForRepairExportedProject(TextWriter writer, string label, bool disabled = false)
+	{
+		WriteCheckBox(writer, label, Configuration.ExportSettings.RepairExportedProject, nameof(ExportSettings.RepairExportedProject), disabled);
+	}
+
+	private static void WriteCheckBoxForCheckRepairWithUnity(TextWriter writer, string label, bool disabled = false)
+	{
+		WriteCheckBox(writer, label, Configuration.ExportSettings.CheckRepairWithUnity, nameof(ExportSettings.CheckRepairWithUnity), disabled);
 	}
 
 	private static void WriteDropDownForShaderExportMode(TextWriter writer)

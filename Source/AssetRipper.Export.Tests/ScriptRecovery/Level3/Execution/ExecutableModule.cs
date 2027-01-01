@@ -21,7 +21,11 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Execution;
 /// </remarks>
 internal sealed class ExecutableModule
 {
-	private const string HelperType = "ExecutionHelper";
+	/// <summary>
+	/// The class that the module gets.
+	/// </summary>
+	public const string HelperType = "ExecutionHelper";
+
 	private const int MaximumLength = 1 << 20;
 	private const int CalleeDepth = 3;
 	private const int PointerDepth = 12;
@@ -58,10 +62,11 @@ internal sealed class ExecutableModule
 
 	/// <param name="module">The module. It is changed.</param>
 	/// <param name="engine">Loads the assemblies that the module needs.</param>
-	public ExecutableModule(ModuleDefinition module, EngineAssemblies engine)
+	/// <param name="rewriter">Makes the module run.</param>
+	public ExecutableModule(ModuleDefinition module, EngineAssemblies engine, EngineRewriter rewriter)
 	{
 		Engine = engine;
-		EngineRewriter.Rewrite(module);
+		rewriter.Rewrite(module);
 		int blocks = AddHelpers(module);
 		using MemoryStream stream = new();
 		module.Write(stream);

@@ -56,6 +56,11 @@ internal sealed class IlState
 	public List<OpenHandler> Handlers { get; } = [];
 
 	/// <summary>
+	/// The values on the evaluation stack.
+	/// </summary>
+	public IReadOnlyList<IlValue> Stack => stack;
+
+	/// <summary>
 	/// The number of values on the evaluation stack.
 	/// </summary>
 	public int StackDepth => stack.Count;

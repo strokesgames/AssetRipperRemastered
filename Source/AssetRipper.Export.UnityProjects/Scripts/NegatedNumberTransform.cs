@@ -14,8 +14,12 @@ namespace AssetRipper.Export.UnityProjects.Scripts;
 /// </remarks>
 internal sealed class NegatedNumberTransform : IAstTransform
 {
-	public void Run(AstNode rootNode, TransformContext context)
+	public void Run(AstNode rootNode, TransformContext context) => Run(rootNode);
+
+	/// <returns>Whether there was such a number.</returns>
+	public static bool Run(AstNode rootNode)
 	{
+		bool found = false;
 		foreach (BinaryOperatorExpression subtraction in rootNode.Descendants.OfType<BinaryOperatorExpression>().ToList())
 		{
 			if (subtraction.Operator is BinaryOperatorType.Subtract && subtraction.Annotations.OfType<BinaryNumericInstruction>().Any(IsNegation))
@@ -23,8 +27,10 @@ internal sealed class NegatedNumberTransform : IAstTransform
 				UnaryOperatorExpression negation = new(UnaryOperatorType.Minus, subtraction.Right.Detach());
 				negation.CopyAnnotationsFrom(subtraction);
 				subtraction.ReplaceWith(negation);
+				found = true;
 			}
 		}
+		return found;
 	}
 
 	private static bool IsNegation(BinaryNumericInstruction instruction)

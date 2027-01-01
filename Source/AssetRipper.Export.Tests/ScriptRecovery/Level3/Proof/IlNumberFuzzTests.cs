@@ -1,6 +1,7 @@
 using AsmResolver.PE.DotNet.Cil;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Fixtures;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Terms;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Comparison;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Terms;

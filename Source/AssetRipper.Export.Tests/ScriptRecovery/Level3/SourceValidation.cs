@@ -6,6 +6,7 @@ using AssetRipper.Export.Tests.ScriptRecovery.Level3.Execution;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Calls;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Comparison;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.Scripts;
 using AssetRipper.Import.Configuration;

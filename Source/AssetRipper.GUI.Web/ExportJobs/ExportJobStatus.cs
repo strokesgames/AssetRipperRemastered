@@ -1,3 +1,4 @@
+using AssetRipper.Export.UnityProjects.ProjectRepair;
 using System.Text.Json.Serialization;
 
 namespace AssetRipper.GUI.Web.ExportJobs;
@@ -15,6 +16,7 @@ namespace AssetRipper.GUI.Web.ExportJobs;
 /// <param name="Message">The outcome of a finished job, or why a request was rejected.</param>
 /// <param name="SkippedCount">The number of things the export left out or changed, which includes the failed collections.</param>
 /// <param name="Skipped">What the first of them are and why, or null if there are none.</param>
+/// <param name="Repair">How the repair of a project ended, or null while it still runs and for all other jobs.</param>
 public sealed record ExportJobStatus(
 	[property: JsonPropertyName("id")] int Id,
 	[property: JsonPropertyName("state")] ExportJobState State,
@@ -25,7 +27,8 @@ public sealed record ExportJobStatus(
 	[property: JsonPropertyName("destination")] string? Destination,
 	[property: JsonPropertyName("message")] string? Message,
 	[property: JsonPropertyName("skipped_count")] int SkippedCount = 0,
-	[property: JsonPropertyName("skipped")] IReadOnlyList<string>? Skipped = null)
+	[property: JsonPropertyName("skipped")] IReadOnlyList<string>? Skipped = null,
+	[property: JsonPropertyName("repair")] ProjectRepairOutcome? Repair = null)
 {
 	/// <summary>
 	/// True while the job runs, including while it is paused or being cancelled.

@@ -28,6 +28,8 @@ Design notes, specifications and validation reports for the features AssetRipper
 | [Level3_Reconstruction_FinalReport.md](Level3_Reconstruction_FinalReport.md) | Script Content Level 3 results: the ground-truth comparison with Mono builds, the serialization check, Unity imports, real games and performance. |
 | [JustMakeItCompile_Report.md](JustMakeItCompile_Report.md) | Just Make It Compile: how script shells are generated, what they keep, and the results. |
 | [PackageScriptReferenceRestoration_Report.md](PackageScriptReferenceRestoration_Report.md) | Restore Package Script References: package classification, where script GUIDs come from, version detection, the manifest and the supported packages. |
+| [ProjectRepair.md](ProjectRepair.md) | Repairing the scripts of an exported project with the compiler of the installed Unity editor until they compile, and the check that every method still does the same: how to use it, what it writes, how it works, the results in real games and the limits. |
+| [SourceFixes.md](SourceFixes.md) | The fixes that make decompiled scripts of obfuscated, stripped and IL2CPP games compile: what each one changes, what it never touches, and the results in four games. |
 | [ScriptRecovery_KnownLimitations.md](ScriptRecovery_KnownLimitations.md) | Known limitations of the three script recovery features, and problems found during validation outside them. |
 | [ScriptRecovery_ValidationMatrix.md](ScriptRecovery_ValidationMatrix.md) | Every validation run of the script recovery features: the test corpus, the Unity import matrix and real games. |
 

@@ -32,13 +32,14 @@ internal sealed class ExecutionComparison
 	/// <param name="timeLimit">The time for all runs of one method.</param>
 	/// <param name="stepLimit">The number of steps for all runs of one method. Unlike the time, it does not depend on what else the machine
 	/// does.</param>
-	public ExecutionComparison(ModuleDefinition first, ModuleDefinition second, string folder, TimeSpan timeLimit, long stepLimit = long.MaxValue)
+	/// <param name="isClosed">Whether the builds are from a real game, whose code must not reach anything outside of the test.</param>
+	public ExecutionComparison(ModuleDefinition first, ModuleDefinition second, string folder, TimeSpan timeLimit, long stepLimit = long.MaxValue, bool isClosed = false)
 	{
 		this.timeLimit = timeLimit;
 		this.stepLimit = stepLimit;
-		EngineRewriter rewriter = new();
-		this.first = new ExecutableModule(first, new EngineAssemblies(rewriter, folder));
-		this.second = new ExecutableModule(second, new EngineAssemblies(rewriter, folder));
+		EngineRewriter rewriter = new(isClosed);
+		this.first = new ExecutableModule(first, new EngineAssemblies(rewriter, folder), rewriter);
+		this.second = new ExecutableModule(second, new EngineAssemblies(rewriter, folder), rewriter);
 	}
 
 	/// <summary>

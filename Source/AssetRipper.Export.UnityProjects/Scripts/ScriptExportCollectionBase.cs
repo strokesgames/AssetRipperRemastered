@@ -75,9 +75,9 @@ public abstract class ScriptExportCollectionBase : ExportCollection
 	{
 		string assemblyFolder = SpecialFileNames.RemoveAssemblyFileExtension(assembly);
 		string scriptsFolder = GetScriptsFolderName(assemblyFolder);
-		string namespaceFolder = @namespace.Replace('.', Path.DirectorySeparatorChar);
-		folderPath = FileSystem.FixInvalidPathCharacters(Path.Join(scriptsFolder, assemblyFolder, namespaceFolder));
-		fileName = $"{FileSystem.FixInvalidPathCharacters(@class)}.cs";
+		string namespaceFolder = EditorFolderNames.Replace(assemblyFolder, @namespace.Replace('.', Path.DirectorySeparatorChar));
+		folderPath = FileSystem.FixInvalidPathCharacters(Path.Join(scriptsFolder, SafeFileName.Get(assemblyFolder), namespaceFolder));
+		fileName = $"{FileSystem.FixInvalidPathCharacters(@class.Replace('/', '_').Replace('\\', '_'))}.cs";
 	}
 
 	protected static void GetExportSubPath(IMonoScript script, out string folderPath, out string fileName)

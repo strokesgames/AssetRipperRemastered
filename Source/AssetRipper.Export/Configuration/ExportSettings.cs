@@ -47,6 +47,29 @@ public sealed record class ExportSettings
 	public bool RestorePackageScriptReferences { get; set; } = false;
 
 	/// <summary>
+	/// If true, the scripts of an exported project are compiled with the compiler of the installed Unity editor and repaired until they compile.
+	/// </summary>
+	public bool RepairExportedProject { get; set; } = false;
+
+	/// <summary>
+	/// If true, Unity opens a copy of the scripts after the repair. That runs the parts of the game that are made for the editor.
+	/// Needs <see cref="RepairExportedProject"/> or a repair that was started by hand.
+	/// </summary>
+	public bool CheckRepairWithUnity { get; set; } = false;
+
+	/// <summary>
+	/// The folder of the Unity editor for the repair, or null to look for the one with the version of the project.
+	/// </summary>
+	/// <remarks>
+	/// The settings page sends an empty text when nothing was entered.
+	/// </remarks>
+	public string? UnityEditorPath
+	{
+		get;
+		set => field = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+	}
+
+	/// <summary>
 	/// How to export shaders?
 	/// </summary>
 	public ShaderExportMode ShaderExportMode { get; set; } = ShaderExportMode.Dummy;
@@ -110,6 +133,9 @@ public sealed record class ExportSettings
 		Logger.Info(LogCategory.General, $"{nameof(ScriptLanguageVersion)}: {ScriptLanguageVersion}");
 		Logger.Info(LogCategory.General, $"{nameof(JustMakeItCompile)}: {JustMakeItCompile}");
 		Logger.Info(LogCategory.General, $"{nameof(RestorePackageScriptReferences)}: {RestorePackageScriptReferences}");
+		Logger.Info(LogCategory.General, $"{nameof(RepairExportedProject)}: {RepairExportedProject}");
+		Logger.Info(LogCategory.General, $"{nameof(CheckRepairWithUnity)}: {CheckRepairWithUnity}");
+		Logger.Info(LogCategory.General, $"{nameof(UnityEditorPath)}: {UnityEditorPath}");
 		Logger.Info(LogCategory.General, $"{nameof(ShaderExportMode)}: {ShaderExportMode}");
 		Logger.Info(LogCategory.General, $"{nameof(EnableShaderGraphReconstruction)}: {EnableShaderGraphReconstruction}");
 		Logger.Info(LogCategory.General, $"{nameof(SpriteExportMode)}: {SpriteExportMode}");

@@ -96,6 +96,7 @@ public sealed class CommandsPage : VuePage
 				}
 			}
 			ExportProgressPanel.Write(writer);
+			ProjectRepairForm.Write(writer);
 		}
 	}
 

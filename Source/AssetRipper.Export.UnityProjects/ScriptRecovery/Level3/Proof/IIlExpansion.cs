@@ -38,4 +38,28 @@ internal interface IIlExpansion
 	/// </summary>
 	/// <returns>The address of the variable, or null if the constructor has to fill one of the machine code.</returns>
 	Term? CreateVariable(ManagedType type);
+
+	/// <summary>
+	/// The method that a virtual call reaches because the object was just created, or null if the call goes through the table.
+	/// </summary>
+	ManagedMethod? FindTarget(ManagedMethod method, Term receiver)
+	{
+		return null;
+	}
+
+	/// <summary>
+	/// Prepares a local or argument in memory that gets another value as a whole. A compiler can use one variable for two of the source.
+	/// </summary>
+	void Overwrite(IlState state, IlSlot slot)
+	{
+	}
+
+	/// <summary>
+	/// Does the same for the variables that a method gets for its <c>out</c> parameters.
+	/// </summary>
+	/// <returns>The arguments with the addresses that count.</returns>
+	ImmutableArray<Term> Overwrite(IlState state, ManagedMethod method, ImmutableArray<Term> arguments)
+	{
+		return arguments;
+	}
 }

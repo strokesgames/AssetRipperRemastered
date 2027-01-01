@@ -70,7 +70,9 @@ internal static partial class SourceCompiler
 		using Process process = Process.Start(start)!;
 		string output = await process.StandardOutput.ReadToEndAsync();
 		await process.WaitForExitAsync();
-		return [.. ErrorPattern.Matches(output).Select(m => m.Value.Trim())];
+		List<string> errors = [.. ErrorPattern.Matches(output).Select(m => m.Value.Trim())];
+		// Without memory the compiler ends without a message, and that must not look like a source without errors.
+		return process.ExitCode == 0 || errors.Count > 0 ? errors : throw new InvalidOperationException($"The compiler ended with {process.ExitCode}: {output}");
 	}
 
 	/// <summary>

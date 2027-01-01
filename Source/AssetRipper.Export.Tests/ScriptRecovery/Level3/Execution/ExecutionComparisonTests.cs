@@ -67,8 +67,13 @@ internal class ExecutionComparisonTests
 				public int Constrained<T>(T x) where T : Unit { return x.count; }
 				public IEnumerator<int> Iterate(int x) { ITERATE }
 				public async Task<int> Wait(int x) { WAIT }
+				public int Collect(Ring x) { COLLECT }
 				public IEnumerable<object> IterateObjects(int x) { yield return Iterate(x); yield return this; }
 				public U Table<T, U>(Dictionary<T, U> x, T y) where T : class, IComparable where U : struct, IFormattable { CONSTRAINED }
+			}
+			public class Ring : System.Collections.ObjectModel.Collection<Ring>
+			{
+				public Ring other;
 			}
 			public class Worker : Unit
 			{
@@ -238,6 +243,17 @@ internal class ExecutionComparisonTests
 	}
 
 	/// <summary>
+	/// The class library keeps the values of such a collection in another one, which must never be the collection itself.
+	/// </summary>
+	[Test]
+	public async Task ACollectionNeverContainsItself()
+	{
+		ExecutionResult result = await Compare("COLLECT", "return x == null ? 0 : x.Count;", "return x == null ? 0 : x.Count + 1;", "Collect");
+
+		await Assert.That(result.Difference).IsNotNull();
+	}
+
+	/// <summary>
 	/// Compares a build of the source with a copy that has another body.
 	/// </summary>
 	private static async Task<ExecutionResult> Compare(string part, string before, string after, string name = "Run")
@@ -316,7 +332,7 @@ internal class ExecutionComparisonTests
 
 	private static string GetSource(string part, string code)
 	{
-		(string Name, string Code)[] parts = [("RUN", "return 0;"), ("REFERENCE", ""), ("ADD", ""), ("PLACE", "return ref count;"), ("CONSTRAINED", "return default;"), ("ITERATE", "yield break;"), ("WAIT", "await Task.Yield(); return 0;")];
+		(string Name, string Code)[] parts = [("RUN", "return 0;"), ("REFERENCE", ""), ("ADD", ""), ("PLACE", "return ref count;"), ("CONSTRAINED", "return default;"), ("ITERATE", "yield break;"), ("WAIT", "await Task.Yield(); return 0;"), ("COLLECT", "return 0;")];
 		return parts.Aggregate(Source, (s, p) => s.Replace(p.Name, p.Name == part ? code : p.Code, StringComparison.Ordinal));
 	}
 

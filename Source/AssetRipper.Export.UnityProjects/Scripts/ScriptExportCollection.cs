@@ -72,7 +72,7 @@ public sealed class ScriptExportCollection : ScriptExportCollectionBase
 			if (exportType is AssemblyExportType.Decompile)
 			{
 				Logger.Info(LogCategory.Export, $"Decompiling {assemblyName}");
-				string outputDirectory = fileSystem.Path.Join(assetsDirectoryPath, GetScriptsFolderName(assemblyName), assemblyName);
+				string outputDirectory = fileSystem.Path.Join(assetsDirectoryPath, GetScriptsFolderName(assemblyName), SafeFileName.Get(assemblyName));
 				fileSystem.Directory.Create(outputDirectory);
 				AssetExporter.Decompiler.DecompileWholeProject(assembly, outputDirectory, fileSystem);
 
@@ -82,7 +82,7 @@ public sealed class ScriptExportCollection : ScriptExportCollectionBase
 			{
 				Logger.Info(LogCategory.Export, $"Saving {assemblyName}");
 				fileSystem.Directory.Create(pluginsFolder);
-				string outputPath = fileSystem.Path.Join(pluginsFolder, SpecialFileNames.AddAssemblyFileExtension(assemblyName));
+				string outputPath = fileSystem.Path.Join(pluginsFolder, SpecialFileNames.AddAssemblyFileExtension(SafeFileName.Get(assemblyName)));
 				if (AssetExporter.AssemblyManager.TrySaveAssembly(assembly, outputPath, fileSystem, skipped))
 				{
 					OnAssemblyExported(container, outputPath, fileSystem);
@@ -102,7 +102,7 @@ public sealed class ScriptExportCollection : ScriptExportCollectionBase
 				string assemblyName = asset.GetAssemblyNameFixed();
 				if (!assemblyDefinitionDetailsDictionary.ContainsKey(assemblyName))
 				{
-					string assemblyDirectoryPath = fileSystem.Path.Join(assetsDirectoryPath, GetScriptsFolderName(assemblyName), assemblyName);
+					string assemblyDirectoryPath = fileSystem.Path.Join(assetsDirectoryPath, GetScriptsFolderName(assemblyName), SafeFileName.Get(assemblyName));
 					AssemblyDefinitionDetails details = new AssemblyDefinitionDetails(assemblyName, assemblyDirectoryPath);
 					assemblyDefinitionDetailsDictionary.Add(assemblyName, details);
 				}
@@ -123,13 +123,14 @@ public sealed class ScriptExportCollection : ScriptExportCollectionBase
 		//     see: https://blog.unity.com/technology/unity-2017-3b-feature-preview-assembly-definition-files-and-transform-tool
 		if (assemblyDefinitionDetailsDictionary.Count > 0 && container.ExportVersion.GreaterThanOrEquals(2017, 3))
 		{
+			AssemblyReferenceClosure references = new(AssetExporter.AssemblyManager, AssetExporter.Decompiler, AssetExporter.ReferenceAssemblyDictionary);
 			foreach (AssemblyDefinitionDetails details in assemblyDefinitionDetailsDictionary.Values)
 			{
 				// exclude predefined assemblies like Assembly-CSharp.dll
 				//    see: https://docs.unity3d.com/2017.3/Documentation/Manual/ScriptCompilationAssemblyDefinitionFiles.html
 				if (!ReferenceAssemblies.IsPredefinedAssembly(details.AssemblyName))
 				{
-					IEnumerable<string>? usedAssemblies = details.Assembly is null ? null : AssetExporter.Decompiler.GetUsedAssemblies(details.Assembly);
+					IEnumerable<string>? usedAssemblies = details.Assembly is null ? null : references.Find(details.Assembly);
 					AssemblyDefinitionExporter.Export(details, fileSystem, AssetExporter.ReferenceAssemblyDictionary, usedAssemblies);
 				}
 			}

@@ -1,6 +1,7 @@
 using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Comparison;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
@@ -37,6 +38,21 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs,
 	/// Gets each difference at once, for runs that take long, or null.
 	/// </summary>
 	public Action<string>? Listener { get; init; }
+
+	/// <summary>
+	/// Gets each method before it runs, or null.
+	/// </summary>
+	public Action<MethodDefinition>? Started { get; init; }
+
+	/// <summary>
+	/// Gets each method with the result of its runs, or null.
+	/// </summary>
+	public Action<MethodDefinition, ExecutionVerdict, string>? Finished { get; init; }
+
+	/// <summary>
+	/// Whether the bodies are from a real game, whose code must not reach anything outside of the test, see <see cref="Sandbox"/>.
+	/// </summary>
+	public bool IsClosed { get; init; }
 
 	/// <summary>
 	/// The methods about which the runs say little or nothing.
@@ -108,7 +124,7 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs,
 			}
 		}
 
-		ExecutionComparison comparison = new(original, changed, folder, timeLimit);
+		ExecutionComparison comparison = new(original, changed, folder, timeLimit, isClosed: IsClosed);
 		foreach (string failure in comparison.FindFailedTypes())
 		{
 			Different[failure] = "nothing that uses the type can be compared";
@@ -116,6 +132,7 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs,
 		}
 		foreach ((MethodDefinition method, MethodDefinition counterpart) in methods)
 		{
+			Started?.Invoke(method);
 			Stopwatch watch = Stopwatch.StartNew();
 			ExecutionResult result = comparison.Compare(counterpart, runs);
 			if (result.Difference is not null)
@@ -124,7 +141,9 @@ internal sealed class BodyExecution(ManagedModel model, string folder, int runs,
 				Listener?.Invoke($"Different: {method.FullName}: {result.Difference}");
 			}
 			Slowest = [.. Slowest.Append((watch.Elapsed, method.FullName)).OrderByDescending(s => s.Item1).Take(5)];
-			Add(method, result.Verdict, $"{result.Finished} runs finished, {result.Thrown} of them with an exception, {result.Unfinished} stopped, {result.Unsupported} without values, never ran: original {Describe(result.FirstMissing)}, recovered {Describe(result.SecondMissing)}");
+			string note = $"{result.Finished} runs finished, {result.Thrown} of them with an exception, {result.Unfinished} stopped, {result.Unsupported} without values, never ran: original {Describe(result.FirstMissing)}, recovered {Describe(result.SecondMissing)}";
+			Add(method, result.Verdict, note);
+			Finished?.Invoke(method, result.Verdict, result.Difference ?? note);
 		}
 	}
 

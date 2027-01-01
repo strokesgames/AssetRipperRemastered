@@ -1,3 +1,5 @@
+using AssetRipper.Export.Configuration;
+using AssetRipper.GUI.Web.Paths;
 using AssetRipper.GUI.Web.UpdateCheck;
 
 namespace AssetRipper.GUI.Web.Pages.Settings;
@@ -140,6 +142,29 @@ partial class SettingsPage
 			{
 				using (new Div(writer).WithClass("col-12").End())
 				{
+					new H5(writer).Close(Localization.RepairProject);
+				}
+				using (new Div(writer).WithClass("col").End())
+				{
+					WriteCheckBoxForRepairExportedProject(writer, Localization.RepairExportedProject);
+					WriteDescription(writer, Localization.RepairExportedProjectDescription);
+				}
+				using (new Div(writer).WithClass("col").End())
+				{
+					WriteCheckBoxForCheckRepairWithUnity(writer, Localization.CheckRepairWithUnity);
+					WriteDescription(writer, Localization.CheckRepairWithUnityDescription);
+				}
+				using (new Div(writer).WithClass("col").End())
+				{
+					WriteTextBoxForUnityEditorPath(writer);
+					WriteDescription(writer, Localization.UnityEditorPathDescription);
+				}
+			}
+
+			using (new Div(writer).WithClass("row mt-3").End())
+			{
+				using (new Div(writer).WithClass("col-12").End())
+				{
 					new H5(writer).Close(Localization.AdditionalFeaturesMeshes);
 				}
 				using (new Div(writer).WithClass("col").End())
@@ -205,6 +230,18 @@ partial class SettingsPage
 		{
 			WriteDescription(writer, text);
 		}
+	}
+
+	private static void WriteTextBoxForUnityEditorPath(TextWriter writer)
+	{
+		new Label(writer).WithClass("form-label").WithFor(nameof(ExportSettings.UnityEditorPath)).Close(Localization.UnityEditorPath);
+		new Input(writer)
+			.WithType("text")
+			.WithClass("form-control")
+			.WithId(nameof(ExportSettings.UnityEditorPath))
+			.WithName(nameof(ExportSettings.UnityEditorPath))
+			.WithValue(Configuration.ExportSettings.UnityEditorPath.ToHtml())
+			.Close();
 	}
 
 	private static void WriteDescription(TextWriter writer, string description)

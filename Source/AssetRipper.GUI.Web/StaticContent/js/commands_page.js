@@ -9,7 +9,11 @@ const app = createApp({
 			export_path: '',
 			export_path_has_files: false,
 			create_subfolder: false,
-			export_status: { id: 0, state: 'Idle', phase: '', current: 0, total: 0, failed: 0, destination: null, message: null, skipped_count: 0, skipped: null },
+			repair_path: '',
+			repair_path_is_export: false,
+			repair_path_is_wrong: false,
+			repair_submitted: false,
+			export_status: { id: 0, state: 'Idle', phase: '', current: 0, total: 0, failed: 0, destination: null, message: null, skipped_count: 0, skipped: null, repair: null },
 			export_panel_visible: false,
 			export_job_seen: false,
 			export_submitting: false,
@@ -54,6 +58,9 @@ const app = createApp({
 				this.applyExportStatus(status);
 				this.export_panel_visible = true;
 				this.pollExportStatus();
+			} else if (status.state === 'Succeeded' && status.destination && await this.fetchIsExport(status.destination)) {
+				this.repair_path = status.destination;
+				this.repair_path_is_export = true;
 			}
 		} catch (error) {
 			console.error('Error fetching data:', error);
@@ -66,7 +73,7 @@ const app = createApp({
 				return;
 			}
 			const action = new URL(form.action, window.location.href).pathname;
-			if (action !== '/Export/UnityProject' && action !== '/Export/PrimaryContent' && action !== '/Export/UnityPackage') {
+			if (action !== '/Export/UnityProject' && action !== '/Export/PrimaryContent' && action !== '/Export/UnityPackage' && action !== '/Export/Repair') {
 				return;
 			}
 			event.preventDefault();
@@ -76,6 +83,7 @@ const app = createApp({
 			this.submitExport(form);
 		},
 		async submitExport(form) {
+			this.repair_submitted = new URL(form.action, window.location.href).pathname === '/Export/Repair';
 			this.export_submitting = true;
 			this.export_job_seen = false;
 			this.export_panel_visible = true;
@@ -113,8 +121,8 @@ const app = createApp({
 				console.error('Error fetching data:', error);
 				status = null;
 			}
-			if (status !== null && status.id > this.export_start_id && (status.state === 'Cancelled' || status.state === 'Failed' || status.failed > 0 || status.skipped_count > 0)) {
-				// Stay on this page, so the outcome stays visible, also when the export finished but left something out or changed it.
+			if (status !== null && status.id > this.export_start_id && (status.state === 'Cancelled' || status.state === 'Failed' || status.failed > 0 || status.skipped_count > 0 || status.repair)) {
+				// Stay on this page, so the outcome stays visible, also when the export finished but left something out or changed it, and always after a repair.
 				this.applyExportStatus(status);
 				return;
 			}
@@ -195,6 +203,23 @@ const app = createApp({
 				}
 			}, 300); // Adjust the debounce time as needed (300 milliseconds in this example)
 		},
+		async handleRepairPathChange() {
+			// Add a debounce mechanism to avoid too many requests in a short time
+			if (this.debouncedRepairInput) {
+				clearTimeout(this.debouncedRepairInput);
+			}
+
+			this.debouncedRepairInput = setTimeout(async () => {
+				try {
+					// Windows copies a path with quotes around it. The server takes them off too.
+					const path = this.repair_path.trim().replace(/^"(.*)"$/, '$1');
+					this.repair_path_is_export = await this.fetchIsExport(path);
+					this.repair_path_is_wrong = path !== '' && !this.repair_path_is_export;
+				} catch (error) {
+					console.error('Error fetching data:', error);
+				}
+			}, 300); // Adjust the debounce time as needed (300 milliseconds in this example)
+		},
 		async handleSelectLoadFile() {
 			// Add a debounce mechanism to avoid too many requests in a short time
 			if (this.debouncedInput) {
@@ -242,6 +267,9 @@ const app = createApp({
 				}
 				await this.handleExportPathChange();
 			}, 300); // Adjust the debounce time as needed (300 milliseconds in this example)
+		},
+		async fetchIsExport(path) {
+			return path.trim() !== '' && await this.fetchDirectoryExists(`${path}/ExportedProject`);
 		},
 		async fetchFileExists(path) {
 			const response = await fetch(`/IO/File/Exists?Path=${encodeURIComponent(path)}`);

@@ -4,7 +4,7 @@ namespace AssetRipper.Export.UnityProjects.Project;
 
 public static class UnityPatches
 {
-	private const string RelativePathToPatchesDirectory = "Assets/Editor/AssetRipperPatches/";
+	internal const string RelativePathToPatchesDirectory = "Assets/Editor/AssetRipperPatches/";
 
 	/// <summary>
 	/// For some asset types, the complete recovery must be assisted by scripts that run in the Unity Editor.

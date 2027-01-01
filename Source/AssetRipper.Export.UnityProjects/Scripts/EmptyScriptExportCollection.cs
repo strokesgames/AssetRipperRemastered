@@ -50,7 +50,7 @@ public sealed class EmptyScriptExportCollection : ScriptExportCollectionBase
 			string assemblyName = info.Assembly;
 			if (!assemblyDefinitionDetailsDictionary.ContainsKey(assemblyName))
 			{
-				string assemblyDirectoryPath = fileSystem.Path.Join(assetsDirectoryPath, GetScriptsFolderName(assemblyName), assemblyName);
+				string assemblyDirectoryPath = fileSystem.Path.Join(assetsDirectoryPath, GetScriptsFolderName(assemblyName), SafeFileName.Get(assemblyName));
 				AssemblyDefinitionDetails details = new AssemblyDefinitionDetails(assemblyName, assemblyDirectoryPath);
 				assemblyDefinitionDetailsDictionary.Add(assemblyName, details);
 			}

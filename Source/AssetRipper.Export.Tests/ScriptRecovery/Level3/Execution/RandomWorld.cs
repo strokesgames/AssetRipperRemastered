@@ -248,6 +248,12 @@ internal sealed class RandomWorld
 		{
 			foreach (FieldInfo field in WorldTypes.GetFields(type))
 			{
+				if (field.FieldType is { IsInterface: true, Namespace: "System.Collections.Generic" } && field.DeclaringType!.Assembly == typeof(object).Assembly)
+				{
+					// A collection of the class library around another one. If that is the collection itself, it asks itself forever.
+					field.SetValue(result, CreateCollection(field.FieldType, depth + 1));
+					continue;
+				}
 				if (TryCreate(field.FieldType, depth + 1, out object? value))
 				{
 					// The compiler knows that this one is never null, and calls methods on it without a check.
@@ -315,6 +321,11 @@ internal sealed class RandomWorld
 		}
 		if (type.IsSubclassOf(typeof(Delegate)))
 		{
+			if (type.GetMethod("Invoke") is not { } invoke || invoke.GetParameters().Select(p => p.ParameterType).Append(invoke.ReturnType).Any(t => t.IsPointer || t.IsFunctionPointer || t.IsByRefLike))
+			{
+				// Nothing can write down such a value.
+				return true;
+			}
 			value = CreateDelegate(type);
 			return true;
 		}

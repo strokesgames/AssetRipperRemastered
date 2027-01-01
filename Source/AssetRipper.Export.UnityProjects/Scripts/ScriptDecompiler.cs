@@ -13,7 +13,7 @@ using ICSharpCode.Decompiler.CSharp.ProjectDecompiler;
 
 namespace AssetRipper.Export.UnityProjects.Scripts;
 
-internal class ScriptDecompiler
+internal partial class ScriptDecompiler
 {
 	private readonly ILSpyAssemblyResolver assemblyResolver;
 	public LanguageVersion LanguageVersion { get; set; } = LanguageVersion.CSharp7_3;
@@ -57,6 +57,20 @@ internal class ScriptDecompiler
 
 	public void DecompileWholeProject(AssemblyDefinition assembly, string outputFolder, FileSystem fileSystem)
 	{
+		CustomWholeProjectDecompiler decompiler = CreateProjectDecompiler(assembly, fileSystem);
+		DecompileWholeProject(decompiler, assembly, outputFolder);
+		foreach (var error in decompiler.Errors)
+		{
+			Errors.Add($"{assembly.Name}: {error}");
+		}
+		if (Skipped is not null)
+		{
+			RecordedDecompilerErrors.Report(decompiler, assembly, ExportSteps.Decompiling, Skipped);
+		}
+	}
+
+	private CustomWholeProjectDecompiler CreateProjectDecompiler(AssemblyDefinition assembly, FileSystem fileSystem)
+	{
 		DecompilerSettings settings = new();
 
 		settings.SetLanguageVersion(LanguageVersion);
@@ -80,22 +94,13 @@ internal class ScriptDecompiler
 			// Without the arguments that equal the default values, a call can fit two overloads, and -0 would become 0.
 			settings.OptionalArguments = false;
 		}
-		CustomWholeProjectDecompiler decompiler = new(settings, assemblyResolver, fileSystem, shelled, hasStrippedNames, IsDecompiledAssembly);
+		CustomWholeProjectDecompiler decompiler = new(settings, assemblyResolver, fileSystem, assembly.Name ?? "", shelled, hasStrippedNames, IsDecompiledAssembly);
 		if (fileSystem is VirtualFileSystem)
 		{
 			// The decompiler writes files in parallel, and the in-memory file system is not thread-safe.
 			decompiler.MaxDegreeOfParallelism = 1;
 		}
-
-		DecompileWholeProject(decompiler, assembly, outputFolder);
-		foreach (var error in decompiler.Errors)
-		{
-			Errors.Add($"{assembly.Name}: {error}");
-		}
-		if (Skipped is not null)
-		{
-			RecordedDecompilerErrors.Report(decompiler, assembly, ExportSteps.Decompiling, Skipped);
-		}
+		return decompiler;
 	}
 
 	private void DecompileWholeProject(WholeProjectDecompiler decompiler, AssemblyDefinition assembly, string outputFolder)
@@ -137,7 +142,7 @@ internal class ScriptDecompiler
 		return names;
 	}
 
-	private sealed class CustomWholeProjectDecompiler(DecompilerSettings settings, ILSpyAssemblyResolver assemblyResolver, FileSystem fileSystem, bool shelled, bool hasStrippedNames, Func<string, bool> isDecompiledAssembly) : ILSpyWholeProjectDecompiler(settings, assemblyResolver, NullProjectFileWriter.Instance, fileSystem)
+	private sealed partial class CustomWholeProjectDecompiler(DecompilerSettings settings, ILSpyAssemblyResolver assemblyResolver, FileSystem fileSystem, string assemblyName, bool shelled, bool hasStrippedNames, Func<string, bool> isDecompiledAssembly) : ILSpyWholeProjectDecompiler(settings, assemblyResolver, NullProjectFileWriter.Instance, fileSystem)
 	{
 		protected override CSharpDecompiler CreateDecompiler(ICSharpCode.Decompiler.TypeSystem.DecompilerTypeSystem ts)
 		{
@@ -169,7 +174,20 @@ internal class ScriptDecompiler
 				return TextWriter.Null;
 			}
 
-			return base.CreateFile(path);
+			return base.CreateFile(ReplaceEditorFolders(path));
+		}
+
+		protected override void CreateDirectory(string path)
+		{
+			base.CreateDirectory(ReplaceEditorFolders(path));
+		}
+
+		private string ReplaceEditorFolders(string path)
+		{
+			// The folders that lead to the project keep their names.
+			return path.StartsWith(TargetDirectory, StringComparison.Ordinal)
+				? $"{TargetDirectory}{EditorFolderNames.Replace(assemblyName, path[TargetDirectory.Length..])}"
+				: path;
 		}
 	}
 }

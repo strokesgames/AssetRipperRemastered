@@ -1,4 +1,5 @@
 using AssetRipper.Export;
+using AssetRipper.Export.UnityProjects.ProjectRepair;
 using AssetRipper.Import.Logging;
 
 namespace AssetRipper.GUI.Web.ExportJobs;
@@ -109,6 +110,23 @@ public sealed class ExportJobRunner
 		ArgumentNullException.ThrowIfNull(destination);
 		ArgumentNullException.ThrowIfNull(export);
 		return RunCoreAsync(destination, (id, control) => ExecuteUnstaged(id, destination, control, export));
+	}
+
+	/// <summary>
+	/// Repairs an exported project, with the same pause, resume, cancel and status support as an export.
+	/// </summary>
+	/// <remarks>
+	/// The job succeeds when the repair comes to an end. How it ended is in <see cref="ExportJobStatus.Repair"/> and in the message.
+	/// The repair must leave the project as it was when <see cref="ExportControl.Checkpoint"/> throws <see cref="OperationCanceledException"/>.
+	/// </remarks>
+	/// <param name="destination">The folder of the export, shown in the status.</param>
+	/// <param name="repair">Runs the repair on a dedicated thread. It returns what happened in plain words, and how the repair ended.</param>
+	/// <returns>The final status of the job, or a <see cref="ExportJobState.Rejected"/> status if another job is running.</returns>
+	public Task<ExportJobStatus> RunRepairAsync(string destination, Func<ExportControl, (string Message, ProjectRepairOutcome Outcome)> repair)
+	{
+		ArgumentNullException.ThrowIfNull(destination);
+		ArgumentNullException.ThrowIfNull(repair);
+		return RunCoreAsync(destination, (id, control) => ExecuteRepair(id, destination, control, repair));
 	}
 
 	/// <summary>
@@ -283,6 +301,30 @@ public sealed class ExportJobRunner
 		}
 		Logger.Error(LogCategory.Export, "Export failed", failure);
 		return CreateFinalStatus(id, destination, control, ExportJobState.Failed, $"The export failed: {failure.Message}");
+	}
+
+	private static ExportJobStatus ExecuteRepair(int id, string destination, ExportControl control, Func<ExportControl, (string Message, ProjectRepairOutcome Outcome)> repair)
+	{
+		try
+		{
+			(string message, ProjectRepairOutcome outcome) = repair(control);
+			// Once the repair has returned, its files are in place, and a cancel comes too late.
+			control.TryComplete();
+			Logger.Info(LogCategory.Export, $"Repair finished with the result {outcome}: {message}");
+			return CreateFinalStatus(id, destination, control, ExportJobState.Succeeded, message) with { Repair = outcome };
+		}
+		catch (OperationCanceledException)
+		{
+			control.TryComplete();
+			Logger.Info(LogCategory.Export, $"Repair cancelled. '{destination}' was not changed.");
+			return CreateFinalStatus(id, destination, control, ExportJobState.Cancelled, $"The repair was cancelled and '{destination}' was not changed.") with { Repair = ProjectRepairOutcome.NotRun };
+		}
+		catch (Exception ex)
+		{
+			control.TryComplete();
+			Logger.Error(LogCategory.Export, "Repair failed", ex);
+			return CreateFinalStatus(id, destination, control, ExportJobState.Failed, $"The repair failed: {ex.Message}") with { Repair = ProjectRepairOutcome.NotRun };
+		}
 	}
 
 	private static ExportJobStatus Discard(int id, string destination, ExportStaging staging, ExportControl control)

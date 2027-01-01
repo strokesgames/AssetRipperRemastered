@@ -2,6 +2,7 @@ using AsmResolver.DotNet;
 using AsmResolver.DotNet.Code.Cil;
 using AssetRipper.Export.Tests.ScriptRecovery.Level3.Proof;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
+using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Comparison;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Proof;
 using AssetRipper.Import.Structure.Assembly.Managers;
@@ -85,14 +86,8 @@ internal sealed class GameBuild
 		string windowsBinary = Path.Combine(input, "GameAssembly.dll");
 		IsWindows = File.Exists(windowsBinary);
 		IsArm64 = !IsWindows && ReadMachine(Path.Combine(input, "libil2cpp.so")) == Arm64Machine;
-		RuntimeHelpers.RunClassConstructor(typeof(IL2CppManager).TypeHandle);
-		Cpp2IlApi.InitializeLibCpp2Il(IsWindows ? windowsBinary : Path.Combine(input, "libil2cpp.so"), Path.Combine(input, "global-metadata.dat"), UnityVersion.Parse(version), false);
+		List<AssemblyDefinition> assemblies = Recover(IsWindows ? windowsBinary : Path.Combine(input, "libil2cpp.so"), Path.Combine(input, "global-metadata.dat"), version);
 		Context = Cpp2IlApi.CurrentAppContext!;
-		// The rules about accessibility and static constructors need the attributes, which a processing layer reads.
-		List<Cpp2IlProcessingLayer> layers = IL2CppManager.DefaultProcessingLayers;
-		layers.ForEach(l => l.PreProcess(Context, layers));
-		layers.ForEach(l => l.Process(Context));
-		List<AssemblyDefinition> assemblies = new Level3OutputFormat().BuildAssemblies(Context);
 		Report = Level3OutputFormat.GetReport(assemblies)!;
 		Assemblies = [.. assemblies.OrderBy(a => a.Name?.Value, StringComparer.Ordinal)];
 
@@ -108,6 +103,24 @@ internal sealed class GameBuild
 	public static GameBuild Load()
 	{
 		return new GameBuild(GetInput("ASSETRIPPER_ISIL_INPUT"), GetInput("ASSETRIPPER_ISIL_VERSION"), GetInput("ASSETRIPPER_MONO_MANAGED"), GetInput("ASSETRIPPER_ISIL_OUTPUT"));
+	}
+
+	/// <summary>
+	/// Loads a game and recovers its methods, as an import with Script Content Level 3 does.
+	/// </summary>
+	/// <param name="binary">The path of <c>GameAssembly.dll</c> or <c>libil2cpp.so</c>.</param>
+	/// <param name="metadata">The path of <c>global-metadata.dat</c>.</param>
+	/// <param name="version">The version of Unity.</param>
+	public static List<AssemblyDefinition> Recover(string binary, string metadata, string version)
+	{
+		RuntimeHelpers.RunClassConstructor(typeof(IL2CppManager).TypeHandle);
+		Cpp2IlApi.InitializeLibCpp2Il(binary, metadata, UnityVersion.Parse(version), false);
+		ApplicationAnalysisContext context = Cpp2IlApi.CurrentAppContext!;
+		// The rules about accessibility and static constructors need the attributes, which a processing layer reads.
+		List<Cpp2IlProcessingLayer> layers = IL2CppManager.DefaultProcessingLayers;
+		layers.ForEach(l => l.PreProcess(context, layers));
+		layers.ForEach(l => l.Process(context));
+		return new Level3OutputFormat().BuildAssemblies(context);
 	}
 
 	/// <summary>

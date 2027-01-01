@@ -12,6 +12,7 @@ namespace AssetRipper.Import.Structure.Assembly.Managers;
 /// analyzes those functions, does not use the result, and drops every attribute of a member whose function it cannot analyze,
 /// <c>[SerializeField]</c> included. The attribute types are in the metadata, so this layer skips the analysis.
 /// A member whose attributes cannot be read at all loses only its own attributes, not the scripts of the whole game.
+/// Empty texts, which Cpp2IL reads as null, are restored by <see cref="EmptyAttributeTexts"/>.
 /// </remarks>
 public sealed class AttributeReadingLayer : Cpp2IlProcessingLayer
 {
@@ -21,7 +22,7 @@ public sealed class AttributeReadingLayer : Cpp2IlProcessingLayer
 
 	public override void Process(ApplicationAnalysisContext appContext, Action<int, int>? progressCallback = null)
 	{
-		int failures = ReadAll(GetMembers(appContext), member => member.AnalyzeCustomAttributeData(false));
+		int failures = ReadAll(GetMembers(appContext), Read);
 		if (failures > 0)
 		{
 			Logger.Warning(LogCategory.Import, $"The custom attributes of {failures} members could not be read. Private fields among them may be missing from exported assets.");
@@ -53,6 +54,19 @@ public sealed class AttributeReadingLayer : Cpp2IlProcessingLayer
 			}
 		}
 		return failures;
+	}
+
+	private static void Read(HasCustomAttributes member)
+	{
+		try
+		{
+			member.AnalyzeCustomAttributeData(false);
+		}
+		finally
+		{
+			// The attributes before one that cannot be read are kept.
+			EmptyAttributeTexts.Restore(member);
+		}
 	}
 
 	private static IEnumerable<HasCustomAttributes> GetMembers(ApplicationAnalysisContext appContext)

@@ -284,6 +284,7 @@ public static class WebApplicationLauncher
 		app.MapPost("/Reset", Commands.HandleCommand<Commands.Reset>);
 		Pages.AndroidImport.AndroidImportApi.MapRoutes(app);
 		ExportJobEndpoints.Map(app);
+		ProjectRepairEndpoints.Map(app);
 		UpdateCheck.UpdateCheckEndpoints.Map(app);
 		SceneViewer.SceneViewerEndpoints.Map(app);
 

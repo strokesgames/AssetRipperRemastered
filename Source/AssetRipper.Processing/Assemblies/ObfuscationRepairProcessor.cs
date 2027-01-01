@@ -301,6 +301,8 @@ public sealed partial class ObfuscationRepairProcessor : IAssetProcessor
 
 	private static void RenameBackingFields(IAssemblyManager manager)
 	{
+		// The code of a generic type uses its fields through references, which have a name of their own.
+		MemberRenames renames = new();
 		manager.ForEachType(type =>
 		{
 			foreach (FieldDefinition field in type.Fields)
@@ -317,13 +319,13 @@ public sealed partial class ObfuscationRepairProcessor : IAssetProcessor
 					if (property is null)
 					{
 						// No property with the expected name exists, so we can rename the field to match the property name.
-						field.Name = propertyName;
+						renames.Set(field, propertyName);
 						RemoveCompilerGeneratedAttribute(field);
 					}
 					else if (property.GetMethod?.IsCompilerGenerated() is not true && property.SetMethod?.IsCompilerGenerated() is not true)
 					{
 						// The property exists and none of its accessors are compiler-generated, so we rename the field to be more descriptive.
-						field.Name = $"{propertyName}__BackingField";
+						renames.Set(field, $"{propertyName}__BackingField");
 						RemoveCompilerGeneratedAttribute(field);
 					}
 				}
@@ -332,12 +334,13 @@ public sealed partial class ObfuscationRepairProcessor : IAssetProcessor
 					EventDefinition? @event = type.Events.FirstOrDefault(e => e.Name == name);
 					if (@event is not null && @event.AddMethod?.IsCompilerGenerated() is not true && @event.RemoveMethod?.IsCompilerGenerated() is not true && @event.FireMethod?.IsCompilerGenerated() is not true)
 					{
-						field.Name = $"{name}__BackingField";
+						renames.Set(field, $"{name}__BackingField");
 						RemoveCompilerGeneratedAttribute(field);
 					}
 				}
 			}
 		});
+		renames.Apply(manager);
 	}
 
 	private static (string? InterfaceTypeFullName, string? InterfaceMethodName, MethodDefinition? Implementation) GetExplicitMethodInfo(MethodImplementation methodImplementation)

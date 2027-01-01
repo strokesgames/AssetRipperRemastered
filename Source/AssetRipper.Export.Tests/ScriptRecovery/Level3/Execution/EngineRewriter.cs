@@ -16,7 +16,8 @@ namespace AssetRipper.Export.Tests.ScriptRecovery.Level3.Execution;
 /// type of the result. Everything else in the assemblies stays, because the native compiler puts the small methods of the engine into
 /// their callers, and then only the functions below them can be compared.
 /// </remarks>
-internal sealed class EngineRewriter
+/// <param name="isClosed">Whether to close every way out of the test, see <see cref="Sandbox"/>.</param>
+internal sealed class EngineRewriter(bool isClosed = false)
 {
 	/// <summary>
 	/// The class that each assembly gets.
@@ -39,7 +40,7 @@ internal sealed class EngineRewriter
 		return files.GetOrAdd(path, Rewrite);
 	}
 
-	private static byte[] Rewrite(string path)
+	private byte[] Rewrite(string path)
 	{
 		ModuleDefinition module = ModuleDefinition.FromFile(path);
 		if (!Rewrite(module))
@@ -55,13 +56,14 @@ internal sealed class EngineRewriter
 	/// Changes a module.
 	/// </summary>
 	/// <returns>False if the module has nothing that needs a change.</returns>
-	public static bool Rewrite(ModuleDefinition module)
+	public bool Rewrite(ModuleDefinition module)
 	{
+		bool isChanged = isClosed && Sandbox.Close(module);
 		MethodDefinition[] methods = [.. module.GetAllTypes().SelectMany(t => t.Methods).Where(IsInEngine)];
 		MethodDefinition[] finalizers = [.. module.GetAllTypes().SelectMany(t => t.Methods).Where(m => m.Name == "Finalize" && m.IsVirtual && m.CilMethodBody is not null)];
 		if (methods.Length + finalizers.Length == 0)
 		{
-			return false;
+			return isChanged;
 		}
 
 		CorLibTypeFactory core = module.CorLibTypeFactory;

@@ -36,6 +36,7 @@ internal sealed class IlEvaluator
 	private readonly IlTypeOperations types;
 	private readonly IlCalls calls;
 	private readonly IlHandlerControl handlers;
+	private readonly IIlExpansion? expansion;
 	private int steps;
 	private bool hasBranched;
 
@@ -51,6 +52,7 @@ internal sealed class IlEvaluator
 		this.context = context;
 		this.decisions = decisions;
 		this.emptyCalls = emptyCalls;
+		this.expansion = expansion;
 		handlers = new IlHandlerControl(context, decisions);
 		fields = new IlFieldOperations(context);
 		arrays = new IlArrayOperations(context);
@@ -413,6 +415,7 @@ internal sealed class IlEvaluator
 		}
 		else
 		{
+			expansion?.Overwrite(state, slot);
 			context.Memory.Store(index, slot.Address, slot.Type, value);
 		}
 	}

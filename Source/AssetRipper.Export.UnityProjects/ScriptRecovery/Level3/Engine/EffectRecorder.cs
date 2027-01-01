@@ -45,6 +45,11 @@ namespace AssetRipper.Export.UnityProjects.ScriptRecovery.Level3.Engine;
 /// </remarks>
 internal sealed class EffectRecorder
 {
+	/// <summary>
+	/// The number of the block that the results seem to come from which are counted apart. No method has that many blocks.
+	/// </summary>
+	public const int ApartBlock = 0x40000000;
+
 	private readonly TermFactory terms;
 	private readonly int block;
 	private readonly List<Effect> effects = [];
@@ -55,6 +60,7 @@ internal sealed class EffectRecorder
 	private Term memory;
 	private Term memoryBeforeStores;
 	private int firstStore;
+	private int countedApart;
 	private readonly List<(Term End, VariableUse Use)> epochs = [];
 
 	/// <summary>
@@ -101,6 +107,17 @@ internal sealed class EffectRecorder
 	public bool HasHandler { get; set; }
 
 	/// <summary>
+	/// Whether a new object is counted apart from the other results, or null if none is. If two compilers made code from the same source, one
+	/// of them can have an object that the other one does without, and that must not change the numbers of everything behind it.
+	/// </summary>
+	public Func<EffectKind, ManagedType, bool>? IsCountedApart { get; init; }
+
+	/// <summary>
+	/// Whether no other method can change what is at an address, or null if only the variables of the frame are like that.
+	/// </summary>
+	public Func<Term, bool>? IsPrivate { get; init; }
+
+	/// <summary>
 	/// Starts a block.
 	/// </summary>
 	/// <param name="terms">The factory of the method.</param>
@@ -138,6 +155,9 @@ internal sealed class EffectRecorder
 		results = [.. other.results];
 		Way = other.Way;
 		HasHandler = other.HasHandler;
+		IsCountedApart = other.IsCountedApart;
+		IsPrivate = other.IsPrivate;
+		countedApart = other.countedApart;
 	}
 
 	/// <summary>
@@ -190,6 +210,13 @@ internal sealed class EffectRecorder
 		if (VariableUse.FindVariable(address) is { } variable)
 		{
 			for (int i = CountEpochsBefore(memory) - 1; i >= 0 && IsFromStart(value, address) && !epochs[i].Use.CanChange(variable); i--)
+			{
+				value = terms.Load(epochs[i].End, address, type);
+			}
+		}
+		else if (IsPrivate is not null && IsPrivate.Invoke(address))
+		{
+			for (int i = CountEpochsBefore(memory) - 1; i >= 0 && IsFromStart(value, address); i--)
 			{
 				value = terms.Load(epochs[i].End, address, type);
 			}
@@ -588,7 +615,7 @@ internal sealed class EffectRecorder
 
 	private Term Create(EffectKind kind, long origin, ImmutableArray<Term> arguments, ManagedType type, ManagedType resultType)
 	{
-		Term result = CreateResult(resultType);
+		Term result = IsCountedApart is not null && IsCountedApart.Invoke(kind, type) ? terms.Result(ApartBlock, countedApart++, resultType) : CreateResult(resultType);
 		effects.Add(new Effect(kind, origin, arguments, type, null, RuntimeException.None, result, way: Way));
 		if (kind is not EffectKind.Box || !type.IsNullable)
 		{

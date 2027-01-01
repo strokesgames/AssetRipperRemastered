@@ -1,11 +1,13 @@
 using AssetRipper.Assets.Bundles;
 using AssetRipper.Export.Configuration;
 using AssetRipper.Export.UnityProjects;
+using AssetRipper.Export.UnityProjects.ProjectRepair;
 using AssetRipper.GUI.Web.ExportJobs;
 using AssetRipper.Import.Logging;
 using AssetRipper.Import.Structure.Assembly.Managers;
 using AssetRipper.IO.Files;
 using AssetRipper.NativeDialogs;
+using AssetRipper.Primitives;
 using AssetRipper.Processing;
 
 namespace AssetRipper.GUI.Web;
@@ -17,6 +19,10 @@ public static class GameFileLoader
 	public static bool IsLoaded => GameData is not null;
 	public static GameBundle GameBundle => GameData!.GameBundle;
 	public static IAssemblyManager AssemblyManager => GameData!.AssemblyManager;
+	/// <summary>
+	/// The Unity version of a project exported from the loaded game, or null if no game is loaded.
+	/// </summary>
+	public static UnityVersion? ProjectVersion => GameData?.ProjectVersion;
 	/// <summary>
 	/// The loaded game, or null. Whoever needs more than one thing of it takes this once, because another game can be loaded in between.
 	/// </summary>
@@ -75,8 +81,21 @@ public static class GameFileLoader
 			}
 
 			GameData gameData = GameData;
-			await ExportJobRunner.Shared.RunAsync(path, (control, stagingPath) => ExportHandler.Export(gameData, stagingPath, LocalFileSystem.Instance, control));
+			ExportJobStatus status = await ExportJobRunner.Shared.RunAsync(path, (control, stagingPath) => ExportHandler.Export(gameData, stagingPath, LocalFileSystem.Instance, control));
+			await ProjectRepairJob.RunAfterExportAsync(status, gameData, ExportHandler, Settings.ExportSettings, ExportJobRunner.Shared);
 		}
+	}
+
+	/// <summary>
+	/// Repairs the scripts of a project that was exported from the loaded game.
+	/// </summary>
+	/// <param name="path">The folder of the export.</param>
+	/// <param name="useUnity">Whether somebody agreed that Unity opens a copy of the scripts at the end.</param>
+	/// <param name="editorPath">The folder of the Unity editor, null to use the one from the settings or an installed one, or an empty text to use an installed one.</param>
+	public static async Task RepairProject(string path, bool useUnity, string? editorPath)
+	{
+		ProjectRepairOptions options = new(path, editorPath ?? Settings.ExportSettings.UnityEditorPath, useUnity);
+		await ProjectRepairJob.RunAsync(GameData, ExportHandler, options, ExportJobRunner.Shared);
 	}
 
 	public static async Task ExportPrimaryContent(string path)

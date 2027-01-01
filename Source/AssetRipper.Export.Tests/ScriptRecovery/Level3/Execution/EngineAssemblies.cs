@@ -94,7 +94,7 @@ internal sealed class EngineAssemblies(EngineRewriter rewriter, string folder)
 	/// <summary>
 	/// The types of an assembly without those that this runtime cannot load, such as a structure with references between its numbers.
 	/// </summary>
-	private static IEnumerable<Type> GetTypes(Assembly assembly)
+	public static IEnumerable<Type> GetTypes(Assembly assembly)
 	{
 		try
 		{
@@ -122,6 +122,10 @@ internal sealed class EngineAssemblies(EngineRewriter rewriter, string folder)
 		if (Listener is { } listener && Environment.CurrentManagedThreadId == thread)
 		{
 			return listener.Invoke(name, arguments, result);
+		}
+		if (name is "Object::CurrentThreadIsMainThread")
+		{
+			return true;
 		}
 		if (result == typeof(IntPtr))
 		{

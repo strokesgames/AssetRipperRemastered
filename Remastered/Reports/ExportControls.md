@@ -55,6 +55,7 @@ All four return the job status as JSON with `Cache-Control: no-store`. A request
 | `message` | The outcome of a finished job, including how many collections could not be exported and where its files are when they could not be moved into place |
 | `skipped_count` | The number of things that the export left out or changed so far, which includes the failed collections. See [What is left out](#what-is-left-out) |
 | `skipped` | One sentence for each of the first 20 of them, with the file and the reason, or `null` if there are none. The log has all of them |
+| `repair` | How a [repair of a project](ProjectRepair.md) ended, for example `Compiles`, and `null` for all other jobs. A repair is a job of its own with the same controls |
 
 `Pausing` means a pause was requested and the export is still writing its current collection; `Paused` means it has stopped. `Finalizing` means the export is complete and its folder is being moved into place; it can no longer be paused or cancelled.
 

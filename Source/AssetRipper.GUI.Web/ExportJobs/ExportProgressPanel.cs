@@ -22,10 +22,13 @@ public static class ExportProgressPanel
 			{
 				using (new P(writer).WithClass("mb-2").End())
 				{
-					new Span(writer).WithCustomAttribute("v-if", "!export_job_seen").Close(Localization.ExportStarting);
+					new Span(writer).WithCustomAttribute("v-if", "!export_job_seen && repair_submitted").Close(Localization.RepairStarting);
+					new Span(writer).WithCustomAttribute("v-else-if", "!export_job_seen").Close(Localization.ExportStarting);
 					new Span(writer).WithCustomAttribute("v-else-if", "export_status.state === 'Pausing'").Close(Localization.ExportPausing);
 					new Span(writer).WithCustomAttribute("v-else-if", "export_status.state === 'Paused'").Close(Localization.ExportPaused);
 					new Span(writer).WithCustomAttribute("v-else-if", "export_status.state === 'Cancelling'").Close(Localization.ExportCancelling);
+					// The message below says how a repair ended. The texts for exports would say that the export failed or was cancelled.
+					new Span(writer).WithCustomAttribute("v-else-if", "export_status.repair").Close(Localization.RepairProject);
 					new Span(writer).WithCustomAttribute("v-else-if", "export_status.state === 'Cancelled'").Close(Localization.ExportCancelled);
 					new Span(writer).WithCustomAttribute("v-else-if", "export_status.state === 'Failed'").Close(Localization.ExportFailed);
 					new Span(writer).WithCustomAttribute("v-else-if", "export_status.state === 'Succeeded' && export_status.failed > 0").Close(Localization.ExportIncomplete);
@@ -52,6 +55,9 @@ public static class ExportProgressPanel
 				}
 
 				new P(writer).WithClass("mb-2 text-break").WithCustomAttribute("v-if", "export_job_seen && export_status.message").Close("{{ export_status.message }}");
+
+				new P(writer).WithClass("mb-2 text-break").WithCustomAttribute("v-if", "export_job_seen && export_status.repair && export_status.repair !== 'NotRun'")
+					.Close(string.Format(Localization.RepairReportPath, "{{ export_status.destination }}/AuxiliaryFiles/ProjectRepair/RepairReport.md"));
 
 				SkippedItemList.WriteForExport(writer);
 

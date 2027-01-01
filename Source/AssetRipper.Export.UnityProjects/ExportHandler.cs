@@ -2,6 +2,7 @@
 using AssetRipper.Export.Configuration;
 using AssetRipper.Export.UnityProjects.PathIdMapping;
 using AssetRipper.Export.UnityProjects.Project;
+using AssetRipper.Export.UnityProjects.ProjectRepair;
 using AssetRipper.Export.UnityProjects.Scripts;
 using AssetRipper.Import.Configuration;
 using AssetRipper.Import.Logging;
@@ -75,6 +76,10 @@ public class ExportHandler
 		// Assembly processors
 		yield return new AttributePolyfillGenerator();
 		yield return new MonoExplicitPropertyRepairProcessor();
+		foreach (IAssetProcessor processor in SourceFixProcessors.BeforeObfuscationRepair(Settings))
+		{
+			yield return processor;
+		}
 		yield return new ObfuscationRepairProcessor();
 		yield return new ForwardingAssemblyGenerator();
 		if (Settings.ImportSettings.ScriptContentLevel == ScriptContentLevel.Level1)
@@ -93,6 +98,14 @@ public class ExportHandler
 		}
 		yield return new NullRefReturnProcessor(Settings.ImportSettings.ScriptContentLevel);
 		yield return new UnmanagedConstraintRecoveryProcessor();
+		foreach (IAssetProcessor processor in SourceFixProcessors.AfterRecovery(Settings))
+		{
+			yield return processor;
+		}
+		foreach (IAssetProcessor processor in LibraryFixProcessors.AfterRecovery(Settings))
+		{
+			yield return processor;
+		}
 		if (Settings.ProcessingSettings.RemoveNullableAttributes)
 		{
 			yield return new NullableRemovalProcessor();
@@ -159,12 +172,9 @@ public class ExportHandler
 			// Package restoration redirects MonoScript pointers, and shells change how scripts are decompiled.
 			ExportSteps.PrepareScriptRecovery(gameData, () =>
 			{
-				ScriptRecoveryContext recovery = ScriptRecoveryContext.Get(gameData, Settings);
-				HashSet<string>? shelled = recovery.ShellReport?.Assemblies.Where(a => a.Shelled).Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
-				HashSet<string>? compiled = recovery.ShellReport?.Assemblies.Where(a => a.KeptCompiled).Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
-				recoveryScriptExporter = new ScriptExporter(gameData.AssemblyManager, Settings, recovery.EnsurePackagePlan(Settings), shelled, compiled);
+				recoveryScriptExporter = CreateScriptExporter(gameData, Settings);
 				projectExporter.OverrideExporter<IMonoScript>(recoveryScriptExporter);
-				XrSettingsExport.Attach(projectExporter, gameData, recovery.EnsurePackagePlan(Settings));
+				XrSettingsExport.Attach(projectExporter, gameData, ScriptRecoveryContext.Get(gameData, Settings).EnsurePackagePlan(Settings));
 			});
 		}
 		BeforeExport(projectExporter);
@@ -197,6 +207,36 @@ public class ExportHandler
 				.Distinct()
 				.Select(v => v.ToString()));
 		}
+	}
+
+	/// <summary>
+	/// Creates the exporter that a project export uses for the scripts of a game.
+	/// </summary>
+	internal static ScriptExporter CreateScriptExporter(GameData gameData, FullConfiguration settings)
+	{
+		if (!ScriptRecoveryReportPostExporter.IsNeeded(settings))
+		{
+			return new ScriptExporter(gameData.AssemblyManager, settings);
+		}
+		ScriptRecoveryContext recovery = ScriptRecoveryContext.Get(gameData, settings);
+		HashSet<string>? shelled = recovery.ShellReport?.Assemblies.Where(a => a.Shelled).Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
+		HashSet<string>? compiled = recovery.ShellReport?.Assemblies.Where(a => a.KeptCompiled).Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
+		return new ScriptExporter(gameData.AssemblyManager, settings, recovery.EnsurePackagePlan(settings), shelled, compiled);
+	}
+
+	/// <summary>
+	/// Repairs the scripts of a project that was exported from this game with the same settings.
+	/// </summary>
+	/// <param name="gameData">The game, processed by this handler.</param>
+	/// <param name="options">The project and the editor.</param>
+	/// <param name="control">Pauses and cancels the repair and gets its progress, or null.</param>
+	/// <returns>What was done. A failure of the repair is a result too and not an exception.</returns>
+	/// <exception cref="OperationCanceledException">The repair was cancelled through <paramref name="control"/>.</exception>
+	public ProjectRepairResult RepairProject(GameData gameData, ProjectRepairOptions options, ExportControl? control = null)
+	{
+		// The language version of the scripts depends on the version of the project, which only an export sets.
+		Settings.SetProjectSettings(gameData.ProjectVersion);
+		return new ProjectRepairer(gameData, Settings).Repair(options, control);
 	}
 
 	protected virtual void BeforeExport(ProjectExporter projectExporter)
