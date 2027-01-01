@@ -24,6 +24,7 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.Reports;
 using AssetRipper.SourceGenerated.Classes.ClassID_115;
 using AssetRipper.Processing.Textures;
 using AssetRipper.Export.UnityProjects.Shaders.Decompilation;
+using AssetRipper.Export.UnityProjects.XrSettings;
 
 namespace AssetRipper.Export.UnityProjects;
 
@@ -163,6 +164,7 @@ public class ExportHandler
 				HashSet<string>? compiled = recovery.ShellReport?.Assemblies.Where(a => a.KeptCompiled).Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
 				recoveryScriptExporter = new ScriptExporter(gameData.AssemblyManager, Settings, recovery.EnsurePackagePlan(Settings), shelled, compiled);
 				projectExporter.OverrideExporter<IMonoScript>(recoveryScriptExporter);
+				XrSettingsExport.Attach(projectExporter, gameData, recovery.EnsurePackagePlan(Settings));
 			});
 		}
 		BeforeExport(projectExporter);

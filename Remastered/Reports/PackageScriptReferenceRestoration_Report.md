@@ -100,6 +100,30 @@ The version is then chosen by this evidence, strongest first:
 - The GUIDs are identical across these versions. For example, `TextMeshProUGUI` is `f4688fdb7df04437aeb418b961361dc5` in textmeshpro 3.0.6 and in ugui 2.0.0.
 - TMP *assets* (font assets, sprite assets, style sheets, settings) are separate from TMP *scripts*: the assets remain exported game assets, and only their script references change. For example, a font asset's `m_Script` points to the package's `TMP_FontAsset` script, so the asset opens with the real package's inspector.
 
+## VR settings
+
+A built VR game contains an `XRGeneralSettings`, which refers to an `XRManagerSettings`, which refers to the loaders (Oculus, OpenXR and others). As single files, which is how the game's assets are exported otherwise, they do not survive in a project that gets `com.unity.xr.management`:
+- When the project is opened, the package takes an `XRGeneralSettings` that is the main object of a file for an older format of the settings. It replaces the file with a new one and loses the reference to the manager, because that is the main object of another file. Nothing refers to the loaders any more.
+- A build takes its settings only from the new file, so it has no loader and starts without VR. Unity logs exceptions of the VR packages, but reports that the build succeeded.
+- The OpenXR plugin creates a new settings file with the default values. The controller profiles that the game uses are off in it.
+- A build leaves out the settings of the Oculus plugin, because the editor build settings do not name them.
+
+So when that package is restored, the settings are exported in its current format:
+- `Assets/XR/XRGeneralSettingsPerBuildTarget.asset` has the settings and the manager as objects of one file, for the platform of the game. The main object is an `XRGeneralSettingsPerBuildTarget`. This class is in the editor assembly of the package, so a game never has it. The GUID of its script was read from the package. It is the same in all 13 versions that were read, from 4.0.1 to 4.6.1, and in `com.unity.xr.foundation` 7.0.0, which has the scripts since Unity 7. That one saves the platforms in another way, but it still reads the format that is written here and converts it. Version 4.7.0 (Unity 6000.6) was not read. It lies between the two and is treated like them.
+- `Assets/XR/Settings/OpenXR Package Settings.asset` has the settings of OpenXR with all their features in the same way, when `com.unity.xr.openxr` is restored too (14 versions read, from 1.3.1 to 1.19.0).
+- `ProjectSettings/EditorBuildSettings.asset` names both files and the settings of the Oculus plugin.
+- Everything that refers to the settings or the manager points to the new file: scripts, scenes and the preloaded assets in the project settings. There is no second copy.
+- When a game has the settings of another platform too, because a script refers to them, they are objects of the same file. As a file of their own they would be replaced as well.
+
+Each package is handled on its own. Some games create their loaders in code and have no `XRGeneralSettings`, but settings of the Oculus plugin. Those are named in the editor build settings too.
+
+Limits:
+- Only the platform of the game gets settings. For another platform, choose the loader in Project Settings > XR Plug-in Management.
+- With another version of the package, on a platform that AssetRipper does not know a build target group for (such as PlayStation 5 and visionOS), or when a game has several settings and its player settings do not say which one it uses, they are exported as in the game, and the log has a warning.
+- An Android project still needs a few player settings before it can be built, because a game does not contain them: the scripting backend IL2CPP, the architecture ARM64, the minimum API level and the graphics APIs. With the loader in place OpenXR checks them, stops the build and lists them in Project Settings > XR Plug-in Management > Project Validation.
+- Without Restore Package Script References nothing changes. The project then has the game's own runtime assemblies. Their editor part does not exist, so nothing replaces the settings, and the preloaded assets of the project settings still name them. But the native libraries of the VR plugins come with the packages and are not exported, so a build of such a project cannot start VR. When the packages are added to it by hand, the game's copies of their assemblies have to be deleted. The settings lose their scripts with them, and the loader has to be chosen again. Use Restore Package Script References for VR games.
+- A `.unitypackage` has no project settings, so the settings of the Oculus plugin are not named after importing one. Its VR settings files have the paths that the packages use, so a project that already uses VR has files with the same names. Leave them out in the import window of such a project. This was not tried.
+
 ## Report
 
 The "Packages" section of `AuxiliaryFiles/ScriptRecovery/ScriptRecoveryReport.md` lists every package with:

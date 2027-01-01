@@ -28,6 +28,7 @@ Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own 
 
 - Unity 6 games keep the baked lighting of their scenes: lightmaps, light probes and reflection probes are connected again. Every scene pointed to an empty built-in asset, in all games made with Unity 2023.2 or newer. See [BakedLighting.md](Remastered/Reports/BakedLighting.md).
 - Baked reflection probes have their textures, in all Unity versions.
+- With Restore Package Script References, projects of VR games keep their VR loaders when they are opened. XR Plug-in Management replaced the exported settings and lost the loaders, so a build of the project had no VR. The settings of OpenXR (such as the controller profiles) and of the Oculus plugin are kept too. See [PackageScriptReferenceRestoration_Report.md](Remastered/Reports/PackageScriptReferenceRestoration_Report.md#vr-settings).
 - 128-bit hashes in exported files have their bytes in the right order.
 - With Lightmap Texture Export Format Exr, direction maps and shadow masks are no longer damaged. They follow the Image Export Format now. Baked reflections that are saved as EXR files are blurred on rough surfaces like in the game.
 - Unity 6000.6 and newer: sprites that only a sprite atlas uses are exported, and exported atlases contain their sprites.

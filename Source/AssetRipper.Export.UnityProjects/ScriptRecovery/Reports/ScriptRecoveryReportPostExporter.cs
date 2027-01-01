@@ -3,6 +3,7 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.JustMakeItCompile;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Level3;
 using AssetRipper.Export.UnityProjects.ScriptRecovery.Packages;
 using AssetRipper.Export.UnityProjects.Scripts;
+using AssetRipper.Export.UnityProjects.XrSettings;
 using AssetRipper.Import.Configuration;
 using AssetRipper.Import.Logging;
 using AssetRipper.Import.Structure.Assembly;
@@ -64,7 +65,7 @@ public sealed class ScriptRecoveryReportPostExporter : IPostExporter
 			settings.ProjectRootPath,
 			guid => plan.TryGetScriptByGuid(UnityGuid.Parse(guid), out var script)
 				? (script.Package, string.IsNullOrEmpty(script.Namespace) ? script.Class : $"{script.Namespace}.{script.Class}")
-				: null,
+				: PerBuildTargetFormat.FindScript(UnityGuid.Parse(guid)),
 			builtIn,
 			guid => exportedGuids.TryGetValue(guid, out string? description) ? description : null);
 
