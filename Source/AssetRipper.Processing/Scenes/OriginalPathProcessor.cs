@@ -92,16 +92,10 @@ public sealed class OriginalPathProcessor : IAssetProcessor
 		}
 	}
 
-	/// <summary>
-	/// Sets the original path of an asset in a Resources folder.
-	/// </summary>
-	/// <remarks>
-	/// Unity stores resource paths without the file extension, so a period in the last segment is part of the asset's name:
-	/// "Sample.creature.txt" is stored as "sample.creature".
-	/// </remarks>
 	private static void SetResourcePath(IUnityObjectBase asset, string resourcePath)
 	{
-		asset.OriginalPath = resourcePath;
+		asset.OriginalDirectory = Path.GetDirectoryName(resourcePath);
+		// ResourceManager paths omit the original extension, even when the asset name contains periods.
 		asset.OriginalName = Path.GetFileName(resourcePath);
 		asset.OriginalExtension = null;
 	}
