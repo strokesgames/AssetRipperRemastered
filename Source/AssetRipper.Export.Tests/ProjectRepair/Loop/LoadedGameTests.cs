@@ -121,10 +121,15 @@ internal class LoadedGameTests
 	{
 		SmallGame game = await SmallGame.Export(Source);
 		// A game has its class library with it. This one was compiled with the .NET of this computer.
-		foreach (string library in (string[])["System.Private.CoreLib.dll", "System.Runtime.dll"])
+		RuntimeContext context = game.Data.AssemblyManager.RuntimeContext!;
+		foreach (string library in (string[])["System.Private.CoreLib", "System.Runtime"])
 		{
-			string path = Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!, library);
-			game.Data.AssemblyManager.RuntimeContext!.AddAssembly(AssemblyDefinition.FromFile(path, createRuntimeContext: false));
+			// When .NET is installed in its usual folder, the export has found them there already.
+			if (context.GetLoadedAssemblies().All(assembly => assembly.Name != library))
+			{
+				string path = Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!, $"{library}.dll");
+				context.AddAssembly(AssemblyDefinition.FromFile(path, createRuntimeContext: false));
+			}
 		}
 		SavedMembers saved = new(game.Data);
 		using TemporaryFolder folder = new();

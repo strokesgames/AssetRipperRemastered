@@ -14,10 +14,12 @@ internal class ChildProcessesTests
 	public async Task AChildIsEndedAfterItsParentIsOver()
 	{
 		using RepairFolder folder = new();
+		string started = Path.Combine(folder.EditorPath, "started");
 		using ToolProcess other = StartProgram(folder, "other", new TestProgram().Hang());
-		using ToolProcess program = StartProgram(folder, "program", new TestProgram().Pause().StartChild().Pause());
+		using ToolProcess program = StartProgram(folder, "program", new TestProgram().Pause().StartChild().CreateFile(started).Pause());
 		using ChildProcesses children = new(program.Id);
-		await WaitFor(() => HasChild(children));
+		// Outside of Windows, the pause has the name of the child.
+		await WaitFor(() => File.Exists(started) && HasChild(children));
 		await Assert.That(program.WaitForExit(Limit)).IsTrue();
 
 		children.Update();
@@ -36,9 +38,10 @@ internal class ChildProcessesTests
 	public async Task OnlyTheChildWithTheNameIsEnded()
 	{
 		using RepairFolder folder = new();
-		using ToolProcess program = StartProgram(folder, "program", new TestProgram().Pause().StartChild().Work());
+		string started = Path.Combine(folder.EditorPath, "started");
+		using ToolProcess program = StartProgram(folder, "program", new TestProgram().Pause().StartChild().CreateFile(started).Work());
 		using ChildProcesses children = new(program.Id);
-		await WaitFor(() => HasChild(children));
+		await WaitFor(() => File.Exists(started) && HasChild(children));
 
 		int wrongName = children.End("adb");
 		int rightName = children.End(ChildName);
