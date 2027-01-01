@@ -19,7 +19,7 @@ Only the format in the game counts:
 - Textures, cubemaps, texture arrays, cubemap arrays and 3D textures are covered.
 - RGBM and doubleLDR lightmaps are not HDR textures. They are 8-bit images that a shader unpacks, so they are exported like before.
 - If the texture would be an EXR or HDR file anyway, because of the Image Export Format or because the original file was one and "Prefer Original Texture Extension" is on, it stays that. Both hold values above 1.
-- Lightmaps that belong to a scene follow the Lightmap Texture Export Format in the Unity project export. Yaml, the default, keeps every value. With Image, HDR lightmaps become EXR files if the setting is on.
+- Lightmaps that belong to a scene follow the Lightmap Texture Export Format in the Unity project export. Yaml, the default, keeps every value. With Image, HDR lightmaps become EXR files if the setting is on. With Exr, only HDR lightmaps are EXR files. Direction maps, shadow masks and packed lightmaps are 8-bit data and follow the Image Export Format, because an EXR file changed their numbers and lost their alpha.
 - The preview in the web interface is still a PNG. Models still contain PNG textures, because glTF only knows PNG and JPEG.
 
 ## The files
@@ -60,4 +60,4 @@ An HDR texture that is saved as EXR or HDR gets these import settings:
 - An HDR texture whose decoded pixels take more than 2 GB is not exported, for example a BC6H cubemap with 8192 pixels per side.
 - Unity imports cubemaps with 16-bit colors. In a Gamma project, a cubemap can not be brighter than 154.6 after the import, whatever the file has.
 - Negative numbers in textures of a Gamma game become 0 when Unity imports the file. Its import never gives a negative number in a Gamma project.
-- Unity makes new mipmaps on import. The mipmaps of a reflection probe are blurred for rough surfaces, and an imported cubemap does not get that unless Convolution Type is set to Specular (Glossy Reflection). This is the same for PNG files.
+- Unity makes new mipmaps on import. The mipmaps of a reflection probe are blurred for rough surfaces, and an imported cubemap does not get that unless Convolution Type is set to Specular (Glossy Reflection). The export sets it for EXR files of the reflections that were baked for a scene, see [BakedLighting.md](BakedLighting.md). Other cubemaps keep plain mipmaps, because the build does not say how they were made.

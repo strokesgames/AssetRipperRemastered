@@ -76,7 +76,7 @@ internal class ExportHdrTexturesAsExrTests
 	/// Lightmaps have a file format setting of their own, and the native Unity format keeps every value already.
 	/// </summary>
 	[Test]
-	[Arguments(LightmapTextureExportFormat.Exr, false, "Bright.exr", "Packed.exr")]
+	[Arguments(LightmapTextureExportFormat.Exr, false, "Bright.exr", "Packed.tga")]
 	[Arguments(LightmapTextureExportFormat.Image, true, "Bright.exr", "Packed.tga")]
 	[Arguments(LightmapTextureExportFormat.Image, false, "Bright.tga", "Packed.tga")]
 	[Arguments(LightmapTextureExportFormat.Yaml, true, "Bright.texture2D", "Packed.texture2D")]

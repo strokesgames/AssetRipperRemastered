@@ -99,6 +99,14 @@ internal sealed class HdrTestGame
 	}
 
 	/// <summary>
+	/// Make a cubemap the baked reflection of a scene.
+	/// </summary>
+	public void SetBakedReflection(ICubemap cubemap)
+	{
+		collection.CreateLightingDataAsset().BakedReflectionProbeCubemapsP.Add(cubemap);
+	}
+
+	/// <summary>
 	/// Add PlayerSettings with the color space of the game. Without this call, the game has no PlayerSettings.
 	/// </summary>
 	public void SetColorSpace(ColorSpace colorSpace)

@@ -11,13 +11,24 @@ namespace AssetRipper.Export.UnityProjects.Textures;
 
 public class LightmapTextureAssetExporter : BinaryAssetExporter
 {
+	/// <summary>
+	/// The file format of lightmaps with HDR colors.
+	/// </summary>
 	public ImageExportFormat ImageExportFormat { get; }
+	/// <summary>
+	/// The file format of everything else that a bake makes.
+	/// </summary>
+	/// <remarks>
+	/// Direction maps, shadow masks and packed lightmaps are 8-bit data. An EXR file of them has other numbers, and Unity drops their alpha.
+	/// </remarks>
+	public ImageExportFormat DataExportFormat { get; }
 	public bool PreferOriginalTextureExtension { get; }
 	public bool ExportHdrTexturesAsExr { get; }
 
-	public LightmapTextureAssetExporter(ImageExportFormat imageExportFormat, bool preferOriginalTextureExtension, bool exportHdrTexturesAsExr)
+	public LightmapTextureAssetExporter(ImageExportFormat imageExportFormat, ImageExportFormat dataExportFormat, bool preferOriginalTextureExtension, bool exportHdrTexturesAsExr)
 	{
 		ImageExportFormat = imageExportFormat;
+		DataExportFormat = dataExportFormat;
 		PreferOriginalTextureExtension = preferOriginalTextureExtension;
 		ExportHdrTexturesAsExr = exportHdrTexturesAsExr;
 	}
@@ -45,7 +56,7 @@ public class LightmapTextureAssetExporter : BinaryAssetExporter
 			return false;
 		}
 
-		ImageExportFormat format = texture.GetTextureExportFormat(PreferOriginalTextureExtension, ImageExportFormat, ExportHdrTexturesAsExr);
+		ImageExportFormat format = GetTextureExportFormat(texture);
 		if (TextureConverter.TryConvertToBitmap(texture, format, out DirectBitmap bitmap))
 		{
 			using Stream stream = fileSystem.File.Create(path);
@@ -59,18 +70,28 @@ public class LightmapTextureAssetExporter : BinaryAssetExporter
 		}
 	}
 
+	private ImageExportFormat GetPreferredFormat(IUnityObjectBase asset)
+	{
+		return asset is ITexture2D texture && texture.IsHdr() ? ImageExportFormat : DataExportFormat;
+	}
+
+	private ImageExportFormat GetTextureExportFormat(IUnityObjectBase asset)
+	{
+		return asset.GetTextureExportFormat(PreferOriginalTextureExtension, GetPreferredFormat(asset), ExportHdrTexturesAsExr);
+	}
+
 	private sealed class LightmapExportCollection(LightmapTextureAssetExporter exporter, ITexture2D lightmap) : AssetExportCollection<ITexture2D>(exporter, lightmap)
 	{
 		private new LightmapTextureAssetExporter AssetExporter => (LightmapTextureAssetExporter)base.AssetExporter;
 		protected override string GetExportExtension(IUnityObjectBase asset)
 		{
-			return asset.GetTextureExtension(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat, AssetExporter.ExportHdrTexturesAsExr);
+			return asset.GetTextureExtension(AssetExporter.PreferOriginalTextureExtension, AssetExporter.GetPreferredFormat(asset), AssetExporter.ExportHdrTexturesAsExr);
 		}
 
 		protected override IUnityObjectBase CreateImporter(IExportContainer container)
 		{
 			ITextureImporter importer = ImporterFactory.GenerateTextureImporter(container, Asset);
-			HdrImporterSettings.Apply(importer, Asset, Asset.GetTextureExportFormat(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat, AssetExporter.ExportHdrTexturesAsExr));
+			HdrImporterSettings.Apply(importer, Asset, AssetExporter.GetTextureExportFormat(Asset));
 			return importer;
 		}
 	}

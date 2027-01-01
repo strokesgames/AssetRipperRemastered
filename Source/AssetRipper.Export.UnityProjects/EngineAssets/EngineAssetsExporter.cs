@@ -119,7 +119,7 @@ public class EngineAssetsExporter : IAssetExporter
 				return true;
 			}
 		}
-		else if (Cache.Contains(asset, out long exportID, out UnityGuid guid, out _))
+		else if (EngineAssetCandidate.IsAllowed(asset, Cache) && Cache.Contains(asset, out long exportID, out UnityGuid guid, out _))
 		{
 			exportCollection = new SingleRedirectExportCollection(asset, exportID, guid, AssetType.Internal);
 			return true;

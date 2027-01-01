@@ -210,7 +210,7 @@ internal class HdrTextureExportTests
 
 		await Assert.That(new ExrImage(project.ReadBytes("Bright.exr"))[0, 0].R).IsEqualTo(HdrTestGame.DecodeBc6h(HdrTestGame.Bright));
 		await Assert.That(project.ReadText("Bright.exr.meta")).Contains("\n  textureType: 6\n");
-		await Assert.That(project.ReadText("Packed.exr.meta")).Contains("\n  textureType: 0\n");
+		await Assert.That(project.ReadText("Packed.tga.meta")).Contains("\n  textureType: 0\n");
 	}
 
 	[Test]

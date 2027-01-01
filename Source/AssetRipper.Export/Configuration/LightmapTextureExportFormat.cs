@@ -3,7 +3,7 @@
 public enum LightmapTextureExportFormat
 {
 	/// <summary>
-	/// Use <see cref="ImageExportFormat.Exr"/>
+	/// Use <see cref="ImageExportFormat.Exr"/> for lightmaps with HDR colors and <see cref="ExportSettings.ImageExportFormat"/> for the others
 	/// </summary>
 	Exr,
 	/// <summary>

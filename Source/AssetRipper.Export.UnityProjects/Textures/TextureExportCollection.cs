@@ -40,7 +40,9 @@ public class TextureExportCollection : AssetsExportCollection<ITexture2D>
 		if (m_convert)
 		{
 			ITextureImporter importer = ImporterFactory.GenerateTextureImporter(container, texture);
-			HdrImporterSettings.Apply(importer, texture, texture.GetTextureExportFormat(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat, AssetExporter.ExportHdrTexturesAsExr));
+			ImageExportFormat format = texture.GetTextureExportFormat(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat, AssetExporter.ExportHdrTexturesAsExr);
+			HdrImporterSettings.Apply(importer, texture, format);
+			BakedReflectionImporterSettings.Apply(importer, texture, format);
 			AddSprites(container, importer, ((SpriteInformationObject?)Asset.MainAsset)!.Sprites);
 			return importer;
 		}

@@ -182,7 +182,7 @@
     "length": "Length",
     "licenses": "Licenses",
     "lightmap_texture_export_title": "Lightmap Texture Export Format",
-    "lightmap_texture_format_description": "This affects all exported lightmap textures.",
+    "lightmap_texture_format_description": "This affects all exported lightmap textures. With Exr, only lightmaps with HDR colors are saved as EXR files. Direction maps, shadow masks and packed lightmaps follow the Image Export Format.",
     "load": "Load",
     "loading_game_content_from": "Loading Game Content From {0}\n{1}",
     "loading_step_begin_scheme_processing": "Starting Scheme Processing",

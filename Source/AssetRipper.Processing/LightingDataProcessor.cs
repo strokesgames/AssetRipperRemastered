@@ -15,7 +15,6 @@ using AssetRipper.SourceGenerated.Classes.ClassID_218;
 using AssetRipper.SourceGenerated.Classes.ClassID_25;
 using AssetRipper.SourceGenerated.Classes.ClassID_258;
 using AssetRipper.SourceGenerated.Classes.ClassID_28;
-using AssetRipper.SourceGenerated.Classes.ClassID_33;
 using AssetRipper.SourceGenerated.Classes.ClassID_850595691;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Subclasses.LightmapData;
@@ -86,6 +85,7 @@ public class LightingDataProcessor : IAssetProcessor
 
 			SetEnlightenSceneMapping(lightingDataAsset, lightmapSettings, converter);
 			SetBakedAmbientProbes(lightingDataAsset, renderSettings);
+			BakedReflectionProbes.Add(lightingDataAsset, scene);
 			AddSkyboxReflection(lightingDataAsset, renderSettings);
 			SetLightmaps(lightingDataAsset, lightmapSettings.Lightmaps, converter);
 			SetScene(lightingDataAsset, scene, processedCollection);
@@ -147,7 +147,11 @@ public class LightingDataProcessor : IAssetProcessor
 
 			rendererData.LightmapST.CopyValues(renderer.LightmapTilingOffset_C25);
 			rendererData.LightmapSTDynamic.CopyValues(renderer.LightmapTilingOffsetDynamic_C25);
-			rendererData.UvMesh.SetAsset(lightingDataAsset.Collection, renderer.GameObject_C25P?.TryGetComponent<IMeshFilter>()?.MeshP);
+			rendererData.UvMesh.SetAsset(lightingDataAsset.Collection, RealtimeLightmapMesh.Find(renderer));
+
+			//Only a terrain has its own values here. This is what Unity writes for everything else.
+			rendererData.TerrainDynamicUVST.SetValues(1, 1, 0, 0);
+			rendererData.TerrainChunkDynamicUVST.SetValues(1, 1, 0, 0);
 		}
 		else
 		{
@@ -400,6 +404,10 @@ public class LightingDataProcessor : IAssetProcessor
 		header.Version = bundleVersion;
 		header.UnityWebBundleVersion = "5.x.x";
 		header.UnityWebMinimumRevision = version.ToString();
+		if (bundleVersion >= BundleVersion.BF_LargeFilesSupport)
+		{
+			EmptyEnlightenBundle.SetBlocksInfo(header);
+		}
 
 		using MemoryStream stream = new();
 		bundle.Write(stream);
