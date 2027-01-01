@@ -77,15 +77,12 @@ The difference is the core library. `System.Private.CoreLib` is loaded first and
 - **Generation 27** is read with AssetRipper's layout, but no file of this generation has been examined.
 - **Data components** are not supported. Their tables are read, but the exported GameObjects do not reference their data components, and a warning names each file that has them. No examined file has any.
 - **Type tree blob version 34** is read like version 33. No file with it has been examined.
-- **Asset bundles and type tree stores.** No Unity 7 UnityFS bundle, `.typetreedata` store or content directory was available, so bundle versions written by Unity 7 are not known to be supported.
-- **Engine classes whose release layout changed in Unity 7.** Player builds have no type trees, so these classes are read with the newest known layout (6000.7.0a3) and fail. They become unreadable objects, as any layout mismatch does:
-  - Shader: `Binding` gains `m_ExtraData`, several parameter structures change and `SerializedSubShader` gains a version field.
-  - ComputeShader: new resource and binding layouts. In the examined build this only affects the shaders in the default resources, which are logged as warnings.
+- **Asset bundles and type tree stores.** The asset bundles of one small test project (sprite atlases, textures, materials and shaders, built with 7000.0.0a23) load and export without errors. No `.typetreedata` store or content directory was available.
+- **Engine classes whose release layout changed in Unity 7.** Player builds have no type trees, so these classes are read with the newest known layout (6000.7.0a4) and fail. They become unreadable objects, as any layout mismatch does:
   - AnimationClip: version 10 stores `m_MuscleClip` as a relocatable binary blob whose format is unknown.
-  - GraphicsSettings: two compute shader references are inserted in the middle and an integer is appended.
   - PlayerSettings and UnityConnectSettings: many changed fields, some with unknown names.
-  - MeshRenderer has 4 extra trailing bytes, which are zero and already tolerated.
-  New layouts for these classes need a type tree package that covers Unity 7.
+  - Tilemap with tiles, AvatarMask and GraphicsStateCollection: new structures, not handled yet.
+  New layouts for these classes need a type tree package that covers Unity 7. Shaders, compute shaders, renderers, joints, reflection probes and video players changed too, but they are read, see [Unity6000_6Support.md](Unity6000_6Support.md).
 - **Linux and macOS CoreCLR players** are not detected, and **Unity 7 IL2CPP** games (the only Android backend) are untested: they use the .NET 10 class library and probably a new metadata version that Cpp2IL may not support. The core library rule above already covers their `System.Private.CoreLib`.
 - **Restore Package Script References** has no Unity 7 knowledge yet. Unity 7 ships many packages with the editor at versions such as `7.0.0` (uGUI, Timeline, Input System), Unity.Burst, Unity.Collections and Unity.Mathematics are facades now, and the package script index was built from Unity 6 packages.
 
@@ -106,7 +103,7 @@ On the corpus project built with 7000.0.0a23 for Windows (CoreCLR, 262 assemblie
 - The explicit test passes.
 - With default settings, the import detects the CoreCLR player and loads its 262 assemblies. The export takes about 15 seconds and writes 222 files besides `.meta` files: 113 `.asset`, 19 textures, 7 materials, 2 prefabs, the 2 scenes under their original paths, an animator controller, a timeline, 17 decompiled scripts of `Assembly-CSharp` and 53 plugin assemblies. No class library, scripting runtime or engine module assembly is exported. The manifest has 41 modules and no VR module.
 - With the Decompiled script export mode, 53 assemblies are decompiled into 2,704 scripts, none of them from the class library.
-- The objects left unreadable are the 4 Shaders, the AnimationClip, PlayerSettings, GraphicsSettings and UnityConnectSettings of the player, and 7 ComputeShaders of the default resources (warnings), all listed under Known limitations.
+- The objects left unreadable are the AnimationClip, PlayerSettings and UnityConnectSettings of the player, all listed under Known limitations.
 - Beyond the build, 35 serialized files written by Unity 7 (the project's Library, the editor's resources and built-in package samples) parse: 792 type trees, 790 of them version 35 blobs with shared subtrees, all with sequential node indices after expansion. Written back, every file's metadata has its original size and ends with the same data component tables and user information; 12 files are identical byte for byte, and the others differ only where the writer lays out object data anew, as it does for the generation 23 and 26 files in the same set.
 
 ### Import into Unity 7

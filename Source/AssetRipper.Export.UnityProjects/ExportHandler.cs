@@ -116,6 +116,8 @@ public class ExportHandler
 		}
 		yield return new LightingDataProcessor();//Needs to be after static mesh separation
 		yield return new PrefabProcessor();
+		yield return new PackedSpriteProcessor();
+		yield return new SharedSpriteProcessor(Settings.ExportSettings.SpriteExportMode is not SpriteExportMode.Yaml);
 		yield return new SpriteProcessor();
 		yield return new ScriptableObjectProcessor();
 	}

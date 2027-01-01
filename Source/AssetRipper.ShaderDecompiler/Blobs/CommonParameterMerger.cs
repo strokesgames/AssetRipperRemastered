@@ -45,6 +45,10 @@ internal static class CommonParameterMerger
 		{
 			return result;
 		}
+		if (common.Has_SpecializationConstantParams() && common.SpecializationConstantParams.Count > 0)
+		{
+			throw ShaderBindingParameterReader.CreateSpecializationConstantException(common.SpecializationConstantParams.Count);
+		}
 
 		foreach (IConstantBuffer commonBuffer in common.ConstantBuffers)
 		{
@@ -71,7 +75,7 @@ internal static class CommonParameterMerger
 			string name = Resolve(nameTable, binding.NameIndex);
 			if (!result.ConstantBufferBindings.Any(b => string.Equals(b.Name, name, StringComparison.Ordinal)))
 			{
-				result.ConstantBufferBindings.Add(new BufferBinding(name, binding.Index, binding.ArraySize));
+				result.ConstantBufferBindings.Add(new BufferBinding(name, SerializedBindings.GetIndex(binding), binding.ArraySize));
 			}
 		}
 
@@ -80,7 +84,7 @@ internal static class CommonParameterMerger
 			string name = Resolve(nameTable, texture.NameIndex);
 			if (!result.Textures.Any(t => string.Equals(t.Name, name, StringComparison.Ordinal)))
 			{
-				result.Textures.Add(new TextureParameter(name, texture.Index, texture.SamplerIndex, texture.MultiSampled, texture.Dim));
+				result.Textures.Add(new TextureParameter(name, SerializedBindings.GetIndex(texture), SerializedBindings.GetSamplerIndex(texture), texture.MultiSampled, texture.Dim));
 			}
 		}
 
@@ -99,7 +103,7 @@ internal static class CommonParameterMerger
 			string name = Resolve(nameTable, buffer.NameIndex);
 			if (!result.Buffers.Any(b => string.Equals(b.Name, name, StringComparison.Ordinal)))
 			{
-				result.Buffers.Add(new BufferBinding(name, buffer.Index, buffer.ArraySize));
+				result.Buffers.Add(new BufferBinding(name, SerializedBindings.GetIndex(buffer), buffer.ArraySize));
 			}
 		}
 		foreach (IUAVParameter view in common.UAVParams)
@@ -107,14 +111,15 @@ internal static class CommonParameterMerger
 			string name = Resolve(nameTable, view.NameIndex);
 			if (!result.Uavs.Any(u => string.Equals(u.Name, name, StringComparison.Ordinal)))
 			{
-				result.Uavs.Add(new UavParameter(name, view.Index, view.OriginalIndex));
+				result.Uavs.Add(new UavParameter(name, SerializedBindings.GetIndex(view), SerializedBindings.GetOriginalIndex(view)));
 			}
 		}
 		foreach (ISamplerParameter sampler in common.Samplers)
 		{
-			if (!result.Samplers.Any(s => s.BindPoint == sampler.BindPoint))
+			int bindPoint = SerializedBindings.GetBindPoint(sampler);
+			if (!result.Samplers.Any(s => s.BindPoint == bindPoint))
 			{
-				result.Samplers.Add(new SamplerParameter(sampler.Sampler, sampler.BindPoint));
+				result.Samplers.Add(new SamplerParameter(sampler.Sampler, bindPoint));
 			}
 		}
 	}

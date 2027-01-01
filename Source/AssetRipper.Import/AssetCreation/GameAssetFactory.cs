@@ -143,6 +143,11 @@ public sealed class GameAssetFactory : AssetFactoryBase
 			error = null;
 			return playerSettings;
 		}
+		if (Unity7Layout.TryRead(assetInfo, assetData, version, out IUnityObjectBase? unity7Asset))
+		{
+			error = null;
+			return unity7Asset;
+		}
 		IUnityObjectBase? asset = CreateAsset(assetInfo, version);
 		if (asset is null)
 		{

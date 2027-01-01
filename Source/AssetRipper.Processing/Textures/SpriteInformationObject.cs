@@ -4,6 +4,7 @@ using AssetRipper.Assets.Traversal;
 using AssetRipper.SourceGenerated.Classes.ClassID_213;
 using AssetRipper.SourceGenerated.Classes.ClassID_28;
 using AssetRipper.SourceGenerated.Classes.ClassID_687078895;
+using AssetRipper.SourceGenerated.Extensions;
 using System.Diagnostics;
 
 namespace AssetRipper.Processing.Textures;
@@ -84,10 +85,24 @@ public sealed class SpriteInformationObject : AssetGroup, INamed
 		}
 	}
 
+	/// <remarks>
+	/// More than one texture can have the same sprite or the same atlas. A sprite belongs to the texture it shows.
+	/// </remarks>
 	public override void SetMainAsset()
 	{
 		Debug.Assert(Texture.MainAsset is null);
-		base.SetMainAsset();
+		Texture.MainAsset = this;
+		foreach ((ISprite sprite, ISpriteAtlas? atlas) in dictionary)
+		{
+			if (sprite.MainAsset is null || sprite.TryGetTexture() == Texture)
+			{
+				sprite.MainAsset = this;
+			}
+			if (atlas is not null)
+			{
+				atlas.MainAsset = this;
+			}
+		}
 	}
 
 	public override string? OriginalPath { get => Texture.OriginalPath; set => Texture.OriginalPath = value; }

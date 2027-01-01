@@ -18,6 +18,11 @@ public class BaseManager : IAssemblyManager
 	protected readonly Dictionary<string, bool> m_validTypes = new();
 	private readonly Dictionary<FieldSerializer, Dictionary<ITypeDefOrRef, SerializableType>> monoTypeCache = new();
 
+	/// <summary>
+	/// The assemblies the player registers when it starts, or null when it does not say.
+	/// </summary>
+	public PlayerAssemblyList? PlayerAssemblies { get; set; }
+
 	private event Action<string> m_requestAssemblyCallback;
 	private readonly Dictionary<string, SerializableType> m_serializableTypes = new();
 

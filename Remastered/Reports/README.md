@@ -11,6 +11,7 @@ Design notes, specifications and validation reports for the features AssetRipper
 | [CharactersInGlbModels.md](CharactersInGlbModels.md) | Skeletons, skins, blend shapes and animations in the GLB files of Export Primary Content: what is exported, how to use the files in Blender, the log lines, the limits and the comparison with Unity. |
 | [ExportControls.md](ExportControls.md) | Pausing, resuming and cancelling exports, the staging folder that makes cancelling safe, and the HTTP API. |
 | [Unity7CoreClrSupport.md](Unity7CoreClrSupport.md) | Unity 7's new file formats, CoreCLR game detection and loading, the Unity 7 warning, and the re-import into Unity 7 (experimental). |
+| [Unity6000_6Support.md](Unity6000_6Support.md) | What Unity 6000.6 changed: sprite atlases without a list of their sprites, the new shader formats, assemblies that the editor provides, and how each one was checked. |
 | [Unity6PlayerSettings.md](Unity6PlayerSettings.md) | Reading PlayerSettings (ProjectSettings.asset) from Unity 6 players: the release-only field that the type trees lack, the iOS thermal settings in newer 6000.3 releases, and how the corrected layouts are chosen. |
 
 ## Project recovery

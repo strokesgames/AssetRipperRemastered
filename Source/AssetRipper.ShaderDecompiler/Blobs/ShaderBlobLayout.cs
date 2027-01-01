@@ -70,7 +70,30 @@ internal static class ShaderBlobLayout
 	}
 
 	/// <summary>
-	/// The blob version number Unity writes at the start of every sub-program entry.
+	/// The blob version of Unity 6000.6 players. Parameter entries store bindings, see <see cref="ShaderBindingParameterReader"/>.
+	/// </summary>
+	public const int BindingProgramVersion = 202605290;
+
+	/// <summary>
+	/// The blob version of Unity 7000.0.0a23 players. Parameter entries also have specialization constants.
+	/// </summary>
+	public const int SpecializationConstantProgramVersion = 202609280;
+
+	/// <summary>
+	/// Whether a blob version is one that this Unity version may write and whose layout is known.
+	/// </summary>
+	/// <remarks>
+	/// The number changed at least twice since Unity 6000.6, and not every release was available to see where. So the layout follows
+	/// the number in the blob there.
+	/// </remarks>
+	public static bool IsKnownProgramVersion(int blobVersion, UnityVersion version)
+	{
+		return blobVersion == GetExpectedProgramVersion(version)
+			|| (version.GreaterThanOrEquals(6000, 6) && blobVersion is (BindingProgramVersion or SpecializationConstantProgramVersion));
+	}
+
+	/// <summary>
+	/// The blob version number Unity writes at the start of every sub-program entry, until 6000.5.
 	/// </summary>
 	public static int GetExpectedProgramVersion(UnityVersion version)
 	{

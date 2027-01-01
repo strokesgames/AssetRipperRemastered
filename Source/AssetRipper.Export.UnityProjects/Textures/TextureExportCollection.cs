@@ -22,12 +22,13 @@ public class TextureExportCollection : AssetsExportCollection<ITexture2D>
 		: base(assetExporter, spriteInformationObject.Texture)
 	{
 		m_exportSprites = exportSprites;
+		m_sprites = exportSprites ? AtlasSpriteCoordinates.GetSpritesOfTexture(spriteInformationObject) : spriteInformationObject.Sprites;
 
-		if (exportSprites && spriteInformationObject.Sprites.Count > 0)
+		if (exportSprites && m_sprites.Count > 0)
 		{
-			foreach ((ISprite? sprite, ISpriteAtlas? _) in spriteInformationObject.Sprites)
+			foreach ((ISprite? sprite, ISpriteAtlas? _) in m_sprites)
 			{
-				Debug.Assert(sprite.TryGetTexture() == Asset);
+				AtlasSpriteCoordinates.ApplyDownscale(sprite);
 				AddAsset(sprite);
 			}
 		}
@@ -43,7 +44,7 @@ public class TextureExportCollection : AssetsExportCollection<ITexture2D>
 			ImageExportFormat format = texture.GetTextureExportFormat(AssetExporter.PreferOriginalTextureExtension, AssetExporter.ImageExportFormat, AssetExporter.ExportHdrTexturesAsExr);
 			HdrImporterSettings.Apply(importer, texture, format);
 			BakedReflectionImporterSettings.Apply(importer, texture, format);
-			AddSprites(container, importer, ((SpriteInformationObject?)Asset.MainAsset)!.Sprites);
+			AddSprites(container, importer, m_sprites);
 			return importer;
 		}
 		else
@@ -150,7 +151,7 @@ public class TextureExportCollection : AssetsExportCollection<ITexture2D>
 		{
 			KeyValuePair<ISprite, ISpriteAtlas?> kvp = textureSpriteInformation.First();
 			ISpriteMetaData smeta = SpriteMetaData.Create(kvp.Key.Collection.Version);
-			smeta.FillSpriteMetaData(kvp.Key, kvp.Value);
+			smeta.FillSpriteMetaData(kvp.Key, AtlasSpriteCoordinates.GetUnappliedAtlas(kvp.Key, kvp.Value));
 			importer.SpriteSheet.CopyFromSpriteMetaData(smeta);
 		}
 		else
@@ -160,7 +161,7 @@ public class TextureExportCollection : AssetsExportCollection<ITexture2D>
 			foreach (KeyValuePair<ISprite, ISpriteAtlas?> kvp in textureSpriteInformation)
 			{
 				ISpriteMetaData smeta = spriteSheetSprites.AddNew();
-				smeta.FillSpriteMetaData(kvp.Key, kvp.Value);
+				smeta.FillSpriteMetaData(kvp.Key, AtlasSpriteCoordinates.GetUnappliedAtlas(kvp.Key, kvp.Value));
 				if (smeta.Has_InternalID())
 				{
 					smeta.InternalID = GetExportID(container, kvp.Key);
@@ -209,6 +210,7 @@ public class TextureExportCollection : AssetsExportCollection<ITexture2D>
 	/// yet we still need the sprites to properly set other texture importer settings.
 	/// </summary>
 	private readonly bool m_exportSprites;
+	private readonly IReadOnlyDictionary<ISprite, ISpriteAtlas?> m_sprites;
 	private readonly bool m_convert = true;
 	private uint m_nextExportID = 0;
 }

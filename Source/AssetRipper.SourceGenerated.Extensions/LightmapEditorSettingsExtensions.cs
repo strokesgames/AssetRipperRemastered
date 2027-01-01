@@ -140,6 +140,7 @@ public static class LightmapEditorSettingsExtensions
 		settings.TextureCompression = true;
 		settings.TrainingDataDestination = "TrainingData";
 		settings.UseMipmapLimits = true;
+		settings.SetLightSamplingToDefault();
 	}
 
 	public static LightmapsMode GetLightmapsBakeMode(this ILightmapEditorSettings settings)

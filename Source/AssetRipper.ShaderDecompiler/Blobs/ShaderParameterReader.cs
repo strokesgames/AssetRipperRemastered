@@ -18,8 +18,8 @@ internal static class ShaderParameterReader
 	/// </summary>
 	public static ShaderParameters ReadParameterEntry(ShaderBlobReader reader, UnityVersion version)
 	{
-		ShaderSubProgramData.ReadAndCheckVersion(reader, version);
-		return Read(reader, version);
+		int blobVersion = ShaderSubProgramData.ReadAndCheckVersion(reader, version);
+		return blobVersion >= ShaderBlobLayout.BindingProgramVersion ? ShaderBindingParameterReader.Read(reader, blobVersion) : Read(reader, version);
 	}
 
 	/// <summary>

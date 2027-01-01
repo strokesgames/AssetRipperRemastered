@@ -174,7 +174,7 @@ internal static class ComputeShaderReader
 				layout = variant.ConstantBuffers[unchecked((int)kernel.CbVariantIndices[i])];
 			}
 			layout ??= variant.ConstantBuffers.FirstOrDefault(c => string.Equals(GetName(c), name, StringComparison.Ordinal));
-			parameters.ConstantBufferBindings.Add(new BufferBinding(name, binding.BindPoint, 0));
+			parameters.ConstantBufferBindings.Add(new BufferBinding(name, SerializedBindings.GetBindPoint(binding), 0));
 			if (layout is not null)
 			{
 				List<ConstantBufferParameter> members = [];
@@ -187,15 +187,16 @@ internal static class ComputeShaderReader
 		}
 		foreach (IComputeShaderResource texture in kernel.Textures)
 		{
-			parameters.Textures.Add(new TextureParameter(GetName(texture), texture.BindPoint, texture.Has_SamplerBindPoint() ? texture.SamplerBindPoint : -1, false, texture.Has_TexDimension() ? texture.TexDimension : 2));
+			parameters.Textures.Add(new TextureParameter(GetName(texture), SerializedBindings.GetBindPoint(texture), SerializedBindings.GetSamplerBindPoint(texture), false, texture.Has_TexDimension() ? texture.TexDimension : 2));
 		}
 		foreach (IComputeShaderResource buffer in kernel.InBuffers)
 		{
-			parameters.Buffers.Add(new BufferBinding(GetName(buffer), buffer.BindPoint, 0));
+			parameters.Buffers.Add(new BufferBinding(GetName(buffer), SerializedBindings.GetBindPoint(buffer), 0));
 		}
 		foreach (IComputeShaderResource view in kernel.OutBuffers)
 		{
-			parameters.Uavs.Add(new UavParameter(GetName(view), view.BindPoint, view.BindPoint));
+			int register = SerializedBindings.GetBindPoint(view);
+			parameters.Uavs.Add(new UavParameter(GetName(view), register, register));
 		}
 		foreach ((uint state, int bindPoint) in GetBuiltinSamplers(kernel))
 		{
@@ -220,7 +221,7 @@ internal static class ComputeShaderReader
 		{
 			foreach (SerializedSamplerParameter sampler in kernel.BuiltinSamplers_AssetList_SamplerParameter_6000_6_0_a3)
 			{
-				yield return (sampler.Sampler, sampler.BindPoint);
+				yield return (sampler.Sampler, SerializedBindings.GetBindPoint(sampler));
 			}
 		}
 	}

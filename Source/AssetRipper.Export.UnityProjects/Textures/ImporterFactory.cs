@@ -56,6 +56,7 @@ public static class ImporterFactory
 		instance.AlphaUsageE = TextureImporterAlphaSource.FromInput;
 		instance.AlphaIsTransparency = 1;
 		instance.SpriteTessellationDetail = -1;
+		instance.SpriteGeometrySubdivision = -1;
 		instance.TextureTypeE = instance.Has_TextureShape() || origin is not ICubemap
 			? data.TextureType
 			: TextureImporterType.Advanced;

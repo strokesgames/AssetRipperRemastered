@@ -105,7 +105,9 @@ public sealed class GameStructure : IDisposable
 		try
 		{
 			//Loads any Mono or IL2Cpp assemblies
-			AssemblyManager.Initialize(PlatformStructure ?? MixedStructure ?? throw new Exception("No platform structure"));
+			PlatformGameStructure gameStructure = PlatformStructure ?? MixedStructure ?? throw new Exception("No platform structure");
+			AssemblyManager.Initialize(gameStructure);
+			((BaseManager)AssemblyManager).PlayerAssemblies = PlayerAssemblyList.TryRead(gameStructure);
 		}
 		catch (Exception ex)
 		{

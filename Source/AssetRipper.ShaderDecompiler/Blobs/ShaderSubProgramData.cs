@@ -115,9 +115,9 @@ internal sealed class ShaderSubProgramData
 	public static int ReadAndCheckVersion(ShaderBlobReader reader, UnityVersion version)
 	{
 		int blobVersion = reader.ReadInt32();
-		int expected = ShaderBlobLayout.GetExpectedProgramVersion(version);
-		if (blobVersion != expected)
+		if (!ShaderBlobLayout.IsKnownProgramVersion(blobVersion, version))
 		{
+			int expected = ShaderBlobLayout.GetExpectedProgramVersion(version);
 			throw new ShaderBlobException($"Sub-program blob version {blobVersion} does not match the version {expected} expected for Unity {version}.");
 		}
 		return blobVersion;

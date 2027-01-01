@@ -44,7 +44,7 @@ public sealed partial class SpriteProcessor : IAssetProcessor
 			}
 			else if (asset is ISpriteAtlas atlas && atlas.RenderDataMap.Count > 0)
 			{
-				foreach (ISprite packedSprite in atlas.PackedSpritesP.WhereNotNull())
+				foreach (ISprite packedSprite in PackedSprites.Get(atlas))
 				{
 					if (TryGetPackedSpriteTexture(atlas, packedSprite, out ITexture2D? spriteTexture))
 					{
