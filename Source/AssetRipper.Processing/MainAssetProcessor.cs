@@ -14,7 +14,7 @@ public class MainAssetProcessor : IAssetProcessor
 	public void Process(GameData gameData)
 	{
 		Logger.Info(LogCategory.Processing, "Main Asset Pairing");
-		foreach (IUnityObjectBase asset in gameData.GameBundle.FetchAssets())
+		gameData.GetSkipReport().ForEach(gameData.GameBundle.FetchAssets(), SkipSteps.MainAsset, asset =>
 		{
 			switch (asset)
 			{
@@ -43,6 +43,6 @@ public class MainAssetProcessor : IAssetProcessor
 					}
 					break;
 			}
-		}
+		});
 	}
 }

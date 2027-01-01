@@ -10,7 +10,7 @@ using System.Buffers.Binary;
 
 namespace AssetRipper.Import.Structure.Assembly;
 
-public static class MonoScriptExtensions
+public static partial class MonoScriptExtensions
 {
 	/// <summary>
 	/// Before 2018.2 or Release or after 2022.2
@@ -41,7 +41,7 @@ public static class MonoScriptExtensions
 		return monoScript.GetBehaviourType(assemblyManager, out _);
 	}
 
-	public static SerializableType? GetBehaviourType(this IMonoScript monoScript, IAssemblyManager assemblyManager, out string? failureReason)
+	private static SerializableType? ReadBehaviourType(IMonoScript monoScript, IAssemblyManager assemblyManager, out string? failureReason)
 	{
 		// Note: We use the MonoScript collection version here, not the MonoBehaviour version.
 		// It probably doesn't matter because MonoScript and MonoBehaviour versions are usually the same,

@@ -33,13 +33,14 @@ public abstract class YamlExporterBase : IAssetExporter
 
 	public bool Export(IExportContainer container, IEnumerable<IUnityObjectBase> assets, string path, FileSystem fileSystem)
 	{
-		ProjectYamlWalker walker = new(container);
+		DocumentFactory documents = new(container, true);
 		if (fileSystem.File.Exists(path))
 		{
 			// Another scene with the same path wrote this file. It is kept when one of these assets cannot be exported.
+			DocumentFactory check = new(container, false);
 			foreach (IUnityObjectBase asset in assets)
 			{
-				walker.ExportYamlDocument(asset);
+				check.TryCreate(asset);
 			}
 		}
 		Stream fileStream = fileSystem.File.Create(path);
@@ -50,8 +51,10 @@ public abstract class YamlExporterBase : IAssetExporter
 			writer.WriteHead(streamWriter);
 			foreach (IUnityObjectBase asset in assets)
 			{
-				YamlDocument doc = walker.ExportYamlDocument(asset);
-				writer.WriteDocument(doc);
+				if (documents.TryCreate(asset) is { } doc)
+				{
+					writer.WriteDocument(doc);
+				}
 			}
 			writer.WriteTail(streamWriter);
 		}

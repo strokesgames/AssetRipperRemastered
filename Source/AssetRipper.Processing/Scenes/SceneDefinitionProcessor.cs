@@ -52,16 +52,16 @@ public sealed class SceneDefinitionProcessor : IAssetProcessor
 		}
 
 		//Currently, these paths are treated as lower precedent than paths defined in asset bundles, but they should never conflict.
-		foreach (AssetCollection sceneCollection in sceneCollections)
+		gameData.GetSkipReport().ForEach(sceneCollections, SkipSteps.ScenePath, sceneCollection =>
 		{
 			if (SceneHelpers.TryGetScenePath(sceneCollection, buildSettings, out string? scenePath))
 			{
 				scenePaths[sceneCollection] = scenePath;
 			}
-		}
+		});
 
 		//Extract scene paths from asset bundles.
-		foreach (IAssetBundle assetBundleAsset in sceneAssetBundles)
+		gameData.GetSkipReport().ForEach(sceneAssetBundles, SkipSteps.BundledScenePaths, assetBundleAsset =>
 		{
 			Bundle bundle = assetBundleAsset.Collection.Bundle;
 			if (bundle is not SerializedBundle)
@@ -105,7 +105,7 @@ public sealed class SceneDefinitionProcessor : IAssetProcessor
 					startingIndex = index + 1;
 				}
 			}
-		}
+		});
 
 		//Make the scene definitions
 		List<SceneDefinition> sceneDefinitions = new();

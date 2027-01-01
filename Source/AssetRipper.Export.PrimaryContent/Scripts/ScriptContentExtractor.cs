@@ -1,4 +1,5 @@
 ﻿using AssetRipper.Assets;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Import.Structure.Assembly.Managers;
 using AssetRipper.SourceGenerated.Classes.ClassID_115;
 using ICSharpCode.Decompiler.CSharp;
@@ -20,7 +21,7 @@ public sealed class ScriptContentExtractor : IContentExtractor
 	{
 		if (asset is IMonoScript)
 		{
-			exportCollection = first ? new ScriptExportCollection(this, LanguageVersion) : EmptyExportCollection.Instance;
+			exportCollection = first ? new ScriptExportCollection(this, SkipReport.ForExport(asset), LanguageVersion) : EmptyExportCollection.Instance;
 			first = false;
 			return true;
 		}

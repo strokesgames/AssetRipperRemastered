@@ -26,7 +26,7 @@ public readonly struct PathChecksumCache
 	public PathChecksumCache(GameData gameData)
 	{
 		this.assemblyManager = gameData.AssemblyManager;
-		BuildPathsCache(gameData.GameBundle);
+		BuildPathsCache(gameData);
 	}
 
 	private readonly Dictionary<string, uint> cachedPropertyNames = new() { { string.Empty, 0 } };
@@ -96,23 +96,24 @@ public readonly struct PathChecksumCache
 		}
 	}
 
-	private void BuildPathsCache(GameBundle bundle)
+	private void BuildPathsCache(GameData gameData)
 	{
-		foreach (IUnityObjectBase asset in bundle.FetchAssets())
+		PathChecksumCache cache = this;
+		gameData.GetSkipReport().ForEach(gameData.GameBundle.FetchAssets(), SkipSteps.AnimationPaths, asset =>
 		{
 			switch (asset)
 			{
 				case IAvatar avatar:
-					AddAvatarTOS(avatar);
+					cache.AddAvatarTOS(avatar);
 					break;
 				case IAnimator animator:
-					AddAnimatorPathsToCache(animator);
+					cache.AddAnimatorPathsToCache(animator);
 					break;
 				case IAnimation animation:
-					AddAnimationPathsToCache(animation);
+					cache.AddAnimationPathsToCache(animation);
 					break;
 			}
-		}
+		});
 	}
 
 	public uint Add(string path)

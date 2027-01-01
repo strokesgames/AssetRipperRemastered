@@ -72,7 +72,7 @@ partial class GameBundle
 		return file;
 	}
 
-	private static void ResolveExternalTypeTrees(List<FileBase> files)
+	private void ResolveExternalTypeTrees(List<FileBase> files)
 	{
 		Dictionary<string, ResourceFile> blobs = new(StringComparer.OrdinalIgnoreCase);
 		foreach (FileContainer archive in files.OfType<FileContainer>())
@@ -89,7 +89,20 @@ partial class GameBundle
 		{
 			foreach (SerializedFile file in files.OfType<SerializedFile>().Concat(files.OfType<FileContainer>().SelectMany(c => c.FetchSerializedFiles())))
 			{
-				file.ResolveExternalTypeTrees(blobs);
+				try
+				{
+					file.ResolveExternalTypeTrees(blobs);
+				}
+				catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
+				{
+					// The file itself is intact. Only assets that need these type trees cannot be read.
+					AddFailed(new FailedFile()
+					{
+						Name = $"{file.NameFixed} (type trees)",
+						FilePath = file.FilePath,
+						StackTrace = ex.ToString(),
+					});
+				}
 			}
 		}
 	}

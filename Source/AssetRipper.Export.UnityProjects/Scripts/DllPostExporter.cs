@@ -1,6 +1,7 @@
 ﻿using AsmResolver.DotNet;
 using AssetRipper.Export.Configuration;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Import.Structure.Assembly.Managers;
 using AssetRipper.Processing;
 
@@ -18,10 +19,11 @@ public class DllPostExporter : IPostExporter
 			string outputDirectory = fileSystem.Path.Join(settings.AuxiliaryFilesPath, "GameAssemblies");
 
 			fileSystem.Directory.Create(outputDirectory);
-			foreach (AssemblyDefinition assembly in assemblies)
+			SkipReport skipped = SkipReport.ForExport(gameData.GameBundle);
+			foreach (AssemblyDefinition assembly in assemblies.Where(a => a.HasName(skipped)))
 			{
 				string filepath = fileSystem.Path.Join(outputDirectory, SpecialFileNames.AddAssemblyFileExtension(assembly.Name!));
-				assemblyManager.SaveAssembly(assembly, filepath, fileSystem);
+				assemblyManager.TrySaveAssembly(assembly, filepath, fileSystem, skipped);
 			}
 		}
 	}

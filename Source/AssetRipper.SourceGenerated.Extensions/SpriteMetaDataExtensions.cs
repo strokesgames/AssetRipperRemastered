@@ -326,6 +326,10 @@ public static class SpriteMetaDataExtensions
 
 	private static List<Vector2[]> VertexDataToOutline(ReadOnlySpan<byte> indexBuffer, Vector3[] vertices, ISubMesh submesh)
 	{
+		if (submesh.FirstByte + submesh.IndexCount / 3 * 3L * sizeof(ushort) > indexBuffer.Length)
+		{
+			throw new InvalidDataException($"There is not enough data for {submesh.IndexCount} indices.");
+		}
 		Vector3i[] triangles = new Vector3i[submesh.IndexCount / 3];
 		for (int o = (int)submesh.FirstByte, ti = 0; ti < triangles.Length; o += 3 * sizeof(ushort), ti++)
 		{

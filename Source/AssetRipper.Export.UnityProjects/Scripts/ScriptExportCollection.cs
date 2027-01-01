@@ -2,6 +2,7 @@ using AsmResolver.DotNet;
 using AssetRipper.Assets;
 using AssetRipper.Export.UnityProjects.Scripts.AssemblyDefinitions;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Import.Structure.Assembly;
 using AssetRipper.Import.Structure.Assembly.Managers;
 using AssetRipper.SourceGenerated.Classes.ClassID_1050;
@@ -20,7 +21,8 @@ public sealed class ScriptExportCollection : ScriptExportCollectionBase
 
 		// find copies in whole project and skip them
 		Dictionary<MonoScriptInfo, IMonoScript> uniqueDictionary = new();
-		foreach (IMonoScript assetScript in firstScript.Collection.Bundle.FetchAssetsInHierarchy().OfType<IMonoScript>())
+		skipped = SkipReport.ForExport(firstScript);
+		skipped.ForEach(firstScript.Collection.Bundle.FetchAssetsInHierarchy().OfType<IMonoScript>(), ExportSteps.ScriptFile, assetScript =>
 		{
 			MonoScriptInfo info = MonoScriptInfo.From(assetScript);
 			if (uniqueDictionary.TryGetValue(info, out IMonoScript? uniqueScript))
@@ -36,7 +38,7 @@ public sealed class ScriptExportCollection : ScriptExportCollectionBase
 					m_export.Add(assetScript);
 				}
 			}
-		}
+		});
 	}
 
 	private bool ShouldExport(IMonoScript script)
@@ -61,7 +63,8 @@ public sealed class ScriptExportCollection : ScriptExportCollectionBase
 
 		string pluginsFolder = fileSystem.Path.Join(assetsDirectoryPath, "Plugins");
 
-		foreach (AssemblyDefinition assembly in AssetExporter.AssemblyManager.GetAssemblies())
+		AssetExporter.Decompiler.Skipped = skipped;
+		skipped.ForEach(AssetExporter.AssemblyManager.GetAssemblies(), ExportSteps.Decompiling, assembly =>
 		{
 			string assemblyName = assembly.Name!;
 			AssemblyExportType exportType = AssetExporter.GetExportType(assemblyName);
@@ -80,12 +83,14 @@ public sealed class ScriptExportCollection : ScriptExportCollectionBase
 				Logger.Info(LogCategory.Export, $"Saving {assemblyName}");
 				fileSystem.Directory.Create(pluginsFolder);
 				string outputPath = fileSystem.Path.Join(pluginsFolder, SpecialFileNames.AddAssemblyFileExtension(assemblyName));
-				AssetExporter.AssemblyManager.SaveAssembly(assembly, outputPath, fileSystem);
-				OnAssemblyExported(container, outputPath, fileSystem);
+				if (AssetExporter.AssemblyManager.TrySaveAssembly(assembly, outputPath, fileSystem, skipped))
+				{
+					OnAssemblyExported(container, outputPath, fileSystem);
+				}
 			}
-		}
+		});
 
-		foreach (IMonoScript asset in m_export)
+		skipped.ForEach(m_export, ExportSteps.ScriptFile, asset =>
 		{
 			GetExportSubPath(asset, out string subFolderPath, out string fileName);
 			string folderPath = fileSystem.Path.Join(assetsDirectoryPath, subFolderPath);
@@ -112,7 +117,7 @@ public sealed class ScriptExportCollection : ScriptExportCollectionBase
 			{
 				OnScriptExported(container, asset, filePath, fileSystem);
 			}
-		}
+		});
 
 		// assembly definitions were added in 2017.3
 		//     see: https://blog.unity.com/technology/unity-2017-3b-feature-preview-assembly-definition-files-and-transform-tool
@@ -156,4 +161,5 @@ public sealed class ScriptExportCollection : ScriptExportCollectionBase
 
 	private readonly List<IMonoScript> m_export = new();
 	private readonly Dictionary<IUnityObjectBase, IMonoScript> m_scripts = new();
+	private readonly SkipReport skipped;
 }

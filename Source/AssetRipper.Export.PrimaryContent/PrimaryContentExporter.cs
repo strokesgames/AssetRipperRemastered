@@ -9,6 +9,7 @@ using AssetRipper.Export.PrimaryContent.Scripts;
 using AssetRipper.Export.PrimaryContent.Textures;
 using AssetRipper.Import.AssetCreation;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Processing;
 using AssetRipper.Processing.Prefabs;
 using AssetRipper.Processing.Textures;
@@ -57,6 +58,11 @@ public sealed class PrimaryContentExporter
 	/// Raised after an export collection threw, with the number of collections that threw so far and the number being exported.
 	/// </summary>
 	public event Action<int, int>? EventExportCollectionFailed;
+
+	/// <summary>
+	/// Raised at the start of an export, with the report that receives what the export leaves out.
+	/// </summary>
+	public event Action<SkipReport>? EventExportStarted;
 
 	private readonly ObjectHandlerStack<IContentExtractor> exporters = new();
 	private readonly GameData gameData;
@@ -142,9 +148,11 @@ public sealed class PrimaryContentExporter
 
 	public void Export(GameBundle fileCollection, FullConfiguration settings, FileSystem fileSystem)
 	{
+		SkipReport skipped = SkipReport.StartExport(fileCollection);
+		EventExportStarted?.Invoke(skipped);
 		List<ExportCollectionBase> collections = CreateCollections(fileCollection);
 		int exportableCount = collections.Count(c => c.Exportable);
-		CollectionFailures failures = new(exportableCount);
+		CollectionFailures failures = new(exportableCount, skipped);
 		if (settings.ExportSettings.IncludeCharactersInModels)
 		{
 			UnplayedClips.Log(fileCollection.FetchAssets());
@@ -163,7 +171,7 @@ public sealed class PrimaryContentExporter
 				}
 				catch (Exception ex) when (ExportFailure.IsLimitedToOneCollection(ex))
 				{
-					failures.Add(collection.Name, ex);
+					failures.Add(collection.Name, collection.Assets, ex);
 					EventExportCollectionFailed?.Invoke(failures.Count, exportableCount);
 					exportedSuccessfully = false;
 				}
@@ -175,12 +183,14 @@ public sealed class PrimaryContentExporter
 			EventExportProgressUpdated?.Invoke(i, collections.Count);
 		}
 		failures.Finish();
+		skipped.LogCount("left out or changed while exporting the game");
 	}
 
 	private List<ExportCollectionBase> CreateCollections(GameBundle fileCollection)
 	{
 		List<ExportCollectionBase> collections = new();
 		HashSet<IUnityObjectBase> queued = new();
+		CollectionCreator<ExportCollectionBase> creator = new(queued, SkipReport.ForExport(fileCollection));
 
 		foreach (IUnityObjectBase asset in fileCollection.FetchAssets())
 		{
@@ -190,17 +200,13 @@ public sealed class PrimaryContentExporter
 				continue;
 			}
 
-			ExportCollectionBase collection = CreateCollection(asset);
-			if (collection is EmptyExportCollection)
+			ExportCollectionBase? collection = creator.TryCreate(asset, CreateCollection, collection => collection.Assets);
+			if (collection is null or EmptyExportCollection)
 			{
 				// Skip empty collections. The asset has already been added to the hash set.
 				continue;
 			}
 
-			foreach (IUnityObjectBase element in collection.Assets)
-			{
-				queued.Add(element);
-			}
 			collections.Add(collection);
 		}
 

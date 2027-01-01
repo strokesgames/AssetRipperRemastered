@@ -40,9 +40,7 @@ public class StreamingAssetsPostExporter : IPostExporter
 				string relativePath = platform.FileSystem.Path.GetRelativePath(inputDirectory, file);
 				string newFile = fileSystem.Path.Join(outputDirectory, relativePath);
 
-				using Stream readStream = platform.FileSystem.File.OpenRead(file);
-				using Stream writeStream = fileSystem.File.Create(newFile);
-				readStream.CopyTo(writeStream);
+				ExportSteps.CopyStreamingAsset(gameData, platform.FileSystem, file, fileSystem, newFile);
 			}
 		}
 	}

@@ -36,9 +36,11 @@ Three mistakes in the modes Native and Texture2D were there in every Unity versi
 
 - The empty margin of a sprite was subtracted twice, so the sprite showed a part of the texture next to it.
 - The sprites of a scaled atlas variant were outside of their texture.
-- Until 6000.5 an atlas and its variant list the same sprites. When a build had both, every one of these sprites was put into two textures, which stopped the whole export. `SharedSpriteProcessor` gives the other atlas a copy of the sprite now, as `PackedSpriteProcessor` does for 6000.6. This happens only in these two modes. In the default mode a sprite is one asset, as before.
+- Until 6000.5 an atlas and its variant list the same sprites. When a build had both, every one of these sprites was put into two textures, which stopped the whole export. `SharedSpriteProcessor` gives the other atlas a copy of the sprite now, as `PackedSpriteProcessor` does for 6000.6. This happens only in these two modes. In the default mode a sprite is one asset, as before, and the textures of both atlases are imported as sprite textures.
 
-A fourth one was there in all modes: until 6000.5 a sprite without an atlas that an atlas lists had a size of 0 and a pivot that is not a number. It gets the atlas that lists it now, the original before a variant.
+A fourth one was there in all modes: until 6000.5 a sprite without an atlas that an atlas lists had a size of 0 and a pivot that is not a number. It gets the atlas that lists it now, the original before a variant and then the first one in the files of the game.
+
+Sprites in several atlases are normal, so they are not on the list of what was left out or changed. An atlas for which one of these steps fails is on it, and the other atlases still get their sprites.
 
 One limit stays: a texture has one number of pixels per unit in its import settings, so sprites with different numbers in one atlas change their size. The default mode does not have these problems, because every sprite is an asset of its own.
 

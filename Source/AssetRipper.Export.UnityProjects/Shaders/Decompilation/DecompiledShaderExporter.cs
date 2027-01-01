@@ -1,5 +1,6 @@
 using AssetRipper.Assets;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.ShaderDecompiler;
 using AssetRipper.ShaderDecompiler.Reconstruction;
 using AssetRipper.ShaderDecompiler.Results;
@@ -119,6 +120,8 @@ public sealed class DecompiledShaderExporter : ShaderExporterBase
 			: shader.Name.String;
 	}
 
+	private static SkipStep Decompiling { get; } = new("could not be decompiled", "A dummy shader is exported.");
+
 	private ShaderDecompilationResult? TryDecompile(IShader shader, UnityVersion exportVersion, ShaderRecoveryEntry entry)
 	{
 		// HLSLPROGRAM blocks, which the decompiler writes, were added to ShaderLab in Unity 5.6.
@@ -138,7 +141,7 @@ public sealed class DecompiledShaderExporter : ShaderExporterBase
 		{
 			// The decompiler contains its own failures; anything that escapes it must still not stop the export.
 			entry.AddReason($"The decompiler failed: {ex.GetType().Name}: {ex.Message}");
-			Logger.Error(LogCategory.Export, $"Shader '{entry.Name}' could not be decompiled, so a dummy shader is exported: {ex}");
+			SkipReport.ForExport(shader).Add(shader, Decompiling, ex);
 			return null;
 		}
 		finally

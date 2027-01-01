@@ -29,6 +29,7 @@ public static class ExportProgressPanel
 					new Span(writer).WithCustomAttribute("v-else-if", "export_status.state === 'Cancelled'").Close(Localization.ExportCancelled);
 					new Span(writer).WithCustomAttribute("v-else-if", "export_status.state === 'Failed'").Close(Localization.ExportFailed);
 					new Span(writer).WithCustomAttribute("v-else-if", "export_status.state === 'Succeeded' && export_status.failed > 0").Close(Localization.ExportIncomplete);
+					new Span(writer).WithCustomAttribute("v-else-if", "export_status.state === 'Succeeded' && export_status.skipped_count > 0").Close(Localization.ExportFinishedWithErrors);
 					new Span(writer).WithCustomAttribute("v-else-if", "export_status.state === 'Succeeded'").Close(Localization.ExportComplete);
 					new Span(writer).WithCustomAttribute("v-else").Close("{{ export_status.phase }}");
 					new Span(writer).WithClass("ms-2 text-muted").WithCustomAttribute("v-if", "export_job_seen && export_status.total > 0").Close("{{ export_status.current }} / {{ export_status.total }}");
@@ -51,6 +52,8 @@ public static class ExportProgressPanel
 				}
 
 				new P(writer).WithClass("mb-2 text-break").WithCustomAttribute("v-if", "export_job_seen && export_status.message").Close("{{ export_status.message }}");
+
+				SkippedItemList.WriteForExport(writer);
 
 				using (new Div(writer).WithClass("btn-group").WithRole("group").End())
 				{

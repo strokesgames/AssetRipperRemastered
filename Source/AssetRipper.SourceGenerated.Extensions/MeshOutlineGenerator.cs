@@ -60,6 +60,11 @@ public sealed class MeshOutlineGenerator
 				}
 
 				m_outline.Add(nextVertex);
+				if (m_outline.Count > 3 * m_indexes.Count + 6)
+				{
+					// Every side of every triangle was used, so this is a circle that does not contain the first vertex.
+					throw new InvalidDataException("The triangles do not have a closed outline.");
+				}
 			}
 		}
 
@@ -260,7 +265,8 @@ public sealed class MeshOutlineGenerator
 			}
 
 			Vector3i next = tri1;
-			while (GetNextNeighbor(next, vertex, out next))
+			// The triangles around a vertex can form a circle, so the search ends when every triangle was reached.
+			for (int i = 0; i < m_indexes.Count && GetNextNeighbor(next, vertex, out next); i++)
 			{
 				if (next == tri2)
 				{

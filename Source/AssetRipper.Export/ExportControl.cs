@@ -1,3 +1,5 @@
+using AssetRipper.Import.Skipping;
+
 namespace AssetRipper.Export;
 
 /// <summary>
@@ -42,6 +44,27 @@ public sealed class ExportControl : IDisposable
 			lock (gate)
 			{
 				return state;
+			}
+		}
+	}
+
+	/// <summary>
+	/// What the export left out so far, or null before the export starts. It is set by the exporting thread.
+	/// </summary>
+	public SkipReport? Skipped
+	{
+		get
+		{
+			lock (gate)
+			{
+				return field;
+			}
+		}
+		set
+		{
+			lock (gate)
+			{
+				field = value;
 			}
 		}
 	}

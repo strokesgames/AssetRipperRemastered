@@ -402,8 +402,8 @@ public static class CompressedMeshExtensions
 			if (compressedMesh.Has_BindPoses())
 			{
 				const int MatrixFloats = 16;
-				Matrix4x4[] bindPose = new Matrix4x4[compressedMesh.BindPoses.NumItems / MatrixFloats];
 				float[] m_BindPoses_Unpacked = compressedMesh.BindPoses.Unpack(MatrixFloats, MatrixFloats);
+				Matrix4x4[] bindPose = new Matrix4x4[compressedMesh.BindPoses.NumItems / MatrixFloats];
 				MemoryMarshal.Cast<float, Matrix4x4>(m_BindPoses_Unpacked).CopyTo(bindPose);
 
 				// The Unity memory layout is transposed from the .NET Core memory layout.

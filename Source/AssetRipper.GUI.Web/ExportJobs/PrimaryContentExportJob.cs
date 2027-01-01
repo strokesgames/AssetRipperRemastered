@@ -28,6 +28,7 @@ public static class PrimaryContentExportJob
 		settings.ExportRootPath = path;
 		control.SetPhase("Exporting primary content");
 		PrimaryContentExporter exporter = PrimaryContentExporter.CreateDefault(gameData, settings);
+		exporter.EventExportStarted += report => control.Skipped = report;
 		exporter.EventExportCollectionFailed += control.ReportFailures;
 		exporter.EventExportProgressUpdated += control.StepFinished;
 		exporter.Export(gameData.GameBundle, settings, fileSystem);

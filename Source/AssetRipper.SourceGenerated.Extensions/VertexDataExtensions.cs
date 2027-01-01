@@ -203,6 +203,7 @@ public static class VertexDataExtensions
 			}
 		}
 
+		StatedCount.ThrowIfFewerBytesThanVertices(submesh.VertexCount, instance.Data);
 		Vector3[] verts = new Vector3[submesh.VertexCount];
 		int streamStride = instance.GetStreamStride(version, channel.Stream);
 		int streamOffset = instance.GetStreamOffset(version, channel.Stream);

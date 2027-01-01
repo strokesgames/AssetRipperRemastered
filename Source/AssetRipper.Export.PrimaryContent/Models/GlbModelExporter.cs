@@ -1,7 +1,6 @@
 ﻿using AssetRipper.Assets;
 using AssetRipper.Export.Modules.Models;
 using AssetRipper.Export.Modules.Models.Characters;
-using AssetRipper.Import.Logging;
 using AssetRipper.Processing.Prefabs;
 using SharpGLTF.Scenes;
 
@@ -75,7 +74,7 @@ public class GlbModelExporter : IContentExtractor
 		}
 		else
 		{
-			Logger.Error(LogCategory.Export, errorMessage);
+			UnwritableModel.Report(assets.First(), fileSystem.Path.GetFileName(path), errorMessage);
 			return false;
 		}
 	}

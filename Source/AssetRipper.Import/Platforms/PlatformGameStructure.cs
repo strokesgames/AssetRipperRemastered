@@ -219,7 +219,7 @@ public abstract partial class PlatformGameStructure
 	{
 		foreach (string path in FileSystem.Directory.EnumerateFiles(root))
 		{
-			if (SerializedFile.IsSerializedFile(path, FileSystem))
+			if (IsFileOfType(path, SerializedFile.IsSerializedFile))
 			{
 				string name = FileSystem.Path.GetFileName(path);
 				string actualName = MultiFileStream.GetFileName(name);
@@ -252,7 +252,7 @@ public abstract partial class PlatformGameStructure
 	{
 		foreach (string file in FileSystem.Directory.EnumerateFiles(root))
 		{
-			if (BundleHeader.IsBundleHeader(file, FileSystem))
+			if (IsFileOfType(file, BundleHeader.IsBundleHeader))
 			{
 				string name = FileSystem.Path.GetFileNameWithoutExtension(file).ToLowerInvariant();
 				AddAssetBundle(name, file);
@@ -268,7 +268,7 @@ public abstract partial class PlatformGameStructure
 		CollectAssetBundles(root);
 		foreach (string directory in FileSystem.Directory.EnumerateDirectories(root))
 		{
-			CollectAssetBundlesRecursively(directory);
+			SearchFolder(directory, CollectAssetBundlesRecursively);
 		}
 	}
 
@@ -370,12 +370,12 @@ public abstract partial class PlatformGameStructure
 		string globalGameManagersPath = FileSystem.Path.Join(dataDirectoryPath, GlobalGameManagersName);
 		if (FileSystem.File.Exists(globalGameManagersPath))
 		{
-			return GetUnityVersionFromSerializedFile(globalGameManagersPath);
+			return ReadVersion(globalGameManagersPath, GetUnityVersionFromSerializedFile);
 		}
 		string dataBundlePath = FileSystem.Path.Join(dataDirectoryPath, DataBundleName);
 		if (FileSystem.File.Exists(dataBundlePath))
 		{
-			return GetUnityVersionFromBundleFile(dataBundlePath);
+			return ReadVersion(dataBundlePath, GetUnityVersionFromBundleFile);
 		}
 		return null;
 	}

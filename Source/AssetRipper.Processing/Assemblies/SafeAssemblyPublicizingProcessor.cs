@@ -33,7 +33,7 @@ public sealed class SafeAssemblyPublicizingProcessor : IAssetProcessor
 
 		manager.ClearStreamCache();
 
-		foreach (ModuleDefinition module in manager.GetAllModules())
+		manager.ForEachModule(module =>
 		{
 			ICustomAttributeType importedNonSerializedAttributeConstructor = (ICustomAttributeType)module.DefaultImporter.ImportMethod(nonSerializedAttributeConstructor);
 
@@ -96,7 +96,7 @@ public sealed class SafeAssemblyPublicizingProcessor : IAssetProcessor
 					}
 				}
 			}
-		}
+		});
 	}
 
 	private static void SetPublic(TypeDefinition type)

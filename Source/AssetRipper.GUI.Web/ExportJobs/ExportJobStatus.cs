@@ -13,6 +13,8 @@ namespace AssetRipper.GUI.Web.ExportJobs;
 /// <param name="Failed">The number of export collections that could not be exported because an exception was thrown.</param>
 /// <param name="Destination">The export destination as it was requested, or null before the first export.</param>
 /// <param name="Message">The outcome of a finished job, or why a request was rejected.</param>
+/// <param name="SkippedCount">The number of things the export left out or changed, which includes the failed collections.</param>
+/// <param name="Skipped">What the first of them are and why, or null if there are none.</param>
 public sealed record ExportJobStatus(
 	[property: JsonPropertyName("id")] int Id,
 	[property: JsonPropertyName("state")] ExportJobState State,
@@ -21,7 +23,9 @@ public sealed record ExportJobStatus(
 	[property: JsonPropertyName("total")] int Total,
 	[property: JsonPropertyName("failed")] int Failed,
 	[property: JsonPropertyName("destination")] string? Destination,
-	[property: JsonPropertyName("message")] string? Message)
+	[property: JsonPropertyName("message")] string? Message,
+	[property: JsonPropertyName("skipped_count")] int SkippedCount = 0,
+	[property: JsonPropertyName("skipped")] IReadOnlyList<string>? Skipped = null)
 {
 	/// <summary>
 	/// True while the job runs, including while it is paused or being cancelled.

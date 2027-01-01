@@ -2,6 +2,7 @@
 using AssetRipper.Assets.Cloning;
 using AssetRipper.Assets.Collections;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.IO.Files.SerializedFiles;
 using AssetRipper.SourceGenerated;
 using AssetRipper.SourceGenerated.Classes.ClassID_1107;
@@ -43,7 +44,7 @@ public sealed class AnimatorControllerProcessor : IAssetProcessor
 		Dictionary<IUnityObjectBase, IUnityObjectBase> cloneMap = new();
 		HashSet<IUnityObjectBase> claimedAssets = new();
 
-		foreach (IAnimatorController controller in animatorControllers)
+		gameData.GetSkipReport().ForEachGenerating(animatorControllers, [processedCollection], SkipSteps.AnimatorController, controller =>
 		{
 			Process(controller, processedCollection);
 
@@ -84,11 +85,12 @@ public sealed class AnimatorControllerProcessor : IAssetProcessor
 					asset.MainAsset = controller;
 				}
 			}
-		}
+		}, SkipReport.TakeOut);
 	}
 
 	private static void Process(IAnimatorController controller, ProcessedAssetCollection processedCollection)
 	{
+		BlendTreeCycles.Remove(controller);
 		IControllerConstant controllerConstant = controller.Controller;
 		IAnimatorStateMachine[] StateMachines = new IAnimatorStateMachine[controllerConstant.StateMachineArray.Count];
 		for (int i = 0; i < controllerConstant.StateMachineArray.Count; i++)

@@ -79,11 +79,8 @@ public abstract class RawWebBundleFile<THeader> : FileContainer where THeader : 
 	{
 		foreach (RawWebNode entry in DirectoryInfo.Nodes)
 		{
-			byte[] buffer = new byte[entry.Size];
-			stream.Position = metadataOffset + entry.Offset;
-			stream.ReadExactly(buffer);
-			ResourceFile file = new ResourceFile(buffer, FilePath, entry.Path);
-			AddResourceFile(file);
+			AddFile(ContainedRead.TryRead(entry.Path, FilePath, () =>
+				new ResourceFile(StatedSize.ReadInnerFile(stream, metadataOffset + entry.Offset, entry.Size), FilePath, entry.Path)));
 		}
 	}
 }

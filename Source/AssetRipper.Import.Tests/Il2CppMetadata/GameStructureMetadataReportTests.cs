@@ -74,8 +74,11 @@ internal class GameStructureMetadataReportTests
 		}
 	}
 
+	/// <summary>
+	/// The damaged assembly is named, and the scripts of the others are still loaded.
+	/// </summary>
 	[Test]
-	public async Task MonoGameWhoseScriptsFailToLoadIsNotBlamedOnIl2CppMetadata()
+	public async Task MonoGameWithADamagedAssemblyIsNotBlamedOnIl2CppMetadata()
 	{
 		VirtualFileSystem fileSystem = SyntheticMetadata.CreateBrokenWindowsMonoGameWithIl2CppBinary();
 		PlatformChecker.CheckPlatform([SyntheticMetadata.GameRoot], fileSystem, out PlatformGameStructure? platform, out _);
@@ -83,11 +86,11 @@ internal class GameStructureMetadataReportTests
 
 		using (Assert.Multiple())
 		{
-			// The inspector alone would report the stray binary's metadata as missing, so only the backend keeps the warning out.
+			// The inspector alone would report the stray binary's metadata as missing.
 			await Assert.That(Il2CppMetadataInspector.Diagnose(platform)?.Status).IsEqualTo(Il2CppMetadataStatus.Missing);
 			await Assert.That(log.Any(entry => entry.Message == "Files use the 'Mono' scripting backend.")).IsTrue();
-			await Assert.That(log.Any(entry => entry.Message.StartsWith("Could not initialize assembly manager", StringComparison.Ordinal))).IsTrue();
-			await Assert.That(scriptsLoaded).IsFalse();
+			await Assert.That(log.Any(entry => entry.Type == LogType.Error && entry.Message.StartsWith("Assembly 'Assembly-CSharp' could not be loaded", StringComparison.Ordinal))).IsTrue();
+			await Assert.That(scriptsLoaded).IsTrue();
 			await Assert.That(log.Any(entry => entry.Message.StartsWith(MetadataWarningStart, StringComparison.Ordinal))).IsFalse();
 		}
 	}

@@ -138,7 +138,7 @@ internal class UnityPackageExporterTests
 			File.WriteAllBytes(packagePath, oldPackage);
 			FailingExportHandler handler = new();
 
-			await Assert.That(() => UnityPackageExporter.Export(handler, new TestGame().CreateGameData(), packagePath)).Throws<InvalidOperationException>();
+			await Assert.That(() => UnityPackageExporter.Export(handler, new TestGame().CreateGameData(), packagePath)).Throws<IOException>();
 
 			using (Assert.Multiple())
 			{
@@ -363,13 +363,15 @@ internal class UnityPackageExporterTests
 	}
 
 	/// <summary>
-	/// Fails after the project has been staged, like an export that runs out of disk space.
+	/// Runs out of disk space after the project has been staged. Unlike most other failures, that ends the whole export.
 	/// </summary>
 	private sealed class FailingExportHandler : RecordingExportHandler
 	{
+		private const int WindowsDiskFull = unchecked((int)0x80070070);
+
 		protected override void OnStaged()
 		{
-			throw new InvalidOperationException("Simulated export failure.");
+			throw new IOException("Simulated full disk.", WindowsDiskFull);
 		}
 	}
 }

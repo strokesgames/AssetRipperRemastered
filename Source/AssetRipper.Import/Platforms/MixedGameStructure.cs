@@ -60,7 +60,7 @@ public sealed class MixedGameStructure : PlatformGameStructure
 
 		foreach (string subDirectory in FileSystem.Directory.EnumerateDirectories(root))
 		{
-			CollectFromDirectory(subDirectory, dataPaths);
+			SearchFolder(subDirectory, directory => CollectFromDirectory(directory, dataPaths));
 		}
 	}
 

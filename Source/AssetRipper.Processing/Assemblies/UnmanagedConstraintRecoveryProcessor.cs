@@ -39,7 +39,7 @@ public sealed class UnmanagedConstraintRecoveryProcessor : IAssetProcessor
 
 		manager.ClearStreamCache();
 
-		foreach (MethodDefinition method in manager.GetAllMethods())
+		manager.ForEachMethod(method =>
 		{
 			foreach (TypeSignature? parameterSignature in method.Parameters.Select(p => p.ParameterType).Append(method.Signature?.ReturnType))
 			{
@@ -63,7 +63,7 @@ public sealed class UnmanagedConstraintRecoveryProcessor : IAssetProcessor
 					}
 				}
 			}
-		}
+		});
 	}
 
 	static bool IsPointerToGenericParameter(TypeSignature? type, [NotNullWhen(true)] out GenericParameterSignature? genericParameter)

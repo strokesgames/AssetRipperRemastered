@@ -112,7 +112,7 @@ public abstract class FileContainer : FileBase
 			m_resourceFiles.Clear();
 			for (int i = 0; i < resourceFiles.Length; i++)
 			{
-				AddFile(SchemeReader.ReadFile(resourceFiles[i]));
+				AddFile(ContainedRead.TryReadContents(resourceFiles[i]));
 			}
 		}
 	}

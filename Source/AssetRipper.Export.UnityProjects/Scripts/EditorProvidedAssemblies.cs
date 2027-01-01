@@ -1,5 +1,7 @@
 using AsmResolver.DotNet;
 using AssetRipper.Export.UnityProjects.ScriptRecovery;
+using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Import.Structure.Assembly;
 using AssetRipper.Import.Structure.Assembly.Managers;
 
@@ -33,6 +35,8 @@ internal static class EditorProvidedAssemblies
 	/// </remarks>
 	private static readonly UnityVersion LastVersionOfTheTable = new(6000, 2, 0, UnityVersionType.Beta, 6);
 
+	private static SkipStep ReadingReferences { get; } = new("does not say which assemblies it needs", "Those that only this one needs may be exported, although the Unity editor has them itself.");
+
 	/// <summary>
 	/// Adds the loaded assemblies that the editor provides.
 	/// </summary>
@@ -58,7 +62,7 @@ internal static class EditorProvidedAssemblies
 
 		IEnumerable<string> provided = (assemblyManager as BaseManager)?.PlayerAssemblies is { } list
 			? assemblies.Keys.Where(name => list.IsEngineAssembly(name) || (!list.IsProjectAssembly(name) && HasClassLibraryName(name)))
-			: GetEngineDependencies(assemblies);
+			: GetEngineDependencies(assemblies, (assemblyManager as BaseManager)?.Skipped ?? new SkipReport(LogCategory.Export));
 		foreach (string name in provided)
 		{
 			referenceAssemblies.TryAdd(name, engineGuid);
@@ -81,20 +85,47 @@ internal static class EditorProvidedAssemblies
 	/// <summary>
 	/// The engine modules and all assemblies they need.
 	/// </summary>
-	private static IEnumerable<string> GetEngineDependencies(Dictionary<string, AssemblyDefinition> assemblies)
+	private static IEnumerable<string> GetEngineDependencies(Dictionary<string, AssemblyDefinition> assemblies, SkipReport skipped)
 	{
 		HashSet<string> found = new(assemblies.Keys.Where(ScriptAssemblyClassifier.IsEngineInternal), StringComparer.Ordinal);
 		Stack<string> remaining = new(found);
 		while (remaining.TryPop(out string? name))
 		{
-			foreach (AssemblyReference reference in assemblies[name].Modules.SelectMany(m => m.AssemblyReferences))
+			foreach (string referenced in GetReferences(assemblies[name], skipped))
 			{
-				if (reference.Name?.Value is { } referenced && assemblies.ContainsKey(referenced) && found.Add(referenced))
+				if (assemblies.ContainsKey(referenced) && found.Add(referenced))
 				{
 					remaining.Push(referenced);
 				}
 			}
 		}
 		return found;
+	}
+
+	/// <summary>
+	/// The names of the assemblies that an assembly needs, as far as its metadata is readable.
+	/// </summary>
+	/// <remarks>
+	/// The references are read here for the first time. Every export asks for them more than once, so a damaged assembly is only reported
+	/// the first time.
+	/// </remarks>
+	private static List<string> GetReferences(AssemblyDefinition assembly, SkipReport skipped)
+	{
+		List<string> references = [];
+		try
+		{
+			foreach (AssemblyReference reference in assembly.Modules.SelectMany(m => m.AssemblyReferences))
+			{
+				if (reference.Name?.Value is { } name)
+				{
+					references.Add(name);
+				}
+			}
+		}
+		catch (Exception ex) when (SkippableFailure.IsSkippable(ex))
+		{
+			skipped.AddOnce(assembly, ReadingReferences, ex);
+		}
+		return references;
 	}
 }

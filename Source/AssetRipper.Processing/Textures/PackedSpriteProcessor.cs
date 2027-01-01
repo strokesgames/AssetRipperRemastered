@@ -2,6 +2,7 @@ using AssetRipper.Assets;
 using AssetRipper.Assets.Collections;
 using AssetRipper.Assets.Generics;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.IO.Files.SerializedFiles;
 using AssetRipper.SourceGenerated.Classes.ClassID_0;
 using AssetRipper.SourceGenerated.Classes.ClassID_213;
@@ -43,8 +44,8 @@ public sealed class PackedSpriteProcessor : IAssetProcessor
 
 	public void Process(GameData gameData)
 	{
-		// A sprite that waits for its atlas goes to the original atlas instead of a scaled variant of it.
-		List<ISpriteAtlas> atlases = gameData.GameBundle.FetchAssets().OfType<ISpriteAtlas>().Where(HasInstanceData).OrderBy(a => a.IsVariant).ToList();
+		// A sprite that waits for its atlas goes to the first one that has it.
+		List<ISpriteAtlas> atlases = gameData.GameBundle.FetchAssets().OfType<ISpriteAtlas>().Where(HasInstanceData).OrderByAtlas(a => a).ToList();
 		if (atlases.Count == 0)
 		{
 			return;
@@ -54,7 +55,7 @@ public sealed class PackedSpriteProcessor : IAssetProcessor
 		Dictionary<UnityVersion, ProcessedAssetCollection> collections = [];
 		int found = 0;
 		int created = 0;
-		foreach (ISpriteAtlas atlas in atlases)
+		gameData.GetSkipReport().ForEach(atlases, SkipSteps.StoredSprites, atlas =>
 		{
 			atlas.EditorData.Packables.Clear();
 			PPtrAccessList<PPtr_Object_5, IObject> packables = PackedSprites.GetPackables(atlas);
@@ -72,7 +73,7 @@ public sealed class PackedSpriteProcessor : IAssetProcessor
 						collection = gameData.GameBundle.AddNewProcessedCollection(CollectionName, version);
 						collections.Add(version, collection);
 					}
-					sprite = CreateSprite(collection, atlas, key, instanceData);
+					sprite = PackedSprites.Create(collection, s => Fill(s, atlas, key, instanceData));
 					created++;
 				}
 				else
@@ -81,7 +82,7 @@ public sealed class PackedSpriteProcessor : IAssetProcessor
 				}
 				packables.Add(sprite);
 			}
-		}
+		});
 		Logger.Info(LogCategory.Processing, $"Found {found} sprites of {atlases.Count} sprite atlases and created {created} that are only stored in their atlas");
 	}
 
@@ -91,11 +92,10 @@ public sealed class PackedSpriteProcessor : IAssetProcessor
 	}
 
 	/// <summary>
-	/// Creates the sprite that Unity left out of the build. <see cref="SpriteProcessor"/> adds the texture and the place in it.
+	/// Fills the sprite that Unity left out of the build. <see cref="SpriteProcessor"/> adds the texture and the place in it.
 	/// </summary>
-	private static ISprite CreateSprite(ProcessedAssetCollection collection, ISpriteAtlas atlas, AssetPair<GUID, long> key, SpriteInstanceData data)
+	private static void Fill(ISprite sprite, ISpriteAtlas atlas, AssetPair<GUID, long> key, SpriteInstanceData data)
 	{
-		ISprite sprite = collection.CreateSprite();
 		sprite.Name = data.SpriteName;
 		sprite.Rect.CopyValues(data.Rect);
 		sprite.Offset.SetValues((data.Pivot.X - 0.5f) * data.Rect.Width, (data.Pivot.Y - 0.5f) * data.Rect.Height);
@@ -145,7 +145,6 @@ public sealed class PackedSpriteProcessor : IAssetProcessor
 				sprite.Bones.AddNew().CopyValues(bone);
 			}
 		}
-		return sprite;
 	}
 
 	/// <summary>

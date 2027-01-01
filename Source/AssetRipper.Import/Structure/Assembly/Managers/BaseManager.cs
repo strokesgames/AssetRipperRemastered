@@ -8,7 +8,7 @@ using AssetRipper.SerializationLogic;
 
 namespace AssetRipper.Import.Structure.Assembly.Managers;
 
-public class BaseManager : IAssemblyManager
+public partial class BaseManager : IAssemblyManager
 {
 	public bool IsSet => ScriptingBackend != ScriptingBackend.Unknown;
 	public virtual ScriptingBackend ScriptingBackend => ScriptingBackend.Unknown;
@@ -212,7 +212,7 @@ public class BaseManager : IAssemblyManager
 			}
 
 			if (typeCache.TryGetValue(type, out SerializableType? monoType)
-				|| fieldSerializer.TryCreateSerializableType(type, typeCache, out monoType, out failureReason))
+				|| TryCreateSerializableType(fieldSerializer, type, typeCache, out monoType, out failureReason))
 			{
 				scriptType = monoType;
 				failureReason = null;

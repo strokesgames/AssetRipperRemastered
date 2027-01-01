@@ -1,4 +1,6 @@
+using AssetRipper.Assets;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 
 namespace AssetRipper.Export;
 
@@ -10,16 +12,21 @@ namespace AssetRipper.Export;
 /// </remarks>
 public sealed class CollectionFailures
 {
+	private static SkipStep Exporting { get; } = new("could not be exported", "Its file is missing in the export.");
+
 	private readonly int attempted;
+	private readonly SkipReport skipped;
 	private Exception? first;
 
 	/// <summary>
 	/// Starts counting for one export.
 	/// </summary>
 	/// <param name="attempted">The number of collections the export tries to write.</param>
-	public CollectionFailures(int attempted)
+	/// <param name="skipped">Receives the collections that throw.</param>
+	public CollectionFailures(int attempted, SkipReport skipped)
 	{
 		this.attempted = attempted;
+		this.skipped = skipped;
 	}
 
 	/// <summary>
@@ -31,12 +38,27 @@ public sealed class CollectionFailures
 	/// Logs the exception of a collection and counts the collection.
 	/// </summary>
 	/// <param name="collectionName">The name of the collection that threw.</param>
+	/// <param name="assets">The assets of the collection, of which the first one is named.</param>
 	/// <param name="exception">The exception it threw.</param>
-	public void Add(string collectionName, Exception exception)
+	public void Add(string collectionName, IEnumerable<IUnityObjectBase> assets, Exception exception)
 	{
-		Logger.Error(LogCategory.ExportProgress, $"An exception was thrown while exporting '{collectionName}'", exception);
+		IUnityObjectBase? mainAsset = GetFirst(assets);
+		string name = mainAsset is null ? $"'{collectionName}'" : $"'{collectionName}', a file with {SkippedName.Of(mainAsset)},";
+		skipped.Add(new SkippedItem(name, mainAsset is null ? null : SkippedName.OfFile(mainAsset), Exporting, exception.Message), exception);
 		first ??= exception;
 		Count++;
+	}
+
+	private static IUnityObjectBase? GetFirst(IEnumerable<IUnityObjectBase> assets)
+	{
+		try
+		{
+			return assets.FirstOrDefault();
+		}
+		catch (Exception ex) when (SkippableFailure.IsSkippable(ex))
+		{
+			return null;
+		}
 	}
 
 	/// <summary>

@@ -1,4 +1,5 @@
-﻿using SharpGLTF.Scenes;
+﻿using AssetRipper.Import.Skipping;
+using SharpGLTF.Scenes;
 using SharpGLTF.Schema2;
 
 namespace AssetRipper.Export.Modules.Models;
@@ -44,7 +45,7 @@ public static class GlbWriter
 			errorMessage = "Could not allocate enough contiguous memory to export the model as GLB.";
 			return false;
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (SkippableFailure.IsSkippable(ex))
 		{
 			errorMessage = $"An unexpected error occurred while exporting the model as GLB:\n{ex}";
 			return false;

@@ -36,4 +36,21 @@ internal class ExportFailureTests
 	{
 		await Assert.That(ExportFailure.IsLimitedToOneCollection(new IOException("The disk is full.", hResult))).IsFalse();
 	}
+
+	/// <summary>
+	/// Libraries put what happened into an exception of their own, and parallel loops put it into an <see cref="AggregateException"/>.
+	/// </summary>
+	[Test]
+	public async Task WrappedExceptionCountsLikeTheOneInIt()
+	{
+		using (Assert.Multiple())
+		{
+			await Assert.That(ExportFailure.IsLimitedToOneCollection(Wrap(new OperationCanceledException()))).IsFalse();
+			await Assert.That(ExportFailure.IsLimitedToOneCollection(Wrap(new OutOfMemoryException()))).IsFalse();
+			await Assert.That(ExportFailure.IsLimitedToOneCollection(Wrap(new IOException("The disk is full.", unchecked((int)0x80070070))))).IsFalse();
+			await Assert.That(ExportFailure.IsLimitedToOneCollection(Wrap(new InvalidDataException()))).IsTrue();
+		}
+
+		static AggregateException Wrap(Exception exception) => new(new InvalidOperationException("The file could not be written.", exception));
+	}
 }

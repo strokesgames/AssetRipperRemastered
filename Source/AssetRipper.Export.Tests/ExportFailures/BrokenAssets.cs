@@ -6,6 +6,7 @@ using AssetRipper.Processing;
 using AssetRipper.Processing.Prefabs;
 using AssetRipper.SourceGenerated;
 using AssetRipper.SourceGenerated.Classes.ClassID_1;
+using AssetRipper.SourceGenerated.Classes.ClassID_1001;
 using AssetRipper.SourceGenerated.Classes.ClassID_320;
 using AssetRipper.SourceGenerated.Classes.ClassID_4;
 using AssetRipper.SourceGenerated.Classes.ClassID_49;
@@ -33,6 +34,8 @@ internal sealed class BrokenAssets
 
 	private ITagManager TagManager { get; }
 
+	private readonly List<IGameObject> brokenPrefabs = [];
+
 	/// <summary>
 	/// Adds an animation clip with a curve that animates an object reference.
 	/// </summary>
@@ -47,9 +50,17 @@ internal sealed class BrokenAssets
 	}
 
 	/// <summary>
-	/// Adds a prefab whose child has a playable director that is bound to the tag manager.
+	/// Adds a prefab that cannot be exported.
 	/// </summary>
 	public void AddPrefab(string name)
+	{
+		brokenPrefabs.Add(CreateGameObject(Collection, name, null));
+	}
+
+	/// <summary>
+	/// Adds a prefab whose child has a playable director that is bound to the tag manager, so only this component cannot be exported.
+	/// </summary>
+	public void AddPrefabWithBrokenComponent(string name)
 	{
 		IGameObject root = CreateGameObject(Collection, name, null);
 		AddDirector(Collection, CreateGameObject(Collection, "Child", root));
@@ -60,12 +71,17 @@ internal sealed class BrokenAssets
 	/// </summary>
 	/// <param name="path">The project path of the scene without its extension. Scenes of different asset bundles can have the same one.</param>
 	/// <param name="objectName">The name of the game object.</param>
-	/// <param name="broken">Whether the game object has a playable director that is bound to the tag manager, which makes the scene fail.</param>
-	public void AddScene(string path, string objectName, bool broken)
+	/// <param name="broken">Whether the scene contains a prefab instance that refers to the tag manager, which makes the scene fail.</param>
+	/// <param name="brokenComponent">Whether the game object has a playable director that is bound to the tag manager, so only this component fails.</param>
+	public void AddScene(string path, string objectName, bool broken, bool brokenComponent = false)
 	{
 		ProcessedAssetCollection sceneCollection = ((GameBundle)Collection.Bundle).AddNewProcessedBundle(objectName).AddNewProcessedCollection(objectName, Collection.Version);
 		IGameObject gameObject = CreateGameObject(sceneCollection, objectName, null);
 		if (broken)
+		{
+			CreateBrokenPrefabInstance(sceneCollection);
+		}
+		if (brokenComponent)
 		{
 			AddDirector(sceneCollection, gameObject);
 		}
@@ -87,7 +103,23 @@ internal sealed class BrokenAssets
 	{
 		GameData gameData = new((GameBundle)Collection.Bundle, Collection.Version, new BaseManager((s) => { }), null);
 		new PrefabProcessor().Process(gameData);
+		foreach (IGameObject root in brokenPrefabs)
+		{
+			PrefabHierarchyObject hierarchy = (PrefabHierarchyObject)root.MainAsset!;
+			hierarchy.PrefabInstances.Add(CreateBrokenPrefabInstance(Collection));
+			hierarchy.SetMainAsset();
+		}
 		return gameData;
+	}
+
+	/// <summary>
+	/// Creates a part of a scene or prefab that cannot be left out, and that cannot be exported either.
+	/// </summary>
+	private IPrefabInstance CreateBrokenPrefabInstance(ProcessedAssetCollection collection)
+	{
+		IPrefabInstance instance = collection.CreatePrefabInstance();
+		instance.Modification.Modifications.AddNew().ObjectReference.SetAsset(collection, TagManager);
+		return instance;
 	}
 
 	private static IGameObject CreateGameObject(ProcessedAssetCollection collection, string name, IGameObject? parent)

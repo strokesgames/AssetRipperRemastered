@@ -36,7 +36,7 @@ public sealed class AudioMixerProcessor : IAssetProcessor
 		ProcessedAssetCollection processedCollection = gameData.AddNewProcessedCollection("Generated Audio Mixer Effects");
 
 		Dictionary<IAudioMixer, Dictionary<UnityGuid, IAudioMixerGroup>> groupGuidMixerMap = new();
-		foreach (IAudioMixerGroup group in gameData.GameBundle.FetchAssets().OfType<IAudioMixerGroup>())
+		gameData.GetSkipReport().ForEach(gameData.GameBundle.FetchAssets().OfType<IAudioMixerGroup>(), SkipSteps.AudioMixerGroup, group =>
 		{
 			IAudioMixer? mixer = group.AudioMixer_C273P;
 			if (mixer is not null)
@@ -44,13 +44,13 @@ public sealed class AudioMixerProcessor : IAssetProcessor
 				group.MainAsset = mixer;
 				groupGuidMixerMap.GetOrAdd(mixer).Add(group.GroupID_C273, group);
 			}
-		}
+		});
 
-		foreach (IAudioMixer mixer in gameData.GameBundle.FetchAssets().OfType<IAudioMixer>())
+		gameData.GetSkipReport().ForEachGenerating(gameData.GameBundle.FetchAssets().OfType<IAudioMixer>(), [processedCollection], SkipSteps.AudioMixer, mixer =>
 		{
 			mixer.MainAsset = mixer;
 			ProcessAssets(mixer, processedCollection, groupGuidMixerMap.GetOrAdd(mixer));
-		}
+		}, mixer => IncompleteAudioMixer.TakeOut(gameData, mixer));
 	}
 
 	private static void ProcessAssets(

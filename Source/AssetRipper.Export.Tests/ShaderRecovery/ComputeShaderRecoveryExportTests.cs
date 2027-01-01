@@ -4,6 +4,7 @@ using AssetRipper.Export.Configuration;
 using AssetRipper.Export.Tests.ShaderDecompiler.Compute;
 using AssetRipper.Export.UnityProjects;
 using AssetRipper.Export.UnityProjects.Shaders.Decompilation;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Import.Structure.Assembly.Managers;
 using AssetRipper.IO.Files;
 using AssetRipper.Processing;
@@ -183,6 +184,7 @@ internal class ComputeShaderRecoveryExportTests
 			await Assert.That(collection).IsNull();
 			await Assert.That(entry.Output).IsEqualTo(ShaderExportOutput.AssetFallback);
 			await Assert.That(entry.Reasons.Single()).IsEqualTo("The decompiler failed: InvalidDataException: broken kernel");
+			await Assert.That(SkipReport.ForExport(shader).GetItems().Single().Reason).IsEqualTo("broken kernel");
 		}
 	}
 

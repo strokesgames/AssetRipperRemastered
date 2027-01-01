@@ -34,26 +34,26 @@ public sealed partial class ObfuscationRepairProcessor : IAssetProcessor
 	/// </summary>
 	private static void RemoveCompilerGeneratedAttributesFromSpeakableTypes(IAssemblyManager manager)
 	{
-		foreach (TypeDefinition type in manager.GetAllTypes())
+		manager.ForEachType(type =>
 		{
 			string? name = type.Name;
 			if (name is null || (name.Contains('<') && name.Contains('>')))
 			{
 				// Unspeakable name from the compiler. We should leave this type alone.
-				continue;
+				return;
 			}
 
 			RemoveCompilerGeneratedAttribute(type);
-		}
+		});
 	}
 
 	private static void RenameMembers(IAssemblyManager manager)
 	{
-		foreach (TypeDefinition type in manager.GetAllTypes())
+		manager.ForEachType(type =>
 		{
 			if (type.Properties.Count == 0 && type.Events.Count == 0)
 			{
-				continue;
+				return;
 			}
 
 			Dictionary<MethodDefinition, (string InterfaceTypeFullName, string InterfaceMethodName)> explicitOverrides = type.MethodImplementations
@@ -284,7 +284,7 @@ public sealed partial class ObfuscationRepairProcessor : IAssetProcessor
 					}
 				}
 			}
-		}
+		});
 	}
 
 	private static void ReplaceInMethodImplementations(TypeDefinition type, MethodDefinition original, MethodDefinition replacement)
@@ -301,7 +301,7 @@ public sealed partial class ObfuscationRepairProcessor : IAssetProcessor
 
 	private static void RenameBackingFields(IAssemblyManager manager)
 	{
-		foreach (TypeDefinition type in manager.GetAllTypes())
+		manager.ForEachType(type =>
 		{
 			foreach (FieldDefinition field in type.Fields)
 			{
@@ -337,7 +337,7 @@ public sealed partial class ObfuscationRepairProcessor : IAssetProcessor
 					}
 				}
 			}
-		}
+		});
 	}
 
 	private static (string? InterfaceTypeFullName, string? InterfaceMethodName, MethodDefinition? Implementation) GetExplicitMethodInfo(MethodImplementation methodImplementation)

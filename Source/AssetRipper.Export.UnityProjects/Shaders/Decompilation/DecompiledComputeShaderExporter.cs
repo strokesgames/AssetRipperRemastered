@@ -1,5 +1,5 @@
 using AssetRipper.Assets;
-using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.ShaderDecompiler;
 using AssetRipper.ShaderDecompiler.Results;
 using AssetRipper.SourceGenerated.Classes.ClassID_72;
@@ -101,6 +101,8 @@ public sealed class DecompiledComputeShaderExporter : BinaryAssetExporter
 		return true;
 	}
 
+	private static SkipStep Decompiling { get; } = new("could not be decompiled", "It is exported without its source code.");
+
 	private ShaderDecompilationResult? TryDecompile(IComputeShader shader, ShaderRecoveryEntry entry)
 	{
 		Stopwatch stopwatch = Stopwatch.StartNew();
@@ -114,7 +116,7 @@ public sealed class DecompiledComputeShaderExporter : BinaryAssetExporter
 		{
 			// The decompiler contains its own failures; anything that escapes it must still not stop the export.
 			entry.AddReason($"The decompiler failed: {ex.GetType().Name}: {ex.Message}");
-			Logger.Error(LogCategory.Export, $"Compute shader '{entry.Name}' could not be decompiled, so it is exported as before: {ex}");
+			SkipReport.ForExport(shader).Add(shader, Decompiling, ex);
 			return null;
 		}
 		finally

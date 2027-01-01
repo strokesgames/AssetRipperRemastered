@@ -4,6 +4,7 @@ using AssetRipper.Export.Configuration;
 using AssetRipper.Export.Tests.Unity7;
 using AssetRipper.Export.UnityProjects.Scripts;
 using AssetRipper.Import.Configuration;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Import.Structure;
 using AssetRipper.Import.Structure.Assembly;
 using AssetRipper.Import.Structure.Assembly.Managers;
@@ -67,6 +68,48 @@ internal class EditorProvidedAssembliesTests
 	}
 
 	[Test]
+	[Arguments(null, "")]
+	[Arguments("""{"names":["UnityEngine.CoreModule.dll"],"types":[2]}""", "")]
+	[Arguments("""{"names":["UnityEngine.CoreModule.dll"],"types":[]}""", "File 'ScriptingAssemblies.json' could not be read: It has 1 names but 0 types. "
+		+ "Libraries that the Unity editor has itself may be exported as part of the project.")]
+	public async Task ListThatIsNotReadableIsReported(string? list, string report)
+	{
+		using GameStructure structure = Load(list);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(string.Join('|', SkipReport.ForLoading(structure.FileCollection).GetItems().Select(item => item.ToString()))).IsEqualTo(report);
+			await Assert.That(structure.AssemblyManager.GetAssemblies().Count()).IsEqualTo(Assemblies.Length + 1).Because("the scripts do not depend on the list");
+		}
+	}
+
+	/// <summary>
+	/// The references of an assembly are only read while the export is prepared, where nothing else would catch the failure.
+	/// </summary>
+	[Test]
+	public async Task EngineAssemblyWithDamagedReferencesDoesNotEndTheExport()
+	{
+		ModuleDefinition damaged = CreateModule("UnityEngine.CoreModule", null);
+		damaged.AssemblyReferences.Add(new DamagedReference());
+		BaseManager manager = new MonoManager(_ => { });
+		foreach (ModuleDefinition module in (ModuleDefinition[])[damaged, CreateModule("UnityEngine.UIModule", "Unity.Scripting"), CreateModule("Unity.Scripting", null), CreateModule("Game", null)])
+		{
+			manager.Add(module.Assembly!);
+		}
+
+		Dictionary<string, UnityGuid> references = ReferenceAssemblies.GetReferenceAssemblies(manager, Unity6000_5);
+		ReferenceAssemblies.GetReferenceAssemblies(manager, Unity6000_5);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(references.Keys).Contains("Unity.Scripting").Because("the other module needs it");
+			await Assert.That(references.Keys).DoesNotContain("Game");
+			await Assert.That(string.Join('|', manager.Skipped.GetItems().Select(item => item.ToString()))).IsEqualTo("Assembly 'UnityEngine.CoreModule' does not say which assemblies it needs: "
+				+ "Simulated failure. Those that only this one needs may be exported, although the Unity editor has them itself.").Because("an export asks twice, but it is one problem");
+		}
+	}
+
+	[Test]
 	[Arguments("6000.0.79f1")]
 	[Arguments("6000.2.0b6")]
 	public async Task VersionsOfTheTableOnlyUseTheTable(string version)
@@ -122,6 +165,13 @@ internal class EditorProvidedAssembliesTests
 	/// </summary>
 	private static byte[] CreateAssembly(string name, string? reference)
 	{
+		using MemoryStream stream = new();
+		CreateModule(name, reference).Write(stream);
+		return stream.ToArray();
+	}
+
+	private static ModuleDefinition CreateModule(string name, string? reference)
+	{
 		AssemblyDefinition assembly = new(name, new Version(0, 0, 0, 0));
 		ModuleDefinition module = new($"{name}.dll", new AssemblyReference("mscorlib", new Version(4, 0, 0, 0)));
 		assembly.Modules.Add(module);
@@ -131,8 +181,18 @@ internal class EditorProvidedAssembliesTests
 			module.AssemblyReferences.Add(target);
 			module.TopLevelTypes.Add(new TypeDefinition(name, "Thing", TypeAttributes.Public | TypeAttributes.Class, new TypeReference(module, target, reference, "Thing")));
 		}
-		using MemoryStream stream = new();
-		module.Write(stream);
-		return stream.ToArray();
+		return module;
+	}
+
+	/// <summary>
+	/// A reference whose name cannot be read. Like in a file, that only shows when somebody asks for the name.
+	/// </summary>
+	private sealed class DamagedReference : AssemblyReference
+	{
+		public DamagedReference() : base(new MetadataToken(TableIndex.AssemblyRef, 0))
+		{
+		}
+
+		protected override AsmResolver.Utf8String? GetName() => throw new BadImageFormatException("Simulated failure.");
 	}
 }

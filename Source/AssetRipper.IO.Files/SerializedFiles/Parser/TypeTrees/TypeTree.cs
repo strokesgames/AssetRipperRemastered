@@ -25,6 +25,7 @@ public sealed partial class TypeTree : IEquatable<TypeTree?>
 			{
 				throw new InvalidDataException("Type tree nodes and strings exceed the declared blob size.");
 			}
+			StatedSize.ThrowIfNotLeft(reader.BaseStream, 24L * nodesCount + stringBufferSize);
 
 			Nodes.Clear();
 			Nodes.Capacity = nodesCount;

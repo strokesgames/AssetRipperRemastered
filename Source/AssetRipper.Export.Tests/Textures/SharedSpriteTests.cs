@@ -1,6 +1,12 @@
+using AssetRipper.Assets.Bundles;
 using AssetRipper.Assets.Generics;
 using AssetRipper.Export.Configuration;
+using AssetRipper.Export.Tests.Skipping;
 using AssetRipper.Export.UnityProjects;
+using AssetRipper.Export.UnityProjects.EngineAssets;
+using AssetRipper.Import.AssetCreation;
+using AssetRipper.Import.Skipping;
+using AssetRipper.IO.Files;
 using AssetRipper.Primitives;
 using AssetRipper.Processing;
 using AssetRipper.Processing.Textures;
@@ -9,6 +15,7 @@ using AssetRipper.SourceGenerated.Classes.ClassID_28;
 using AssetRipper.SourceGenerated.Classes.ClassID_687078895;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Subclasses.GUID;
+using AssetType = AssetRipper.IO.Files.AssetType;
 
 namespace AssetRipper.Export.Tests.Textures;
 
@@ -81,6 +88,132 @@ internal class SharedSpriteTests
 			await Assert.That(sprite.MainAsset).IsEqualTo(sprite.TryGetTexture()!.MainAsset).Because("the other texture has the sprite too, but does not show it");
 			await Assert.That(project.FindNames("used")).IsEquivalentTo(new string[] { "used.asset" });
 		}
+	}
+
+	/// <summary>
+	/// The sprite is an asset of its own here, but Unity still has to import both textures as sprite textures, and not as ordinary ones.
+	/// </summary>
+	[Test]
+	[Arguments("2022.3.62f3", false)]
+	[Arguments("6000.5.3f1", true)]
+	public async Task TexturesOfBothAtlasesAreSpriteTextures(string version, bool belongsToVariant)
+	{
+		VariantGame game = new(version);
+		game.AddSprite(belongsToVariant ? game.Variant : game.Original);
+
+		ExportedProject project = game.Game.Export(SpriteExportMode.Yaml);
+
+		using (Assert.Multiple())
+		{
+			foreach (string name in (string[])["full.tga.meta", "half.tga.meta"])
+			{
+				string importer = project.ReadText(name);
+				await Assert.That(importer).Contains("textureType: 8").Because(name);
+				await Assert.That(importer).Contains("spritePixelsToUnits: 50").Because(name);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Sprites in several atlases are also what damaged files look like, but this game is intact.
+	/// </summary>
+	[Test]
+	[Arguments("2022.3.62f3", SpriteExportMode.Yaml)]
+	[Arguments("2022.3.62f3", SpriteExportMode.Native)]
+	[Arguments("6000.5.3f1", SpriteExportMode.Yaml)]
+	[Arguments("6000.5.3f1", SpriteExportMode.Texture2D)]
+	[Arguments("6000.6.0f1", SpriteExportMode.Yaml)]
+	[Arguments("6000.6.0f1", SpriteExportMode.Native)]
+	public async Task AtlasAndItsVariantAreNotReportedAsDamaged(string version, SpriteExportMode mode)
+	{
+		VariantGame game = new(version);
+		game.AddSprite(game.Variant);
+
+		ExportedProject project = game.Game.ExportWithEveryStep(mode);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(game.GetSkippedWhileLoading()).IsEqualTo("");
+			await Assert.That(game.GetSkippedWhileExporting()).IsEqualTo("");
+			await Assert.That(project.FindNames("full").Concat(project.FindNames("half")).ToArray()).IsEquivalentTo(new string[] { "full.tga", "half.tga" });
+		}
+	}
+
+	[Test]
+	public async Task AtlasThatFailsDoesNotKeepTheOthersFromGettingTheirSprites()
+	{
+		VariantGame game = new("6000.5.3f1");
+		ISprite sprite = game.AddSprite(game.Variant);
+		ISpriteAtlas broken = game.Game.AddAtlas("Broken");
+		game.Game.Pack(broken, game.Game.CreateKey(), "lost", game.Full, 0, 0);
+		FailingAsset.Replace(broken, nameof(ISpriteAtlas.PackedSpritesP));
+
+		new SharedSpriteProcessor(true).Process(game.Game.Data);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(PackedSprites.Get(game.Variant).Single()).IsEqualTo(sprite);
+			await Assert.That(PackedSprites.Get(game.Original).Single()).IsNotEqualTo(sprite).Because("this atlas still gets its own copy");
+			await Assert.That(game.GetSkippedWhileLoading()).IsEqualTo("SpriteAtlas 'Broken' (path ID 6) in 'sharedassets0.assets' could not be compared with the atlases that have the same sprites: "
+				+ "Simulated failure. Sprites that it shares with them may only be exported with one atlas.").Because("it is one problem, although the atlases are visited twice");
+		}
+	}
+
+	[Test]
+	public async Task SpriteThatCannotBeCopiedStaysWithItsOwnAtlas()
+	{
+		VariantGame game = new("6000.5.3f1");
+		ISprite sprite = game.AddSprite(game.Variant);
+		ISprite failing = FailingAsset.Replace(sprite, nameof(ISprite.Rect));
+
+		new SharedSpriteProcessor(true).Process(game.Game.Data);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(game.Game.Sprites.Single()).IsEqualTo(failing).Because("the unfinished copy is taken out");
+			await Assert.That(game.Game.Collection.Bundle.FetchAssets().OfType<SkippedObject>()).Count().IsEqualTo(1);
+			await Assert.That(PackedSprites.Get(game.Original).Single()).IsEqualTo(failing);
+			await Assert.That(game.GetSkippedWhileLoading()).StartsWith("Sprite 'used' (path ID 5) in 'sharedassets0.assets' could not be copied for another atlas that has it: ");
+		}
+	}
+
+	/// <summary>
+	/// A texture that looks like a built-in one is not exported, and neither are its sprites. This sprite is shown with another texture.
+	/// </summary>
+	[Test]
+	public async Task SpriteOfAnotherTextureIsNotReplacedWithABuiltInOne()
+	{
+		VariantGame game = new("6000.5.3f1");
+		ISprite sprite = game.AddSprite(game.Variant);
+		game.Game.Process();
+		PredefinedAssetCache cache = new();
+		cache.TryAdd(new Mining.PredefinedAssets.Texture2D("full", 64, 64), 10, PredefinedAssetCache.FGUID, AssetType.Internal);
+
+		bool isBuiltIn = new EngineAssetsExporter(cache).TryCreateCollection(game.Full, out IExportCollection? collection);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(isBuiltIn).IsTrue();
+			await Assert.That(collection!.Assets).Contains(game.Full);
+			await Assert.That(collection.Assets).DoesNotContain(sprite).Because("it is exported on its own, and an asset can only be in one collection");
+		}
+	}
+
+	[Test]
+	[Arguments(float.NaN)]
+	[Arguments(float.PositiveInfinity)]
+	public async Task DamagedScaleOfAnAtlasIsIgnored(float scale)
+	{
+		AtlasTestGame game = new(AtlasTestGame.SpriteListVersion);
+		ITexture2D texture = game.AddTexture("sactx", 64, 64);
+		ISpriteAtlas atlas = game.AddAtlas("Icons");
+		AssetPair<GUID, long> key = game.CreateKey();
+		atlas.PackedSpritesP.Add(game.AddSprite("used", key, atlas));
+		game.Pack(atlas, key, "used", texture, 10, 30).DownscaleMultiplier = scale;
+
+		string importer = game.Export(SpriteExportMode.Native).ReadText("sactx.tga.meta");
+
+		await Assert.That(importer).Contains("x: 10\n        y: 30\n        width: 30\n        height: 10");
 	}
 
 	[Test]
@@ -186,6 +319,12 @@ internal class SharedSpriteTests
 		public ITexture2D Half { get; }
 		public ISpriteAtlas Original { get; }
 		public ISpriteAtlas Variant { get; }
+
+		public string GetSkippedWhileLoading() => Join(SkipReport.ForLoading((GameBundle)Game.Collection.Bundle));
+
+		public string GetSkippedWhileExporting() => Join(SkipReport.ForExport((GameBundle)Game.Collection.Bundle));
+
+		private static string Join(SkipReport report) => string.Join('|', report.GetItems().Select(item => item.ToString()));
 
 		/// <summary>
 		/// Adds the sprite that both atlases pack.

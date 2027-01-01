@@ -12,7 +12,7 @@ public sealed class RemoveAssemblyKeyFileAttributeProcessor : IAssetProcessor
 	public void Process(GameData gameData) => Process(gameData.AssemblyManager);
 	private static void Process(IAssemblyManager manager)
 	{
-		foreach (AssemblyDefinition assembly in manager.GetAssemblies())
+		manager.ForEachAssembly(assembly =>
 		{
 			for (int i = assembly.CustomAttributes.Count - 1; i >= 0; i--)
 			{
@@ -21,6 +21,6 @@ public sealed class RemoveAssemblyKeyFileAttributeProcessor : IAssetProcessor
 					assembly.CustomAttributes.RemoveAt(i);
 				}
 			}
-		}
+		});
 	}
 }

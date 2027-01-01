@@ -4,6 +4,7 @@ using AssetRipper.Import.Configuration;
 using AssetRipper.Import.Logging;
 using AssetRipper.Import.Platforms;
 using AssetRipper.Import.Platforms.Android;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Import.Structure.Assembly;
 using AssetRipper.Import.Structure.Assembly.Managers;
 using AssetRipper.Import.Structure.Platforms;
@@ -19,9 +20,12 @@ public sealed class GameStructure : IDisposable
 	public PlatformGameStructure? MixedStructure { get; private set; }
 	public IAssemblyManager AssemblyManager { get; set; }
 	public FileSystem FileSystem { get; }
+	private static SkipStep LoadingScripts { get; } = new("could not be loaded", "All of them are missing, and the fields of the assets that use them are empty.");
+	private readonly SkipReport skipped;
 
-	private GameStructure(List<string> paths, FileSystem fileSystem, CoreConfiguration configuration)
+	private GameStructure(List<string> paths, FileSystem fileSystem, CoreConfiguration configuration, SkipReport skipped)
 	{
+		this.skipped = skipped;
 		Logger.SendStatusChange("loading_step_detect_platform");
 		FileSystem = fileSystem;
 		PlatformChecker.CheckPlatform(paths, fileSystem, out PlatformGameStructure? platformStructure, out MixedGameStructure? mixedStructure);
@@ -52,13 +56,14 @@ public sealed class GameStructure : IDisposable
 
 	public static GameStructure Load(IEnumerable<string> paths, FileSystem fileSystem, CoreConfiguration configuration)
 	{
-		List<string> toProcess = ZipExtractor.Process(AndroidObbLoadOrder.Arrange(paths, fileSystem), fileSystem);
+		SkipReport skipped = new(LogCategory.Import);
+		List<string> toProcess = ZipExtractor.Process(AndroidObbLoadOrder.Arrange(paths, fileSystem), fileSystem, skipped);
 		if (toProcess.Count == 0)
 		{
-			throw new ArgumentException("Game files not found", nameof(paths));
+			throw new ArgumentException(skipped.Count > 0 ? skipped.GetItems(1)[0].ToString() : "Game files not found", nameof(paths));
 		}
 
-		return new GameStructure(toProcess, fileSystem, configuration);
+		return new GameStructure(toProcess, fileSystem, configuration, skipped);
 	}
 
 	[MemberNotNull(nameof(FileCollection))]
@@ -78,12 +83,17 @@ public sealed class GameStructure : IDisposable
 			filePaths = PlatformStructure.Files.Union(MixedStructure.Files).Select(pair => pair.Value);
 		}
 
+		skipped.Absorb(PlatformStructure?.Skipped);
+		skipped.Absorb(MixedStructure?.Skipped);
 		FileCollection = new GameBundle();
+		SkipReport.SetForLoading(FileCollection, skipped);
 		FileCollection.InitializeFromPaths(
 			filePaths,
-			assetFactory,
+			new ContainedAssetFactory(assetFactory, skipped),
 			FileSystem,
 			new GameInitializer(PlatformStructure, MixedStructure, FileSystem, defaultVersion, targetVersion));
+		FailedFileReport.AddTo(skipped, FileCollection);
+		UnreadableScriptFields.AddFrom(FileCollection);
 	}
 
 	[MemberNotNull(nameof(AssemblyManager))]
@@ -100,6 +110,8 @@ public sealed class GameStructure : IDisposable
 			_ => new BaseManager(OnRequestAssembly),
 		};
 
+		((BaseManager)AssemblyManager).Skipped = skipped;
+
 		Logger.SendStatusChange("loading_step_load_assemblies");
 
 		try
@@ -107,12 +119,12 @@ public sealed class GameStructure : IDisposable
 			//Loads any Mono or IL2Cpp assemblies
 			PlatformGameStructure gameStructure = PlatformStructure ?? MixedStructure ?? throw new Exception("No platform structure");
 			AssemblyManager.Initialize(gameStructure);
-			((BaseManager)AssemblyManager).PlayerAssemblies = PlayerAssemblyList.TryRead(gameStructure);
+			((BaseManager)AssemblyManager).PlayerAssemblies = PlayerAssemblyList.TryRead(gameStructure, skipped);
 		}
 		catch (Exception ex)
 		{
 			Logger.Error(LogCategory.Import, "Could not initialize assembly manager. Switching to the 'Unknown' scripting backend.");
-			Logger.Error(ex);
+			skipped.Add(new SkippedItem("The scripts of the game", null, LoadingScripts, ex.Message), ex);
 			AssemblyManager = new BaseManager(OnRequestAssembly);
 		}
 

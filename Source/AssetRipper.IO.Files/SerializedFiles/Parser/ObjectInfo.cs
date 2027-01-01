@@ -68,9 +68,7 @@ public struct ObjectInfo
 		// Read object data
 		{
 			long currentPosition = reader.BaseStream.Position;
-			long dataPosition = dataOffset + byteStart;
-			reader.BaseStream.Position = dataPosition;
-			ObjectData = reader.ReadBytes(byteSize);
+			ObjectData = StatedSize.ReadObjectData(reader.BaseStream, dataOffset, byteStart, byteSize);
 			reader.BaseStream.Position = currentPosition;
 		}
 

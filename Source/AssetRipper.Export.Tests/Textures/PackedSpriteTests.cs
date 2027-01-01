@@ -1,6 +1,9 @@
+using AssetRipper.Assets.Bundles;
 using AssetRipper.Assets.Generics;
 using AssetRipper.Export.Configuration;
+using AssetRipper.Export.Tests.Skipping;
 using AssetRipper.Export.UnityProjects;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Primitives;
 using AssetRipper.Processing.Editor;
 using AssetRipper.Processing.Textures;
@@ -100,6 +103,28 @@ internal class PackedSpriteTests
 			await Assert.That(sprite.TryGetTexture()).IsEqualTo(original);
 			await Assert.That(copy.TryGetTexture()).IsEqualTo(scaled).Because("a sprite has only one texture, so the variant gets its own sprite");
 			await Assert.That(copy.RD.DownscaleMultiplier).IsEqualTo(0.5f);
+		}
+	}
+
+	[Test]
+	public async Task AtlasThatFailsDoesNotKeepTheOthersFromGettingTheirSprites()
+	{
+		AtlasTestGame game = new(AtlasTestGame.InstanceDataVersion);
+		ITexture2D texture = game.AddTexture("sactx", 64, 64);
+		ISpriteAtlas broken = game.AddAtlas("Broken");
+		game.Pack(broken, game.CreateKey(), "lost", texture, 0, 0);
+		FailingAsset.Replace(broken, nameof(ISpriteAtlas.EditorData));
+		ISpriteAtlas atlas = game.AddAtlas("Icons");
+		game.Pack(atlas, game.CreateKey(), "hidden", texture, 0, 20);
+
+		new PackedSpriteProcessor().Process(game.Data);
+
+		SkippedItem[] skipped = SkipReport.ForLoading((GameBundle)game.Collection.Bundle).GetItems();
+		using (Assert.Multiple())
+		{
+			await Assert.That(PackedSprites.Get(atlas).Single().Name.String).IsEqualTo("hidden");
+			await Assert.That(skipped.Single().ToString()).IsEqualTo("SpriteAtlas 'Broken' (path ID 2) in 'sharedassets0.assets' could not be given the sprites that it stores: "
+				+ "Simulated failure. The sprites that only this atlas has may be missing.");
 		}
 	}
 

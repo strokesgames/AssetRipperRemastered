@@ -686,8 +686,13 @@ internal sealed class AnimatorStateMachineContext
 
 		uint parentFullPathID = IndexedStateMachines[flagStateMachineIndex].ParentFullPathID;
 		int parentIndex = GetStateMachineIndexForId(parentFullPathID);
+		int steps = 0;
 		while (!IndexedStateMachines[parentIndex].Name.IsEmpty)
 		{
+			if (++steps > IndexedStateMachines.Length)
+			{
+				throw new InvalidDataException("A state machine contains itself.");
+			}
 			parentFullPathID = IndexedStateMachines[parentIndex].ParentFullPathID;
 			parentIndex = GetStateMachineIndexForId(parentFullPathID);
 		}

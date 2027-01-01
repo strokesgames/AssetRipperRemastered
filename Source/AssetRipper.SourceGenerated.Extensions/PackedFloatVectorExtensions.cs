@@ -26,6 +26,7 @@ public static class PackedFloatVectorExtensions
 				numChunks = (int)packedVector.NumItems / chunkStride;
 			}
 
+			StatedCount.ThrowIfNotPacked(start + (long)numChunks * chunkStride, packedVector.BitSize, packedVector.Data);
 			PackedBitReader reader = new(packedVector, start);
 			float[] result = new float[numChunks * itemCountInChunk];
 			for (int chunk = 0; chunk < numChunks; chunk++)

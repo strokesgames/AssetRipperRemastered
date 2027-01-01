@@ -31,7 +31,7 @@ public sealed class OriginalPathProcessor : IAssetProcessor
 	public void Process(GameData gameData)
 	{
 		Dictionary<AssetCollection, (string BundleName, IAssetBundle BundleAsset)> dictionary = [];
-		foreach (IUnityObjectBase asset in gameData.GameBundle.FetchAssets())
+		gameData.GetSkipReport().ForEach(gameData.GameBundle.FetchAssets(), SkipSteps.OriginalPaths, asset =>
 		{
 			switch (asset)
 			{
@@ -53,7 +53,7 @@ public sealed class OriginalPathProcessor : IAssetProcessor
 					}
 					break;
 			}
-		}
+		});
 
 		foreach ((AssetCollection collection, (string BundleName, IAssetBundle BundleAsset)) in dictionary)
 		{

@@ -12,7 +12,7 @@ internal sealed class SerializedReader : EndianReader
 
 	public FileIdentifier[] ReadFileIdentifierArray()
 	{
-		int count = ReadInt32();
+		int count = StatedSize.ReadCount(this);
 		FileIdentifier[] array = new FileIdentifier[count];
 		for (int i = 0; i < count; i++)
 		{
@@ -25,7 +25,7 @@ internal sealed class SerializedReader : EndianReader
 
 	public LocalSerializedObjectIdentifier[] ReadLocalSerializedObjectIdentifierArray()
 	{
-		int count = ReadInt32();
+		int count = StatedSize.ReadCount(this);
 		LocalSerializedObjectIdentifier[] array = new LocalSerializedObjectIdentifier[count];
 		for (int i = 0; i < count; i++)
 		{
@@ -38,7 +38,7 @@ internal sealed class SerializedReader : EndianReader
 
 	public T[] ReadSerializedTypeArray<T>(bool hasTypeTree) where T : SerializedTypeBase, new()
 	{
-		int count = ReadInt32();
+		int count = StatedSize.ReadCount(this);
 		T[] array = new T[count];
 		for (int i = 0; i < count; i++)
 		{
@@ -51,7 +51,7 @@ internal sealed class SerializedReader : EndianReader
 
 	public ObjectInfo[] ReadObjectInfoArray(bool longFileID, ReadOnlySpan<SerializedType> types, long dataOffset)
 	{
-		int count = ReadInt32();
+		int count = StatedSize.ReadCount(this);
 		ObjectInfo[] array = new ObjectInfo[count];
 		for (int i = 0; i < count; i++)
 		{

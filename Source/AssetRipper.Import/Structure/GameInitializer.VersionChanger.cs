@@ -2,6 +2,7 @@
 using AssetRipper.Assets.Cloning;
 using AssetRipper.Assets.Collections;
 using AssetRipper.Assets.Generics;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Import.Structure.Assembly.Serializable;
 using AssetRipper.SourceGenerated;
 using AssetRipper.SourceGenerated.Classes.ClassID_0;
@@ -25,7 +26,9 @@ internal sealed partial record class GameInitializer
 {
 	private static class VersionChanger
 	{
-		public static void ChangeVersions(IEnumerable<AssetCollection> collections, UnityVersion targetVersion)
+		private static SkipStep ChangingVersion { get; } = new("could not be converted to the target version", "It is not exported, and references to it are missing.");
+
+		public static void ChangeVersions(IEnumerable<AssetCollection> collections, UnityVersion targetVersion, SkipReport skipped)
 		{
 			List<IUnityObjectBase> list = new();
 
@@ -39,23 +42,23 @@ internal sealed partial record class GameInitializer
 				list.Clear();
 				list.EnsureCapacity(collection.Count);
 				list.AddRange(collection);
-				foreach (IUnityObjectBase original in list)
+				skipped.ForEach(list, ChangingVersion, original =>
 				{
 					if (original is not IObject)
 					{
-						continue;
+						return;
 					}
 
 					IUnityObjectBase replacement = AssetFactory.Create(original.AssetInfo, targetVersion);
 					if (original.GetType() == replacement.GetType())
 					{
-						continue;
+						return;
 					}
 
 					replacement.CopyValues(original);
 					HandleDifferingFields(original, replacement, targetVersion);
 					collection.ReplaceAsset(replacement);
-				}
+				}, SkipReport.TakeOut);
 
 				Version(collection) = targetVersion;
 			}

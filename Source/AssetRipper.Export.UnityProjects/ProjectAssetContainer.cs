@@ -4,7 +4,6 @@ using AssetRipper.Export.UnityProjects.Project;
 using AssetRipper.Import.Configuration;
 using AssetRipper.Processing.Scenes;
 using AssetRipper.SourceGenerated.Classes.ClassID_141;
-using System.Diagnostics;
 
 
 namespace AssetRipper.Export.UnityProjects;
@@ -22,12 +21,12 @@ public class ProjectAssetContainer : IExportContainer
 		m_buildSettings = assets.OfType<IBuildSettings>().FirstOrDefault();
 
 		List<SceneExportCollection> scenes = new();
+		AssetClaims claims = new(m_assetCollections);
 		foreach (IExportCollection collection in collections)
 		{
 			foreach (IUnityObjectBase asset in collection.Assets)
 			{
-				CheckIfAlreadyAdded(this, asset, collection);
-				m_assetCollections.Add(asset, collection);
+				claims.Add(asset, collection);
 			}
 			if (collection is SceneExportCollection scene)
 			{
@@ -35,15 +34,6 @@ public class ProjectAssetContainer : IExportContainer
 			}
 		}
 		m_scenes = scenes.ToArray();
-
-		[Conditional("DEBUG")]
-		static void CheckIfAlreadyAdded(ProjectAssetContainer container, IUnityObjectBase asset, IExportCollection currentCollection)
-		{
-			if (container.m_assetCollections.TryGetValue(asset, out IExportCollection? previousCollection))
-			{
-				throw new ArgumentException($"Asset {asset} is already added by {previousCollection}");
-			}
-		}
 	}
 
 	public long GetExportID(IUnityObjectBase asset)

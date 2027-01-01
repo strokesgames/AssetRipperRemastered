@@ -1,4 +1,5 @@
 ﻿using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.IO.Files;
 using SharpCompress.Archives;
 using SharpCompress.Archives.Zip;
@@ -22,7 +23,7 @@ internal static class ZipExtractor
 	private const uint ZipEmptyMagic = 0x06054B50;
 	private const uint ZipSpannedMagic = 0x08074B50;
 
-	public static List<string> Process(IEnumerable<string> paths, FileSystem fileSystem)
+	public static List<string> Process(IEnumerable<string> paths, FileSystem fileSystem, SkipReport skipped)
 	{
 		List<string> result = [];
 		foreach (string path in paths)
@@ -36,12 +37,12 @@ internal static class ZipExtractor
 				case IpaExtension:
 				case XapExtension:
 				case AppxExtension:
-					result.Add(ExtractZip(path, fileSystem));
+					skipped.Try(path, null, ArchiveExtraction.OpeningArchive, () => result.Add(ExtractZip(path, fileSystem, skipped)));
 					break;
 				case ApksExtension:
 				case ApkPlusExtension:
 				case XapkExtension:
-					result.Add(ExtractXapk(path, fileSystem));
+					skipped.Try(path, null, ArchiveExtraction.OpeningArchive, () => result.Add(ExtractXapk(path, fileSystem, skipped)));
 					break;
 				default:
 					result.Add(path);
@@ -51,7 +52,7 @@ internal static class ZipExtractor
 		return result;
 	}
 
-	private static string ExtractZip(string zipFilePath, FileSystem fileSystem)
+	private static string ExtractZip(string zipFilePath, FileSystem fileSystem, SkipReport skipped)
 	{
 		if (!HasCompatibleMagic(zipFilePath, fileSystem))
 		{
@@ -59,11 +60,11 @@ internal static class ZipExtractor
 		}
 
 		string outputDirectory = fileSystem.Directory.CreateTemporary();
-		DecompressZipArchive(zipFilePath, outputDirectory, fileSystem);
+		DecompressZipArchive(zipFilePath, outputDirectory, fileSystem, skipped);
 		return outputDirectory;
 	}
 
-	private static string ExtractXapk(string xapkFilePath, FileSystem fileSystem)
+	private static string ExtractXapk(string xapkFilePath, FileSystem fileSystem, SkipReport skipped)
 	{
 		if (!HasCompatibleMagic(xapkFilePath, fileSystem))
 		{
@@ -72,25 +73,25 @@ internal static class ZipExtractor
 
 		string intermediateDirectory = fileSystem.Directory.CreateTemporary();
 		string outputDirectory = fileSystem.Directory.CreateTemporary();
-		DecompressZipArchive(xapkFilePath, intermediateDirectory, fileSystem);
+		DecompressZipArchive(xapkFilePath, intermediateDirectory, fileSystem, skipped);
 		foreach (string filePath in fileSystem.Directory.GetFiles(intermediateDirectory))
 		{
 			if (GetFileExtension(filePath, fileSystem) == ApkExtension)
 			{
-				DecompressZipArchive(filePath, outputDirectory, fileSystem);
+				skipped.Try(filePath, xapkFilePath, ArchiveExtraction.OpeningArchive, () => DecompressZipArchive(filePath, outputDirectory, fileSystem, skipped));
 			}
 		}
 		return outputDirectory;
 	}
 
-	private static void DecompressZipArchive(string zipFilePath, string outputDirectory, FileSystem fileSystem)
+	private static void DecompressZipArchive(string zipFilePath, string outputDirectory, FileSystem fileSystem, SkipReport skipped)
 	{
 		Logger.Info(LogCategory.Import, $"Decompressing files...{Environment.NewLine}\tFrom: {zipFilePath}{Environment.NewLine}\tTo: {outputDirectory}");
 		using Stream stream = fileSystem.File.OpenRead(zipFilePath);
 		using IArchive archive = ZipArchive.OpenArchive(stream);
-		foreach (IArchiveEntry entry in archive.Entries)
+		foreach (IArchiveEntry entry in archive.Entries.UntilDamage(zipFilePath, skipped))
 		{
-			WriteEntryToDirectory(entry, outputDirectory, fileSystem);
+			skipped.Try(entry.Key ?? "", zipFilePath, ArchiveExtraction.ExtractingEntry, () => WriteEntryToDirectory(entry, outputDirectory, fileSystem));
 		}
 	}
 
@@ -130,8 +131,7 @@ internal static class ZipExtractor
 				throw new ExtractionException("Entry is trying to write a file outside of the destination directory.");
 			}
 
-			using Stream stream = fileSystem.File.Create(filePath);
-			entry.WriteTo(stream);
+			ArchiveExtraction.WriteFile(entry, filePath, fileSystem);
 		}
 		else if (!fileSystem.Directory.Exists(filePath))
 		{

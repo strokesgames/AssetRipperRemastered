@@ -16,7 +16,7 @@ While the export runs, a progress panel appears below the export buttons:
 - **Resume**, enabled while the export is pausing or paused;
 - **Cancel**, enabled while the export runs, is pausing or is paused. The export stops after the current step, its staging folder is deleted and the destination is not changed.
 
-When the export finishes, the page goes to the home page, as the plain form submission did. When it is cancelled or fails, or when it finishes but some collections could not be exported, the page stays on the Commands page and the panel shows the outcome. If the browser stops waiting for the export request before the export is over, the panel keeps following the export and the page only leaves once it has ended. Opening the Commands page while an export runs, for example in a second tab, shows the panel for that export.
+When the export finishes, the page goes to the home page, as the plain form submission did. When it is cancelled or fails, or when it finishes but left something out or changed it, the page stays on the Commands page and the panel shows the outcome, with a list of the first 20 things and the reason for each. If the browser stops waiting for the export request before the export is over, the panel keeps following the export and the page only leaves once it has ended. Opening the Commands page while an export runs, for example in a second tab, shows the panel for that export.
 
 Without scripts the forms submit normally and the export behaves as described below, without the panel.
 
@@ -41,7 +41,7 @@ While such a request is in progress, these routes answer immediately:
 All four return the job status as JSON with `Cache-Control: no-store`. A request that does not apply to the current state (pausing when nothing runs, resuming a running export, cancelling a finished one) changes nothing and returns the status, so the requests are idempotent:
 
 ```json
-{"id":3,"state":"Paused","phase":"Exporting assets","current":120,"total":4031,"failed":0,"destination":"/home/me/Exports/Game","message":null}
+{"id":3,"state":"Paused","phase":"Exporting assets","current":120,"total":4031,"failed":0,"destination":"/home/me/Exports/Game","message":null,"skipped_count":0,"skipped":null}
 ```
 
 | Field | Meaning |
@@ -53,6 +53,8 @@ All four return the job status as JSON with `Cache-Control: no-store`. A request
 | `failed` | The number of export collections that threw an exception so far. The other collections are exported, so a job can be `Succeeded` with `failed` above 0; its result is then incomplete |
 | `destination` | The export folder as requested |
 | `message` | The outcome of a finished job, including how many collections could not be exported and where its files are when they could not be moved into place |
+| `skipped_count` | The number of things that the export left out or changed so far, which includes the failed collections. See [What is left out](#what-is-left-out) |
+| `skipped` | One sentence for each of the first 20 of them, with the file and the reason, or `null` if there are none. The log has all of them |
 
 `Pausing` means a pause was requested and the export is still writing its current collection; `Paused` means it has stopped. `Finalizing` means the export is complete and its folder is being moved into place; it can no longer be paused or cancelled.
 
@@ -92,9 +94,18 @@ After the last collection, one warning sums the failures up, for example "3 of 1
 - **Some collections threw.** The export goes on with the post-exporters and finishes. The job is `Succeeded`, and its message says that the result is incomplete and states the count. A Unity package export writes the new package.
 - **Every attempted collection threw.** The exporter throws `EveryCollectionFailedException`, so the export ends like any other failed one: no post-exporter runs, and the job is `Failed`. A Unity package export keeps an existing package.
 
-The files that the collection had begun to write are deleted (`IncompleteFile`): the asset file, its `.meta` file and the `.resS` file of an audio clip. An empty or truncated file would be imported as a broken asset, and a Unity package would ship it. A file that another asset wrote to the same path stays, for example a scene with the same path from another bundle, unless the new content had replaced it already. The script collection does not clean up after itself: an assembly that cannot be written as a DLL can leave an empty file in `Assets/Plugins`.
+The files that the collection had begun to write are deleted (`IncompleteFile`): the asset file, its `.meta` file and the `.resS` file of an audio clip. An empty or truncated file would be imported as a broken asset, and a Unity package would ship it. A file that another asset wrote to the same path stays, for example a scene with the same path from another bundle, unless the new content had replaced it already. An assembly that cannot be written as a DLL leaves no file either, because it is built in memory first.
 
-A collection whose export only returns `false` is not counted. Its exporter found nothing it could write, for example because a resource file is missing. That is logged as a warning, as it always was. If it had created a file, that file is deleted as well.
+A collection whose export only returns `false` is not counted. Its exporter found nothing it could write, for example because a resource file is missing. That is logged as a warning, as it always was, and is not on the list below. If it had created a file, that file is deleted as well.
+
+### What is left out
+
+`SkipReport` collects everything that could not be handled as it is. There is one report for loading and processing a game, which the start page and the Commands page show, and one for each export, which the status and the panel show. Every entry says what it is, in which file, what the problem was and what that means for the result, and is logged as one error. A count follows at the end.
+
+- An asset for which no collection can be created, a component that cannot be written into its scene, a script assembly that cannot be saved or decompiled completely and a post-exporter or StreamingAssets file that fails are each left out alone.
+- An asset that two collections contain belongs to one of them, chosen by the position in the files of the game.
+- Things that are normal in an intact game are not on the list, for example a sprite that an atlas and its scaled variant share.
+- A cancelled export, exhausted memory and a full disk are never treated like this. They end the export (`SkippableFailure`).
 
 ### Export job runner
 
@@ -114,7 +125,7 @@ After the export delegate returns, the runner calls one last checkpoint, so a pa
 
 - **Success.** If the destination exists, it is renamed to `<name>.old-<random>`, the staging folder is renamed to the destination, and the old folder is deleted. If the second rename fails, the old folder is renamed back, so the destination never ends up missing. Renames are retried a few times because virus scanners and indexers briefly lock new files. If the destination cannot be replaced, the job fails and its message names the staging folder that holds the complete export.
 - **Cancel.** The staging folder is deleted. The destination is never touched. Parent folders that were created for the export are removed again if they are still empty (a non-recursive delete, so a folder with content is never removed).
-- **Failure.** A collection that throws does not fail the export (see [Collections that throw](#collections-that-throw)). The export fails when something outside the collections throws, such as a post-exporter, when the memory or the disk is full, or when every collection threw. The partial output is then moved into place exactly like a finished export, and the job reports `Failed` with the exception message. This keeps the end state of a failed export the same as before staging existed: the old code deleted the destination (after consent) and exported into it, so a failed export left its partial output at the destination, which matters, for example, when only a post-exporter failed. If the move fails, the partial output stays in the staging folder and the message says where. The exception is logged as an error.
+- **Failure.** A collection that throws does not fail the export (see [Collections that throw](#collections-that-throw)). A post-exporter that throws is left out (see [What is left out](#what-is-left-out)). The export fails when the memory or the disk is full, when every collection threw, or when something else outside the collections throws. The partial output is then moved into place exactly like a finished export, and the job reports `Failed` with the exception message. This keeps the end state of a failed export the same as before staging existed: the old code deleted the destination (after consent) and exported into it, so a failed export left its partial output at the destination. If the move fails, the partial output stays in the staging folder and the message says where. The exception is logged as an error.
 
 The consent prompt is unchanged and still comes before the export starts; declining it still aborts without changing anything. The difference is that the old destination is now deleted only after the new export is complete. Consent covers the content the destination had when the export started: if the destination was empty or missing then but has content when the export finishes, it is not replaced, and the job fails with the export left in its staging folder.
 

@@ -17,7 +17,7 @@ internal sealed partial record class GameInitializer
 		public FileBase? FindDependency(FileIdentifier identifier)
 		{
 			string? systemFilePath = RequestDependency(identifier.PathName);
-			return systemFilePath is null ? null : SchemeReader.LoadFile(systemFilePath, FileSystem);
+			return systemFilePath is null ? null : DependencyFile.TryLoad(systemFilePath, FileSystem, PlatformStructure, MixedStructure);
 		}
 
 		/// <summary>

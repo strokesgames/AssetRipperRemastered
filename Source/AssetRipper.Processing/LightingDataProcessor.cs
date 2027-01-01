@@ -39,20 +39,20 @@ public class LightingDataProcessor : IAssetProcessor
 		Dictionary<ILightProbes, SceneDefinition?> lightProbeDictionary = new();
 		Dictionary<ILightingSettings, SceneDefinition?> lightingSettingsDictionary = new();
 
-		foreach (SceneDefinition scene in gameData.GameBundle.Scenes)
+		gameData.GetSkipReport().ForEachGenerating(gameData.GameBundle.Scenes, [processedCollection], SkipSteps.LightingData, scene =>
 		{
 			//Only scenes can contain a LightmapSettings asset.
 			ILightmapSettings? lightmapSettings = scene.Assets.OfType<ILightmapSettings>().FirstOrDefault();
 			if (lightmapSettings is null)
 			{
-				continue;
+				return;
 			}
 
 			IRenderSettings? renderSettings = scene.Assets.OfType<IRenderSettings>().FirstOrDefault();
 			if (renderSettings is null)
 			{
 				// This should never happen. All scenes need a RenderSettings asset.
-				continue;
+				return;
 			}
 
 			lightmapSettingsDictionary.Add(lightmapSettings, scene);
@@ -71,7 +71,7 @@ public class LightingDataProcessor : IAssetProcessor
 
 			if (!lightmapSettings.Has_LightingDataAsset())
 			{
-				continue;
+				return;
 			}
 
 			ILightingDataAsset lightingDataAsset = processedCollection.CreateLightingDataAsset();
@@ -107,7 +107,7 @@ public class LightingDataProcessor : IAssetProcessor
 						break;
 				}
 			}
-		}
+		});
 
 		foreach ((ILightmapSettings lightmapSettings, SceneDefinition scene) in lightmapSettingsDictionary)
 		{

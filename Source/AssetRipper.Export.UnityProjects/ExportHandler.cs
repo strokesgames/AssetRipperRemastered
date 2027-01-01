@@ -5,6 +5,7 @@ using AssetRipper.Export.UnityProjects.Project;
 using AssetRipper.Export.UnityProjects.Scripts;
 using AssetRipper.Import.Configuration;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Import.Structure;
 using AssetRipper.Processing;
 using AssetRipper.Processing.AnimatorControllers;
@@ -63,7 +64,7 @@ public class ExportHandler
 		Logger.Info(LogCategory.Processing, "Processing loaded assets...");
 		foreach (IAssetProcessor processor in GetProcessors())
 		{
-			processor.Process(gameData);
+			ContainedProcessor.Run(processor, gameData);
 		}
 		Logger.Info(LogCategory.Processing, "Finished processing assets");
 	}
@@ -104,6 +105,7 @@ public class ExportHandler
 		yield return new IncompleteMonoScriptInfoRemovalProcessor();
 
 		// Asset processors
+		yield return new HierarchyRepairProcessor();
 		yield return new SceneDefinitionProcessor();
 		yield return new OriginalPathProcessor(Settings.ProcessingSettings.BundledAssetsExportMode);
 		yield return new MainAssetProcessor();
@@ -142,6 +144,8 @@ public class ExportHandler
 		Logger.Info(LogCategory.Export, $"Game files have these Unity versions: {GetListOfVersions(gameData.GameBundle)}");
 		Logger.Info(LogCategory.Export, $"Exporting to Unity version {gameData.ProjectVersion}");
 
+		SkipReport skipped = SkipReport.StartExport(gameData.GameBundle);
+		control?.Skipped = skipped;
 		Settings.ExportRootPath = outputPath;
 		Settings.SetProjectSettings(gameData.ProjectVersion);
 
@@ -152,11 +156,14 @@ public class ExportHandler
 		if (ScriptRecoveryReportPostExporter.IsNeeded(Settings))
 		{
 			// Package restoration redirects MonoScript pointers, and shells change how scripts are decompiled.
-			ScriptRecoveryContext recovery = ScriptRecoveryContext.Get(gameData, Settings);
-			HashSet<string>? shelled = recovery.ShellReport?.Assemblies.Where(a => a.Shelled).Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
-			HashSet<string>? compiled = recovery.ShellReport?.Assemblies.Where(a => a.KeptCompiled).Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
-			recoveryScriptExporter = new ScriptExporter(gameData.AssemblyManager, Settings, recovery.EnsurePackagePlan(Settings), shelled, compiled);
-			projectExporter.OverrideExporter<IMonoScript>(recoveryScriptExporter);
+			ExportSteps.PrepareScriptRecovery(gameData, () =>
+			{
+				ScriptRecoveryContext recovery = ScriptRecoveryContext.Get(gameData, Settings);
+				HashSet<string>? shelled = recovery.ShellReport?.Assemblies.Where(a => a.Shelled).Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
+				HashSet<string>? compiled = recovery.ShellReport?.Assemblies.Where(a => a.KeptCompiled).Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
+				recoveryScriptExporter = new ScriptExporter(gameData.AssemblyManager, Settings, recovery.EnsurePackagePlan(Settings), shelled, compiled);
+				projectExporter.OverrideExporter<IMonoScript>(recoveryScriptExporter);
+			});
 		}
 		BeforeExport(projectExporter);
 		projectExporter.DoFinalOverrides(Settings);
@@ -174,9 +181,11 @@ public class ExportHandler
 		foreach (IPostExporter postExporter in GetPostExporters())
 		{
 			ProjectExportControl.BeforePostExporter(control, postExporter);
-			postExporter.DoPostExport(gameData, Settings, fileSystem);
+			ExportSteps.Run(postExporter, gameData, Settings, fileSystem);
 		}
 		Logger.Info(LogCategory.Export, "Finished post-export");
+		UnreadableScriptFields.AddTo(skipped, gameData.GameBundle);
+		skipped.LogCount("left out or changed while exporting the game");
 
 		static string GetListOfVersions(GameBundle gameBundle)
 		{
@@ -211,6 +220,7 @@ public class ExportHandler
 		{
 			Process(gameData);
 		}
+		SkipReport.ForLoading(gameData.GameBundle).LogCount("left out or repaired while loading the game");
 		return gameData;
 	}
 

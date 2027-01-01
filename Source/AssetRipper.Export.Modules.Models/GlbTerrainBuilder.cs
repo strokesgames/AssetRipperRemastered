@@ -73,6 +73,10 @@ public static class GlbTerrainBuilder
 		int width = Math.Max(terrain.Heightmap.Width, terrain.Heightmap.Resolution);
 		int height = Math.Max(terrain.Heightmap.Height, terrain.Heightmap.Resolution);
 		AssetList<short> heights = terrain.Heightmap.Heights;
+		if ((long)width * height > heights.Count)
+		{
+			throw new InvalidDataException($"There are {heights.Count} heights for a terrain of {width} x {height}.");
+		}
 		float[,] result = new float[width, height];
 		for (int y = 0; y < height; y++)
 		{

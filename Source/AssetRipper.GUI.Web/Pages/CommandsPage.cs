@@ -38,6 +38,7 @@ public sealed class CommandsPage : VuePage
 			{
 				WriteLink(writer, "/Reset", Localization.MenuFileReset, "btn btn-danger");
 			}
+			SkippedItemList.WriteForLoading(writer, GameFileLoader.GameBundle);
 			using (new P(writer).End())
 			{
 				using (new Form(writer).End())

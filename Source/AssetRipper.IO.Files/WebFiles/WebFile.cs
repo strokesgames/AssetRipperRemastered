@@ -40,11 +40,8 @@ public sealed class WebFile : FileContainer
 
 		foreach (WebFileEntry entry in entries)
 		{
-			byte[] buffer = new byte[entry.Size];
-			stream.Position = entry.Offset + basePosition;
-			stream.ReadExactly(buffer, 0, buffer.Length);
-			ResourceFile file = new ResourceFile(buffer, FilePath, entry.Name);
-			AddResourceFile(file);
+			AddFile(ContainedRead.TryRead(entry.Name, FilePath, () =>
+				new ResourceFile(StatedSize.ReadInnerFile(stream, entry.Offset + basePosition, entry.Size), FilePath, entry.Name)));
 		}
 	}
 

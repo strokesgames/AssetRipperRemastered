@@ -106,6 +106,7 @@ public static class PackedQuatVectorExtensions
 	{
 		int bitIndex = 0;
 		int byteIndex = 0;
+		StatedCount.ThrowIfNotPacked(packedVector.NumItems, 32, packedVector.Data);
 		Quaternion[] buffer = new Quaternion[packedVector.NumItems];
 		for (int i = 0; i < packedVector.NumItems; i++)
 		{

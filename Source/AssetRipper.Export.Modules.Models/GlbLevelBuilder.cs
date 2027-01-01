@@ -104,27 +104,32 @@ public static class GlbLevelBuilder
 
 		if (gameObject.TryGetComponent(out IMeshFilter? meshFilter)
 			&& meshFilter.TryGetMesh(out IMesh? mesh)
-			&& mesh.IsSet()
-			&& parameters.TryGetOrMakeMeshData(mesh, out MeshData meshData))
+			&& mesh.IsSet())
 		{
-			if (gameObject.TryGetComponent(out IRenderer? meshRenderer) && !parameters.IsCharacter(meshRenderer))
-			{
-				if (ReferencesDynamicMesh(meshRenderer))
-				{
-
-					AddDynamicMeshToScene(sceneBuilder, parameters, node, mesh, meshData, new MaterialList(meshRenderer));
-				}
-				else
-				{
-					int[] subsetIndices = GetSubsetIndices(meshRenderer);
-					AddStaticMeshToScene(sceneBuilder, parameters, node, mesh, meshData, subsetIndices, new MaterialList(meshRenderer), globalTransform, globalInverseTransform);
-				}
-			}
+			ModelParts.Add(mesh, () => AddMeshToScene(sceneBuilder, parameters, node, gameObject, mesh, globalTransform, globalInverseTransform));
 		}
 
 		foreach (ITransform childTransform in transform.Children_C4P.WhereNotNull())
 		{
 			AddGameObjectToScene(sceneBuilder, parameters, node, localTransform * parentGlobalTransform, parentGlobalInverseTransform * localInverseTransform, childTransform);
+		}
+	}
+
+	private static void AddMeshToScene(SceneBuilder sceneBuilder, BuildParameters parameters, NodeBuilder node, IGameObject gameObject, IMesh mesh, Transformation globalTransform, Transformation globalInverseTransform)
+	{
+		if (parameters.TryGetOrMakeMeshData(mesh, out MeshData meshData)
+			&& gameObject.TryGetComponent(out IRenderer? meshRenderer)
+			&& !parameters.IsCharacter(meshRenderer))
+		{
+			if (ReferencesDynamicMesh(meshRenderer))
+			{
+				AddDynamicMeshToScene(sceneBuilder, parameters, node, mesh, meshData, new MaterialList(meshRenderer));
+			}
+			else
+			{
+				int[] subsetIndices = GetSubsetIndices(meshRenderer);
+				AddStaticMeshToScene(sceneBuilder, parameters, node, mesh, meshData, subsetIndices, new MaterialList(meshRenderer), globalTransform, globalInverseTransform);
+			}
 		}
 	}
 
@@ -247,7 +252,7 @@ public static class GlbLevelBuilder
 		{
 			if (!ImageCache.TryGetValue(texture, out image))
 			{
-				if (TextureConverter.TryConvertToBitmap(texture, out DirectBitmap bitmap))
+				if (ModelParts.TryConvertToBitmap(texture, out DirectBitmap bitmap))
 				{
 					using MemoryStream memoryStream = new();
 					bitmap.SaveAsPng(memoryStream);

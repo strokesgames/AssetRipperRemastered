@@ -182,7 +182,7 @@ public sealed class ExportJobRunner
 			ExportControlState.Completed => ExportJobState.Finalizing,
 			_ => ExportJobState.Running,
 		};
-		return new ExportJobStatus(jobId, state, snapshot.Phase, snapshot.Current, snapshot.Total, snapshot.Failed, destination, null);
+		return new ExportJobStatus(jobId, state, snapshot.Phase, snapshot.Current, snapshot.Total, snapshot.Failed, destination, null, control.Skipped?.Count ?? 0, SkippedItemList.GetLines(control.Skipped));
 	}
 
 	private static ExportJobStatus Execute(int id, string destination, ExportControl control, Action<ExportControl, string> export)
@@ -297,15 +297,20 @@ public sealed class ExportJobRunner
 	private static ExportJobStatus CreateFinalStatus(int id, string destination, ExportControl control, ExportJobState state, string message)
 	{
 		ExportControlSnapshot snapshot = control.GetSnapshot();
-		return new ExportJobStatus(id, state, snapshot.Phase, snapshot.Current, snapshot.Total, snapshot.Failed, destination, message);
+		return new ExportJobStatus(id, state, snapshot.Phase, snapshot.Current, snapshot.Total, snapshot.Failed, destination, message, control.Skipped?.Count ?? 0, SkippedItemList.GetLines(control.Skipped));
 	}
 
 	/// <summary>
-	/// The sentence that is added to the message of a finished export when some of its collections threw, or an empty string.
+	/// The sentence that is added to the message of a finished export that left out or changed something, or an empty string.
 	/// </summary>
 	private static string DescribeFailures(ExportControl control)
 	{
 		ExportControlSnapshot snapshot = control.GetSnapshot();
-		return snapshot.Failed == 0 ? "" : $" It is incomplete: {CollectionFailures.Describe(snapshot.Failed, snapshot.Attempted)}; see the log for the errors.";
+		if (snapshot.Failed > 0)
+		{
+			return $" It is incomplete: {CollectionFailures.Describe(snapshot.Failed, snapshot.Attempted)}; see the log for the errors.";
+		}
+		int skipped = control.Skipped?.Count ?? 0;
+		return skipped == 0 ? "" : $" {skipped} {(skipped == 1 ? "thing was" : "things were")} left out or changed; see the log for the errors.";
 	}
 }

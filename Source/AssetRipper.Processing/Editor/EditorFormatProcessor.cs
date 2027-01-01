@@ -74,13 +74,10 @@ public class EditorFormatProcessor : IAssetProcessor
 		checksumCache = new PathChecksumCache(gameData);
 
 		//Sequential processing
-		foreach (IUnityObjectBase asset in GetReleaseAssets(gameData))
-		{
-			Convert(asset);
-		}
+		IncompleteEditorFormat.ForEach(gameData, GetReleaseAssets(gameData), Convert);
 
 		//Parallel processing
-		Parallel.ForEach(GetReleaseAssets(gameData), ConvertAsync);
+		IncompleteEditorFormat.ParallelForEach(gameData, GetReleaseAssets(gameData), ConvertAsync);
 
 		checksumCache = null;
 		assemblyManager = null;

@@ -2,6 +2,7 @@
 using AssetRipper.Assets.Bundles;
 using AssetRipper.Import.Configuration;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 
 namespace AssetRipper.Export.UnityProjects;
 
@@ -85,7 +86,7 @@ public sealed partial class ProjectExporter
 		ProjectAssetContainer container = new ProjectAssetContainer(this, options, fileCollection.FetchAssets(), collections);
 		int exportableCount = collections.Count(c => c.Exportable);
 		int currentExportable = 0;
-		CollectionFailures failures = new(exportableCount);
+		CollectionFailures failures = new(exportableCount, SkipReport.ForExport(fileCollection));
 
 		for (int i = 0; i < collections.Count; i++)
 		{
@@ -102,7 +103,7 @@ public sealed partial class ProjectExporter
 				}
 				catch (Exception ex) when (ExportFailure.IsLimitedToOneCollection(ex))
 				{
-					failures.Add(collection.Name, ex);
+					failures.Add(collection.Name, collection.Assets, ex);
 					EventExportCollectionFailed?.Invoke(failures.Count, exportableCount);
 					exportedSuccessfully = false;
 				}
@@ -121,16 +122,12 @@ public sealed partial class ProjectExporter
 	{
 		List<IExportCollection> collections = new();
 		HashSet<IUnityObjectBase> queued = new();
+		CollectionCreator<IExportCollection> creator = new(queued, SkipReport.ForExport(fileCollection));
 
 		foreach (IUnityObjectBase asset in fileCollection.FetchAssets())
 		{
-			if (!queued.Contains(asset))
+			if (!queued.Contains(asset) && creator.TryCreate(asset, CreateCollection, collection => collection.Assets) is { } collection)
 			{
-				IExportCollection collection = CreateCollection(asset);
-				foreach (IUnityObjectBase element in collection.Assets)
-				{
-					queued.Add(element);
-				}
 				collections.Add(collection);
 			}
 		}

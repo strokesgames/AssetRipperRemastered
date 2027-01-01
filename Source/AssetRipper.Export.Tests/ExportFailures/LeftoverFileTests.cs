@@ -7,6 +7,7 @@ using AssetRipper.Export.UnityProjects;
 using AssetRipper.Export.UnityProjects.Audio;
 using AssetRipper.Export.UnityProjects.Project;
 using AssetRipper.Export.UnityProjects.UnityPackages;
+using AssetRipper.Import.Skipping;
 using AssetRipper.IO.Files;
 using AssetRipper.IO.Files.ResourceFiles;
 using AssetRipper.IO.Files.Streams.Smart;
@@ -89,6 +90,34 @@ internal class LeftoverFileTests
 		VirtualFileSystem fileSystem = ExportProject(assets, new ExportHandler(new FullConfiguration()));
 
 		await Assert.That(ListAssetFiles(fileSystem)).IsEqualTo("/Levels/Intact.unity|/Levels/Intact.unity.meta");
+	}
+
+	/// <summary>
+	/// A component that cannot be exported does not take its scene or prefab with it.
+	/// </summary>
+	[Test]
+	public async Task SceneAndPrefabAreExportedWithoutAComponentThatThrows()
+	{
+		BrokenAssets assets = new();
+		assets.AddScene("Assets/Levels/Level", "Kept Object", false, true);
+		assets.AddPrefabWithBrokenComponent("Kept Prefab");
+		GameData gameData = assets.CreateGameData();
+		VirtualFileSystem fileSystem = new();
+
+		new ExportHandler(new FullConfiguration()).Export(gameData, "output", fileSystem);
+
+		string scene = fileSystem.File.ReadAllText($"{ProjectPath}/Assets/Levels/Level.unity");
+		string prefab = fileSystem.File.ReadAllText($"{ProjectPath}/Assets/GameObject/Kept Prefab.prefab");
+		SkippedItem[] skipped = SkipReport.ForExport(gameData.GameBundle).GetItems();
+		using (Assert.Multiple())
+		{
+			await Assert.That(scene).Contains("m_Name: Kept Object");
+			await Assert.That(scene).DoesNotContain("PlayableDirector:");
+			await Assert.That(prefab).Contains("m_Name: Child");
+			await Assert.That(prefab).DoesNotContain("PlayableDirector:");
+			await Assert.That(skipped).Count().IsEqualTo(2);
+			await Assert.That(skipped.All(item => item.Name.StartsWith("PlayableDirector", StringComparison.Ordinal))).IsTrue();
+		}
 	}
 
 	[Test]

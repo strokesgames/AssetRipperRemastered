@@ -2,6 +2,31 @@
 
 Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own changes come in through regular merges and are not repeated here.
 
+## Unreleased
+
+### Added
+
+- The start page and the Commands page list what was damaged in a game and what an export left out or changed, with the file and the reason. The log has one error line for each, and the job status has them in `skipped` and `skipped_count`. See [ExportControls.md](Remastered/Reports/ExportControls.md).
+- The shader decompiler (beta) reads the shaders and compute shaders of Unity 6000.6 and Unity 7. Before, all of them were exported as dummy shaders. See [Unity6000_6Support.md](Remastered/Reports/Unity6000_6Support.md).
+
+### Changed
+
+- **One damaged file or asset no longer ends the load or the export.** Only the broken part is left out: one file of an archive or asset bundle, one asset, one script assembly, one mesh or texture of a GLB scene. Objects whose hierarchy contradicts itself are put in order. For intact games this changes nothing.
+  - A MonoBehaviour whose data ends too early is no longer exported without its name and script.
+  - A full disk or a lack of memory while scripts are decompiled ends the export. Before, it went on and said that it was finished.
+- Projects of games made after Unity 6000.2.0b6 no longer contain engine modules and libraries that the editor has itself, such as `System.Collections.Immutable`. Restore Package Script References no longer adds `com.unity.collections` because of one of them. Plugins of the game with such a name are still exported.
+
+### Fixed
+
+- Unity 6 games keep the baked lighting of their scenes: lightmaps, light probes and reflection probes are connected again. Every scene pointed to an empty built-in asset, in all games made with Unity 2023.2 or newer. See [BakedLighting.md](Remastered/Reports/BakedLighting.md).
+- Baked reflection probes have their textures, in all Unity versions.
+- 128-bit hashes in exported files have their bytes in the right order.
+- With Lightmap Texture Export Format Exr, direction maps and shadow masks are no longer damaged. They follow the Image Export Format now. Baked reflections that are saved as EXR files are blurred on rough surfaces like in the game.
+- Unity 6000.6 and newer: sprites that only a sprite atlas uses are exported, and exported atlases contain their sprites.
+- With Sprite Export Format Unity or Texture, the sprites of an atlas have the right place and pivot in its texture. A game with an atlas and a scaled variant of it can be exported, and both textures have the sprites.
+- Sprites that are assigned to their atlas while the game runs no longer have a size of 0.
+- Unity 7 games: sprite renderers keep their sprites. All renderers, joints, reflection probes and video players were read with fields in the wrong place.
+
 ## 2.1.0-remastered.1 - 2026-12-28
 
 AssetRipper 2.1.0 with support for Unity 6.5 and 6.6, a line in the settings that says whether the program is up to date, and a fix for serialized references to nested classes. Release notes: [2.1.0-remastered.1.md](Remastered/ReleaseNotes/2.1.0-remastered.1.md).

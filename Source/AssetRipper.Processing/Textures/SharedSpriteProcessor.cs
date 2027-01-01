@@ -1,6 +1,7 @@
 using AssetRipper.Assets.Collections;
 using AssetRipper.Assets.Generics;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.SourceGenerated.Classes.ClassID_0;
 using AssetRipper.SourceGenerated.Classes.ClassID_213;
 using AssetRipper.SourceGenerated.Classes.ClassID_687078895;
@@ -23,6 +24,10 @@ namespace AssetRipper.Processing.Textures;
 /// <para>
 /// A sprite can also know no atlas at all, when the game assigns it while it runs. It gets the first atlas that lists it.
 /// </para>
+/// <para>
+/// All of this is normal in an intact game, so nothing here is added to the <see cref="SkipReport"/>, except an atlas or a sprite for
+/// which it fails.
+/// </para>
 /// </remarks>
 public sealed class SharedSpriteProcessor : IAssetProcessor
 {
@@ -44,17 +49,15 @@ public sealed class SharedSpriteProcessor : IAssetProcessor
 
 	public void Process(GameData gameData)
 	{
-		// A sprite that waits for its atlas goes to the original atlas instead of a scaled variant of it.
+		// A sprite that waits for its atlas goes to the first one that lists it.
 		List<ISpriteAtlas> atlases = gameData.GameBundle.FetchAssets().OfType<ISpriteAtlas>()
 			.Where(a => a.Has_PackedSprites() && a.RenderDataMap.Count > 0)
-			.OrderBy(a => a.IsVariant)
+			.OrderByAtlas(a => a)
 			.ToList();
 
+		SkipReport skipped = gameData.GetSkipReport();
 		int assigned = 0;
-		foreach (ISpriteAtlas atlas in atlases)
-		{
-			assigned += AssignWaitingSprites(atlas);
-		}
+		skipped.ForEach(atlases, SkipSteps.SharedSprites, atlas => assigned += AssignWaitingSprites(atlas), atlas => atlases.Remove(atlas));
 		if (assigned > 0)
 		{
 			Logger.Info(LogCategory.Processing, $"Assigned {assigned} sprites without an atlas to the atlas that lists them");
@@ -66,10 +69,7 @@ public sealed class SharedSpriteProcessor : IAssetProcessor
 		}
 		Dictionary<UnityVersion, ProcessedAssetCollection> collections = [];
 		int copied = 0;
-		foreach (ISpriteAtlas atlas in atlases)
-		{
-			copied += CopySpritesOfOtherAtlases(gameData, atlas, collections);
-		}
+		skipped.ForEach(atlases, SkipSteps.SharedSprites, atlas => copied += CopySpritesOfOtherAtlases(gameData, atlas, collections));
 		if (copied > 0)
 		{
 			Logger.Info(LogCategory.Processing, $"Copied {copied} sprites that are listed by more than one sprite atlas");
@@ -116,11 +116,11 @@ public sealed class SharedSpriteProcessor : IAssetProcessor
 				collection = gameData.GameBundle.AddNewProcessedCollection(CollectionName, version);
 				collections.Add(version, collection);
 			}
-			ISprite copy = collection.CreateSprite();
-			copy.CopyValues(sprite);
-			copy.SpriteAtlasP = atlas;
-			sprites[i] = copy;
-			count++;
+			int index = i;
+			if (gameData.GetSkipReport().Run(sprite, SkipSteps.SharedSprite, s => sprites[index] = Copy(s, collection, atlas)))
+			{
+				count++;
+			}
 		}
 		if (count > 0)
 		{
@@ -130,6 +130,15 @@ public sealed class SharedSpriteProcessor : IAssetProcessor
 			packables.AddRange(sprites);
 		}
 		return count;
+	}
+
+	private static ISprite Copy(ISprite sprite, ProcessedAssetCollection collection, ISpriteAtlas atlas)
+	{
+		return PackedSprites.Create(collection, copy =>
+		{
+			copy.CopyValues(sprite);
+			copy.SpriteAtlasP = atlas;
+		});
 	}
 
 	/// <summary>

@@ -16,6 +16,7 @@ public sealed class IndexPage : DefaultPage
 			if (GameFileLoader.IsLoaded)
 			{
 				PathLinking.WriteLink(writer, GameFileLoader.GameBundle, Localization.ViewLoadedFiles, "btn btn-success");
+				SkippedItemList.WriteForLoading(writer, GameFileLoader.GameBundle);
 			}
 			else
 			{

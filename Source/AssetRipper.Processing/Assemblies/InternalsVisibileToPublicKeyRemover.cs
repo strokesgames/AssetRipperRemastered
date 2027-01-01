@@ -17,7 +17,7 @@ public sealed partial class InternalsVisibileToPublicKeyRemover : IAssetProcesso
 	public void Process(GameData gameData) => Process(gameData.AssemblyManager);
 	private static void Process(IAssemblyManager manager)
 	{
-		foreach (AssemblyDefinition assembly in manager.GetAssemblies())
+		manager.ForEachAssembly(assembly =>
 		{
 			foreach (CustomAttribute customAttribute in assembly.CustomAttributes)
 			{
@@ -42,7 +42,7 @@ public sealed partial class InternalsVisibileToPublicKeyRemover : IAssetProcesso
 					argument.Elements[0] = targetAssembly;
 				}
 			}
-		}
+		});
 	}
 
 	private static bool IsStringArgument(CustomAttributeArgument argument, [NotNullWhen(true)] out string? value)

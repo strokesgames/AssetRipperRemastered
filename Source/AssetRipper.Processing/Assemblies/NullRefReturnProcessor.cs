@@ -27,7 +27,7 @@ public sealed class NullRefReturnProcessor(ScriptContentLevel scriptContentLevel
 
 		manager.ClearStreamCache();
 
-		foreach (MethodDefinition method in manager.GetAllMethods())
+		manager.ForEachMethod(method =>
 		{
 			if (method.Signature?.ReturnType is ByReferenceTypeSignature && (!onlyStubs || IsNullReferenceStub(method)))
 			{
@@ -36,7 +36,7 @@ public sealed class NullRefReturnProcessor(ScriptContentLevel scriptContentLevel
 				instructions.Add(CilOpCodes.Ldnull);
 				instructions.Add(CilOpCodes.Throw);
 			}
-		}
+		});
 	}
 
 	/// <summary>

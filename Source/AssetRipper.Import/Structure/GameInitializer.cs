@@ -1,5 +1,6 @@
 ﻿using AssetRipper.Assets.Bundles;
 using AssetRipper.Assets.IO;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Import.Structure.Platforms;
 using AssetRipper.IO.Files;
 
@@ -24,7 +25,7 @@ internal sealed partial record class GameInitializer : DefaultGameInitializer
 	{
 		if (TargetVersion != default)
 		{
-			VersionChanger.ChangeVersions(gameBundle.FetchAssetCollections(), TargetVersion);
+			VersionChanger.ChangeVersions(gameBundle.FetchAssetCollections(), TargetVersion, SkipReport.ForLoading(gameBundle));
 		}
 	}
 }

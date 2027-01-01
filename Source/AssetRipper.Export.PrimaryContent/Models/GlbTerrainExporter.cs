@@ -1,6 +1,5 @@
 ﻿using AssetRipper.Assets;
 using AssetRipper.Export.Modules.Models;
-using AssetRipper.Import.Logging;
 using AssetRipper.SourceGenerated.Classes.ClassID_156;
 using SharpGLTF.Scenes;
 
@@ -32,7 +31,7 @@ public sealed class GlbTerrainExporter : IContentExtractor
 		}
 		else
 		{
-			Logger.Error(LogCategory.Export, errorMessage);
+			UnwritableModel.Report(asset, fileSystem.Path.GetFileName(path), errorMessage);
 			return false;
 		}
 	}

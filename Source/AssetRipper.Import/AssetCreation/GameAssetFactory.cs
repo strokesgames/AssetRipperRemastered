@@ -68,12 +68,14 @@ public sealed class GameAssetFactory : AssetFactoryBase
 		}
 	}
 
-	private static IMonoBehaviour ReadMonoBehaviour(IMonoBehaviour monoBehaviour, ReadOnlyArraySegment<byte> assetData, IAssemblyManager assemblyManager, SerializedType? type, SerializedFile file)
+	private static IUnityObjectBase ReadMonoBehaviour(IMonoBehaviour monoBehaviour, ReadOnlyArraySegment<byte> assetData, IAssemblyManager assemblyManager, SerializedType? type, SerializedFile file)
 	{
 		EndianSpanReader reader = new EndianSpanReader(assetData, monoBehaviour.Collection.EndianType);
+		bool hasOwnFields = false;
 		try
 		{
 			monoBehaviour.Read(ref reader);
+			hasOwnFields = true;
 			SerializableStructure? structure;
 			if (type is not null && TypeTreeNodeStruct.TryMakeFromTypeTree(type.OldType, out TypeTreeNodeStruct rootNode))
 			{
@@ -96,6 +98,11 @@ public sealed class GameAssetFactory : AssetFactoryBase
 		catch (Exception ex)
 		{
 			LogMonoBehaviorReadException(monoBehaviour, ex);
+			if (!hasOwnFields)
+			{
+				// Without all of its own fields, such as its script, it is as unreadable as any other asset with too little data.
+				return new UnreadableObject(monoBehaviour.AssetInfo, assetData.ToArray());
+			}
 		}
 		return monoBehaviour;
 	}

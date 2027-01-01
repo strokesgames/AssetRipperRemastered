@@ -94,6 +94,7 @@ partial class ProjectExporter
 			OverrideDummyExporter<UnknownObject>(false, false);
 			OverrideDummyExporter<UnreadableObject>(false, false);
 		}
+		OverrideDummyExporter<SkippedObject>(false, false);
 
 		//Yaml Exporters
 		YamlStreamedAssetExporter streamedAssetExporter = new();

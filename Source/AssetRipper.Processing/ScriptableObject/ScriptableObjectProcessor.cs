@@ -24,7 +24,7 @@ public class ScriptableObjectProcessor : IAssetProcessor
 		List<IMonoBehaviour> timelineAssets = new();
 		List<IMonoBehaviour> postProcessProfiles = new();
 
-		foreach (IMonoBehaviour monoBehaviour in gameData.GameBundle.FetchAssets().OfType<IMonoBehaviour>())
+		gameData.GetSkipReport().ForEach(gameData.GameBundle.FetchAssets().OfType<IMonoBehaviour>(), SkipSteps.ScriptableObjectParts, monoBehaviour =>
 		{
 			if (monoBehaviour.MainAsset is not null)
 			{
@@ -39,22 +39,22 @@ public class ScriptableObjectProcessor : IAssetProcessor
 				nonuniqueAssets.Add(monoBehaviour);
 				postProcessProfiles.Add(monoBehaviour);
 			}
-		}
+		});
 
-		foreach (IMonoBehaviour timelineAsset in timelineAssets)
+		gameData.GetSkipReport().ForEach(timelineAssets, SkipSteps.ScriptableObjectParts, timelineAsset =>
 		{
 			foreach (IMonoBehaviour child in FindTimelineAssetChildren(timelineAsset))
 			{
 				AddChild(uniqueAssets, nonuniqueAssets, child);
 			}
-		}
-		foreach (IMonoBehaviour postProcessProfile in postProcessProfiles)
+		}, timelineAsset => timelineAssets.Remove(timelineAsset));
+		gameData.GetSkipReport().ForEach(postProcessProfiles, SkipSteps.ScriptableObjectParts, postProcessProfile =>
 		{
 			foreach (IMonoBehaviour child in FindPostProcessProfileChildren(postProcessProfile))
 			{
 				AddChild(uniqueAssets, nonuniqueAssets, child);
 			}
-		}
+		}, postProcessProfile => postProcessProfiles.Remove(postProcessProfile));
 
 		nonuniqueAssets.Clear();
 

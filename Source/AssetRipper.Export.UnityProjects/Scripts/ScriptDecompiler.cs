@@ -4,6 +4,7 @@ using AssetRipper.Export.UnityProjects.ScriptRecovery.JustMakeItCompile;
 using AssetRipper.Export.UnityProjects.Scripts.AssemblyDefinitions;
 using AssetRipper.Import.Configuration;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Import.Structure.Assembly;
 using AssetRipper.Import.Structure.Assembly.Managers;
 using ICSharpCode.Decompiler;
@@ -29,6 +30,11 @@ internal class ScriptDecompiler
 	/// Errors the decompiler recorded, by assembly. Methods it could not decompile contain an error comment instead of code.
 	/// </summary>
 	public List<string> Errors { get; } = [];
+
+	/// <summary>
+	/// Receives the assemblies that could not be decompiled completely. When null, they are only logged.
+	/// </summary>
+	public SkipReport? Skipped { get; set; }
 
 	/// <summary>
 	/// Whether an assembly, by name, is exported as decompiled source.
@@ -82,6 +88,10 @@ internal class ScriptDecompiler
 		{
 			Errors.Add($"{assembly.Name}: {error}");
 		}
+		if (Skipped is not null)
+		{
+			RecordedDecompilerErrors.Report(decompiler, assembly, ExportSteps.Decompiling, Skipped);
+		}
 	}
 
 	private void DecompileWholeProject(WholeProjectDecompiler decompiler, AssemblyDefinition assembly, string outputFolder)
@@ -90,7 +100,11 @@ internal class ScriptDecompiler
 		{
 			decompiler.DecompileProject(assemblyResolver.Resolve(assembly), outputFolder, TextWriter.Null);
 		}
-		catch (Exception exception)
+		catch (Exception exception) when (Skipped is not null && SkippableFailure.IsSkippable(exception))
+		{
+			Skipped.Add(assembly, ExportSteps.Decompiling, exception);
+		}
+		catch (Exception exception) when (Skipped is null)
 		{
 			Logger.Error(exception);
 		}

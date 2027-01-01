@@ -95,12 +95,11 @@ internal static class SyntheticMetadata
 	}
 
 	/// <summary>
-	/// Creates the folder of a Windows Mono game with no assets whose scripts fail to load, next to a stray IL2CPP binary.
+	/// Creates the folder of a Windows Mono game with no assets and one damaged assembly, next to a stray IL2CPP binary.
 	/// </summary>
 	/// <remarks>
-	/// Assembly-CSharp.dll is a managed assembly whose metadata signature was overwritten, so reading it throws and the game
-	/// loads with no scripts. GameAssembly.dll without <c>global-metadata.dat</c> reads as missing metadata, so the Mono
-	/// scripting backend is the only reason not to blame the metadata.
+	/// Assembly-CSharp.dll is a managed assembly whose metadata signature was overwritten, so reading it throws.
+	/// GameAssembly.dll without <c>global-metadata.dat</c> reads as missing metadata.
 	/// </remarks>
 	public static VirtualFileSystem CreateBrokenWindowsMonoGameWithIl2CppBinary()
 	{

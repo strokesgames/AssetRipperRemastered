@@ -212,7 +212,7 @@ internal class IncompleteExportTests
 		int incomplete = html.IndexOf(Localization.ExportIncomplete, StringComparison.Ordinal);
 		using (Assert.Multiple())
 		{
-			await Assert.That(script).Contains("status.state === 'Failed' || status.failed > 0");
+			await Assert.That(script).Contains("status.state === 'Failed' || status.failed > 0 || status.skipped_count > 0");
 			await Assert.That(incomplete).IsGreaterThan(0);
 			await Assert.That(incomplete).IsLessThan(html.IndexOf(Localization.ExportComplete, StringComparison.Ordinal))
 				.Because("the first condition that holds decides which text is shown");

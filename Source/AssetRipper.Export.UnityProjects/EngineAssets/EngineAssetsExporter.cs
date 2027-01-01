@@ -1,4 +1,5 @@
 using AssetRipper.Assets;
+using AssetRipper.Export.UnityProjects.Textures;
 using AssetRipper.Mining.PredefinedAssets;
 using AssetRipper.Processing.Textures;
 using AssetRipper.SourceGenerated;
@@ -105,7 +106,7 @@ public class EngineAssetsExporter : IAssetExporter
 				exportCollection = redirectExportCollection;
 
 				//I think it's safe to ignore sprite atlases.
-				foreach ((ISprite sprite, _) in spriteInformationObject.Sprites)
+				foreach ((ISprite sprite, _) in AtlasSpriteCoordinates.GetSpritesOfTexture(spriteInformationObject))
 				{
 					if (Cache.Contains(sprite, out long spriteID, out UnityGuid spriteGuid, out _))
 					{

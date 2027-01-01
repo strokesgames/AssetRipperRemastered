@@ -5,6 +5,11 @@ namespace AssetRipper.Processing.AnimationClips.Editor;
 
 public sealed record class StreamedCurveKey
 {
+	/// <summary>
+	/// The number of bytes that <see cref="Read"/> reads.
+	/// </summary>
+	internal const int Size = 5 * sizeof(int);
+
 	public StreamedCurveKey() { }
 	public StreamedCurveKey(int index, Vector3 coefficient, float value)
 	{

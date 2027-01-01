@@ -1,6 +1,7 @@
 using AsmResolver.DotNet;
 using AsmResolver.PE.File;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Import.Structure.Platforms;
 using AssetRipper.IO.Files;
 using System.Diagnostics;
@@ -88,7 +89,7 @@ public sealed class CoreClrManager : BaseManager
 		}
 		else
 		{
-			return Load(assemblyPath, fileSystem);
+			return TryLoadAssembly(assemblyPath, fileSystem);
 		}
 	}
 
@@ -103,6 +104,11 @@ public sealed class CoreClrManager : BaseManager
 		catch (BadImageFormatException)
 		{
 			return null;
+		}
+		catch (Exception ex) when (SkippableFailure.IsSkippable(ex))
+		{
+			// The file is damaged, for example cut off. Loading it fails as well, and then it is reported.
+			return true;
 		}
 	}
 }

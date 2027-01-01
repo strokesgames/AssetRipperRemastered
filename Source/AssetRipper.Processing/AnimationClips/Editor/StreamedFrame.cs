@@ -19,6 +19,10 @@ public sealed class StreamedFrame
 	{
 		int curveCount = reader.ReadInt32();
 		ThrowIfNegative(curveCount);
+		if (curveCount > (reader.Length - reader.Position) / StreamedCurveKey.Size)
+		{
+			throw new InvalidDataException($"There is not enough data for {curveCount} curves.");
+		}
 
 		StreamedCurveKey[] curvesArray = curveCount == 0 ? Array.Empty<StreamedCurveKey>() : new StreamedCurveKey[curveCount];
 		if (curveCount > 0)

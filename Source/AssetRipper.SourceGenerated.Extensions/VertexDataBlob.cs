@@ -535,6 +535,7 @@ public readonly record struct VertexDataBlob(
 
 			MeshHelper.VertexFormat vertexFormat = MeshHelper.ToVertexFormat(channel.Format, Version);
 			int componentByteSize = MeshHelper.GetFormatSize(vertexFormat);
+			StatedCount.ThrowIfFewerBytesThanVertices(vertexCount, data);
 			byte[] componentBytes = new byte[vertexCount * dimension * componentByteSize];
 			for (int v = 0; v < vertexCount; v++)
 			{

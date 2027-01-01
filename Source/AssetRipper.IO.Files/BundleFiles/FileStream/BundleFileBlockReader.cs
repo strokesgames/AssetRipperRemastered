@@ -82,7 +82,8 @@ internal sealed class BundleFileBlockReader : IDisposable
 						ArrayPool<byte>.Shared.Return(m_cachedBlockArray);
 						m_cachedBlockArray = null;
 					}
-					m_cachedBlockIndex = blockIndex;
+					// If the block is damaged, the next entry in it must not read what is in the array now.
+					m_cachedBlockIndex = -1;
 					m_cachedBlockStream.Move(CreateTemporaryStream(block.UncompressedSize, out m_cachedBlockArray));
 					m_stream.Position = m_dataOffset + block.Offset;
 					switch (compressType)
@@ -123,6 +124,7 @@ internal sealed class BundleFileBlockReader : IDisposable
 							}
 							break;
 					}
+					m_cachedBlockIndex = blockIndex;
 					blockStream = m_cachedBlockStream;
 				}
 			}

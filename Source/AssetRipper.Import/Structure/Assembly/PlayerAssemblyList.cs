@@ -1,4 +1,4 @@
-using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Import.Structure.Platforms;
 using System.Text.Json;
 
@@ -17,6 +17,8 @@ public sealed class PlayerAssemblyList
 	public const string FileName = "ScriptingAssemblies.json";
 
 	private const string AssemblyExtension = ".dll";
+
+	private static SkipStep Reading { get; } = new("could not be read", "Libraries that the Unity editor has itself may be exported as part of the project.");
 
 	/// <summary>
 	/// The type Unity gives the engine assemblies. Those of the project have type 16.
@@ -49,8 +51,10 @@ public sealed class PlayerAssemblyList
 	/// <summary>
 	/// Reads the list of a player.
 	/// </summary>
+	/// <param name="gameStructure">The files of the player.</param>
+	/// <param name="skipped">Receives a list that is not readable.</param>
 	/// <returns>The list, or null if the player has none or it is not readable.</returns>
-	public static PlayerAssemblyList? TryRead(PlatformGameStructure gameStructure)
+	public static PlayerAssemblyList? TryRead(PlatformGameStructure gameStructure, SkipReport skipped)
 	{
 		foreach (string dataPath in gameStructure.DataPaths)
 		{
@@ -63,9 +67,9 @@ public sealed class PlayerAssemblyList
 			{
 				return Parse(gameStructure.FileSystem.File.ReadAllText(path));
 			}
-			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+			catch (Exception ex) when (SkippableFailure.IsSkippable(ex))
 			{
-				Logger.Warning(LogCategory.Import, $"{FileName} could not be read: {ex.Message}");
+				skipped.Add(new SkippedItem($"File '{FileName}'", null, Reading, ex.Message), ex);
 			}
 		}
 		return null;

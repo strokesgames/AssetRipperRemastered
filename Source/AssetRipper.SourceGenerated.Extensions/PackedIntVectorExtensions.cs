@@ -93,6 +93,7 @@ public static class PackedIntVectorExtensions
 	{
 		int bitIndex = 0;
 		int byteIndex = 0;
+		StatedCount.ThrowIfNotPacked(packedVector.NumItems, packedVector.BitSize, packedVector.Data);
 		int[] buffer = new int[packedVector.NumItems];
 		for (int i = 0; i < packedVector.NumItems; i++)
 		{
@@ -119,6 +120,7 @@ public static class PackedIntVectorExtensions
 	{
 		int bitIndex = 0;
 		int byteIndex = 0;
+		StatedCount.ThrowIfNotPacked(packedVector.NumItems, packedVector.BitSize, packedVector.Data);
 		uint[] buffer = new uint[packedVector.NumItems];
 		for (int i = 0; i < packedVector.NumItems; i++)
 		{
@@ -145,6 +147,7 @@ public static class PackedIntVectorExtensions
 	{
 		int bitIndex = 0;
 		int byteIndex = 0;
+		StatedCount.ThrowIfNotPacked(packedVector.NumItems, packedVector.BitSize, packedVector.Data);
 		ushort[] buffer = new ushort[packedVector.NumItems];
 		for (int i = 0; i < packedVector.NumItems; i++)
 		{

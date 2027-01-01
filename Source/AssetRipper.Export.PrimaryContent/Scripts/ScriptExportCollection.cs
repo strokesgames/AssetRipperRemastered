@@ -2,6 +2,7 @@
 using AssetRipper.Assets;
 using AssetRipper.Export.Scripts;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Import.Structure.Assembly.Managers;
 using AssetRipper.SourceGenerated.Classes.ClassID_115;
 using ICSharpCode.Decompiler;
@@ -12,8 +13,13 @@ namespace AssetRipper.Export.PrimaryContent.Scripts;
 
 public sealed class ScriptExportCollection : ExportCollectionBase
 {
-	public ScriptExportCollection(ScriptContentExtractor contentExtractor, LanguageVersion languageVersion = LanguageVersion.Latest)
+	private static SkipStep Decompiling { get; } = new("could not be decompiled completely", "Some or all of its scripts are missing or incomplete in the export.");
+
+	private readonly SkipReport skipped;
+
+	public ScriptExportCollection(ScriptContentExtractor contentExtractor, SkipReport skipped, LanguageVersion languageVersion = LanguageVersion.Latest)
 	{
+		this.skipped = skipped;
 		ContentExtractor = contentExtractor;
 		LanguageVersion = languageVersion;
 	}
@@ -37,26 +43,19 @@ public sealed class ScriptExportCollection : ExportCollectionBase
 		fileSystem.Directory.Create(assemblyDirectory);
 
 		//Export assemblies
-		foreach (AssemblyDefinition assembly in assemblyManager.GetAssemblies())
+		foreach (AssemblyDefinition assembly in assemblyManager.GetAssemblies().Where(a => a.HasName(skipped)))
 		{
-			Stream stream = assemblyManager.GetStreamForAssembly(assembly);
-			stream.Position = 0;
-
 			//Write assembly
-			{
-				string assemblyPath = fileSystem.Path.Join(assemblyDirectory, assembly.Name + ".dll");
-				using Stream fileStream = fileSystem.File.Create(assemblyPath);
-				stream.CopyTo(fileStream);
-				stream.Position = 0;
-			}
+			string assemblyPath = fileSystem.Path.Join(assemblyDirectory, assembly.Name + ".dll");
+			assemblyManager.TrySaveAssembly(assembly, assemblyPath, fileSystem, skipped);
 		}
 
 		//Decompile scripts
 		string scriptDirectory = fileSystem.Path.Join(projectDirectory, "Scripts");
 		List<string> assemblyNames = [];
-		foreach (AssemblyDefinition assembly in assemblyManager.GetAssemblies())
+		foreach (AssemblyDefinition assembly in assemblyManager.GetAssemblies().Where(a => a.Name is not null))
 		{
-			string assemblyName = assembly.Name ?? throw new InvalidOperationException("Assembly name is null");
+			string assemblyName = assembly.Name!;
 			Logger.Info(LogCategory.Export, $"Decompiling assembly {assemblyName}...");
 			string outputDirectory = fileSystem.Path.Join(scriptDirectory, assemblyName);
 			fileSystem.Directory.Create(outputDirectory);
@@ -81,10 +80,11 @@ public sealed class ScriptExportCollection : ExportCollectionBase
 			{
 				ILSpyWholeProjectDecompiler decompiler = new(settings, assemblyResolver, ProjectFileWriter.Instance, fileSystem);
 				decompiler.DecompileProject(assemblyResolver.Resolve(assembly), outputDirectory);
+				RecordedDecompilerErrors.Report(decompiler, assembly, Decompiling, skipped);
 			}
-			catch (Exception exception)
+			catch (Exception exception) when (SkippableFailure.IsSkippable(exception))
 			{
-				Logger.Error(exception);
+				skipped.Add(assembly, Decompiling, exception);
 			}
 
 			assemblyNames.Add(assemblyName);

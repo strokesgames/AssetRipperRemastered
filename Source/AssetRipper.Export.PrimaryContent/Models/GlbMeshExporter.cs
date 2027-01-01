@@ -45,7 +45,7 @@ public sealed class GlbMeshExporter : IContentExtractor
 		}
 		else
 		{
-			Logger.Error(LogCategory.Export, errorMessage);
+			UnwritableModel.Report(asset, fileSystem.Path.GetFileName(path), errorMessage);
 			return false;
 		}
 	}

@@ -20,12 +20,17 @@ public sealed class PrefabProcessor : IAssetProcessor
 		ProcessedAssetCollection prefabInstanceCollection = processedBundle.AddNewProcessedCollection("Generated Prefabs", gameData.ProjectVersion);
 		Dictionary<SceneDefinition, ProcessedAssetCollection> sceneCollectionDictionary = new();
 
+		// Not the collection of the hierarchies, because hierarchies are added to that one while the game objects are enumerated.
+		ProcessedAssetCollection? missingPrefabObjectCollection = null;
+		MissingGameObjects.Add(gameData, component => component.Collection.Scene is { } scene
+			? GetOrCreateSceneCollection(gameData, processedBundle, sceneCollectionDictionary, scene)
+			: missingPrefabObjectCollection ??= processedBundle.AddNewProcessedCollection("Missing Prefab Objects", gameData.ProjectVersion));
 		AddMissingTransforms(gameData, processedBundle, sceneCollectionDictionary);
 
 		HashSet<IGameObject> gameObjectsAlreadyProcessed = new();
 
 		//Create scene hierarchies
-		foreach (SceneDefinition scene in gameData.GameBundle.Scenes.ToList())
+		gameData.GetSkipReport().ForEach(gameData.GameBundle.Scenes.ToList(), SkipSteps.Hierarchy, scene =>
 		{
 			ProcessedAssetCollection sceneCollection = GetOrCreateSceneCollection(gameData, processedBundle, sceneCollectionDictionary, scene);
 			SceneHierarchyObject sceneHierarchy = SceneHierarchyObject.Create(sceneCollection, scene);
@@ -45,10 +50,10 @@ public sealed class PrefabProcessor : IAssetProcessor
 					sceneHierarchy.AssetBundleName = bundle.Name;
 				}
 			}
-		}
+		}, scene => gameObjectsAlreadyProcessed.AddRange(IncompleteHierarchy.TakeOut(scene)));
 
 		//Create hierarchies for prefabs with an existing PrefabInstance
-		foreach (IPrefabInstance prefab in gameData.GameBundle.FetchAssets().OfType<IPrefabInstance>())
+		gameData.GetSkipReport().ForEachGenerating(gameData.GameBundle.FetchAssets().OfType<IPrefabInstance>(), [prefabHierarchyCollection], SkipSteps.Hierarchy, prefab =>
 		{
 			if (prefab.RootGameObjectP is { } root && !gameObjectsAlreadyProcessed.Contains(root))
 			{
@@ -57,14 +62,14 @@ public sealed class PrefabProcessor : IAssetProcessor
 				PrefabHierarchyObject prefabHierarchy = PrefabHierarchyObject.Create(prefabHierarchyCollection, root, prefab);
 				gameObjectsAlreadyProcessed.AddRange(prefabHierarchy.GameObjects);
 			}
-		}
+		}, prefab => IncompleteHierarchy.TakeOut(prefab.RootGameObjectP));
 
 		//Create hierarchies for prefabs without an existing PrefabInstance
-		foreach (IGameObject asset in gameData.GameBundle.FetchAssets().OfType<IGameObject>())
+		gameData.GetSkipReport().ForEachGenerating(gameData.GameBundle.FetchAssets().OfType<IGameObject>(), [prefabHierarchyCollection, prefabInstanceCollection], SkipSteps.Hierarchy, asset =>
 		{
 			if (gameObjectsAlreadyProcessed.Contains(asset))
 			{
-				continue;
+				return;
 			}
 
 			IGameObject root = asset.GetRoot();
@@ -75,13 +80,13 @@ public sealed class PrefabProcessor : IAssetProcessor
 				PrefabHierarchyObject prefabHierarchy = PrefabHierarchyObject.Create(prefabHierarchyCollection, root, prefab);
 				gameObjectsAlreadyProcessed.AddRange(prefabHierarchy.GameObjects);
 			}
-		}
+		}, IncompleteHierarchy.TakeOut);
 	}
 
 	private static void AddMissingTransforms(GameData gameData, ProcessedBundle processedBundle, Dictionary<SceneDefinition, ProcessedAssetCollection> sceneCollectionDictionary)
 	{
 		ProcessedAssetCollection missingPrefabTransformCollection = processedBundle.AddNewProcessedCollection("Missing Prefab Transforms", gameData.ProjectVersion);
-		foreach (IGameObject gameObject in gameData.GameBundle.FetchAssets().OfType<IGameObject>().Where(HasNoTransform))
+		gameData.GetSkipReport().ForEach(gameData.GameBundle.FetchAssets().OfType<IGameObject>().Where(HasNoTransform), SkipSteps.MissingTransform, gameObject =>
 		{
 			Logger.Warning(LogCategory.Processing, $"GameObject {gameObject.Name} has no Transform. Adding one.");
 
@@ -102,7 +107,7 @@ public sealed class PrefabProcessor : IAssetProcessor
 
 			transform.GameObject_C4P = gameObject;
 			gameObject.AddComponent(ClassIDType.Transform, transform);
-		}
+		});
 	}
 
 	private static ProcessedAssetCollection GetOrCreateSceneCollection(GameData gameData, ProcessedBundle processedBundle, Dictionary<SceneDefinition, ProcessedAssetCollection> sceneCollectionDictionary, SceneDefinition scene)

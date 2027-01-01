@@ -13,7 +13,7 @@ public sealed class NullableRemovalProcessor : IAssetProcessor
 	private static void Process(IAssemblyManager manager)
 	{
 		manager.ClearStreamCache();
-		foreach (TypeDefinition type in manager.GetAllTypes())
+		manager.ForEachType(type =>
 		{
 			RemoveNullableAttributes(type);
 			RemoveNullableAttributes(type.GenericParameters);
@@ -27,7 +27,7 @@ public sealed class NullableRemovalProcessor : IAssetProcessor
 				RemoveNullableAttributes(method.ParameterDefinitions);
 				RemoveNullableAttributes(method.GenericParameters);
 			}
-		}
+		});
 	}
 
 	private static void RemoveNullableAttributes<T>(IEnumerable<T> attributeProviders) where T : IHasCustomAttribute

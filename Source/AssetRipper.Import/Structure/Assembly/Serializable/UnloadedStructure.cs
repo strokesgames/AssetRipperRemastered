@@ -5,6 +5,7 @@ using AssetRipper.Assets.IO.Writing;
 using AssetRipper.Assets.Metadata;
 using AssetRipper.Assets.Traversal;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.Import.Structure.Assembly.Managers;
 using AssetRipper.IO.Endian;
 using AssetRipper.SerializationLogic;
@@ -85,6 +86,7 @@ public sealed class UnloadedStructure : UnityAssetBase, IDeepCloneable
 				MonoBehaviour.Structure = structure;
 				return structure;
 			}
+			UnreadableScriptFields.Add(MonoBehaviour);
 		}
 		else if (failureReason is not null)
 		{

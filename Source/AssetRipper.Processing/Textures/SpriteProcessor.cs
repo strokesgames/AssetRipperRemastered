@@ -18,10 +18,11 @@ public sealed partial class SpriteProcessor : IAssetProcessor
 	public void Process(GameData gameData)
 	{
 		ObjectFactory factory = new ObjectFactory(gameData);
-		foreach (IUnityObjectBase asset in gameData.GameBundle
+		SpriteClaims claims = new();
+		IncompleteSprites.ForEach(gameData, claims, gameData.GameBundle
 			.FetchAssetCollections()
 			.Where(c => !SpecialFileNames.IsDefaultResourceOrBuiltinExtra(c.Name))
-			.SelectMany(c => c))
+			.SelectMany(c => c), asset =>
 		{
 			if (asset is ITexture2D texture)
 			{
@@ -37,7 +38,7 @@ public sealed partial class SpriteProcessor : IAssetProcessor
 				{
 					SpriteInformationObject spriteInformationObject = factory.GetOrCreate(spriteTexture);
 					ISpriteAtlas? atlas = sprite.SpriteAtlasP;
-					spriteInformationObject.AddToDictionary(sprite, atlas);
+					claims.Add(sprite, spriteInformationObject, atlas);
 				}
 
 				ProcessSprite(sprite);
@@ -49,11 +50,12 @@ public sealed partial class SpriteProcessor : IAssetProcessor
 					if (TryGetPackedSpriteTexture(atlas, packedSprite, out ITexture2D? spriteTexture))
 					{
 						SpriteInformationObject spriteInformationObject = factory.GetOrCreate(spriteTexture);
-						spriteInformationObject.AddToDictionary(packedSprite, atlas);
+						claims.Add(packedSprite, spriteInformationObject, atlas);
 					}
 				}
 			}
-		}
+		});
+		claims.Resolve();
 		foreach (SpriteInformationObject asset in factory.Assets)
 		{
 			asset.SetMainAsset();

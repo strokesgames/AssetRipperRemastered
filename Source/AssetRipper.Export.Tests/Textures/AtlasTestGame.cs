@@ -178,11 +178,31 @@ internal sealed class AtlasTestGame
 	{
 		new MainAssetProcessor().Process(Data);
 		Process(mode);
+		return Export(new ExportHandler(CreateSettings(mode)));
+	}
+
+	/// <summary>
+	/// Like <see cref="Export(SpriteExportMode)"/>, but with every step that the program runs.
+	/// </summary>
+	public ExportedProject ExportWithEveryStep(SpriteExportMode mode)
+	{
+		ExportHandler handler = new(CreateSettings(mode));
+		handler.Process(Data);
+		return Export(handler);
+	}
+
+	private ExportedProject Export(ExportHandler handler)
+	{
+		VirtualFileSystem fileSystem = new();
+		handler.Export(Data, "/output", fileSystem);
+		return new ExportedProject(fileSystem);
+	}
+
+	private static FullConfiguration CreateSettings(SpriteExportMode mode)
+	{
 		FullConfiguration settings = new();
 		settings.ExportSettings.ImageExportFormat = ImageExportFormat.Tga;
 		settings.ExportSettings.SpriteExportMode = mode;
-		VirtualFileSystem fileSystem = new();
-		new ExportHandler(settings).Export(Data, "/output", fileSystem);
-		return new ExportedProject(fileSystem);
+		return settings;
 	}
 }

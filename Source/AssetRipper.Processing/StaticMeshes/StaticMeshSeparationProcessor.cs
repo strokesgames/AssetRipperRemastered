@@ -2,6 +2,7 @@ using AssetRipper.Assets;
 using AssetRipper.Assets.Collections;
 using AssetRipper.Assets.Generics;
 using AssetRipper.Import.Logging;
+using AssetRipper.Import.Skipping;
 using AssetRipper.SourceGenerated.Classes.ClassID_1;
 using AssetRipper.SourceGenerated.Classes.ClassID_25;
 using AssetRipper.SourceGenerated.Classes.ClassID_33;
@@ -37,10 +38,10 @@ public sealed class StaticMeshSeparationProcessor : IAssetProcessor
 		{
 			SeparateStaticMeshes(gameData);
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (SkippableFailure.IsSkippable(ex))
 		{
 			// Separation only improves the export, so a failure must not prevent it.
-			Logger.Error(LogCategory.Processing, "Static mesh separation failed. Renderers that were not separated keep their combined meshes.", ex);
+			gameData.GetSkipReport().Add(new SkippedItem("Static mesh separation", null, SkipSteps.StaticMeshes, ex.Message), ex);
 		}
 	}
 
@@ -140,9 +141,9 @@ public sealed class StaticMeshSeparationProcessor : IAssetProcessor
 						}
 					}
 				}
-				catch (Exception ex)
+				catch (Exception ex) when (SkippableFailure.IsSkippable(ex))
 				{
-					Logger.Warning(LogCategory.Processing, $"Could not create a separated mesh for '{group.Name}': {ex.Message}");
+					gameData.GetSkipReport().Add(new SkippedItem($"Mesh '{group.Name}'", null, SkipSteps.SeparatedMesh, ex.Message), ex);
 					mesh = null;
 				}
 
@@ -160,9 +161,9 @@ public sealed class StaticMeshSeparationProcessor : IAssetProcessor
 					{
 						Apply(instance, mesh);
 					}
-					catch (Exception ex)
+					catch (Exception ex) when (SkippableFailure.IsSkippable(ex))
 					{
-						Logger.Warning(LogCategory.Processing, $"Could not assign the separated mesh to '{instance.Renderer.GameObject_C25P?.Name}': {ex.Message}");
+						gameData.GetSkipReport().Add(instance.Renderer, SkipSteps.SeparatedMesh, ex);
 						failedCount++;
 						continue;
 					}

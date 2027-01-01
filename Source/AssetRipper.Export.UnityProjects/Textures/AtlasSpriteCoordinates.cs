@@ -53,7 +53,7 @@ internal static class AtlasSpriteCoordinates
 	{
 		ISpriteRenderData renderData = sprite.RD;
 		float scale = renderData.Has_DownscaleMultiplier() ? renderData.DownscaleMultiplier : 1;
-		if (scale is <= 0 or 1)
+		if (!float.IsFinite(scale) || scale is <= 0 or 1)
 		{
 			return;
 		}

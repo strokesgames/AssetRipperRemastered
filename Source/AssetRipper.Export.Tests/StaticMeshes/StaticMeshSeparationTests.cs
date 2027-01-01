@@ -1,7 +1,9 @@
 using AssetRipper.Assets;
 using AssetRipper.Assets.Collections;
 using AssetRipper.Export.Configuration;
+using AssetRipper.Export.Tests.Models;
 using AssetRipper.Export.UnityProjects;
+using AssetRipper.Import.Skipping;
 using AssetRipper.IO.Files;
 using AssetRipper.Numerics;
 using AssetRipper.Primitives;
@@ -704,6 +706,26 @@ internal class StaticMeshSeparationTests
 	public async Task StaticMeshSeparationIsEnabledByDefault()
 	{
 		await Assert.That(new FullConfiguration().ProcessingSettings.EnableStaticMeshSeparation).IsTrue();
+	}
+
+	/// <summary>
+	/// The combined mesh has no data, and not even a name for the message about that.
+	/// </summary>
+	[Test]
+	public async Task SeparationThatFailsIsReported()
+	{
+		StaticBatchingSimulator scene = new(Unity2022);
+		BatchedObject rock = scene.AddInstance("Rock", StaticBatchingSimulator.CreateBoxMesh(), Vector3.Zero, Quaternion.Identity, Vector3.One);
+		IMesh combined = scene.Batch();
+		scene.Collection.ReplaceAsset(FailingMesh.Create(combined, new InvalidDataException("Simulated damage."), nameof(IMesh.SubMeshes), nameof(IMesh.Name)));
+
+		Process(scene);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(rock.MeshFilter.MeshP!.PathID).IsEqualTo(combined.PathID);
+			await Assert.That(SkipReport.ForLoading(scene.GameData.GameBundle).GetItems().Single().ToString()).IsEqualTo("Static mesh separation ended early: Simulated damage. Renderers that were not separated keep their combined meshes.");
+		}
 	}
 
 	private static void Process(StaticBatchingSimulator scene)

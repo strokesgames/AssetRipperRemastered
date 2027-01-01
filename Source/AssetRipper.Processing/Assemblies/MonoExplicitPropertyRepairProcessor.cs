@@ -27,10 +27,13 @@ public sealed class MonoExplicitPropertyRepairProcessor : IAssetProcessor
 		List<(PropertyDefinition InterfaceProperty, TypeSignature InterfaceType, MethodDefinition Method)> getMethodsToCreate = new();
 		List<(PropertyDefinition InterfaceProperty, TypeSignature InterfaceType, MethodDefinition Method)> setMethodsToCreate = new();
 
-		foreach (ModuleDefinition module in manager.GetAssemblies().SelectMany(a => a.Modules))
+		manager.ForEachModule(module =>
 		{
-			foreach (TypeDefinition type in module.GetAllTypes().Where(t => t.MethodImplementations.Count > 0))
+			manager.GetSkipReport().ForEach(module.GetAllTypes().Where(t => t.MethodImplementations.Count > 0), SkipSteps.Script, type =>
 			{
+				getMethodsToCreate.Clear();
+				setMethodsToCreate.Clear();
+
 				foreach (MethodImplementation methodImpl in type.MethodImplementations)
 				{
 					if (methodImpl.Body is not MethodDefinition method || method.DeclaringType != type || method.IsGetMethod || method.IsSetMethod)
@@ -96,10 +99,7 @@ public sealed class MonoExplicitPropertyRepairProcessor : IAssetProcessor
 						property.SetSemanticMethods(null, setMethod);
 					}
 				}
-
-				getMethodsToCreate.Clear();
-				setMethodsToCreate.Clear();
-			}
-		}
+			});
+		});
 	}
 }
