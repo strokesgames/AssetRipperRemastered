@@ -2,14 +2,16 @@
 
 Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own changes come in through regular merges and are not repeated here.
 
-## Unreleased
+## 2.1.0-remastered.2 - 2026-12-31
+
+A scene viewer for the scenes and prefabs of a loaded game, Project Repair for the scripts of exported projects, the baked lighting of Unity 6 games, sprites and shaders of Unity 6000.6, games with damaged files, and better script recovery for games made with Unity 2019 and 2020. Release notes: [2.1.0-remastered.2.md](Remastered/ReleaseNotes/2.1.0-remastered.2.md).
 
 ### Added
 
 - **Scene viewer** (View menu): the scenes and prefabs of a loaded game in the browser, without Unity and without an export. Fly through a scene, click on an object for its components, script fields, materials and the C# of its scripts, and save it as a GLB file. See [SceneViewer.md](Remastered/Reports/SceneViewer.md).
   - Meshes that take their pictures from several layers of a texture array show the right one on every triangle. When a script of the scene loads a lightmap for each time of the day, the viewer shows the one of the day. A scene starts with the light of the game when something can be seen in it.
   - Boards, signs and screens show their texts: TextMesh Pro, `UI.Text` and `TextMesh`, in Mono and in IL2CPP games, with the letters of the game's fonts. A text that cannot be right counts as not drawn, and the status line has the reason.
-- **Project Repair** (Commands page, or after every export with a setting on the Additional Features tab, off by default): the scripts of an exported project are compiled with the C# compiler of the installed Unity editor, and what does not compile is repaired. Every method is compared with the one from before the repair, and a repair that changes what the code does is taken back. The report names everything that was lost, and every method that looks different from the one in the game or where the comparison saw a difference that it could not follow. No code of the game runs. Rec Room had 93 errors and has none, six of its 99,600 methods with code lost it. See [ProjectRepair.md](Remastered/Reports/ProjectRepair.md).
+- **Project Repair** (Commands page, or after every export with a setting on the Additional Features tab, off by default): the scripts of an exported project are compiled with the C# compiler of the installed Unity editor, and what does not compile is repaired. Every method is compared with the one from before the repair, and a repair that changes what the code does is taken back. The report names everything that was lost, and every method that looks different from the one in the game or where the comparison saw a difference that it could not follow. No code of the game runs, unless you let Unity open the scripts afterwards, which runs the editor parts of the game. Rec Room had 93 errors and has none, six of its about 99,600 methods with code lost it. See [ProjectRepair.md](Remastered/Reports/ProjectRepair.md).
 - The start page and the Commands page list what was damaged in a game and what an export left out or changed, with the file and the reason. The log has one error line for each, and the job status has them in `skipped` and `skipped_count`. See [ExportControls.md](Remastered/Reports/ExportControls.md).
 - The shader decompiler (beta) reads the shaders and compute shaders of Unity 6000.6 and Unity 7. Before, all of them were exported as dummy shaders. See [Unity6000_6Support.md](Remastered/Reports/Unity6000_6Support.md).
 - **Script Content Level 3 reads games made with Unity 2019 for Windows much better**: methods with `try`, `catch`, `finally`, `lock`, `using` and `foreach`, and generic code such as singletons and events. Rec Room goes from 102,850 to about 106,000 methods with a body (79.7 to 82.1 %). No game that was tried lost one. See [Level3_Reconstruction_FinalReport.md](Remastered/Reports/Level3_Reconstruction_FinalReport.md).
@@ -18,33 +20,34 @@ Changes in AssetRipperRemastered on top of upstream AssetRipper. Upstream's own 
   - Generic methods that have up to 64 different versions in the machine code are tried, 40 before.
   - Recovery takes about a quarter more processor time for Rec Room, because methods that were given up at once are tried now.
   - `throw;` and `throw ex;` are the same in the machine code of these versions, so both come back as `throw ex;`.
-- For developers: the explicit test `EmulationValidation` runs the machine code of a Windows game in an emulator next to the recovered code. Every recovered method of Rec Room was compared, and none was different. For about 27,900 of them that says little, because they always end with the same exception.
+- For developers: the explicit test `EmulationValidation` runs the machine code of a Windows game in an emulator next to the recovered code. The recovered methods of Rec Room were compared, and none was different. 592 could not run in the emulator, and for about 27,900 it says little, because they always end with the same exception.
 
 ### Changed
 
+- Based on AssetRipper 2.1.0 and its fixes up to 2026-12-31.
 - **One damaged file or asset no longer ends the load or the export.** Only the broken part is left out: one file of an archive or asset bundle, one asset, one script assembly, one mesh or texture of a GLB scene. Objects whose hierarchy contradicts itself are put in order. For intact games this changes nothing.
   - A MonoBehaviour whose data ends too early is no longer exported without its name and script.
   - A full disk or a lack of memory while scripts are decompiled ends the export. Before, it went on and said that it was finished.
 - Projects of games made after Unity 6000.2.0b6 no longer contain engine modules and libraries that the editor has itself, such as `System.Collections.Immutable`. Restore Package Script References no longer adds `com.unity.collections` because of one of them. Plugins of the game with such a name are still exported.
+- Scripts of obfuscated and IL2CPP games have fewer errors without any repair. Some names in them are other ones than before: a property or an event whose name does not fit to its accessors is renamed, and a folder `Editor` for scripts of the game is called `Editor_`. Nested types are visible where C# wants them, and assembly definitions name all assemblies that are needed. In Rec Room, 2,409 errors became 172 with the compiler of Unity 2022.3, before the fixes for its libraries. See [SourceFixes.md](Remastered/Reports/SourceFixes.md).
 
 ### Fixed
 
-- Scripts of obfuscated and IL2CPP games have fewer errors without any repair: the names of properties and events fit to their accessors again, nested types are visible where C# wants them, assembly definitions name all assemblies that are needed, and no script lands in a folder `Editor`. In Rec Room, 2,409 errors became 172. See [SourceFixes.md](Remastered/Reports/SourceFixes.md).
-- Empty texts and values of the type `object` in the attributes of IL2CPP games are right. Unity refused the whole project of Among Us 3D because of one empty text.
-- An assembly whose name contains `..\` can no longer write files outside of the export.
 - Unity 6 games keep the baked lighting of their scenes: lightmaps, light probes and reflection probes are connected again. Every scene pointed to an empty built-in asset, in all games made with Unity 2023.2 or newer. See [BakedLighting.md](Remastered/Reports/BakedLighting.md).
 - Baked reflection probes have their textures, in all Unity versions.
-- With Restore Package Script References, projects of VR games keep their VR loaders when they are opened. XR Plug-in Management replaced the exported settings and lost the loaders, so a build of the project had no VR. The settings of OpenXR (such as the controller profiles) and of the Oculus plugin are kept too. See [PackageScriptReferenceRestoration_Report.md](Remastered/Reports/PackageScriptReferenceRestoration_Report.md#vr-settings).
-- 128-bit hashes in exported files have their bytes in the right order.
 - With Lightmap Texture Export Format Exr, direction maps and shadow masks are no longer damaged. They follow the Image Export Format now. Baked reflections that are saved as EXR files are blurred on rough surfaces like in the game.
+- 128-bit hashes in exported files have their bytes in the right order.
 - Unity 6000.6 and newer: sprites that only a sprite atlas uses are exported, and exported atlases contain their sprites.
 - With Sprite Export Format Unity or Texture, the sprites of an atlas have the right place and pivot in its texture. A game with an atlas and a scaled variant of it can be exported, and both textures have the sprites.
 - Sprites that are assigned to their atlas while the game runs no longer have a size of 0.
+- Unity 7 games: sprite renderers keep their sprites. All renderers, joints, reflection probes and video players were read with fields in the wrong place.
 - Publicize Assemblies keeps the script fields of the game's assets. Every asset with a `UnityEvent` lost them, and Unity stored fields of exported DLLs that the game does not store.
+- With Restore Package Script References, projects of VR games keep their VR loaders when they are opened. XR Plug-in Management replaced the exported settings and lost the loaders, so a build of the project had no VR. The settings of OpenXR (such as the controller profiles) and of the Oculus plugin are kept too. See [PackageScriptReferenceRestoration_Report.md](Remastered/Reports/PackageScriptReferenceRestoration_Report.md#vr-settings).
 - Script fields of the type `char` keep both of their bytes. Any character above 255 became another one.
 - Scripts with a field whose enum is based on `long` or `ulong` are read. Unity does not save such a field, but it was expected, so the whole script lost its values.
+- Empty texts and values of the type `object` in the attributes of IL2CPP games are right. Unity refused the whole project of Among Us 3D because of one empty text.
+- An assembly whose name contains `..\` can no longer write files outside of the export.
 - The pages of a texture, sprite or mesh no longer show empty or wrong data while an export writes that asset, and two requests at the same time no longer get each other's bytes.
-- Unity 7 games: sprite renderers keep their sprites. All renderers, joints, reflection probes and video players were read with fields in the wrong place.
 
 ## 2.1.0-remastered.1 - 2026-12-28
 

@@ -217,6 +217,7 @@ Not tested: Firefox, Safari, Linux and macOS with a real graphics card, games fo
 - The shaders of the game do not run, so water, blended ground textures, outlines, glowing surfaces and similar effects are missing, and some materials have only a color.
 - Whether a shader takes light from lamps is read from its keywords and not from its program. A hand-written one that knows lightmaps and calculates with the sun without a keyword for it shows its picture as it is.
 - A texture that a script sets while the game runs is not known. A sky made this way is white.
+- What a shader does with the vertices of a mesh is not done. Parts that the shader hides, moves or colors by itself are all there, in the color of the material. The lobby screen of Among Us 3D has a layer of cracks 12 to 16 mm in front of its texts, which its shader draws in black when the material says so, and the file says so. The viewer draws this layer in the grey of the screen, so it only shows where it covers pieces of the letters behind it.
 - No shadows, normal maps, reflections, sky boxes, animations or physics. Blend shapes are not applied.
 - Characters whose skeleton was removed by Unity's "Optimize Game Objects" option stand in the pose of their mesh.
 - One scene at a time. Games that load several scenes together show them one by one, so a floor or a building can be in another scene.

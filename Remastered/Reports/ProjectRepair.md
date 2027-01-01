@@ -10,8 +10,8 @@ The errors that the export used to make itself are fixed for everybody, without 
 
 You need a Unity editor on the same computer. The one with the version of the game is best, and the newest patch of the same `major.minor` is taken if that one is missing. No license is needed for the compiler alone.
 
-- **After an export:** open Export > Commands. The box "Repair Project" has the folder of the last export already. Load the game with the same settings if you come back later, because the program decompiles its types again.
-- **With every export:** turn on "Repair Exported Projects" on the Additional Features tab. The repair is a job of its own that starts when the export is done, so cancelling it never costs you the export.
+- **After an export:** open View > Commands. The box "Repair Project" has the folder of the last export already. Load the game with the same settings if you come back later, because the program decompiles its types again.
+- **With every export:** turn on "Repair Exported Projects" on the Additional Features tab. Do it before you load a Mono game, because then the program reads the whole game while it loads, and the comparison can follow a few more methods. The repair is a job of its own that starts when the export is done, so cancelling it never costs you the export.
 - **Another editor:** "Unity Editor" on the same tab takes a folder, for example of another version. The result then says that errors can come from the other version.
 - **Scripts of the game as source:** the script format decides what there is to repair. Hybrid has the game's own code as source and its libraries as DLLs. Decompiled has everything as source and more errors. Without scripts there is nothing to repair.
 
