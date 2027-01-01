@@ -121,6 +121,7 @@ internal static class SceneHeaderWriter
 		WriteFloat(json, "cutoff"u8, material.Cutoff);
 		json.WriteNumber("queue"u8, material.Queue);
 		json.WriteBoolean("unlit"u8, material.IsUnlit);
+		json.WriteBoolean("baked"u8, material.HasOnlyBakedLight);
 		json.WriteEndObject();
 	}
 

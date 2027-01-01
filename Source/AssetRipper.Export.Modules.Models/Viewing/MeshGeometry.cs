@@ -70,7 +70,7 @@ public sealed record class MeshGeometry(IMesh Mesh) : GeometrySource
 	/// Reading a mesh checks each number as well, but it does not know how many vertices there are. Without this, a small file could ask
 	/// for 16 million values that need no bits in every field.
 	/// </remarks>
-	private static void ThrowIfCut(IMesh mesh)
+	internal static void ThrowIfCut(IMesh mesh)
 	{
 		long size = mesh.VertexData.Data.Length > 0 || !mesh.Has_StreamData() ? mesh.VertexData.Data.Length : mesh.StreamData.Size;
 		ICompressedMesh compressed = mesh.CompressedMesh;

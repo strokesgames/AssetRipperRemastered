@@ -1,8 +1,10 @@
 using AssetRipper.Assets;
+using AssetRipper.Import.Logging;
 using AssetRipper.SourceGenerated.Classes.ClassID_1;
 using AssetRipper.SourceGenerated.Classes.ClassID_104;
 using AssetRipper.SourceGenerated.Classes.ClassID_157;
 using AssetRipper.SourceGenerated.Classes.ClassID_20;
+using AssetRipper.SourceGenerated.Classes.ClassID_28;
 using AssetRipper.SourceGenerated.Enums;
 using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.SourceGenerated.Subclasses.ColorRGBAf;
@@ -58,9 +60,25 @@ internal static class EnvironmentReader
 	/// <param name="materials">Gives the textures their numbers.</param>
 	public static IReadOnlyList<int> ReadLightmaps(IEnumerable<IUnityObjectBase> assets, SceneMaterials materials)
 	{
-		return assets.OfType<ILightmapSettings>().FirstOrDefault() is { } settings
-			? settings.Lightmaps.Select(data => materials.GetLightmap(data.Lightmap.TryGetAsset(settings.Collection))).ToArray()
-			: [];
+		if (assets.OfType<ILightmapSettings>().FirstOrDefault() is not { } settings)
+		{
+			return [];
+		}
+		ITexture2D?[] lightmaps = settings.Lightmaps.Select(data => data.Lightmap.TryGetAsset(settings.Collection)).ToArray();
+		return ReplaceLightmaps(lightmaps, assets).Select(materials.GetLightmap).ToArray();
+	}
+
+	private static IReadOnlyList<ITexture2D?> ReplaceLightmaps(ITexture2D?[] lightmaps, IEnumerable<IUnityObjectBase> assets)
+	{
+		try
+		{
+			return RuntimeLightmaps.Replace(lightmaps, assets);
+		}
+		catch (Exception ex)
+		{
+			Logger.Warning(LogCategory.General, $"The scene viewer shows the light maps of the scene, because its scripts could not be searched for other ones. {ex.Message}");
+			return lightmaps;
+		}
 	}
 
 	/// <summary>

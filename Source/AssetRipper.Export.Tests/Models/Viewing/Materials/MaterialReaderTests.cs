@@ -162,6 +162,87 @@ internal class MaterialReaderTests
 		await Assert.That(texture).IsEqualTo(new ViewerTexture(array, expected, false));
 	}
 
+	/// <summary>
+	/// The material still has the number of a layer then, but its shader does not read it.
+	/// </summary>
+	[Test]
+	[Arguments(0f, null)]
+	[Arguments(1f, 0)]
+	[Arguments(2f, null)]
+	[Arguments(float.NaN, null)]
+	public async Task TheShaderSaysWhetherTheMeshHasTheLayers(float source, int? expected)
+	{
+		MaterialTestGame game = new();
+		ITexture2DArray array = game.SetAtlas(6, source);
+
+		ViewerMaterial material = MaterialReader.Read(game.Material);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(material.LayerCoordinate).IsEqualTo(expected);
+			await Assert.That(material.Texture).IsEqualTo(new ViewerTexture(array, 6, false));
+			await Assert.That(MaterialReader.Read(game.Material, 3).Texture).IsEqualTo(new ViewerTexture(array, 3, false));
+			await Assert.That(MaterialReader.Read(game.Material, 2000).Texture).IsEqualTo(new ViewerTexture(array, 7, false)).Because("this is the last one");
+		}
+	}
+
+	/// <summary>
+	/// A shader with lamps always has some keywords for them, whether the game uses them or not.
+	/// </summary>
+	[Test]
+	[Arguments("Game/Wall", "LIGHTMAP_ON _WATER", true)]
+	[Arguments("Game/Wall", "LIGHTMAP_ON DIRLIGHTMAP_COMBINED INSTANCING_ON FOG_LINEAR", true)]
+	[Arguments("Game/Wall", "LIGHTMAP_ON _MAIN_LIGHT_SHADOWS", false)]
+	[Arguments("Game/Wall", "LIGHTMAP_ON _ADDITIONAL_LIGHTS", false)]
+	[Arguments("Game/Wall", "LIGHTMAP_ON DIRECTIONAL SHADOWS_SCREEN", false)]
+	[Arguments("Game/Wall", "_WATER", false)]
+	[Arguments("Game/Wall", "", false)]
+	[Arguments("Standard", "LIGHTMAP_ON", false)]
+	public async Task AShaderThatKnowsLightMapsAndNoLampsOnlyHasBakedLight(string name, string keywords, bool expected)
+	{
+		MaterialTestGame game = new(name);
+		foreach (string keyword in keywords.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+		{
+			game.Shader.ParsedForm!.KeywordNames!.Add(keyword);
+		}
+
+		await Assert.That(MaterialReader.Read(game.Material).HasOnlyBakedLight).IsEqualTo(expected);
+	}
+
+	/// <summary>
+	/// Many of them calculate with the sun themselves, and nothing outside of their programs says so.
+	/// </summary>
+	[Test]
+	[Arguments("Lit")]
+	[Arguments("Unlit")]
+	public async Task NothingIsSaidAboutTheLightOfAShaderGraph(string type)
+	{
+		MaterialTestGame game = new();
+		game.AddTag("UniversalMaterialType", type);
+		game.Shader.ParsedForm!.KeywordNames!.Add("LIGHTMAP_ON");
+
+		await Assert.That(MaterialReader.Read(game.Material).HasOnlyBakedLight).IsFalse();
+	}
+
+	[Test]
+	public async Task AMeshOnlyHasLayersForATextureArray()
+	{
+		MaterialTestGame game = new();
+		game.Declare("_MainTex", SerializedPropertyType.Texture);
+		game.Declare("_MainTexSliceSource", SerializedPropertyType.Float);
+		game.SetTexture("_MainTex", game.CreateTexture("Bricks"));
+		game.SetNumber("_MainTexSliceSource", 1);
+		MaterialTestGame old = new();
+		old.SetAtlas(6, 1);
+		old.Shader.ParsedForm!.PropInfo.Props.RemoveAt(2);
+
+		using (Assert.Multiple())
+		{
+			await Assert.That(MaterialReader.Read(game.Material).LayerCoordinate).IsNull();
+			await Assert.That(MaterialReader.Read(old.Material).LayerCoordinate).IsNull().Because("the value is left from another shader");
+		}
+	}
+
 	[Test]
 	public async Task TheScaleAndPlaceOfThePictureAreRead()
 	{

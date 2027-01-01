@@ -86,9 +86,15 @@ public static class MaterialReader
 
 	private const string SpriteTextureName = "_MainTex";
 	private const string LayerSuffix = "Slice";
+	private const string LayerSourceSuffix = "SliceSource";
 	private const string CutoutRenderType = "TransparentCutout";
 	private const string CutoffName = "_Cutoff";
 	private const string RenderTypeTag = "RenderType";
+
+	/// <summary>
+	/// The value of a slice source for the third part of the first texture coordinate. With 0, the material has the number.
+	/// </summary>
+	private const int LayerFromMesh = 1;
 
 	private const int BlendZero = 0;
 	private const int BlendOne = 1;
@@ -111,7 +117,8 @@ public static class MaterialReader
 	/// Reads a material of a mesh.
 	/// </summary>
 	/// <param name="material">The material, or null for <see cref="ViewerMaterial.Default"/>.</param>
-	public static ViewerMaterial Read(IMaterial? material)
+	/// <param name="layer">The layer of the texture array that the mesh asks for, or null for the one of the material.</param>
+	public static ViewerMaterial Read(IMaterial? material, int? layer = null)
 	{
 		if (material is null)
 		{
@@ -128,8 +135,9 @@ public static class MaterialReader
 		}
 		return look with
 		{
-			Texture = new ViewerTexture(texture, GetLayer(texture, name, properties, shader), false),
+			Texture = new ViewerTexture(texture, GetLayer(texture, layer ?? GetNumberOfLayer(name, properties, shader)), false),
 			TextureProperty = name,
+			LayerCoordinate = GetLayerCoordinate(texture, name, properties, shader),
 			TilingAndOffset = Finite(properties.GetTilingAndOffset(name)),
 			Cutoff = GetCutoff(material, properties, shader, look.Queue, GetFormat(texture)),
 		};
@@ -198,6 +206,7 @@ public static class MaterialReader
 			ColorProperty = colorName,
 			Queue = material.Has_CustomRenderQueue_C21() && material.CustomRenderQueue_C21 >= 0 ? material.CustomRenderQueue_C21 : shader.Queue,
 			IsUnlit = UnlitShaders.Any(name => shader.Name.StartsWith(name, StringComparison.Ordinal)),
+			HasOnlyBakedLight = shader.HasOnlyBakedLight && !IsShaderOfUnity(shader.Name),
 		};
 		if (shader.GetDrawingPass(properties) is not { } pass)
 		{
@@ -284,13 +293,26 @@ public static class MaterialReader
 	/// <summary>
 	/// A shader that uses a texture array gets the number of the layer from a property with the same name and "Slice" behind it.
 	/// </summary>
-	private static int GetLayer(IImageTexture texture, string name, MaterialProperties properties, ShaderState shader)
+	private static int GetNumberOfLayer(string name, MaterialProperties properties, ShaderState shader)
 	{
-		if (texture is not ITexture2DArray { Depth: > 0 } array)
-		{
-			return 0;
-		}
-		return int.Clamp(ShaderState.ToInt32(shader.GetNumber(name + LayerSuffix, properties, 0)), 0, array.Depth - 1);
+		return ShaderState.ToInt32(shader.GetNumber(name + LayerSuffix, properties, 0));
+	}
+
+	/// <summary>
+	/// The closest layer that exists, like on the graphics card.
+	/// </summary>
+	internal static int GetLayer(IImageTexture texture, int layer)
+	{
+		return texture is ITexture2DArray { Depth: > 0 } array ? int.Clamp(layer, 0, array.Depth - 1) : 0;
+	}
+
+	/// <summary>
+	/// A shader for meshes that were combined gets the number of the layer from the mesh. It has a property with "SliceSource" behind the name for that.
+	/// </summary>
+	private static int? GetLayerCoordinate(IImageTexture texture, string name, MaterialProperties properties, ShaderState shader)
+	{
+		string source = name + LayerSourceSuffix;
+		return texture is ITexture2DArray && shader.Declares(source) && ShaderState.ToInt32(shader.GetNumber(source, properties, 0)) == LayerFromMesh ? 0 : null;
 	}
 
 	/// <summary>

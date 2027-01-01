@@ -1,3 +1,4 @@
+using AssetRipper.SourceGenerated.Classes.ClassID_137;
 using AssetRipper.SourceGenerated.Extensions;
 using System.Numerics;
 
@@ -15,6 +16,11 @@ public abstract record class GeometrySource
 	/// The name for messages.
 	/// </summary>
 	public abstract string Name { get; }
+
+	/// <summary>
+	/// The renderer with the bones when this is a character in its pose, or null.
+	/// </summary>
+	public virtual ISkinnedMeshRenderer? PosedRenderer => null;
 
 	/// <summary>
 	/// About how many bytes it has in Geometry.bin, without reading it.

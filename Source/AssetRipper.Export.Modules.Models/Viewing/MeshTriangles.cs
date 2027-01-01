@@ -122,7 +122,7 @@ internal sealed class MeshTriangles : IDisposable
 	/// <summary>
 	/// Gets the indices of a submesh that are really in the mesh, without an incomplete triangle at the end.
 	/// </summary>
-	private static ArraySegment<uint> GetSource(SubMeshData subMesh, uint[] indices)
+	public static ArraySegment<uint> GetSource(SubMeshData subMesh, uint[] indices)
 	{
 		if (subMesh.FirstIndex < 0 || subMesh.FirstIndex >= indices.Length || subMesh.IndexCount <= 0)
 		{

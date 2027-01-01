@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { noLamp } from './scene_viewer_lights.js';
 import { Renderer } from './scene_viewer_renderer.js';
+import { fragmentShader } from './scene_viewer_shaders.js';
 import { ViewerState } from './scene_viewer_state.js';
 
 /**
@@ -40,6 +41,8 @@ function createCard() {
 		disable: name => state.enabled.delete(name),
 		blendFuncSeparate: (...values) => { state.blend = values.join(' '); },
 		depthMask: value => { state.depthMask = value; },
+		depthFunc: value => { state.depthFunc = value; },
+		colorMask: (...values) => { state.colorMask = values.map(Number).join(''); },
 		cullFace: value => { state.cullFace = value; },
 		frontFace: value => { state.frontFace = value; },
 		vertexAttribIPointer: (place, size, type, stride, offset) => { state.offset = offset; },
@@ -49,6 +52,7 @@ function createCard() {
 				...current.values, defines: [...current.sources.matchAll(/^#define (\w+)$/gm)].map(match => match[1]).filter((name, i, all) => all.indexOf(name) === i),
 				count, type, offset, instances: [...card.visible.subarray(start, start + instances)], picture: bound.TEXTURE00, lightmap: bound.TEXTURE01,
 				framebuffer: state.framebuffer, blend: state.enabled.has('BLEND') ? state.blend : null, depthMask: state.depthMask, frontFace: state.frontFace,
+				depthFunc: state.depthFunc, colorMask: state.colorMask,
 				cullFace: state.enabled.has('CULL_FACE') ? state.cullFace : null,
 			});
 		},
@@ -218,12 +222,55 @@ test('a selected object is marked with everything below it', () => {
 	state.select(1);
 	const result = renderer.draw(camera);
 
-	assert.deepEqual(card.draws.map(({ defines, instances }) => [defines.join(), instances]), [['', [0, 1, 2, 3]], ['CUTOUT,MARK', [1, 2]]]);
-	assert.deepEqual([card.draws[1].blend, card.draws[1].depthMask], ['SRC_ALPHA ONE_MINUS_SRC_ALPHA ONE ONE_MINUS_SRC_ALPHA', false]);
-	assert.deepEqual([result.drawn, result.calls], [4, 2]);
+	assert.deepEqual(card.draws.map(({ defines, instances }) => [defines.join(), instances]), [['', [0, 1, 2, 3]], ['CUTOUT,MARK', [1, 2]], ['CUTOUT,MARK', [1, 2]]]);
+	assert.deepEqual([result.drawn, result.calls], [4, 3]);
 	state.select(-1);
 	renderer.draw(camera);
-	assert.equal(card.draws.length, 3);
+	assert.equal(card.draws.length, 4);
+});
+
+test('the mark is a line around the object and not paint on it', () => {
+	const { card, renderer, state } = create({ groups: [{ places: [[0, 0, 5]] }, { places: [[100, 0, 5]], mesh: 1 }], options: { light: 'game' } });
+	renderer.draw(camera);
+	assert.equal(card.shown.length, 1);
+
+	state.select(0);
+	renderer.draw(camera);
+
+	const [, picture, whole, seen] = card.draws;
+	assert.ok(whole.framebuffer !== picture.framebuffer && whole.framebuffer === seen.framebuffer, 'nothing of it is in the picture');
+	assert.deepEqual([whole, seen].map(({ depthFunc, colorMask, depthMask, blend }) => [depthFunc, colorMask, depthMask, blend]), [['ALWAYS', '0100', false, null], ['LEQUAL', '1011', false, null]]);
+	assert.deepEqual(card.shown.slice(1).map(({ framebuffer, enabled, uRatio }) => [framebuffer, enabled, uRatio]), [[null, [], undefined], [null, ['BLEND'], 1]], 'it comes over the finished picture');
+
+	renderer.draw(camera);
+	assert.equal(card.draws.at(-3).colorMask, '1111', 'the next picture has all colors');
+	state.select(1);
+	renderer.draw(camera);
+	assert.equal(card.shown.length, 6, 'what is not in the picture has no mark');
+});
+
+test('the brightness of a picture is measured without the mark, and the background does not count', () => {
+	const { card, renderer, state } = create({ groups: [{ places: [[0, 0, 5]] }] });
+	state.select(0);
+	card.pixel = [3, 5, 0, 255];
+
+	const measured = renderer.measure(camera, 'game');
+
+	assert.deepEqual(card.draws.map(({ defines }) => defines.join()), ['GAME_LIGHT']);
+	assert.equal(measured.length, 160 * 120);
+	assert.ok(measured.every(value => Math.abs(value - 0.0526) < 0.001), 'the page shows dark places brighter than they are stored');
+	assert.equal(state.options.light, 'bright');
+	assert.equal(renderer.dirty, true, 'the page still shows the other picture');
+	card.pixel = [27, 30, 36, 255];
+	assert.ok(renderer.measure(camera, 'game').every(Number.isNaN), 'this is what the card stores for the background');
+
+	const gamma = create({ groups: [{ places: [[0, 0, 5]] }], header: { linear: false } });
+	gamma.card.pixel = [51, 102, 0, 255];
+	assert.ok(gamma.renderer.measure(camera, 'game').every(value => Math.abs(value - 0.4) < 0.001));
+	gamma.card.pixel = [33, 36, 41, 255];
+	assert.ok(gamma.renderer.measure(camera, 'game').every(Number.isNaN));
+	card.lost = true;
+	assert.equal(renderer.measure(camera, 'game').length, 0);
 });
 
 test('what the game does not show is only there while it is selected', () => {
@@ -252,13 +299,13 @@ test('a linear game blends light and a Gamma game blends colors', () => {
 	const { card, renderer } = create({ groups });
 	renderer.draw(camera);
 	renderer.draw(camera);
-	assert.deepEqual(card.storages, ['SRGB8_ALPHA8 800 600', 'DEPTH_COMPONENT24 800 600'], 'the same one is used again');
+	assert.deepEqual(card.storages, ['DEPTH_COMPONENT24 800 600', 'SRGB8_ALPHA8 800 600'], 'the same one is used again');
 	assert.ok(card.draws.every(({ framebuffer }) => framebuffer !== null));
 	assert.deepEqual(card.shown.map(({ uLinear, framebuffer, enabled }) => [uLinear, framebuffer, enabled]), [[1, null, []], [1, null, []]], 'the page gets the finished picture');
 
 	const gamma = create({ groups, header: { linear: false } });
 	gamma.renderer.draw(camera);
-	assert.deepEqual([gamma.card.storages[0], gamma.card.shown[0].uLinear], ['RGBA8 800 600', 0]);
+	assert.deepEqual([gamma.card.storages[1], gamma.card.shown[0].uLinear], ['RGBA8 800 600', 0]);
 });
 
 test('a picture whose pixels are light becomes a color first, but only in a linear game', () => {
@@ -349,7 +396,7 @@ test('what waits for a picture that never comes is drawn without one', () => {
 	renderer.skipTexture(0);
 
 	assert.equal(renderer.dirty, true);
-	assert.equal(renderer.draw(camera).calls, 2);
+	assert.equal(renderer.draw(camera).calls, 3);
 });
 
 test('a texture needs as many pixels as it has on the screen', () => {
@@ -392,6 +439,17 @@ test('light maps are only wanted for the light of the game, and take the place o
 	card.draws = [];
 	renderer.draw(camera);
 	assert.deepEqual(light(), [[2, 0], [0, 1]]);
+});
+
+test('a shader that only knows light maps gets no other light', () => {
+	const { card, renderer } = create({
+		materials: [material({ baked: true }), material({ baked: false })], options: { light: 'game' }, groups: [{ places: [[0, 0, 5]] }, { places: [[0, 0, 6]], material: 1 }],
+	});
+
+	renderer.draw(camera);
+
+	assert.deepEqual(card.draws.map(({ uOnlyBaked }) => uOnlyBaked), [1, 0]);
+	assert.match(fragmentShader, /if \(uOnlyBaked\) \{\s+return uLightmapKind > 0 \? baked\(\) : vec3\(1\.0\);/, 'without a light map it shows its picture as it is');
 });
 
 test('a mesh without a second place in the picture uses the first one for its light map', () => {

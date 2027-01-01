@@ -20,6 +20,9 @@ public sealed record class PosedGeometry(ISkinnedMeshRenderer Renderer) : Geomet
 	public override string Name => Renderer.MeshP?.Name ?? "";
 
 	/// <inheritdoc/>
+	public override ISkinnedMeshRenderer PosedRenderer => Renderer;
+
+	/// <inheritdoc/>
 	public override long EstimatedSize => Renderer.MeshP is { } mesh ? MeshGeometry.EstimateSize(mesh) : 0;
 
 	/// <inheritdoc/>

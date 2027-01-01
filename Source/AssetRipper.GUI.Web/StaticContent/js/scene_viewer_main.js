@@ -4,6 +4,7 @@ import { CameraControls } from './scene_viewer_camera.js';
 import { CodeView } from './scene_viewer_code.js';
 import { create } from './scene_viewer_dom.js';
 import { FormatError, parseScene } from './scene_viewer_format.js';
+import { LightChoice, canShowGameLight } from './scene_viewer_light_choice.js';
 import { Loader } from './scene_viewer_loader.js';
 import { Panel } from './scene_viewer_panel.js';
 import { Renderer } from './scene_viewer_renderer.js';
@@ -29,6 +30,7 @@ new Tree(element('sv-tree'), element('sv-search'), state);
 new Panel(element('sv-panel'), state, codeView);
 new StatusLine(element('sv-status'), state);
 
+const lightChoice = new LightChoice(light => state.setOption('light', light));
 let renderer = null;
 let controls = null;
 let loader = null;
@@ -80,9 +82,9 @@ async function start() {
 }
 
 function openScene(scene) {
-	// The units of the lights of this pipeline are not known well enough.
-	element('sv-light').querySelector('[value="game"]').disabled = scene.header.pipeline === 'hdrp';
+	element('sv-light').querySelector('[value="game"]').disabled = !canShowGameLight(scene.header);
 	state.setScene(scene);
+	lightChoice.open(scene.header);
 	if (renderer === null) {
 		return;
 	}
@@ -174,6 +176,7 @@ function connectPicture() {
 		if (time - lastLook > progressInterval) {
 			lastLook = time;
 			showProgress();
+			lightChoice.look(loader.progress, light => renderer.measure(controls.camera, light));
 		}
 	};
 	requestAnimationFrame(frame);
@@ -184,14 +187,15 @@ function connectBar() {
 	for (const mode of modes) {
 		mode.addEventListener('click', () => state.setOption('mode', mode.dataset.mode));
 	}
+	const [light, fog, colors] = ['sv-light', 'sv-fog', 'sv-colors'].map(element);
 	state.addEventListener('option', ({ detail: { name, value } }) => {
 		if (name === 'mode') {
 			modes.forEach(mode => mode.setAttribute('aria-pressed', mode.dataset.mode === value));
+		} else if (name === 'light') {
+			light.value = value;
 		}
 	});
-
-	const [light, fog, colors] = ['sv-light', 'sv-fog', 'sv-colors'].map(element);
-	light.addEventListener('change', () => state.setOption('light', light.value));
+	light.addEventListener('change', () => lightChoice.choose(light.value));
 	fog.addEventListener('change', () => state.setOption('fog', fog.checked));
 	colors.addEventListener('change', () => state.setOption('vertexColors', colors.checked));
 	// A browser can remember them when the page is loaded again.

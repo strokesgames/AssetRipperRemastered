@@ -16,6 +16,7 @@ internal sealed class SceneMaterials
 
 	private readonly NumberedList<MaterialUse> uses = new();
 	private readonly Dictionary<IMaterial, bool> visibility = new(ReferenceEqualityComparer.Instance);
+	private readonly Dictionary<MaterialUse, int> layers = new();
 	private readonly NumberedList<ViewerTexture> textures = new();
 	private readonly List<ViewerMaterial> materials = [];
 
@@ -35,7 +36,25 @@ internal sealed class SceneMaterials
 	/// <returns>The number, -1 when there is no material, or <see cref="Invisible"/>.</returns>
 	public int GetMaterial(IMaterial? material)
 	{
-		return material is null ? -1 : GetNumber(new MaterialUse(material, null, false));
+		return material is null ? -1 : GetNumber(new MaterialUse(material, null, false, null));
+	}
+
+	/// <summary>
+	/// Gets the number of a material for the triangles of a mesh with one layer of a texture array.
+	/// </summary>
+	/// <param name="number">The number of the material.</param>
+	/// <param name="layer">The number of the layer.</param>
+	/// <returns>The number, which is the same for layers that are the same texture.</returns>
+	public int GetMaterial(int number, int layer)
+	{
+		MaterialUse use = uses.Items[number] with { Layer = layer };
+		if (!layers.TryGetValue(use, out int result))
+		{
+			ViewerMaterial look = Read(use);
+			result = look.Texture == materials[number].Texture ? number : GetNumber(use with { Layer = look.Texture?.Layer });
+			layers.Add(use, result);
+		}
+		return result;
 	}
 
 	/// <summary>
@@ -44,7 +63,7 @@ internal sealed class SceneMaterials
 	/// <returns>The number, or <see cref="Invisible"/>.</returns>
 	public int GetSpriteMaterial(IMaterial? material, ITexture2D? texture)
 	{
-		return GetNumber(new MaterialUse(material, texture, true));
+		return GetNumber(new MaterialUse(material, texture, true, null));
 	}
 
 	/// <summary>
@@ -124,7 +143,7 @@ internal sealed class SceneMaterials
 	{
 		try
 		{
-			return use.IsSprite ? MaterialReader.ReadForSprite(use.Material, use.Texture) : MaterialReader.Read(use.Material);
+			return use.IsSprite ? MaterialReader.ReadForSprite(use.Material, use.Texture) : MaterialReader.Read(use.Material, use.Layer);
 		}
 		catch (Exception ex)
 		{
@@ -140,5 +159,6 @@ internal sealed class SceneMaterials
 	/// <param name="Material">The material of the renderer.</param>
 	/// <param name="Texture">The picture of the sprite.</param>
 	/// <param name="IsSprite">Whether it is a sprite.</param>
-	private readonly record struct MaterialUse(IMaterial? Material, ITexture2D? Texture, bool IsSprite);
+	/// <param name="Layer">The layer of the texture array that the mesh asks for, or null for the one of the material.</param>
+	private readonly record struct MaterialUse(IMaterial? Material, ITexture2D? Texture, bool IsSprite, int? Layer);
 }

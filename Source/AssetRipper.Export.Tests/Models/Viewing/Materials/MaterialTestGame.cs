@@ -1,6 +1,7 @@
 using AssetRipper.Assets.Collections;
 using AssetRipper.Assets.Generics;
 using AssetRipper.Primitives;
+using AssetRipper.SourceGenerated.Classes.ClassID_187;
 using AssetRipper.SourceGenerated.Classes.ClassID_189;
 using AssetRipper.SourceGenerated.Classes.ClassID_21;
 using AssetRipper.SourceGenerated.Classes.ClassID_28;
@@ -22,9 +23,16 @@ namespace AssetRipper.Export.Tests.Models.Viewing.Materials;
 /// </summary>
 internal sealed class MaterialTestGame
 {
-	public MaterialTestGame(string shaderName = "Game/Wall")
+	public MaterialTestGame(string shaderName = "Game/Wall") : this(AssetCreator.CreateCollection(UnityVersion.Parse("2022.3.62f3")), shaderName)
 	{
-		Collection = AssetCreator.CreateCollection(UnityVersion.Parse("2022.3.62f3"));
+	}
+
+	/// <summary>
+	/// Puts the shader and the material into another game.
+	/// </summary>
+	public MaterialTestGame(ProcessedAssetCollection collection, string shaderName = "Game/Wall")
+	{
+		Collection = collection;
 		Shader = Collection.CreateShader();
 		Shader.ParsedForm!.Name = shaderName;
 		Shader.ParsedForm.SubShaders.AddNew();
@@ -109,6 +117,26 @@ internal sealed class MaterialTestGame
 		pair.Value.Scale.X = 1;
 		pair.Value.Scale.Y = 1;
 		return pair.Value;
+	}
+
+	/// <summary>
+	/// Gives the material a texture array with 8 layers.
+	/// </summary>
+	/// <param name="layer">The layer that the material has.</param>
+	/// <param name="source">Where the shader finds the layer: 0 in the material, 1 in the mesh.</param>
+	public ITexture2DArray SetAtlas(int layer, float source)
+	{
+		ITexture2DArray array = Collection.CreateTexture2DArray();
+		array.Name = "Atlas";
+		array.Depth = 8;
+		array.Format = (int)GraphicsFormat.RGBA_BC7_SRGB;
+		Declare("_Pictures", SerializedPropertyType.Texture, SerializedPropertyFlag.MainTexture);
+		Declare("_PicturesSlice", SerializedPropertyType.Float);
+		Declare("_PicturesSliceSource", SerializedPropertyType.Float);
+		SetTexture("_Pictures", array);
+		SetNumber("_PicturesSlice", layer);
+		SetNumber("_PicturesSliceSource", source);
+		return array;
 	}
 
 	/// <summary>

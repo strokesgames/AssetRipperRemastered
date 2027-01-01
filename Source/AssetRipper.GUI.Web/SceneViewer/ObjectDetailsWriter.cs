@@ -58,8 +58,9 @@ internal static class ObjectDetailsWriter
 		new ComponentDetailsWriter(writer, links, assemblyManager).Write(gameObject);
 
 		IRenderer? renderer = gameObject.TryGetComponent<IRenderer>();
-		WriteMesh(writer, links, (renderer as ISkinnedMeshRenderer)?.MeshP ?? gameObject.TryGetComponent<IMeshFilter>()?.MeshP);
-		WriteMaterials(writer, links, renderer);
+		IMesh? mesh = (renderer as ISkinnedMeshRenderer)?.MeshP ?? gameObject.TryGetComponent<IMeshFilter>()?.MeshP;
+		WriteMesh(writer, links, mesh);
+		WriteMaterials(writer, links, renderer, mesh);
 		writer.WriteEndObject();
 	}
 
@@ -89,9 +90,9 @@ internal static class ObjectDetailsWriter
 	/// </summary>
 	private static bool HasSkinnedMesh(ViewerScene scene, int root)
 	{
-		foreach (PosedGeometry geometry in scene.Meshes.OfType<PosedGeometry>())
+		foreach (ISkinnedMeshRenderer renderer in scene.Meshes.Select(static geometry => geometry.PosedRenderer).OfType<ISkinnedMeshRenderer>())
 		{
-			for (int index = scene.IndexOf(geometry.Renderer.GameObject_C2P); index >= 0; index = scene.Parents[index])
+			for (int index = scene.IndexOf(renderer.GameObject_C2P); index >= 0; index = scene.Parents[index])
 			{
 				if (index == root)
 				{
@@ -128,20 +129,30 @@ internal static class ObjectDetailsWriter
 		};
 	}
 
-	private static void WriteMaterials(Utf8JsonWriter writer, AssetLinks links, IRenderer? renderer)
+	private static void WriteMaterials(Utf8JsonWriter writer, AssetLinks links, IRenderer? renderer, IMesh? mesh)
 	{
+		TextureLayers? layers = renderer is null ? null : new TextureLayers(renderer, mesh);
 		writer.WriteStartArray("materials"u8);
-		foreach (IMaterial material in renderer?.Materials_C25P.WhereNotNull() ?? [])
+		foreach ((int place, IMaterial? material) in renderer?.Materials_C25P.Index() ?? [])
 		{
+			if (material is null)
+			{
+				continue;
+			}
 			ViewerMaterial look = renderer is ISpriteRenderer sprite
 				? MaterialReader.ReadForSprite(material, sprite.SpriteP?.TryGetTexture())
 				: MaterialReader.Read(material);
-			WriteMaterial(writer, links, material, look);
+			WriteMaterial(writer, links, material, look, layers!.Find(place, look));
 		}
 		writer.WriteEndArray();
 	}
 
-	private static void WriteMaterial(Utf8JsonWriter writer, AssetLinks links, IMaterial material, ViewerMaterial look)
+	/// <param name="writer">The answer.</param>
+	/// <param name="links">Makes the links.</param>
+	/// <param name="material">The material.</param>
+	/// <param name="look">How the viewer draws it.</param>
+	/// <param name="layers">The layers of its picture that are on the object, when the picture is a texture array.</param>
+	private static void WriteMaterial(Utf8JsonWriter writer, AssetLinks links, IMaterial material, ViewerMaterial look, IReadOnlyList<int> layers)
 	{
 		writer.WriteStartObject();
 		writer.WriteString("name"u8, AssetLinks.Shorten(material.Name));
@@ -175,7 +186,9 @@ internal static class ObjectDetailsWriter
 			{
 				writer.WriteStartObject();
 				writer.WriteString("property"u8, AssetLinks.Shorten(property));
-				writer.WriteString("name"u8, AssetLinks.Shorten(texture.GetBestName()));
+				string name = AssetLinks.Shorten(texture.GetBestName());
+				bool hasLayers = layers.Count > 0 && string.Equals(property.String, look.TextureProperty, StringComparison.Ordinal);
+				writer.WriteString("name"u8, hasLayers ? $"{name} [{string.Join(", ", layers)}]" : name);
 				writer.WriteString("url"u8, links.GetUrl(texture));
 				writer.WriteEndObject();
 			}

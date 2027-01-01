@@ -63,6 +63,36 @@ internal sealed class ShaderState
 		"FullScreenDebug",
 	};
 
+	/// <summary>
+	/// Shader Graph writes Lit or Unlit into this tag.
+	/// </summary>
+	private const string MaterialTypeTag = "UniversalMaterialType";
+
+	private const string LightmapKeyword = "LIGHTMAP_ON";
+
+	/// <summary>
+	/// How the keywords begin that Unity gives a shader for the sun, for lamps, for their shadows and for light probes.
+	/// </summary>
+	private static readonly string[] LampKeywords =
+	[
+		"_MAIN_LIGHT",
+		"_ADDITIONAL_LIGHT",
+		"_FORWARD_PLUS",
+		"_CLUSTER_LIGHT",
+		"_LIGHT_LAYERS",
+		"_LIGHT_COOKIES",
+		"_SHADOWS_",
+		"_MIXED_LIGHTING",
+		"EVALUATE_SH",
+		"PROBE_VOLUMES",
+		"SHADOWS_",
+		"DIRECTIONAL",
+		"POINT",
+		"SPOT",
+		"LIGHTPROBE_SH",
+		"VERTEXLIGHT_ON",
+	];
+
 	private readonly Dictionary<string, ISerializedProperty> properties = new(StringComparer.Ordinal);
 	private readonly ISerializedSubShader? subShader;
 
@@ -84,6 +114,14 @@ internal sealed class ShaderState
 			subShader = shader.SubShaders[0];
 		}
 		IsReadable = shader.SubShaders.Count > 0 || properties.Count > 0;
+
+		if (shader.Has_KeywordNames())
+		{
+			string[] keywords = shader.KeywordNames.Select(static keyword => keyword.String).ToArray();
+			HasOnlyBakedLight = keywords.Contains(LightmapKeyword, StringComparer.Ordinal)
+				&& !keywords.Any(static keyword => LampKeywords.Any(start => keyword.StartsWith(start, StringComparison.Ordinal)))
+				&& GetTag(MaterialTypeTag).Length == 0;
+		}
 	}
 
 	/// <summary>
@@ -95,6 +133,16 @@ internal sealed class ShaderState
 	/// Whether anything else than the name is known.
 	/// </summary>
 	public bool IsReadable { get; }
+
+	/// <summary>
+	/// Whether the shader knows light maps and none of the keywords for lamps, so nothing else gives it light. Without a light map
+	/// it shows its picture as it is. Unity stores the keywords since 2021.2.
+	/// </summary>
+	/// <remarks>
+	/// This is never true for shaders that were made with Shader Graph. They have no keywords for lamps either when they are called
+	/// unlit, but more than half of those in one game calculate with the direction and the color of the sun themselves.
+	/// </remarks>
+	public bool HasOnlyBakedLight { get; }
 
 	/// <summary>
 	/// The tag RenderPipeline: empty, UniversalPipeline or HDRenderPipeline.

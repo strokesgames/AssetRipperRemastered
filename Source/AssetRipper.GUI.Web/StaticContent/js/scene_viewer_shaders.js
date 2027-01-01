@@ -2,7 +2,7 @@
 //
 // They do not copy a shader of the game. They show the picture and the color of a material in one of three kinds of light.
 // They write amounts of light for a linear game, and the last one turns the finished picture into colors for the page.
-// Defines make variants: GAME_LIGHT, CUTOUT (parts of a picture are holes) and MARK (the selected object).
+// Defines make variants: GAME_LIGHT, CUTOUT (parts of a picture are holes) and MARK (the shape of the selected object).
 
 import { lampsInCells, lampsPerRow, noLamp } from './scene_viewer_lights.js';
 
@@ -112,6 +112,8 @@ uniform vec3 uSunColors[2];
 uniform highp sampler2D uLamps;
 uniform highp usampler2D uCellLamps;
 uniform bool uInverseSquare;
+/** The shader of the game takes no light from lamps, only from a light map. */
+uniform bool uOnlyBaked;
 uniform sampler2D uLightmap;
 uniform int uLightmapKind;
 in vec2 vLightmapUv;
@@ -157,6 +159,9 @@ vec3 lamp(uint number, vec3 normal) {
 }
 
 vec3 light(vec3 normal, vec3 toEye) {
+	if (uOnlyBaked) {
+		return uLightmapKind > 0 ? baked() : vec3(1.0);
+	}
 	vec3 sum = uLightmapKind > 0 ? baked() : max(normal.y > 0.0 ? mix(uEquator, uSky, normal.y) : mix(uEquator, uGround, -normal.y), 0.05);
 	for (int i = 0; i < 2; i++) {
 		sum += uSunColors[i] * max(-dot(normal, uSunDirections[i]), 0.0);
@@ -213,9 +218,6 @@ void main() {
 		discard;
 	}
 #endif
-#ifdef MARK
-	oColor = vec4(toLight(vec3(1.0, 0.5, 0.0)), 0.4);
-#else
 	vec3 toEye = uFlat ? -uForward : normalize(uEye - vPlace);
 	vec3 normal = vNormal;
 	if (dot(normal, normal) > 0.0) {
@@ -224,13 +226,23 @@ void main() {
 		normal = normalize(cross(dFdx(vPlace), dFdy(vPlace)));
 		normal = dot(normal, toEye) < 0.0 ? -normal : normal;
 	}
+#ifdef MARK
+	// Two numbers are enough for a direction: the sphere is unfolded into a square. The lines on the object are where it changes.
+	vec2 square = normal.xy / (abs(normal.x) + abs(normal.y) + abs(normal.z));
+	oColor = vec4(1.0, 1.0, (normal.z < 0.0 ? (1.0 - abs(square.yx)) * mix(vec2(-1.0), vec2(1.0), step(0.0, square)) : square) * 0.5 + 0.5);
+#else
 	vec3 result = toLight(color.rgb);
 #ifndef GAME_LIGHT
 	if (!uUnlit && !uNoLight) {
 #else
 	if (!uUnlit) {
 #endif
-		result = limit(result * light(normal, toEye));
+		result *= light(normal, toEye);
+#ifdef GAME_LIGHT
+		result = uOnlyBaked ? min(result, 1.0) : limit(result);
+#else
+		result = limit(result);
+#endif
 	}
 	if (uFog > 0) {
 		result = mix(uFogColor, result, fog());
@@ -269,6 +281,57 @@ out vec4 oColor;
 void main() {
 	vec3 color = texelFetch(uPicture, ivec2(gl_FragCoord.xy), 0).rgb;
 	oColor = vec4(uLinear ? pow(color, vec3(1.0 / 2.2)) : color, 1.0);
+}`;
+
+/**
+ * Draws the mark of the selected object over the finished picture: a line around its shape, also where it is behind something, and
+ * thin lines along its edges where it is seen. The color of the object stays as it is. In the middle of a selected room, the edges
+ * are all that there is.
+ */
+export const markFragmentShader = `
+uniform sampler2D uMarks;
+uniform float uRatio;
+out vec4 oColor;
+
+const vec3 lineColor = vec3(1.0, 0.5, 0.0);
+
+vec4 mark(vec2 offset) {
+	return texelFetch(uMarks, clamp(ivec2(gl_FragCoord.xy + offset), ivec2(0), textureSize(uMarks, 0) - 1), 0);
+}
+
+vec3 direction(vec4 found) {
+	vec2 square = found.ba * 2.0 - 1.0;
+	vec3 normal = vec3(square, 1.0 - abs(square.x) - abs(square.y));
+	if (normal.z < 0.0) {
+		normal.xy = (1.0 - abs(normal.yx)) * mix(vec2(-1.0), vec2(1.0), step(0.0, normal.xy));
+	}
+	return normalize(normal);
+}
+
+void main() {
+	vec4 here = mark(vec2(0.0));
+	float line = 0.0;
+	float shadow = 0.0;
+	for (int i = 0; i < 16; i++) {
+		vec2 side = vec2(cos(float(i) * 0.3926991), sin(float(i) * 0.3926991));
+		line = max(line, mark(side * 2.0 * uRatio).g);
+		shadow = max(shadow, mark(side * 3.0 * uRatio).g);
+	}
+	float outside = 1.0 - here.g;
+	line *= outside;
+	shadow *= outside * 0.7;
+
+	float edge = 0.0;
+	if (here.r > 0.9) {
+		for (int i = 0; i < 4; i++) {
+			vec2 side = i < 2 ? vec2(float(i * 2 - 1), 0.0) : vec2(0.0, float(i * 2 - 5));
+			vec4 other = mark(side * uRatio);
+			edge = max(edge, other.r > 0.9 ? smoothstep(0.1, 0.4, 1.0 - dot(direction(here), direction(other))) : 0.0);
+		}
+	}
+	float inside = here.r * mix(0.06, 0.8, edge);
+	float alpha = max(max(line, inside), shadow);
+	oColor = vec4(shadow > max(line, inside) ? vec3(0.0) : lineColor, alpha);
 }`;
 
 /** Builds a program and finds all its uniforms. Throws what the compiler says. */

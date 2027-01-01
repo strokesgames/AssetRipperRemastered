@@ -34,7 +34,7 @@ internal sealed class ObjectModelBuilder
 	/// The vertices of the meshes. Hundreds of objects can have a part of the same combined mesh.
 	/// </summary>
 	private readonly Dictionary<int, MeshData?> vertices = new();
-	private readonly HashSet<int> unreadable = [];
+	private readonly HashSet<GeometrySource> unreadable = [];
 	private int count;
 	private int lowerDetails;
 	private int shadows;
@@ -170,7 +170,9 @@ internal sealed class ObjectModelBuilder
 	{
 		if (mesh is null)
 		{
-			unreadable.Add(instance.Mesh);
+			// The same mesh can be there with the layers of its triangles and without them.
+			GeometrySource source = scene.Meshes[instance.Mesh];
+			unreadable.Add(source is LayeredGeometry layered ? layered.Source : source);
 		}
 		else if (!mesh.IsEmpty)
 		{

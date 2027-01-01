@@ -21,6 +21,8 @@ const closest = 0.3;
 /** What is clearer than this is not hit by a click. */
 const clear = 0.02;
 const probesPerClick = 256;
+/** So many places of the longer side of a picture are looked at to find out how bright it is. */
+const measuredPlaces = 160;
 /** How long the browser may take to bring a lost graphics card back, in milliseconds. */
 const patience = 5000;
 
@@ -38,7 +40,7 @@ const Unit = Object.freeze({ picture: 0, lightmap: 1, instances: 2, instanceLamp
 const skyOnly = 0;
 const oneColor = 3;
 
-const withoutMaterial = { color: [0.8, 0.8, 0.8, 1], texture: -1, st: [1, 1, 0, 0], blend: [1, 0], cull: 2, cutoff: 0, queue: 2000, unlit: false };
+const withoutMaterial = { color: [0.8, 0.8, 0.8, 1], texture: -1, st: [1, 1, 0, 0], blend: [1, 0], cull: 2, cutoff: 0, queue: 2000, unlit: false, baked: false };
 
 function readMaterial(material) {
 	const [source, destination] = material.blend;
@@ -48,6 +50,15 @@ function readMaterial(material) {
 	const fog = destination === Blend.one ? [0, 0, 0] : source === Blend.dstColor || destination === Blend.srcColor ? [1, 1, 1] : null;
 	return { ...material, source, destination, blended, premultiply, fog, cutout: !blended && material.cutoff > 0, hasClearParts: source === Blend.srcAlpha || premultiply };
 }
+
+/**
+ * What the page shows for each number in a finished picture, from 0 to 1. The picture of a linear game has light in the format of
+ * the graphics card, and the page gets it with a slightly different curve.
+ */
+const pageColors = linear => Array.from({ length: 256 }, (_, i) => {
+	const value = i / 255;
+	return linear ? (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4) ** (1 / 2.2) : value;
+});
 
 const compareSolid = (a, b) => a.material.cutout - b.material.cutout || a.material.texture - b.material.texture || a.number - b.number || a.group.mesh - b.group.mesh;
 
@@ -64,6 +75,8 @@ export class Renderer {
 	#gl;
 	#card;
 	#target;
+	/** The number of pixels for one unit of the page. */
+	#ratio = 1;
 	#losses = 0;
 	#frame = 0;
 
@@ -194,6 +207,35 @@ export class Renderer {
 	 * The next picture uses the same array.
 	 */
 	draw(camera) {
+		return this.#draw(camera, this.#state.options, this.#state.selected);
+	}
+
+	/**
+	 * How bright a picture is in one kind of light: one number from 0 to 1 for some places of it, and NaN where nothing is. This waits
+	 * for the graphics card. The page shows the picture until the next one is drawn.
+	 */
+	measure(camera, light) {
+		this.#draw(camera, { ...this.#state.options, light, fog: false }, -1);
+		this.dirty = true;
+		const { width, height } = this.#canvas;
+		if (this.#scene === null || this.#gl.isContextLost()) {
+			return new Float32Array(0);
+		}
+		const pixels = this.#target.read();
+		const toPage = pageColors(this.#scene.header.linear);
+		const step = Math.max(1, Math.floor(Math.max(width, height) / measuredPlaces));
+		const result = [];
+		for (let y = step >> 1; y < height; y += step) {
+			for (let x = step >> 1; x < width; x += step) {
+				const at = 4 * (y * width + x);
+				const color = [0, 1, 2].map(i => toPage[pixels[at + i]]);
+				result.push(color.every((value, i) => Math.abs(value - background[i]) < 0.01) ? NaN : Math.max(...color));
+			}
+		}
+		return Float32Array.from(result);
+	}
+
+	#draw(camera, options, selected) {
 		const gl = this.#gl;
 		const result = { drawn: 0, calls: 0, triangles: 0, wanted: this.#wanted };
 		this.dirty = false;
@@ -203,11 +245,10 @@ export class Renderer {
 		this.#resize();
 		const { width, height } = this.#canvas;
 		const view = viewProjection(camera, width / height);
-		const near = this.#findVisible(view, camera.position, height);
+		const near = this.#findVisible(view, camera.position, height, options, selected);
 		result.drawn = this.#groups.reduce((sum, { drawn }) => sum + drawn, 0);
 
 		const { header } = this.#scene;
-		const { options, selected } = this.#state;
 		const fog = options.fog && header.environment.fog.mode > 0 ? header.environment.fog : null;
 		if (options.light === 'game') {
 			this.#lightInstances();
@@ -237,12 +278,9 @@ export class Renderer {
 			this.#drawPart(part, frame, part.group.at, part.group.drawn, false);
 		});
 		if (selected >= 0) {
-			gl.enable(gl.POLYGON_OFFSET_FILL);
-			gl.polygonOffset(-1, -1);
-			order.forEach(part => this.#drawPart(part, frame, part.group.markedAt, part.group.marked, true));
-			gl.disable(gl.POLYGON_OFFSET_FILL);
+			this.#drawMarks(order, frame);
 		}
-		this.#target.end();
+		this.#target.end(this.#ratio);
 		return result;
 	}
 
@@ -395,6 +433,7 @@ export class Renderer {
 	#resize() {
 		const canvas = this.#canvas;
 		const ratio = Math.min(globalThis.devicePixelRatio || 1, largestRatio);
+		this.#ratio = ratio;
 		const width = Math.max(1, Math.round(canvas.clientWidth * ratio));
 		const height = Math.max(1, Math.round(canvas.clientHeight * ratio));
 		if (canvas.width !== width || canvas.height !== height) {
@@ -404,9 +443,9 @@ export class Renderer {
 	}
 
 	/** Fills the buffer with the instances that the camera sees, and wanted. Gives the depth where the first of them begins. */
-	#findVisible(view, place, height) {
+	#findVisible(view, place, height, options, selected) {
 		const { instances, header } = this.#scene;
-		const { hidden, selected, options } = this.#state;
+		const { hidden } = this.#state;
 		const { right, up, forward, scaleX, scaleY, flat } = view;
 		const spheres = this.#spheres;
 		const visible = this.#visible;
@@ -546,6 +585,26 @@ export class Renderer {
 		this.#createLampTables();
 	}
 
+	/** Draws the shape of what is selected: once all of it, and once only what can be seen of it with the directions of its surface. */
+	#drawMarks(order, frame) {
+		const gl = this.#gl;
+		const parts = order.filter(({ group }) => group.marked > 0);
+		if (parts.length === 0) {
+			return;
+		}
+		this.#target.beginMarks();
+		frame.last = {};
+		gl.enable(gl.POLYGON_OFFSET_FILL);
+		gl.polygonOffset(-1, -1);
+		for (const [compare, ...channels] of [[gl.ALWAYS, false, true, false, false], [gl.LEQUAL, true, false, true, true]]) {
+			gl.depthFunc(compare);
+			gl.colorMask(...channels);
+			parts.forEach(part => this.#drawPart(part, frame, part.group.markedAt, part.group.marked, true));
+		}
+		gl.colorMask(true, true, true, true);
+		gl.disable(gl.POLYGON_OFFSET_FILL);
+	}
+
 	#drawPart({ group, first, count, material }, frame, at, instances, marks) {
 		if (instances === 0) {
 			return;
@@ -646,6 +705,7 @@ export class Renderer {
 		gl.uniform4fv(uniforms.uColor, material.color);
 		gl.uniform4fv(uniforms.uTiling, material.st);
 		gl.uniform1i(uniforms.uUnlit, material.unlit ? 1 : 0);
+		gl.uniform1i(uniforms.uOnlyBaked, material.baked ? 1 : 0);
 		gl.uniform1i(uniforms.uPremultiply, material.premultiply ? 1 : 0);
 		gl.uniform1f(uniforms.uCutoff, material.cutout ? material.cutoff : marks && material.hasClearParts ? clear : 0);
 		if (fog !== null) {
@@ -660,11 +720,11 @@ export class Renderer {
 				gl.cullFace(material.cull === 1 ? gl.FRONT : gl.BACK);
 			}
 		}
-		const [source, destination] = marks ? [Blend.srcAlpha, Blend.oneMinusSrcAlpha] : [material.source, material.destination];
+		const [source, destination] = marks ? [Blend.one, Blend.zero] : [material.source, material.destination];
 		const blend = 100 * source + destination;
 		if (last.blend !== blend) {
 			last.blend = blend;
-			const blended = marks || material.blended;
+			const blended = !marks && material.blended;
 			if (blended) {
 				gl.enable(gl.BLEND);
 				gl.blendFuncSeparate(gl[factors[source] ?? 'ONE'], gl[factors[destination] ?? 'ZERO'], gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -672,7 +732,7 @@ export class Renderer {
 				gl.disable(gl.BLEND);
 			}
 			// What can be seen through never hides what is behind it, whatever its shader says.
-			gl.depthMask(!blended);
+			gl.depthMask(!blended && !marks);
 		}
 	}
 

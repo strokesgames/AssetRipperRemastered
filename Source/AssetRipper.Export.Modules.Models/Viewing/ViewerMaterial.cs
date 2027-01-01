@@ -53,6 +53,12 @@ public sealed record class ViewerMaterial
 	public string? TextureProperty { get; init; }
 
 	/// <summary>
+	/// The number of the texture coordinate whose third part says which layer of the texture array a triangle has, or null when
+	/// all of them have the one of the material.
+	/// </summary>
+	public int? LayerCoordinate { get; init; }
+
+	/// <summary>
 	/// The scale x and y and the offset x and y of the picture.
 	/// </summary>
 	public Vector4 TilingAndOffset { get; init; } = new(1, 1, 0, 0);
@@ -91,4 +97,9 @@ public sealed record class ViewerMaterial
 	/// Whether light does not change it.
 	/// </summary>
 	public bool IsUnlit { get; init; }
+
+	/// <summary>
+	/// Whether only a light map gives it light, and no lamp, no sun and no ambient light.
+	/// </summary>
+	public bool HasOnlyBakedLight { get; init; }
 }

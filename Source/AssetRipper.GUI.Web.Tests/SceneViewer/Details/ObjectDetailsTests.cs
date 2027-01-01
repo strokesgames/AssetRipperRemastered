@@ -8,6 +8,8 @@ using AssetRipper.Primitives;
 using AssetRipper.SourceGenerated;
 using AssetRipper.SourceGenerated.Classes.ClassID_1;
 using AssetRipper.SourceGenerated.Classes.ClassID_137;
+using AssetRipper.SourceGenerated.Classes.ClassID_187;
+using AssetRipper.SourceGenerated.Classes.ClassID_189;
 using AssetRipper.SourceGenerated.Classes.ClassID_21;
 using AssetRipper.SourceGenerated.Classes.ClassID_212;
 using AssetRipper.SourceGenerated.Classes.ClassID_223;
@@ -19,6 +21,7 @@ using AssetRipper.SourceGenerated.Classes.ClassID_43;
 using AssetRipper.SourceGenerated.Classes.ClassID_48;
 using AssetRipper.SourceGenerated.Enums;
 using AssetRipper.SourceGenerated.Extensions;
+using AssetRipper.SourceGenerated.Subclasses.ChannelInfo;
 using AssetRipper.SourceGenerated.Subclasses.SubMesh;
 using AssetRipper.SourceGenerated.Subclasses.UnityTexEnv;
 using System.Buffers;
@@ -219,8 +222,53 @@ internal class ObjectDetailsTests
 		}
 	}
 
+	/// <summary>
+	/// The mesh has one triangle with the layer 2 and one with the layer 5, and the material still has another number.
+	/// </summary>
 	[Test]
-	public async Task SkinnedMeshBelowTheTopIsFound()
+	[Arguments(1, "Atlas [2, 5]")]
+	[Arguments(0, "Atlas [6]")]
+	public async Task TheLayersOfATextureArrayAreTheOnesOnTheObject(int source, string expected)
+	{
+		ViewerTestGame game = new();
+		ITransform room = game.AddToScene("Room");
+		IMesh mesh = game.Assets.CreateMesh();
+		mesh.VertexData.VertexCount = 6;
+		mesh.VertexData.Channels!.Clear();
+		for (int i = 0; i < 14; i++)
+		{
+			ChannelInfo channel = mesh.VertexData.Channels.AddNew();
+			// Three numbers for the position, and behind them four for the first texture coordinate.
+			channel.Dimension = (byte)(i == 0 ? 3 : i == 4 ? 4 : 0);
+			channel.Offset = (byte)(i == 4 ? 12 : 0);
+		}
+		mesh.VertexData.Data = Enumerable.Range(0, 6).SelectMany(static i => (float[])[i, i % 2, 0, 0, 0, i < 3 ? 2 : 5, 1]).SelectMany(BitConverter.GetBytes).ToArray();
+		mesh.SetIndexFormat(IndexFormat.UInt16);
+		mesh.IndexBuffer = [0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0];
+		AddSubMesh(mesh, MeshTopology.Triangles, 6);
+		ITexture2DArray atlas = game.Assets.CreateTexture2DArray();
+		atlas.Name = "Atlas";
+		atlas.Depth = 8;
+		atlas.Format = (int)GraphicsFormat.RGBA_BC7_SRGB;
+		IMaterial wood = game.Assets.CreateMaterial();
+		AddTexture(wood, "_MainTex", atlas);
+		wood.SavedProperties_C21.Floats_AssetDictionary_Utf8String_Single!.Add("_MainTexSlice", 6);
+		wood.SavedProperties_C21.Floats_AssetDictionary_Utf8String_Single!.Add("_MainTexSliceSource", source);
+		ViewerTestGame.AddComponent(room, ClassIDType.MeshFilter, game.SceneAssets.CreateMeshFilter()).MeshP = mesh;
+		ViewerTestGame.AddComponent(room, ClassIDType.MeshRenderer, game.SceneAssets.CreateMeshRenderer()).MaterialsP.Add(wood);
+
+		JsonElement details = await ReadAsync(game, await game.Viewer.GetSceneAsync(game.Scene), 0);
+
+		await Assert.That(details.GetProperty("materials")[0].GetProperty("textures")[0].GetProperty("name").GetString()).IsEqualTo(expected);
+	}
+
+	/// <summary>
+	/// A character can also have several layers of a texture array.
+	/// </summary>
+	[Test]
+	[Arguments(false)]
+	[Arguments(true)]
+	public async Task SkinnedMeshBelowTheTopIsFound(bool hasLayers)
 	{
 		ViewerTestGame game = new();
 		ITransform hero = game.AddToScene("Hero");
@@ -231,7 +279,8 @@ internal class ObjectDetailsTests
 		renderer.MeshP.Name = "Body mesh";
 		renderer.Enabled = true;
 		renderer.MaterialsP.Add(null);
-		ViewerScene scene = await CreateSceneAsync(game, [new PosedGeometry(renderer)], []);
+		PosedGeometry geometry = new(renderer);
+		ViewerScene scene = await CreateSceneAsync(game, [hasLayers ? new LayeredGeometry(geometry, renderer.MeshP, 0) : geometry], []);
 
 		JsonElement details = await ReadAsync(game, scene, 1);
 		JsonElement stone = await ReadAsync(game, scene, 2);
@@ -335,7 +384,7 @@ internal class ObjectDetailsTests
 		subMesh.IndexCount = indexCount;
 	}
 
-	private static void AddTexture(IMaterial material, string name, ITexture2D? texture)
+	private static void AddTexture(IMaterial material, string name, IImageTexture? texture)
 	{
 		AssetPair<Utf8String, UnityTexEnv_5> pair = material.SavedProperties_C21.TexEnvs_AssetDictionary_Utf8String_UnityTexEnv_5!.AddNew();
 		pair.Key = name;

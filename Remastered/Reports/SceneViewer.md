@@ -26,6 +26,8 @@ There is no setting for it. It changes no export and does nothing until its page
 
 **The tree** on the left has all objects of the scene. Grey ones are off in the game. The search box looks for names. `t:Light` finds the objects that have a component with "light" in its class name, scripts included, and `t:Door lamp` finds those of them that have "lamp" in their name.
 
+**The selected object** has an orange line around it, also where it is behind something, and thin lines along its edges. Its own colors only get a very light touch of orange. When you stand inside of the selected object, for example in a room that is one mesh, the lines along the edges show it.
+
 **The panel** on the right has the details of the selected object. A field that points to another object of the scene selects that object, other assets open on their own page. If the picture does not show an object, the panel says why, for example because it or one of its parents is off, because the game only shows its shadow, or because the game shows a more detailed version. Such an object is drawn while it is selected. When it is off and has several levels of detail, only the best one is drawn.
 
 **C#** shows the code of a script. The first script of an assembly takes a while, because the whole assembly is prepared. What the code contains depends on the Script Content Level, as in an export. When the methods are empty, as in most IL2CPP games, the first line says so. Methods that Script Content Level 3 recovered look the same as in an export.
@@ -34,9 +36,11 @@ There is no setting for it. It changes no export and does nothing until its page
 
 | | |
 |---|---|
-| Bright | The same soft light everywhere. This is how the viewer starts, because many levels are dark or full of fog |
+| Bright | The same soft light everywhere |
 | Light of the game | The ambient light, directional, point and spot lights and lightmaps of the scene |
 | Colors only | Pictures and colors without any light |
+
+A scene starts with the light of the game when it has lightmaps or lights. When it has none, or when more than 70 % of what there is to see is nearly black with them, it starts with Bright. What you choose yourself stays for the other scenes until you close the tab.
 
 Fog and vertex colors can be switched on separately. Light of the game is not offered for games that use HDRP, because the units of their lights are not supported yet.
 
@@ -54,6 +58,8 @@ The status line counts what the game shows and the viewer does not: terrain, til
 
 A game has its own shaders, and the viewer does not run them. It reads from the shader which property is the main picture and which is the main color, how the material blends, and which sides it shows. When a shader has several passes, the first one that does not hide the front counts, so an outline does not turn an object inside out. Without such a mark it looks for the names that Unity's own shaders and common ones use, such as `_BaseMap`, `_MainTex` and `_Color`.
 
+Some games merge many meshes and put their pictures into the layers of one texture array. A shader can say that the number of the layer comes from the mesh, with a property that has the name of the picture and `SliceSource` behind it, for example `_PicturesSliceSource` for `_Pictures`. Then every triangle has the picture of its own layer, in the viewer and in a saved file, and the panel lists the layers. The number is the third part of the first texture coordinate. When the mesh has no whole numbers there, the layer of the material counts. This is also what the rest of a scene gets when it has more than 65,536 parts with a layer of their own, because a damaged file could ask for any number of them.
+
 If the picture is not clear, the object has only its color. Many shaders mix masks, noise and detail textures, and showing one of those as the picture would be wrong in a way that is hard to notice. In the surface scene of Content Warning, 12 of 178 materials have a picture, and all others are drawn in their color. The panel always lists all textures of a material and says which property the color came from.
 
 ### Damaged games
@@ -65,6 +71,12 @@ A game with damaged files is loaded without its broken parts, see [What is left 
 - A damaged mesh or texture is not in a saved file, and the panel says so.
 
 The list of what an export left out is not changed by the viewer.
+
+### Lightmaps
+
+Some games have a lightmap for each time of the day in their resources, and a script loads them. The scene then only has an old one that no player sees. The viewer looks for the one of the day. The scripts of the scene have to name exactly one folder of the resources with lightmaps, one of these has to be called `noon`, `midday`, `day`, `daytime` or `daylight`, and at least 90 % of the objects with a lightmap have to use the same one, because that is the one that is replaced. The log says so. In all other cases, for example when a scene shares its objects between several lightmaps, it keeps its own. It also does when the script has a reference to a lightmap beside the name of the folder: such a scene looks the same at all times.
+
+A shader of a game that knows lightmaps, but none of the keywords that Unity has for the sun, lamps, shadows and light probes, only gets light from a lightmap. Without a lightmap it shows its picture as it is, like in the game. This is known for games since Unity 2021.2, and it is not assumed for shaders made with Shader Graph: 23 of 39 such shaders in Among Us 3D calculate with the sun themselves, without any keyword that says so.
 
 ## Saving an object
 
@@ -136,6 +148,9 @@ These requests asked for all meshes and textures of all scenes and of the larges
 - **Speed.** Measured in Chrome at 1600 x 900 on a laptop with integrated Intel graphics, with the native program that a release has. Among Us 3D's scene with 73,610 objects had its first picture after 0.7 seconds and was complete after 1.1. With the processor fully busy with other work, this took 4.7 and about 13 seconds, and the surface scene of Content Warning, with 3,911 objects, took 1.2 and 1.5. While flying, Content Warning and Among Us 3D reached the 144 pictures per second of the screen, also with the light of the game in Content Warning. Gorilla Tag reached 60 on a screen with 60, and between 30 and 60 with the light of the game.
 - **Clicks.** At 4,000 points in a large scene of Among Us 3D, two scenes of Content Warning and the menu of Among Us, the object that a click selects was compared with the one in the picture. No click selected a wrong object. 331 points were background, where there is nothing to compare. At 3 points the click found nothing although the picture was not quite the color of the background: these are pixels at the edge of an object, which the object covers by a quarter. Finding an object takes 0.2 to 1.2 ms on average.
 - **Lights.** At 4,117 places in two scenes of Content Warning and in the largest one of Gorilla Tag, the lights that the picture uses were compared with all lights that reach the place. None was missing.
+- **Texture arrays.** The compiled shader of one combined mesh of Gorilla Tag was read to see where the number of the layer comes from. In the largest scene of the game, the mesh has the layers of 816,672 triangles, and 436,853 of them have another layer than the one that their material names. All of them were compared with the files of the game by an independent reader, and none had a wrong picture.
+- **Lightmaps.** The scripts of 11 of the 25 scenes of Gorilla Tag name a folder with lightmaps. The viewer shows the one of noon in 8 of them. Two scenes keep their own because their script refers to it, which is also what the C# of that script does, and one because its objects share two.
+- **First light.** 35 scenes of Content Warning, Among Us 3D and Gorilla Tag were opened. The 33 with lights or lightmaps started with the light of the game, and at most 31 % of a picture was nearly black in it. None of them needed the bright light. A dark floor of Scam With Your Friends did, and it became bright by itself.
 - **Memory.** Opening all scenes of Content Warning took about 200 MB.
 - **Saved objects.** Ten objects of Content Warning with up to 335 renderers, among them a house, a tree, pipes with several levels of detail and two skinned meshes in their pose, four parts of the menu of Among Us, and a floor and a character of Scam With Your Friends were compared with the picture triangle by triangle. All triangles were there, and the largest difference was 0.02 mm (0.1 mm in the menu, which has parts more than 2 km apart).
 - **Beside an export.** The native program exported Content Warning while the viewer was used the whole time, 8 requests at once and 1,224 in all: meshes, textures, details and saved objects. No answer differed from the same one without an export. The exported project equals one of the program without the viewer: 11,940 files, none of them different apart from the random GUIDs that every export has.
@@ -147,7 +162,9 @@ Not tested: Firefox, Safari, Linux and macOS with a real graphics card, games fo
 ## Limitations
 
 - Terrain, tilemaps, texts, user interfaces, particles, lines and trails, billboards, and meshes made of lines or points are counted but not drawn.
-- The shaders of the game do not run, so water, blended ground textures, outlines and similar effects are missing, and some materials have only a color.
+- The shaders of the game do not run, so water, blended ground textures, outlines, glowing surfaces and similar effects are missing, and some materials have only a color.
+- Whether a shader takes light from lamps is read from its keywords and not from its program. A hand-written one that knows lightmaps and calculates with the sun without a keyword for it shows its picture as it is.
+- A texture that a script sets while the game runs is not known. A sky made this way is white.
 - No shadows, normal maps, reflections, sky boxes, animations or physics. Blend shapes are not applied.
 - Characters whose skeleton was removed by Unity's "Optimize Game Objects" option stand in the pose of their mesh.
 - One scene at a time. Games that load several scenes together show them one by one, so a floor or a building can be in another scene.
